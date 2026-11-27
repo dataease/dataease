@@ -507,6 +507,9 @@ export const searchQuery = (queryComponentList, filter, curComponentId, firstLoa
             )
 
             if (result?.length) {
+              const timeZone = [1, 7].includes(+displayType)
+                ? Intl.DateTimeFormat().resolvedOptions().timeZone
+                : undefined
               let fieldId = item.checkedFieldsMap[curComponentId]
               if (isTree) {
                 const [i, r] = getFieldId(treeFieldList, result, relationshipChartIndex, ids)
@@ -552,6 +555,7 @@ export const searchQuery = (queryComponentList, filter, curComponentId, firstLoa
                   operator,
                   value: resultEnd,
                   parameters: parametersFilterEnd,
+                  timeZone,
                   isTree
                 })
               }
@@ -600,6 +604,7 @@ export const searchQuery = (queryComponentList, filter, curComponentId, firstLoa
                 operator,
                 value: result,
                 parameters: parametersFilter,
+                timeZone,
                 isTree
               })
             }
