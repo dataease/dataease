@@ -49,6 +49,8 @@ export default {
     invalid_formula: '请检查字段引用、函数和公式语法。',
     formula_execution_failed: '数据源执行此公式时失败，请检查函数参数、类型或数值运算。',
     dataset_preview_failed: '当前数据集的其他字段或关联未通过预览，请检查数据集草稿。',
+    preview_permission_denied: '数据库拒绝执行预览，请检查数据源账号的读取权限。',
+    preview_connection_failed: '数据源连接失败，请恢复数据库连接后重新校验。',
     preview_unavailable: '无法完成数据集预览，请检查数据源及其连接。',
     failed_preview: '上次预览的 SQL · 失败',
     successful_preview: '上次预览的 SQL · 成功',

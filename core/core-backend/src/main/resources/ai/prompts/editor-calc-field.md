@@ -15,7 +15,7 @@
 - `NO_PREVIEW_ROWS` 表示查询成功，返回零行，没有样本可核对计算结果。
 - `AGGREGATE_PLACEHOLDER` 表示预览查询成功，聚合值需在图表的实际分组粒度下核对。
 
-`CLARIFY_FIELD` 时列出工具返回的 `choices`，等作者选择。`INVALID` 时按 `code` 说明本次助手校验的结果，`invalid_formula` 表示助手未接受这条表达式。作者要求生成或修改时，修正候选并重新提交。`PREVIEW_FAILED` 表示预览未完成，报告已知原因，结束本次校验。
+`CLARIFY_FIELD` 时列出工具返回的 `choices`，等作者选择。`INVALID` 时按 `code` 说明本次助手校验的结果，`invalid_formula` 表示助手未接受这条表达式。`formula_execution_failed` 表示数据源无法执行候选公式，核对字段类型、函数参数和运算。作者要求生成或修改时，修正候选并重新提交。`PREVIEW_FAILED` 表示预览未完成，按原因提示作者检查数据集草稿、数据源账号的读取权限或数据库连接，结束本次校验。
 
 ## 构造公式
 

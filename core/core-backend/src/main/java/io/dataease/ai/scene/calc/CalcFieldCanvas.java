@@ -18,15 +18,17 @@ final class CalcFieldCanvas {
     final Map<Long, DatasetTableDTO> tables = new LinkedHashMap<>();
     final Map<Long, AiDatasourceTools.TableFields> physicalTables = new HashMap<>();
     private final AiSqlStaticValidator sqlValidator;
+    private final String dialect;
     private final AiDatasourceTools metadata;
     boolean hasDraftSql;
     private final AiDatasourceTools.Scope scope;
     final Map<String, AiDatasourceTools.Scope> sources = new LinkedHashMap<>();
 
-    CalcFieldCanvas(AiDatasourceTools metadata, AiDatasourceTools.Scope scope, AiSqlStaticValidator sqlValidator) {
+    CalcFieldCanvas(AiDatasourceTools metadata, AiDatasourceTools.Scope scope, AiSqlStaticValidator sqlValidator, String dialect) {
         this.metadata = metadata;
         this.sqlValidator = sqlValidator;
         this.scope = scope;
+        this.dialect = dialect;
         sources.put(scope.resourceId(), scope);
     }
 
@@ -78,7 +80,7 @@ final class CalcFieldCanvas {
                 } else {
                     if (table.getSqlVariableDetails() != null && !table.getSqlVariableDetails().isBlank()
                             && !"[]".equals(table.getSqlVariableDetails().trim())) throw AiErrors.error("calc_sql_manual");
-                    var projection = sqlValidator.columnProjection(query, physicalTable -> metadata.fields(source, physicalTable, true)
+                    var projection = sqlValidator.columnProjection(query, dialect, physicalTable -> metadata.fields(source, physicalTable, true)
                             .fields().stream().map(AiDatasourceTools.Field::name).toList(), System.currentTimeMillis() + 10_000);
                     if (projection == null) throw AiErrors.error("calc_sql_manual");
                     hasDraftSql = true;

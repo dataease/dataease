@@ -67,8 +67,14 @@ public final class CalcFieldPreviewRegression {
             }
         });
 
+        var failOnBorrow = new java.util.concurrent.atomic.AtomicInteger();
         try (var context = new GenericApplicationContext();
-             var pool = new BasicDataSource();
+             var pool = new BasicDataSource() {
+                 @Override public Connection getConnection() throws SQLException {
+                     if (failOnBorrow.get() > 0 && failOnBorrow.decrementAndGet() == 0) throw new SQLException("private-pool-error", "08001");
+                     return super.getConnection();
+                 }
+             };
              var calcite = DriverManager.getConnection("jdbc:calcite:lex=JAVA;caseSensitive=false;fun=all").unwrap(CalciteConnection.class)) {
             if (mysql) {
                 int port = Integer.parseInt(System.getenv("FIXTURE_MYSQL_PORT"));
@@ -151,6 +157,20 @@ public final class CalcFieldPreviewRegression {
             } catch (DEException expected) {
                 if (!(expected.getCause() instanceof SQLException) || expected.getMessage().contains("UNKNOWN_FUNCTION"))
                     throw new AssertionError("preview must preserve a typed driver cause and expose a safe message", expected);
+            }
+            // The first borrow discovers the database version. The second executes the preview.
+            for (int borrow : List.of(1, 2)) {
+                failOnBorrow.set(borrow);
+                try {
+                    data.previewCalcField(draft, 201, System.currentTimeMillis() + 10000);
+                    throw new AssertionError("Preview accepted an unavailable connection");
+                } catch (DEException expected) {
+                    Throwable cause = expected;
+                    while (cause != null && !(cause instanceof SQLException)) cause = cause.getCause();
+                    if (!(cause instanceof SQLException sql) || !"08001".equals(sql.getSQLState())
+                            || expected.getMessage().contains("private-pool-error"))
+                        throw new AssertionError("Borrow " + borrow + " must retain its SQLSTATE inside a safe preview error", expected);
+                }
             }
             verifyMonths(data, schema);
             verifyEpochTimestamps(data, schema);
