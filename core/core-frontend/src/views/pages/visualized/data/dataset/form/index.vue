@@ -1587,7 +1587,8 @@ const startDrag = (cursor: string, moveHandler: (e: MouseEvent) => void) => {
   window.addEventListener('blur', stopDrag)
 }
 
-const mousedownDrag = () => {
+const mousedownDrag = (e: MouseEvent) => {
+  if (e.button !== 0) return
   startDrag('col-resize', calculateWidth)
   isDragging.value = true
 }
@@ -1596,6 +1597,10 @@ const crossDatasources = computed(() => {
   return datasetDrag.value?.crossDatasources
 })
 const calculateWidth = (e: MouseEvent) => {
+  if (e.buttons === 0) {
+    stopDrag()
+    return
+  }
   if (e.pageX < 240) {
     LeftWidth.value = 240
     return
@@ -1607,10 +1612,15 @@ const calculateWidth = (e: MouseEvent) => {
   LeftWidth.value = e.pageX
 }
 
-const mousedownDragH = () => {
+const mousedownDragH = (e: MouseEvent) => {
+  if (e.button !== 0) return
   startDrag('row-resize', calculateHeight)
 }
 const calculateHeight = (e: MouseEvent) => {
+  if (e.buttons === 0) {
+    stopDrag()
+    return
+  }
   const clientHeight = document.documentElement.clientHeight
   if (e.pageY - 56 < 64) {
     dragHeight.value = 64
