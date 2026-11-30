@@ -8,6 +8,7 @@ import io.dataease.ai.tool.datasource.DatasetSqlSemanticTools;
 import io.dataease.api.ds.DatasourceSemanticApi.*;
 import io.dataease.datasource.manage.DatasourceSemanticManage;
 import io.dataease.ai.support.AiErrors;
+import io.dataease.ai.support.AiPromptResources;
 import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.security.identity.AiDeploymentMode;
 import io.dataease.constant.AuthEnum;
@@ -39,6 +40,19 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 /** Controlled model + actual editor conversation. Replace only the external business adapters. */
 final class CalcFieldRegression {
+    record TextCalculation(String mode, String column, String field, String name, String question, String formula) {
+        String bound() { return formula.replace("[" + field + "]", "[102]"); }
+        String reference() { return "[" + name + "]"; }
+    }
+    private static final List<TextCalculation> TEXT_CALCULATIONS = List.of(
+            new TextCalculation("calc-phone-", "PHONE", "手机号", "脱敏手机号", "手机号需要脱敏",
+                    "CONCAT(LEFT([手机号], 3), '****', RIGHT([手机号], 4))"),
+            new TextCalculation("calc-label-", "TICKET_CODE", "工单代码", "工单标签", "整理工单代码并加上标签前缀",
+                    "CONCAT('工单''s-', UPPER(SUBSTRING(TRIM([工单代码]), 1, 2)), '-', LOWER(TRIM([工单代码])))")
+    );
+    static TextCalculation textCalculation(String mode) {
+        return TEXT_CALCULATIONS.stream().filter(example -> mode.startsWith(example.mode())).findFirst().orElse(null);
+    }
     final AtomicBoolean writable = new AtomicBoolean(true);
     final AtomicInteger previews = new AtomicInteger();
     private CountDownLatch previewStarted;
@@ -124,7 +138,7 @@ final class CalcFieldRegression {
                 if ("current-formula".equals(previewMode)) {
                     if (!"[102] + 77".equals(value)) throw new AssertionError("Provider received an earlier expression: " + value);
                     previews.incrementAndGet();
-                    return "DETAIL_PASS";
+                    return "NO_PREVIEW_ROWS";
                 }
                 if ("editor-compaction".equals(previewMode)) {
                     if ("[102] + 77".equals(value)) return "NO_PREVIEW_ROWS";
@@ -138,6 +152,14 @@ final class CalcFieldRegression {
                 if (previewMode.equals("calc-draft-siblings")) {
                     if (!"[102] * 2".equals(value) || draft.getAllFields().size() != 6)
                         throw new AssertionError("The provider must preview all six draft fields");
+                    return "DETAIL_PASS";
+                }
+                var text = textCalculation(previewMode);
+                if (text != null) {
+                    var calculated = draft.getAllFields().stream().filter(f -> f.getId() == 301L).findFirst().orElseThrow();
+                    if (!text.bound().equals(calculated.getOriginName()) || !Objects.equals(0, calculated.getDeType())
+                            || !(fieldId == 301L || fieldId == 302L && value.equals("[301]")))
+                        throw new AssertionError("Text formula did not reach preview with its type and field bindings: " + text.name());
                     return "DETAIL_PASS";
                 }
                 if ("calc-saved-sql".equals(previewMode)) {
@@ -191,7 +213,7 @@ final class CalcFieldRegression {
                         || draft.getAllFields().getLast().getDeType() != 2)
                     throw new AssertionError("detail preview must use bound field IDs in the unsaved MySQL draft");
                 previews.incrementAndGet();
-                return "DETAIL_PASS";
+                return "calc-empty".equals(previewMode) ? "NO_PREVIEW_ROWS" : "DETAIL_PASS";
             }
         };
         var registry = new DatasourceSemanticManage(null, null, null, null) {
@@ -214,6 +236,13 @@ final class CalcFieldRegression {
         }
         if ("calc-refresh-current".equals(mode))
             return step == 1 ? call("recheck", "revalidate_current_formula", "{}") : frame(Map.of("content", "已重新校验"), "stop");
+        var text = textCalculation(mode);
+        if (text != null) {
+            String candidate = mode.endsWith("reuse") ? text.reference() : text.formula();
+            return step == 1 ? call("text-formula", "propose_calc_field", JSON.writeValueAsString(Map.of(
+                    "expression", candidate, "name", text.name(), "groupType", "d", "deType", "0")))
+                    : frame(Map.of("content", "已校验"), "stop");
+        }
         if (Set.of("calc-history-latest", "calc-history-ambiguous").contains(mode)) {
             if (step == 1) return call("find-validation", "find_historical_step",
                     JSON.writeValueAsString(Map.of("action", "propose_calc_field", "subject", "*", "fields", "*", "selection", mode.endsWith("latest") ? "latest" : "any")));
@@ -276,6 +305,7 @@ final class CalcFieldRegression {
         requests.clear();
         verifySavedSql(mvc, mode, requests, opening);
         verifyDialects(mvc, mode, requests, opening);
+        for (var example : TEXT_CALCULATIONS) verifyTextCalculation(mvc, mode, requests, opening, example);
         requests.clear();
         verifyJoin(mvc, mode, opening, secondResourceAllowed);
         requests.clear();
@@ -302,11 +332,19 @@ final class CalcFieldRegression {
         requests.clear(); mode.set("calc-invalid");
         var bad = terminal(mvc, start(mvc, session, "Use a missing field"));
         assertPrivateBindingAbsent(requests);
+        String calcInstructions = AiPromptResources.read("editor-calc-field.md");
+        String sharedInstructions = AiPromptResources.read("editor-shared.md");
+        String referenceInstruction = AiPromptResources.section("tools/editor.md", "propose_calc_field.expression");
+        String typeInstruction = AiPromptResources.section("tools/editor.md", "propose_calc_field.deType");
         for (var request : requests) {
             String system = request.at("/messages/0/content").asText();
-            if (!system.contains("回答语言") || !system.contains("计算字段编辑器") || system.contains("自定义 SQL 编辑器")
-                    || !system.contains("本次对话") || !system.contains("直接追问"))
-                throw new AssertionError("Calculated-field validation and its continuation need the editor language policy and formula instructions");
+            var proposal = request.path("tools").findValues("function").stream()
+                    .filter(tool -> "propose_calc_field".equals(tool.path("name").asText())).findFirst().orElseThrow();
+            if (!system.contains(sharedInstructions) || !system.contains(calcInstructions) || system.contains("自定义 SQL 编辑器")
+                    || !referenceInstruction.equals(proposal.at("/parameters/properties/expression/description").asText())
+                    || !typeInstruction.equals(proposal.at("/parameters/properties/deType/description").asText())
+                    || !"string".equals(proposal.at("/parameters/properties/deType/type").asText()))
+                throw new AssertionError("Calculated-field validation and its continuation must send the shared, formula, field reference and type instructions");
         }
         if (!"COMPLETED".equals(bad.path("status").asText()) || previews.get() != 1 || requests.size() != 2
                 || !"INVALID".equals(bad.at("/result/calcField/validation").asText())
@@ -463,8 +501,18 @@ final class CalcFieldRegression {
         var original = http.ok("POST", base, editor);
         requests.clear();
         mode.set("calc-detail");
+        previewMode = "calc-empty";
         var first = http.ask(base, original, "Double the price");
-        if (!"DETAIL_PASS".equals(first.at("/result/calcField/validation").asText())) throw new AssertionError(first);
+        previewMode = "";
+        var field = first.at("/result/calcField");
+        if (!"COMPLETED".equals(first.path("status").asText()) || !"NO_PREVIEW_ROWS".equals(field.path("validation").asText())
+                || !"[102] * 2".equals(field.path("boundExpression").asText()) || first.path("retryEligible").asBoolean())
+            throw new AssertionError("An empty preview must return the validated field binding: " + first);
+        var applied = http.ok("POST", base + "/" + original.get("sessionId").asText() + "/executions/"
+                + first.get("executionId").asText() + "/check-application", Map.of(
+                "contextVersion", original.get("contextVersion").asText(), "draftVersion", original.get("draftVersion").asText()));
+        if (!field.equals(applied.path("calcField"))) throw new AssertionError("Empty preview application lost its validated formula");
+        assertPrivateBindingAbsent(requests);
         int originalPreviews = previews.get();
         mode.set("calc-history-choices");
         terminal(mvc, start(mvc, original, "Which revenue convention?"));
@@ -491,7 +539,7 @@ final class CalcFieldRegression {
                 || scopes.get(0).path("toExclusive").asInt(-1) != messages.size() - 2)
             throw new AssertionError("Resource ranges must index the actual retained history: " + scopes);
         var evidence = historicalResult(requests).path("evidence");
-        if (!formula.equals(evidence.path("expression").asText()) || !"DETAIL_PASS".equals(evidence.path("status").asText())
+        if (!formula.equals(evidence.path("expression").asText()) || !"NO_PREVIEW_ROWS".equals(evidence.path("status").asText())
                 || !messages.get(0).path("content").asText().contains("[Price] + 77"))
             throw new AssertionError("The prior validation must identify its submitted expression, separately from the edited basis: " + evidence);
         for (var message : messages) {
@@ -508,7 +556,7 @@ final class CalcFieldRegression {
         var lookupMessage = requests.getLast().path("messages").get(requests.getLast().path("messages").size() - 1);
         var found = JSON.readTree(lookupMessage.path("content").asText());
         if (!"tool".equals(lookupMessage.path("role").asText()) || !formula.equals(found.at("/evidence/expression").asText())
-                || !"DETAIL_PASS".equals(found.at("/evidence/status").asText()) || found.path("answerNumber").asInt() != 1)
+                || !"NO_PREVIEW_ROWS".equals(found.at("/evidence/status").asText()) || found.path("answerNumber").asInt() != 1)
             throw new AssertionError("Last validation must skip intervening explanations and identify the exact proposal: " + found);
         mode.set("calc-history-interrupted");
         requests.clear();
@@ -531,8 +579,13 @@ final class CalcFieldRegression {
         previewMode = "current-formula";
         var refreshed = http.ask(base, edited, "重新校验当前公式");
         if (requests.size() != 2 || previews.get() != originalPreviews + 1 || !"COMPLETED".equals(refreshed.path("status").asText())
-                || !refreshed.toString().contains("DETAIL_PASS") || !refreshed.toString().contains("[Price] + 77"))
+                || !"EXPLANATION".equals(refreshed.at("/result/type").asText()) || refreshed.at("/result/calcField").isObject()
+                || !refreshed.toString().contains("NO_PREVIEW_ROWS") || !refreshed.toString().contains("[Price] + 77"))
             throw new AssertionError("Fresh validation must preview the current frozen formula once: " + refreshed);
+        var revalidation = requests.getLast().path("messages");
+        if (!"NO_PREVIEW_ROWS".equals(JSON.readTree(revalidation.get(revalidation.size() - 1).path("content").asText()).path("status").asText()))
+            throw new AssertionError("Model must receive the empty-preview verdict when revalidating the current formula");
+        assertPrivateBindingAbsent(requests);
         previewMode = "";
         originalPreviews = previews.get();
         mode.set("calc-history-ambiguous");
@@ -915,7 +968,67 @@ final class CalcFieldRegression {
         previewMode = "";
     }
 
+    private void verifyTextCalculation(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening,
+                                       TextCalculation example) throws Exception {
+        for (boolean cross : List.of(false, true)) {
+            var tree = (com.fasterxml.jackson.databind.node.ObjectNode) JSON.readTree(opening);
+            tree.put("isCross", cross);
+            var calc = tree.withObject("/calcField");
+            calc.put("preserveType", false);
+            var dataset = calc.withObject("/dataset");
+            dataset.put("isCross", cross);
+            var fields = (com.fasterxml.jackson.databind.node.ArrayNode) dataset.get("allFields");
+            for (var raw : List.of(fields.get(0), dataset.at("/union/0/currentDsFields/0"))) {
+                ((com.fasterxml.jackson.databind.node.ObjectNode) raw).put("name", example.field()).put("originName", example.column()).put("deType", 0);
+            }
+            try {
+                for (boolean reuse : List.of(false, true)) {
+                    requests.clear();
+                    previewMode = example.mode() + (reuse ? "reuse" : "create");
+                    mode.set(previewMode);
+                    var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                            .content(JSON.writeValueAsBytes(tree))).andReturn().getResponse().getContentAsByteArray());
+                    String run = start(mvc, session, reuse ? "引用已保存的" + example.name() : example.question());
+                    var answer = terminal(mvc, run);
+                    var candidate = answer.at("/result/calcField");
+                    if (!"DETAIL_PASS".equals(candidate.path("validation").asText())
+                            || !(reuse ? example.reference() : example.formula()).equals(candidate.path("expression").asText())
+                            || !(reuse ? "[301]" : example.bound()).equals(candidate.path("boundExpression").asText())
+                            || !candidate.path("deType").isIntegralNumber() || candidate.path("deType").asInt() != 0
+                            || !"d".equals(candidate.path("groupType").asText()) || requests.size() != 2)
+                        throw new AssertionError(example.name() + " suggestion, cross=" + cross + ", reuse=" + reuse + ": " + answer);
+                    var applied = JSON.readTree(mvc.perform(post(run + "/check-application").contentType(MediaType.APPLICATION_JSON)
+                            .content(JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
+                                    "draftVersion", session.path("draftVersion").asText())))).andReturn().getResponse().getContentAsByteArray());
+                    if (!applied.path("calcField").equals(candidate)) throw new AssertionError("Application lost the checked text formula");
+                    mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+                    if (!reuse) {
+                        var saved = (com.fasterxml.jackson.databind.node.ObjectNode) fields.get(1);
+                        saved.put("name", candidate.path("name").asText()).put("groupType", "d").put("deType", 0)
+                                .put("originName", candidate.path("boundExpression").asText());
+                        dataset.put("id", "42");
+                        savedDataset = JSON.treeToValue(dataset, DatasetGroupInfoDTO.class);
+                        savedDataset.setNodeType("dataset"); savedDataset.setLastUpdateTime(99L);
+                        calc.put("fieldId", "302");
+                        fields.addObject().put("id", "302").put("name", "").put("extField", 2).put("deType", 0)
+                                .put("originName", "").put("checked", true);
+                    }
+                }
+            } finally { savedDataset = null; previewMode = ""; }
+        }
+    }
+
     private void verifyDialects(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening) throws Exception {
+        requests.clear();
+        mode.set("unsupported-dialect");
+        expectManualValidation(mvc, opening, "calc_dialect_manual");
+        mode.set("calc-mysql");
+        expectManualValidation(mvc, opening.replace("\"resourceId\":\"11\"", "\"resourceId\":\"\""), "calc_canvas_manual");
+        expectManualValidation(mvc, opening.replace("\"type\":\"db\"", "\"type\":\"Excel\""), "calc_canvas_manual");
+        var noTables = JSON.readValue(opening, com.fasterxml.jackson.databind.node.ObjectNode.class);
+        ((com.fasterxml.jackson.databind.node.ObjectNode) noTables.at("/calcField/dataset")).putArray("union");
+        expectManualValidation(mvc, noTables.toString(), "calc_canvas_manual");
+        if (!requests.isEmpty()) throw new AssertionError("Unsupported editor scope reached the model");
         for (boolean cross : List.of(false, true)) {
             previewMode = cross ? "calc-calcite" : "calc-mysql";
             mode.set(previewMode);
@@ -936,6 +1049,17 @@ final class CalcFieldRegression {
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
         }
         previewMode = "";
+    }
+
+    private static void expectManualValidation(MockMvc mvc, String opening, String code) throws Exception {
+        try {
+            mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(opening));
+            throw new AssertionError("Expected " + code);
+        } catch (jakarta.servlet.ServletException rejected) {
+            if (!(rejected.getCause() instanceof AiErrors.Failure failure) || !code.equals(failure.safeCode())
+                    || !("i18n_ai_" + code).equals(failure.getMessageKey())
+                    || failure.getCategory() != io.dataease.exception.ErrorCategory.VALIDATION) throw rejected;
+        }
     }
 
     private static void expectDenied(MockMvc mvc, String opening) throws Exception {

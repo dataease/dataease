@@ -1,5 +1,6 @@
 package io.dataease.ai;
 
+import io.dataease.ai.scene.calc.CalcFieldExpression;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.dataset.manage.DatasetDataManage;
 import io.dataease.dataset.manage.DatasetSQLManage;
@@ -24,8 +25,10 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /** Exercise the built-in provider and Calcite against the same synthetic dates.
  * --mysql uses the read-only fixture_orders.orders fixture on FIXTURE_MYSQL_PORT (user previewer, MYSQL_PASSWORD).
@@ -66,7 +69,7 @@ public final class CalcFieldPreviewRegression {
 
         try (var context = new GenericApplicationContext();
              var pool = new BasicDataSource();
-             var calcite = DriverManager.getConnection("jdbc:calcite:lex=JAVA;caseSensitive=false").unwrap(CalciteConnection.class)) {
+             var calcite = DriverManager.getConnection("jdbc:calcite:lex=JAVA;caseSensitive=false;fun=all").unwrap(CalciteConnection.class)) {
             if (mysql) {
                 int port = Integer.parseInt(System.getenv("FIXTURE_MYSQL_PORT"));
                 pool.setUrl("jdbc:mariadb://127.0.0.1:" + port + "/fixture_orders?allowPublicKeyRetrieval=true");
@@ -150,8 +153,109 @@ public final class CalcFieldPreviewRegression {
                     throw new AssertionError("preview must preserve a typed driver cause and expose a safe message", expected);
             }
             verifyMonths(data, schema);
+            verifyPhoneMask(data, schema);
+            verifyTextPreviews(data, schema);
             System.out.println("PASS " + (mysql ? "MySQL" : "H2 MySQL mode") + " and Calcite return months 2 and 11");
+            System.out.println("PASS " + (mysql ? "MySQL" : "H2 MySQL mode") + " and Calcite preview the expected masked phone");
+            System.out.println("PASS JDBC and Calcite distinguish NULL, empty text, zero rows and query errors in both preview paths");
             System.out.println("PASS JDBC preview distinguishes direct/indirect aggregates, ordinary dash and failed query");
+        }
+    }
+
+    private static void verifyTextPreviews(DatasetDataManage data, DatasourceSchemaDTO schema) throws Exception {
+        var source = field(101, 0, "label");
+        source.setDataeaseName("label");
+        source.setDeType(0);
+        source.setDeExtractType(0);
+        var emptyDataset = new java.util.concurrent.atomic.AtomicBoolean();
+        ReflectionTestUtils.setField(data, "datasetSQLManage", new DatasetSQLManage() {
+            @Override public Map<String, Object> getUnionSQLForEdit(DatasetGroupInfoDTO dto, ChartExtRequest request) {
+                return Map.of("sql", "SELECT label FROM (SELECT 'ABCD' AS label) AS fixture" + (emptyDataset.get() ? " WHERE 1 = 0" : ""),
+                        "field", List.of(source), "dsMap", Map.of(11L, schema), "isFullJoin", false);
+            }
+        });
+        for (boolean cross : List.of(false, true)) {
+            var target = field(202, 2, CalcFieldExpression.bind("''", cross, name -> null));
+            target.setDeType(0);
+            var draft = new DatasetGroupInfoDTO();
+            draft.setIsCross(cross);
+            draft.setPreviewFieldId(target.getId());
+            draft.setAllFields(List.of(source, target));
+            emptyDataset.set(false);
+            verifyPreviewRows(data, draft, target, "DETAIL_PASS", List.of(""));
+            target.setOriginName("NULLIF([101], [101])");
+            verifyPreviewRows(data, draft, target, "DETAIL_PASS", Collections.singletonList(null));
+            String label = CalcFieldExpression.bind("CONCAT(LEFT([标签], 2), '工单''s-', LOWER(SUBSTRING([标签], 3, 2)))",
+                    cross, name -> "标签".equals(name) ? "101" : null);
+            target.setOriginName(label);
+            verifyPreviewRows(data, draft, target, "DETAIL_PASS", List.of("AB工单's-cd"));
+            target.setOriginName(CalcFieldExpression.bind("'Customer''s order reference for quarterly reporting'", cross, name -> null));
+            verifyPreviewRows(data, draft, target, "DETAIL_PASS", List.of("Customer's order reference for quarterly reporting"));
+            for (String invalid : List.of("'['", "']'", "'\\'", "'$'", "'('", "')'", "'\n'",
+                    "'DE_CALC_FIELD_PLACEHOLDER_101'", "'-DENS-'", "'unfinished",
+                    "LEFT([标签])", "RIGHT([标签], 3, 4)")) {
+                try {
+                    CalcFieldExpression.bind(invalid, cross, name -> "101");
+                    throw new AssertionError("Accepted an invalid text expression: " + invalid);
+                } catch (IllegalArgumentException expected) {
+                    if (!"invalid_formula".equals(expected.getMessage())) throw expected;
+                }
+            }
+            emptyDataset.set(true);
+            verifyPreviewRows(data, draft, target, "NO_PREVIEW_ROWS", List.of());
+            target.setOriginName("UNKNOWN_FUNCTION([101])");
+            for (boolean assistant : List.of(true, false)) {
+                try {
+                    if (assistant) data.previewCalcField(draft, target.getId(), System.currentTimeMillis() + 10000);
+                    else data.previewDataWithLimit(draft, 0, 1, false, false);
+                    throw new AssertionError("Preview accepted an invalid function on an empty dataset");
+                } catch (DEException expected) {
+                    if (assistant && !(expected.getCause() instanceof SQLException)) throw expected;
+                }
+            }
+        }
+    }
+
+    private static void verifyPreviewRows(DatasetDataManage data, DatasetGroupInfoDTO draft, DatasetTableFieldDTO target,
+                                          String verdict, List<String> values) throws Exception {
+        assertVerdict(data, draft, target.getId(), verdict);
+        var manual = data.previewDataWithLimit(draft, 0, 1, false, false);
+        if (!verdict.equals(manual.get("validation"))) throw new AssertionError("Manual verdict: " + manual.get("validation"));
+        var rows = (List<?>) ((Map<?, ?>) manual.get("data")).get("data");
+        var alias = target.getDataeaseName();
+        if (rows.size() != values.size()) throw new AssertionError("Wrong manual preview row count");
+        for (int i = 0; i < rows.size(); i++) {
+            var row = (Map<?, ?>) rows.get(i);
+            if (!row.containsKey(alias) || !Objects.equals(values.get(i), row.get(alias)))
+                throw new AssertionError("Manual preview changed the calculated field value");
+        }
+    }
+
+    private static void verifyPhoneMask(DatasetDataManage data, DatasourceSchemaDTO schema) throws Exception {
+        var phone = field(101, 0, "phone");
+        phone.setDataeaseName("phone");
+        phone.setDeType(0);
+        phone.setDeExtractType(0);
+        ReflectionTestUtils.setField(data, "datasetSQLManage", new DatasetSQLManage() {
+            @Override public Map<String, Object> getUnionSQLForEdit(DatasetGroupInfoDTO dto, ChartExtRequest request) {
+                return Map.of("sql", "SELECT '12345678901' AS phone", "field", List.of(phone),
+                        "dsMap", Map.of(11L, schema), "isFullJoin", false);
+            }
+        });
+        for (boolean cross : List.of(false, true)) {
+            String expression = CalcFieldExpression.bind("concat(left([手机号],3),'****',right([手机号],4))",
+                    cross, name -> "手机号".equals(name) ? "101" : null);
+            var mask = field(202, 2, expression);
+            mask.setDeType(0);
+            mask.setDeExtractType(0);
+            var draft = new DatasetGroupInfoDTO();
+            draft.setIsCross(cross);
+            draft.setAllFields(List.of(phone, mask));
+            assertVerdict(data, draft, 202, "DETAIL_PASS");
+            var page = (Map<?, ?>) data.previewDataWithLimit(draft, 0, 1, false, false).get("data");
+            var row = (Map<?, ?>) ((List<?>) page.get("data")).getFirst();
+            if (!"123****8901".equals(row.get(mask.getDataeaseName())))
+                throw new AssertionError("Wrong phone mask for " + (cross ? "Calcite" : "MySQL"));
         }
     }
 

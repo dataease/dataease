@@ -72,7 +72,7 @@ final class EditorCompressionRegression {
             } else if (!"tool".equals(last.path("role").asText())) {
                 return call("draft-validation", "revalidate_current_formula", "{}");
             } else {
-                reply = "no_preview_rows".equals(JSON.readTree(last.path("content").asText()).path("code").asText())
+                reply = "NO_PREVIEW_ROWS".equals(JSON.readTree(last.path("content").asText()).path("status").asText())
                         ? "当前草稿预览无数据" : "校验了其它公式";
             }
         } else if (question.equals("解释刚才手动预览的问题")) {

@@ -45,6 +45,8 @@ const verdict = (tool: AiConversationTool) => {
     case 'PASS':
     case 'DETAIL_PASS':
       return tr('validation_passed')
+    case 'NO_PREVIEW_ROWS':
+      return tr('empty_preview')
     case 'AGGREGATE_PLACEHOLDER':
       return tr('aggregate_placeholder')
     case 'NOT_RUN':

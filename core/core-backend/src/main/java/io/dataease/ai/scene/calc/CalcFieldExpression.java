@@ -3,13 +3,18 @@ package io.dataease.ai.scene.calc;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 /** Single scalar expression. Every reference and function is resolved before it reaches a Provider. */
 public final class CalcFieldExpression {
-    private static final Set<String> FUNCTIONS = Set.of("ABS", "ROUND", "FLOOR", "CEIL", "NULLIF", "COALESCE");
+    private static final Set<String> FUNCTIONS = Set.of("ABS", "ROUND", "FLOOR", "CEIL", "NULLIF", "COALESCE",
+            "CONCAT", "SUBSTRING", "CHAR_LENGTH", "UPPER", "LOWER", "TRIM");
+    // Field expansion and aggregate detection also scan quoted text; replacement strings interpret $ and \.
+    // Double the quote inside a literal, which works in both MySQL and Calcite.
+    private static final Pattern TEXT_LITERAL = Pattern.compile("'(?:''|[^'\\[\\]()$\\\\\\p{Cc}])*+'");
     private static final Set<String> AGGREGATES = Set.of("SUM", "AVG", "MIN", "MAX", "COUNT");
-    private static final Set<String> SIBLING_FUNCTIONS = Set.of("SUBSTRING", "SUBSTR", "LEFT", "RIGHT", "LENGTH",
-            "CHAR_LENGTH", "UPPER", "LOWER", "TRIM", "LTRIM", "RTRIM", "CONCAT", "YEAR", "DAY", "DAYOFMONTH",
+    private static final Set<String> SIBLING_FUNCTIONS = Set.of("SUBSTR", "LENGTH",
+            "LTRIM", "RTRIM", "YEAR", "DAY", "DAYOFMONTH",
             "HOUR", "MINUTE", "SECOND", "MOD", "POWER", "SQRT", "SIGN");
     private final boolean sibling;
     private final boolean isCross;
@@ -80,6 +85,15 @@ public final class CalcFieldExpression {
             position = end + 1;
             return "[" + id + "]";
         }
+        if (next == '\'') {
+            var text = TEXT_LITERAL.matcher(source).region(position, source.length());
+            if (!text.lookingAt()) throw invalid();
+            String literal = text.group();
+            // The Provider expands these internal placeholders after generating the query.
+            if (literal.contains("DE_CALC_FIELD_PLACEHOLDER_") || literal.contains("-DENS-")) throw invalid();
+            position = text.end();
+            return literal;
+        }
         int start = position;
         if (Character.isDigit(next) || next == '.') {
             while (position < source.length() && "0123456789.".indexOf(source.charAt(position)) >= 0) position++;
@@ -102,6 +116,14 @@ public final class CalcFieldExpression {
             String date = expression(depth + 1);
             require(')');
             return "MONTH(" + date + ")";
+        }
+        if (function.equals("LEFT") || function.equals("RIGHT")) {
+            require('(');
+            String text = expression(depth + 1);
+            require(',');
+            String length = expression(depth + 1);
+            require(')');
+            return function + "(" + text + ", " + length + ")";
         }
         boolean aggregate = AGGREGATES.contains(function);
         if (!FUNCTIONS.contains(function) && !aggregate && !(sibling && SIBLING_FUNCTIONS.contains(function))) throw invalid();

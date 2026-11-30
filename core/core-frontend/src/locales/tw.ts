@@ -42,6 +42,7 @@ export default {
     detail_pass: '預覽校驗通過',
     calc_sql_manual: '請先儲存自訂 SQL 節點及其參數，或使用計算欄位編輯器的手動驗證。',
     no_preview_rows: '預覽未傳回資料列，無法驗證明細公式。',
+    empty_preview: '預覽查詢成功，未傳回資料列。請在有資料時核對計算結果。',
     aggregate_placeholder: '聚合結果需在圖表中驗證',
     calc_failed: '預覽校驗失敗',
     copy_formula: '複製公式',

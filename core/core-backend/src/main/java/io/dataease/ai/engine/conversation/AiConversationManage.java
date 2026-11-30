@@ -915,24 +915,39 @@ public class AiConversationManage implements AiToolConversationFeature {
                 complete(run, false, step.text()); return;
             }
             var scene = scene(run.state.view.scene());
+            boolean formulaBatch = scene.toolStepLimit() == AiToolProtocol.StepLimit.CALC_FIELD && step.calls().size() > 1;
             List<PreparedCall> requests;
             synchronized (run.state) {
                 progress(run);
-                requests = prepareCalls(run, stream, scene, step.calls());
+                requests = prepareCalls(run, stream, scene, step.calls(), formulaBatch);
             }
             var results = new HashMap<String, String>();
+            boolean clarification = false;
             boolean finish = false;
             for (var request : requests) {
                 // The first call was authorized at receipt. Recheck before even exposing the next tool's STARTED event.
                 if (!results.isEmpty())
                     authorized(run.state, () -> { check(run.state); stream.verifyStep(); return null; });
                 String result = request.feedback();
+                if (clarification) result = AiToolProtocol.result(Map.of("status", "DEFERRED"));
                 if (result == null) {
-                    var outcome = executeTool(run, stream, scene, request);
+                    var outcome = executeTool(run, stream, scene, request, formulaBatch);
                     // Reselecting a retained failure has no new invocation or transcript entry.
                     if (outcome == null) { complete(run, true, ""); return; }
                     result = outcome.modelResult();
                     finish |= outcome.terminal();
+                    if (formulaBatch && !AiToolProtocol.invalidResult(result)) {
+                        // Stop on a dataset preview error shared by the remaining candidates.
+                        if (scene.retainToolFailure(request.call().name(), result)) { complete(run, true, ""); return; }
+                        synchronized (run.state) {
+                            progress(run);
+                            var target = run.state.view;
+                            var candidate = scene.result(run.state.context, "", List.of(run.resultTools.getLast()), target.editorId(), target.draftVersion());
+                            if (scene.applicable(candidate)) { complete(run, true, ""); return; }
+                        }
+                        // Return the choices to the model, pairing every remaining, unexecuted call with a deferral.
+                        clarification = true;
+                    }
                 } else {
                     stream.result(result);
                 }
@@ -944,7 +959,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 for (var call : step.calls())
                     run.transcript.add(AiToolProtocol.Message.result(call, results.get(call.id())));
             }
-            if (finish) { complete(run, true, ""); return; }
+            if (finish || formulaBatch && !clarification) { complete(run, true, ""); return; }
             // The previous response/permit is already closed. Enqueue the next step, without waiting on this worker.
             var input = new AiToolProtocol.Input(run.transcript, run.task.input.tools());
             stream.send(input, () -> progress(run), text -> append(run, text), next -> toolStep(run, next), failure -> fail(run, failure));
@@ -955,7 +970,7 @@ public class AiConversationManage implements AiToolConversationFeature {
 
     /** Check the whole response before any of its tools touch business metadata. Called under the state lock. */
     private List<PreparedCall> prepareCalls(Run run, AiRuntimeManage.ToolStreaming stream, AiConversationScene scene,
-                                             List<AiToolProtocol.Call> calls) {
+                                             List<AiToolProtocol.Call> calls, boolean formulaBatch) {
         int maxCalls = scene.toolStepLimit().maxCallsPerStep();
         if (calls.size() > maxCalls || calls.size() > stream.maxToolSteps() - run.toolSteps) throw AiErrors.error("output_limit");
         var prepared = new ArrayList<PreparedCall>(calls.size());
@@ -963,36 +978,39 @@ public class AiConversationManage implements AiToolConversationFeature {
             var definition = run.task.input.tools().stream().filter(tool -> tool.name().equals(call.name()))
                     .findFirst().orElseThrow(() -> AiErrors.error("unsupported"));
             // A rejected or deferred SQL call may reuse its ID after correction. Executed calls cannot.
-            if (maxCalls > 1 && run.toolIds.contains(call.id())) throw AiErrors.error("output_limit");
+            if ((formulaBatch || scene.toolStepLimit() == AiToolProtocol.StepLimit.DATASET_SQL) && run.toolIds.contains(call.id())) throw AiErrors.error("output_limit");
             Map<String, String> arguments;
             try { arguments = AiToolProtocol.arguments(definition, call); }
             catch (AiErrors.Failure malformed) {
-                if (!"invalid".equals(malformed.safeCode())) throw malformed;
+                if (formulaBatch || !"invalid".equals(malformed.safeCode())) throw malformed;
                 String feedback = AiToolProtocol.correction(call, stream.recovery(), run.invalidRequests);
                 prepared.add(new PreparedCall(call, definition, Map.of(), null, feedback));
                 continue;
             }
             String canonical = call.name() + ":" + new TreeMap<>(arguments);
             String feedback = null;
-            if (calls.size() > 1 && (definition.retrySafety() != AiToolProtocol.RetrySafety.READ_ONLY
+            if (formulaBatch && (definition.retrySafety() != AiToolProtocol.RetrySafety.READ_ONLY || scene.proposedContent(call.name(), arguments) == null))
+                throw AiErrors.error("unsupported");
+            if (!formulaBatch && calls.size() > 1 && (definition.retrySafety() != AiToolProtocol.RetrySafety.READ_ONLY
                     || scene.proposedContent(call.name(), arguments) != null)) {
                 // A proposal submitted alongside a read cannot have incorporated that read's result.
                 feedback = AiToolProtocol.result(Map.of("status", "DEFERRED", "message",
                         AiPromptResources.section("conversation.md", "deferredCall")));
             }
             if (feedback == null && !run.retainedFailures.containsKey(canonical)) {
-                if (!run.toolIds.add(call.id()) || !run.toolRequests.add(canonical))
-                    throw AiErrors.error("output_limit");
+                if (formulaBatch) {
+                    if (run.toolRequests.contains(canonical)) throw AiErrors.error("output_limit");
+                } else if (!run.toolIds.add(call.id()) || !run.toolRequests.add(canonical)) throw AiErrors.error("output_limit");
             }
             prepared.add(new PreparedCall(call, definition, arguments, canonical, feedback));
         }
-        if (calls.size() > 1) prepared.sort(Comparator.comparingInt(request -> scene.toolBatchOrder(request.call().name())));
+        if (!formulaBatch && calls.size() > 1) prepared.sort(Comparator.comparingInt(request -> scene.toolBatchOrder(request.call().name())));
         return prepared;
     }
 
     private record CompletedCall(String modelResult, boolean terminal) {}
 
-    private CompletedCall executeTool(Run run, AiRuntimeManage.ToolStreaming stream, AiConversationScene scene, PreparedCall request) {
+    private CompletedCall executeTool(Run run, AiRuntimeManage.ToolStreaming stream, AiConversationScene scene, PreparedCall request, boolean formulaBatch) {
         var call = request.call();
         var arguments = request.arguments();
         var definition = request.definition();
@@ -1004,7 +1022,17 @@ public class AiConversationManage implements AiToolConversationFeature {
             Tool previous = run.retainedFailures.get(canonical);
             if (previous != null) {
                 run.resultTools.add(previous);
+                if (formulaBatch) {
+                    String feedback = scene.modelToolResult(previous.name(), previous.result());
+                    stream.result(feedback);
+                    return new CompletedCall(feedback, false);
+                }
                 return null;
+            }
+            if (formulaBatch) {
+                // Later alternatives may be skipped after a pass or clarification. Reserve only actual executions.
+                run.toolIds.add(call.id());
+                run.toolRequests.add(canonical);
             }
             run.toolSteps++;
         }
@@ -1030,12 +1058,13 @@ public class AiConversationManage implements AiToolConversationFeature {
             modelResult = scene.modelToolResult(call.name(), result);
             stream.result(modelResult);
             retained = scene.retainToolFailure(call.name(), result);
-            if (AiToolProtocol.invalidResult(result)) {
+            // Alternatives already belong to this reply. Testing another one needs no model correction round.
+            if (!formulaBatch && AiToolProtocol.invalidResult(result)) {
                 if (!stream.recovery().correct(canonical)) {
                     if (!retained) throw AiErrors.error("invalid");
                     finish = true;
                 }
-            } else if (retained) finish = true;
+            } else if (!formulaBatch && retained) finish = true;
         } catch (RuntimeException failure) {
             if (!(failure instanceof AiErrors.Failure known) || !Set.of("forbidden", "scope_changed", "conflict").contains(known.safeCode()))
                 toolEvent(run, call, "FAILED", arguments, result, failure instanceof AiErrors.Failure reason ? reason.safeCode() : "upstream_failed");

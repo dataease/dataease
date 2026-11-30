@@ -11,14 +11,18 @@ async function backend(page, options = {}) {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     const json = (value) => route.fulfill({ json: value });
-    if (path.endsWith("/availability")) return json({ available: true });
+    if (path.endsWith("/availability"))
+      return json({ available: options.available ?? true });
     if (path.endsWith("/conversations")) {
       opening = req.postDataJSON();
       state.opens.push(opening);
-      if (options.manualSql)
+      if (options.openError)
         return route.fulfill({
-          status: 400,
-          json: { messageKey: "i18n_ai_calc_sql_manual" },
+          status: options.openError.status,
+          json: {
+            requestId: "0123456789abcdef0123456789abcdef",
+            ...options.openError.body,
+          },
         });
       return json({
         scene: opening.scene,
@@ -59,7 +63,7 @@ async function backend(page, options = {}) {
         executionId: "e1",
         status: "COMPLETED",
         cursor: 1,
-        events: [],
+        events: options.events ?? [],
         result,
       });
     }
@@ -210,6 +214,88 @@ test("manual aggregate validation reports the chart check for the current field"
   expect(state.opens).toHaveLength(0);
 });
 
+for (const [language, newField, label] of [
+  [
+    "zh-CN",
+    "新建计算字段",
+    "预览查询成功，未返回数据行。请在有数据时核对计算结果。",
+  ],
+  [
+    "tw",
+    "新計算欄位",
+    "預覽查詢成功，未傳回資料列。請在有資料時核對計算結果。",
+  ],
+  [
+    "en",
+    "Create a new calculated field",
+    "The preview query succeeded and returned no rows. Check the formula result when data is available.",
+  ],
+]) {
+  test("empty preview can be applied in " + language, async ({ page }) => {
+    const expression = "[orders_id] - [items_id]";
+    const state = await backend(page, {
+      expression,
+      validation: "NO_PREVIEW_ROWS",
+      events: [
+        {
+          type: "TOOL",
+          sequence: 1,
+          tool: {
+            callId: "proposal",
+            name: "propose_calc_field",
+            status: "SUCCEEDED",
+            parameters: { expression },
+            outcome: "NO_PREVIEW_ROWS",
+          },
+        },
+      ],
+    });
+    await page.goto("/?language=" + language);
+    await page.getByRole("button", { name: newField, exact: true }).click();
+    await page.getByTestId("dataset-sql-assistant-toggle").click();
+    await page
+      .getByTestId("dataset-sql-assistant-input")
+      .fill("Generate a formula");
+    await page.getByTestId("dataset-sql-assistant-send").click();
+    const drawer = page.locator(".calc-field-drawer");
+    await expect(drawer.locator(".suggestion-heading")).toContainText(label);
+    await drawer.locator(".assistant-process > summary").click();
+    await expect(drawer.locator(".tool-step > summary")).toContainText(label);
+    await expect(drawer.locator(".assistant-failure")).toHaveCount(0);
+    await drawer.locator(".suggestion-actions button").first().click();
+    await expect(drawer.locator(".cm-content")).toHaveText(expression);
+    expect(state.checks).toBe(1);
+    if (language === "zh-CN") {
+      await page.evaluate(() => {
+        window.manualPreviewValidation = "NO_PREVIEW_ROWS";
+      });
+      await drawer.getByRole("button", { name: "校验", exact: true }).click();
+      await expect(page.locator(".ed-message")).toContainText(label);
+      await drawer.getByTestId("dataset-sql-assistant-reference").click();
+      await ask(drawer.getByRole("complementary"), "解释这个公式");
+      expect(state.opens[1].sql).toBe(expression);
+      expect(state.checks).toBe(2);
+    }
+  });
+}
+
+test("legacy empty preview failure retains its original application status", async ({
+  page,
+}) => {
+  await backend(page, {
+    validation: "PREVIEW_FAILED",
+    reason: "no_preview_rows",
+  });
+  const panel = await openAssistant(page, "计算字段助手");
+  await ask(panel, "按行计算差额");
+  await expect(panel.getByRole("alert")).toContainText(
+    "预览没有返回数据行，无法验证明细公式。"
+  );
+  await expect(
+    panel.getByRole("button", { name: "应用到当前草稿" })
+  ).toBeDisabled();
+});
+
 test("failed formulas support authorized copy and follow-up while manual validation uses only the editor", async ({
   page,
   context,
@@ -230,7 +316,11 @@ test("failed formulas support authorized copy and follow-up while manual validat
     drawer.getByText("请检查字段引用、函数和公式语法。")
   ).toBeVisible();
   await expect(drawer.locator("blockquote")).toHaveText("请检查字段名称。");
-  await expect(drawer.getByRole("article").getByText("[orders_id] - [items_id]", {exact: true})).toHaveCount(1);
+  await expect(
+    drawer
+      .getByRole("article")
+      .getByText("[orders_id] - [items_id]", { exact: true })
+  ).toHaveCount(1);
   await expect(
     drawer.getByRole("button", { name: "应用到当前草稿" })
   ).toBeDisabled();
@@ -351,30 +441,132 @@ test("cross mode sends the editor and canvas mode and applies the Calcite formul
   expect(state.opens[0].calcField.dataset.isCross).toBe(true);
 });
 
+test("the assistant can use a saved dataset whose source is absent from the authoring tree", async ({
+  page,
+}) => {
+  const state = await backend(page);
+  await page.goto("/?readOnlySource=1");
+  await page.getByRole("button", { name: "数据表关联", exact: true }).click();
+  await page.locator(".table-list .ds-list").click();
+  await expect(
+    page.getByRole("treeitem", { name: "Warehouse B" })
+  ).toBeVisible();
+  await expect(
+    page.getByRole("treeitem", { name: "Fixture MySQL" })
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "下一步，数据处理" }).click();
+  await page.getByRole("button", { name: "新建计算字段", exact: true }).click();
+  const drawer = page.locator(".calc-field-drawer");
+  await expect(
+    drawer.getByRole("button", { name: "计算字段助手" })
+  ).toBeVisible();
+  await drawer.getByRole("button", { name: "计算字段助手" }).click();
+  await ask(drawer.getByRole("complementary"), "生成订单公式");
+  await expect(drawer.getByText("预览校验通过", { exact: true })).toBeVisible();
+  expect(state.opens[0]).toMatchObject({
+    resourceId: "source",
+    calcField: { dataset: { id: "dataset" } },
+  });
+});
+
+test("the assistant can use a new dataset before its first save", async ({
+  page,
+}) => {
+  const state = await backend(page);
+  await page.goto("/?create=1");
+  const source = page
+    .locator(".table-list .list-item_primary")
+    .filter({ hasText: /^orders$/ });
+  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
+  await source.dispatchEvent("dragstart", { dataTransfer });
+  await page
+    .locator(".drag-mask_dataset")
+    .dispatchEvent("drop", { dataTransfer });
+  await source.dispatchEvent("dragend", { dataTransfer });
+  await page.getByRole("button", { name: "下一步，数据处理" }).click();
+  await page.getByRole("button", { name: "新建计算字段", exact: true }).click();
+  const drawer = page.locator(".calc-field-drawer");
+  await drawer.getByRole("button", { name: "计算字段助手" }).click();
+  await ask(drawer.getByRole("complementary"), "生成订单公式");
+  await expect(drawer.getByText("预览校验通过", { exact: true })).toBeVisible();
+  expect(state.opens[0].resourceId).toBe("source");
+  expect(state.opens[0].calcField.dataset.id).toBeNull();
+  expect(await page.evaluate(() => window.saved)).toBeUndefined();
+});
+
+test("a saved source with revoked read permission is denied when the user asks", async ({
+  page,
+}) => {
+  const state = await backend(page, {
+    openError: {
+      status: 403,
+      body: {
+        category: "FORBIDDEN",
+        messageKey: "i18n_ai_forbidden",
+        msg: "无权使用此 AI 功能或配置。",
+      },
+    },
+  });
+  await page.goto("/?readOnlySource=1");
+  await page.getByRole("button", { name: "新建计算字段", exact: true }).click();
+  const drawer = page.locator(".calc-field-drawer");
+  await drawer.getByRole("button", { name: "计算字段助手" }).click();
+  expect(state.opens).toHaveLength(0);
+  await ask(drawer.getByRole("complementary"), "生成订单公式");
+  await expect(drawer.getByText("无权使用此 AI 功能或配置。")).toBeVisible();
+  expect(state.opens).toHaveLength(1);
+  await expect(drawer.locator(".cm-content")).toHaveText("");
+});
+
+test("AI availability controls the calculated field entry for an otherwise supported dataset", async ({
+  page,
+}) => {
+  const state = await backend(page, { available: false });
+  await page.goto("/");
+  const availability = page.waitForResponse((response) =>
+    response.url().endsWith("/ai/availability")
+  );
+  await page.getByRole("button", { name: "新建计算字段", exact: true }).click();
+  await availability;
+  const drawer = page.locator(".calc-field-drawer");
+  await expect(
+    drawer.getByRole("button", { name: "计算字段助手" })
+  ).toHaveCount(0);
+  await expect(drawer.locator(".cm-content")).toBeVisible();
+  expect(state.opens).toHaveLength(0);
+});
+
 for (const search of ["nonMysql", "cross=1&sqlNode"]) {
   test(
     search + " retains manual formula editing and preview",
     async ({ page }) => {
       const sql = search.includes("sqlNode");
-      const state = await backend(page, { manualSql: sql });
+      const message = sql
+        ? "请先保存自定义 SQL 节点及其参数，或使用计算字段编辑器的手动校验。"
+        : "当前单源数据集暂不支持自动校验计算字段。自动校验支持单源 MySQL 和跨源 Calcite。请在计算字段编辑器中手动校验。";
+      const state = await backend(page, {
+        openError: {
+          status: 400,
+          body: {
+            category: "VALIDATION",
+            messageKey: sql
+              ? "i18n_ai_calc_sql_manual"
+              : "i18n_ai_calc_dialect_manual",
+            msg: message,
+          },
+        },
+      });
       await page.goto("/?" + search);
       await page
         .getByRole("button", { name: "新建计算字段", exact: true })
         .click();
       const drawer = page.locator(".calc-field-drawer");
       const assistant = drawer.getByRole("button", { name: "计算字段助手" });
-      if (sql) {
-        await assistant.click();
-        await drawer.locator("textarea").fill("生成公式");
-        await drawer.getByRole("button", { name: "发送", exact: true }).click();
-        await expect(
-          drawer.getByText(
-            "请先保存自定义 SQL 节点及其参数，或使用计算字段编辑器的手动校验。"
-          )
-        ).toBeVisible();
-      } else {
-        await expect(assistant).toHaveCount(0);
-      }
+      await expect(assistant).toBeVisible();
+      await assistant.click();
+      await ask(drawer.getByRole("complementary"), "生成公式");
+      await expect(drawer.getByRole("alert")).toContainText(message);
       await drawer.getByPlaceholder("请输入字段名称").fill("手动计算");
       await drawer.locator(".cm-content").fill("7 + 2");
       await drawer.getByRole("button", { name: "校验", exact: true }).click();
@@ -384,7 +576,7 @@ for (const search of ["nonMysql", "cross=1&sqlNode"]) {
           () => window.previewRequests.at(-1).allFields.at(-1).originName
         )
       ).toBe("7 + 2");
-      expect(state.opens).toHaveLength(sql ? 1 : 0);
+      expect(state.opens).toHaveLength(1);
     }
   );
 }
@@ -401,6 +593,7 @@ for (const [name, feedback, missing] of [
     true,
   ],
   ["validated expression", [{ outcome: "DETAIL_PASS" }], false],
+  ["empty preview", [{ outcome: "NO_PREVIEW_ROWS" }], false],
   ["legacy invalid expression", [{ result: '{"status":"INVALID"}' }], false],
 ]) {
   test(

@@ -46,6 +46,8 @@ export default {
     calc_sql_manual:
       'Save the custom SQL node and its parameters first, or use manual validation in the calculated-field editor.',
     no_preview_rows: 'The preview returned no rows to validate the detail formula.',
+    empty_preview:
+      'The preview query succeeded and returned no rows. Check the formula result when data is available.',
     aggregate_placeholder: 'Verify the aggregate result in a chart',
     calc_failed: 'Preview validation failed',
     copy_formula: 'Copy formula',
