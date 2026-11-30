@@ -36,6 +36,19 @@ import java.util.Objects;
 public final class CalcFieldPreviewRegression {
     public static void main(String[] args) throws Exception {
         new Translator().setMessageSource(new StaticMessageSource());
+        for (String formula : List.of("MONTH([Order date])", "EXTRACT(MONTH FROM [Order date])")) {
+            String bound = CalcFieldExpression.bind(formula, "plugin", name -> "Order date".equals(name) ? "102" : null);
+            if (!bound.equals(formula.replace("[Order date]", "[102]")))
+                throw new AssertionError("Independent plugin month syntax lost its field binding: " + bound);
+        }
+        for (String formula : List.of("VENDOR_MONTH([Order date])", "MONTH([Order date], 1)", "FROM_UNIXTIME([Order date])")) {
+            try {
+                CalcFieldExpression.bind(formula, "plugin", name -> "102");
+                throw new AssertionError("Unsupported plugin syntax was accepted: " + formula);
+            } catch (IllegalArgumentException expected) {
+                if (!"invalid_formula".equals(expected.getMessage())) throw expected;
+            }
+        }
         boolean mysql = List.of(args).contains("--mysql");
         var data = new DatasetDataManage();
         var schema = new DatasourceSchemaDTO();

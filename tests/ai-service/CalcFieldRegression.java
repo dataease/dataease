@@ -23,6 +23,8 @@ import io.dataease.dataset.manage.DatasetGroupManage;
 import io.dataease.dataset.manage.DatasetTableFieldManage;
 import io.dataease.dataset.manage.PermissionManage;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
+import io.dataease.extensions.datasource.api.PluginManageApi;
+import io.dataease.extensions.datasource.vo.DatasourceAiDialect;
 import io.dataease.extensions.datasource.vo.XpackPluginsDatasourceVO;
 import io.dataease.model.BusiNodeRequest;
 import io.dataease.model.BusiNodeVO;
@@ -63,6 +65,8 @@ final class CalcFieldRegression {
     private final CountDownLatch releaseHistoryReply = new CountDownLatch(1);
     volatile String connector = "mysql";
     private final XpackPluginsDatasourceVO ordersPlugin = new XpackPluginsDatasourceVO();
+    private static final String PLUGIN_DATE = "按年、月份分别分组；MONTH(date_column) 提取月份，返回 1 至 12。";
+    private volatile String pluginDate = PLUGIN_DATE;
     volatile String previewMode = "";
     private CountDownLatch datasetRead;
     private CountDownLatch releaseRead;
@@ -206,8 +210,8 @@ final class CalcFieldRegression {
                     if ("ABS([102])".equals(value)) throw new java.sql.SQLException("private-driver-value", "42883");
                     if ("1".equals(value)) return "DETAIL_PASS";
                 }
-                if (Set.of("calc-mysql", "calc-calcite", "calc-pg").contains(previewMode)) {
-                    boolean extract = !previewMode.equals("calc-mysql");
+                if (Set.of("calc-mysql", "calc-calcite", "calc-pg", "calc-plugin").contains(previewMode)) {
+                    boolean extract = previewMode.equals("calc-calcite") || previewMode.equals("calc-pg");
                     String expected = extract ? "EXTRACT(MONTH FROM [102])" : "MONTH([102])";
                     if (draft.getIsCross() != (previewMode.equals("calc-calcite") && !"orders-plugin".equals(connector)) || !expected.equals(value)) throw new AssertionError("preview dialect " + value);
                     return "DETAIL_PASS";
@@ -257,8 +261,15 @@ final class CalcFieldRegression {
         ordersPlugin.setType("orders-plugin");
         ordersPlugin.setName("Orders");
         ordersPlugin.setAiSqlBaseDialect("calcite");
+        var dialectRegistry = new PluginManageApi() {
+            @Override public List<XpackPluginsDatasourceVO> queryPluginDs() { return List.of(ordersPlugin); }
+            @Override public DatasourceAiDialect queryAiDialect(String type) {
+                if ("warehouse".equals(type)) return new DatasourceAiDialect("Warehouse", null, "Use backticks.", pluginDate, true);
+                return PluginManageApi.super.queryAiDialect(type);
+            }
+        };
         return new AiCalcFieldScene(metadata, access, preview, new DatasetSqlSemanticTools(metadata, registry),
-                new AiQueryDialect(engine, () -> List.of(ordersPlugin)));
+                new AiQueryDialect(engine, dialectRegistry));
     }
 
     String respond(String mode, int step) throws Exception {
@@ -268,7 +279,7 @@ final class CalcFieldRegression {
         }
         if ("calc-refresh-current".equals(mode))
             return step == 1 ? call("recheck", "revalidate_current_formula", "{}") : frame(Map.of("content", "已重新校验"), "stop");
-        if (Set.of("calc-mysql", "calc-calcite", "calc-pg").contains(mode)) {
+        if (Set.of("calc-mysql", "calc-calcite", "calc-pg", "calc-plugin").contains(mode)) {
             if (step == 1) return call("dates", "read_dialect_guide", "{\"topic\":\"date\"}");
             step--;
         }
@@ -319,6 +330,7 @@ final class CalcFieldRegression {
 
             case "calc-join" -> "[Other] + [Price]";
             case "calc-mysql" -> step == 1 ? "EXTRACT(MONTH FROM [Order date])" : "MONTH([Order date])";
+            case "calc-plugin" -> step == 1 ? "VENDOR_MONTH([Order date])" : "MONTH([Order date])";
             case "calc-pg" -> step == 1 && "pg".equals(connector) ? "ABS([Order date])"
                     : step == 1 ? "MONTH([Order date])" : "EXTRACT(MONTH FROM [Order date])";
             case "calc-calcite" -> step == 1 ? "MONTH([Order date])" : "EXTRACT(MONTH FROM [Order date])";
@@ -330,7 +342,7 @@ final class CalcFieldRegression {
             default -> formula;
         };
         return step == 1 || "calc-invalid".equals(mode) || "calc-exhaust".equals(mode)
-                || Set.of("calc-repair", "calc-db-repair", "calc-mysql", "calc-calcite", "calc-pg").contains(mode) && step == 2
+                || Set.of("calc-repair", "calc-db-repair", "calc-mysql", "calc-calcite", "calc-pg", "calc-plugin").contains(mode) && step == 2
                 ? call("formula-" + step, "propose_calc_field", JSON.writeValueAsString(Map.of("expression", candidate,
                         "name", "Double price", "groupType", "q", "deType", "3")))
                 : frame(Map.of("content", explanation), "stop");
@@ -1126,10 +1138,12 @@ final class CalcFieldRegression {
         record Example(String source, boolean cross, String dialect) {}
         for (var example : List.of(new Example("mysql", false, "mysql"), new Example("mysql", true, "calcite"),
                 new Example("API", false, "mysql"), new Example("orders-plugin", false, "calcite"),
-                new Example("pg", false, "pg"), new Example("orders-plugin", false, "pg"))) {
+                new Example("pg", false, "pg"), new Example("orders-plugin", false, "pg"),
+                new Example("warehouse", false, "plugin"), new Example("warehouse", true, "calcite"))) {
             connector = example.source();
             ordersPlugin.setAiSqlBaseDialect(example.dialect());
-            boolean extract = !"mysql".equals(example.dialect());
+            boolean independent = "plugin".equals(example.dialect());
+            boolean extract = !independent && !"mysql".equals(example.dialect());
             previewMode = "calc-" + example.dialect();
             mode.set(previewMode);
             requests.clear();
@@ -1153,23 +1167,35 @@ final class CalcFieldRegression {
             String date = guide.path("date").asText();
             if (!date.contains(extract ? "EXTRACT(MONTH FROM date_column)" : "MONTH(date_column)")
                     || date.contains("TO_CHAR(date_column, 'YYYY-MM')") != "pg".equals(example.dialect())
-                    || date.contains("FROM_UNIXTIME(") == extract || !date.contains("1 至 12"))
+                    || date.contains("FROM_UNIXTIME(") != "mysql".equals(example.dialect()) || !date.contains("1 至 12")
+                    || independent && !PLUGIN_DATE.equals(date))
                 throw new AssertionError("Wrong month reference for the calculated field: " + guide);
             byte[] apply = JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
                     "draftVersion", session.path("draftVersion").asText()));
             var checked = JSON.readTree(mvc.perform(post(path + "/check-application").contentType(MediaType.APPLICATION_JSON)
                     .content(apply)).andReturn().getResponse().getContentAsByteArray());
             if (!candidate.equals(checked.path("calcField"))) throw new AssertionError("Checked month formula changed on application");
-            if ("orders-plugin".equals(connector)) {
+            if ("orders-plugin".equals(connector) || independent) {
                 ordersPlugin.setAiSqlBaseDialect(null);
+                pluginDate = "Revised date reference.";
                 try {
                     mvc.perform(post(path + "/check-application").contentType(MediaType.APPLICATION_JSON).content(apply));
                     throw new AssertionError("A withdrawn dialect must invalidate the earlier formula");
                 } catch (jakarta.servlet.ServletException changed) {
                     if (!(changed.getCause() instanceof AiErrors.Failure failure) || !"scope_changed".equals(failure.safeCode())) throw changed;
-                } finally { ordersPlugin.setAiSqlBaseDialect(example.dialect()); }
+                } finally {
+                    ordersPlugin.setAiSqlBaseDialect(example.dialect());
+                    pluginDate = PLUGIN_DATE;
+                }
             }
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            if (independent) {
+                writable.set(false);
+                int previousRequests = requests.size();
+                try { expectDenied(mvc, opening); }
+                finally { writable.set(true); }
+                if (requests.size() != previousRequests) throw new AssertionError("A denied canvas reached the model");
+            }
         }
         connector = "pg";
         for (var example : Map.of("42501", "preview_permission_denied", "08006", "preview_connection_failed",

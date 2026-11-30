@@ -28,17 +28,24 @@ final class DatasetSqlGuide {
             var source = metadata.authorize(scope);
             var topic = arguments.get("topic");
             String example = EXAMPLES.get(topic);
-            if (example == null && !"date".equals(topic)) throw AiErrors.error("invalid");
+            if (example == null && !"date".equals(topic) && !"identifiers".equals(topic)) throw AiErrors.error("invalid");
             var dialect = dialects.resolve(source.type(), scope.isCross());
             if (!dialect.supported()) return AiToolProtocol.result(unsupported(dialect));
 
             var guide = new LinkedHashMap<String, String>();
             guide.put("dialect", dialect.displayName());
             guide.put("topic", topic);
+            if (example == null) {
+                guide.put(topic, "date".equals(topic) ? dialect.date() : dialect.identifiers());
+                return AiToolProtocol.result(guide);
+            }
             guide.put("rules", RULES);
             guide.put("identifiers", dialect.identifiers());
-            if ("date".equals(topic) || "monthly".equals(topic)) guide.put("date", dialect.date());
-            if ("monthly".equals(topic)) example = example.replace("{{month_bucket}}", dialect.monthBucket());
+            if ("monthly".equals(topic)) {
+                guide.put("date", dialect.date());
+                String bucket = dialect.monthBucket();
+                example = bucket == null ? null : example.replace("{{month_bucket}}", bucket);
+            }
             if (example != null) guide.put("example", example);
             return AiToolProtocol.result(guide);
         });

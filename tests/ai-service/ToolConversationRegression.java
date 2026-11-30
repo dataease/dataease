@@ -549,6 +549,7 @@ public final class ToolConversationRegression {
             }
             reads.clear(); readTargets.clear();
             DatasetSqlDialectRegression.main(new String[0]);
+            DatasetSqlDialectSessionRegression.main(new String[0]);
             sent.clear();
             mode.set("dataset-tool-detail");
             var detailOpening = post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
