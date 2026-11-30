@@ -13,7 +13,7 @@ import java.util.Set;
 /** Selects the query reference for the engine that executes a dataset query. */
 @Component
 public final class AiQueryDialect {
-    private static final Set<String> ADAPTERS = Set.of("mysql", "calcite");
+    private static final Set<String> ADAPTERS = Set.of("mysql", "calcite", "pg");
     private final EngineManage engines;
     private final PluginManageApi plugins;
 
