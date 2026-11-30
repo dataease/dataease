@@ -69,12 +69,10 @@ const query = () => ({
   preset: preset.value,
   management: true
 })
-const label = (category: MaterialCategory) =>
-  category.id === null
-    ? t('material.all')
-    : category.id === '0'
-    ? t('material.uncategorized')
-    : category.name
+const label = (category: MaterialCategory) => {
+  if (category.id === null) return t('material.all')
+  return category.id === '0' ? t('material.uncategorized') : category.name
+}
 const canEditCategory = (category: MaterialCategory) =>
   canEditCustomMaterials.value && category.id !== null && category.id !== '0'
 const categoryMenuVisible = (visible: boolean, category: MaterialCategory) => {

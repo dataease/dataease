@@ -10,6 +10,7 @@ import {
   type MaterialCategory,
   type MaterialContext
 } from '@/api/material'
+import { getErrorMessage } from '@/config/axios/error'
 import { useI18n } from '@/hooks/web/useI18n'
 
 const props = withDefaults(
@@ -121,12 +122,7 @@ const processQueue = async () => {
       } catch (error) {
         if (!controller.signal.aborted && rows.includes(current)) {
           current.status = 'failure'
-          current.error =
-            error instanceof Error
-              ? error.message
-              : typeof error === 'string'
-              ? error
-              : t('material.upload_failed')
+          current.error = getErrorMessage(error, t('material.upload_failed'))
         }
       } finally {
         if (!loadingThumbnail) controllers.delete(current.key)
@@ -200,12 +196,7 @@ const finish = async () => {
         uploaded.name = newName
         row.categoryId = categoryId.value
       } catch (error) {
-        row.error =
-          error instanceof Error
-            ? error.message
-            : typeof error === 'string'
-            ? error
-            : t('commons.save_failed')
+        row.error = getErrorMessage(error, t('commons.save_failed'))
         failed = true
       }
     }
