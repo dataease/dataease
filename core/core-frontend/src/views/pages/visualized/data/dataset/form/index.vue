@@ -1566,24 +1566,37 @@ const verify = () => {
 
 const isDragging = ref(false)
 
+let dragContainer: Element | null = null
+let dragBodyStyle: { cursor: string; userSelect: string } | null = null
+
+const stopDrag = () => {
+  isDragging.value = false
+  document.body.style.cursor = dragBodyStyle?.cursor ?? ''
+  document.body.style.userSelect = dragBodyStyle?.userSelect ?? ''
+  document.body.classList.remove('de-dataset-resizing')
+  document.body.style.removeProperty('--de-dataset-resize-cursor')
+  dragContainer?.removeEventListener('mousemove', calculateWidth)
+  dragContainer?.removeEventListener('mousemove', calculateHeight)
+  dragContainer = null
+  dragBodyStyle = null
+  window.removeEventListener('mouseup', stopDrag)
+  window.removeEventListener('blur', stopDrag)
+}
+
 const startDrag = (cursor: string, moveHandler: (e: MouseEvent) => void) => {
-  document.querySelector('body').style.userSelect = 'none'
+  stopDrag()
+  dragContainer = document.querySelector('.dataset-db')
+  dragBodyStyle = {
+    cursor: document.body.style.cursor,
+    userSelect: document.body.style.userSelect
+  }
+  document.body.style.userSelect = 'none'
   document.body.style.cursor = cursor
   document.body.classList.add('de-dataset-resizing')
   document.body.style.setProperty('--de-dataset-resize-cursor', cursor)
-  document.querySelector('.dataset-db').addEventListener('mousemove', moveHandler)
-  window.addEventListener('mouseup', mouseupDrag)
-}
-const mouseupDrag = () => {
-  isDragging.value = false
-  document.querySelector('body').style.userSelect = 'auto'
-  document.body.style.cursor = ''
-  document.body.classList.remove('de-dataset-resizing')
-  document.body.style.removeProperty('--de-dataset-resize-cursor')
-  const dom = document.querySelector('.dataset-db')
-  dom.removeEventListener('mousemove', calculateWidth)
-  dom.removeEventListener('mousemove', calculateHeight)
-  window.removeEventListener('mouseup', mouseupDrag)
+  dragContainer?.addEventListener('mousemove', moveHandler)
+  window.addEventListener('mouseup', stopDrag)
+  window.addEventListener('blur', stopDrag)
 }
 
 const mousedownDrag = () => {
@@ -1667,6 +1680,7 @@ const getSingleVal = () => {
 }
 
 onBeforeUnmount(() => {
+  stopDrag()
   window.removeEventListener('resize', handleResize)
 })
 const getSqlResultHeight = () => {
@@ -2124,7 +2138,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
       </span>
     </div>
     <dataset-table-details ref="tableDetails" />
-    <div class="container dataset-db" @mouseup="mouseupDrag">
+    <div class="container dataset-db">
       <p
         v-show="editorStep === 'relation' && !showLeft"
         class="arrow-right"
