@@ -721,7 +721,7 @@ const copyInfo = async val => {
           <el-button
             @click="drawerMainOpen"
             :plain="!!state.conditions.length"
-            :class="state.conditions.length ? 'filter-condition-button' : 'filter-button'"
+            :class="{ 'filter-condition-button': state.conditions.length }"
           >
             <template #icon>
               <Icon name="icon-filter">
