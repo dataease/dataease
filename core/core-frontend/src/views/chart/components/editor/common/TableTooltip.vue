@@ -24,8 +24,8 @@ const sortFunc = (sortParams: SortFuncParam) => {
   const data = cloneDeep(sortParams.data)
   return data.sort((a, b) => {
     // 总计行放最后
-    if (a['SUMMARY']) {
-      return 1
+    if (a.SUMMARY || b.SUMMARY) {
+      return Number(Boolean(a.SUMMARY)) - Number(Boolean(b.SUMMARY))
     }
     const field = sortParams.sortFieldId
     const aValue = a[field]
