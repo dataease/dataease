@@ -157,9 +157,9 @@ sequenceDiagram
 
 ## 数据集计算字段助手
 
-作者新建或编辑数据集计算字段时，计算字段抽屉与 SQL 编辑器均按 `/ai/availability` 的结果显示助手入口。提问时服务端检查数据源读取权限、已有数据集的管理权限或新建数据集的目标目录权限。自动校验支持单源 MySQL 和跨源 Calcite，画布须由物理表或自定义 SQL 节点组成一棵关联树。方言未适配或画布未就绪时，助手提示原因，作者可以继续编辑并使用“校验”按钮。
+作者新建或编辑数据集计算字段时，计算字段抽屉与 SQL 编辑器均按 `/ai/availability` 的结果显示助手入口。提问时服务端检查数据源读取权限、已有数据集的管理权限或新建数据集的目标目录权限。自动校验按实际执行方言选择公式语法，画布须由物理表或自定义 SQL 节点组成一棵关联树。取月份和转换 Unix 时间戳时，计算字段场景通过 `read_dialect_guide` 读取与 SQL 编辑器共用的日期专题。方言未适配或画布未就绪时，助手提示原因，作者可以继续编辑并使用“校验”按钮。
 
-助手把候选公式中的字段和本字段参数绑定到实际 ID，在草稿副本上执行最多一行的预览。明细查询成功时建议可以应用，包括字段值为 `NULL`、空文本或查询返回零行。零行时界面会提示没有样本可核对。聚合公式在数据集预览中使用占位值，实际结果需在图表的分组粒度下验证。模型收到校验状态和原因，预览行留在业务服务中。支持的数值、文本、日期和聚合写法，以及文本常量的字符限制见[计算字段场景指令](../../core/core-backend/src/main/resources/ai/prompts/editor-calc-field.md)和[公式解析器](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/CalcFieldExpression.java)。
+助手把候选公式中的字段和本字段参数绑定到实际 ID，在草稿副本上执行最多一行的预览。明细查询成功时建议可以应用，包括字段值为 `NULL`、空文本或查询返回零行。零行时界面会提示没有样本可核对。聚合公式在数据集预览中使用占位值，实际结果需在图表的分组粒度下验证。模型收到校验状态和原因，预览行留在业务服务中。字段和参数引用、支持的公式语法及文本常量限制见[计算字段场景指令](../../core/core-backend/src/main/resources/ai/prompts/editor-calc-field.md)和[公式解析器](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/CalcFieldExpression.java)。
 
 点击“应用”会回填抽屉中的公式草稿。新字段还可采用建议的名称、维度或度量分组及数据类型，作者手动设置过的属性优先。编辑已有字段时保留其属性。点击“确认”将字段更新到数据集草稿，保存数据集后生效。仅要求复核时，助手校验发问时编辑器里的公式并报告结果。追问历史校验时，助手读取当时的记录。[计算字段编辑器](../../core/core-frontend/src/views/visualized/data/dataset/form/CalcFieldEdit.vue) · [场景与预览校验](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/AiCalcFieldScene.java)
 

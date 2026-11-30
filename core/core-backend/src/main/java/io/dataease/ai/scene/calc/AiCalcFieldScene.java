@@ -1,5 +1,6 @@
 package io.dataease.ai.scene.calc;
 
+import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.engine.conversation.AiConversationScene;
 import io.dataease.ai.engine.runtime.AiToolProtocol;
 import io.dataease.ai.tool.AiTool;
@@ -19,10 +20,12 @@ public class AiCalcFieldScene implements AiConversationScene {
     private static final String INSTRUCTION = AiPromptResources.read("editor-calc-field.md");
     private static final String REVALIDATE = "revalidate_current_formula";
     private static final AiToolProtocol.Definition CURRENT_FORMULA = AiTool.readOnly("tools/editor.md", REVALIDATE);
+    private static final String READ_GUIDE = "read_dialect_guide";
+    private static final AiToolProtocol.Definition GUIDE = AiTool.readOnly("tools/editor.md", READ_GUIDE, "topic");
     private static final String PROPOSE = "propose_calc_field";
     private static final AiToolProtocol.Definition TOOL = AiTool.readOnly("tools/editor.md", PROPOSE, "expression", "name", "groupType", "deType");
     private record Draft(long target, String dataset, List<ResourceRevision> sources, Map<Long, CalcFieldAccess.Column> columns,
-                         CalcFieldAccess.Grant grant, boolean preserveType, String currentExpression) implements SceneState { }
+                         CalcFieldAccess.Grant grant, AiQueryDialect.Dialect dialect, boolean preserveType, String currentExpression) implements SceneState { }
 
     private final io.dataease.ai.tool.sql.AiSqlStaticValidator sqlValidator = new io.dataease.ai.tool.sql.AiSqlStaticValidator();
 
@@ -30,13 +33,15 @@ public class AiCalcFieldScene implements AiConversationScene {
     public void close() { sqlValidator.close(); }
 
     private final AiDatasourceTools metadata;
+    private final AiQueryDialect dialects;
     private final DatasetSqlSemanticTools semanticTools;
     private final CalcFieldAccess access;
     private final DatasetDataManage preview;
 
     public AiCalcFieldScene(AiDatasourceTools metadata, CalcFieldAccess access, DatasetDataManage preview,
-                            DatasetSqlSemanticTools semanticTools) {
+                            DatasetSqlSemanticTools semanticTools, AiQueryDialect dialects) {
         this.metadata = metadata;
+        this.dialects = dialects;
         this.semanticTools = semanticTools;
         this.access = access;
         this.preview = preview;
@@ -45,7 +50,7 @@ public class AiCalcFieldScene implements AiConversationScene {
     @Override public String code() { return "dataset-calc-field"; }
     @Override public List<Resource> resources() { return List.of(); }
     @Override public Context resolve(String resourceId, String input) { throw AiErrors.error("invalid"); }
-    @Override public List<AiToolProtocol.Definition> tools() { return List.of(TOOL, CURRENT_FORMULA); }
+    @Override public List<AiToolProtocol.Definition> tools() { return List.of(TOOL, CURRENT_FORMULA, GUIDE); }
     @Override public AiToolProtocol.StepLimit toolStepLimit() { return AiToolProtocol.StepLimit.CALC_FIELD; }
     @Override public boolean editorConversation() { return true; }
 
@@ -58,7 +63,8 @@ public class AiCalcFieldScene implements AiConversationScene {
             throw AiErrors.error("unsupported");
         var resource = metadata.resolve(editor.resourceId());
         boolean isCross = editor.isCross();
-        if (!isCross && !"mysql".equalsIgnoreCase(resource.type())) throw AiErrors.error("calc_dialect_manual");
+        var dialect = dialects.resolve(resource.type(), isCross);
+        if (!CalcFieldExpression.supportedDialect(dialect.adapter())) throw AiErrors.error("calc_dialect_manual");
         var scope = AiDatasourceTools.Scope.editor(resource.id(), resource.revision(), isCross);
         var draft = CalcFieldCanvas.copy(CalcFieldCanvas.json(input.dataset()));
         var canvas = new CalcFieldCanvas(metadata, scope, sqlValidator);
@@ -70,28 +76,31 @@ public class AiCalcFieldScene implements AiConversationScene {
         if (canvas.hasDraftSql && (!grant.hidden().isEmpty() || grant.rowRestricted())) throw AiErrors.error("calc_sql_manual");
         CalcFieldInputs.checkNodes(draft.getUnion().getFirst(), grant);
         var semantics = new CalcFieldSemantics(canvas, semanticTools);
-        var fields = new CalcFieldInputs(draft, input.fieldId(), grant, canvas.columns, semantics);
+        var fields = new CalcFieldInputs(draft, input.fieldId(), grant, canvas.columns, dialect.adapter(), semantics);
         var tableMeanings = semantics.tables();
         // This is the author-selected editor text, including unfinished input. Only tool candidates execute.
         String basis = Objects.toString(editor.sql(), "");
         String instruction = INSTRUCTION + "\n" + AiToolProtocol.result(Map.of(
-                "executionDialect", isCross ? "DataEase Calcite" : "MySQL", "fields", fields.projection,
+                "executionDialect", dialect.displayName(), "fields", fields.projection,
                 "tables", tableMeanings, "currentExpression", basis));
         String snapshot = CalcFieldCanvas.json(draft);
         // Bind every physical source revision. Discard the metadata caches after this open operation.
         var sources = canvas.sources.values().stream()
                 .map(s -> new ResourceRevision(s.resourceId(), s.revision(), isCross)).toList();
         String revision = AiPromptFingerprint.of(new Prompt(snapshot + CalcFieldCanvas.json(fields.projection) + CalcFieldCanvas.json(tableMeanings)
-                + CalcFieldCanvas.json(sources) + grant.savedVersion() + input.fieldId()));
+                + CalcFieldCanvas.json(sources) + CalcFieldCanvas.json(dialect) + grant.savedVersion() + input.fieldId()));
         return new Context(resource.id(), resource.name(), revision, instruction, null, isCross, null,
-                new Draft(input.fieldId(), snapshot, sources, Map.copyOf(canvas.columns), grant, Boolean.TRUE.equals(input.preserveType()),
+                new Draft(input.fieldId(), snapshot, sources, Map.copyOf(canvas.columns), grant, dialect, Boolean.TRUE.equals(input.preserveType()),
                         Objects.toString(input.currentExpression(), basis)));
     }
 
     @Override public void authorize(Context context) {
         var scope = (Draft) context.sceneState();
-        for (var source : scope.sources())
-            metadata.authorize(new AiDatasourceTools.Scope(source.id(), source.revision(), source.isCross()));
+        for (var source : scope.sources()) {
+            var current = metadata.authorize(new AiDatasourceTools.Scope(source.id(), source.revision(), source.isCross()));
+            if (source.id().equals(context.resourceId()) && !scope.dialect().equals(dialects.resolve(current.type(), source.isCross())))
+                throw AiErrors.error("scope_changed");
+        }
         var grant = access.grant(CalcFieldCanvas.copy(scope.dataset()), scope.columns(), scope.target());
         if (!grant.equals(scope.grant())) throw AiErrors.error("scope_changed");
     }
@@ -101,12 +110,16 @@ public class AiCalcFieldScene implements AiConversationScene {
         var clarification = new java.util.concurrent.atomic.AtomicReference<String>();
         return (name, args, active, deadline) -> {
             boolean current = REVALIDATE.equals(name);
-            if (!current && !PROPOSE.equals(name)) throw AiErrors.error("unsupported");
+            if (!current && !PROPOSE.equals(name) && !READ_GUIDE.equals(name)) throw AiErrors.error("unsupported");
             active.run();
             authorize(context);
             if (clarification.get() != null) return clarification.get();
+            if (READ_GUIDE.equals(name)) {
+                if (!"date".equals(args.get("topic"))) throw AiErrors.error("invalid");
+                return AiToolProtocol.result(Map.of("dialect", scope.dialect().displayName(), "date", scope.dialect().date()));
+            }
             var draft = CalcFieldCanvas.copy(scope.dataset());
-            var fields = new CalcFieldInputs(draft, scope.target(), scope.grant(), scope.columns(), null);
+            var fields = new CalcFieldInputs(draft, scope.target(), scope.grant(), scope.columns(), scope.dialect().adapter(), null);
             String expression = current ? scope.currentExpression() : args.get("expression");
             String fieldName = args.get("name");
             String group = args.get("groupType");
@@ -138,7 +151,7 @@ public class AiCalcFieldScene implements AiConversationScene {
             } catch (Exception failure) {
                 guard.run();
                 checkPreviewAccess(failure);
-                if (!isExpressionError(failure, context.isCross())) return verdict("PREVIEW_FAILED", "preview_unavailable", display);
+                if (!isExpressionError(failure, scope.dialect().adapter())) return verdict("PREVIEW_FAILED", "preview_unavailable", display);
                 // Only attribute a Provider error to this candidate if the same authorized preview
                 // succeeds with a neutral expression and all joins and siblings still present.
                 var baseline = CalcFieldCanvas.copy(snapshot);
@@ -169,9 +182,9 @@ public class AiCalcFieldScene implements AiConversationScene {
         }
     }
 
-    private static boolean isExpressionError(Exception failure, boolean isCross) {
+    private static boolean isExpressionError(Exception failure, String dialect) {
         for (Throwable e = failure; e != null; e = e.getCause()) {
-            if (isCross && e instanceof org.apache.calcite.sql.validate.SqlValidatorException) return true;
+            if ("calcite".equals(dialect) && e instanceof org.apache.calcite.sql.validate.SqlValidatorException) return true;
             if (e instanceof java.sql.SQLException sql) {
                 String state = sql.getSQLState();
                 // MySQL includes access denials in class 42. Accept only known expression diagnostics there.
