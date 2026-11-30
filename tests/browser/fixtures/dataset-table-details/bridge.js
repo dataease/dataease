@@ -81,6 +81,7 @@ const messages = {
   'dataset.field_details': '字段详情',
   'deDataset.search_fields': '搜索字段',
   'datasource.table_description': '源表备注',
+  'common.refresh': '刷新',
   'data_set.refresh_data': '刷新',
   'data_set.field_name': '字段名称',
   'data_set.field_type': '字段类型',
