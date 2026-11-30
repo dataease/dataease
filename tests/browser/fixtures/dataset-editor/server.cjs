@@ -126,7 +126,9 @@ const save=()=>{emit('save',{...props.sqlNode,sql:props.sqlNode.sql+' /* edited 
       {
         name: "boundaries",
         enforce: "pre",
-        resolveId(id) {
+        resolveId(id, importer) {
+          if (formalSql && id === "./service" && importer?.endsWith("/src/config/axios/index.ts"))
+            return aiBridge;
           if (id.endsWith("/AddSql.vue") && !formalSql)
             return dir + "/sql-stub.vue";
           if (
@@ -180,7 +182,6 @@ const save=()=>{emit('save',{...props.sqlNode,sql:props.sqlNode.sql+' /* edited 
           ? [
               ...[
                 "@/config/axios/error",
-                "@/config/axios",
                 "@/store/modules/user",
               ].map((find) => ({
                 find: new RegExp("^" + find + "$"),

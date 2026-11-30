@@ -82,7 +82,7 @@ for (const editor of ["SQL", "计算字段"]) {
       page.on("request", (request) => {
         if (
           request.method() === "POST" &&
-          request.url().endsWith("/executions")
+          new URL(request.url()).pathname.endsWith("/executions")
         )
           latest = request;
       });
@@ -154,10 +154,12 @@ for (const editor of ["SQL", "计算字段"]) {
       expect(await denied.text()).not.toContain("chargebacks");
       await panel.getByRole("button", { name: "新对话", exact: true }).click();
       await ask("新会话的步骤 1？", "新对话无此步骤");
+      const sessionUrl = new URL(latest.url());
+      sessionUrl.pathname = sessionUrl.pathname.replace(/\/executions$/, "");
       const close = page.waitForResponse(
         (response) =>
           response.request().method() === "DELETE" &&
-          response.url() === latest.url().replace(/\/executions$/, "")
+          response.url() === sessionUrl.href
       );
       await panel.getByRole("button", { name: "新对话", exact: true }).click();
       expect((await close).ok()).toBe(true);
@@ -209,7 +211,7 @@ test("手动重答后的澄清沿用原失败预览，即使同一草稿已另�
   const panel = page.getByTestId("dataset-sql-assistant-panel");
   const openings = [];
   page.on("request", (request) => {
-    if (request.method() === "POST" && request.url().endsWith("/conversations"))
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/conversations"))
       openings.push(request.postDataJSON());
   });
   await panel.getByRole("textbox").fill("解释刚才手动预览的问题");

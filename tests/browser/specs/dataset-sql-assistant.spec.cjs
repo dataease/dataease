@@ -185,6 +185,28 @@ async function backend(page, options = {}) {
   });
   return state;
 }
+test("the editor uses one route for its first request, follow-up reads and close", async ({ page }) => {
+  const calls = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith("/fixture-api/ai/conversations"))
+      calls.push({ method: request.method(), url });
+  });
+  await backend(page);
+  await enter(page);
+  await expand(page);
+  await ask(page);
+  await expect(control(page, "apply")).toBeVisible();
+  await closeEditor(page);
+  await expect.poll(() => calls.some(call => call.method === "DELETE")).toBe(true);
+  expect(calls[0].url.pathname).toBe("/fixture-api/ai/conversations");
+  const route = calls[0].url.searchParams.get("de_ai_route");
+  expect(route).toMatch(/^[\da-f-]{36}$/);
+  expect(calls.every(call => call.url.searchParams.get("de_ai_route") === route)).toBe(true);
+  const events = calls.find(call => call.url.pathname.endsWith("/events"));
+  expect(events.url.searchParams.get("after")).toBe("0");
+});
+
 test("clarification accepts keyboard input and one choice on the current question", async ({ page }) => {
   const state = await backend(page, { explain: true, answer: "您想查询哪些数据？\n1. 订单数量\n2. 销售金额" });
   await enter(page);
@@ -1154,7 +1176,7 @@ async function checkCompletedSqlProcess(page, searchTool) {
   };
   const field = "last_authorized_field";
   let reads = 0;
-  await page.route("**/tools/4", (route) => {
+  await page.route("**/tools/4?*", (route) => {
     reads++;
     return route.fulfill({
       json: {

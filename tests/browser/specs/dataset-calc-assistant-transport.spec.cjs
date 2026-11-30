@@ -29,12 +29,15 @@ async function openEditor(page, editor) {
 }
 async function start(page, editor, question, intercept) {
   const frames = [],
-    operations = [];
-  page.on("websocket", (socket) =>
-    socket.on("framereceived", (frame) => frames.push(String(frame.payload)))
-  );
+    operations = [],
+    socketUrls = [];
+  page.on("websocket", (socket) => {
+    if (platformSocket.test(socket.url())) socketUrls.push(socket.url());
+    socket.on("framereceived", (frame) => frames.push(String(frame.payload)));
+  });
   if (intercept)
     await page.routeWebSocket(platformSocket, (socket) => {
+      socketUrls.push(socket.url());
       const upstream = socket.connectToServer();
       upstream.onMessage((message) =>
         intercept(socket, upstream, message, frames)
@@ -54,7 +57,14 @@ async function start(page, editor, question, intercept) {
     .toBe(true);
   await control(page, "input").fill(question);
   await control(page, "send").click();
-  return { panel: control(page, "panel"), frames, operations };
+  return { panel: control(page, "panel"), frames, operations, socketUrls };
+}
+function expectSharedRoute(operations, socketUrls) {
+  expect(socketUrls.length).toBeGreaterThan(0);
+  const route = new URL(socketUrls[0]).searchParams.get("de_ai_route");
+  expect(route).toMatch(/^[\da-f-]{36}$/);
+  for (const url of [...socketUrls, ...operations.map(request => request.url())])
+    expect(new URL(url).searchParams.get("de_ai_route")).toBe(route);
 }
 const requests = (operations, method, suffix) =>
   operations.filter(
@@ -90,7 +100,7 @@ for (const editor of ["SQL", "计算字段", "SQL gap"]) {
             socket.send(message);
           }
         });
-      const { panel, frames, operations } = await start(
+      const { panel, frames, operations, socketUrls } = await start(
         page,
         editor,
         "解释这个表达式",
@@ -112,6 +122,7 @@ for (const editor of ["SQL", "计算字段", "SQL gap"]) {
         ).length
       ).toBeGreaterThanOrEqual(2);
       await endConversation(page);
+      expectSharedRoute(operations, socketUrls);
     }
   );
 }
@@ -128,7 +139,7 @@ for (const scenario of ["reconnect", "completed offline", "grace expired"]) {
         recovered ? route.continue() : route.abort("internetdisconnected")
       );
       const expired = scenario === "grace expired";
-      const { panel, operations } = await start(
+      const { panel, operations, socketUrls } = await start(
         page,
         scenario === "reconnect" ? "计算字段" : "SQL",
         expired ? "hold beyond grace" : "解释这个表达式",
@@ -186,6 +197,7 @@ for (const scenario of ["reconnect", "completed offline", "grace expired"]) {
       expect(requests(operations, "POST", "/executions")).toHaveLength(1);
       expect(requests(operations, "GET", "/events").length).toBeGreaterThan(0);
       await endConversation(page);
+      expectSharedRoute(operations, socketUrls);
     }
   );
 }

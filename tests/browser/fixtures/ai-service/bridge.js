@@ -45,6 +45,8 @@ const send = async (method, option) => {
   const body = await response.text()
   return { data: body ? JSON.parse(body) : undefined }
 }
+// The editor fixture keeps the product request builder and replaces only its network service.
+export const service = option => send(option.method.toUpperCase(), option)
 export default Object.fromEntries(
   ['get', 'post', 'put', 'delete'].map((method) => [
     method,
