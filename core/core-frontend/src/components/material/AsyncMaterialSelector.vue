@@ -3,15 +3,15 @@ import { defineAsyncComponent, defineComponent, h, shallowRef } from 'vue'
 import { ElButton } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
 
-const createExtension = () =>
+const createSelector = () =>
   defineAsyncComponent({
-    loader: () => import('virtual:dataease-material'),
+    loader: () => import('./MaterialSelector.vue'),
     loadingComponent: defineComponent({
       inheritAttrs: false,
       setup() {
         const { t } = useI18n()
         return () =>
-          h('div', { class: 'material-extension-state', role: 'status' }, t('material.loading'))
+          h('div', { class: 'material-selector-state', role: 'status' }, t('material.loading'))
       }
     }),
     errorComponent: defineComponent({
@@ -19,7 +19,7 @@ const createExtension = () =>
       setup() {
         const { t } = useI18n()
         return () =>
-          h('div', { class: 'material-extension-state', role: 'alert' }, [
+          h('div', { class: 'material-selector-state', role: 'alert' }, [
             h('span', t('material.load_failed')),
             h(
               ElButton,
@@ -27,7 +27,7 @@ const createExtension = () =>
                 text: true,
                 type: 'primary',
                 onClick: () => {
-                  Extension.value = createExtension()
+                  Selector.value = createSelector()
                 }
               },
               () => t('material.retry')
@@ -36,15 +36,15 @@ const createExtension = () =>
       }
     })
   })
-const Extension = shallowRef(createExtension())
+const Selector = shallowRef(createSelector())
 </script>
 
 <template>
-  <Extension v-bind="$attrs" />
+  <Selector v-bind="$attrs" />
 </template>
 
 <style scoped>
-.material-extension-state {
+.material-selector-state {
   padding: 32px;
   color: var(--ed-text-color-secondary);
   text-align: center;

@@ -5,7 +5,7 @@ import ComponentButtonLabel from '@/components/visualization/ComponentButtonLabe
 import CommonGroup from '@/custom-component/component-group/CommonGroup.vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import eventBus from '@/utils/eventBus'
-import MaterialExtension from './MaterialExtension.vue'
+import AsyncMaterialSelector from './AsyncMaterialSelector.vue'
 import { isMaterialReference, useMaterialLibrary } from './useMaterialLibrary'
 
 const { t } = useI18n()
@@ -73,7 +73,7 @@ watch(editing, value => {
           </div>
         </el-tab-pane>
         <el-tab-pane v-if="available" :label="t('material.image_library')" name="images" lazy>
-          <MaterialExtension
+          <AsyncMaterialSelector
             :context="context"
             themes="dark"
             toolbar

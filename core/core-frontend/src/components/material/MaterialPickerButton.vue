@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import MaterialExtension from './MaterialExtension.vue'
+import AsyncMaterialSelector from './AsyncMaterialSelector.vue'
 import { isMaterialReference, useMaterialLibrary } from './useMaterialLibrary'
 import { useI18n } from '@/hooks/web/useI18n'
 
@@ -48,7 +48,7 @@ watch(available, value => {
     destroy-on-close
     append-to-body
   >
-    <MaterialExtension
+    <AsyncMaterialSelector
       :context="context"
       :themes="themes"
       @select="select"
