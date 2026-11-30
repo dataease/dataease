@@ -5,6 +5,7 @@ services:
       TZ: Asia/Shanghai
       DE_SYNC_AUTH_ENABLED: ${DE_SYNC_AUTH_ENABLED:-false}
       DE_SYNC_AUTH_SECRET: ${DE_SYNC_AUTH_SECRET:-}
+      JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:-} -XX:-UseBASE64Intrinsics"
     stop_signal: SIGTERM
     stop_grace_period: 15s
     container_name: dataease
