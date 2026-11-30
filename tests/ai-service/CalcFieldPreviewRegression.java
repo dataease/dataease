@@ -153,9 +153,11 @@ public final class CalcFieldPreviewRegression {
                     throw new AssertionError("preview must preserve a typed driver cause and expose a safe message", expected);
             }
             verifyMonths(data, schema);
+            verifyEpochTimestamps(data, schema);
             verifyPhoneMask(data, schema);
             verifyTextPreviews(data, schema);
             System.out.println("PASS " + (mysql ? "MySQL" : "H2 MySQL mode") + " and Calcite return months 2 and 11");
+            System.out.println("PASS manual and assistant previews convert Unix seconds and milliseconds on the single-source MySQL path");
             System.out.println("PASS " + (mysql ? "MySQL" : "H2 MySQL mode") + " and Calcite preview the expected masked phone");
             System.out.println("PASS JDBC and Calcite distinguish NULL, empty text, zero rows and query errors in both preview paths");
             System.out.println("PASS JDBC preview distinguishes direct/indirect aggregates, ordinary dash and failed query");
@@ -194,12 +196,7 @@ public final class CalcFieldPreviewRegression {
             for (String invalid : List.of("'['", "']'", "'\\'", "'$'", "'('", "')'", "'\n'",
                     "'DE_CALC_FIELD_PLACEHOLDER_101'", "'-DENS-'", "'unfinished",
                     "LEFT([标签])", "RIGHT([标签], 3, 4)")) {
-                try {
-                    CalcFieldExpression.bind(invalid, cross, name -> "101");
-                    throw new AssertionError("Accepted an invalid text expression: " + invalid);
-                } catch (IllegalArgumentException expected) {
-                    if (!"invalid_formula".equals(expected.getMessage())) throw expected;
-                }
+                assertInvalidFormula(invalid, cross);
             }
             emptyDataset.set(true);
             verifyPreviewRows(data, draft, target, "NO_PREVIEW_ROWS", List.of());
@@ -256,6 +253,52 @@ public final class CalcFieldPreviewRegression {
             var row = (Map<?, ?>) ((List<?>) page.get("data")).getFirst();
             if (!"123****8901".equals(row.get(mask.getDataeaseName())))
                 throw new AssertionError("Wrong phone mask for " + (cross ? "Calcite" : "MySQL"));
+        }
+    }
+
+    private static void verifyEpochTimestamps(DatasetDataManage data, DatasourceSchemaDTO schema) throws Exception {
+        var seconds = field(101, 0, "epoch_s");
+        seconds.setDataeaseName("epoch_s");
+        var millis = field(102, 0, "epoch_ms");
+        millis.setDataeaseName("epoch_ms");
+        ReflectionTestUtils.setField(data, "datasetSQLManage", new DatasetSQLManage() {
+            @Override public Map<String, Object> getUnionSQLForEdit(DatasetGroupInfoDTO dto, ChartExtRequest request) {
+                return Map.of("sql", "SELECT 1718452800 AS epoch_s, 1718452800000 AS epoch_ms", "field", List.of(seconds, millis),
+                        "dsMap", Map.of(11L, schema), "isFullJoin", false);
+            }
+        });
+        var target = field(202, 2, "");
+        target.setDeType(1);
+        target.setDeExtractType(1);
+        var draft = new DatasetGroupInfoDTO();
+        draft.setIsCross(false);
+        draft.setPreviewFieldId(target.getId());
+        draft.setAllFields(List.of(seconds, millis, target));
+        String datetime = null;
+        var ids = Map.of("秒", "101", "毫秒", "102");
+        for (String formula : List.of("FROM_UNIXTIME([秒])", "FROM_UNIXTIME([毫秒] / 1000)")) {
+            target.setOriginName(CalcFieldExpression.bind(formula, false, ids::get));
+            assertVerdict(data, draft, target.getId(), "DETAIL_PASS");
+            var manual = data.previewDataWithLimit(draft, 0, 1, false, false);
+            if (!"DETAIL_PASS".equals(manual.get("validation"))) throw new AssertionError("Manual timestamp validation failed");
+            var rows = (List<?>) ((Map<?, ?>) manual.get("data")).get("data");
+            String value = (String) ((Map<?, ?>) rows.getFirst()).get(target.getDataeaseName());
+            if (value == null || !value.startsWith("2024-06-") || value.length() < 19
+                    || datetime != null && !value.startsWith(datetime))
+                throw new AssertionError("Wrong timestamp conversion for " + formula + ": " + value);
+            datetime = value.substring(0, 19); // Fractional precision varies between integer and decimal arguments in MySQL.
+        }
+        assertInvalidFormula("FROM_UNIXTIME()", false);
+        assertInvalidFormula("FROM_UNIXTIME([秒], '%Y')", false);
+        assertInvalidFormula("FROM_UNIXTIME([秒])", true);
+    }
+
+    private static void assertInvalidFormula(String formula, boolean cross) {
+        try {
+            CalcFieldExpression.bind(formula, cross, name -> "101");
+            throw new AssertionError("Invalid formula passed binding for cross=" + cross + ": " + formula);
+        } catch (IllegalArgumentException expected) {
+            if (!"invalid_formula".equals(expected.getMessage())) throw expected;
         }
     }
 
