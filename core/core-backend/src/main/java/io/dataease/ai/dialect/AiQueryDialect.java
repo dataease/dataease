@@ -66,7 +66,7 @@ public final class AiQueryDialect {
         public String monthBucket() { return section("month_bucket"); }
 
         private String section(String key) {
-            return AiPromptResources.section("dialects/" + adapter + ".md", key);
+            return AiPromptResources.section("dialects/" + adapter + "/reference.md", key);
         }
     }
 }
