@@ -438,9 +438,9 @@ public final class ConversationSocketRegression {
                 int before = modelRequests.size();
                 browserSuite(service.getPort(), "dataset-calc-assistant-transport.spec.cjs");
                 int calls = modelRequests.size() - before;
-                if (calls != 10)
-                    throw new AssertionError("nine editor scenarios must make nine initial model requests and one explicit retry; actual: " + calls);
-                System.out.println("PASS both real editors, 9 scenarios: ten-second streams, zero connected progress GETs, gap repair, reconnect, offline completion, explicit retry, stop, new conversation and drawer close; 9 starts + 1 manual retry = 10 model requests");
+                if (calls != 11)
+                    throw new AssertionError("ten editor scenarios must make ten initial model requests and one explicit retry; actual: " + calls);
+                System.out.println("PASS both real editors, independent notifications, stream delivery, recovery and cancellation; 10 starts + 1 manual retry = 11 model requests");
             }
             System.out.println("PASS authenticated HTTP/STOMP, ten-second controlled generation, private tabs, foreign user and resource revocation");
         } finally { release.get().countDown(); resourceAllowed.set(true); client.stop(); service.stop(); service.destroy(); manage.destroy(); }

@@ -1,4 +1,5 @@
 const { test, expect } = require("@playwright/test");
+const { expectConversationRoute } = require("../fixtures/dataset-editor/conversations.cjs");
 
 test.skip(
   !process.env.DATASET_ASSISTANT_BACKEND,
@@ -8,6 +9,8 @@ test.skip(
 const control = (page, name) =>
   page.getByTestId("dataset-sql-assistant-" + name);
 const platformSocket = /\/websocket\/.*\/websocket/;
+const conversationSocket = (url) =>
+  platformSocket.test(url.pathname) && url.searchParams.has("de_ai_route");
 
 async function openEditor(page, editor) {
   if (editor.startsWith("SQL")) {
@@ -32,11 +35,12 @@ async function start(page, editor, question, intercept) {
     operations = [],
     socketUrls = [];
   page.on("websocket", (socket) => {
-    if (platformSocket.test(socket.url())) socketUrls.push(socket.url());
+    if (!conversationSocket(new URL(socket.url()))) return;
+    socketUrls.push(socket.url());
     socket.on("framereceived", (frame) => frames.push(String(frame.payload)));
   });
   if (intercept)
-    await page.routeWebSocket(platformSocket, (socket) => {
+    await page.routeWebSocket(conversationSocket, (socket) => {
       socketUrls.push(socket.url());
       const upstream = socket.connectToServer();
       upstream.onMessage((message) =>
@@ -52,9 +56,6 @@ async function start(page, editor, question, intercept) {
   );
   await page.goto("/?sqlNode=1");
   await openEditor(page, editor);
-  await expect
-    .poll(() => frames.some((f) => f.includes("CONNECTED")))
-    .toBe(true);
   await control(page, "input").fill(question);
   await control(page, "send").click();
   return { panel: control(page, "panel"), frames, operations, socketUrls };
@@ -62,7 +63,7 @@ async function start(page, editor, question, intercept) {
 function expectSharedRoute(operations, socketUrls) {
   expect(socketUrls.length).toBeGreaterThan(0);
   const route = new URL(socketUrls[0]).searchParams.get("de_ai_route");
-  expect(route).toMatch(/^[\da-f-]{36}$/);
+  expectConversationRoute(route);
   for (const url of [...socketUrls, ...operations.map(request => request.url())])
     expect(new URL(url).searchParams.get("de_ai_route")).toBe(route);
 }
@@ -79,6 +80,88 @@ async function endConversation(page) {
   await page.getByRole("button", { name: "新对话", exact: true }).click();
   expect((await closed).ok()).toBe(true);
 }
+
+test("export and report notifications reconnect while the conversation upstream is unavailable", async ({ page }) => {
+  let aiAvailable = false;
+  let aiConnections = 0;
+  let disconnectAi;
+  const denied = [];
+  const notifications = [];
+  await page.route((url) => url.searchParams.has("de_ai_route"), (route) => {
+    if (aiAvailable) return route.continue();
+    denied.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ status: 503, body: "Conversation upstream unavailable" });
+  });
+  await page.routeWebSocket(platformSocket, (socket) => {
+    const upstream = socket.connectToServer();
+    const disconnect = () => {
+      socket.close();
+      upstream.close();
+    };
+    if (conversationSocket(new URL(socket.url()))) {
+      aiConnections++;
+      disconnectAi = disconnect;
+      return;
+    }
+    const subscriptions = new Map();
+    socket.onMessage((message) => {
+      upstream.send(message);
+      for (const frame of JSON.parse(String(message))) {
+        if (!frame.startsWith("SUBSCRIBE\n")) continue;
+        const dest = /^destination:(.+)$/m.exec(frame)[1];
+        subscriptions.set(dest, /^id:(.+)$/m.exec(frame)[1]);
+      }
+    });
+    notifications.push({
+      subscriptions,
+      disconnect,
+      deliver(topic, body) {
+        const dest = "/user/1/" + topic;
+        const id = subscriptions.get(dest);
+        expect(id).toBeTruthy();
+        const frame = `MESSAGE\ndestination:${dest}\nsubscription:${id}\nmessage-id:${body}\n\n${body}\0`;
+        socket.send("a" + JSON.stringify([frame]));
+      },
+    });
+  });
+  await page.route("**/fixture-api/ai/availability", (route) =>
+    route.fulfill({ json: { available: true } })
+  );
+  await page.goto("/?sqlNode=1");
+  await page.evaluate(async () => {
+    const { useEmitt } = await import("/bridge.ts");
+    window.receivedNotices = [];
+    for (const name of ["task-export-topic-call", "report-notice-call"]) {
+      useEmitt().emitter.on(name, (body) => window.receivedNotices.push([name, body]));
+    }
+  });
+  await expect.poll(() => notifications[0]?.subscriptions.size).toBe(2);
+  notifications[0].deliver("task-export-topic", "export-ready");
+  const received = () => page.evaluate(() => window.receivedNotices);
+  await expect.poll(received).toEqual([["task-export-topic-call", "export-ready"]]);
+  expect(denied).toEqual([]);
+  expect(aiConnections).toBe(0);
+
+  aiAvailable = true;
+  await openEditor(page, "SQL");
+  await control(page, "input").fill("解释这个表达式");
+  await control(page, "send").click();
+  await expect(control(page, "panel")).toContainText("星河", { timeout: 8000 });
+  expect(aiConnections).toBe(1);
+  aiAvailable = false;
+  disconnectAi();
+  notifications[0].disconnect();
+  await expect.poll(() => denied.length).toBeGreaterThan(0);
+  await expect.poll(() => notifications[1]?.subscriptions.size, { timeout: 10000 }).toBe(2);
+  notifications[1].deliver("report-notice", "report-ready");
+  await expect.poll(received).toEqual([
+    ["task-export-topic-call", "export-ready"],
+    ["report-notice-call", "report-ready"],
+  ]);
+  aiAvailable = true;
+  await endConversation(page);
+});
+
 for (const editor of ["SQL", "计算字段", "SQL gap"]) {
   test(
     editor +
