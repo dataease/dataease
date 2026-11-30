@@ -23,6 +23,3 @@ spring:
         physical-strategy:  io.dataease.config.DynamicCaseNamingStrategy
       ddl-auto: update
     show-sql: true
-
-quartz:
-    properties.org.quartz.scheduler.instanceId: AUTO

@@ -11,6 +11,7 @@ import io.dataease.datasource.provider.*;
 import io.dataease.datasource.server.DatasourceServer;
 import io.dataease.datasource.server.DatasourceTaskServer;
 import io.dataease.exception.DEException;
+import io.dataease.exportCenter.manage.ExportNodeIdentity;
 import io.dataease.extensions.datasource.dto.ConnectionObj;
 import io.dataease.extensions.datasource.dto.DatasetTableDTO;
 import io.dataease.extensions.datasource.dto.DatasourceDTO;
@@ -53,6 +54,8 @@ public class DatasourceSyncManage {
     private ScheduleManager scheduleManager;
     @Resource
     private DatasourceInvokeManage datasourceInvokeManage;
+    @Resource
+    private ExportNodeIdentity exportNodeIdentity;
 
 
     public void extractExcelData(CoreDatasource coreDatasource, String type) {
@@ -126,7 +129,7 @@ public class DatasourceSyncManage {
         try {
             DatasourceServer.UpdateType updateType = DatasourceServer.UpdateType.valueOf(coreDatasourceTask.getUpdateType());
             if (context != null) {
-                coreDatasourceRepository.updateQrtzInstanceById(context.getFireInstanceId(), datasourceId);
+                coreDatasourceRepository.updateQrtzInstanceById(exportNodeIdentity.currentInstanceId(), datasourceId);
             }
             if (coreDatasource.getType().equalsIgnoreCase("ExcelRemote")) {
                 extractedExcelData(taskId, coreDatasource, updateType, coreDatasourceTask.getSyncRate());
