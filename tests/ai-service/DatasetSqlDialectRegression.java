@@ -96,12 +96,22 @@ public final class DatasetSqlDialectRegression {
         } catch (AiErrors.Failure error) {
             if (!"invalid".equals(error.safeCode())) throw error;
         }
+        connector.set(DatasourceType.pg.getType());
+        var pgEditor = scene.resolve("11", "");
+        var postgres = monthlyGuide(scene, pgEditor);
+        String pgMonth = "TO_CHAR(date_column, 'YYYY-MM')";
+        checkDateReference(scene, pgEditor, pgMonth, "EXTRACT(MONTH FROM date_column)");
+        String pgExample = postgres.path("example").asText();
+        if (!postgres.path("identifiers").asText().contains("\"OrderDate\"")
+                || !pgExample.contains("SELECT " + pgMonth) || !pgExample.contains("GROUP BY " + pgMonth))
+            throw new AssertionError("PostgreSQL needs quoted identifiers and the same calendar month in SELECT and GROUP BY: " + postgres);
+        var nativeGuides = Map.of(DatasourceType.mysql, mysql, DatasourceType.pg, postgres);
         for (var type : DatasourceType.values()) {
             if (type == DatasourceType.folder) continue;
             connector.set(type.getType());
             boolean imported = List.of(DatasourceType.API, DatasourceType.Excel, DatasourceType.ExcelRemote).contains(type);
-            checkBinding(scene, false, type.getName(), imported ? DatasourceType.pg.getName() : type.getName(),
-                    type == DatasourceType.mysql ? mysql : null);
+            var execution = imported ? DatasourceType.pg : type;
+            checkBinding(scene, false, type.getName(), execution.getName(), nativeGuides.get(execution));
             checkBinding(scene, true, type.getName(), "Apache Calcite", calcite);
         }
         engineType.set("mysql");
@@ -115,6 +125,8 @@ public final class DatasetSqlDialectRegression {
         connector.set(plugin.getType());
         checkBinding(scene, false, plugin.getName(), plugin.getName(), null);
         plugin.setAiSqlBaseDialect("pg");
+        checkBinding(scene, false, plugin.getName(), plugin.getName(), postgres);
+        plugin.setAiSqlBaseDialect("unknown");
         checkBinding(scene, false, plugin.getName(), plugin.getName(), null);
         plugin.setAiSqlBaseDialect("calcite");
         checkBinding(scene, false, plugin.getName(), plugin.getName(), calcite);
