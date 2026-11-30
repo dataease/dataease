@@ -202,11 +202,33 @@ defineExpose({ open })
   display: flex;
   align-items: center;
   gap: 12px;
+  height: 56px;
+  /* 抵消表头增高的 10px，保持分割线相对位置不变。 */
+  margin-top: -10px;
+  box-sizing: border-box;
   border-bottom: 1px solid rgba(31, 35, 41, 0.15);
 
   .ed-tabs {
     flex: 1;
     min-width: 0;
+    align-self: stretch;
+
+    :deep(.ed-tabs__header),
+    :deep(.ed-tabs__nav-wrap),
+    :deep(.ed-tabs__nav-scroll),
+    :deep(.ed-tabs__nav),
+    :deep(.ed-tabs__item) {
+      height: 100%;
+    }
+
+    :deep(.ed-tabs__header) {
+      margin-bottom: 0;
+      align-items: stretch;
+    }
+
+    :deep(.ed-tabs__item) {
+      font-size: 14px;
+    }
 
     :deep(.ed-tabs__nav-wrap::after) {
       content: none;

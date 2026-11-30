@@ -27,3 +27,25 @@ test('table details uses a 16px refresh icon, a toolbar divider and single heade
   await expect(dialog.locator('th.ed-table__cell').first()).toHaveCSS('border-bottom-width', '1px')
   expect(errors).toEqual([])
 })
+
+test('table detail tabs and controls align like the dataset editor toolbar', async ({ page }) => {
+  await page.goto('/')
+  const dialog = page.getByRole('dialog')
+  const toolbar = dialog.locator('.table-details-toolbar')
+  const refresh = dialog.getByRole('button', { name: '刷新' })
+
+  for (const name of ['数据预览', '字段详情']) {
+    const tab = dialog.getByRole('tab', { name })
+    await tab.click()
+    await expect(tab).toHaveCSS('font-size', '14px')
+    const boxes = await Promise.all([toolbar.boundingBox(), tab.boundingBox(), refresh.boundingBox()])
+    const [bar, tabBox, button] = boxes
+    expect(bar.height).toBe(56)
+    expect(Math.abs(tabBox.y + tabBox.height / 2 - button.y - button.height / 2)).toBeLessThan(1)
+    expect(Math.abs(bar.y + bar.height - 1 - button.y - button.height - 11.5)).toBeLessThan(1)
+    if (name === '字段详情') {
+      const input = await dialog.getByPlaceholder('搜索字段').boundingBox()
+      expect(Math.abs(input.y + input.height / 2 - button.y - button.height / 2)).toBeLessThan(1)
+    }
+  }
+})
