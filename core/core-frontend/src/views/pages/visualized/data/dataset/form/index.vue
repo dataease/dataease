@@ -1569,6 +1569,11 @@ const stopDrag = () => {
   dragBodyStyle = null
   window.removeEventListener('mouseup', stopDrag)
   window.removeEventListener('blur', stopDrag)
+  window.removeEventListener('mousemove', handleDragMoveGuard)
+}
+
+const handleDragMoveGuard = (e: MouseEvent) => {
+  if (e.buttons === 0) stopDrag()
 }
 
 const startDrag = (cursor: string, moveHandler: (e: MouseEvent) => void) => {
@@ -1585,10 +1590,11 @@ const startDrag = (cursor: string, moveHandler: (e: MouseEvent) => void) => {
   dragContainer?.addEventListener('mousemove', moveHandler)
   window.addEventListener('mouseup', stopDrag)
   window.addEventListener('blur', stopDrag)
+  window.addEventListener('mousemove', handleDragMoveGuard)
 }
 
 const mousedownDrag = (e: MouseEvent) => {
-  if (e.button !== 0) return
+  if (e.button !== 0 || e.ctrlKey) return
   startDrag('col-resize', calculateWidth)
   isDragging.value = true
 }
@@ -1613,7 +1619,7 @@ const calculateWidth = (e: MouseEvent) => {
 }
 
 const mousedownDragH = (e: MouseEvent) => {
-  if (e.button !== 0) return
+  if (e.button !== 0 || e.ctrlKey) return
   startDrag('row-resize', calculateHeight)
 }
 const calculateHeight = (e: MouseEvent) => {
