@@ -136,6 +136,8 @@ public final class ToolConversationRegression {
                 String content;
                 if (mode.get().startsWith("batch-")) {
                     content = DatasetSqlBatchRegression.respond(mode.get(), body);
+                } else if (mode.get().startsWith("formula-batch-")) {
+                    content = CalcFieldCorrectionBatchRegression.respond(mode.get().substring("formula-batch-".length()), sent.size());
                 } else if (mode.get().equals("editor-compaction")) {
                     content = EditorCompressionRegression.respond(body);
                 } else if (mode.get().equals("sql-field-history")) {
@@ -392,6 +394,11 @@ public final class ToolConversationRegression {
                     }
                     if (!Objects.equals(request.getDatasourceId(), 11L) || !request.getTableName().matches("AI_PROBE[234]?")) throw new AssertionError("field scope expanded");
                     reads.add("fields");
+                    var text = CalcFieldRegression.textCalculation(mode.get());
+                    if (text != null) {
+                        var field = new TableField(); field.setOriginName(text.column()); field.setFieldType("VARCHAR");
+                        yield List.of(field);
+                    }
                     if (Set.of("input-results", "dataset-tool-detail").contains(mode.get())) {
                         var fields = new ArrayList<TableField>();
                         for (int index = 0; index < 16; index++) { var value = new TableField(); value.setOriginName("ID" + index); value.setName("c".repeat(200)); value.setType("BIGINT"); fields.add(value); }
@@ -461,6 +468,7 @@ public final class ToolConversationRegression {
             fieldHistory.verify(manage, sent, reads, firstResourceAllowed);
             mode.set("general"); sent.clear(); reads.clear(); readTargets.clear();
             calculated.verify(manage, mvc, mode, sent, secondResourceAllowed);
+            CalcFieldCorrectionBatchRegression.verify(mvc, mode, sent, calculated);
             if ("1".equals(System.getenv("AI_EDITOR_COMPRESSION_BROWSER"))) {
                 mode.set("editor-compaction");
                 calculated.previewMode = "editor-compaction";
@@ -681,6 +689,8 @@ public final class ToolConversationRegression {
             } catch (jakarta.servlet.ServletException denied) {
                 if (!(denied.getCause() instanceof AiErrors.Failure)) throw denied;
             }
+            String sqlInstructions = AiPromptResources.read("editor-dataset-sql.md");
+            String sharedInstructions = AiPromptResources.read("editor-shared.md");
             for (var candidateSql : List.of("UPDATE AI_PROBE SET ID=2", "SELECT ID FROM AI_PROBE FOR UPDATE",
                     "SELECT ID FROM AI_PROBE; SELECT ID FROM AI_PROBE")) {
                 sent.clear();
@@ -688,8 +698,7 @@ public final class ToolConversationRegression {
                 var checked = terminal(mvc, start(mvc, editor, "Propose an editor query"));
                 for (var request : sent) {
                     String system = request.at("/messages/0/content").asText();
-                    if (!system.contains("回答语言") || !system.contains("自定义 SQL 编辑器")
-                            || system.contains("计算字段编辑器") || !system.contains("propose_sql"))
+                    if (!system.contains(sharedInstructions) || !system.contains(sqlInstructions) || system.contains("计算字段编辑器"))
                         throw new AssertionError("Rejected SQL proposals require both SQL and shared editor rules throughout validation");
                 }
                 if ("SQL_SUGGESTION".equals(checked.path("result").path("type").asText()))

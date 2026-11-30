@@ -311,10 +311,7 @@ const currentField = ref({
 const isCross = ref(false)
 let isUpdate = false
 const singleValData = ref(false)
-const currentDsId = computed(() => {
-  const [first] = datasetDrag.value.getNodeList()
-  return first?.datasourceId
-})
+const currentDsId = computed(() => canvasNodes.value[0]?.datasourceId)
 provide('singleVal', singleValData)
 provide('currentDsId', currentDsId)
 const fieldTypes = index => {
@@ -449,17 +446,6 @@ const dfsChild = arr => {
   })
 }
 
-const supportsCalcNode = (node: DatasetNode): boolean =>
-  (node.type === 'db' || node.type === 'sql') &&
-  (isCross.value || node.datasourceId === currentDsId.value) &&
-  (node.children || []).every(supportsCalcNode)
-const supportsCalcAssistant = computed(
-  () =>
-    canvasNodes.value.length === 1 &&
-    supportsCalcNode(canvasNodes.value[0]) &&
-    (isCross.value ||
-      findSource(state.dataSourceList, currentDsId.value)?.type?.toLowerCase() === 'mysql')
-)
 const getDsName = (id: string) => {
   return findSource(state.dataSourceList, id)?.name || ''
 }
@@ -1549,7 +1535,7 @@ const verify = () => {
         .then(result => {
           if (!query.isCurrent()) return
           if (result.validation === 'NO_PREVIEW_ROWS')
-            ElMessage.info(t('ai_conversation.no_preview_rows'))
+            ElMessage.info(t('ai_conversation.empty_preview'))
           else if (result.validation === 'AGGREGATE_PLACEHOLDER')
             ElMessage.info(t('ai_conversation.aggregate_placeholder'))
           else ElMessage.success(t('data_set.validation_succeeded'))
@@ -3144,19 +3130,13 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
     <template #header="{ titleId, titleClass }">
       <h2 :id="titleId" :class="titleClass">{{ calcTitle }}</h2>
       <DatasetEditorAssistant
-        v-if="
-          editCalcField &&
-          calcAssistantHost &&
-          calcEdit?.fieldForm.id &&
-          currentDsId &&
-          supportsCalcAssistant
-        "
+        v-if="editCalcField && calcAssistantHost && calcEdit"
         :host="calcAssistantHost"
         :editor-reserve="calcEditorMinimum + 12"
         :is-cross="isCross"
         :system-variable-names="[]"
-        :resource-id="String(currentDsId)"
-        :resource-label="getDsName(currentDsId)"
+        :resource-id="String(currentDsId ?? '')"
+        :resource-label="currentDsId ? getDsName(currentDsId) : ''"
         :draft-revision="calcEdit.formulaRevision"
         :read-draft="calcEdit.readFormula"
         :calc-field-draft="readCalcDraft"

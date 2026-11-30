@@ -217,6 +217,8 @@ npm --prefix tests/browser test -- --config=playwright.dataset-calc-assistant.co
 
 两组浏览器回归加载实际数据集 SQL 编辑器和计算字段抽屉，验证追问、工具明细、建议应用、停止、重答与重连。独立后台任务的幂等提交、撤销、结果读取、通知确认和原会话导入由下文的任务接口回归覆盖。
 
+计算字段的定向后端入口为 `uv run python tests/ai-service/run.py --recovery-tools --ai-classpath /path/to/current-runtime-classpath.txt`。受控模型覆盖候选公式顺序校验、同名字段澄清、建议应用、方言及画布限制。脚本随后运行 `CalcFieldPreviewRegression`，用合成数据在 H2 的 MySQL 兼容模式和 Calcite 上区分一行 SQL `NULL`、一行空文本、零行和执行错误，并核对文本公式的实际预览值。上面的 `playwright.dataset-calc-assistant.config.cjs` 覆盖入口可见性、手动校验、零行建议的应用以及三种界面语言的无样本提示。
+
 When reusing an older `CoreApplication.jar`, `--ai-classpath` may include current compiled SDK/dependency directories as well as jars. The runner prioritizes the compiled test/source overlay and those current directories before the packaged baseline. The installed license SDK must match the current parent version. No product Maven lifecycle or dependency download is performed by the runner.
 
 ## 独立后台任务回归

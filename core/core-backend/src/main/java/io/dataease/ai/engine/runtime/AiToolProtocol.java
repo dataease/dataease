@@ -21,10 +21,10 @@ public final class AiToolProtocol {
                 .maxNestingDepth(12).maxStringLength(65536).maxNumberLength(20).build());
     }
     public enum StepLimit {
-        DEFAULT(MAX_MODEL_STEPS), DATASET_SQL(12);
+        DEFAULT(MAX_MODEL_STEPS), CALC_FIELD(MAX_MODEL_STEPS), DATASET_SQL(12);
         public final int modelSteps;
         StepLimit(int modelSteps) { this.modelSteps = modelSteps; }
-        public int maxCallsPerStep() { return this == DATASET_SQL ? modelSteps - 1 : 1; }
+        public int maxCallsPerStep() { return this == DEFAULT ? 1 : modelSteps - 1; }
     }
     public enum RetrySafety { READ_ONLY, IDEMPOTENT, UNKNOWN }
     public record Definition(String name, String description, Map<String, String> parameters, RetrySafety retrySafety) {
