@@ -173,6 +173,7 @@ export default {
     validate_formula_object: '校验公式 {object}',
     search_registered_tables: '查找已登记的表 {object}',
     search_physical_tables: '查找物理表 {object}',
+    read_dialect_guide: '读取方言专题 {object}',
     read_sql_guide: '读取 SQL 指南 {object}',
     read_relations: '查找表关联 {object}',
     propose_sql: '生成 SQL {object}',

@@ -20,6 +20,14 @@
 
 最近一次回答的第 N 步用 last.N，第 A 次回答的第 N 步用 A.N。按其他线索查找时用 any；取最近一次匹配用 latest；按数据源查找用 `source:<确切数据源名>`；指定回答时填回答编号。
 
+## read_dialect_guide
+
+读取当前执行方言的查询专题，供计算字段编辑器选用函数和理解结果。
+
+## read_dialect_guide.topic
+
+提取月份或转换 Unix 时间戳填 date。
+
 ## revalidate_current_formula
 
 作者明确要求重新校验当前公式时，预览发问时固定的原公式。

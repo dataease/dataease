@@ -17,30 +17,34 @@ public final class CalcFieldExpression {
             "LTRIM", "RTRIM", "YEAR", "DAY", "DAYOFMONTH",
             "HOUR", "MINUTE", "SECOND", "MOD", "POWER", "SQRT", "SIGN");
     private final boolean sibling;
-    private final boolean isCross;
+    private final String dialect;
     private final String source;
     private final Function<String, String> references;
     private int position;
     private int tokens;
 
-    private CalcFieldExpression(String source, boolean isCross, Function<String, String> references, boolean sibling) {
+    private CalcFieldExpression(String source, String dialect, Function<String, String> references, boolean sibling) {
         this.sibling = sibling;
         this.source = source;
-        this.isCross = isCross;
+        this.dialect = dialect;
         this.references = references;
     }
 
-    public static String bind(String source, boolean isCross, Function<String, String> references) {
-        return bind(source, isCross, references, false);
+    static boolean supportedDialect(String dialect) {
+        return "mysql".equals(dialect) || "calcite".equals(dialect);
     }
 
-    static String bindSibling(String source, boolean isCross, Function<String, String> references) {
-        return bind(source, isCross, references, true);
+    public static String bind(String source, String dialect, Function<String, String> references) {
+        return bind(source, dialect, references, false);
     }
 
-    private static String bind(String source, boolean isCross, Function<String, String> references, boolean sibling) {
+    static String bindSibling(String source, String dialect, Function<String, String> references) {
+        return bind(source, dialect, references, true);
+    }
+
+    private static String bind(String source, String dialect, Function<String, String> references, boolean sibling) {
         if (source == null || source.isBlank() || source.length() > 2048) throw invalid();
-        var parser = new CalcFieldExpression(source, isCross, references, sibling);
+        var parser = new CalcFieldExpression(source, dialect, references, sibling);
         String result = parser.expression(0);
         if (parser.peek() != 0 || parser.position != source.length()) throw invalid();
         return result;
@@ -103,7 +107,7 @@ public final class CalcFieldExpression {
         }
         while (position < source.length() && (Character.isLetter(source.charAt(position)) || source.charAt(position) == '_')) position++;
         String function = source.substring(start, position).toUpperCase(Locale.ROOT);
-        if (isCross && function.equals("EXTRACT")) {
+        if ("calcite".equals(dialect) && function.equals("EXTRACT")) {
             require('(');
             requireWord("MONTH");
             requireWord("FROM");
@@ -111,7 +115,7 @@ public final class CalcFieldExpression {
             require(')');
             return "EXTRACT(MONTH FROM " + date + ")";
         }
-        if (!isCross && (function.equals("MONTH") || function.equals("FROM_UNIXTIME"))) {
+        if ("mysql".equals(dialect) && (function.equals("MONTH") || function.equals("FROM_UNIXTIME"))) {
             require('(');
             String argument = expression(depth + 1);
             require(')');

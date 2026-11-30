@@ -14,7 +14,7 @@ public final class AiPromptResources {
     private AiPromptResources() {}
 
     public static String read(String name) {
-        var resource = new ClassPathResource("ai/prompts/" + name);
+        var resource = new ClassPathResource("ai/prompts/" + name, AiPromptResources.class.getClassLoader());
         try {
             return resource.getContentAsString(StandardCharsets.UTF_8).strip();
         } catch (IOException failure) {

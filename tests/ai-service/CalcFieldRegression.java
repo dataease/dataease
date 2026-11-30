@@ -1,6 +1,7 @@
 package io.dataease.ai;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.scene.calc.AiCalcFieldScene;
 import io.dataease.ai.engine.conversation.AiConversationManage;
 import io.dataease.ai.scene.calc.CalcFieldAccess;
@@ -22,6 +23,7 @@ import io.dataease.dataset.manage.DatasetGroupManage;
 import io.dataease.dataset.manage.DatasetTableFieldManage;
 import io.dataease.dataset.manage.PermissionManage;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
+import io.dataease.extensions.datasource.vo.XpackPluginsDatasourceVO;
 import io.dataease.model.BusiNodeRequest;
 import io.dataease.model.BusiNodeVO;
 import io.dataease.resource.RootFolderCreatePermissionManage;
@@ -59,6 +61,8 @@ final class CalcFieldRegression {
     private CountDownLatch previewRelease;
     private final CountDownLatch awaitingHistoryStop = new CountDownLatch(1);
     private final CountDownLatch releaseHistoryReply = new CountDownLatch(1);
+    volatile String connector = "mysql";
+    private final XpackPluginsDatasourceVO calcitePlugin = new XpackPluginsDatasourceVO();
     volatile String previewMode = "";
     private CountDownLatch datasetRead;
     private CountDownLatch releaseRead;
@@ -191,9 +195,9 @@ final class CalcFieldRegression {
                     return "DETAIL_PASS";
                 }
                 if (Set.of("calc-mysql", "calc-calcite").contains(previewMode)) {
-                    boolean cross = previewMode.equals("calc-calcite");
-                    String expected = cross ? "EXTRACT(MONTH FROM [102])" : "MONTH([102])";
-                    if (draft.getIsCross() != cross || !expected.equals(value)) throw new AssertionError("preview dialect " + value);
+                    boolean extract = previewMode.equals("calc-calcite");
+                    String expected = extract ? "EXTRACT(MONTH FROM [102])" : "MONTH([102])";
+                    if (draft.getIsCross() != (extract && !"orders-plugin".equals(connector)) || !expected.equals(value)) throw new AssertionError("preview dialect " + value);
                     return "DETAIL_PASS";
                 }
                 if (previewMode.startsWith("calc-epoch-")) {
@@ -231,7 +235,18 @@ final class CalcFieldRegression {
                         "", true, "BIGINT", "", List.of(new ValueReference("P", "source paid")))), 0);
             }
         };
-        return new AiCalcFieldScene(metadata, access, preview, new DatasetSqlSemanticTools(metadata, registry));
+        var engine = new io.dataease.datasource.manage.EngineManage() {
+            @Override public io.dataease.dao.auto.entity.CoreDatasource getDeEngine() {
+                var source = new io.dataease.dao.auto.entity.CoreDatasource();
+                source.setType("mysql");
+                return source;
+            }
+        };
+        calcitePlugin.setType("orders-plugin");
+        calcitePlugin.setName("Orders");
+        calcitePlugin.setAiSqlBaseDialect("calcite");
+        return new AiCalcFieldScene(metadata, access, preview, new DatasetSqlSemanticTools(metadata, registry),
+                new AiQueryDialect(engine, () -> List.of(calcitePlugin)));
     }
 
     String respond(String mode, int step) throws Exception {
@@ -241,9 +256,15 @@ final class CalcFieldRegression {
         }
         if ("calc-refresh-current".equals(mode))
             return step == 1 ? call("recheck", "revalidate_current_formula", "{}") : frame(Map.of("content", "已重新校验"), "stop");
+        if (Set.of("calc-mysql", "calc-calcite").contains(mode)) {
+            if (step == 1) return call("dates", "read_dialect_guide", "{\"topic\":\"date\"}");
+            step--;
+        }
         if (mode.startsWith("calc-epoch-")) {
+            if (step == 1) return call("dates", "read_dialect_guide", "{\"topic\":\"date\"}");
+            if (mode.endsWith("unknown")) return frame(Map.of("content", "请确认时间戳单位是秒还是毫秒。"), "stop");
             String argument = mode.endsWith("seconds") ? "[更新时间]" : "[更新时间] / 1000";
-            return step == 1 ? call("datetime", "propose_calc_field", JSON.writeValueAsString(Map.of(
+            return step == 2 ? call("datetime", "propose_calc_field", JSON.writeValueAsString(Map.of(
                     "expression", "FROM_UNIXTIME(" + argument + ")", "name", "更新日期", "groupType", "d", "deType", "1")))
                     : frame(Map.of("content", "已转换为日期时间"), "stop");
         }
@@ -1032,19 +1053,29 @@ final class CalcFieldRegression {
 
     private void verifyEpochTimestamps(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening) throws Exception {
         String input = opening.replace("\"Price\"", "\"更新时间\"").replace("\"preserveType\":true", "\"preserveType\":false");
-        for (var unit : List.of("seconds", "millis")) {
+        for (var unit : List.of("seconds", "millis", "unknown")) {
             requests.clear();
             previewMode = "calc-epoch-" + unit;
             mode.set(previewMode);
             var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(input))
                     .andReturn().getResponse().getContentAsByteArray());
-            String run = start(mvc, session, "Convert the " + unit + " timestamp to a datetime");
+            String run = start(mvc, session, unit.equals("unknown") ? "Convert the timestamp to a datetime" : "Convert the " + unit + " timestamp to a datetime");
             var result = terminal(mvc, run).path("result");
+            var messages = requests.get(1).path("messages");
+            String date = JSON.readTree(messages.get(messages.size() - 1).path("content").asText()).path("date").asText();
+            if (!date.contains("FROM_UNIXTIME(timestamp_column)") || !date.contains("FROM_UNIXTIME(timestamp_column / 1000)")
+                    || !date.contains("单位未知时先确认单位")) throw new AssertionError("Missing Unix timestamp units in MySQL date guide");
+            if (unit.equals("unknown")) {
+                if (requests.size() != 2 || !"EXPLANATION".equals(result.path("type").asText()) || result.hasNonNull("calcField"))
+                    throw new AssertionError("An unspecified timestamp unit requires clarification before a suggestion");
+                mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+                continue;
+            }
             var candidate = result.path("calcField");
             String expected = unit.equals("seconds") ? "FROM_UNIXTIME([更新时间])" : "FROM_UNIXTIME([更新时间] / 1000)";
             if (!"CALC_FIELD_SUGGESTION".equals(result.path("type").asText()) || !"DETAIL_PASS".equals(candidate.path("validation").asText())
                     || candidate.path("deType").asInt(-1) != 1 || !"d".equals(candidate.path("groupType").asText())
-                    || !expected.equals(candidate.path("expression").asText()) || requests.size() != 2)
+                    || !expected.equals(candidate.path("expression").asText()) || requests.size() != 3)
                 throw new AssertionError("Missing datetime suggestion for " + unit + ": " + result);
             var applied = JSON.readTree(mvc.perform(post(run + "/check-application").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
@@ -1066,25 +1097,48 @@ final class CalcFieldRegression {
         ((com.fasterxml.jackson.databind.node.ObjectNode) noTables.at("/calcField/dataset")).putArray("union");
         expectManualValidation(mvc, noTables.toString(), "calc_canvas_manual");
         if (!requests.isEmpty()) throw new AssertionError("Unsupported editor scope reached the model");
-        for (boolean cross : List.of(false, true)) {
-            previewMode = cross ? "calc-calcite" : "calc-mysql";
+        record Example(String source, boolean cross, boolean extract) {}
+        for (var example : List.of(new Example("mysql", false, false), new Example("mysql", true, true),
+                new Example("API", false, false), new Example("orders-plugin", false, true))) {
+            connector = example.source();
+            previewMode = example.extract() ? "calc-calcite" : "calc-mysql";
             mode.set(previewMode);
             requests.clear();
             var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                    .content(opening.replace("\"isCross\":false", "\"isCross\":" + cross)
+                    .content(opening.replace("\"isCross\":false", "\"isCross\":" + example.cross())
                             .replace("\"Price\"", "\"Order date\"").replace("\"deType\":2,\"extField\":0", "\"deType\":1,\"extField\":0")))
                     .andReturn().getResponse().getContentAsByteArray());
             String path = start(mvc, session, "Return the month of the date");
             var candidate = terminal(mvc, path).at("/result/calcField");
-            String expected = cross ? "EXTRACT(MONTH FROM [Order date])" : "MONTH([Order date])";
+            String expected = example.extract() ? "EXTRACT(MONTH FROM [Order date])" : "MONTH([Order date])";
             if (!"DETAIL_PASS".equals(candidate.path("validation").asText()) || !expected.equals(candidate.path("expression").asText())
-                    || requests.size() != 3) throw new AssertionError("dialect correction " + candidate + " sends=" + requests.size());
-            for (var request : requests) {
-                if (!request.path("messages").get(0).path("content").asText().contains(cross ? "DataEase Calcite" : "MySQL"))
-                    throw new AssertionError("missing editor dialect after correction");
+                    || requests.size() != 4) throw new AssertionError("dialect correction " + candidate + " sends=" + requests.size());
+            String system = requests.getFirst().at("/messages/0/content").asText();
+            if (!system.contains("read_dialect_guide") || system.contains("FROM_UNIXTIME(") || system.contains("EXTRACT(MONTH"))
+                throw new AssertionError("Load date functions only when the author needs them");
+            var afterGuide = requests.get(1).path("messages");
+            var guide = JSON.readTree(afterGuide.get(afterGuide.size() - 1).path("content").asText());
+            String date = guide.path("date").asText();
+            if (!date.contains(example.extract() ? "EXTRACT(MONTH FROM date_column)" : "MONTH(date_column)")
+                    || date.contains("FROM_UNIXTIME(") == example.extract() || !date.contains("1 至 12"))
+                throw new AssertionError("Wrong month reference for the calculated field: " + guide);
+            byte[] apply = JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
+                    "draftVersion", session.path("draftVersion").asText()));
+            var checked = JSON.readTree(mvc.perform(post(path + "/check-application").contentType(MediaType.APPLICATION_JSON)
+                    .content(apply)).andReturn().getResponse().getContentAsByteArray());
+            if (!candidate.equals(checked.path("calcField"))) throw new AssertionError("Checked month formula changed on application");
+            if ("orders-plugin".equals(connector)) {
+                calcitePlugin.setAiSqlBaseDialect(null);
+                try {
+                    mvc.perform(post(path + "/check-application").contentType(MediaType.APPLICATION_JSON).content(apply));
+                    throw new AssertionError("A withdrawn dialect must invalidate the earlier formula");
+                } catch (jakarta.servlet.ServletException changed) {
+                    if (!(changed.getCause() instanceof AiErrors.Failure failure) || !"scope_changed".equals(failure.safeCode())) throw changed;
+                } finally { calcitePlugin.setAiSqlBaseDialect("calcite"); }
             }
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
         }
+        connector = "mysql";
         previewMode = "";
     }
 

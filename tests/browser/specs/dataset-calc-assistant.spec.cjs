@@ -544,7 +544,7 @@ for (const search of ["nonMysql", "cross=1&sqlNode"]) {
       const sql = search.includes("sqlNode");
       const message = sql
         ? "请先保存自定义 SQL 节点及其参数，或使用计算字段编辑器的手动校验。"
-        : "当前单源数据集暂不支持自动校验计算字段。自动校验支持单源 MySQL 和跨源 Calcite。请在计算字段编辑器中手动校验。";
+        : "当前执行方言暂不支持计算字段自动校验。请在计算字段编辑器中手动校验。";
       const state = await backend(page, {
         openError: {
           status: 400,

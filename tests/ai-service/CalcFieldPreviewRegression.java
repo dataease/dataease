@@ -177,7 +177,7 @@ public final class CalcFieldPreviewRegression {
             }
         });
         for (boolean cross : List.of(false, true)) {
-            var target = field(202, 2, CalcFieldExpression.bind("''", cross, name -> null));
+            var target = field(202, 2, CalcFieldExpression.bind("''", dialect(cross), name -> null));
             target.setDeType(0);
             var draft = new DatasetGroupInfoDTO();
             draft.setIsCross(cross);
@@ -188,10 +188,10 @@ public final class CalcFieldPreviewRegression {
             target.setOriginName("NULLIF([101], [101])");
             verifyPreviewRows(data, draft, target, "DETAIL_PASS", Collections.singletonList(null));
             String label = CalcFieldExpression.bind("CONCAT(LEFT([标签], 2), '工单''s-', LOWER(SUBSTRING([标签], 3, 2)))",
-                    cross, name -> "标签".equals(name) ? "101" : null);
+                    dialect(cross), name -> "标签".equals(name) ? "101" : null);
             target.setOriginName(label);
             verifyPreviewRows(data, draft, target, "DETAIL_PASS", List.of("AB工单's-cd"));
-            target.setOriginName(CalcFieldExpression.bind("'Customer''s order reference for quarterly reporting'", cross, name -> null));
+            target.setOriginName(CalcFieldExpression.bind("'Customer''s order reference for quarterly reporting'", dialect(cross), name -> null));
             verifyPreviewRows(data, draft, target, "DETAIL_PASS", List.of("Customer's order reference for quarterly reporting"));
             for (String invalid : List.of("'['", "']'", "'\\'", "'$'", "'('", "')'", "'\n'",
                     "'DE_CALC_FIELD_PLACEHOLDER_101'", "'-DENS-'", "'unfinished",
@@ -241,7 +241,7 @@ public final class CalcFieldPreviewRegression {
         });
         for (boolean cross : List.of(false, true)) {
             String expression = CalcFieldExpression.bind("concat(left([手机号],3),'****',right([手机号],4))",
-                    cross, name -> "手机号".equals(name) ? "101" : null);
+                    dialect(cross), name -> "手机号".equals(name) ? "101" : null);
             var mask = field(202, 2, expression);
             mask.setDeType(0);
             mask.setDeExtractType(0);
@@ -277,7 +277,7 @@ public final class CalcFieldPreviewRegression {
         String datetime = null;
         var ids = Map.of("秒", "101", "毫秒", "102");
         for (String formula : List.of("FROM_UNIXTIME([秒])", "FROM_UNIXTIME([毫秒] / 1000)")) {
-            target.setOriginName(CalcFieldExpression.bind(formula, false, ids::get));
+            target.setOriginName(CalcFieldExpression.bind(formula, "mysql", ids::get));
             assertVerdict(data, draft, target.getId(), "DETAIL_PASS");
             var manual = data.previewDataWithLimit(draft, 0, 1, false, false);
             if (!"DETAIL_PASS".equals(manual.get("validation"))) throw new AssertionError("Manual timestamp validation failed");
@@ -293,9 +293,11 @@ public final class CalcFieldPreviewRegression {
         assertInvalidFormula("FROM_UNIXTIME([秒])", true);
     }
 
+    private static String dialect(boolean cross) { return cross ? "calcite" : "mysql"; }
+
     private static void assertInvalidFormula(String formula, boolean cross) {
         try {
-            CalcFieldExpression.bind(formula, cross, name -> "101");
+            CalcFieldExpression.bind(formula, dialect(cross), name -> "101");
             throw new AssertionError("Invalid formula passed binding for cross=" + cross + ": " + formula);
         } catch (IllegalArgumentException expected) {
             if (!"invalid_formula".equals(expected.getMessage())) throw expected;

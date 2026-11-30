@@ -69,6 +69,7 @@ const actionLabel = (tool: AiConversationTool) => {
     search_semantics: ['search_registered_tables', params.terms],
     search_registered_tables: ['search_registered_tables', params.terms],
     search_physical_tables: ['search_physical_tables', params.terms],
+    read_dialect_guide: ['read_dialect_guide', params.topic],
     read_sql_guide: ['read_sql_guide', params.topic],
     read_relations: [
       'read_relations',
