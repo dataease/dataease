@@ -5027,6 +5027,11 @@ export default {
     cleanup_scope: '按所选时间范围清理数据同步和字段变更日志，执行中及仍需恢复的记录将保留'
   },
   sync_maintenance: {
+    saved_overview: '当前展示已保存的字段配置，点击修改后核对最新结构',
+    preparing_editor: '正在核对最新结构并准备编辑，您可以先查看已保存的字段',
+    refreshing_context: '正在更新状态，请稍候',
+    checking_changes: '正在核对变更，您可以先查看本次修改；核对完成后可确认执行',
+    submitting_changes: '正在提交，请稍候',
     execution_needs_attention: '同步结果待核实',
     confirm_precision_alignment: '我已确认实际字段容量满足业务需要，按实际精度更新任务配置',
     precision_unspecified: '未指定精度',
