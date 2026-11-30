@@ -5009,6 +5009,11 @@ export default {
     cleanup_scope: '按所選時間範圍清理資料同步和欄位變更日誌，執行中及仍需復原的記錄將保留'
   },
   sync_maintenance: {
+    saved_overview: '目前顯示已儲存的欄位設定，點擊修改後核對最新結構',
+    preparing_editor: '正在核對最新結構並準備編輯，您可以先查看已儲存的欄位',
+    refreshing_context: '正在更新狀態，請稍候',
+    checking_changes: '正在核對變更，您可以先查看本次修改；核對完成後可確認執行',
+    submitting_changes: '正在提交，請稍候',
     execution_needs_attention: '同步結果待核實',
     confirm_precision_alignment: '我已確認實際欄位容量符合業務需求，依實際精度更新任務設定',
     precision_unspecified: '未指定精度',

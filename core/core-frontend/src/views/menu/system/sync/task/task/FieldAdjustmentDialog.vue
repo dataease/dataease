@@ -6,6 +6,7 @@ import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import {
   applyTaskMaintenanceApi,
   getTaskMaintenanceApi,
+  getTaskMaintenanceOverviewApi,
   getTaskMaintenanceStatusApi,
   getTaskMaintenanceDetailsApi,
   readTaskMaintenanceSourceApi,
@@ -68,6 +69,7 @@ const changesVisible = ref(false)
 const uncertainOperation = ref('')
 const pendingSubmissions = new Map<string, string>()
 const loading = ref(false)
+const pendingAction = ref<'prepare' | 'check' | 'submit' | ''>('')
 const error = ref('')
 const showError = (cause: unknown) => {
   error.value =
@@ -160,7 +162,11 @@ const pendingConfirmations = computed(
     Number(hasDeletedFields.value && !deleteConfirmed.value)
 )
 const confirmationHint = computed(() =>
-  preview.value?.plan.blockers.length
+  pendingAction.value === 'check'
+    ? t('sync_maintenance.checking_changes')
+    : pendingAction.value === 'submit'
+    ? t('sync_maintenance.submitting_changes')
+    : preview.value?.plan.blockers.length
     ? t('sync_maintenance.confirm_blocked', [preview.value.plan.blockers.length])
     : pendingConfirmations.value
     ? t('sync_maintenance.confirm_pending', [pendingConfirmations.value])
@@ -375,6 +381,8 @@ const initializationRetryable = computed(
 const locked = computed(
   () =>
     loading.value ||
+    !context.value?.schemaFingerprint ||
+    confirmation.value ||
     queryEditorVisible.value ||
     !!uncertainOperation.value ||
     submitted.value ||
@@ -580,7 +588,7 @@ const locateIssue = () => {
  */
 const load = async (id: string, version: number, overview = false) => {
   const polling = pollVersion
-  const response = await getTaskMaintenanceApi(id, overview)
+  const response = await (overview ? getTaskMaintenanceOverviewApi(id) : getTaskMaintenanceApi(id))
   if (!isCurrentView(version) || polling !== pollVersion) return false
   // 读取受阻时只更新门禁，保留同一套编辑基线和草稿
   if (activeTab.value === 'draft' && response.data.blockedReason) {
@@ -785,8 +793,9 @@ const open = async (id: string, name: string) => {
   context.value = undefined
   error.value = ''
   loading.value = true
+  pendingAction.value = ''
   try {
-    // 复用只读概览参数，仅跳过字段编辑元数据，不会发起全量同步
+    // 概览不读取外部表结构，进入编辑时重新取得完整基线
     if (!(await load(id, version, true)) || !isCurrentView(version)) return
     if (uncertainOperation.value && context.value.operationId === uncertainOperation.value) {
       uncertainOperation.value = ''
@@ -813,6 +822,7 @@ const startEditing = async () => {
   const taskId = context.value.taskId
   stopPolling()
   loading.value = true
+  pendingAction.value = 'prepare'
   error.value = ''
   try {
     if (!(await load(taskId, version)) || !isCurrentView(version)) return
@@ -830,6 +840,7 @@ const startEditing = async () => {
   } finally {
     if (isCurrentView(version)) {
       loading.value = false
+      pendingAction.value = ''
       if (context.value?.state === 'APPLYING' || context.value?.state === 'REINIT_REQUIRED')
         pollTimer = setTimeout(poll, 2000)
     }
@@ -983,7 +994,7 @@ const request = (operationId: string): ITaskMaintenanceRequest => ({
   alignTargetPrecision: precisionAlignment.value || undefined
 })
 /**
- * 预检查失败留在编辑页保留全部草稿，通过后才进入执行确认，不在此处修改任务配置
+ * 立即展示本地变更供阅读，检查通过后才开放风险确认，失败仍回到编辑页保留全部草稿
  */
 const inspect = async () => {
   if (!hasChanges.value || locked.value) return
@@ -993,7 +1004,14 @@ const inspect = async () => {
   }
   const version = viewVersion
   loading.value = true
+  pendingAction.value = 'check'
   error.value = ''
+  preview.value = undefined
+  exclusive.value = false
+  deleteConfirmed.value = false
+  riskConfirmed.value = false
+  initializationConfirmed.value = false
+  confirmation.value = true
   try {
     const response = await previewTaskMaintenanceApi(request(generateID()))
     if (!isCurrentView(version)) return
@@ -1011,15 +1029,16 @@ const inspect = async () => {
         protectedExpanded.value = ['protected']
       return
     }
-    exclusive.value = false
-    deleteConfirmed.value = false
-    riskConfirmed.value = false
-    initializationConfirmed.value = false
-    confirmation.value = true
   } catch (cause) {
-    if (isCurrentView(version)) showError(cause)
+    if (isCurrentView(version)) {
+      confirmation.value = false
+      showError(cause)
+    }
   } finally {
-    if (isCurrentView(version)) loading.value = false
+    if (isCurrentView(version)) {
+      loading.value = false
+      pendingAction.value = ''
+    }
   }
 }
 /**
@@ -1030,6 +1049,7 @@ const apply = async () => {
     !preview.value ||
     pendingConfirmations.value ||
     preview.value.plan.blockers.length ||
+    !confirmation.value ||
     loading.value
   )
     return
@@ -1037,6 +1057,8 @@ const apply = async () => {
   const submittedRequest = request(preview.value.operationId)
   stopPolling()
   loading.value = true
+  pendingAction.value = 'submit'
+  error.value = ''
   try {
     const result = (
       await applyTaskMaintenanceApi({
@@ -1050,6 +1072,7 @@ const apply = async () => {
     ).data
     if (!isCurrentView(version)) return
     mergeStatus(result)
+    pendingAction.value = ''
     precisionAlignment.value = false
     queryEditorVisible.value = false
     sourceQuery.value = originalSourceQuery.value
@@ -1075,7 +1098,10 @@ const apply = async () => {
       emit('changed')
     }
   } finally {
-    if (isCurrentView(version)) loading.value = false
+    if (isCurrentView(version)) {
+      loading.value = false
+      pendingAction.value = ''
+    }
   }
 }
 /**
@@ -1381,7 +1407,12 @@ defineExpose({ open })
     :show-close="!loading"
     :before-close="close"
   >
-    <div v-loading="loading" class="adjustment-body">
+    <div
+      v-loading="
+        loading && !confirmation && (pendingAction !== 'prepare' || !!context?.executionRecovery)
+      "
+      class="adjustment-body"
+    >
       <div class="task-context">
         <div class="task-heading">
           <strong class="ellipsis" :title="context?.taskName || taskName">{{
@@ -1498,6 +1529,20 @@ defineExpose({ open })
         }}</el-button>
       </el-alert>
       <div class="adjustment-content">
+        <el-alert
+          v-if="loading && context && !confirmation"
+          :title="
+            t(
+              pendingAction === 'prepare'
+                ? 'sync_maintenance.preparing_editor'
+                : 'sync_maintenance.refreshing_context'
+            )
+          "
+          type="info"
+          :closable="false"
+          show-icon
+          role="status"
+        />
         <el-alert
           v-if="precisionAlignment"
           :title="t('sync_maintenance.precision_alignment_help')"
@@ -1709,7 +1754,13 @@ defineExpose({ open })
             </div>
           </div>
           <p v-if="!context?.structureVerified" class="context-label">
-            {{ t('sync_maintenance.unverified') }}
+            {{
+              t(
+                context?.structure
+                  ? 'sync_maintenance.unverified'
+                  : 'sync_maintenance.saved_overview'
+              )
+            }}
           </p>
           <div class="adjustment-actions">
             <span class="table-caption">{{
@@ -1959,17 +2010,34 @@ defineExpose({ open })
         <span class="ellipsis" :title="context?.targetTable">{{ context?.targetTable }}</span>
       </div>
     </template>
-    <div v-if="preview" class="confirmation-body">
+    <div class="confirmation-body">
+      <el-alert
+        v-if="pendingAction === 'check' || pendingAction === 'submit'"
+        :title="confirmationHint"
+        type="info"
+        :closable="false"
+        show-icon
+        role="status"
+      />
       <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
       <el-alert
-        v-for="blocker in preview.plan.blockers"
+        v-for="blocker in preview?.plan.blockers || []"
         :key="blocker"
         :title="blocker"
         type="error"
         :closable="false"
         show-icon
       />
+      <FieldChangeDetails
+        :changes="previewChanges"
+        :mapping-notes="preview?.mappingNotes"
+        :before-source-query="
+          preview?.beforeSourceQuery ?? (queryChanged ? originalSourceQuery : undefined)
+        "
+        :after-source-query="preview?.afterSourceQuery ?? (queryChanged ? sourceQuery : undefined)"
+      />
       <section
+        v-if="preview"
         class="confirmation-impact"
         :class="{
           'requires-attention':
@@ -2018,25 +2086,21 @@ defineExpose({ open })
           <p>{{ t('sync_maintenance.collapse_help') }}</p>
         </details>
       </section>
-      <FieldChangeDetails
-        :changes="previewChanges"
-        :mapping-notes="preview.mappingNotes"
-        :before-source-query="preview.beforeSourceQuery"
-        :after-source-query="preview.afterSourceQuery"
-      />
     </div>
     <template #footer>
-      <div v-if="preview" class="confirmation-footer">
-        <div v-if="!preview.plan.blockers.length" class="confirmation-options">
+      <div class="confirmation-footer">
+        <div v-if="preview && !preview.plan.blockers.length" class="confirmation-options">
           <el-checkbox
             v-if="preview.plan.requiresReinitialization"
             v-model="initializationConfirmed"
+            :disabled="loading"
             class="confirmation-option"
             >{{ t('sync_maintenance.confirm_initialization') }}</el-checkbox
           >
           <el-checkbox
             v-if="preview.plan.riskConfirmationRequired"
             v-model="riskConfirmed"
+            :disabled="loading"
             class="confirmation-option"
             >{{
               t(
@@ -2046,12 +2110,13 @@ defineExpose({ open })
               )
             }}</el-checkbox
           >
-          <el-checkbox v-model="exclusive" class="confirmation-option">{{
+          <el-checkbox v-model="exclusive" :disabled="loading" class="confirmation-option">{{
             t('sync_maintenance.exclusive')
           }}</el-checkbox>
           <el-checkbox
             v-if="hasDeletedFields"
             v-model="deleteConfirmed"
+            :disabled="loading"
             class="confirmation-option"
             >{{ t('sync_maintenance.delete_confirm') }}</el-checkbox
           >
@@ -2065,11 +2130,16 @@ defineExpose({ open })
           }}</el-button>
           <el-button
             type="primary"
-            :disabled="loading || !!pendingConfirmations || !!preview.plan.blockers.length"
+            :loading="pendingAction === 'submit'"
+            :disabled="
+              loading || !preview || !!pendingConfirmations || !!preview.plan.blockers.length
+            "
             @click="apply"
             >{{
               t(
-                preview.plan.requiresReinitialization
+                pendingAction === 'submit'
+                  ? 'sync_maintenance.submitting_changes'
+                  : preview?.plan.requiresReinitialization
                   ? 'sync_maintenance.apply_reinit'
                   : 'sync_maintenance.apply'
               )
