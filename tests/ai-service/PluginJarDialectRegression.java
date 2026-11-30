@@ -46,7 +46,22 @@ public class PluginJarDialectRegression {
             writeJar(jar, "future-plugin", "mysql", Map.of("identifiers", bytes("New quotes"), "date", bytes("Future calendar")));
             if (!dialect.equals(PLUGINS.queryAiDialect("orders-plugin")) || PLUGINS.queryAiDialect("future-plugin") != null)
                 throw new AssertionError("Replacing a file on disk must not change the active registration");
+            var listed = PLUGINS.queryPluginDs().getFirst();
+            if (!"pg".equals(listed.getAiSqlBaseDialect()) || !"original".equals(listed.getStaticMap().get("item")))
+                throw new AssertionError("Active descriptor changed before registration");
+            listed.setType("mutated");
+            listed.getStaticMap().clear();
+            var reread = PLUGINS.queryPluginDs().getFirst();
+            if (!"orders-plugin".equals(reread.getType()) || !"original".equals(reread.getStaticMap().get("item")))
+                throw new AssertionError("Mutating the public list changed the active registration");
             register(jar);
+            var unrelated = Files.createTempFile("de-other-plugin", ".jar");
+            try {
+                writeJar(unrelated, "other", "mysql", Map.of());
+                register(unrelated);
+            } finally {
+                Files.deleteIfExists(unrelated);
+            }
             var future = PLUGINS.queryAiDialect("future-plugin");
             if (!future.valid() || !"Future calendar".equals(future.date()) || !"New quotes".equals(future.identifiers()))
                 throw new AssertionError("A new registered provider must read its own JAR");
@@ -78,7 +93,7 @@ public class PluginJarDialectRegression {
 
     private static void writeJar(Path jar, String type, String base, Map<String, byte[]> topics) throws Exception {
         String descriptor = """
-                {"moduleName":"%s","config":{"name":"Orders","type":"%s","aiSqlBaseDialect":"%s"}}
+                {"moduleName":"%s","config":{"name":"Orders","type":"%s","aiSqlBaseDialect":"%s","staticMap":{"item":"original"}}}
                 """.formatted(type, type, base);
         String classFile = OrdersPlugin.class.getName().replace('.', '/') + ".class";
         try (var out = new JarOutputStream(Files.newOutputStream(jar));

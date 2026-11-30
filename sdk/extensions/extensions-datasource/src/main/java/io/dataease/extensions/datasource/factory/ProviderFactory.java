@@ -11,7 +11,10 @@ import io.dataease.license.utils.LicenseUtil;
 import io.dataease.license.utils.LogUtil;
 import io.dataease.plugins.factory.DataEasePluginFactory;
 
+import org.springframework.beans.BeanUtils;
+
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -48,7 +51,7 @@ public class ProviderFactory {
     }
 
 
-    private record Registration(DataEaseDatasourcePlugin plugin, DatasourceAiDialect dialect) {}
+    private record Registration(DataEaseDatasourcePlugin plugin, XpackPluginsDatasourceVO config, DatasourceAiDialect dialect) {}
 
     private static final Map<String, Registration> templateMap = new ConcurrentHashMap<>();
 
@@ -70,9 +73,11 @@ public class ProviderFactory {
         templateMap.computeIfAbsent(type, key -> {
             try {
                 String moduleName = plugin.getPluginMetadata().getModuleName();
+                var config = copyConfig(plugin.getConfig());
+                config.setType(key);
                 var reference = plugin.readAiDialect(key);
                 DataEasePluginFactory.loadTemplate(moduleName, plugin);
-                return new Registration(plugin, reference);
+                return new Registration(plugin, config, reference);
             } catch (Exception e) {
                 LogUtil.error(e.getMessage(), new Throwable(e));
                 DEException.throwException(e);
@@ -83,11 +88,13 @@ public class ProviderFactory {
 
     public static List<XpackPluginsDatasourceVO> getDsConfigList() {
         if (!LicenseUtil.licenseValid()) DEException.throwException("插件功能只对企业版本可用！");
-        return templateMap.entrySet().stream().map(entry -> {
-            var config = entry.getValue().plugin().getConfig();
-            // A replacement JAR takes effect on restart. Keep the active registration's type.
-            config.setType(entry.getKey());
-            return config;
-        }).toList();
+        return templateMap.values().stream().map(registration -> copyConfig(registration.config())).toList();
+    }
+
+    private static XpackPluginsDatasourceVO copyConfig(XpackPluginsDatasourceVO original) {
+        var copy = new XpackPluginsDatasourceVO();
+        BeanUtils.copyProperties(original, copy);
+        if (original.getStaticMap() != null) copy.setStaticMap(new HashMap<>(original.getStaticMap()));
+        return copy;
     }
 }

@@ -1,5 +1,6 @@
 package io.dataease.ai.scene.calc;
 
+import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.api.dataset.union.UnionDTO;
@@ -12,7 +13,7 @@ final class CalcFieldInputs {
     private final Map<String, DatasetTableFieldDTO> available = new LinkedHashMap<>();
     private static final java.util.regex.Pattern BOUND_REFERENCE = java.util.regex.Pattern.compile("\\[([^\\]]+)]");
     private final Set<Long> hidden;
-    private final String dialect;
+    private final AiQueryDialect.Dialect dialect;
     private final Map<String, Set<String>> parameterOwners = new HashMap<>();
     private final Map<String, Integer> nameCounts = new HashMap<>();
     private final Map<String, List<String>> choices = new HashMap<>();
@@ -20,7 +21,7 @@ final class CalcFieldInputs {
     final List<Map<String,Object>> projection = new ArrayList<>();
 
     CalcFieldInputs(DatasetGroupInfoDTO dataset, Long targetId, CalcFieldAccess.Grant grant,
-                    Map<Long, CalcFieldAccess.Column> physical, String dialect, CalcFieldSemantics semantics) {
+                    Map<Long, CalcFieldAccess.Column> physical, AiQueryDialect.Dialect dialect, CalcFieldSemantics semantics) {
         hidden = grant.hidden();
         this.dialect = dialect;
         var fields = dataset.getAllFields();

@@ -210,6 +210,12 @@ final class CalcFieldRegression {
                     if ("ABS([102])".equals(value)) throw new java.sql.SQLException("private-driver-value", "42883");
                     if ("1".equals(value)) return "DETAIL_PASS";
                 }
+                if ("calc-date-override".equals(previewMode)) {
+                    String month = "pg".equals(ordersPlugin.getAiSqlBaseDialect()) ? "MONTH([102])" : "EXTRACT(MONTH FROM [102])";
+                    if (!(month + " + [302]").equals(value) || draft.getAllFields().stream().noneMatch(f ->
+                            f.getId() == 302L && month.equals(f.getOriginName()))) throw new AssertionError("Lost month binding: " + value);
+                    return "DETAIL_PASS";
+                }
                 if (Set.of("calc-mysql", "calc-calcite", "calc-pg", "calc-plugin").contains(previewMode)) {
                     boolean extract = previewMode.equals("calc-calcite") || previewMode.equals("calc-pg");
                     String expected = extract ? "EXTRACT(MONTH FROM [102])" : "MONTH([102])";
@@ -265,6 +271,8 @@ final class CalcFieldRegression {
             @Override public List<XpackPluginsDatasourceVO> queryPluginDs() { return List.of(ordersPlugin); }
             @Override public DatasourceAiDialect queryAiDialect(String type) {
                 if ("warehouse".equals(type)) return new DatasourceAiDialect("Warehouse", null, "Use backticks.", pluginDate, true);
+                if ("calendar-plugin".equals(type))
+                    return new DatasourceAiDialect("Calendar", ordersPlugin.getAiSqlBaseDialect(), null, pluginDate, true);
                 return PluginManageApi.super.queryAiDialect(type);
             }
         };
@@ -330,6 +338,8 @@ final class CalcFieldRegression {
 
             case "calc-join" -> "[Other] + [Price]";
             case "calc-mysql" -> step == 1 ? "EXTRACT(MONTH FROM [Order date])" : "MONTH([Order date])";
+            case "calc-date-override" -> ("pg".equals(ordersPlugin.getAiSqlBaseDialect()) ? "MONTH([Order date])"
+                    : "EXTRACT(MONTH FROM [Order date])") + " + [Previous month]";
             case "calc-plugin" -> step == 1 ? "VENDOR_MONTH([Order date])" : "MONTH([Order date])";
             case "calc-pg" -> step == 1 && "pg".equals(connector) ? "ABS([Order date])"
                     : step == 1 ? "MONTH([Order date])" : "EXTRACT(MONTH FROM [Order date])";
@@ -1197,8 +1207,30 @@ final class CalcFieldRegression {
                 if (requests.size() != previousRequests) throw new AssertionError("A denied canvas reached the model");
             }
         }
+        connector = "calendar-plugin";
+        previewMode = "calc-date-override";
+        mode.set(previewMode);
+        for (String base : List.of("pg", "mysql")) {
+            requests.clear();
+            ordersPlugin.setAiSqlBaseDialect(base);
+            String month = base.equals("pg") ? "MONTH([102])" : "EXTRACT(MONTH FROM [102])";
+            pluginDate = month.replace("[102]", "date_column");
+            var tree = (com.fasterxml.jackson.databind.node.ObjectNode) JSON.readTree(opening.replace("Price", "Order date"));
+            ((com.fasterxml.jackson.databind.node.ArrayNode) tree.at("/calcField/dataset/allFields")).addObject()
+                    .put("id", "302").put("name", "Previous month").put("deType", 2).put("extField", 2)
+                    .put("checked", true).put("originName", month);
+            var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                    .content(JSON.writeValueAsBytes(tree))).andReturn().getResponse().getContentAsByteArray());
+            var path = start(mvc, session, "Add the two months");
+            var field = terminal(mvc, path).at("/result/calcField");
+            if (!"DETAIL_PASS".equals(field.path("validation").asText()) || !(month + " + [302]").equals(field.path("boundExpression").asText()))
+                throw new AssertionError("Plugin date override for " + base + " must bind candidate and sibling: " + field);
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+        }
+        pluginDate = PLUGIN_DATE;
         connector = "pg";
-        for (var example : Map.of("42501", "preview_permission_denied", "08006", "preview_connection_failed",
+        for (var example : Map.of("42501", "preview_permission_denied", "08001", "preview_connection_failed",
+                "28000", "preview_authentication_failed", "28P01", "preview_authentication_failed",
                 "42P01", "preview_unavailable").entrySet()) {
             requests.clear();
             mode.set("calc-detail");
