@@ -2,7 +2,7 @@ package io.dataease.ai;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.ai.scene.sql.AiDatasetSqlScene;
-import io.dataease.ai.scene.sql.DatasetSqlGuide;
+import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.ai.tool.datasource.DatasetSqlSemanticTools;
 import io.dataease.ai.tool.datasource.DatasetSqlTableSearch;
@@ -57,7 +57,7 @@ public final class DatasetSqlPhysicalRegression {
                 });
             }
         };
-        var scene = new AiDatasetSqlScene(metadata, new DatasetSqlGuide(new EngineManage(), null), new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), DatasetSqlRelationRegression.registry(java.util.List.of()));
+        var scene = new AiDatasetSqlScene(metadata, new AiQueryDialect(new EngineManage(), null), new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), DatasetSqlRelationRegression.registry(java.util.List.of()));
         var tools = scene.tools(scene.resolve("11", "")).stream().map(t -> t.name()).toList();
         if (tools.contains("list_tables") || !tools.contains("search_physical_tables"))
             throw new AssertionError("Editor must expose targeted discovery instead of a complete table list: " + tools);

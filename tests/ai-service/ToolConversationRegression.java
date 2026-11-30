@@ -9,7 +9,7 @@ import io.dataease.ai.engine.runtime.AiOutboundPolicy;
 import io.dataease.ai.engine.runtime.AiRuntimeManage;
 import io.dataease.ai.engine.runtime.AiTransport;
 import io.dataease.ai.scene.sql.AiSqlConversationScene;
-import io.dataease.ai.scene.sql.DatasetSqlGuide;
+import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.ai.tool.sql.AiSqlTools;
 import io.dataease.ai.security.credential.AiSecrets;
@@ -454,7 +454,7 @@ public final class ToolConversationRegression {
             beans.addBean("scene", scene);
             beans.addBean("calcField", calculated.scene(metadata));
             var joinPaths = new ArrayList<>(List.of(DatasetSqlRelationRegression.buyer()));
-            beans.addBean("datasetSql", new io.dataease.ai.scene.sql.AiDatasetSqlScene(metadata, new DatasetSqlGuide(new io.dataease.datasource.manage.EngineManage(), null), new io.dataease.ai.tool.datasource.DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), DatasetSqlRelationRegression.registry(joinPaths)) {
+            beans.addBean("datasetSql", new io.dataease.ai.scene.sql.AiDatasetSqlScene(metadata, new AiQueryDialect(new io.dataease.datasource.manage.EngineManage(), null), new io.dataease.ai.tool.datasource.DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), DatasetSqlRelationRegression.registry(joinPaths)) {
                 @Override public Map<String, Object> historicalEvidence(Context context, HistoricalStep step, HistoricalFields fields) {
                     if ("sql-field-history".equals(mode.get())) fieldHistory.selectedSnapshots.incrementAndGet();
                     return super.historicalEvidence(context, step, fields);

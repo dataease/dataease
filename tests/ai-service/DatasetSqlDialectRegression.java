@@ -7,7 +7,7 @@ import io.dataease.ai.engine.conversation.AiConversationScene.Context;
 import io.dataease.ai.engine.conversation.AiConversationScene.HistoricalFields;
 import io.dataease.ai.engine.conversation.AiConversationScene.HistoricalStep;
 import io.dataease.ai.scene.sql.AiDatasetSqlScene;
-import io.dataease.ai.scene.sql.DatasetSqlGuide;
+import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.api.ai.conversation.AiConversationDtos;
@@ -31,6 +31,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
@@ -43,8 +44,12 @@ public final class DatasetSqlDialectRegression {
     public static void main(String[] args) throws Exception {
         new Translator().setMessageSource(new StaticMessageSource());
         var connector = new AtomicReference<>("mysql");
+        var authorized = new AtomicBoolean(true);
         var source = new AiDatasourceTools(null, null, null, null) {
-            @Override public Datasource resolve(String id) { return new Datasource(id, "orders", "1", connector.get()); }
+            @Override public Datasource resolve(String id) {
+                if (!authorized.get()) throw AiErrors.error("forbidden");
+                return new Datasource(id, "orders", "1", connector.get());
+            }
         };
         var engineType = new AtomicReference<>("pg");
         var engine = new EngineManage() {
@@ -59,8 +64,8 @@ public final class DatasetSqlDialectRegression {
                 """;
         var plugin = JsonUtil.parseObject(oldConfig, XpackPluginsDatasourceVO.class);
         var registeredPlugin = new AtomicReference<>(plugin);
-        var pluginGuide = new DatasetSqlGuide(engine, () -> List.of(registeredPlugin.get()));
-        var scene = new AiDatasetSqlScene(source, pluginGuide, new io.dataease.ai.tool.datasource.DatasetSqlSemanticTools(source, DatasetSqlSemanticRegression.registry()), DatasetSqlRelationRegression.registry(List.of()));
+        var dialects = new AiQueryDialect(engine, () -> List.of(registeredPlugin.get()));
+        var scene = new AiDatasetSqlScene(source, dialects, new io.dataease.ai.tool.datasource.DatasetSqlSemanticTools(source, DatasetSqlSemanticRegression.registry()), DatasetSqlRelationRegression.registry(List.of()));
         var unselected = scene.resolve("", "");
         if (!unselected.instruction().contains("\"sqlGenerationSupported\":false") || !scene.tools(unselected).isEmpty())
             throw new AssertionError("An editor without a datasource cannot offer SQL generation");
@@ -68,12 +73,23 @@ public final class DatasetSqlDialectRegression {
         var cross = scene.resolve(new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null, true));
         var mysql = monthlyGuide(scene, context);
         var calcite = monthlyGuide(scene, cross);
+        checkDateReference(scene, context, "DATE_FORMAT(date_column, '%Y-%m')", "MONTH(date_column)");
+        checkDateReference(scene, cross, "FLOOR(date_column TO MONTH)", "EXTRACT(MONTH FROM date_column)");
         if (!mysql.path("example").asText().contains("DATE_FORMAT(date_column, '%Y-%m')")
                 || !calcite.path("example").asText().contains("FLOOR(date_column TO MONTH)")
                 || !calcite.path("rules").asText().contains("画布"))
             throw new AssertionError("MySQL and Calcite must receive their own monthly expression");
         checkTopics(scene, context, DatasourceType.mysql.getName());
         checkTopics(scene, cross, "Apache Calcite");
+        authorized.set(false);
+        try {
+            scene.execute(context, "read_sql_guide", Map.of("topic", "date"));
+            throw new AssertionError("Reading dialect knowledge must recheck the editor's datasource access");
+        } catch (AiErrors.Failure error) {
+            if (!"forbidden".equals(error.safeCode())) throw error;
+        }
+        authorized.set(true);
+
         try {
             scene.execute(context, "read_sql_guide", Map.of("topic", "unknown"));
             throw new AssertionError("An unknown topic must be rejected");
@@ -114,12 +130,20 @@ public final class DatasetSqlDialectRegression {
         checkBinding(scene, true, plugin.getName(), "Apache Calcite", calcite);
     }
 
+    private static void checkDateReference(AiDatasetSqlScene scene, Context editor, String yearMonth, String monthNumber) throws Exception {
+        var guide = JSON.readTree(scene.execute(editor, "read_sql_guide", Map.of("topic", "date")));
+        String date = guide.path("date").asText();
+        if (!date.contains(yearMonth) || !date.contains(monthNumber) || !date.equals(monthlyGuide(scene, editor).path("date").asText()))
+            throw new AssertionError("The date topic must distinguish grouping across years from extracting the month number: " + guide);
+    }
+
     private static void checkTopics(AiDatasetSqlScene scene, Context context, String dialect) throws Exception {
         var examples = Map.of("projection", "SELECT column_name", "monthly", context.isCross() ? "TO MONTH" : "DATE_FORMAT(",
                 "aggregate", "GROUP BY dimension", "join", "LEFT JOIN", "parameters", "$DE_PARAM{");
         for (var topic : examples.keySet()) {
             var guide = JSON.readTree(scene.execute(context, "read_sql_guide", Map.of("topic", topic)));
-            if (!topic.equals(guide.path("topic").asText()) || !dialect.equals(guide.path("dialect").asText()))
+            if (!topic.equals(guide.path("topic").asText()) || !dialect.equals(guide.path("dialect").asText())
+                    || guide.has("date") != topic.equals("monthly"))
                 throw new AssertionError("Wrong guide for " + topic + ": " + guide);
             String example = guide.path("example").asText();
             for (var entry : examples.entrySet()) {
@@ -166,7 +190,7 @@ public final class DatasetSqlDialectRegression {
     }
 
     private static void checkUnsupportedGuide(JsonNode guide) {
-        if (!UNSUPPORTED.equals(guide.path("status").asText()) || guide.has("example") || guide.has("identifiers"))
+        if (!UNSUPPORTED.equals(guide.path("status").asText()) || guide.has("example") || guide.has("identifiers") || guide.has("date"))
             throw new AssertionError("Unsupported guides must omit SQL and identifier examples: " + guide);
     }
 

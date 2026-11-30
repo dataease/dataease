@@ -6,7 +6,11 @@
 
 ## read_sql_guide.topic
 
-普通取列用 projection，按月汇总用 monthly，其他聚合用 aggregate，同源关联用 join，筛选参数或系统变量用 parameters。
+按自然年月汇总用 monthly，取月份数字或处理日期、时间戳用 date。明细取列用 projection，其他聚合用 aggregate，同源关联用 join，筛选参数或系统变量用 parameters。
+
+## unsupported
+
+向作者说明当前执行方言尚未适配 SQL 生成。可以解释已有查询，或协助核对可访问的表和字段。
 
 ## search_registered_tables
 

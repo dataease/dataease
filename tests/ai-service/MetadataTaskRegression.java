@@ -7,7 +7,7 @@ import io.dataease.ai.engine.task.AiBusinessTaskScene;
 import io.dataease.ai.engine.task.AiTaskManage;
 import io.dataease.ai.scene.datasource.AiDatasourceMetadataScenes;
 import io.dataease.ai.scene.sql.AiDatasetSqlScene;
-import io.dataease.ai.scene.sql.DatasetSqlGuide;
+import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.ai.tool.datasource.DatasetSqlSemanticTools;
@@ -123,7 +123,7 @@ public final class MetadataTaskRegression {
         }
         controllers.add(new DatasourceSemanticServer(semantics, physical));
         controllers.add(new DatasourceRelationServer(relations, physical));
-        beans.addBean("datasetSql", new AiDatasetSqlScene(editorTools, new DatasetSqlGuide(new EngineManage(), null),
+        beans.addBean("datasetSql", new AiDatasetSqlScene(editorTools, new AiQueryDialect(new EngineManage(), null),
                 new DatasetSqlSemanticTools(editorTools, semantics), relations));
     }
 
