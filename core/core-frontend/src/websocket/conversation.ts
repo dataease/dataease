@@ -1,43 +1,73 @@
 import type Stomp from 'stompjs'
+import { conversationRouteParams } from '@/config/axios/conversationRoute'
+import type { socketConnection } from './connection'
 
+type Follower = { subscribe: (client: Stomp.Client) => void; disconnected: () => void }
+const followers = new Set<Follower>()
 let connection: Stomp.Client | undefined
-const listeners = new Set<() => void>()
+let syncSocket: (() => boolean) | undefined
 
-export function setConversationSocket(client?: Stomp.Client) {
-  if (connection === client) return
-  connection = client
-  for (const listener of [...listeners]) listener()
+export function installConversationSocket(createConnection: typeof socketConnection) {
+  syncSocket = createConnection({
+    params: conversationRouteParams,
+    needed: () => followers.size > 0,
+    connected(client) {
+      connection = client
+      for (const follower of followers) follower.subscribe(client)
+    },
+    disconnected() {
+      connection = undefined
+      const dropped = [...followers]
+      followers.clear()
+      for (const follower of dropped) follower.disconnected()
+    }
+  })
+  return syncSocket
 }
 
 export function subscribeConversationSocket(
   receive: (body: string) => void,
   disconnected: () => void
 ) {
-  const client = connection
-  if (!client?.connected) return
-  let subscription: ReturnType<Stomp.Client['subscribe']>
-  try {
-    subscription = client.subscribe('/app/ai/conversation', message => receive(message.body))
-  } catch {
+  if (!syncSocket) return
+  let subscription: Stomp.Subscription | undefined
+  let socket: Stomp.Client | undefined
+  const follower: Follower = {
+    subscribe(client) {
+      socket = client
+      try {
+        subscription = client.subscribe('/app/ai/conversation', message => receive(message.body))
+      } catch {
+        queueMicrotask(disconnected)
+      }
+    },
+    disconnected
+  }
+  // Drop subscriptions for an old login before registering a new one.
+  syncSocket()
+  followers.add(follower)
+  if (connection?.connected) follower.subscribe(connection)
+  else if (!syncSocket()) {
+    followers.delete(follower)
     return
   }
-  listeners.add(disconnected)
   return {
     received(binding: string) {
-      if (client.connected)
-        client.send(
+      if (socket?.connected)
+        socket.send(
           '/app/ai/conversation/received',
           { 'content-type': 'application/json' },
           JSON.stringify({ subscription: binding })
         )
     },
     close() {
-      listeners.delete(disconnected)
+      if (!followers.delete(follower)) return
       try {
-        if (client.connected) subscription.unsubscribe()
+        if (socket?.connected) subscription?.unsubscribe()
       } catch {
         // The transport can close before STOMP has observed the disconnect.
       }
+      if (!followers.size) syncSocket?.()
     }
   }
 }

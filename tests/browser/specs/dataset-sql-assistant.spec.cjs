@@ -1,4 +1,5 @@
 const { test, expect } = require("@playwright/test");
+const { expectConversationRoute } = require("../fixtures/dataset-editor/conversations.cjs");
 const proposal =
   "SELECT SUM(actual_amt) AS total FROM orders WHERE pay_code = 'P'";
 const initial = "select 1";
@@ -201,7 +202,7 @@ test("the editor uses one route for its first request, follow-up reads and close
   await expect.poll(() => calls.some(call => call.method === "DELETE")).toBe(true);
   expect(calls[0].url.pathname).toBe("/fixture-api/ai/conversations");
   const route = calls[0].url.searchParams.get("de_ai_route");
-  expect(route).toMatch(/^[\da-f-]{36}$/);
+  expectConversationRoute(route);
   expect(calls.every(call => call.url.searchParams.get("de_ai_route") === route)).toBe(true);
   const events = calls.find(call => call.url.pathname.endsWith("/events"));
   expect(events.url.searchParams.get("after")).toBe("0");

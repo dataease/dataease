@@ -28,7 +28,8 @@ import en from '${frontend}/src/locales/en';
 const messages = {en, tw}[new URLSearchParams(location.search).get('language')] ?? zh;
 export const useI18n=(prefix='')=>({t:(key,args={})=>((prefix?prefix+'.'+key:key).split('.').reduce((v,k)=>v?.[k],messages)||key).replace(/\\{(\\w+)\\}/g,(original,k)=>args[k]??original)});
 export const useAppStoreWithOut=()=>({});export const useEmbedded=()=>({});export const useAppearanceStoreWithOut=()=>({});
-export const useCache=()=>({wsCache:{get(key){return ${transportBackend ? "({'user.uid':'1','user.token':'writer'})[key]" : "undefined"}},set(){}}});export const useEmitt=()=>({emitter:{emit(){}}});
+export const useCache=()=>({wsCache:{get(key){return ${transportBackend ? "({'user.uid':'1','user.token':'writer'})[key]" : "undefined"}},set(){}}});
+${transportBackend ? `export {useEmitt} from '${frontend}/src/hooks/web/useEmitt';` : "export const useEmitt=()=>({emitter:{emit(){}}});"}
 export const useRoute=()=>({query:location.search.includes('create')?{datasourceId:'source'}:{id:'dataset'},params:{}});export const useRouter=()=>({push(value){window.navigations??=[];window.navigations.push(value)}});export const cancelMap={};
 const databaseIds = {dataset:'11',folder:'20',source:'11',second:'12',orders:'30',items:'31',orders1:'40',orders2:'41',items1:'42',items2:'43',calc:'44'};
 const editorData = value => ${transportBackend ? "JSON.parse(JSON.stringify(value,(key,v)=>['id','pid','datasourceId','datasetTableId'].includes(key) && databaseIds[v] || v))" : "value"};
