@@ -15,7 +15,7 @@ import {
 import { formatterItem, valueFormatter } from '../../../formatter'
 import { parseJson } from '../../../util'
 import { S2ChartView, S2DrawOptions } from '../../types/impl/s2'
-import { TABLE_EDITOR_PROPERTY, TABLE_EDITOR_PROPERTY_INNER } from './common'
+import { limitTableFrozenRows, TABLE_EDITOR_PROPERTY, TABLE_EDITOR_PROPERTY_INNER } from './common'
 import { useI18n } from '@/hooks/web/useI18n'
 import { filter, isEqual, isNumber, merge } from 'lodash-es'
 import {
@@ -576,14 +576,14 @@ export class TableInfo extends S2ChartView<TableSheet> {
     const { showSummary, summaryLabel } = basicStyle
     const data = s2DataConfig.data
     const xAxis = chart.xAxis
-    if (showSummary && data?.length) {
+    const dataRowCount = data?.length ?? 0
+    const hasSummaryRow = showSummary && dataRowCount > 0
+    limitTableFrozenRows(s2Options.frozen, dataRowCount, hasSummaryRow)
+    if (hasSummaryRow) {
       // 设置汇总行高度和表头一致
       const heightByField = {}
       heightByField[data.length] = tableHeader.tableTitleHeight
       s2Options.style.rowCell = { heightByField }
-      // 汇总行单独占一个冻结名额，避免前 N 行把汇总行占掉。
-      s2Options.frozen.rowCount = Math.min(s2Options.frozen.rowCount ?? 0, data.length)
-      s2Options.frozen.trailingRowCount = (s2Options.frozen.trailingRowCount ?? 0) + 1
       const axis = filter(xAxis, axis => [2, 3, 4].includes(axis.deType))
       const summaryObj = getSummaryRow(
         data,
@@ -602,7 +602,7 @@ export class TableInfo extends S2ChartView<TableSheet> {
     }
     s2Options.dataCell = (viewMeta, sheet) => {
       // 总计行处理
-      if (showSummary && viewMeta.rowIndex === data.length - 1) {
+      if (hasSummaryRow && viewMeta.rowIndex === dataRowCount) {
         if (viewMeta.colIndex === 0) {
           if (tableHeader.showIndex) {
             viewMeta.fieldValue = summaryLabel ?? t('chart.total_show')
