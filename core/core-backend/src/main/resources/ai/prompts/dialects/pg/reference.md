@@ -1,5 +1,11 @@
 # PostgreSQL
 
+<!-- markdownlint-configure-file
+{ "MD043": { "match_case": true, "headings": [
+  "# PostgreSQL", "## identifiers", "## date", "## month_bucket"
+] } }
+-->
+
 ## identifiers
 
 引用表名或列名时，用双引号保留物理名称的大小写，例如 `"OrderDate"`。带模式名时分别引用，例如 `"sales"."Orders"`。未加引号的名称会折叠为小写。

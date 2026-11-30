@@ -1,5 +1,11 @@
 # DataEase Calcite
 
+<!-- markdownlint-configure-file
+{ "MD043": { "match_case": true, "headings": [
+  "# DataEase Calcite", "## identifiers", "## date", "## month_bucket"
+] } }
+-->
+
 ## identifiers
 
 DataEase 的 Calcite 使用 JAVA 词法规则。需要引用表名或列名时，使用反引号，例如 `` `column_name` ``。
