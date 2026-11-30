@@ -6,7 +6,11 @@ import { ElMessage } from 'element-plus-secondary'
 import useClipboard from 'vue-clipboard3'
 import { useI18n } from '@/hooks/web/useI18n'
 
-const props = defineProps<{ text: string; suggestion?: string | null }>()
+const props = defineProps<{
+  text: string
+  suggestion?: string | null
+  formulaSuggestion?: boolean
+}>()
 const { t } = useI18n()
 const { toClipboard } = useClipboard()
 const content = ref<HTMLElement>()
@@ -20,6 +24,18 @@ const markdown = new Marked({
     image: token => escape(token.text)
   }
 })
+
+// Ignore formatting between calculation tokens while preserving literal values and field names.
+const formulaTokens = (source: string) => {
+  const pattern = /[ \t\r\n]*(?!--|\/[/*])('(?:''|[^'\\\r\n])*'|\[[^\]\r\n]+\]|[\w.]+|[(),+*/%-])/y
+  const tokens: string[] = []
+  while (pattern.lastIndex < source.length) {
+    const token = pattern.exec(source)
+    if (!token) return
+    tokens.push(token[1])
+  }
+  return tokens
+}
 
 watchEffect(
   () => {
@@ -65,8 +81,20 @@ watchEffect(
     })
     const suggestion = props.suggestion?.replace(/\r\n/g, '\n').trim()
     if (suggestion) {
+      const suggestedTokens = props.formulaSuggestion ? formulaTokens(suggestion) : undefined
       for (const block of fragment.querySelectorAll('pre, p')) {
-        if (block.textContent?.trim() === suggestion) block.remove()
+        const text = block.textContent?.trim()
+        if (text === suggestion) {
+          block.remove()
+        } else if (text && suggestedTokens && !block.querySelector('br')) {
+          const tokens = formulaTokens(text)
+          if (
+            tokens?.length === suggestedTokens.length &&
+            tokens.every((token, index) => token === suggestedTokens[index])
+          ) {
+            block.remove()
+          }
+        }
       }
     }
     for (const pre of fragment.querySelectorAll('pre')) {
@@ -103,19 +131,52 @@ const copyExample = async (event: MouseEvent) => {
 
 <style scoped lang="less">
 .assistant-answer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
   overflow-x: auto;
   overflow-wrap: anywhere;
 
-  :deep(> :first-child) {
-    margin-top: 0;
+  :deep(> *) {
+    margin-block: 0;
   }
-  :deep(> :last-child) {
-    margin-bottom: 0;
+  :deep(:is(h1, h2, h3, h4, h5, h6)) {
+    font-size: 1em;
+    font-weight: 600;
+  }
+  :deep(:is(h1, h2)) {
+    font-size: 1.1em;
+  }
+
+  :deep(ul) {
+    padding-inline-start: 18px;
+  }
+  :deep(ol) {
+    padding-inline-start: 2em;
+  }
+  :deep(li + li),
+  :deep(li > p + p) {
+    margin-block-start: 6px;
   }
 
   :deep(pre) {
-    white-space: pre;
-    overflow-x: auto;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: var(--ed-fill-color-light);
+    white-space: pre-wrap;
+  }
+  :deep(pre + button) {
+    justify-self: end;
+    padding: 2px 6px;
+    color: var(--ed-color-primary);
+    background: transparent;
+    border: 0;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  :deep(pre + button:hover) {
+    text-decoration: underline;
   }
 
   :deep(table) {

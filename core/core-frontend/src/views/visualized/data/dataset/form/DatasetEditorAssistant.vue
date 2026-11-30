@@ -1159,6 +1159,7 @@ const apply = async (turn: Turn) => {
           v-if="turn.answer"
           :text="turn.answer"
           :suggestion="suggestionText(turn.result)"
+          :formula-suggestion="turn.result?.type === 'CALC_FIELD_SUGGESTION'"
         />
         <div v-if="turn.choices" class="clarification-choices">
           <el-button
@@ -1168,26 +1169,27 @@ const apply = async (turn: Turn) => {
             :type="turn.selectedChoice === choice ? 'primary' : undefined"
             :disabled="index !== turns.length - 1 || busy || applying"
             @click="answerChoice(turn, choice)"
-            >{{ choice }}</el-button
           >
+            <span class="choice-number">{{ i + 1 }}.</span>
+            <span>{{ choice }}</span>
+          </el-button>
         </div>
         <div v-if="turn.result && suggestionText(turn.result)" class="suggestion">
           <div class="suggestion-code">
             <div class="suggestion-heading">
-              <small>
-                <strong class="suggestion-title">{{ suggestionLabel(index) }}</strong>
-                ·
-                <span>{{
-                  turn.result.calcField
-                    ? validationLabel(turn.result.calcField.validation)
-                    : tr('unrun_sql')
-                }}</span>
-              </small>
+              <strong class="suggestion-title">{{ suggestionLabel(index) }}</strong>
+              <small>{{
+                turn.result.calcField
+                  ? validationLabel(turn.result.calcField.validation)
+                  : tr('unrun_sql')
+              }}</small>
               <el-button text :disabled="busy || applying" @click="copySuggestion(turn)">
                 {{ tr(turn.result.calcField ? 'copy_formula' : 'copy_sql') }}
               </el-button>
             </div>
-            <pre><code>{{ suggestionText(turn.result) }}</code></pre>
+            <pre
+              :class="{ 'formula-preview': turn.result.calcField }"
+            ><code>{{ suggestionText(turn.result) }}</code></pre>
           </div>
           <div class="suggestion-actions">
             <el-button
@@ -1283,6 +1285,41 @@ const apply = async (turn: Turn) => {
 </template>
 
 <style scoped lang="less">
+.clarification-choices {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+
+  .ed-button {
+    min-width: 0;
+    min-height: 32px;
+    height: auto;
+    margin: 0;
+    padding: 6px 10px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: start;
+    line-height: 20px;
+    --ed-button-disabled-text-color: var(--ed-text-color-regular);
+
+    :deep(> span) {
+      display: grid;
+      grid-template-columns: 3ch minmax(0, 1fr);
+      width: 100%;
+      align-items: baseline;
+    }
+
+    &[aria-pressed='true'] {
+      --ed-button-disabled-text-color: var(--ed-text-color-primary);
+      --ed-button-disabled-bg-color: var(--ed-color-primary-light-9);
+      --ed-button-disabled-border-color: var(--ed-color-primary);
+    }
+  }
+
+  .choice-number {
+    font-variant-numeric: tabular-nums;
+  }
+}
 .answer-details {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1347,28 +1384,35 @@ const apply = async (turn: Turn) => {
     padding: 10px 12px;
     white-space: pre;
   }
+  .formula-preview {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
 }
-.suggestion-heading,
+.suggestion-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  align-items: center;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ed-border-color);
+  background: var(--ed-bg-color);
+  .suggestion-title {
+    grid-column: 1 / -1;
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--ed-text-color-primary);
+  }
+}
 .suggestion-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
+  margin-top: 8px;
   .ed-button + .ed-button {
     margin-left: 0;
   }
-}
-.suggestion-heading {
-  padding: 4px 10px;
-  border-bottom: 1px solid var(--ed-border-color);
-  justify-content: space-between;
-  strong {
-    font-size: 13px;
-    color: var(--ed-text-color-primary);
-  }
-}
-.suggestion-actions {
-  margin-top: 8px;
 }
 .answer-status {
   margin: 0;
