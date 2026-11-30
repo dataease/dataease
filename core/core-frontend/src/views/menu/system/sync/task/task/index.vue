@@ -935,7 +935,7 @@ const copyInfo = async val => {
             show-overflow-tooltip
             prop="target.tableName"
             :label="t('sync_task.target_table')"
-            min-width="170"
+            min-width="140"
           >
             <template #default="scope">
               <span>{{ scope.row.target.tableName }}</span>
