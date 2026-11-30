@@ -1566,17 +1566,29 @@ const verify = () => {
 
 const isDragging = ref(false)
 
-const mousedownDrag = () => {
-  isDragging.value = true
+const startDrag = (cursor: string, moveHandler: (e: MouseEvent) => void) => {
   document.querySelector('body').style.userSelect = 'none'
-  document.querySelector('.dataset-db').addEventListener('mousemove', calculateWidth)
+  document.body.style.cursor = cursor
+  document.body.classList.add('de-dataset-resizing')
+  document.body.style.setProperty('--de-dataset-resize-cursor', cursor)
+  document.querySelector('.dataset-db').addEventListener('mousemove', moveHandler)
+  window.addEventListener('mouseup', mouseupDrag)
 }
 const mouseupDrag = () => {
   isDragging.value = false
   document.querySelector('body').style.userSelect = 'auto'
+  document.body.style.cursor = ''
+  document.body.classList.remove('de-dataset-resizing')
+  document.body.style.removeProperty('--de-dataset-resize-cursor')
   const dom = document.querySelector('.dataset-db')
   dom.removeEventListener('mousemove', calculateWidth)
   dom.removeEventListener('mousemove', calculateHeight)
+  window.removeEventListener('mouseup', mouseupDrag)
+}
+
+const mousedownDrag = () => {
+  isDragging.value = true
+  startDrag('col-resize', calculateWidth)
 }
 
 const crossDatasources = computed(() => {
@@ -1595,7 +1607,7 @@ const calculateWidth = (e: MouseEvent) => {
 }
 
 const mousedownDragH = () => {
-  document.querySelector('.dataset-db').addEventListener('mousemove', calculateHeight)
+  startDrag('row-resize', calculateHeight)
 }
 const calculateHeight = (e: MouseEvent) => {
   const clientHeight = document.documentElement.clientHeight
@@ -3433,6 +3445,11 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
   --ed-table-header-bg-color: #f5f6f7;
 }
 
+:global(body.de-dataset-resizing),
+:global(body.de-dataset-resizing *) {
+  cursor: var(--de-dataset-resize-cursor) !important;
+}
+
 .de-dataset-form {
   color: #1f2329;
 
@@ -3539,7 +3556,8 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
     .drag-left {
       position: absolute;
       height: calc(100vh - 56px);
-      width: 4px;
+      width: 8px;
+      margin-left: -4px;
       top: 0;
       z-index: 2;
       cursor: col-resize;
@@ -3550,7 +3568,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
         height: 100%;
         content: '';
         position: absolute;
-        left: -1px;
+        left: 3px;
         top: 0;
         background: var(--ed-color-primary);
       }
@@ -3717,10 +3735,10 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
         min-height: 0;
         > .drag {
           position: absolute;
-          top: -3px;
+          top: -5px;
           left: 0;
           width: 100%;
-          height: 6px;
+          height: 10px;
           cursor: row-resize;
           z-index: 5;
         }
