@@ -76,11 +76,11 @@ public class PgEngineProvider extends EngineProvider {
             if (CollectionUtils.isNotEmpty(keys) && extractType.equals(DatasourceServer.UpdateType.add_scope)) {
                 String keyColumns = keys.stream().map(f -> quoteIdentifier(f.getName(), '"')).collect(Collectors.joining(","));
                 insetSql = insetSql + " ON CONFLICT (" + keyColumns + ") DO UPDATE SET ";
-                List<String> updateColumes = new ArrayList<>();
+                List<String> updateColumns = new ArrayList<>();
                 for (TableField notKey : notKeys) {
-                    updateColumes.add(quoteIdentifier(notKey.getName(), '"') + " = EXCLUDED." + quoteIdentifier(notKey.getName(), '"'));
+                    updateColumns.add(quoteIdentifier(notKey.getName(), '"') + " = EXCLUDED." + quoteIdentifier(notKey.getName(), '"'));
                 }
-                insetSql = insetSql + updateColumes.stream().collect(Collectors.joining(","));
+                insetSql = insetSql + updateColumns.stream().collect(Collectors.joining(","));
             }
         }
 

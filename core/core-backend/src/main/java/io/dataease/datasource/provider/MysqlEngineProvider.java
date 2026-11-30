@@ -72,11 +72,11 @@ public class MysqlEngineProvider extends EngineProvider {
             List<TableField> notKeys = tableFields.stream().filter(tableField -> tableField.isChecked() && !tableField.isPrimaryKey()).toList();
             if (CollectionUtils.isNotEmpty(keys) && extractType.equals(DatasourceServer.UpdateType.add_scope)) {
                 insetSql = insetSql + " ON DUPLICATE KEY UPDATE ";
-                List<String> updateColumes = new ArrayList<>();
+                List<String> updateColumns = new ArrayList<>();
                 for (TableField notKey : notKeys) {
-                    updateColumes.add(quoteIdentifier(notKey.getName(), '`') + " = VALUES(" + quoteIdentifier(notKey.getName(), '`') + ")");
+                    updateColumns.add(quoteIdentifier(notKey.getName(), '`') + " = VALUES(" + quoteIdentifier(notKey.getName(), '`') + ")");
                 }
-                insetSql = insetSql + updateColumes.stream().collect(Collectors.joining(","));
+                insetSql = insetSql + updateColumns.stream().collect(Collectors.joining(","));
             }
         }
 

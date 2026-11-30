@@ -95,10 +95,10 @@ public class ApiUtils {
         return tableDescs;
     }
 
-    public static Map<String, String> getTableNamesMap(String configration) throws DEException {
+    public static Map<String, String> getTableNamesMap(String configuration) throws DEException {
         Map<String, String> result = new HashMap<>();
         try {
-            JsonNode rootNode = objectMapper.readTree(configration);
+            JsonNode rootNode = objectMapper.readTree(configuration);
             for (int i = 0; i < rootNode.size(); i++) {
                 result.put(rootNode.get(i).get("name").asText(), rootNode.get(i).get("deTableName").asText());
             }

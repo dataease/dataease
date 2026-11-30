@@ -22,5 +22,14 @@ extend-glob = ["@antv+l7-core+2.23.1.patch"]
 [type.l7-core-patch.extend-words]
 containter = "containter"
 
+# JSqlParser 4.9 的公开类名需与依赖保持一致
+[type.jsqlparser-utils]
+extend-glob = ["SqlparserUtils.java"]
+
+[type.jsqlparser-utils.extend-identifiers]
+ParenthesedExpressionList = "ParenthesedExpressionList"
+ParenthesedFromItem = "ParenthesedFromItem"
+ParenthesedSelect = "ParenthesedSelect"
+
 [files]
 extend-exclude = ["mapFiles/**", "docs"]

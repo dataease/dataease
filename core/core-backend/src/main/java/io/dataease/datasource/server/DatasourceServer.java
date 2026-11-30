@@ -887,9 +887,9 @@ public class DatasourceServer implements DatasourceApi {
             oos.close();
 
             ByteArrayInputStream bis = new ByteArrayInputStream(bos.toByteArray());
-            ObjectInputStream ois = new ObjectInputStream(bis);
-            List<T> newList = (List<T>) ois.readObject();
-            ois.close();
+            ObjectInputStream objectInputStream = new ObjectInputStream(bis);
+            List<T> newList = (List<T>) objectInputStream.readObject();
+            objectInputStream.close();
 
             return newList;
         } catch (Exception e) {
