@@ -6,7 +6,7 @@ import icon_operationAnalysis_outlined from '@/assets/svg/icon_operation-analysi
 import userImg from '@/assets/svg/user-img.svg'
 import icon_template_colorful from '@/assets/svg/icon_template_colorful.svg'
 import { useI18n } from '@/hooks/web/useI18n'
-import { ref, shallowRef, computed, reactive, watch } from 'vue'
+import { ref, computed, reactive, watch } from 'vue'
 import { usePermissionStoreWithOut } from '@/store/modules/permission'
 import { useRequestStoreWithOut } from '@/store/modules/request'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
@@ -34,7 +34,6 @@ const permissionStore = usePermissionStoreWithOut()
 const requestStore = useRequestStoreWithOut()
 const { t } = useI18n()
 const busiDataMap = computed(() => interactiveStore.getData)
-const busiCountCardList = ref([])
 const { wsCache } = useCache()
 const { push } = useRouter()
 const router = useRouter()
@@ -42,7 +41,7 @@ const resourceCreateOpt = ref(null)
 const embeddedStore = useEmbedded()
 const appStore = useAppStoreWithOut()
 const openType = wsCache.get('open-backend') === '1' ? '_self' : '_blank'
-const quickCreationList = shallowRef([
+const quickCreationItems = [
   {
     icon: icon_dashboard_outlined,
     name: 'panel',
@@ -63,7 +62,21 @@ const quickCreationList = shallowRef([
     name: 'datasource',
     color: '#7f3bf6'
   }
-])
+]
+const quickCreationList = computed(() =>
+  quickCreationItems.map((item, index) => {
+    const auth = busiDataMap.value[index]
+    return {
+      ...item,
+      menuAuth: auth?.menuAuth ?? false,
+      anyManage: auth?.anyManage ?? false,
+      leafNodeCount: auth?.leafNodeCount ?? 0
+    }
+  })
+)
+const busiCountCardList = computed(() =>
+  quickCreationList.value.slice(0, 3).filter((_, index) => busiDataMap.value[index])
+)
 
 const expandFold = ref('fold')
 const handleExpandFold = () => {
@@ -78,11 +91,11 @@ const createAuth = computed(() => {
 })
 
 const havePanelAuth = computed(() => {
-  return quickCreationList.value[0]['menuAuth'] && quickCreationList.value[0]['anyManage']
+  return quickCreationList.value[0].menuAuth && quickCreationList.value[0].anyManage
 })
 
 const haveScreenAuth = computed(() => {
-  return quickCreationList.value[1]['menuAuth'] && quickCreationList.value[1]['anyManage']
+  return quickCreationList.value[1].menuAuth && quickCreationList.value[1].anyManage
 })
 
 const activeTabChange = value => {
@@ -100,7 +113,7 @@ const tabBtnList = [
   }
 ]
 const activeTabBtn = ref('PANEL')
-const typeList = quickCreationList.value.map(ele => ele.name)
+const typeList = quickCreationItems.map(ele => ele.name)
 typeList.unshift('all_types')
 
 const state = reactive({
@@ -167,17 +180,6 @@ const templateShowCur = templateItem => {
     templateTypeMarch = true
   }
   return templateTypeMarch
-}
-const fillCardInfo = () => {
-  for (const key in busiDataMap.value) {
-    if (key !== '3') {
-      busiCountCardList.value.push(busiDataMap.value[key])
-    }
-    if (quickCreationList.value[key]) {
-      quickCreationList.value[key]['menuAuth'] = busiDataMap.value[key]['menuAuth']
-      quickCreationList.value[key]['anyManage'] = busiDataMap.value[key]['anyManage']
-    }
-  }
 }
 const quickCreate = (flag: number, hasAuth: boolean) => {
   if (!hasAuth) {
@@ -301,7 +303,6 @@ const loadShareBase = () => {
   })
 }
 
-fillCardInfo()
 initMarketTemplate()
 loadShareBase()
 </script>
@@ -324,14 +325,14 @@ loadShareBase()
         </div>
         <div
           class="item"
-          :class="{ 'de-item-hidden': !item['menuAuth'] }"
-          v-for="(item, index) in busiCountCardList"
-          :key="index"
+          :class="{ 'de-item-hidden': !item.menuAuth }"
+          v-for="item in busiCountCardList"
+          :key="item.name"
         >
           <span class="name">
-            {{ t(`auth.${quickCreationList[index].name}`) }}
+            {{ t(`auth.${item.name}`) }}
           </span>
-          <span class="num"> {{ item['menuAuth'] ? item['leafNodeCount'] : '*' }} </span>
+          <span class="num"> {{ item.menuAuth ? item.leafNodeCount : '*' }} </span>
         </div>
       </div>
 
@@ -342,13 +343,13 @@ loadShareBase()
             :key="ele.name"
             class="item border-radius-12"
             :class="{
-              'quick-create-disabled': !ele['menuAuth'] || !ele['anyManage']
+              'quick-create-disabled': !ele.menuAuth || !ele.anyManage
             }"
             v-for="(ele, index) in quickCreationList"
-            @click="quickCreate(index, ele['menuAuth'] && ele['anyManage'])"
+            @click="quickCreate(index, ele.menuAuth && ele.anyManage)"
           >
             <el-tooltip
-              v-if="!ele['menuAuth'] || !ele['anyManage']"
+              v-if="!ele.menuAuth || !ele.anyManage"
               class="box-item"
               effect="dark"
               :content="t('work_branch.permission_to_create')"
