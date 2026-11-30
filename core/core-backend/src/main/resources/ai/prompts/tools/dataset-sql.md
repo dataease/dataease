@@ -6,7 +6,8 @@
 
 ## read_sql_guide.topic
 
-按自然年月汇总用 monthly，取月份数字或处理日期、时间戳用 date，核对表名或列名的引用写法用 identifiers。明细取列用 projection，其他聚合用 aggregate，同源关联用 join，筛选参数或系统变量用 parameters。
+按自然年月汇总用 monthly，取月份数字或处理日期、时间戳用 date，核对表名或列名的引用写法用 identifiers。
+明细取列用 projection，其他聚合用 aggregate，同源关联用 join，筛选参数或系统变量用 parameters。
 
 ## unsupported
 

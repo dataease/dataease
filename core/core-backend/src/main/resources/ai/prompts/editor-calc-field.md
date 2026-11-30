@@ -23,7 +23,9 @@
 
 - 明细公式可用算术、括号、ABS、ROUND、CEIL、FLOOR、COALESCE、NULLIF。聚合可用单参数
   SUM、AVG、MIN、MAX、COUNT。
-- 提取月份或转换 Unix 时间戳时，先调用 `read_dialect_guide` 读取 `date`。按所求结果选用专题中的写法，用方括号包住对应的 `fields[].reference` 来替换示例列，例如 `[订单日期]`。月份数字选整数（`deType=2`），日期时间选日期（`deType=1`）。
+- 提取月份或转换 Unix 时间戳时，先调用 `read_dialect_guide` 读取 `date`。
+  按所求结果选用专题中的写法，用方括号包住对应的 `fields[].reference` 来替换示例列，例如 `[订单日期]`。
+  月份数字选整数（`deType=2`），日期时间选日期（`deType=1`）。
 - 文本可用 CONCAT、LEFT、RIGHT、SUBSTRING、TRIM、UPPER、LOWER、CHAR_LENGTH。
   文本常量用单引号包住，内部单引号写成两个单引号。常量内容不能含半角方括号或圆括号、美元符、反斜杠、控制字符，以及保留标记
   `DE_CALC_FIELD_PLACEHOLDER_`、`-DENS-`。指定格式需要这些字面字符时，说明该限制，保留作者的格式要求。
