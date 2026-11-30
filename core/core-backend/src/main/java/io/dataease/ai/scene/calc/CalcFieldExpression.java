@@ -18,13 +18,13 @@ public final class CalcFieldExpression {
             "LTRIM", "RTRIM", "YEAR", "DAY", "DAYOFMONTH",
             "HOUR", "MINUTE", "SECOND", "MOD", "POWER", "SQRT", "SIGN");
     private final boolean sibling;
-    private final String dialect;
+    private final AiQueryDialect.Dialect dialect;
     private final String source;
     private final Function<String, String> references;
     private int position;
     private int tokens;
 
-    private CalcFieldExpression(String source, String dialect, Function<String, String> references, boolean sibling) {
+    private CalcFieldExpression(String source, AiQueryDialect.Dialect dialect, Function<String, String> references, boolean sibling) {
         this.sibling = sibling;
         this.source = source;
         this.dialect = dialect;
@@ -32,14 +32,18 @@ public final class CalcFieldExpression {
     }
 
     public static String bind(String source, String dialect, Function<String, String> references) {
+        return bind(source, new AiQueryDialect.Dialect(dialect, dialect, null, null), references, false);
+    }
+
+    static String bind(String source, AiQueryDialect.Dialect dialect, Function<String, String> references) {
         return bind(source, dialect, references, false);
     }
 
-    static String bindSibling(String source, String dialect, Function<String, String> references) {
+    static String bindSibling(String source, AiQueryDialect.Dialect dialect, Function<String, String> references) {
         return bind(source, dialect, references, true);
     }
 
-    private static String bind(String source, String dialect, Function<String, String> references, boolean sibling) {
+    private static String bind(String source, AiQueryDialect.Dialect dialect, Function<String, String> references, boolean sibling) {
         if (source == null || source.isBlank() || source.length() > 2048) throw invalid();
         var parser = new CalcFieldExpression(source, dialect, references, sibling);
         String result = parser.expression(0);
@@ -104,8 +108,9 @@ public final class CalcFieldExpression {
         }
         while (position < source.length() && (Character.isLetter(source.charAt(position)) || source.charAt(position) == '_')) position++;
         String function = source.substring(start, position).toUpperCase(Locale.ROOT);
-        boolean independent = AiQueryDialect.INDEPENDENT_PLUGIN.equals(dialect);
-        if (function.equals("EXTRACT") && ("calcite".equals(dialect) || "pg".equals(dialect) || independent)) {
+        String adapter = dialect.adapter();
+        boolean pluginMonth = dialect.pluginDate() != null || AiQueryDialect.INDEPENDENT_PLUGIN.equals(adapter);
+        if (function.equals("EXTRACT") && ("calcite".equals(adapter) || "pg".equals(adapter) || pluginMonth)) {
             require('(');
             requireWord("MONTH");
             requireWord("FROM");
@@ -113,8 +118,8 @@ public final class CalcFieldExpression {
             require(')');
             return "EXTRACT(MONTH FROM " + date + ")";
         }
-        if ((function.equals("MONTH") && ("mysql".equals(dialect) || independent))
-                || (function.equals("FROM_UNIXTIME") && "mysql".equals(dialect))) {
+        if ((function.equals("MONTH") && ("mysql".equals(adapter) || pluginMonth))
+                || (function.equals("FROM_UNIXTIME") && "mysql".equals(adapter))) {
             require('(');
             String argument = expression(depth + 1);
             require(')');

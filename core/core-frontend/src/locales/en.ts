@@ -56,6 +56,8 @@ export default {
       'The data source could not evaluate this formula. Check its function arguments, types and arithmetic.',
     dataset_preview_failed:
       'Preview failed on other fields or joins in the dataset. Check the dataset draft.',
+    preview_authentication_failed:
+      'Database authentication failed. Check the credentials configured for this data source, then validate again.',
     preview_permission_denied:
       'The database denied the preview. Check the data source account’s read permissions.',
     preview_connection_failed:

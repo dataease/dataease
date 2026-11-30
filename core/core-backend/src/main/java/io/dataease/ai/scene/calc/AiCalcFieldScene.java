@@ -76,7 +76,7 @@ public class AiCalcFieldScene implements AiConversationScene {
         if (canvas.hasDraftSql && (!grant.hidden().isEmpty() || grant.rowRestricted())) throw AiErrors.error("calc_sql_manual");
         CalcFieldInputs.checkNodes(draft.getUnion().getFirst(), grant);
         var semantics = new CalcFieldSemantics(canvas, semanticTools);
-        var fields = new CalcFieldInputs(draft, input.fieldId(), grant, canvas.columns, dialect.adapter(), semantics);
+        var fields = new CalcFieldInputs(draft, input.fieldId(), grant, canvas.columns, dialect, semantics);
         var tableMeanings = semantics.tables();
         // This is the author-selected editor text, including unfinished input. Only tool candidates execute.
         String basis = Objects.toString(editor.sql(), "");
@@ -119,7 +119,7 @@ public class AiCalcFieldScene implements AiConversationScene {
                 return AiToolProtocol.result(Map.of("dialect", scope.dialect().displayName(), "date", scope.dialect().date()));
             }
             var draft = CalcFieldCanvas.copy(scope.dataset());
-            var fields = new CalcFieldInputs(draft, scope.target(), scope.grant(), scope.columns(), scope.dialect().adapter(), null);
+            var fields = new CalcFieldInputs(draft, scope.target(), scope.grant(), scope.columns(), scope.dialect(), null);
             String expression = current ? scope.currentExpression() : args.get("expression");
             String fieldName = args.get("name");
             String group = args.get("groupType");
@@ -192,6 +192,7 @@ public class AiCalcFieldScene implements AiConversationScene {
             if (state.startsWith("22")) return expression;
             // SQLSTATE class 42 also includes database authorization and missing tables.
             if ("pg".equals(dialect)) {
+                if (state.startsWith("28")) return "preview_authentication_failed";
                 if ("42501".equals(state)) return "preview_permission_denied";
                 if (state.startsWith("08")) return "preview_connection_failed";
                 if (Set.of("42883", "42804", "42846").contains(state)) return expression;
