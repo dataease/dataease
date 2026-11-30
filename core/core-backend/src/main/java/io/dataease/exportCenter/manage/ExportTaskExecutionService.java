@@ -54,16 +54,21 @@ public class ExportTaskExecutionService {
         submittedTotal.incrementAndGet();
         try {
             Future<?> future = executor.submit(() -> {
-                if (!handle.tryStart()) {
-                    // 排队阶段已被原子取消，不执行任务体。
-                    return;
-                }
                 try {
-                    task.run();
-                    recordCompletion(handle.complete(ExportTaskState.SUCCESS));
-                } catch (Throwable e) {
-                    recordCompletion(handle.complete(handle.state == ExportTaskState.CANCELLING ? ExportTaskState.CANCELLED : ExportTaskState.FAILED));
-                    logger.warn("Export task {} failed", taskId, e);
+                    if (!handle.tryStart()) {
+                        // 排队阶段已被原子取消，不执行任务体。
+                        return;
+                    }
+                    try {
+                        task.run();
+                        recordCompletion(handle.complete(ExportTaskState.SUCCESS));
+                    } catch (Throwable e) {
+                        recordCompletion(handle.complete(handle.state == ExportTaskState.CANCELLING ? ExportTaskState.CANCELLED : ExportTaskState.FAILED));
+                        logger.warn("Export task {} failed", taskId, e);
+                    }
+                } finally {
+                    // 工作线程真正退出后才允许 drainCompleted 回收句柄，避免 cancel(true) 后 isDone 提前为 true。
+                    handle.exited = true;
                 }
             });
             handle.future = future;
@@ -102,11 +107,12 @@ public class ExportTaskExecutionService {
     /** 返回已结束并被移除的 taskId，供上层推送状态与清理。 */
     public List<String> drainCompleted() {
         List<String> done = new ArrayList<>();
-        handles.forEach((taskId, handle) -> {
-            if (handle.future != null && handle.future.isDone()) {
-                handles.remove(taskId);
-                done.add(taskId);
+        handles.entrySet().removeIf(entry -> {
+            if (entry.getValue().exited) {
+                done.add(entry.getKey());
+                return true;
             }
+            return false;
         });
         return done;
     }
@@ -132,6 +138,8 @@ public class ExportTaskExecutionService {
         public final String taskId;
         public volatile ExportTaskState state;
         public volatile Future<?> future;
+        /** 工作线程真正退出后才置为 true；drainCompleted 以此回收句柄。 */
+        public volatile boolean exited;
 
         ExportTaskHandle(String taskId, ExportTaskState state) {
             this.taskId = taskId;
@@ -147,7 +155,7 @@ public class ExportTaskExecutionService {
             return false;
         }
 
-        /** 原子判断当前状态并取消，返回实际取消的是排队任务还是运行中任务。 */
+        /** 原子判断当前状态并取消；重复取消沿用同一状态，只有句柄不存在才返回 NOT_FOUND。 */
         synchronized CancelResult cancel() {
             if (state == ExportTaskState.QUEUED) {
                 state = ExportTaskState.CANCELLED;
@@ -161,6 +169,9 @@ public class ExportTaskExecutionService {
                 if (future != null) {
                     future.cancel(true);
                 }
+                return CancelResult.RUNNING_MARKED;
+            }
+            if (state == ExportTaskState.CANCELLING || state == ExportTaskState.CANCELLED) {
                 return CancelResult.RUNNING_MARKED;
             }
             return CancelResult.NOT_FOUND;
