@@ -429,13 +429,13 @@ public class ExcelExportContentService {
 
     public List<Integer> getHiddenExportColumnIndexes(Object[] header, ChartViewDTO viewInfo) {
         List<ChartViewFieldDTO> exportFields = resolveExportFields(viewInfo, header);
-        List<Integer> columnIndexs = new ArrayList<>();
+        List<Integer> columnIndexes = new ArrayList<>();
         for (int i = 0; i < exportFields.size(); i++) {
             if (exportFields.get(i).isHide()) {
-                columnIndexs.add(i);
+                columnIndexes.add(i);
             }
         }
-        return columnIndexs;
+        return columnIndexes;
     }
 
     private void appendFields(List<ChartViewFieldDTO> target, List<ChartViewFieldDTO> source) {
