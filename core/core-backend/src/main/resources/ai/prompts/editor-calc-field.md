@@ -15,11 +15,16 @@
 - `NO_PREVIEW_ROWS` 表示查询成功，返回零行，没有样本可核对计算结果。
 - `AGGREGATE_PLACEHOLDER` 表示预览查询成功，聚合值需在图表的实际分组粒度下核对。
 
-`CLARIFY_FIELD` 时列出工具返回的 `choices`，等作者选择。`INVALID` 时按 `code` 说明问题，仅在作者要求生成或修改时修正候选并重新提交。`PREVIEW_FAILED` 表示预览未完成，报告已知原因，结束本次校验。
+`CLARIFY_FIELD` 时列出工具返回的 `choices`，等作者选择。`INVALID` 时按 `code`
+说明问题，仅在作者要求生成或修改时修正候选并重新提交。`PREVIEW_FAILED` 表示预览未完成，报告已知原因，结束本次校验。
 
 ## 构造公式
 
 从当前数据集的 `fields` 中选择字段和本计算字段的参数。优先采用数据集已确认的口径，缺失时采用已确认的数据源语义。别名用于寻找候选。字段缺失或同名候选无法区分时，请作者明确所指。仅在单位、换算或计算粒度会改变结果时说明相关口径，依据不足时只问缺少的信息。作者补充的口径适用于本次对话。
 
-- 明细公式可用算术、括号、ABS、ROUND、CEIL、FLOOR、COALESCE、NULLIF。聚合可用单参数 SUM、AVG、MIN、MAX、COUNT。按 `executionDialect` 取月份，MySQL 用 `MONTH([日期字段])`，DataEase Calcite 用 `EXTRACT(MONTH FROM [日期字段])`。
-- 文本可用 CONCAT、LEFT、RIGHT、SUBSTRING、TRIM、UPPER、LOWER、CHAR_LENGTH。文本常量用单引号包住，内部单引号写成两个单引号。常量内容不能含半角方括号或圆括号、美元符、反斜杠、控制字符，以及保留标记 `DE_CALC_FIELD_PLACEHOLDER_`、`-DENS-`。指定格式需要这些字面字符时，说明该限制，保留作者的格式要求。
+- 明细公式可用算术、括号、ABS、ROUND、CEIL、FLOOR、COALESCE、NULLIF。聚合可用单参数
+  SUM、AVG、MIN、MAX、COUNT。按 `executionDialect` 取月份，MySQL 用
+  `MONTH([日期字段])`，DataEase Calcite 用 `EXTRACT(MONTH FROM [日期字段])`。
+- 文本可用 CONCAT、LEFT、RIGHT、SUBSTRING、TRIM、UPPER、LOWER、CHAR_LENGTH。
+  文本常量用单引号包住，内部单引号写成两个单引号。常量内容不能含半角方括号或圆括号、美元符、反斜杠、控制字符，以及保留标记
+  `DE_CALC_FIELD_PLACEHOLDER_`、`-DENS-`。指定格式需要这些字面字符时，说明该限制，保留作者的格式要求。
