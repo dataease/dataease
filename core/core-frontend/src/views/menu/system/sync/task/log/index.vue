@@ -474,7 +474,7 @@ const drawerMainClose = () => {
           <el-button
             @click="drawerMainOpen"
             :plain="!!state.conditions.length"
-            :class="state.conditions.length ? 'filter-condition-button' : 'filter-button'"
+            :class="{ 'filter-condition-button': state.conditions.length }"
           >
             <template #icon>
               <Icon name="icon-filter"><iconFilter class="svg-icon" /></Icon>
@@ -521,7 +521,7 @@ const drawerMainClose = () => {
           </el-table-column>
           <el-table-column prop="taskType" :label="t('sync_task_log.task_type')" min-width="120">
             <template #default="scope">
-              <span :class="{ 'field-change-type': scope.row.taskType === 'FIELD_CHANGE' }">{{
+              <span>{{
                 t(
                   scope.row.taskType === 'FIELD_CHANGE'
                     ? 'sync_task_log.field_change'
@@ -605,25 +605,37 @@ const drawerMainClose = () => {
       </div>
     </div>
   </div>
-  <el-dialog v-model="cleanupVisible" :title="t('sync_task.cleanup_result')" width="620px">
-    <p>{{ t('sync_task.cleanup_retention') }}</p>
-    <p v-if="cleanupReadError" class="cleanup-error-message">{{ cleanupReadError }}</p>
-    <template v-if="cleanupResult">
-      <p>
-        {{ t('sync_task.cleanup_status') }}：{{
-          t(`sync_task.cleanup_${cleanupResult.status.toLowerCase()}`)
-        }}
-      </p>
-      <p>{{ t('sync_task.cleanup_total', [cleanupResult.total]) }}</p>
-      <p>{{ dayjs(cleanupResult.createdTime).format('YYYY-MM-DD HH:mm:ss') }}</p>
-      <p v-if="cleanupResult.status === 'FAILED'">{{ t('sync_task.cleanup_failed_help') }}</p>
-      <pre v-if="cleanupResult.message" class="cleanup-error-message">{{
-        cleanupResult.message
-      }}</pre>
-    </template>
-    <p v-else-if="!cleanupReadError">{{ t('sync_task.cleanup_no_result') }}</p>
+  <el-dialog
+    v-model="cleanupVisible"
+    :title="t('sync_task.cleanup_result')"
+    width="440px"
+    class="cleanup-result-dialog"
+  >
+    <p class="cleanup-retention">{{ t('sync_task.cleanup_retention') }}</p>
+    <div class="cleanup-result-content">
+      <p v-if="cleanupReadError" class="cleanup-error-message">{{ cleanupReadError }}</p>
+      <template v-if="cleanupResult">
+        <p>
+          {{ t('sync_task.cleanup_status') }}：{{
+            t(`sync_task.cleanup_${cleanupResult.status.toLowerCase()}`)
+          }}
+        </p>
+        <p>{{ t('sync_task.cleanup_total', [cleanupResult.total]) }}</p>
+        <p>
+          {{
+            t('sync_task.cleanup_time', [
+              dayjs(cleanupResult.createdTime).format('YYYY-MM-DD HH:mm:ss')
+            ])
+          }}
+        </p>
+        <p v-if="cleanupResult.status === 'FAILED'">{{ t('sync_task.cleanup_failed_help') }}</p>
+        <pre v-if="cleanupResult.message" class="cleanup-error-message">{{
+          cleanupResult.message
+        }}</pre>
+      </template>
+      <p v-else-if="!cleanupReadError">{{ t('sync_task.cleanup_no_result') }}</p>
+    </div>
     <template #footer>
-      <el-button @click="loadCleanupResult">{{ t('sync_task.cleanup_refresh') }}</el-button>
       <el-button @click="cleanupVisible = false">{{ t('sync_task.cleanup_close') }}</el-button>
     </template>
   </el-dialog>
@@ -649,14 +661,27 @@ const drawerMainClose = () => {
 </template>
 
 <style lang="less">
-.source-ds-table_log .field-change-type {
-  color: var(--ed-color-primary);
-}
-.cleanup-error-message {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-height: 280px;
-  overflow: auto;
+.cleanup-result-dialog {
+  line-height: 22px;
+
+  .cleanup-retention {
+    margin-bottom: 24px;
+    color: var(--N600, #646a73);
+  }
+
+  .cleanup-result-content {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .cleanup-error-message {
+    font: inherit;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 280px;
+    overflow: auto;
+  }
 }
 
 .source-ds-table_log {

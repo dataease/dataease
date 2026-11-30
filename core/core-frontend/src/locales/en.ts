@@ -5620,13 +5620,13 @@ export default {
     cleanup_empty: 'No logs need to be cleaned up',
     cleanup_retention:
       'Only the latest cleanup result for the current user and organization is shown. It is retained for 24 hours and may be unavailable after a service restart.',
-    cleanup_read_failed: 'Unable to load the cleanup result. Click Refresh to retry.',
+    cleanup_read_failed: 'Unable to load the cleanup result. Close and reopen the dialog to retry.',
     cleanup_status: 'Cleanup status',
     cleanup_total: 'Number of logs in this cleanup: {0}',
+    cleanup_time: 'Cleanup time: {0}',
     cleanup_failed_help:
       'Cleanup failed. Log records have been retained. Resolve the issue shown below and retry.',
     cleanup_no_result: 'No cleanup result yet',
-    cleanup_refresh: 'Refresh',
     cleanup_close: 'Close',
     cleanup_queued: 'Queued',
     cleanup_running: 'Running',
