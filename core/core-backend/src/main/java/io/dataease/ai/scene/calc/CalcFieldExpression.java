@@ -111,11 +111,11 @@ public final class CalcFieldExpression {
             require(')');
             return "EXTRACT(MONTH FROM " + date + ")";
         }
-        if (!isCross && function.equals("MONTH")) {
+        if (!isCross && (function.equals("MONTH") || function.equals("FROM_UNIXTIME"))) {
             require('(');
-            String date = expression(depth + 1);
+            String argument = expression(depth + 1);
             require(')');
-            return "MONTH(" + date + ")";
+            return function + "(" + argument + ")";
         }
         if (function.equals("LEFT") || function.equals("RIGHT")) {
             require('(');

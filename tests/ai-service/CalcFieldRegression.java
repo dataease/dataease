@@ -196,6 +196,11 @@ final class CalcFieldRegression {
                     if (draft.getIsCross() != cross || !expected.equals(value)) throw new AssertionError("preview dialect " + value);
                     return "DETAIL_PASS";
                 }
+                if (previewMode.startsWith("calc-epoch-")) {
+                    String expected = previewMode.endsWith("seconds") ? "FROM_UNIXTIME([102])" : "FROM_UNIXTIME([102] / 1000)";
+                    if (draft.getIsCross() || !expected.equals(value)) throw new AssertionError("Wrong timestamp preview: " + value);
+                    return "DETAIL_PASS";
+                }
                 if ("calc-comment".equals(previewMode)) {
                     if (!"[102] - (-2)".equals(value)) throw new AssertionError("ambiguous preview expression");
                     return "DETAIL_PASS";
@@ -236,6 +241,12 @@ final class CalcFieldRegression {
         }
         if ("calc-refresh-current".equals(mode))
             return step == 1 ? call("recheck", "revalidate_current_formula", "{}") : frame(Map.of("content", "已重新校验"), "stop");
+        if (mode.startsWith("calc-epoch-")) {
+            String argument = mode.endsWith("seconds") ? "[更新时间]" : "[更新时间] / 1000";
+            return step == 1 ? call("datetime", "propose_calc_field", JSON.writeValueAsString(Map.of(
+                    "expression", "FROM_UNIXTIME(" + argument + ")", "name", "更新日期", "groupType", "d", "deType", "1")))
+                    : frame(Map.of("content", "已转换为日期时间"), "stop");
+        }
         var text = textCalculation(mode);
         if (text != null) {
             String candidate = mode.endsWith("reuse") ? text.reference() : text.formula();
@@ -305,6 +316,7 @@ final class CalcFieldRegression {
         requests.clear();
         verifySavedSql(mvc, mode, requests, opening);
         verifyDialects(mvc, mode, requests, opening);
+        verifyEpochTimestamps(mvc, mode, requests, opening);
         for (var example : TEXT_CALCULATIONS) verifyTextCalculation(mvc, mode, requests, opening, example);
         requests.clear();
         verifyJoin(mvc, mode, opening, secondResourceAllowed);
@@ -1016,6 +1028,31 @@ final class CalcFieldRegression {
                 }
             } finally { savedDataset = null; previewMode = ""; }
         }
+    }
+
+    private void verifyEpochTimestamps(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening) throws Exception {
+        String input = opening.replace("\"Price\"", "\"更新时间\"").replace("\"preserveType\":true", "\"preserveType\":false");
+        for (var unit : List.of("seconds", "millis")) {
+            requests.clear();
+            previewMode = "calc-epoch-" + unit;
+            mode.set(previewMode);
+            var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(input))
+                    .andReturn().getResponse().getContentAsByteArray());
+            String run = start(mvc, session, "Convert the " + unit + " timestamp to a datetime");
+            var result = terminal(mvc, run).path("result");
+            var candidate = result.path("calcField");
+            String expected = unit.equals("seconds") ? "FROM_UNIXTIME([更新时间])" : "FROM_UNIXTIME([更新时间] / 1000)";
+            if (!"CALC_FIELD_SUGGESTION".equals(result.path("type").asText()) || !"DETAIL_PASS".equals(candidate.path("validation").asText())
+                    || candidate.path("deType").asInt(-1) != 1 || !"d".equals(candidate.path("groupType").asText())
+                    || !expected.equals(candidate.path("expression").asText()) || requests.size() != 2)
+                throw new AssertionError("Missing datetime suggestion for " + unit + ": " + result);
+            var applied = JSON.readTree(mvc.perform(post(run + "/check-application").contentType(MediaType.APPLICATION_JSON)
+                    .content(JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
+                            "draftVersion", session.path("draftVersion").asText())))).andReturn().getResponse().getContentAsByteArray());
+            if (!applied.path("calcField").equals(candidate)) throw new AssertionError("Cannot apply checked datetime suggestion for " + unit);
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+        }
+        previewMode = "";
     }
 
     private void verifyDialects(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening) throws Exception {
