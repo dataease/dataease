@@ -1,5 +1,6 @@
 package io.dataease.ai.scene.sql;
 
+import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.engine.runtime.AiToolProtocol;
 import io.dataease.ai.tool.AiTool;
 import io.dataease.ai.support.AiErrors;
@@ -21,11 +22,11 @@ import java.util.Map;
 @Component
 public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     private static final String INSTRUCTION = AiPromptResources.read("editor-dataset-sql.md");
-    private final DatasetSqlGuide guide;
+    private final AiQueryDialect dialects;
 
-    public AiDatasetSqlScene(AiDatasourceTools metadata, DatasetSqlGuide guide, DatasetSqlSemanticTools semantics, DatasourceRelationManage relations) {
-        super(metadata, List.of(semantics.search(), DatasetSqlTableSearch.tool(metadata), semantics.fields(), semantics.namedFields(), DatasetSqlRelations.tool(metadata, relations), guide.tool(metadata), proposal(metadata, guide)));
-        this.guide = guide;
+    public AiDatasetSqlScene(AiDatasourceTools metadata, AiQueryDialect dialects, DatasetSqlSemanticTools semantics, DatasourceRelationManage relations) {
+        super(metadata, List.of(semantics.search(), DatasetSqlTableSearch.tool(metadata), semantics.fields(), semantics.namedFields(), DatasetSqlRelations.tool(metadata, relations), DatasetSqlGuide.tool(metadata, dialects), proposal(metadata, dialects)));
+        this.dialects = dialects;
     }
 
     @Override protected AiDatasourceTools.Scope scope(Context context) {
@@ -81,9 +82,9 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     }
 
     @Override protected String instruction(AiDatasourceTools.Datasource source, String sql, boolean isCross) {
-        var dialect = guide.resolveDialect(source.type(), isCross);
+        var dialect = dialects.resolve(source.type(), isCross);
         String connector = isCross || DatasourceConfiguration.usesDeEngine(source.type())
-                ? guide.displayName(source.type()) : dialect.displayName();
+                ? dialects.connectorName(source.type()) : dialect.displayName();
         return INSTRUCTION + "\n" + JsonUtil.toJSONString(Map.of("sourceConnector", connector, "executionDialect", dialect.displayName(),
                 "sqlGenerationSupported", dialect.supported(), "sqlBasis", sql));
     }
@@ -107,12 +108,12 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         return "propose_sql".equals(tool) ? arguments.get("sql") : null;
     }
 
-    private static AiTool<AiDatasourceTools.Scope> proposal(AiDatasourceTools metadata, DatasetSqlGuide guide) {
+    private static AiTool<AiDatasourceTools.Scope> proposal(AiDatasourceTools metadata, AiQueryDialect dialects) {
         var definition = AiTool.readOnly("tools/dataset-sql.md", "propose_sql", "sql");
         return new AiTool<>(definition, (scope, arguments, active, deadline) -> {
             var source = metadata.authorize(scope);
-            var dialect = guide.resolveDialect(source.type(), scope.isCross());
-            if (!dialect.supported()) return AiToolProtocol.result(dialect.unsupportedResult());
+            var dialect = dialects.resolve(source.type(), scope.isCross());
+            if (!dialect.supported()) return AiToolProtocol.result(DatasetSqlGuide.unsupported(dialect));
             return AiToolProtocol.result(SqlUtil.isSingleReadQuery(arguments.get("sql"))
                     ? DatasetSqlEvidence.lineage(arguments.get("sql"))
                     : Map.of("status", "INVALID", "message", AiPromptResources.section("tools/dataset-sql.md", "propose_sql.invalid")));

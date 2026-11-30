@@ -3,7 +3,7 @@ package io.dataease.ai;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.ai.engine.conversation.RegisteredTableHistoryRegression;
 import io.dataease.ai.scene.sql.AiDatasetSqlScene;
-import io.dataease.ai.scene.sql.DatasetSqlGuide;
+import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.ai.tool.datasource.DatasetSqlSemanticTools;
 import io.dataease.api.ds.DatasourceSemanticApi.*;
@@ -36,7 +36,7 @@ public final class DatasetSqlSemanticRegression {
                         new Field("changed", "INT", ""), new Field("pending", "CHAR", "")));
             }
         };
-        var scene = new AiDatasetSqlScene(source, new DatasetSqlGuide(new io.dataease.datasource.manage.EngineManage(), null), new DatasetSqlSemanticTools(source, registry()), DatasetSqlRelationRegression.registry(List.of()));
+        var scene = new AiDatasetSqlScene(source, new AiQueryDialect(new io.dataease.datasource.manage.EngineManage(), null), new DatasetSqlSemanticTools(source, registry()), DatasetSqlRelationRegression.registry(List.of()));
         var context = scene.resolve("11", "");
         RegisteredTableHistoryRegression.verify(scene, context);
         if (scene.tools(context).stream().anyMatch(tool -> tool.name().equals("search_semantics")))
