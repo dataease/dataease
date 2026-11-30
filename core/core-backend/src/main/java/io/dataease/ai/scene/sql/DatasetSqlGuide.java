@@ -2,6 +2,7 @@ package io.dataease.ai.scene.sql;
 
 import io.dataease.ai.engine.runtime.AiToolProtocol;
 import io.dataease.ai.support.AiErrors;
+import io.dataease.ai.support.AiPromptResources;
 import io.dataease.ai.tool.AiTool;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.datasource.manage.EngineManage;
@@ -12,13 +13,21 @@ import org.springframework.stereotype.Component;
 
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /** Model-readable reference for the current preview engine. Identifiers in examples are placeholders. */
 @Component
 public final class DatasetSqlGuide {
-    private static final String RULES = "Use one read-only SELECT or WITH query on the selected datasource. "
-            + "For cross-database joins give canvas instructions only: add separate nodes and configure their relationship. "
-            + "Use authorized physical names. Examples describe syntax; the installed driver and version determine support.";
+    private static final String DIR = "dataset-sql-guide/";
+    private static final String DIALECT = DIR + "dialect.md";
+    private static final Set<String> ADAPTERS = Set.of("mysql", "calcite");
+    private static final String RULES = AiPromptResources.read(DIR + "rules.md");
+    private static final Map<String, String> EXAMPLES = Map.of(
+            "projection", AiPromptResources.read(DIR + "projection.md"),
+            "aggregate", AiPromptResources.read(DIR + "aggregate.md"),
+            "join", AiPromptResources.read(DIR + "join.md"),
+            "monthly", AiPromptResources.read(DIR + "monthly.md"),
+            "parameters", AiPromptResources.read(DIR + "parameters.md"));
 
     private final EngineManage engines;
     private final PluginManageApi plugins;
@@ -29,97 +38,62 @@ public final class DatasetSqlGuide {
     }
 
     AiTool<AiDatasourceTools.Scope> tool(AiDatasourceTools metadata) {
-        var definition = new AiToolProtocol.Definition("read_sql_guide",
-                "Read the DataEase rules, bound execution dialect and one relevant topic. Never choose a dialect yourself.",
-                Map.of("topic", "projection (plain columns), monthly (calendar aggregation), aggregate, join or parameters (dashboard filters and system variables)"),
-                AiToolProtocol.RetrySafety.READ_ONLY);
+        var definition = AiTool.readOnly("tools/dataset-sql.md", "read_sql_guide", "topic");
         return new AiTool<>(definition, (scope, arguments, active, deadline) -> {
             var source = metadata.authorize(scope);
-            String dialect = executionType(source.type(), scope.isCross());
             var topic = arguments.get("topic");
-            String example = switch (topic) {
-                case "projection" -> "SELECT column_name FROM table_name";
-                case "aggregate" -> "SELECT dimension, SUM(amount) AS total FROM table_name GROUP BY dimension";
-                case "join" -> """
-                        Use all confirmed equalities together. Choose LEFT JOIN when every starting row must survive.
-                        A chart usually needs the detail grain, with separate dimensions and measures.
-                        If the author requests one row per group, aggregate at that grain. A many-side join can repeat
-                        fact amounts; preaggregate its rows on every fact key before joining, for example:
-                        SELECT f.group_key, SUM(f.amount) AS total FROM fact_table f
-                        LEFT JOIN (SELECT tenant_key, fact_id, COUNT(*) AS line_count FROM line_table
-                                   GROUP BY tenant_key, fact_id) x
-                          ON f.tenant_key = x.tenant_key AND f.id = x.fact_id GROUP BY f.group_key.
-                        Use EXISTS when the detail is only a filter. Many-to-many measures need an explicit allocation
-                        or grain decision. Never deduplicate by amount: two different facts can have equal amounts.
-                        """;
-                case "monthly" -> monthly(dialect);
-                case "parameters" -> """
-                        Preserve relevant existing dashboard parameter names and syntax when revising SQL.
-                        For an explicitly requested new dashboard filter use a single-line optional WHERE predicate,
-                        e.g. WHERE $DE_PARAM{status_code = $[status]}. Put AND/OR outside the blocks.
-                        In a legacy query with ${status}, retain the legacy form for all dashboard parameters;
-                        never mix it with $DE_PARAM blocks. Never invent filters or parameter defaults.
-                        For a system variable, insert $f2cde[exact editor display name] in a WHERE predicate;
-                        in block syntax put the whole predicate inside $DE_PARAM{...}. Use only the supplied names.
-                        If no matching name is supplied, ask for the exact editor label instead of inventing it.
-                        The editor maps display names to runtime identifiers; never request user variable values.
-                        Explain that Parameter settings reuses same-name configuration and sets types and defaults.
-                        Editor preview uses applicable defaults; a block with a missing parameter becomes true.
-                        Actual dashboard filter values are supplied when the dashboard runs.
-                        """;
-                default -> throw AiErrors.error("invalid");
-            };
-            return AiToolProtocol.result(Map.of("dialect", displayName(dialect), "rules", RULES, "identifiers", identifiers(dialect),
+            String example = EXAMPLES.get(topic);
+            if (example == null) throw AiErrors.error("invalid");
+            var dialect = resolveDialect(source.type(), scope.isCross());
+            if (!dialect.supported()) return AiToolProtocol.result(dialect.unsupportedResult());
+            if ("monthly".equals(topic)) {
+                example = example.replace("{{month_bucket}}", AiPromptResources.section(DIALECT, dialect.adapter() + ".month"));
+            }
+            return AiToolProtocol.result(Map.of("dialect", dialect.displayName(), "rules", RULES,
+                    "identifiers", AiPromptResources.section(DIALECT, dialect.adapter() + ".identifiers"),
                     "topic", topic, "example", example));
         });
     }
 
-    String executionType(String sourceType, boolean isCross) {
-        if (isCross) return "calcite";
-        return DatasourceConfiguration.usesDeEngine(sourceType) ? engines.getDeEngine().getType() : sourceType;
+    Dialect resolveDialect(String sourceType, boolean isCross) {
+        if (isCross) return new Dialect("Apache Calcite", "calcite");
+        String executionType = DatasourceConfiguration.usesDeEngine(sourceType) ? engines.getDeEngine().getType() : sourceType;
+        return connectorDialect(executionType);
     }
 
     String displayName(String type) {
-        if ("calcite".equalsIgnoreCase(type)) return "Apache Calcite";
+        return connectorDialect(type).displayName();
+    }
+
+    private Dialect connectorDialect(String type) {
         for (var connector : DatasourceConfiguration.DatasourceType.values()) {
-            if (connector.getType().equalsIgnoreCase(type)) return connector.getName();
+            if (connector.getType().equals(type)) {
+                return new Dialect(connector.getName(), adapter(connector.getType()));
+            }
         }
         if (plugins != null) {
             for (var config : plugins.queryPluginDs()) {
-                if (type.equalsIgnoreCase(config.getType()) && config.getName() != null && !config.getName().isBlank())
-                    return config.getName().strip();
+                if (type.equals(config.getType())) {
+                    var name = config.getName();
+                    return new Dialect(name == null || name.isBlank() ? type : name.strip(), adapter(config.getAiSqlBaseDialect()));
+                }
             }
         }
-        return "Unspecified plugin dialect";
+        return new Dialect("Unspecified plugin dialect", null);
     }
 
-    private static String identifiers(String dialect) {
-        return switch (dialect.toLowerCase(Locale.ROOT)) {
-            case "calcite" -> "DataEase Calcite uses JAVA lexical policy. Quote physical identifiers with backticks when needed.";
-            case "dm" -> "Use double quotes for identifiers requiring quoting.";
-            default -> {
-                for (var connector : DatasourceConfiguration.DatasourceType.values()) {
-                    if (connector.getType().equalsIgnoreCase(dialect) && connector.getPrefix() != null)
-                        yield "Quote an identifier as " + connector.getPrefix() + "column_name" + connector.getSuffix() + ".";
-                }
-                yield "Plugin-specific dialect. Use simple physical identifiers and confirm connector capabilities before using extensions.";
-            }
-        };
+    private static String adapter(String type) {
+        if (type == null) return null;
+        String key = type.strip().toLowerCase(Locale.ROOT);
+        return ADAPTERS.contains(key) ? key : null;
     }
 
-    private static String monthly(String dialect) {
-        String bucket = switch (dialect.toLowerCase(Locale.ROOT)) {
-            case "calcite" -> "FLOOR(date_column TO MONTH)";
-            case "mysql", "mariadb", "tidb", "doris", "starrocks", "mongo" -> "DATE_FORMAT(date_column, '%Y-%m')";
-            case "pg", "redshift", "gaussdb", "kingbase", "h2" -> "DATE_TRUNC('month', date_column)";
-            case "oracle", "dm", "impala" -> "TRUNC(date_column, 'MM')";
-            case "sqlserver" -> "DATEFROMPARTS(YEAR(date_column), MONTH(date_column), 1)";
-            case "db2" -> "VARCHAR_FORMAT(date_column, 'YYYY-MM')";
-            case "ck" -> "toStartOfMonth(date_column)";
-            case "es" -> "HISTOGRAM(date_column, INTERVAL 1 MONTH)";
-            default -> null;
-        };
-        if (bucket == null) return "No registered month-bucket example for this plugin. Confirm its date function first.";
-        return "SELECT " + bucket + " AS month_bucket, SUM(amount) AS total FROM table_name GROUP BY " + bucket;
+    record Dialect(String displayName, @Nullable String adapter) {
+        boolean supported() { return adapter != null; }
+
+        Map<String, String> unsupportedResult() {
+            return Map.of("status", "UNSUPPORTED_DIALECT", "dialect", displayName,
+                    "message", AiPromptResources.section(DIALECT, "unsupported"));
+        }
     }
 }

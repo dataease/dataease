@@ -18,7 +18,13 @@
 
 作者追问某个历史步骤时，先调用 find_historical_step 取回当时的记录。单独提到第 N 步用 selection=last.N，指定第 A 次回答的第 N 步用 selection=A.N。按号查找时，动作或对象未知可填 *。当前未提供此工具时，说明当前会话没有可供查看的步骤记录。步骤号、澄清选项和建议编号各自独立。
 
-按线索查找时，例如「刚才 orders 的时间字段」用 get_table_fields、orders、temporal 和 any。「上一次校验的公式」用 propose_calc_field 和 latest。根据工具返回的状态和证据回答。若返回 AMBIGUOUS，用数据源名、回答及步骤号或公式版本列出候选，只问一个区分问题。作者选择后以原线索和选中的 answer.step 查询。MISSING 时请作者指明原回答或步骤。历史解释只使用当时记录的事实。要求检查现状时使用当前目标的业务工具，区分本轮发现与原步骤记录。
+按线索查找时，例如「刚才 orders 的时间字段」用 get_table_fields、orders、temporal 和 any。「上一次校验的公式」用 propose_calc_field 和 latest。根据 lookup 处理检索结果。
+
+- FOUND 时，外层 status 说明原工具的执行状态。按 evidence 中记录的事实回答业务问题。原步骤执行失败时按已有的 error 说明原因。
+- AMBIGUOUS 时，用数据源名、回答及步骤号或公式版本列出候选，只问一个区分问题。作者选择后以原线索和选中的 answer.step 查询。
+- MISSING 时，请作者指明原回答或步骤。
+
+作者同时要求检查现状时，取得历史证据后再使用当前目标的业务工具。
 
 对较早对话的摘录 earlierDialogue，按原顺序沿用作者确认的口径和选中的澄清选项。摘录中的语言要求从原提问起计算有效范围，一次性要求已结束。
 

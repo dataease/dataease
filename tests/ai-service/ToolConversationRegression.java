@@ -17,6 +17,7 @@ import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.security.identity.AiDeploymentMode;
 import io.dataease.ai.server.AiConversationServer;
 import io.dataease.ai.support.AiErrors;
+import io.dataease.ai.support.AiPromptResources;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.*;
@@ -135,6 +136,8 @@ public final class ToolConversationRegression {
                 String content;
                 if (mode.get().startsWith("batch-")) {
                     content = DatasetSqlBatchRegression.respond(mode.get(), body);
+                } else if (mode.get().startsWith("formula-batch-")) {
+                    content = CalcFieldCorrectionBatchRegression.respond(mode.get().substring("formula-batch-".length()), sent.size());
                 } else if (mode.get().equals("editor-compaction")) {
                     content = EditorCompressionRegression.respond(body);
                 } else if (mode.get().equals("sql-field-history")) {
@@ -258,7 +261,7 @@ public final class ToolConversationRegression {
                     };
                 } else if (mode.get().equals("preview-revoke") && sent.size() == 1) {
                     content = call("preview-fields", "get_table_fields", "{\"table\":\"AI_PROBE\"}");
-                } else if (mode.get().equals("dataset-suggest") && sent.size() == 1) {
+                } else if (Set.of("dataset-suggest", "unsupported-dialect").contains(mode.get()) && sent.size() == 1) {
                     content = call("proposal", "propose_sql", JSON.writeValueAsString(Map.of("sql", editorProposal.get())));
                 } else if (mode.get().equals("suggest") && sent.size() == 1) {
                     content = call("proposal", "propose_sql", "{\"sql\":\"SELECT ID FROM AI_PROBE\"}");
@@ -318,7 +321,7 @@ public final class ToolConversationRegression {
             if (!Objects.equals(V3UserUtil.getUid(), 1L)) throw new AssertionError("metadata lost trusted actor");
             return switch (method.getName()) {
                 case "tree" -> { var nodes = new ArrayList<BusiNodeVO>(); for (long id : List.of(11L, 12L)) { var node = new BusiNodeVO(); node.setId(id); node.setLeaf(true); node.setName("Probe " + id); nodes.add(node); } yield nodes; }
-                case "getSimpleDs" -> { var ds = new DatasourceDTO(); ds.setId((Long) args[0]); ds.setName("Probe " + args[0]); ds.setType("MySQL"); ds.setUpdateTime(sourceRevision.get()); yield ds; }
+                case "getSimpleDs" -> { var ds = new DatasourceDTO(); ds.setId((Long) args[0]); ds.setName("Probe " + args[0]); ds.setType(mode.get().equals("unsupported-dialect") ? "pg" : "mysql"); ds.setUpdateTime(sourceRevision.get()); yield ds; }
                 case "getTables" -> { var request = (DatasetTableDTO) args[0]; if (!Set.of(11L, 12L).contains(request.getDatasourceId()) || request.getInfo() != null || request.getType() != null) throw new AssertionError("metadata request expanded scope"); reads.add("tables"); readTargets.add(request.getDatasourceId());
                     if (mode.get().equals("chain-retry") && transientMetadata.getAndUpdate(value -> Math.max(0, value - 1)) > 0) throw AiErrors.error("connection_failed");
                     if (mode.get().equals("preview-revoke")) secondResourceAllowed.set(false);
@@ -391,6 +394,11 @@ public final class ToolConversationRegression {
                     }
                     if (!Objects.equals(request.getDatasourceId(), 11L) || !request.getTableName().matches("AI_PROBE[234]?")) throw new AssertionError("field scope expanded");
                     reads.add("fields");
+                    var text = CalcFieldRegression.textCalculation(mode.get());
+                    if (text != null) {
+                        var field = new TableField(); field.setOriginName(text.column()); field.setFieldType("VARCHAR");
+                        yield List.of(field);
+                    }
                     if (Set.of("input-results", "dataset-tool-detail").contains(mode.get())) {
                         var fields = new ArrayList<TableField>();
                         for (int index = 0; index < 16; index++) { var value = new TableField(); value.setOriginName("ID" + index); value.setName("c".repeat(200)); value.setType("BIGINT"); fields.add(value); }
@@ -460,6 +468,7 @@ public final class ToolConversationRegression {
             fieldHistory.verify(manage, sent, reads, firstResourceAllowed);
             mode.set("general"); sent.clear(); reads.clear(); readTargets.clear();
             calculated.verify(manage, mvc, mode, sent, secondResourceAllowed);
+            CalcFieldCorrectionBatchRegression.verify(mvc, mode, sent, calculated);
             if ("1".equals(System.getenv("AI_EDITOR_COMPRESSION_BROWSER"))) {
                 mode.set("editor-compaction");
                 calculated.previewMode = "editor-compaction";
@@ -620,18 +629,39 @@ public final class ToolConversationRegression {
                                     "editorId", "native-or-cross", "sql", "", "isCross", cross))))
                             .andReturn().getResponse().getContentAsString());
                     var result = terminal(mvc, start(mvc, node, question));
+                    var definition = sent.getFirst().path("tools").findValues("function").stream()
+                            .filter(tool -> "read_sql_guide".equals(tool.path("name").asText())).findFirst().orElseThrow();
+                    if (!AiPromptResources.section("tools/dataset-sql.md", "read_sql_guide").equals(definition.path("description").asText())
+                            || !AiPromptResources.section("tools/dataset-sql.md", "read_sql_guide.topic").equals(
+                                    definition.at("/parameters/properties/topic/description").asText()))
+                        throw new AssertionError("The provider must receive the guide's tool and topic descriptions");
                     var messages = sent.getLast().path("messages");
                     var guide = JSON.readTree(messages.get(messages.size() - 1).path("content").asText());
                     boolean monthly = question.contains("monthly");
                     String expected = monthly ? (cross ? "TO MONTH" : "DATE_FORMAT") : "SELECT column_name FROM table_name";
                     if (!"COMPLETED".equals(result.path("status").asText())
                             || !(cross ? "Apache Calcite" : DatasourceType.mysql.getName()).equals(guide.path("dialect").asText())
+                            || !(monthly ? "monthly" : "projection").equals(guide.path("topic").asText())
                             || !guide.path("example").asText().contains(expected)
-                            || !guide.path("rules").asText().contains("separate nodes"))
+                            || !guide.path("rules").asText().contains("画布"))
                         throw new AssertionError("The editor request must bind the dialect and scope of the model's tool response: " + guide);
                     mvc.perform(delete("/ai/conversations/" + node.path("sessionId").asText()));
                 }
             }
+            sent.clear();
+            mode.set("unsupported-dialect");
+            var unsupportedEditor = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                    .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "unadapted", "sql", ""))))
+                    .andReturn().getResponse().getContentAsString());
+            var unsupportedRun = terminal(mvc, start(mvc, unsupportedEditor, "Propose an account query"));
+            var proposalMessages = sent.getLast().path("messages");
+            var proposalFeedback = JSON.readTree(proposalMessages.get(proposalMessages.size() - 1).path("content").asText());
+            if (!"COMPLETED".equals(unsupportedRun.path("status").asText()) || sent.size() != 2
+                    || !sent.getFirst().at("/messages/0/content").asText().contains("\"sqlGenerationSupported\":false")
+                    || !"UNSUPPORTED_DIALECT".equals(proposalFeedback.path("status").asText()) || proposalFeedback.has("sql")
+                    || !"EXPLANATION".equals(unsupportedRun.at("/result/type").asText()) || unsupportedRun.path("result").hasNonNull("sql"))
+                throw new AssertionError("A model's proposal on an unsupported native engine must stay explanatory: " + proposalFeedback);
+            mvc.perform(delete("/ai/conversations/" + unsupportedEditor.path("sessionId").asText()));
             sent.clear();
             mode.set("dataset-suggest");
             var editor = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
@@ -659,6 +689,8 @@ public final class ToolConversationRegression {
             } catch (jakarta.servlet.ServletException denied) {
                 if (!(denied.getCause() instanceof AiErrors.Failure)) throw denied;
             }
+            String sqlInstructions = AiPromptResources.read("editor-dataset-sql.md");
+            String sharedInstructions = AiPromptResources.read("editor-shared.md");
             for (var candidateSql : List.of("UPDATE AI_PROBE SET ID=2", "SELECT ID FROM AI_PROBE FOR UPDATE",
                     "SELECT ID FROM AI_PROBE; SELECT ID FROM AI_PROBE")) {
                 sent.clear();
@@ -666,8 +698,7 @@ public final class ToolConversationRegression {
                 var checked = terminal(mvc, start(mvc, editor, "Propose an editor query"));
                 for (var request : sent) {
                     String system = request.at("/messages/0/content").asText();
-                    if (!system.contains("回答语言") || !system.contains("自定义 SQL 编辑器")
-                            || system.contains("计算字段编辑器") || !system.contains("propose_sql"))
+                    if (!system.contains(sharedInstructions) || !system.contains(sqlInstructions) || system.contains("计算字段编辑器"))
                         throw new AssertionError("Rejected SQL proposals require both SQL and shared editor rules throughout validation");
                 }
                 if ("SQL_SUGGESTION".equals(checked.path("result").path("type").asText()))
@@ -740,7 +771,7 @@ public final class ToolConversationRegression {
             String previewMessages = sent.getFirst().path("messages").toString();
             if (!"EXPLANATION".equals(explanation.path("result").path("type").asText())
                     || !explanation.path("result").path("text").asText().contains("可能")
-                    || previewMessages.contains("SQL basis for this request (not executed)")
+                    || previewMessages.contains("用户提供的 SQL 草稿（尚未执行）")
                     || !previewMessages.contains("SUCCESS") || !previewMessages.contains("关系基数") || !previewMessages.contains("区分观察与推测")
                     || previewMessages.contains("private-row-value") || previewMessages.contains("private-variable-value") || previewMessages.contains("private-driver-password"))
                 throw new AssertionError("success explanation must distinguish evidence from hypotheses and exclude preview row, variables and raw driver errors");
@@ -874,7 +905,12 @@ public final class ToolConversationRegression {
             var correctionSession = open(mvc);
             var correctionResult = terminal(mvc, start(mvc, correctionSession, "Fix invalid tool arguments"));
             if (!correctionResult.path("status").asText().equals("COMPLETED") || sent.size() != 3
-                    || !sent.get(1).toString().contains("INVALID") || !reads.equals(List.of("tables", "fields"))) throw new AssertionError("invalid registered arguments are corrected once without executing malformed input: " + correctionResult);
+                    || !reads.equals(List.of("tables", "fields"))) throw new AssertionError("invalid registered arguments are corrected once without executing malformed input: " + correctionResult);
+            var correctionMessages = sent.get(1).path("messages");
+            var feedback = JSON.readTree(correctionMessages.get(correctionMessages.size() - 1).path("content").asText());
+            if (!"INVALID".equals(feedback.path("status").asText()) || !"arguments".equals(feedback.path("code").asText())
+                    || !feedback.path("message").asText().equals(io.dataease.ai.support.AiPromptResources.read("tool-argument-correction.md")))
+                throw new AssertionError("the next model call must receive the argument correction with its protocol status and code");
             mvc.perform(delete("/ai/conversations/" + correctionSession.path("sessionId").asText()));
             sent.clear(); reads.clear();
             mode.set("suggest");
@@ -958,7 +994,7 @@ public final class ToolConversationRegression {
                 throw new AssertionError("clearing the target must explain missing selection instead of replaying historical tools: " + terminal(mvc, clearedRun));
             var clearedInput = sent.get(0).path("messages");
             var currentState = clearedInput.get(0);
-            if (!"system".equals(currentState.path("role").asText()) || !currentState.path("content").asText().contains("CURRENT APPLICATION STATE")
+            if (!"system".equals(currentState.path("role").asText()) || !currentState.path("content").asText().contains("本轮应用状态")
                     || !currentState.path("content").asText().contains("\"selection\":\"NONE\""))
                 throw new AssertionError("cleared selection must be explicit in the leading system message despite historical metadata");
             sent.clear();
@@ -967,7 +1003,7 @@ public final class ToolConversationRegression {
             int systemCount = 0;
             for (var message : followupInput) if ("system".equals(message.path("role").asText())) systemCount++;
             if (systemCount != 1 || !followupInput.get(0).path("content").asText().contains("\"selection\":\"NONE\"")
-                    || followupInput.get(0).path("content").asText().split("CURRENT APPLICATION STATE", -1).length != 2)
+                    || followupInput.get(0).path("content").asText().split("本轮应用状态", -1).length != 2)
                 throw new AssertionError("ephemeral current-state notice must not accumulate in completed history");
             boolean originalQuestionRetained = false;
             for (var message : followupInput) if ("user".equals(message.path("role").asText())

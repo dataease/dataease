@@ -42,9 +42,13 @@ export function hasFormulaProposal(process: AnswerProcess): boolean {
     .at(-1)?.tool
   return (
     !!proposal &&
-    ['DETAIL_PASS', 'AGGREGATE_PLACEHOLDER', 'INVALID', 'PREVIEW_FAILED'].includes(
-      toolOutcome(proposal) ?? ''
-    )
+    [
+      'DETAIL_PASS',
+      'NO_PREVIEW_ROWS',
+      'AGGREGATE_PLACEHOLDER',
+      'INVALID',
+      'PREVIEW_FAILED'
+    ].includes(toolOutcome(proposal) ?? '')
   )
 }
 

@@ -36,7 +36,12 @@ export interface AiCalcFieldSuggestion {
   name: string
   groupType: 'd' | 'q'
   deType: number
-  validation: 'DETAIL_PASS' | 'AGGREGATE_PLACEHOLDER' | 'INVALID' | 'PREVIEW_FAILED'
+  validation:
+    | 'DETAIL_PASS'
+    | 'NO_PREVIEW_ROWS'
+    | 'AGGREGATE_PLACEHOLDER'
+    | 'INVALID'
+    | 'PREVIEW_FAILED'
   reason?:
     | 'invalid_formula'
     | 'formula_execution_failed'

@@ -39,7 +39,7 @@ final class CalcFieldCanvas {
 
     void rebuild(DatasetGroupInfoDTO draft, DatasetGroupInfoDTO saved) {
         if (saved != null) saved.getUnion().forEach(this::indexSaved);
-        if (draft.getUnion() == null || draft.getUnion().size() != 1) throw AiErrors.error("unsupported");
+        if (draft.getUnion() == null || draft.getUnion().size() != 1) throw AiErrors.error("calc_canvas_manual");
         node(draft.getUnion().getFirst(), null, 0);
         draft.setSortFields(null);
     }
@@ -49,7 +49,7 @@ final class CalcFieldCanvas {
         var table = node.getCurrentDs();
         if (table == null) throw AiErrors.error("invalid");
         boolean sql = "sql".equalsIgnoreCase(table.getType());
-        if (!sql && !"db".equalsIgnoreCase(table.getType())) throw AiErrors.error("unsupported");
+        if (!sql && !"db".equalsIgnoreCase(table.getType())) throw AiErrors.error("calc_canvas_manual");
         String id = String.valueOf(table.getDatasourceId());
         if ((parent == null || !scope.isCross()) && !scope.resourceId().equals(id)) throw AiErrors.error("scope_changed");
         var source = sources.computeIfAbsent(id, key -> {

@@ -62,28 +62,28 @@ class VisualizationResourceStore {
         if (draft == null || Boolean.TRUE.equals(draft.getDeleteFlag())) {
             throw DEException.of(ErrorCategory.NOT_FOUND, "i18n_resource_not_exists");
         }
-        if (StringUtils.isBlank(draft.getComponentData())) {
+        String componentData = draft.getComponentData();
+        if (StringUtils.isBlank(componentData)) {
             throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
 
-        Set<Long> activeChartIds = VisualizationUtils.activeChartIds(draft.getComponentData());
-        replaceRelations(resourceId, false, activeChartIds);
+        replaceRelations(resourceId, false, VisualizationUtils.canvasViewIds(componentData));
 
         // 保留主表行及资源身份，原地替换版本化字段，显式同步可空值。
         DataVisualizationInfo published = requireResource(resourceId);
         published.setCanvasStyleData(draft.getCanvasStyleData());
-        published.setComponentData(draft.getComponentData());
+        published.setComponentData(componentData);
         published.setMobileLayout(draft.getMobileLayout());
         published.setSelfWatermarkStatus(draft.getSelfWatermarkStatus());
         published.setCheckVersion(draft.getCheckVersion());
         dataVisualizationInfoRepository.saveAndFlush(published);
         chartViewManege.restoreThreshold(resourceId, CommonConstants.RESOURCE_TABLE.CORE);
-        return activeChartIds;
+        return VisualizationUtils.activeChartIds(componentData);
     }
 
     void restoreDraft(Long resourceId) {
         DataVisualizationInfo published = requireResource(resourceId);
-        replaceRelations(resourceId, true, VisualizationUtils.activeChartIds(published.getComponentData()));
+        replaceRelations(resourceId, true, VisualizationUtils.canvasViewIds(published.getComponentData()));
 
         SnapshotDataVisualizationInfo draft = entityManager.find(SnapshotDataVisualizationInfo.class, resourceId);
         if (draft == null) {
@@ -102,11 +102,11 @@ class VisualizationResourceStore {
         return resource;
     }
 
-    private void replaceRelations(long resourceId, boolean toDraft, Set<Long> chartIds) {
+    private void replaceRelations(long resourceId, boolean toDraft, Set<Long> viewIds) {
         List<Transfer> transfers = new ArrayList<>();
         transfers.add(toDraft
-                ? loadTransfer(resourceId, CHARTS.published(), CHARTS.draft(), CHART.id.in(chartIds))
-                : loadTransfer(resourceId, CHARTS.draft(), CHARTS.published(), DRAFT_CHART.id.in(chartIds)));
+                ? loadTransfer(resourceId, CHARTS.published(), CHARTS.draft(), CHART.id.in(viewIds))
+                : loadTransfer(resourceId, CHARTS.draft(), CHARTS.published(), DRAFT_CHART.id.in(viewIds)));
         for (Relation<?, ?> relation : RELATIONS) {
             transfers.add(loadTransfer(resourceId, relation, toDraft));
         }

@@ -55,7 +55,9 @@ SQL 追问选取相关字段。计算字段追问返回原步骤提交的公式�
 
 正式编辑器在提问受理时标记依据来自草稿、编号建议、手动预览或空引用，并记录它当时与草稿是否一致。选回先前建议时只发送本轮引用的 SQL 或公式。后续有依据的追问可沿用上次选定建议的编号及原文；超过 2048 字符的建议只保留编号和省略标记，作者选回它即可按本轮依据提供全文。取消本轮引用仍可沿用早先确认的口径。
 
-三份 UTF-8 Markdown 资源位于 `core/core-backend/src/main/resources/ai/prompts`。维护共通的澄清、回答语言和步骤引用规则时修改 `editor-shared.md`；SQL 和计算字段专属规则分别在 `editor-dataset-sql.md` 和 `editor-calc-field.md`。
+给模型的固定指令用中文编写，集中维护在 [ai/prompts](../../core/core-backend/src/main/resources/ai/prompts) 的 UTF-8 Markdown 文件中。编辑器共用的澄清、回答语言和步骤引用规则在 `editor-shared.md`，SQL 和计算字段的场景指令分别在 `editor-dataset-sql.md` 和 `editor-calc-field.md`。数据源语义、表关联、模型连接测试及演示场景各自使用对应的资源。
+
+修改 SQL 写法或示例时，编辑 [dataset-sql-guide](../../core/core-backend/src/main/resources/ai/prompts/dataset-sql-guide) 中对应主题。修改工具用途或入参说明时，编辑 [tools](../../core/core-backend/src/main/resources/ai/prompts/tools) 下的 Markdown。二级标题 `## 工具名` 和 `## 工具名.参数名` 是 Java 读取对应片段的键。工具名、必填参数、允许的操作和运行时数据由 Java 定义。资源随应用打包，Maven 原样保留 SQL 占位符。
 
 按编号、名称、字段或执行动作追问时，模型根据用户的语言把线索作为参数传给 `find_historical_step`。第一次模型请求不附加步骤快照。工具核对原资源权限，在同一会话内定位原步骤，再把所问内容交给模型继续回答。只指定步骤号时查最近一次回答，指定回答号时查对应回答。同名数据源或不同公式版本可用来源名或回答与步骤号区分。询问最后一次校验时跳过中间的解释。作者要求重新校验当前公式时，`revalidate_current_formula` 直接校验发问时固定的草稿。
 
@@ -142,9 +144,21 @@ sequenceDiagram
     end
 ```
 
-场景指令要求模型在生成或修改 SQL 前调用 `read_sql_guide`。提示词与工具共用方言名称解析逻辑。内置连接器取数据源枚举的名称，已加载的插件取配置中的 `name`。例如达梦单源查询的执行方言是“达梦”，同一个连接器在跨源模式下的执行方言是 Apache Calcite。Excel 和 API 数据源使用配置的数据引擎方言。[场景指令](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/AiDatasetSqlScene.java) · [方言指南](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlGuide.java)
+生成或修改 SQL 时，`read_sql_guide` 按本轮主题提供示例和标识符写法。服务端按节点的实际执行引擎选择适配。跨源节点使用 Apache Calcite，单源 MySQL 使用 MySQL，Excel 和 API 等导入源取当前配置的数据引擎。其他单源方言可解释已有 SQL、核对元数据。生成工具遇到尚未适配的执行方言时返回 `UNSUPPORTED_DIALECT`，作者仍可在编辑器中手写和运行查询。[场景指令](../../core/core-backend/src/main/resources/ai/prompts/editor-dataset-sql.md) · [执行方言选择](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlGuide.java)
+
+增加内置方言时，在 `DatasetSqlGuide` 的适配列表登记执行引擎类型，在 `dialect.md` 中提供标识符规则和按月表达式，并在方言回归中验证专题示例。数据源插件验证其原生执行语法与已适配方言兼容后，可在插件描述的 `config` 中声明 `aiSqlBaseDialect`，例如 `"aiSqlBaseDialect": "mysql"`。服务端从已注册的插件读取此值。缺省或未登记的基础方言均按未适配处理。插件专属专题文件的加载留待后续扩展。[方言资源](../../core/core-backend/src/main/resources/ai/prompts/dataset-sql-guide/dialect.md) · [插件配置契约](../../sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/vo/XpackPluginsDatasourceVO.java) · [方言回归](../../tests/ai-service/DatasetSqlDialectRegression.java)
 
 图中的 `propose_sql` 属于正式编辑器的 `dataset-sql` 场景。`NOT_RUN` 表示候选 SQL 已通过单条只读规则，可供作者应用；实际数据库执行由作者点击“运行”触发。通用 `sql` 场景注册了另一个同名工具，使用静态校验器的 `PASS` 作为可应用条件。[建议结果组装](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/AbstractSqlConversationScene.java) · [通用 SQL 工具定义](../../core/core-backend/src/main/java/io/dataease/ai/tool/sql/AiSqlTools.java)
+
+## 数据集计算字段助手
+
+作者新建或编辑数据集计算字段时，计算字段抽屉与 SQL 编辑器均按 `/ai/availability` 的结果显示助手入口。提问时服务端检查数据源读取权限、已有数据集的管理权限或新建数据集的目标目录权限。自动校验支持单源 MySQL 和跨源 Calcite，画布须由物理表或自定义 SQL 节点组成一棵关联树。方言未适配或画布未就绪时，助手提示原因，作者可以继续编辑并使用“校验”按钮。
+
+助手把候选公式中的字段和本字段参数绑定到实际 ID，在草稿副本上执行最多一行的预览。明细查询成功时建议可以应用，包括字段值为 `NULL`、空文本或查询返回零行。零行时界面会提示没有样本可核对。聚合公式在数据集预览中使用占位值，实际结果需在图表的分组粒度下验证。模型收到校验状态和原因，预览行留在业务服务中。支持的数值、文本、日期和聚合写法，以及文本常量的字符限制见[计算字段场景指令](../../core/core-backend/src/main/resources/ai/prompts/editor-calc-field.md)和[公式解析器](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/CalcFieldExpression.java)。
+
+点击“应用”会回填抽屉中的公式草稿。新字段还可采用建议的名称、维度或度量分组及数据类型，作者手动设置过的属性优先。编辑已有字段时保留其属性。点击“确认”将字段更新到数据集草稿，保存数据集后生效。仅要求复核时，助手校验发问时编辑器里的公式并报告结果。追问历史校验时，助手读取当时的记录。[计算字段编辑器](../../core/core-frontend/src/views/visualized/data/dataset/form/CalcFieldEdit.vue) · [场景与预览校验](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/AiCalcFieldScene.java)
+
+模型在同一次完整回复中提交多条 `propose_calc_field` 时，助手按顺序校验候选，返回第一条可应用公式。只有当前公式无效时才尝试下一条。遇到字段歧义时先请作者选择，数据集预览失败时保留失败原因。所有候选共用本轮工具调用预算。[对话执行](../../core/core-backend/src/main/java/io/dataease/ai/engine/conversation/AiConversationManage.java)
 
 ## 目录与扩展位置
 
@@ -157,6 +171,7 @@ ai/
 │   ├── runtime/       # 模型执行、传输、准入、提示词约束、工具协议与恢复
 │   └── task/          # 后台任务、调度、租约与结果投递
 ├── scene/
+│   ├── calc/          # 计算字段引用绑定、访问范围与数据集预览
 │   ├── datasource/    # 数据源表关联发现与语义补全
 │   ├── sql/           # SQL 上下文、工具选择与建议结果
 │   └── structure/     # 受控结构说明、结构快照与资源互斥验收

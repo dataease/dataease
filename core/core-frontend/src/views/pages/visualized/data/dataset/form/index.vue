@@ -311,10 +311,7 @@ const currentField = ref({
 const isCross = ref(false)
 let isUpdate = false
 const singleValData = ref(false)
-const currentDsId = computed(() => {
-  const [first] = datasetDrag.value.getNodeList()
-  return first?.datasourceId
-})
+const currentDsId = computed(() => canvasNodes.value[0]?.datasourceId)
 provide('singleVal', singleValData)
 provide('currentDsId', currentDsId)
 const fieldTypes = index => {
@@ -449,17 +446,6 @@ const dfsChild = arr => {
   })
 }
 
-const supportsCalcNode = (node: DatasetNode): boolean =>
-  (node.type === 'db' || node.type === 'sql') &&
-  (isCross.value || node.datasourceId === currentDsId.value) &&
-  (node.children || []).every(supportsCalcNode)
-const supportsCalcAssistant = computed(
-  () =>
-    canvasNodes.value.length === 1 &&
-    supportsCalcNode(canvasNodes.value[0]) &&
-    (isCross.value ||
-      findSource(state.dataSourceList, currentDsId.value)?.type?.toLowerCase() === 'mysql')
-)
 const getDsName = (id: string) => {
   return findSource(state.dataSourceList, id)?.name || ''
 }
@@ -1549,7 +1535,7 @@ const verify = () => {
         .then(result => {
           if (!query.isCurrent()) return
           if (result.validation === 'NO_PREVIEW_ROWS')
-            ElMessage.info(t('ai_conversation.no_preview_rows'))
+            ElMessage.info(t('ai_conversation.empty_preview'))
           else if (result.validation === 'AGGREGATE_PLACEHOLDER')
             ElMessage.info(t('ai_conversation.aggregate_placeholder'))
           else ElMessage.success(t('data_set.validation_succeeded'))
@@ -1566,23 +1552,61 @@ const verify = () => {
 
 const isDragging = ref(false)
 
-const mousedownDrag = () => {
-  isDragging.value = true
-  document.querySelector('body').style.userSelect = 'none'
-  document.querySelector('.dataset-db').addEventListener('mousemove', calculateWidth)
-}
-const mouseupDrag = () => {
+let dragContainer: Element | null = null
+let dragBodyStyle: { cursor: string; userSelect: string } | null = null
+
+const stopDrag = () => {
   isDragging.value = false
-  document.querySelector('body').style.userSelect = 'auto'
-  const dom = document.querySelector('.dataset-db')
-  dom.removeEventListener('mousemove', calculateWidth)
-  dom.removeEventListener('mousemove', calculateHeight)
+  if (dragBodyStyle) {
+    document.body.style.cursor = dragBodyStyle.cursor
+    document.body.style.userSelect = dragBodyStyle.userSelect
+  }
+  document.body.classList.remove('de-dataset-resizing')
+  document.body.style.removeProperty('--de-dataset-resize-cursor')
+  dragContainer?.removeEventListener('mousemove', calculateWidth)
+  dragContainer?.removeEventListener('mousemove', calculateHeight)
+  dragContainer = null
+  dragBodyStyle = null
+  window.removeEventListener('mouseup', stopDrag)
+  window.removeEventListener('blur', stopDrag)
+  window.removeEventListener('mousemove', handleDragMoveGuard)
+}
+
+const handleDragMoveGuard = (e: MouseEvent) => {
+  if (e.buttons === 0) stopDrag()
+}
+
+const startDrag = (cursor: string, moveHandler: (e: MouseEvent) => void) => {
+  stopDrag()
+  dragContainer = document.querySelector('.dataset-db')
+  dragBodyStyle = {
+    cursor: document.body.style.cursor,
+    userSelect: document.body.style.userSelect
+  }
+  document.body.style.userSelect = 'none'
+  document.body.style.cursor = cursor
+  document.body.classList.add('de-dataset-resizing')
+  document.body.style.setProperty('--de-dataset-resize-cursor', cursor)
+  dragContainer?.addEventListener('mousemove', moveHandler)
+  window.addEventListener('mouseup', stopDrag)
+  window.addEventListener('blur', stopDrag)
+  window.addEventListener('mousemove', handleDragMoveGuard)
+}
+
+const mousedownDrag = (e: MouseEvent) => {
+  if (e.button !== 0 || e.ctrlKey) return
+  startDrag('col-resize', calculateWidth)
+  isDragging.value = true
 }
 
 const crossDatasources = computed(() => {
   return datasetDrag.value?.crossDatasources
 })
 const calculateWidth = (e: MouseEvent) => {
+  if (e.buttons === 0) {
+    stopDrag()
+    return
+  }
   if (e.pageX < 240) {
     LeftWidth.value = 240
     return
@@ -1594,10 +1618,15 @@ const calculateWidth = (e: MouseEvent) => {
   LeftWidth.value = e.pageX
 }
 
-const mousedownDragH = () => {
-  document.querySelector('.dataset-db').addEventListener('mousemove', calculateHeight)
+const mousedownDragH = (e: MouseEvent) => {
+  if (e.button !== 0 || e.ctrlKey) return
+  startDrag('row-resize', calculateHeight)
 }
 const calculateHeight = (e: MouseEvent) => {
+  if (e.buttons === 0) {
+    stopDrag()
+    return
+  }
   const clientHeight = document.documentElement.clientHeight
   if (e.pageY - 56 < 64) {
     dragHeight.value = 64
@@ -1655,6 +1684,7 @@ const getSingleVal = () => {
 }
 
 onBeforeUnmount(() => {
+  stopDrag()
   window.removeEventListener('resize', handleResize)
 })
 const getSqlResultHeight = () => {
@@ -2112,7 +2142,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
       </span>
     </div>
     <dataset-table-details ref="tableDetails" />
-    <div class="container dataset-db" @mouseup="mouseupDrag">
+    <div class="container dataset-db">
       <p
         v-show="editorStep === 'relation' && !showLeft"
         class="arrow-right"
@@ -3118,19 +3148,13 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
     <template #header="{ titleId, titleClass }">
       <h2 :id="titleId" :class="titleClass">{{ calcTitle }}</h2>
       <DatasetEditorAssistant
-        v-if="
-          editCalcField &&
-          calcAssistantHost &&
-          calcEdit?.fieldForm.id &&
-          currentDsId &&
-          supportsCalcAssistant
-        "
+        v-if="editCalcField && calcAssistantHost && calcEdit"
         :host="calcAssistantHost"
         :editor-reserve="calcEditorMinimum + 12"
         :is-cross="isCross"
         :system-variable-names="[]"
-        :resource-id="String(currentDsId)"
-        :resource-label="getDsName(currentDsId)"
+        :resource-id="String(currentDsId ?? '')"
+        :resource-label="currentDsId ? getDsName(currentDsId) : ''"
         :draft-revision="calcEdit.formulaRevision"
         :read-draft="calcEdit.readFormula"
         :calc-field-draft="readCalcDraft"
@@ -3433,6 +3457,11 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
   --ed-table-header-bg-color: #f5f6f7;
 }
 
+:global(body.de-dataset-resizing),
+:global(body.de-dataset-resizing *) {
+  cursor: var(--de-dataset-resize-cursor) !important;
+}
+
 .de-dataset-form {
   color: #1f2329;
 
@@ -3539,7 +3568,8 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
     .drag-left {
       position: absolute;
       height: calc(100vh - 56px);
-      width: 4px;
+      width: 8px;
+      margin-left: -4px;
       top: 0;
       z-index: 2;
       cursor: col-resize;
@@ -3550,7 +3580,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
         height: 100%;
         content: '';
         position: absolute;
-        left: -1px;
+        left: 3px;
         top: 0;
         background: var(--ed-color-primary);
       }
@@ -3717,10 +3747,10 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
         min-height: 0;
         > .drag {
           position: absolute;
-          top: -3px;
+          top: -5px;
           left: 0;
           width: 100%;
-          height: 6px;
+          height: 10px;
           cursor: row-resize;
           z-index: 5;
         }

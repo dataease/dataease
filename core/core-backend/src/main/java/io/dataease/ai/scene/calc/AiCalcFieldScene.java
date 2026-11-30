@@ -2,6 +2,7 @@ package io.dataease.ai.scene.calc;
 
 import io.dataease.ai.engine.conversation.AiConversationScene;
 import io.dataease.ai.engine.runtime.AiToolProtocol;
+import io.dataease.ai.tool.AiTool;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.ai.support.AiPromptResources;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
@@ -17,15 +18,9 @@ import java.util.*;
 public class AiCalcFieldScene implements AiConversationScene {
     private static final String INSTRUCTION = AiPromptResources.read("editor-calc-field.md");
     private static final String REVALIDATE = "revalidate_current_formula";
-    private static final AiToolProtocol.Definition CURRENT_FORMULA = new AiToolProtocol.Definition(REVALIDATE,
-            "Preview the unchanged current editor formula on explicit request, using this question's frozen draft.",
-            Map.of(), AiToolProtocol.RetrySafety.READ_ONLY);
+    private static final AiToolProtocol.Definition CURRENT_FORMULA = AiTool.readOnly("tools/editor.md", REVALIDATE);
     private static final String PROPOSE = "propose_calc_field";
-    private static final AiToolProtocol.Definition TOOL = new AiToolProtocol.Definition(PROPOSE,
-            "Propose one detail or aggregate calculated field. Preview checks this expression in a private copy of the current dataset.",
-            Map.of("expression", "Calculated-field expression using the exact [reference] provided for each field or parameter", "name", "Suggested field name",
-                    "groupType", "d for dimension, q for measure", "deType", "0 text, 1 date, 2 integer, 3 decimal, 5 geography or 7 URL"),
-            AiToolProtocol.RetrySafety.READ_ONLY);
+    private static final AiToolProtocol.Definition TOOL = AiTool.readOnly("tools/editor.md", PROPOSE, "expression", "name", "groupType", "deType");
     private record Draft(long target, String dataset, List<ResourceRevision> sources, Map<Long, CalcFieldAccess.Column> columns,
                          CalcFieldAccess.Grant grant, boolean preserveType, String currentExpression) implements SceneState { }
 
@@ -51,17 +46,19 @@ public class AiCalcFieldScene implements AiConversationScene {
     @Override public List<Resource> resources() { return List.of(); }
     @Override public Context resolve(String resourceId, String input) { throw AiErrors.error("invalid"); }
     @Override public List<AiToolProtocol.Definition> tools() { return List.of(TOOL, CURRENT_FORMULA); }
+    @Override public AiToolProtocol.StepLimit toolStepLimit() { return AiToolProtocol.StepLimit.CALC_FIELD; }
     @Override public boolean editorConversation() { return true; }
 
     @Override public Context resolve(Open editor) {
         var input = editor.calcField();
         if (input == null || input.dataset() == null || input.fieldId() == null || editor.preview() != null
-                || editor.systemVariableNames() != null || editor.resourceId() == null) throw AiErrors.error("invalid");
+                || editor.systemVariableNames() != null) throw AiErrors.error("invalid");
+        if (editor.resourceId() == null || editor.resourceId().isBlank()) throw AiErrors.error("calc_canvas_manual");
         if (editor.isCross() == null || !Objects.equals(editor.isCross(), input.dataset().getIsCross()))
             throw AiErrors.error("unsupported");
         var resource = metadata.resolve(editor.resourceId());
         boolean isCross = editor.isCross();
-        if (!isCross && !"mysql".equalsIgnoreCase(resource.type())) throw AiErrors.error("unsupported");
+        if (!isCross && !"mysql".equalsIgnoreCase(resource.type())) throw AiErrors.error("calc_dialect_manual");
         var scope = AiDatasourceTools.Scope.editor(resource.id(), resource.revision(), isCross);
         var draft = CalcFieldCanvas.copy(CalcFieldCanvas.json(input.dataset()));
         var canvas = new CalcFieldCanvas(metadata, scope, sqlValidator);
@@ -157,7 +154,6 @@ public class AiCalcFieldScene implements AiConversationScene {
                 return verdict("INVALID", "formula_execution_failed", display);
             }
             guard.run();
-            if ("NO_PREVIEW_ROWS".equals(validation)) return verdict("PREVIEW_FAILED", "no_preview_rows", display);
             return AiToolProtocol.result(Map.of("status", validation, "code", "", "expression", display, "boundExpression", bound));
         };
     }
@@ -269,6 +265,6 @@ public class AiCalcFieldScene implements AiConversationScene {
     }
 
     static boolean canApply(String validation) {
-        return "DETAIL_PASS".equals(validation) || "AGGREGATE_PLACEHOLDER".equals(validation);
+        return "DETAIL_PASS".equals(validation) || "NO_PREVIEW_ROWS".equals(validation) || "AGGREGATE_PLACEHOLDER".equals(validation);
     }
 }

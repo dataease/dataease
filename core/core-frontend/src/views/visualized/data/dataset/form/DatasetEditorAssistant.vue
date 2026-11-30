@@ -56,8 +56,11 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const tr = (key: string) => t(`ai_conversation.${key}`)
 const canApplyCalcField = (validation: AiCalcFieldSuggestion['validation']) =>
-  validation === 'DETAIL_PASS' || validation === 'AGGREGATE_PLACEHOLDER'
+  validation === 'DETAIL_PASS' ||
+  validation === 'NO_PREVIEW_ROWS' ||
+  validation === 'AGGREGATE_PLACEHOLDER'
 const validationLabel = (validation: AiCalcFieldSuggestion['validation']) => {
+  if (validation === 'NO_PREVIEW_ROWS') return tr('empty_preview')
   if (validation === 'AGGREGATE_PLACEHOLDER') return tr('aggregate_placeholder')
   return tr(validation === 'DETAIL_PASS' ? 'detail_pass' : 'calc_failed')
 }
