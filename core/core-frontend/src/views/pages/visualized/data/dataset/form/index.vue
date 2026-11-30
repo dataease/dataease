@@ -1571,8 +1571,10 @@ let dragBodyStyle: { cursor: string; userSelect: string } | null = null
 
 const stopDrag = () => {
   isDragging.value = false
-  document.body.style.cursor = dragBodyStyle?.cursor ?? ''
-  document.body.style.userSelect = dragBodyStyle?.userSelect ?? ''
+  if (dragBodyStyle) {
+    document.body.style.cursor = dragBodyStyle.cursor
+    document.body.style.userSelect = dragBodyStyle.userSelect
+  }
   document.body.classList.remove('de-dataset-resizing')
   document.body.style.removeProperty('--de-dataset-resize-cursor')
   dragContainer?.removeEventListener('mousemove', calculateWidth)
@@ -1600,8 +1602,8 @@ const startDrag = (cursor: string, moveHandler: (e: MouseEvent) => void) => {
 }
 
 const mousedownDrag = () => {
-  isDragging.value = true
   startDrag('col-resize', calculateWidth)
+  isDragging.value = true
 }
 
 const crossDatasources = computed(() => {
