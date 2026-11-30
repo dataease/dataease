@@ -5241,6 +5241,14 @@ export default {
       'Clear data synchronization and field change logs in the selected time range. Records in progress or needed for recovery are retained.'
   },
   sync_maintenance: {
+    saved_overview:
+      'Showing saved field settings. The latest structure will be checked when you start editing.',
+    preparing_editor:
+      'Checking the latest structure and preparing the editor. You can review saved fields while waiting.',
+    refreshing_context: 'Updating the status. Please wait.',
+    checking_changes:
+      'Checking changes. You can review your edits now and confirm execution once the check finishes.',
+    submitting_changes: 'Submitting. Please wait.',
     execution_needs_attention: 'Sync result needs verification',
     confirm_precision_alignment:
       'I confirm the actual column capacity meets business needs and agree to update the task configuration to match',

@@ -278,8 +278,8 @@ public class SqlparserUtils {
         if (CollectionUtils.isNotEmpty(select.getWithItemsList())) {
             for (Iterator<WithItem> iter = select.getWithItemsList().iterator(); iter.hasNext(); ) {
                 WithItem withItem = iter.next();
-                ParenthesedSelect parenthesedSelect = (ParenthesedSelect) withItem.getSelect();
-                parenthesedSelect.setSelect((Select) CCJSqlParserUtil.parse(removeVariables(parenthesedSelect.getSelect().toString(), dsType)));
+                ParenthesedSelect parenthesizedSelect = (ParenthesedSelect) withItem.getSelect();
+                parenthesizedSelect.setSelect((Select) CCJSqlParserUtil.parse(removeVariables(parenthesizedSelect.getSelect().toString(), dsType)));
             }
         }
 
@@ -311,9 +311,9 @@ public class SqlparserUtils {
         for (SelectItem selectItem : plainSelect.getSelectItems()) {
             try {
                 if (selectItem.getExpression() instanceof ParenthesedSelect) {
-                    ParenthesedSelect parenthesedSelect = (ParenthesedSelect) selectItem.getExpression();
-                    parenthesedSelect.setSelect((Select) CCJSqlParserUtil.parse(removeVariables(((Select) selectItem.getExpression()).getPlainSelect().toString(), dsType)));
-                    selectItem.setExpression(parenthesedSelect);
+                    ParenthesedSelect parenthesizedSelect = (ParenthesedSelect) selectItem.getExpression();
+                    parenthesizedSelect.setSelect((Select) CCJSqlParserUtil.parse(removeVariables(((Select) selectItem.getExpression()).getPlainSelect().toString(), dsType)));
+                    selectItem.setExpression(parenthesizedSelect);
                 }
             } catch (Exception e) {
                 LogUtil.error(e);
@@ -326,7 +326,7 @@ public class SqlparserUtils {
     private void handleFromItems(PlainSelect plainSelect, String dsType) throws Exception {
         FromItem fromItem = plainSelect.getFromItem();
         if (fromItem instanceof ParenthesedSelect) {
-            handleParenthesedSelect(fromItem, dsType);
+            handleParenthesizedSelect(fromItem, dsType);
             plainSelect.setFromItem(fromItem);
         } else {
             if (fromItem instanceof ParenthesedFromItem) {
@@ -334,13 +334,13 @@ public class SqlparserUtils {
                 while (fromItem instanceof ParenthesedFromItem) {
                     fromItem = ((ParenthesedFromItem) fromItem).getFromItem();
                 }
-                handleParenthesedSelect(fromItem, dsType);
+                handleParenthesizedSelect(fromItem, dsType);
             }
             plainSelect.setFromItem(fromItem);
         }
     }
 
-    private void handleParenthesedSelect(FromItem fromItem, String dsType) throws Exception {
+    private void handleParenthesizedSelect(FromItem fromItem, String dsType) throws Exception {
         if (((ParenthesedSelect) fromItem).getSelect() instanceof SetOperationList) {
             StringBuilder result = new StringBuilder();
             SetOperationList setOperationList = (SetOperationList) ((ParenthesedSelect) fromItem).getSelect().getSelectBody();
@@ -481,8 +481,8 @@ public class SqlparserUtils {
         if (select != null && CollectionUtils.isNotEmpty(select.getWithItemsList())) {
             for (Iterator<WithItem> iter = select.getWithItemsList().iterator(); iter.hasNext(); ) {
                 WithItem withItem = iter.next();
-                ParenthesedSelect parenthesedSelect = (ParenthesedSelect) withItem.getSelect();
-                parenthesedSelect.setSelect((Select) CCJSqlParserUtil.parse(removeVariables(parenthesedSelect.getSelect().toString(), dsType)));
+                ParenthesedSelect parenthesizedSelect = (ParenthesedSelect) withItem.getSelect();
+                parenthesizedSelect.setSelect((Select) CCJSqlParserUtil.parse(removeVariables(parenthesizedSelect.getSelect().toString(), dsType)));
             }
         }
         return plainSelect.toString();

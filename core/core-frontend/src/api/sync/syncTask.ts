@@ -489,6 +489,15 @@ export const getTaskMaintenanceApi = (id: string, fullRefresh = false) =>
   })
 
 /**
+ * 概览仅展示保存配置，编辑前仍须读取完整上下文
+ */
+export const getTaskMaintenanceOverviewApi = (id: string) =>
+  request.get<Promise<{ data: ITaskMaintenance }>>({
+    handleErrorLocally: true,
+    url: `/sync/task/maintenance/overview/${id}`
+  })
+
+/**
  * 在任务原来源连接下读取查询草稿，成功后再将字段作为本次调整候选
  */
 export const readTaskMaintenanceSourceApi = (data: ITaskMaintenanceRequest) =>

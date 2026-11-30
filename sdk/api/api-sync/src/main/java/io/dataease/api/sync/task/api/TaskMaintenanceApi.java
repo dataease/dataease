@@ -29,6 +29,16 @@ public interface TaskMaintenanceApi {
                               @RequestParam(value = "fullRefresh", defaultValue = "false") boolean fullRefresh);
 
     /**
+     * 只读保存配置和维护状态，进入编辑时再核对外部结构
+     * 未实现轻量概览的旧插件沿用原只读上下文，保留原有校验
+     */
+    @GetMapping("/overview/{id}")
+    @DePermit("m:read")
+    default TaskMaintenanceVO overview(@PathVariable String id) {
+        return context(id, true);
+    }
+
+    /**
      * 轮询轻量进度，不重新读取外部表结构或携带完整字段快照
      */
     @GetMapping("/status/{id}")

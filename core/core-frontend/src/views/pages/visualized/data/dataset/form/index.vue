@@ -1557,8 +1557,10 @@ let dragBodyStyle: { cursor: string; userSelect: string } | null = null
 
 const stopDrag = () => {
   isDragging.value = false
-  document.body.style.cursor = dragBodyStyle?.cursor ?? ''
-  document.body.style.userSelect = dragBodyStyle?.userSelect ?? ''
+  if (dragBodyStyle) {
+    document.body.style.cursor = dragBodyStyle.cursor
+    document.body.style.userSelect = dragBodyStyle.userSelect
+  }
   document.body.classList.remove('de-dataset-resizing')
   document.body.style.removeProperty('--de-dataset-resize-cursor')
   dragContainer?.removeEventListener('mousemove', calculateWidth)
@@ -1567,6 +1569,11 @@ const stopDrag = () => {
   dragBodyStyle = null
   window.removeEventListener('mouseup', stopDrag)
   window.removeEventListener('blur', stopDrag)
+  window.removeEventListener('mousemove', handleDragMoveGuard)
+}
+
+const handleDragMoveGuard = (e: MouseEvent) => {
+  if (e.buttons === 0) stopDrag()
 }
 
 const startDrag = (cursor: string, moveHandler: (e: MouseEvent) => void) => {
@@ -1583,17 +1590,23 @@ const startDrag = (cursor: string, moveHandler: (e: MouseEvent) => void) => {
   dragContainer?.addEventListener('mousemove', moveHandler)
   window.addEventListener('mouseup', stopDrag)
   window.addEventListener('blur', stopDrag)
+  window.addEventListener('mousemove', handleDragMoveGuard)
 }
 
-const mousedownDrag = () => {
-  isDragging.value = true
+const mousedownDrag = (e: MouseEvent) => {
+  if (e.button !== 0 || e.ctrlKey) return
   startDrag('col-resize', calculateWidth)
+  isDragging.value = true
 }
 
 const crossDatasources = computed(() => {
   return datasetDrag.value?.crossDatasources
 })
 const calculateWidth = (e: MouseEvent) => {
+  if (e.buttons === 0) {
+    stopDrag()
+    return
+  }
   if (e.pageX < 240) {
     LeftWidth.value = 240
     return
@@ -1605,10 +1618,15 @@ const calculateWidth = (e: MouseEvent) => {
   LeftWidth.value = e.pageX
 }
 
-const mousedownDragH = () => {
+const mousedownDragH = (e: MouseEvent) => {
+  if (e.button !== 0 || e.ctrlKey) return
   startDrag('row-resize', calculateHeight)
 }
 const calculateHeight = (e: MouseEvent) => {
+  if (e.buttons === 0) {
+    stopDrag()
+    return
+  }
   const clientHeight = document.documentElement.clientHeight
   if (e.pageY - 56 < 64) {
     dragHeight.value = 64
