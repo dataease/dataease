@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import MaterialExtension from '@/components/material/MaterialExtension.vue'
+import { useAppStoreWithOut } from '@/store/modules/app'
+import MaterialPanel from './MaterialPanel.vue'
+
+const appStore = useAppStoreWithOut()
 </script>
 
 <template>
-  <MaterialExtension management themes="light" />
+  <MaterialPanel v-if="appStore.getXpackValid" />
 </template>
