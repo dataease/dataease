@@ -15,7 +15,9 @@ import io.dataease.api.permissions.user.vo.UserFormVO;
 import io.dataease.commons.utils.SqlparserUtils;
 import io.dataease.dao.auto.entity.CoreDatasource;
 import io.dataease.datasource.manage.EngineManage;
+import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
+import io.dataease.extensions.datasource.vo.DatasourceAiDialect;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration.DatasourceType;
 import io.dataease.extensions.datasource.vo.XpackPluginsDatasourceVO;
 import io.dataease.i18n.Translator;
@@ -140,6 +142,70 @@ public final class DatasetSqlDialectRegression {
         checkUnsupportedGuide(monthlyGuide(scene, enabledEditor));
         checkProposal(scene, enabledEditor, false);
         checkBinding(scene, true, plugin.getName(), "Apache Calcite", calcite);
+        pluginReferences(source, engine, connector, authorized, mysql, calcite);
+    }
+
+    private static void pluginReferences(AiDatasourceTools source, EngineManage engine, AtomicReference<String> connector,
+                                         AtomicBoolean authorized, JsonNode mysql, JsonNode calcite) throws Exception {
+        connector.set("warehouse");
+        String name = "Warehouse";
+        String identifiers = "Quote physical names with backticks, for example `OrderDate`.";
+        String date = "Group by YEAR(date_column), MONTH(date_column). MONTH(date_column) returns 1 to 12.";
+        var active = new AtomicReference<>(new DatasourceAiDialect(name, null, identifiers, date, true));
+        var plugins = new PluginManageApi() {
+            @Override public List<XpackPluginsDatasourceVO> queryPluginDs() { return List.of(); }
+            @Override public DatasourceAiDialect queryAiDialect(String type) {
+                return "warehouse".equals(type) ? active.get() : null;
+            }
+        };
+        var scene = new AiDatasetSqlScene(source, new AiQueryDialect(engine, plugins),
+                new io.dataease.ai.tool.datasource.DatasetSqlSemanticTools(source, DatasetSqlSemanticRegression.registry()),
+                DatasetSqlRelationRegression.registry(List.of()));
+        var direct = scene.resolve("11", "");
+        var guide = monthlyGuide(scene, direct);
+        if (!date.equals(guide.path("date").asText()) || !identifiers.equals(guide.path("identifiers").asText())
+                || guide.has("example"))
+            throw new AssertionError("An independent reference must supply both topics without a built-in monthly query: " + guide);
+        checkProposal(scene, direct, true);
+        checkBinding(scene, true, name, "Apache Calcite", calcite);
+
+        active.set(new DatasourceAiDialect(name, "mysql", null, date, true));
+        var hybrid = scene.resolve("11", "");
+        var override = monthlyGuide(scene, hybrid);
+        if (!date.equals(override.path("date").asText()) || !mysql.get("identifiers").equals(override.get("identifiers"))
+                || override.has("example"))
+            throw new AssertionError("A date override must replace both the base date text and its SQL example: " + override);
+        var dateOnly = JSON.readTree(scene.execute(hybrid, "read_sql_guide", Map.of("topic", "date")));
+        var namesOnly = JSON.readTree(scene.execute(hybrid, "read_sql_guide", Map.of("topic", "identifiers")));
+        if (!date.equals(dateOnly.path("date").asText()) || dateOnly.has("identifiers")
+                || !mysql.get("identifiers").equals(namesOnly.get("identifiers")) || namesOnly.has("date"))
+            throw new AssertionError("Each requested dialect topic must contain only its effective reference");
+        active.set(new DatasourceAiDialect(name, "mysql", null, date + " Revised reference.", true));
+        try {
+            scene.authorize(hybrid);
+            throw new AssertionError("A changed topic must invalidate the earlier SQL suggestion even with the same base");
+        } catch (AiErrors.Failure changed) {
+            if (!"scope_changed".equals(changed.safeCode())) throw changed;
+        }
+        active.set(new DatasourceAiDialect(name, "mysql", identifiers, null, true));
+        var inherited = monthlyGuide(scene, scene.resolve("11", ""));
+        if (!identifiers.equals(inherited.path("identifiers").asText()) || !mysql.get("date").equals(inherited.get("date"))
+                || !mysql.get("example").equals(inherited.get("example")))
+            throw new AssertionError("An identifier override must preserve the base date and monthly query: " + inherited);
+        for (var invalid : List.of(new DatasourceAiDialect(name, null, null, date, true),
+                new DatasourceAiDialect(name, "unregistered", identifiers, date, true),
+                new DatasourceAiDialect(name, "mysql", null, null, false))) {
+            active.set(invalid);
+            checkBinding(scene, false, name, name, null);
+        }
+        active.set(new DatasourceAiDialect(name, null, identifiers, date, true));
+        authorized.set(false);
+        try {
+            monthlyGuide(scene, direct);
+            throw new AssertionError("Plugin knowledge requires the selected datasource grant");
+        } catch (AiErrors.Failure denied) {
+            if (!"forbidden".equals(denied.safeCode())) throw denied;
+        } finally { authorized.set(true); }
     }
 
     private static void checkDateReference(AiDatasetSqlScene scene, Context editor, String yearMonth, String monthNumber) throws Exception {

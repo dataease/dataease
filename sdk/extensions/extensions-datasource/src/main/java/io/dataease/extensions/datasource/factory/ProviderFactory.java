@@ -4,6 +4,7 @@ import io.dataease.exception.DEException;
 import io.dataease.extensions.datasource.plugin.DataEaseDatasourcePlugin;
 import io.dataease.extensions.datasource.provider.Provider;
 import io.dataease.extensions.datasource.utils.SpringContextUtil;
+import io.dataease.extensions.datasource.vo.DatasourceAiDialect;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import io.dataease.extensions.datasource.vo.XpackPluginsDatasourceVO;
 import io.dataease.license.utils.LicenseUtil;
@@ -47,30 +48,46 @@ public class ProviderFactory {
     }
 
 
-    private static final Map<String, DataEaseDatasourcePlugin> templateMap = new ConcurrentHashMap<>();
+    private record Registration(DataEaseDatasourcePlugin plugin, DatasourceAiDialect dialect) {}
+
+    private static final Map<String, Registration> templateMap = new ConcurrentHashMap<>();
 
     public static Provider getInstance(String type) {
         if (!LicenseUtil.licenseValid()) DEException.throwException("插件功能只对企业版本可用！");
-        String key = type;
-        return templateMap.get(key);
+        var registration = templateMap.get(type);
+        return registration == null ? null : registration.plugin();
+    }
+
+    public static DatasourceAiDialect getRegisteredAiDialect(String type) {
+        var registration = templateMap.get(type);
+        if (registration == null) return null;
+        if (!LicenseUtil.licenseValid()) DEException.throwException("插件功能只对企业版本可用！");
+        return registration.dialect();
     }
 
     public static void loadPlugin(String type, DataEaseDatasourcePlugin plugin) {
         if (!LicenseUtil.licenseValid()) DEException.throwException("插件功能只对企业版本可用！");
-        String key = type;
-        if (templateMap.containsKey(key)) return;
-        templateMap.put(key, plugin);
-        try {
-            String moduleName = plugin.getPluginMetadata().getModuleName();
-            DataEasePluginFactory.loadTemplate(moduleName, plugin);
-        } catch (Exception e) {
-            LogUtil.error(e.getMessage(), new Throwable(e));
-            DEException.throwException(e);
-        }
+        templateMap.computeIfAbsent(type, key -> {
+            try {
+                String moduleName = plugin.getPluginMetadata().getModuleName();
+                var reference = plugin.readAiDialect(key);
+                DataEasePluginFactory.loadTemplate(moduleName, plugin);
+                return new Registration(plugin, reference);
+            } catch (Exception e) {
+                LogUtil.error(e.getMessage(), new Throwable(e));
+                DEException.throwException(e);
+                return null;
+            }
+        });
     }
 
     public static List<XpackPluginsDatasourceVO> getDsConfigList() {
         if (!LicenseUtil.licenseValid()) DEException.throwException("插件功能只对企业版本可用！");
-        return templateMap.values().stream().map(DataEaseDatasourcePlugin::getConfig).toList();
+        return templateMap.entrySet().stream().map(entry -> {
+            var config = entry.getValue().plugin().getConfig();
+            // A replacement JAR takes effect on restart. Keep the active registration's type.
+            config.setType(entry.getKey());
+            return config;
+        }).toList();
     }
 }

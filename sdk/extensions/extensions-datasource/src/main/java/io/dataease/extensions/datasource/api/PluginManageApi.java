@@ -1,5 +1,7 @@
 package io.dataease.extensions.datasource.api;
 
+import io.dataease.extensions.datasource.factory.ProviderFactory;
+import io.dataease.extensions.datasource.vo.DatasourceAiDialect;
 import io.dataease.extensions.datasource.vo.XpackPluginsDatasourceVO;
 
 import java.util.List;
@@ -9,4 +11,15 @@ import java.util.List;
  */
 public interface PluginManageApi {
     List<XpackPluginsDatasourceVO> queryPluginDs();
+
+    /** Server-side lookup after the caller has authorized the datasource. */
+    default DatasourceAiDialect queryAiDialect(String type) {
+        for (var config : queryPluginDs()) {
+            if (type.equals(config.getType())) {
+                var registered = ProviderFactory.getRegisteredAiDialect(type);
+                return registered != null ? registered : DatasourceAiDialect.fromConfig(config);
+            }
+        }
+        return null;
+    }
 }

@@ -64,7 +64,7 @@ public class AiCalcFieldScene implements AiConversationScene {
         var resource = metadata.resolve(editor.resourceId());
         boolean isCross = editor.isCross();
         var dialect = dialects.resolve(resource.type(), isCross);
-        if (!CalcFieldExpression.supportedDialect(dialect.adapter())) throw AiErrors.error("calc_dialect_manual");
+        if (!dialect.supported()) throw AiErrors.error("calc_dialect_manual");
         var scope = AiDatasourceTools.Scope.editor(resource.id(), resource.revision(), isCross);
         var draft = CalcFieldCanvas.copy(CalcFieldCanvas.json(input.dataset()));
         var canvas = new CalcFieldCanvas(metadata, scope, sqlValidator, dialect.adapter());

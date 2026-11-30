@@ -1,5 +1,6 @@
 package io.dataease.ai.scene.calc;
 
+import io.dataease.ai.dialect.AiQueryDialect;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Function;
@@ -28,10 +29,6 @@ public final class CalcFieldExpression {
         this.source = source;
         this.dialect = dialect;
         this.references = references;
-    }
-
-    static boolean supportedDialect(String dialect) {
-        return "mysql".equals(dialect) || "calcite".equals(dialect) || "pg".equals(dialect);
     }
 
     public static String bind(String source, String dialect, Function<String, String> references) {
@@ -107,7 +104,8 @@ public final class CalcFieldExpression {
         }
         while (position < source.length() && (Character.isLetter(source.charAt(position)) || source.charAt(position) == '_')) position++;
         String function = source.substring(start, position).toUpperCase(Locale.ROOT);
-        if (function.equals("EXTRACT") && ("calcite".equals(dialect) || "pg".equals(dialect))) {
+        boolean independent = AiQueryDialect.INDEPENDENT_PLUGIN.equals(dialect);
+        if (function.equals("EXTRACT") && ("calcite".equals(dialect) || "pg".equals(dialect) || independent)) {
             require('(');
             requireWord("MONTH");
             requireWord("FROM");
@@ -115,7 +113,8 @@ public final class CalcFieldExpression {
             require(')');
             return "EXTRACT(MONTH FROM " + date + ")";
         }
-        if ("mysql".equals(dialect) && (function.equals("MONTH") || function.equals("FROM_UNIXTIME"))) {
+        if ((function.equals("MONTH") && ("mysql".equals(dialect) || independent))
+                || (function.equals("FROM_UNIXTIME") && "mysql".equals(dialect))) {
             require('(');
             String argument = expression(depth + 1);
             require(')');

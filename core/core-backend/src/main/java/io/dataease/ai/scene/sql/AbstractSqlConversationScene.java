@@ -56,14 +56,12 @@ abstract class AbstractSqlConversationScene implements AiConversationScene {
     }
     protected Context resolve(String resourceId, String sql, boolean isCross) {
         if (resourceId.isBlank()) return new Context("", "", "unbound", unboundInstruction(sql));
-        var resource = metadata.resolve(resourceId);
-        return new Context(resourceId, resource.name(), resource.revision(),
-                instruction(resource, sql, isCross), null, isCross);
+        return boundContext(metadata.resolve(resourceId), sql, isCross);
     }
     protected String unboundInstruction(String sql) {
         return AiPromptResources.section("sql-demo.md", "unselected").formatted(sql);
     }
-    protected abstract String instruction(AiDatasourceTools.Datasource resource, String sql, boolean isCross);
+    protected abstract Context boundContext(AiDatasourceTools.Datasource resource, String sql, boolean isCross);
     protected abstract String proposalStatus();
     @Override public void authorize(Context context) {
         if (context.resourceId().isBlank()) metadata.authorizeUnbound();

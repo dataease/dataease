@@ -1,16 +1,20 @@
 package io.dataease.extensions.datasource.plugin;
 
 import io.dataease.exception.DEException;
+import io.dataease.extensions.datasource.vo.DatasourceAiDialect;
+import io.dataease.extensions.datasource.vo.XpackPluginsDatasourceVO;
 import io.dataease.license.utils.JsonUtil;
 import io.dataease.plugins.template.DataEasePlugin;
 import io.dataease.plugins.vo.DataEasePluginVO;
 import org.apache.commons.lang3.StringUtils;
 
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
-import java.security.ProtectionDomain;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.security.ProtectionDomain;
 import java.util.Enumeration;
 import java.util.Map;
 import java.util.jar.JarEntry;
@@ -19,8 +23,44 @@ import java.util.jar.JarFile;
 final class DatasourcePluginInfoLoader {
 
     private static final String PLUGIN_INFO_PATTERN = "^plugin/extensions.*\\.json$";
+    private static final int MAX_TOPIC_BYTES = 8 * 1024;
 
     private DatasourcePluginInfoLoader() {
+    }
+
+    static DatasourceAiDialect loadAiDialect(DataEaseDatasourcePlugin plugin, String registeredType) {
+        String displayName = registeredType;
+        try {
+            var location = plugin.getClass().getProtectionDomain().getCodeSource().getLocation();
+            var file = new File(location.toURI());
+            if (!file.isFile()) return DatasourceAiDialect.fromConfig(plugin.getConfig());
+            try (var jar = new JarFile(file)) {
+                var descriptor = readPluginInfo(jar, findPluginInfoEntry(jar));
+                var config = JsonUtil.parseObject(JsonUtil.toJSONString(descriptor.get("config")).toString(), XpackPluginsDatasourceVO.class);
+                if (!registeredType.equals(config.getType())) throw new IOException("Plugin type has changed");
+                displayName = config.getName();
+                return new DatasourceAiDialect(displayName, config.getAiSqlBaseDialect(),
+                        readTopic(jar, "identifiers"), readTopic(jar, "date"), true);
+            }
+        } catch (Exception failure) {
+            // A malformed optional reference only disables AI for this plugin.
+            return new DatasourceAiDialect(displayName, null, null, null, false);
+        }
+    }
+
+    private static String readTopic(JarFile jar, String topic) throws IOException {
+        var entry = jar.getJarEntry("plugin/ai-dialect/" + topic + ".md");
+        if (entry == null) return null;
+        try (var input = jar.getInputStream(entry)) {
+            var bytes = input.readNBytes(MAX_TOPIC_BYTES + 1);
+            if (bytes.length > MAX_TOPIC_BYTES) throw new IOException("Oversize dialect topic: " + topic);
+            String contents = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString().strip();
+            if (contents.isBlank() || contents.chars().anyMatch(c -> Character.isISOControl(c) && c != '\t' && c != '\n' && c != '\r'))
+                throw new IOException("Invalid text in dialect topic: " + topic);
+            if (JsonUtil.toJSONString(contents).toString().getBytes(StandardCharsets.UTF_8).length > MAX_TOPIC_BYTES)
+                throw new IOException("Oversize serialized dialect topic: " + topic);
+            return contents;
+        }
     }
 
     public static DataEasePluginVO load(DataEasePlugin plugin) {

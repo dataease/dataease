@@ -111,6 +111,11 @@ def main():
             'core/core-backend/src/main/java/io/dataease/engine/trans/Field2SQLObj.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/vo/DatasourceConfiguration.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/vo/XpackPluginsDatasourceVO.java',
+            'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/vo/DatasourceAiDialect.java',
+            'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/api/PluginManageApi.java',
+            'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/factory/ProviderFactory.java',
+            'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/plugin/DataEaseDatasourcePlugin.java',
+            'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/plugin/DatasourcePluginInfoLoader.java',
             'sdk/common/src/main/java/io/dataease/result/ResultCode.java',
             'sdk/common/src/main/java/io/dataease/exception/DEException.java',
             'sdk/common/src/main/java/io/dataease/exception/ErrorCategory.java',
@@ -249,6 +254,7 @@ def main():
             commands[1] = [*java, '-cp', classpath, 'io.dataease.ai.TaskProgressRegression', 'metadata']
         if args.recovery_tools:
             commands.append([*java, '-cp', classpath, 'io.dataease.ai.CalcFieldPreviewRegression'])
+            commands.append([*java, '-cp', classpath, 'io.dataease.ai.PluginJarDialectRegression'])
         if args.task_structure:
             commands.append([*java, '-cp', classpath, 'io.dataease.ai.TaskStructureNodeRegression'])
         if args.xpack:

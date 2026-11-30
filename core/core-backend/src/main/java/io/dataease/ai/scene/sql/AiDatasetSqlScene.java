@@ -15,6 +15,7 @@ import io.dataease.extensions.datasource.utils.SqlUtil;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import org.springframework.stereotype.Component;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -30,7 +31,10 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     }
 
     @Override protected AiDatasourceTools.Scope scope(Context context) {
-        return AiDatasourceTools.Scope.editor(context.resourceId(), context.revision(), context.isCross());
+        String version = context.revision();
+        int separator = version.lastIndexOf(':');
+        String sourceRevision = separator < 0 ? version : version.substring(0, separator);
+        return AiDatasourceTools.Scope.editor(context.resourceId(), sourceRevision, context.isCross());
     }
 
     @Override public String code() { return "dataset-sql"; }
@@ -63,10 +67,17 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     }
 
     @Override public void authorize(Context context) {
-        super.authorize(context);
+        if (context.resourceId().isBlank()) {
+            metadata.authorizeUnbound();
+        } else {
+            var source = metadata.authorize(scope(context));
+            if (variableDialect(source.type(), context.isCross())
+                    && !context.revision().equals(source.revision() + ":" + dialects.resolve(source.type(), false).fingerprint()))
+                throw AiErrors.error("scope_changed");
+        }
         var current = context.editorResource();
         if (current != null && (!current.id().equals(context.resourceId()) || current.isCross() != context.isCross()))
-            super.authorize(new Context(current.id(), "", current.revision(), "", null, current.isCross()));
+            metadata.authorize(AiDatasourceTools.Scope.editor(current.id(), current.revision(), current.isCross()));
     }
 
     private static void validatePreview(AiConversationDtos.Open editor, AiConversationDtos.SqlPreview preview) {
@@ -81,12 +92,20 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         return INSTRUCTION + "\n" + JsonUtil.toJSONString(Map.of("selection", "NONE", "sqlGenerationSupported", false, "sqlBasis", sql));
     }
 
-    @Override protected String instruction(AiDatasourceTools.Datasource source, String sql, boolean isCross) {
+    // Native built-ins and cross-source Calcite already have a fixed dialect in this resource scope.
+    private static boolean variableDialect(String sourceType, boolean isCross) {
+        return !isCross && (DatasourceConfiguration.usesDeEngine(sourceType)
+                || Arrays.stream(DatasourceConfiguration.DatasourceType.values()).noneMatch(type -> type.getType().equals(sourceType)));
+    }
+
+    @Override protected Context boundContext(AiDatasourceTools.Datasource source, String sql, boolean isCross) {
         var dialect = dialects.resolve(source.type(), isCross);
         String connector = isCross || DatasourceConfiguration.usesDeEngine(source.type())
                 ? dialects.connectorName(source.type()) : dialect.displayName();
-        return INSTRUCTION + "\n" + JsonUtil.toJSONString(Map.of("sourceConnector", connector, "executionDialect", dialect.displayName(),
+        String instruction = INSTRUCTION + "\n" + JsonUtil.toJSONString(Map.of("sourceConnector", connector, "executionDialect", dialect.displayName(),
                 "sqlGenerationSupported", dialect.supported(), "sqlBasis", sql));
+        String revision = variableDialect(source.type(), isCross) ? source.revision() + ":" + dialect.fingerprint() : source.revision();
+        return new Context(source.id(), source.name(), revision, instruction, null, isCross);
     }
 
     @Override public AiConversationDtos.Result result(Context context, String text, List<AiConversationDtos.Tool> tools,

@@ -14,8 +14,9 @@ public class AiSqlConversationScene extends AbstractSqlConversationScene {
     }
 
     @Override public String code() { return "sql"; }
-    @Override protected String instruction(AiDatasourceTools.Datasource resource, String sql, boolean isCross) {
-        return AiPromptResources.section("sql-demo.md", "selected").formatted(resource.type(), sql);
+    @Override protected Context boundContext(AiDatasourceTools.Datasource resource, String sql, boolean isCross) {
+        String instruction = AiPromptResources.section("sql-demo.md", "selected").formatted(resource.type(), sql);
+        return new Context(resource.id(), resource.name(), resource.revision(), instruction, null, isCross);
     }
     @Override protected String proposalStatus() { return "PASS"; }
 }
