@@ -50,7 +50,7 @@ async function serveTurns(page, lifetime = 300000) {
       text: state.clarification,
     } : {
       type: "CALC_FIELD_SUGGESTION",
-      text: "已生成公式。",
+      text: state.answerText ?? "已生成公式。",
       calcField: {
         expression: state.expressions[n - 1],
         name: "建议名" + n,
@@ -158,15 +158,172 @@ test("clarification accepts a free-text calculation period before suggesting a f
   const drawer = await openDrawer(page);
   await ask(drawer, "算增长率");
   const question = drawer.getByRole("article").first();
-  await expect(button(question, "上月")).toBeEnabled();
+  const lastMonth = button(question, /^1[、.)]\s*上月$/);
+  await expect(lastMonth).toBeEnabled();
   await expect(button(question, "应用到当前草稿")).toHaveCount(0);
   const input = drawer.locator("textarea");
   await input.fill("使用上周的订单量");
   await input.press("Enter");
   await completed(drawer, 2);
-  await expect(button(question, "上月")).toBeDisabled();
-  await expect(button(question, "上月")).toHaveAttribute("aria-pressed", "false");
+  await expect(lastMonth).toBeDisabled();
+  await expect(lastMonth).toHaveAttribute("aria-pressed", "false");
   expect(state.opens[1].previousSessionId).toBe("s1");
+});
+
+test("numbered clarification choices fit the narrow panel and accept a typed number", async ({
+  page,
+}) => {
+  const state = await serveTurns(page);
+  const labels = [
+    "下单日期",
+    "按订单完成支付的日期统计。若订单跨月完成支付，将其计入实际支付的月份。",
+    "payment" + "Settlement".repeat(12),
+  ];
+  state.clarification = [
+    "使用哪个日期？",
+    ...labels.map((label, index) => `${index + 1}、${label}`),
+  ].join("\n");
+  await page.goto("/");
+  const drawer = await openDrawer(page);
+  await page.setViewportSize({ width: 800, height: 680 });
+  await ask(drawer, "按月汇总订单");
+  const turn = drawer.getByRole("article").first();
+  const choices = turn.getByRole("button", { name: /^\d+[、.)]/ });
+  await expect(choices).toHaveCount(labels.length);
+  const content = await turn.boundingBox();
+  let previousBottom = content.y;
+  let labelLeft;
+  for (const [index, label] of labels.entries()) {
+    const choice = choices.nth(index);
+    await expect(choice).toHaveAccessibleName(
+      new RegExp(`^${index + 1}[、.)]\\s*${label}$`)
+    );
+    const box = await choice.boundingBox();
+    expect(box.x).toBeCloseTo(content.x, 0);
+    expect(box.width).toBeCloseTo(content.width, 0);
+    expect(box.y).toBeGreaterThanOrEqual(previousBottom);
+    previousBottom = box.y + box.height;
+    const lines = await choice
+      .getByText(label, { exact: true })
+      .evaluate((text) => {
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        return Array.from(range.getClientRects(), (line) => ({
+          left: line.left,
+          right: line.right,
+          bottom: line.bottom,
+        }));
+      });
+    expect(lines.length).toBeGreaterThan(index === 0 ? 0 : 1);
+    labelLeft ??= lines[0].left;
+    for (const line of lines) {
+      expect(line.left).toBeCloseTo(labelLeft, 0);
+      expect(line.right).toBeLessThanOrEqual(box.x + box.width + 1);
+      expect(line.bottom).toBeLessThanOrEqual(previousBottom + 1);
+    }
+  }
+  const history = drawer.getByRole("log");
+  expect(
+    await history.evaluate((el) => el.scrollWidth - el.clientWidth)
+  ).toBeLessThanOrEqual(1);
+  await turn.screenshot({
+    path: test.info().outputPath("numbered-choices.png"),
+  });
+  await ask(drawer, "2");
+  await completed(drawer, 2);
+  await expect(choices.nth(1)).toBeDisabled();
+  await expect(choices.nth(1)).toHaveAttribute("aria-pressed", "true");
+  await expect(choices.nth(0)).toHaveAttribute("aria-pressed", "false");
+});
+
+test("renders structured answers and wraps the exact formula in its suggestion card", async ({
+  page,
+  context,
+}) => {
+  const state = await serveTurns(page);
+  const field = "[payment_provider_transaction_reference]";
+  const formula = `CONCAT(${field}, '  ', [orders_id])`;
+  const example = formula.replace("'  '", "' '");
+  const fenced = (text) => ["```", text, "```"].join("\n");
+  state.expressions[0] = formula;
+  state.answerText = [
+    "标签包含交易流水号和订单编号。",
+    "按以下顺序拼接。",
+    "1. 读取交易流水号。\n2. 追加订单编号。\n   - 两者之间保留两个空格。",
+    fenced(`CONCAT(\n  ${field}, '  ',\n  [orders_id]\n)`),
+    "如果只需要一个空格，可以使用这个写法。",
+    fenced(example),
+  ].join("\n\n");
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 800, height: 1120 });
+  await page.goto("/");
+  const drawer = await openDrawer(page);
+  await ask(drawer, "生成订单标签");
+  const turn = await completed(drawer, 1);
+  const answer = turn.locator(".assistant-answer");
+  const firstBox = await answer
+    .getByText("标签包含交易流水号和订单编号。", { exact: true })
+    .boundingBox();
+  const secondBox = await answer
+    .getByText("按以下顺序拼接。", { exact: true })
+    .boundingBox();
+  expect(secondBox.y).toBeGreaterThan(firstBox.y + firstBox.height);
+  const items = answer.locator("ol > li");
+  await expect(items).toHaveCount(2);
+  const nested = items.last().getByRole("listitem");
+  await expect(nested).toHaveText("两者之间保留两个空格。");
+  expect((await nested.boundingBox()).x).toBeGreaterThan(
+    (await items.last().boundingBox()).x
+  );
+  const examples = answer.locator("pre code");
+  await expect(examples).toHaveCount(1);
+  expect((await examples.textContent()).trim()).toBe(example);
+
+  const card = turn.locator(".suggestion-code");
+  const title = await card
+    .getByText("建议 #1 · 建议名1", { exact: true })
+    .boundingBox();
+  const status = await card
+    .getByText("预览校验通过", { exact: true })
+    .boundingBox();
+  const copy = button(card, "复制公式");
+  const copyBox = await copy.boundingBox();
+  expect(title.y + title.height).toBeLessThanOrEqual(
+    Math.min(status.y, copyBox.y) + 1
+  );
+  expect(status.x + status.width).toBeLessThanOrEqual(copyBox.x);
+  expect(status.y + status.height / 2).toBeGreaterThanOrEqual(copyBox.y);
+  expect(status.y + status.height / 2).toBeLessThanOrEqual(
+    copyBox.y + copyBox.height
+  );
+  const code = card.locator("pre code");
+  expect(await code.textContent()).toBe(formula);
+  const lines = await code.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return Array.from(range.getClientRects(), ({ top, left, right }) => ({
+      top,
+      left,
+      right,
+    }));
+  });
+  expect(new Set(lines.map((line) => line.top)).size).toBeGreaterThan(1);
+  const cardBox = await card.boundingBox();
+  for (const line of lines) {
+    expect(line.left).toBeGreaterThanOrEqual(cardBox.x - 1);
+    expect(line.right).toBeLessThanOrEqual(cardBox.x + cardBox.width + 1);
+  }
+  await turn.screenshot({
+    path: test.info().outputPath("structured-formula.png"),
+  });
+  await copy.click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe(formula);
+  await button(turn, "应用到当前草稿").click();
+  await expect
+    .poll(() => drawer.locator(".cm-content").textContent())
+    .toBe(formula);
 });
 
 test("long conversations scroll inside the calculated field drawer", async ({
@@ -890,7 +1047,7 @@ test("lost open, submission and retry responses reconcile once and a reply follo
   await ask(drawer, "回答 B");
   await completed(drawer, 2);
   await button(old, "重试").click();
-  await button(old, "上月").click({ timeout: 4000 });
+  await button(old, /^1[、.)]\s*上月$/).click({ timeout: 4000 });
   await completed(drawer, 3);
   expect(state.opens[2]).toMatchObject({
     previousSessionId: "s1",
@@ -1102,7 +1259,7 @@ test("a clarification after retry keeps the selected suggestion as its basis", a
   const submission = page.waitForRequest((request) =>
     new URL(request.url()).pathname.endsWith("/s3/executions")
   );
-  await button(drawer, "上月").click();
+  await button(drawer, /^1[、.)]\s*上月$/).click();
   expect((await submission).postDataJSON().generationBasis).toEqual({
     kind: "SUGGESTION",
     number: 1,

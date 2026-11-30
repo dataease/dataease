@@ -208,8 +208,13 @@ test("the editor uses one route for its first request, follow-up reads and close
   expect(events.url.searchParams.get("after")).toBe("0");
 });
 
-test("clarification accepts keyboard input and one choice on the current question", async ({ page }) => {
-  const state = await backend(page, { explain: true, answer: "您想查询哪些数据？\n1. 订单数量\n2. 销售金额" });
+test("clarification accepts keyboard input and one choice on the current question", async ({
+  page,
+}) => {
+  const state = await backend(page, {
+    explain: true,
+    answer: "您想查询哪些数据？\n1. 订单数量\n2. 销售金额",
+  });
   await enter(page);
   await expand(page);
   const panel = control(page, "panel");
@@ -221,14 +226,19 @@ test("clarification accepts keyboard input and one choice on the current questio
   await expect(input).toHaveValue("查询\n");
   await input.press("Enter");
   const first = panel.getByRole("article").first();
-  const choice = first.getByRole("button", { name: "销售金额", exact: true });
+  const choice = first.getByRole("button", { name: /^2[、.)]\s*销售金额$/ });
   await expect(choice).toBeEnabled();
   expect(state.starts).toBe(1);
   await choice.click();
   await expect(choice).toBeDisabled();
   await expect(choice).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => state.lastQuestion).toBe("销售金额");
-  await expect(panel.getByRole("article").nth(1).getByRole("button", { name: "订单数量", exact: true })).toBeEnabled();
+  await expect(
+    panel
+      .getByRole("article")
+      .nth(1)
+      .getByRole("button", { name: /^1[、.)]\s*订单数量$/ })
+  ).toBeEnabled();
   await input.fill("只统计已支付的订单");
   await input.press("Enter");
   await expect.poll(() => state.lastQuestion).toBe("只统计已支付的订单");
