@@ -238,7 +238,13 @@ public class DatasetDataManage {
 
     /** Runs the editor's actual query on an isolated draft. Only a finite verdict leaves this boundary. */
     public String previewCalcField(DatasetGroupInfoDTO draft, long fieldId, long deadline) throws Exception {
-        return (String) previewDataWithLimit(draft, 0, 1, draft.getId() != null, false, fieldId, deadline).get("validation");
+        try {
+            return (String) previewDataWithLimit(draft, 0, 1, draft.getId() != null, false, fieldId, deadline).get("validation");
+        } catch (DEException error) {
+            if (error.getCategory() != null) throw error;
+            // Legacy Providers may include the JDBC message when obtaining the database version.
+            throw DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(error);
+        }
     }
 
     private Map<String, Object> previewDataWithLimit(DatasetGroupInfoDTO datasetGroupInfoDTO, Integer start, Integer count,

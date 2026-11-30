@@ -161,7 +161,7 @@ sequenceDiagram
 
 助手把候选公式中的字段和本字段参数绑定到实际 ID，在草稿副本上执行最多一行的预览。明细查询成功时建议可以应用，包括字段值为 `NULL`、空文本或查询返回零行。零行时界面会提示没有样本可核对。聚合公式在数据集预览中使用占位值，实际结果需在图表的分组粒度下验证。模型收到校验状态和原因，预览行留在业务服务中。字段和参数引用、支持的公式语法及文本常量限制见[计算字段场景指令](../../core/core-backend/src/main/resources/ai/prompts/editor-calc-field.md)和[公式解析器](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/CalcFieldExpression.java)。
 
-点击“应用”会回填抽屉中的公式草稿。新字段还可采用建议的名称、维度或度量分组及数据类型，作者手动设置过的属性优先。编辑已有字段时保留其属性。点击“确认”将字段更新到数据集草稿，保存数据集后生效。仅要求复核时，助手校验发问时编辑器里的公式并报告结果。追问历史校验时，助手读取当时的记录。[计算字段编辑器](../../core/core-frontend/src/views/visualized/data/dataset/form/CalcFieldEdit.vue) · [场景与预览校验](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/AiCalcFieldScene.java)
+点击“应用”会回填抽屉中的公式草稿。新字段还可采用建议的名称、维度或度量分组及数据类型，作者手动设置过的属性优先。编辑已有字段时保留其属性。点击“确认”将字段更新到数据集草稿，保存数据集后生效。PostgreSQL 的函数或运算类型错误会在同一画布上用常量公式复检。复检成功时，助手可以纠正候选并重新预览。数据库拒绝读取或连接失败时，抽屉会提示对应原因。仅要求复核时，助手校验发问时编辑器里的公式并报告结果。追问历史校验时，助手读取当时的记录。[计算字段编辑器](../../core/core-frontend/src/views/visualized/data/dataset/form/CalcFieldEdit.vue) · [场景与预览校验](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/AiCalcFieldScene.java)
 
 模型在同一次完整回复中提交多条 `propose_calc_field` 时，助手按顺序校验候选，返回第一条可应用公式。只有当前公式无效时才尝试下一条。遇到字段歧义时先请作者选择，数据集预览失败时保留失败原因。所有候选共用本轮工具调用预算。[对话执行](../../core/core-backend/src/main/java/io/dataease/ai/engine/conversation/AiConversationManage.java)
 

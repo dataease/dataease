@@ -181,7 +181,7 @@ public abstract class Provider {
                 }
             } catch (Exception e) {
                 LogUtil.error(e);
-                DEException.throwException(e.getMessage());
+                DEException.throwException(e);
             }
         }
         try {

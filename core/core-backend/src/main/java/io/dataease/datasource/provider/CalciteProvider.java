@@ -728,7 +728,7 @@ public class CalciteProvider extends Provider {
 
         } catch (Exception e) {
             LogUtil.error(e);
-            DEException.throwException(e.getMessage());
+            DEException.throwException(e);
         }
         connectionObj.setConnection(conn);
         return connectionObj;
@@ -796,6 +796,7 @@ public class CalciteProvider extends Provider {
                         }
                         LogUtil.info("execWithPreparedStatement param[" + (i + 1) + "](" + datasourceRequest.getTableFieldWithValues().get(i).getColumnTypeName() + "): " + datasourceRequest.getTableFieldWithValues().get(i).getValue());
                     } catch (SQLException e) {
+                        if (datasourceRequest.getExecutionDeadline() != null) throw e;
                         throw new SQLException(e.getMessage() + ". VALUE: " + datasourceRequest.getTableFieldWithValues().get(i).getValue().toString() + " , TARGET TYPE: " + datasourceRequest.getTableFieldWithValues().get(i).getColumnTypeName());
                     }
                 }
@@ -811,6 +812,8 @@ public class CalciteProvider extends Provider {
             LogUtil.error(e);
             DEException.throwException("SQL ERROR: " + e.getMessage());
         } catch (Exception e) {
+            if (datasourceRequest.getExecutionDeadline() != null)
+                throw DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(e);
             DEException.throwException("Datasource connection exception: " + e.getMessage());
         } finally {
             if (resultSet != null) {
@@ -2164,7 +2167,7 @@ public class CalciteProvider extends Provider {
             stat = connection.createStatement();
             stat.setQueryTimeout(queryTimeout);
         } catch (Exception e) {
-            DEException.throwException(e.getMessage());
+            DEException.throwException(e);
         }
         return stat;
     }
@@ -2189,7 +2192,7 @@ public class CalciteProvider extends Provider {
                 }
                 stat.setQueryTimeout(queryTimeout);
             } catch (Exception e) {
-                DEException.throwException(e.getMessage());
+                DEException.throwException(e);
             }
             return stat;
         } else {
@@ -2325,9 +2328,9 @@ public class CalciteProvider extends Provider {
             pool.setMaxWaitMillis(5 * 1000);
             return pool.getConnection();
         } catch (Exception e) {
-            DEException.throwException(Translator.get("i18n_invalid_connection") + e.getMessage());
+            throw new DEException(io.dataease.result.ResultCode.SYSTEM_INNER_ERROR.code(),
+                    Translator.get("i18n_invalid_connection") + e.getMessage()).causedBy(e);
         }
-        return null;
     }
 
     public void execDDL(DatasourceRequest datasourceRequest) throws Exception {

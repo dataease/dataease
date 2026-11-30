@@ -62,7 +62,7 @@ final class CalcFieldRegression {
     private final CountDownLatch awaitingHistoryStop = new CountDownLatch(1);
     private final CountDownLatch releaseHistoryReply = new CountDownLatch(1);
     volatile String connector = "mysql";
-    private final XpackPluginsDatasourceVO calcitePlugin = new XpackPluginsDatasourceVO();
+    private final XpackPluginsDatasourceVO ordersPlugin = new XpackPluginsDatasourceVO();
     volatile String previewMode = "";
     private CountDownLatch datasetRead;
     private CountDownLatch releaseRead;
@@ -167,6 +167,12 @@ final class CalcFieldRegression {
                     return "DETAIL_PASS";
                 }
                 if ("calc-saved-sql".equals(previewMode)) {
+                    if ("pg".equals(connector)) {
+                        var info = JSON.readTree(draft.getUnion().getFirst().getCurrentDs().getInfo());
+                        String query = new String(Base64.getDecoder().decode(info.get("sql").asText()), java.nio.charset.StandardCharsets.UTF_8);
+                        if (!"SELECT \"ID\" AS \"amount\" FROM \"AI_PROBE\"".equals(query))
+                            throw new AssertionError("Wrong identifiers in the PostgreSQL preview: " + query);
+                    }
                     if (!draft.getUnion().getFirst().getCurrentDs().getInfo().contains("sql") || !Set.of("[102] * 2", "[103] * 2").contains(value))
                         throw new AssertionError("Saved SQL preview lost the query or its bound field");
                     return "DETAIL_PASS";
@@ -194,10 +200,16 @@ final class CalcFieldRegression {
                         throw new AssertionError("wrong second source or field binding");
                     return "DETAIL_PASS";
                 }
-                if (Set.of("calc-mysql", "calc-calcite").contains(previewMode)) {
-                    boolean extract = previewMode.equals("calc-calcite");
+                if (previewMode.startsWith("pg-state-"))
+                    throw new java.sql.SQLException("private-driver-value", previewMode.substring("pg-state-".length()));
+                if ("calc-pg".equals(previewMode)) {
+                    if ("ABS([102])".equals(value)) throw new java.sql.SQLException("private-driver-value", "42883");
+                    if ("1".equals(value)) return "DETAIL_PASS";
+                }
+                if (Set.of("calc-mysql", "calc-calcite", "calc-pg").contains(previewMode)) {
+                    boolean extract = !previewMode.equals("calc-mysql");
                     String expected = extract ? "EXTRACT(MONTH FROM [102])" : "MONTH([102])";
-                    if (draft.getIsCross() != (extract && !"orders-plugin".equals(connector)) || !expected.equals(value)) throw new AssertionError("preview dialect " + value);
+                    if (draft.getIsCross() != (previewMode.equals("calc-calcite") && !"orders-plugin".equals(connector)) || !expected.equals(value)) throw new AssertionError("preview dialect " + value);
                     return "DETAIL_PASS";
                 }
                 if (previewMode.startsWith("calc-epoch-")) {
@@ -242,11 +254,11 @@ final class CalcFieldRegression {
                 return source;
             }
         };
-        calcitePlugin.setType("orders-plugin");
-        calcitePlugin.setName("Orders");
-        calcitePlugin.setAiSqlBaseDialect("calcite");
+        ordersPlugin.setType("orders-plugin");
+        ordersPlugin.setName("Orders");
+        ordersPlugin.setAiSqlBaseDialect("calcite");
         return new AiCalcFieldScene(metadata, access, preview, new DatasetSqlSemanticTools(metadata, registry),
-                new AiQueryDialect(engine, () -> List.of(calcitePlugin)));
+                new AiQueryDialect(engine, () -> List.of(ordersPlugin)));
     }
 
     String respond(String mode, int step) throws Exception {
@@ -256,7 +268,7 @@ final class CalcFieldRegression {
         }
         if ("calc-refresh-current".equals(mode))
             return step == 1 ? call("recheck", "revalidate_current_formula", "{}") : frame(Map.of("content", "已重新校验"), "stop");
-        if (Set.of("calc-mysql", "calc-calcite").contains(mode)) {
+        if (Set.of("calc-mysql", "calc-calcite", "calc-pg").contains(mode)) {
             if (step == 1) return call("dates", "read_dialect_guide", "{\"topic\":\"date\"}");
             step--;
         }
@@ -307,6 +319,8 @@ final class CalcFieldRegression {
 
             case "calc-join" -> "[Other] + [Price]";
             case "calc-mysql" -> step == 1 ? "EXTRACT(MONTH FROM [Order date])" : "MONTH([Order date])";
+            case "calc-pg" -> step == 1 && "pg".equals(connector) ? "ABS([Order date])"
+                    : step == 1 ? "MONTH([Order date])" : "EXTRACT(MONTH FROM [Order date])";
             case "calc-calcite" -> step == 1 ? "MONTH([Order date])" : "EXTRACT(MONTH FROM [Order date])";
             case "calc-invalid" -> "[Unknown] * 2";
             case "calc-exhaust" -> "[Missing" + step + "] + 1";
@@ -316,7 +330,7 @@ final class CalcFieldRegression {
             default -> formula;
         };
         return step == 1 || "calc-invalid".equals(mode) || "calc-exhaust".equals(mode)
-                || Set.of("calc-repair", "calc-db-repair", "calc-mysql", "calc-calcite").contains(mode) && step == 2
+                || Set.of("calc-repair", "calc-db-repair", "calc-mysql", "calc-calcite", "calc-pg").contains(mode) && step == 2
                 ? call("formula-" + step, "propose_calc_field", JSON.writeValueAsString(Map.of("expression", candidate,
                         "name", "Double price", "groupType", "q", "deType", "3")))
                 : frame(Map.of("content", explanation), "stop");
@@ -957,6 +971,18 @@ final class CalcFieldRegression {
                     throw new AssertionError("Current simple SELECT projection did not bind");
                 mvc.perform(delete("/ai/conversations/" + changed.path("sessionId").asText()));
             }
+            connector = "pg";
+            String pgQuery = "SELECT \"ID\" AS Amount FROM \"AI_PROBE\"";
+            table.put("info", JSON.writeValueAsString(Map.of("sql", Base64.getEncoder().encodeToString(pgQuery.getBytes()), "table", "AI_PROBE")));
+            ((com.fasterxml.jackson.databind.node.ObjectNode) dataset.at("/union/0/currentDsFields/0")).put("originName", "amount");
+            ((com.fasterxml.jackson.databind.node.ObjectNode) dataset.at("/allFields/0")).put("originName", "amount");
+            requests.clear();
+            var pg = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                    .content(tree.toString())).andReturn().getResponse().getContentAsByteArray());
+            if (!"DETAIL_PASS".equals(terminal(mvc, start(mvc, pg, "Double the projected amount")).at("/result/calcField/validation").asText()))
+                throw new AssertionError("PostgreSQL draft projection must retain its physical identifiers and folded alias");
+            mvc.perform(delete("/ai/conversations/" + pg.path("sessionId").asText()));
+            connector = "mysql";
             table.put("info", JSON.writeValueAsString(Map.of("sql", Base64.getEncoder().encodeToString("SELECT 2 AS ID".getBytes()), "table", "AI_PROBE")));
             expectDenied(mvc, tree.toString());
         } finally { savedDataset = null; previewMode = ""; }
@@ -1097,11 +1123,14 @@ final class CalcFieldRegression {
         ((com.fasterxml.jackson.databind.node.ObjectNode) noTables.at("/calcField/dataset")).putArray("union");
         expectManualValidation(mvc, noTables.toString(), "calc_canvas_manual");
         if (!requests.isEmpty()) throw new AssertionError("Unsupported editor scope reached the model");
-        record Example(String source, boolean cross, boolean extract) {}
-        for (var example : List.of(new Example("mysql", false, false), new Example("mysql", true, true),
-                new Example("API", false, false), new Example("orders-plugin", false, true))) {
+        record Example(String source, boolean cross, String dialect) {}
+        for (var example : List.of(new Example("mysql", false, "mysql"), new Example("mysql", true, "calcite"),
+                new Example("API", false, "mysql"), new Example("orders-plugin", false, "calcite"),
+                new Example("pg", false, "pg"), new Example("orders-plugin", false, "pg"))) {
             connector = example.source();
-            previewMode = example.extract() ? "calc-calcite" : "calc-mysql";
+            ordersPlugin.setAiSqlBaseDialect(example.dialect());
+            boolean extract = !"mysql".equals(example.dialect());
+            previewMode = "calc-" + example.dialect();
             mode.set(previewMode);
             requests.clear();
             var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
@@ -1110,17 +1139,21 @@ final class CalcFieldRegression {
                     .andReturn().getResponse().getContentAsByteArray());
             String path = start(mvc, session, "Return the month of the date");
             var candidate = terminal(mvc, path).at("/result/calcField");
-            String expected = example.extract() ? "EXTRACT(MONTH FROM [Order date])" : "MONTH([Order date])";
+            String expected = extract ? "EXTRACT(MONTH FROM [Order date])" : "MONTH([Order date])";
             if (!"DETAIL_PASS".equals(candidate.path("validation").asText()) || !expected.equals(candidate.path("expression").asText())
                     || requests.size() != 4) throw new AssertionError("dialect correction " + candidate + " sends=" + requests.size());
+            String cause = "pg".equals(connector) ? "formula_execution_failed" : "invalid_formula";
+            if (!requests.get(2).toString().contains(cause))
+                throw new AssertionError("Wrong reason for the rejected candidate: " + requests.get(2));
             String system = requests.getFirst().at("/messages/0/content").asText();
             if (!system.contains("read_dialect_guide") || system.contains("FROM_UNIXTIME(") || system.contains("EXTRACT(MONTH"))
                 throw new AssertionError("Load date functions only when the author needs them");
             var afterGuide = requests.get(1).path("messages");
             var guide = JSON.readTree(afterGuide.get(afterGuide.size() - 1).path("content").asText());
             String date = guide.path("date").asText();
-            if (!date.contains(example.extract() ? "EXTRACT(MONTH FROM date_column)" : "MONTH(date_column)")
-                    || date.contains("FROM_UNIXTIME(") == example.extract() || !date.contains("1 至 12"))
+            if (!date.contains(extract ? "EXTRACT(MONTH FROM date_column)" : "MONTH(date_column)")
+                    || date.contains("TO_CHAR(date_column, 'YYYY-MM')") != "pg".equals(example.dialect())
+                    || date.contains("FROM_UNIXTIME(") == extract || !date.contains("1 至 12"))
                 throw new AssertionError("Wrong month reference for the calculated field: " + guide);
             byte[] apply = JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
                     "draftVersion", session.path("draftVersion").asText()));
@@ -1128,17 +1161,34 @@ final class CalcFieldRegression {
                     .content(apply)).andReturn().getResponse().getContentAsByteArray());
             if (!candidate.equals(checked.path("calcField"))) throw new AssertionError("Checked month formula changed on application");
             if ("orders-plugin".equals(connector)) {
-                calcitePlugin.setAiSqlBaseDialect(null);
+                ordersPlugin.setAiSqlBaseDialect(null);
                 try {
                     mvc.perform(post(path + "/check-application").contentType(MediaType.APPLICATION_JSON).content(apply));
                     throw new AssertionError("A withdrawn dialect must invalidate the earlier formula");
                 } catch (jakarta.servlet.ServletException changed) {
                     if (!(changed.getCause() instanceof AiErrors.Failure failure) || !"scope_changed".equals(failure.safeCode())) throw changed;
-                } finally { calcitePlugin.setAiSqlBaseDialect("calcite"); }
+                } finally { ordersPlugin.setAiSqlBaseDialect(example.dialect()); }
             }
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
         }
+        connector = "pg";
+        for (var example : Map.of("42501", "preview_permission_denied", "08006", "preview_connection_failed",
+                "42P01", "preview_unavailable").entrySet()) {
+            requests.clear();
+            mode.set("calc-detail");
+            previewMode = "pg-state-" + example.getKey();
+            var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                    .content(opening)).andReturn().getResponse().getContentAsByteArray());
+            var path = start(mvc, session, "Double the price");
+            var field = terminal(mvc, path).at("/result/calcField");
+            if (!"PREVIEW_FAILED".equals(field.path("validation").asText())
+                    || !example.getValue().equals(field.path("reason").asText()) || field.hasNonNull("boundExpression")
+                    || requests.size() != 1 || field.toString().contains("private-driver-value"))
+                throw new AssertionError("PostgreSQL preview " + example.getKey() + ": " + field);
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+        }
         connector = "mysql";
+        ordersPlugin.setAiSqlBaseDialect("calcite");
         previewMode = "";
     }
 

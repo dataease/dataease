@@ -67,7 +67,7 @@ public class AiCalcFieldScene implements AiConversationScene {
         if (!CalcFieldExpression.supportedDialect(dialect.adapter())) throw AiErrors.error("calc_dialect_manual");
         var scope = AiDatasourceTools.Scope.editor(resource.id(), resource.revision(), isCross);
         var draft = CalcFieldCanvas.copy(CalcFieldCanvas.json(input.dataset()));
-        var canvas = new CalcFieldCanvas(metadata, scope, sqlValidator);
+        var canvas = new CalcFieldCanvas(metadata, scope, sqlValidator, dialect.adapter());
         var saved = access.authorizedDataset(draft);
         canvas.rebuild(draft, saved);
         if (draft.getAllFields() == null || draft.getAllFields().size() > 256
@@ -151,7 +151,8 @@ public class AiCalcFieldScene implements AiConversationScene {
             } catch (Exception failure) {
                 guard.run();
                 checkPreviewAccess(failure);
-                if (!isExpressionError(failure, scope.dialect().adapter())) return verdict("PREVIEW_FAILED", "preview_unavailable", display);
+                String reason = previewFailure(failure, scope.dialect().adapter(), false);
+                if (!"formula_execution_failed".equals(reason)) return verdict("PREVIEW_FAILED", reason, display);
                 // Only attribute a Provider error to this candidate if the same authorized preview
                 // succeeds with a neutral expression and all joins and siblings still present.
                 var baseline = CalcFieldCanvas.copy(snapshot);
@@ -161,7 +162,7 @@ public class AiCalcFieldScene implements AiConversationScene {
                 } catch (Exception other) {
                     guard.run();
                     checkPreviewAccess(other);
-                    return verdict("PREVIEW_FAILED", "dataset_preview_failed", display);
+                    return verdict("PREVIEW_FAILED", previewFailure(other, scope.dialect().adapter(), true), display);
                 }
                 guard.run();
                 return verdict("INVALID", "formula_execution_failed", display);
@@ -182,17 +183,23 @@ public class AiCalcFieldScene implements AiConversationScene {
         }
     }
 
-    private static boolean isExpressionError(Exception failure, String dialect) {
+    private static String previewFailure(Exception failure, String dialect, boolean neutralFormula) {
+        String expression = neutralFormula ? "dataset_preview_failed" : "formula_execution_failed";
         for (Throwable e = failure; e != null; e = e.getCause()) {
-            if ("calcite".equals(dialect) && e instanceof org.apache.calcite.sql.validate.SqlValidatorException) return true;
-            if (e instanceof java.sql.SQLException sql) {
-                String state = sql.getSQLState();
-                // MySQL includes access denials in class 42. Accept only known expression diagnostics there.
-                if (state != null && (state.startsWith("22") || state.startsWith("42")
-                        && Set.of(1054, 1064, 1305, 1582).contains(sql.getErrorCode()))) return true;
+            if ("calcite".equals(dialect) && e instanceof org.apache.calcite.sql.validate.SqlValidatorException) return expression;
+            if (!(e instanceof java.sql.SQLException sql) || sql.getSQLState() == null) continue;
+            String state = sql.getSQLState();
+            if (state.startsWith("22")) return expression;
+            // SQLSTATE class 42 also includes database authorization and missing tables.
+            if ("pg".equals(dialect)) {
+                if ("42501".equals(state)) return "preview_permission_denied";
+                if (state.startsWith("08")) return "preview_connection_failed";
+                if (Set.of("42883", "42804", "42846").contains(state)) return expression;
+            } else if (state.startsWith("42") && Set.of(1054, 1064, 1305, 1582).contains(sql.getErrorCode())) {
+                return expression;
             }
         }
-        return false;
+        return neutralFormula ? "dataset_preview_failed" : "preview_unavailable";
     }
 
     private static String verdict(String status, String reason, String expression) {

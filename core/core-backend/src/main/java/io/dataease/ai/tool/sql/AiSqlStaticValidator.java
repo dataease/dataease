@@ -44,22 +44,24 @@ public final class AiSqlStaticValidator implements AutoCloseable {
     public record ColumnProjection(String sql, Set<String> outputs) { }
 
     /** Reconstruct a direct column projection solely from checked table, column and alias identifiers. */
-    public ColumnProjection columnProjection(String sql, Metadata metadata, long deadline) {
+    public ColumnProjection columnProjection(String sql, String dialect, Metadata metadata, long deadline) {
+        if (!"mysql".equals(dialect) && !"calcite".equals(dialect) && !"pg".equals(dialect)) return null;
+        var names = identifiers(dialect);
         var projection = new java.util.concurrent.atomic.AtomicReference<ColumnProjection>();
-        validate(sql, "mysql", metadata, () -> {}, deadline, select -> {
+        validate(sql, dialect, metadata, () -> {}, deadline, select -> {
             if (select.getWhere() != null || select.getOrderByElements() != null) unsupported();
             var outputs = new LinkedHashSet<String>();
             var unique = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
             var columns = new StringJoiner(", ");
             for (var item : select.getSelectItems()) {
-                String column = identifier(((Column) item.getExpression()).getColumnName());
-                String output = item.getAlias() == null ? column : alias(item.getAlias());
+                String column = names.identifier(((Column) item.getExpression()).getColumnName());
+                String output = item.getAlias() == null ? column : names.alias(item.getAlias());
                 if (!unique.add(output)) unsupported();
                 outputs.add(output);
-                columns.add("`" + column + "` AS `" + output + "`");
+                columns.add(names.quoted(column) + " AS " + names.quoted(output));
             }
-            String table = tableName((Table) select.getFromItem());
-            projection.set(new ColumnProjection("SELECT " + columns + " FROM `" + table + "`", Set.copyOf(outputs)));
+            String table = names.tableName((Table) select.getFromItem());
+            projection.set(new ColumnProjection("SELECT " + columns + " FROM " + names.quoted(table), Set.copyOf(outputs)));
         });
         return projection.get();
     }
@@ -76,10 +78,11 @@ public final class AiSqlStaticValidator implements AutoCloseable {
             if (System.currentTimeMillis() >= deadline) throw AiErrors.error("timeout");
         };
         check.run();
-        if (!"mysql".equalsIgnoreCase(dialect)) return result("UNSUPPORTED", "dialect");
+        if (projection == null && !"mysql".equalsIgnoreCase(dialect)) return result("UNSUPPORTED", "dialect");
+        var names = identifiers(dialect);
         CCJSqlParser parser = null;
         try {
-            lex(sql, check);
+            lex(sql, check, names.quote());
             parser = CCJSqlParserUtil.newParser(sql);
             parser.setErrorRecovery(false);
             parser.withUnsupportedStatements(false).withAllowComplexParsing(false).withTimeOut(Math.max(1, Math.min(750, deadline - System.currentTimeMillis())));
@@ -90,17 +93,17 @@ public final class AiSqlStaticValidator implements AutoCloseable {
             var select = (PlainSelect) statements.get(0);
             shape(select);
             var table = (Table) select.getFromItem();
-            String tableName = tableName(table);
-            String qualifier = table.getAlias() == null ? tableName : alias(table.getAlias());
+            String tableName = names.tableName(table);
+            String qualifier = table.getAlias() == null ? tableName : names.alias(table.getAlias());
             var columns = metadata.fields(tableName);
             check.run();
             if (columns == null) invalid();
             if (columns.isEmpty() || columns.size() > 256 || columns.stream().map(value -> value.toLowerCase(Locale.ROOT)).distinct().count() != columns.size()) unsupported();
-            var references = new References(columns, qualifier, check);
+            var references = new References(columns, qualifier, check, names);
             var aliases = new HashSet<String>();
             for (var item : select.getSelectItems()) {
                 if (item.getClass() != net.sf.jsqlparser.statement.select.SelectItem.class) unsupported();
-                if (item.getAlias() != null && !aliases.add(alias(item.getAlias()))) unsupported();
+                if (item.getAlias() != null && !aliases.add(names.alias(item.getAlias()))) unsupported();
                 references.column(item.getExpression());
             }
             if (select.getWhere() != null) references.condition(select.getWhere(), 0);
@@ -109,7 +112,7 @@ public final class AiSqlStaticValidator implements AutoCloseable {
                         || order.getNullOrdering() != null || order.isMysqlWithRollup()) unsupported();
                 if (order.getExpression().getClass() == Column.class) {
                     var orderColumn = (Column) order.getExpression();
-                    String name = identifier(orderColumn.getColumnName());
+                    String name = names.identifier(orderColumn.getColumnName());
                     if (!columns.contains(name) && aliases.contains(name)) unsupported();
                 }
                 references.column(order.getExpression());
@@ -141,28 +144,38 @@ public final class AiSqlStaticValidator implements AutoCloseable {
                 || s.getFromItem() == null || s.getFromItem().getClass() != Table.class
                 || s.getSelectItems() == null || s.getSelectItems().isEmpty() || s.getSelectItems().size() > 128) unsupported();
     }
-    private static String identifier(String raw) {
-        if (raw == null) { unsupported(); return null; }
-        if (raw.matches("`[A-Za-z_][A-Za-z0-9_]*`")) return raw.substring(1, raw.length() - 1);
-        if (!raw.matches("[A-Za-z_][A-Za-z0-9_]*")) unsupported();
-        return raw;
+    private static Identifiers identifiers(String dialect) {
+        return new Identifiers("pg".equals(dialect) ? '"' : '`');
     }
-    private static String alias(Alias alias) {
-        if (alias.getClass() != Alias.class || alias.getAliasColumns() != null) unsupported();
-        return identifier(alias.getName());
-    }
-    private static String tableName(Table table) {
-        if (table.getNameParts() == null || table.getNameParts().size() != 1
-                || table.getPivot() != null || table.getUnPivot() != null || table.getSampleClause() != null
-                || table.getIndexHint() != null || table.getSqlServerHints() != null) unsupported();
-        return identifier(table.getNameParts().get(0));
+    private record Identifiers(char quote) {
+        String quoted(String name) { return quote + name + quote; }
+        String identifier(String raw) {
+            if (raw == null) { unsupported(); return null; }
+            boolean quoted = raw.length() > 1 && raw.charAt(0) == quote && raw.charAt(raw.length() - 1) == quote;
+            String name = quoted ? raw.substring(1, raw.length() - 1) : raw;
+            if (!name.matches("[A-Za-z_][A-Za-z0-9_]*")) unsupported();
+            return quote == '"' && !quoted ? name.toLowerCase(Locale.ROOT) : name;
+        }
+        String alias(Alias alias) {
+            if (alias.getClass() != Alias.class || alias.getAliasColumns() != null) unsupported();
+            return identifier(alias.getName());
+        }
+        String tableName(Table table) {
+            if (table.getNameParts() == null || table.getNameParts().size() != 1
+                    || table.getPivot() != null || table.getUnPivot() != null || table.getSampleClause() != null
+                    || table.getIndexHint() != null || table.getSqlServerHints() != null) unsupported();
+            return identifier(table.getNameParts().get(0));
+        }
     }
     private static final class References {
         final List<String> columns;
         final String qualifier;
         final Runnable active;
         int nodes;
-        References(List<String> columns, String qualifier, Runnable active) { this.columns = columns; this.qualifier = qualifier; this.active = active; }
+        final Identifiers names;
+        References(List<String> columns, String qualifier, Runnable active, Identifiers names) {
+            this.columns = columns; this.qualifier = qualifier; this.active = active; this.names = names;
+        }
         void count(int depth) { active.run(); if (++nodes > 512 || depth > 24) unsupported(); }
         void column(Expression expression) {
             count(0);
@@ -172,7 +185,7 @@ public final class AiSqlStaticValidator implements AutoCloseable {
             if (column.getTable() != null) {
                 var table = column.getTable();
                 if (table.getNameParts() != null && !table.getNameParts().isEmpty()) {
-                    String actual = tableName(table);
+                    String actual = names.tableName(table);
                     if (table.getAlias() != null) unsupported();
                     if (!qualifier.equals(actual)) {
                         if (qualifier.equalsIgnoreCase(actual)) unsupported();
@@ -180,7 +193,7 @@ public final class AiSqlStaticValidator implements AutoCloseable {
                     }
                 }
             }
-            String name = identifier(column.getColumnName());
+            String name = names.identifier(column.getColumnName());
             if (!columns.contains(name)) {
                 if (columns.stream().anyMatch(value -> value.equalsIgnoreCase(name))) unsupported();
                 invalid();
@@ -217,13 +230,13 @@ public final class AiSqlStaticValidator implements AutoCloseable {
         }
     }
     /** Reject comments/ambiguous quoting before AST loses them. Quoted contents never count as SQL tokens. */
-    private static void lex(String sql, Runnable active) {
+    private static void lex(String sql, Runnable active, char identifierQuote) {
         if (sql == null || sql.isBlank() || sql.length() > 8192) unsupported();
         int depth = 0, tokens = 0;
         for (int i = 0; i < sql.length(); i++) {
             active.run();
             char c = sql.charAt(i);
-            if (c == '\'' || c == '`') {
+            if (c == '\'' || c == identifierQuote) {
                 char quote = c; boolean closed = false;
                 for (i++; i < sql.length(); i++) {
                     c = sql.charAt(i);

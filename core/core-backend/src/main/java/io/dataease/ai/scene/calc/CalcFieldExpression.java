@@ -31,7 +31,7 @@ public final class CalcFieldExpression {
     }
 
     static boolean supportedDialect(String dialect) {
-        return "mysql".equals(dialect) || "calcite".equals(dialect);
+        return "mysql".equals(dialect) || "calcite".equals(dialect) || "pg".equals(dialect);
     }
 
     public static String bind(String source, String dialect, Function<String, String> references) {
@@ -107,7 +107,7 @@ public final class CalcFieldExpression {
         }
         while (position < source.length() && (Character.isLetter(source.charAt(position)) || source.charAt(position) == '_')) position++;
         String function = source.substring(start, position).toUpperCase(Locale.ROOT);
-        if ("calcite".equals(dialect) && function.equals("EXTRACT")) {
+        if (function.equals("EXTRACT") && ("calcite".equals(dialect) || "pg".equals(dialect))) {
             require('(');
             requireWord("MONTH");
             requireWord("FROM");

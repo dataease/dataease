@@ -49,6 +49,8 @@ export default {
     invalid_formula: '請檢查欄位引用、函數和公式語法。',
     formula_execution_failed: '資料來源執行此公式時失敗，請檢查函數參數、型別或數值運算。',
     dataset_preview_failed: '目前資料集的其他欄位或關聯未通過預覽，請檢查資料集草稿。',
+    preview_permission_denied: '資料庫拒絕執行預覽，請檢查資料來源帳號的讀取權限。',
+    preview_connection_failed: '資料來源連線失敗，請恢復資料庫連線後重新校驗。',
     preview_unavailable: '無法完成資料集預覽，請檢查資料來源及其連線。',
     failed_preview: '上次預覽的 SQL · 失敗',
     successful_preview: '上次預覽的 SQL · 成功',

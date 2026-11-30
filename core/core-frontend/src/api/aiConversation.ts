@@ -46,6 +46,8 @@ export interface AiCalcFieldSuggestion {
     | 'invalid_formula'
     | 'formula_execution_failed'
     | 'dataset_preview_failed'
+    | 'preview_permission_denied'
+    | 'preview_connection_failed'
     | 'preview_unavailable'
     | 'no_preview_rows'
     | ''
