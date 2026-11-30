@@ -29,7 +29,7 @@ test("retrying an earlier SQL question keeps its progress in view above a long l
     })
   );
   const retry = { ...firstExecution, executionId: "retry1", attemptId: "a2" };
-  await page.route("**/executions/e1/retry", (route) =>
+  await page.route("**/executions/e1/retry?*", (route) =>
     route.fulfill({ json: { ...retry, status: "RUNNING" } })
   );
   let complete;

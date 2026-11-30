@@ -1,5 +1,6 @@
 import { service } from './service'
 import { needsConfigurationEncryption, sealConfiguration } from './configurationTransport'
+import { conversationRouteParams, needsConversationRoute } from './conversationRoute'
 
 import { config } from './config'
 
@@ -37,7 +38,9 @@ const request = async (option: any): Promise<any> => {
     queryRequest,
     handleErrorLocally,
     onUploadProgress,
-    params,
+    params: needsConversationRoute(url, method, data)
+      ? { ...params, ...conversationRouteParams() }
+      : params,
     data: requestData,
     responseType: responseType,
     headers: {

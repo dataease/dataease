@@ -52,7 +52,7 @@ test("locate the original formula question from its retry suggestion while keepi
       },
     })
   );
-  await page.route("**/executions/e1/retry", (route) =>
+  await page.route("**/executions/e1/retry?*", (route) =>
     route.fulfill({
       json: {
         sessionId: "s1",

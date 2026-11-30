@@ -1,6 +1,7 @@
 import SockJS from 'sockjs-client/dist/sockjs.min.js'
 import Stomp from 'stompjs'
 import { setConversationSocket } from './conversation'
+import { conversationRouteParams } from '@/config/axios/conversationRoute'
 import { useCache } from '@/hooks/web/useCache'
 import { useEmitt } from '@/hooks/web/useEmitt'
 const { wsCache } = useCache()
@@ -54,9 +55,9 @@ export default {
         prefix += '/'
       }
       const userId = wsCache.get('app.desktop') ? 1 : wsCache.get('user.uid')
-      const query = wsCache.get('app.desktop')
-        ? `userId=${userId}`
-        : `token=${encodeURIComponent(wsCache.get('user.token') || '')}`
+      const query = new URLSearchParams(conversationRouteParams())
+      if (wsCache.get('app.desktop')) query.set('userId', String(userId))
+      else query.set('token', wsCache.get('user.token') || '')
       const socket = new SockJS(prefix + 'websocket?' + query)
       const client = Stomp.over(socket)
       client.debug = () => undefined

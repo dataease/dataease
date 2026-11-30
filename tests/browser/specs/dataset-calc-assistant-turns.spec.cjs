@@ -113,7 +113,7 @@ test("a timed-out model answer retains its original formula and retries under th
     recovery: { stepKind: "MODEL", technicalRetries: 1, corrections: 0 },
     events: [{ sequence: 1, type: "FAILED", error: "timeout" }]
   }}));
-  await page.route("**/executions/e1/retry", route => {
+  await page.route("**/executions/e1/retry?*", route => {
     retryRequests.push(route.request().postDataJSON());
     return route.fulfill({ json: { sessionId: "s1", executionId: "e2", contextVersion: "v1", attemptId: "a2", sourceAttemptId: "a1", status: "RUNNING" } });
   });
@@ -589,7 +589,7 @@ for (const [status, error, label, reason] of [
             },
       });
     });
-    await page.route("**/executions/e1/stop", (route) =>
+    await page.route("**/executions/e1/stop?*", (route) =>
       route.fulfill({ json: ended })
     );
     await page.goto("/");
@@ -747,7 +747,7 @@ test("rejected HTTP admission shows the public reason and request ID in the copi
 }) => {
   await serveTurns(page);
   const requestId = "deadbeef00112233445566778899aabb";
-  await page.route("**/s1/executions", (route) =>
+  await page.route("**/s1/executions?*", (route) =>
     route.fulfill({
       status: 409,
       json: {
@@ -781,7 +781,7 @@ test("new conversation retries the exact old session close after a route error",
 }) => {
   const state = await serveTurns(page);
   const closes = [];
-  await page.route("**/ai/conversations/s1", (route) => {
+  await page.route("**/ai/conversations/s1?*", (route) => {
     closes.push(route.request().url());
     if (closes.length === 1)
       return route.fulfill({
@@ -928,7 +928,7 @@ test("stopping a pending manual retry records that attempt and the next retry ha
   await page.route("**/e1/events?*", (route) =>
     route.fulfill({ json: failed })
   );
-  await page.route("**/e1/retry", async (route) => {
+  await page.route("**/e1/retry?*", async (route) => {
     keys.push(route.request().postDataJSON());
     await hold;
     if (offline) return route.abort("connectionreset");
@@ -936,7 +936,7 @@ test("stopping a pending manual retry records that attempt and the next retry ha
       json: { executionId: "er", attemptId: "ar", status: "RUNNING" },
     });
   });
-  await page.route("**/er/stop", (route) =>
+  await page.route("**/er/stop?*", (route) =>
     route.fulfill({
       json: {
         ...failed,
@@ -947,7 +947,7 @@ test("stopping a pending manual retry records that attempt and the next retry ha
       },
     })
   );
-  await page.route("**/er/retry", (route) => {
+  await page.route("**/er/retry?*", (route) => {
     keys.push(route.request().postDataJSON());
     return route.fulfill({
       json: { executionId: "er2", attemptId: "ar2", status: "RUNNING" },
@@ -1017,7 +1017,7 @@ test("a definite retry rejection has its own copyable public reason and request 
     })
   );
   const requestId = "abc00112233445566778899aabbccdde";
-  await page.route("**/e1/retry", (route) =>
+  await page.route("**/e1/retry?*", (route) =>
     route.fulfill({
       status: 409,
       json: {
@@ -1064,7 +1064,7 @@ test("a clarification after retry keeps the selected suggestion as its basis", a
       },
     })
   );
-  await page.route("**/e2/retry", (route) =>
+  await page.route("**/e2/retry?*", (route) =>
     route.fulfill({
       json: {
         sessionId: "s2",
@@ -1100,7 +1100,7 @@ test("a clarification after retry keeps the selected suggestion as its basis", a
   await ask(drawer, "计算增长率");
   await button(drawer.getByRole("article").last(), "重试").click();
   const submission = page.waitForRequest((request) =>
-    request.url().endsWith("/s3/executions")
+    new URL(request.url()).pathname.endsWith("/s3/executions")
   );
   await button(drawer, "上月").click();
   expect((await submission).postDataJSON().generationBasis).toEqual({

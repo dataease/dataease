@@ -7,7 +7,7 @@ const test = base.extend({
     page.on("response", (response) => {
       if (!response.ok()) return;
       const method = response.request().method();
-      if (method === "POST" && response.url().endsWith("/ai/conversations"))
+      if (method === "POST" && new URL(response.url()).pathname.endsWith("/ai/conversations"))
         opened.push(response);
       if (method === "DELETE") closed.add(response.url());
     });
@@ -18,10 +18,11 @@ const test = base.extend({
     for (const response of opened) {
       const { sessionId } = await response.json();
       expect(sessionId).toBeTruthy();
-      const url = response.url() + "/" + encodeURIComponent(sessionId);
-      if (closed.has(url)) continue;
-      await expect(await page.request.delete(url)).toBeOK();
-      closed.add(url);
+      const url = new URL(response.url());
+      url.pathname += "/" + encodeURIComponent(sessionId);
+      if (closed.has(url.href)) continue;
+      await expect(await page.request.delete(url.href)).toBeOK();
+      closed.add(url.href);
     }
   },
 });
