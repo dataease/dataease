@@ -586,16 +586,16 @@ public class ExportCenterDownLoadManage {
         startViewTask(exportTask, exportTarget, request);
     }
 
-    public static void removeColumn(List<Object[]> list, List<Integer> columnIndexs) {
-        if (list == null || list.isEmpty() || columnIndexs == null || columnIndexs.isEmpty()) {
+    public static void removeColumn(List<Object[]> list, List<Integer> columnIndexes) {
+        if (list == null || list.isEmpty() || columnIndexes == null || columnIndexes.isEmpty()) {
             return;
         }
         for (int i = 0; i < list.size(); i++) {
             Object[] originalRow = list.get(i);
-            Object[] newRow = new Object[originalRow.length - columnIndexs.size()];
+            Object[] newRow = new Object[originalRow.length - columnIndexes.size()];
             int newIndex = 0;
             for (int j = 0; j < originalRow.length; j++) {
-                if (!columnIndexs.contains(j)) {
+                if (!columnIndexes.contains(j)) {
                     newRow[newIndex++] = originalRow[j];
                 }
             }
@@ -669,8 +669,8 @@ public class ExportCenterDownLoadManage {
                             ViewDetailField[] detailFields = request.getDetailFields();
                             Object[] header = excelExportContentService.filterExportHeader(request.getHeader(), request.getViewInfo());
                             details.add(0, header);
-                            List<Integer> columnIndexs = excelExportContentService.getHiddenExportColumnIndexes(header, request.getViewInfo());
-                            removeColumn(details, columnIndexs);
+                            List<Integer> columnIndexes = excelExportContentService.getHiddenExportColumnIndexes(header, request.getViewInfo());
+                            removeColumn(details, columnIndexes);
                             excelExportContentService.setExcelData(detailsSheet, cellStyle, header, details, detailFields, excelTypes, null, request.getViewInfo(), wb, hasSummaryRow);
                             sheetIndex++;
                             details.clear();

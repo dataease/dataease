@@ -218,8 +218,8 @@ public class ChartDataServer implements ChartDataApi {
                             Integer[] excelTypes = request.getExcelTypes();
                             Object[] header = excelExportContentService.filterExportHeader(request.getHeader(), request.getViewInfo());
                             details.add(0, header);
-                            List<Integer> columnIndexs = excelExportContentService.getHiddenExportColumnIndexes(header, request.getViewInfo());
-                            ExportCenterDownLoadManage.removeColumn(details, columnIndexs);
+                            List<Integer> columnIndexes = excelExportContentService.getHiddenExportColumnIndexes(header, request.getViewInfo());
+                            ExportCenterDownLoadManage.removeColumn(details, columnIndexes);
                             ViewDetailField[] detailFields = request.getDetailFields();
                             excelExportContentService.setExcelData(detailsSheet, cellStyle, header, details, detailFields, excelTypes, null, request.getViewInfo(), wb, hasSummaryRow);
                             sheetIndex++;

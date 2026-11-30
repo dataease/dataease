@@ -86,11 +86,11 @@ public class SqlServerEngineProvider extends EngineProvider {
             if (CollectionUtils.isNotEmpty(keys) && extractType.equals(DatasourceServer.UpdateType.add_scope)) {
                 String keyColumns = keys.stream().map(f -> bracketIdentifier(f.getName())).collect(Collectors.joining(","));
                 insetSql = insetSql + " ON CONFLICT (" + keyColumns + ") DO UPDATE SET ";
-                List<String> updateColumes = new ArrayList<>();
+                List<String> updateColumns = new ArrayList<>();
                 for (TableField notKey : notKeys) {
-                    updateColumes.add(bracketIdentifier(notKey.getName()) + " = EXCLUDED." + bracketIdentifier(notKey.getName()));
+                    updateColumns.add(bracketIdentifier(notKey.getName()) + " = EXCLUDED." + bracketIdentifier(notKey.getName()));
                 }
-                insetSql = insetSql + updateColumes.stream().collect(Collectors.joining(","));
+                insetSql = insetSql + updateColumns.stream().collect(Collectors.joining(","));
             }
         }
 
