@@ -83,6 +83,10 @@ public class AiConfigurationInit implements CoreSqlBlock {
     }
     void index(String table, String name, String column, boolean unique) {
         boolean exists = Boolean.TRUE.equals(jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Boolean>) c -> {
+            if (factory.unwrap(SessionFactoryImplementor.class).getJdbcServices().getDialect()
+                    instanceof org.hibernate.dialect.DmDialect) {
+                return dmIndexExists(c, table, name, column, unique);
+            }
             for (String spelling : List.of(table, table.toUpperCase(Locale.ROOT))) {
                 try (ResultSet indexes = c.getMetaData().getIndexInfo(c.getCatalog(), c.getSchema(), spelling, false, false)) {
                     while (indexes.next()) if (name.equalsIgnoreCase(indexes.getString("INDEX_NAME"))) return true;
@@ -92,4 +96,37 @@ public class AiConfigurationInit implements CoreSqlBlock {
         }));
         if (!exists) jdbc.execute("create " + (unique ? "unique " : "") + "index " + name + " on " + table + " (" + column + ")");
     }
+
+    private boolean dmIndexExists(Connection connection, String table, String name, String column,
+                                  boolean unique) throws SQLException {
+        // 达梦唯一约束的支撑索引可能使用系统名称，不能只匹配 JDBC INDEX_NAME。
+        String schema = connection.getSchema();
+        if (schema == null || schema.isBlank()) {
+            throw new SQLException("Cannot determine current DM schema when checking index " + name);
+        }
+        String sql = "select count(*) from ("
+                + "select i.index_name from all_indexes i join all_ind_columns c "
+                + "on c.index_owner = i.owner and c.index_name = i.index_name "
+                + "where i.table_owner = ? and i.table_name = ? "
+                + (unique ? "and i.uniqueness = 'UNIQUE' " : "")
+                + "group by i.index_name having count(*) = 1 and max(c.column_name) = ? "
+                + "union all "
+                + "select a.constraint_name from all_constraints a join all_cons_columns c "
+                + "on c.owner = a.owner and c.constraint_name = a.constraint_name "
+                + "where a.owner = ? and a.table_name = ? and a.constraint_type in ('U', 'P') "
+                + "and a.status = 'ENABLED' "
+                + "group by a.constraint_name having count(*) = 1 and max(c.column_name) = ?"
+                + ") existing_indexes";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            for (int offset : new int[]{0, 3}) {
+                statement.setString(offset + 1, schema);
+                statement.setString(offset + 2, table.toUpperCase(Locale.ROOT));
+                statement.setString(offset + 3, column.toUpperCase(Locale.ROOT));
+            }
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() && result.getLong(1) > 0;
+            }
+        }
+    }
+
 }

@@ -27,8 +27,7 @@ public class CoreDatasetTableField {
     private String semanticAliases;
 
     @Comment("数据集独立语义快照")
-    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.LONG32VARCHAR)
-    @Column(name = "semantic_value_references", length = org.hibernate.Length.LONG32)
+    @Column(name = "semantic_value_references", length = 16777216)
     private String semanticValueReferences;
 
     @Comment("数据集独立语义快照")

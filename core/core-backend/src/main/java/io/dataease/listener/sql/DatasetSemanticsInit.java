@@ -4,7 +4,6 @@ import io.dataease.initSql.Version;
 import jakarta.persistence.EntityManagerFactory;
 import org.hibernate.engine.jdbc.Size;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
-import org.hibernate.type.SqlTypes;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -45,7 +44,8 @@ public class DatasetSemanticsInit implements CoreSqlBlock {
         add("core_dataset_table_field", "semantic_business_name", types.getTypeName(Types.VARCHAR, Size.length(255), null));
         add("core_dataset_table_field", "semantic_description", description);
         add("core_dataset_table_field", "semantic_aliases", types.getTypeName(Types.VARCHAR, Size.length(1000), null));
-        add("core_dataset_table_field", "semantic_value_references", types.getTypeName(SqlTypes.LONG32VARCHAR, Size.length(org.hibernate.Length.LONG32), null));
+        add("core_dataset_table_field", "semantic_value_references", dialect instanceof org.hibernate.dialect.DmDialect
+                ? "TEXT" : types.getTypeName(Types.VARCHAR, Size.length(16777216), null));
         add("core_dataset_table_field", "semantic_confirmed", confirmed);
     }
 

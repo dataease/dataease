@@ -41,8 +41,7 @@ public class CoreDatasourceFieldSemantic {
     private String aliases;
 
     @Comment("手工维护的字段值参考 JSON")
-    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.LONG32VARCHAR)
-    @Column(name = "value_references", length = org.hibernate.Length.LONG32)
+    @Column(name = "value_references", length = 16777216)
     private String valueReferences;
 
     @Comment("是否已确认")

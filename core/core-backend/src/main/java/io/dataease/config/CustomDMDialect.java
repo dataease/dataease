@@ -89,6 +89,7 @@ public class CustomDMDialect extends DmDialect {
                 String sql = sqls[i];
                 sql = sql.replaceAll(" default false", " default 0");
                 sql = sql.replaceAll(" default true", " default 1");
+                sql = sql.replace(" varchar(16777216)", " TEXT");
                 sqls[i] = sql;
             }
             return sqls;

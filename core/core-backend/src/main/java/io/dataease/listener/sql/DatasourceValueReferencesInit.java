@@ -19,8 +19,10 @@ public class DatasourceValueReferencesInit implements CoreSqlBlock {
     public Version getVersion() { return new Version("2.60"); }
     public void execute() {
         var session = factory.unwrap(SessionFactoryImplementor.class);
-        var registry = session.getTypeConfiguration().getDdlTypeRegistry(); var dialect = session.getJdbcServices().getDialect();
-        add("core_datasource_field_semantic", "value_references", registry.getTypeName(org.hibernate.type.SqlTypes.LONG32VARCHAR, org.hibernate.engine.jdbc.Size.length(org.hibernate.Length.LONG32), null), null);
+        var registry = session.getTypeConfiguration().getDdlTypeRegistry();
+        var dialect = session.getJdbcServices().getDialect();
+        add("core_datasource_field_semantic", "value_references", dialect instanceof org.hibernate.dialect.DmDialect
+                ? "TEXT" : registry.getTypeName(java.sql.Types.VARCHAR, org.hibernate.engine.jdbc.Size.length(16777216), null), null);
     }
     private void add(String table, String column, String type, String defaultValue) {
         boolean present = Boolean.TRUE.equals(jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Boolean>) connection -> {
