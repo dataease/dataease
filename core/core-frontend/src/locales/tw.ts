@@ -159,6 +159,7 @@ export default {
     tool_started: '開始',
     tool_running: '執行中',
     tool_succeeded: '成功',
+    table_no_match: '目前的資料表目錄沒有相符項目',
     tool_failed: '失敗',
     tool_cancelled: '已取消',
     tool_end_reason: '原因',

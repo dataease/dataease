@@ -17,7 +17,7 @@ const { t } = useI18n()
 const tr = (key: string) => t('ai_conversation.' + key)
 const title = computed(() => [tr(props.issue.step), props.issue.tool].filter(Boolean).join(' · '))
 const action = computed(() => {
-  if (props.issue.step === 'progress_step' && !props.canRetry) return tr('resume_progress')
+  if (props.issue.step === 'progress_step') return ''
   if (props.issue.step === 'validation_step') return tr('check_proposal')
   return tr('check_service')
 })
@@ -49,7 +49,7 @@ const copy = async () => {
     <strong>{{ title }}</strong>
     <p>{{ issue.reason }}</p>
     <p v-if="noFormula">{{ tr('no_formula') }}</p>
-    <p>{{ action }}</p>
+    <p v-if="action">{{ action }}</p>
     <p v-if="issue.retryMessage">{{ issue.retryMessage }}</p>
     <details v-if="executionId || issue.requestId || issue.retryRequestId">
       <summary>{{ tr('diagnostic_details') }}</summary>

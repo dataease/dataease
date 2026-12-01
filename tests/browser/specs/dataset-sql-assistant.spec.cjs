@@ -168,16 +168,30 @@ async function backend(page, options = {}) {
         return reply({
           ...run,
           status: "FAILED",
-          recovery: { stepKind: "MODEL", technicalRetries: 0, corrections: 0 },
+          recovery: {
+            stepKind: state.failedKind ?? "MODEL",
+            technicalRetries: 0,
+            corrections: 0,
+          },
           cursor: 1,
-          events: [{ sequence: 1, type: "FAILED", error: "model_unavailable" }],
+          events: [{
+            sequence: 1,
+            type: "FAILED",
+            error: state.failed.error ?? "model_unavailable",
+          }],
         });
       completedResults.set(id, result);
+      const events = (state.tools ?? []).map((tool, index) => ({
+        sequence: index + 1,
+        type: "TOOL",
+        tool,
+      }));
+      events.push({ sequence: events.length + 1, type: "COMPLETED" });
       return reply({
         ...run,
         status: "COMPLETED",
-        cursor: 1,
-        events: [{ sequence: 1, type: "COMPLETED" }],
+        cursor: events.length,
+        events,
         metering: state.metering,
         result,
       });
@@ -389,6 +403,99 @@ test("failed and stopped executions preserve the active draft", async ({
   await expect(control(page, "send")).toBeVisible();
   await expect(editor(page).locator(".cm-content")).toHaveText(initial);
   await assertUnrun(page, state);
+});
+test("a corrected table lookup explains the catalog miss and keeps both suggestions", async ({
+  page,
+}) => {
+  const state = await backend(page);
+  await enter(page);
+  await expand(page);
+  await ask(page);
+  await expect(control(page, "apply")).toBeVisible();
+  state.tools = [
+    {
+      callId: "miss",
+      name: "get_table_fields",
+      status: "SUCCEEDED",
+      parameters: { table: '"other"."orders"' },
+      outcome: "NO_MATCH",
+      result: JSON.stringify({
+        status: "NO_MATCH",
+        code: "table_not_found",
+        nextTool: "search_physical_tables",
+      }),
+    },
+    {
+      callId: "hit",
+      name: "get_table_fields",
+      status: "SUCCEEDED",
+      parameters: { table: "orders" },
+      fieldCount: 5,
+    },
+  ];
+  await ask(page, "检查字段并生成 SQL");
+  await expect(control(page, "apply")).toHaveCount(2);
+  const process = control(page, "panel")
+    .getByRole("article")
+    .last()
+    .locator(".assistant-process");
+  await process.locator(":scope > summary").click();
+  await expect(process.locator(".tool-step > summary").first()).toContainText(
+    "当前表目录没有匹配项"
+  );
+  await expect(process.locator(".tool-step > summary").last()).toContainText(
+    "5 个字段"
+  );
+  expect(state.closes).toBe(0);
+});
+test("a failed metadata tool leaves earlier authorized SQL available", async ({
+  page,
+}) => {
+  const state = await backend(page);
+  await enter(page);
+  await expand(page);
+  await ask(page);
+  await expect(control(page, "apply")).toBeVisible();
+  state.failedKind = "TOOL";
+  state.failed = { error: "invalid" };
+  await ask(page, "再查一次字段");
+  const panel = control(page, "panel");
+  await expect(
+    panel.getByRole("article").last().getByRole("alert")
+  ).toContainText("工具执行失败");
+  await expect(panel.getByRole("article")).toHaveCount(2);
+  await expect(control(page, "apply")).toHaveCount(1);
+  await control(page, "apply").click();
+  await page
+    .locator(".ed-message-box:visible")
+    .getByRole("button", { name: "确定", exact: true })
+    .click();
+  await expect(editor(page).locator(".cm-content")).toHaveText(proposal);
+  expect(state.closes).toBe(0);
+});
+test("revocation during a progress read clears protected history without offering resume", async ({
+  page,
+}) => {
+  const state = await backend(page);
+  await enter(page);
+  await expand(page);
+  await ask(page);
+  await expect(control(page, "apply")).toBeVisible();
+  await page.route(
+    "**/fixture-api/ai/conversations/*/executions/*/events?**",
+    (route) =>
+      route.fulfill({ status: 403, json: { messageKey: "i18n_ai_forbidden" } })
+  );
+  await ask(page, "继续检查字段");
+  const panel = control(page, "panel");
+  const alert = panel.getByRole("alert");
+  await expect(alert).toContainText("进度读取中断");
+  await expect(panel.getByRole("article")).toHaveCount(0);
+  await expect.poll(() => state.closes).toBe(2);
+  await expect(panel.getByText("继续读取原执行", { exact: true })).toHaveCount(
+    0
+  );
+  await expect(editor(page).locator(".cm-content")).toHaveText(initial);
 });
 test("closing the real drawer discards its late result and any old turn", async ({
   page,

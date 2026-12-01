@@ -41,7 +41,7 @@ public final class DatasetSqlPhysicalRegression {
                     current.setName("当前渠道" + "注".repeat(40000));
                     tables.add(current);
                 }
-                return new PhysicalTableCatalog(tables, name -> {
+                return new PhysicalTableCatalog("sales-test", tables, name -> {
                     reads.add(name);
                     if ("T304".equals(name)) {
                         var fields = new ArrayList<TableField>();
@@ -77,12 +77,33 @@ public final class DatasetSqlPhysicalRegression {
                 () -> {}, Long.MAX_VALUE));
         if (selected.path("fields").size() != 1 || !"column_256".equals(selected.at("/fields/0/name").asText()))
             throw new AssertionError("A table with more than 256 columns must still allow a bounded projection: " + selected);
-        try {
-            call(turn, "get_table_fields", "table", "channel_live");
-            throw new AssertionError("case-insensitive lookup expanded the exact selection");
-        } catch (io.dataease.ai.support.AiErrors.Failure denied) {
-            if (!"forbidden".equals(denied.safeCode())) throw denied;
+        var miss = json.readTree(call(turn, "get_table_fields", "table", "channel_live"));
+        if (!"NO_MATCH".equals(miss.path("status").asText()) || miss.has("fields"))
+            throw new AssertionError("A missing exact name should allow a new directory search: " + miss);
+        String qualified = "\"sales-test\".\"Channel_Live\"";
+        var bound = json.readTree(call(turn, "get_table_fields", "table", qualified));
+        if (!"Channel_Live".equals(bound.path("table").asText()) || !bound.equals(json.readTree(fields)))
+            throw new AssertionError("Quoted and catalog names must yield the same authorized fields: " + bound);
+        int before = reads.size();
+        for (String invalid : List.of("\"foreign\".\"Channel_Live\"", "\"SALES-TEST\".\"Channel_Live\"",
+                "\"sales-test\".\"channel_live\"", "db.\"sales-test\".\"Channel_Live\"", "\"Channel_Live\"; SELECT 1")) {
+            var missing = json.readTree(turn.execute("get_named_table_fields", Map.of("table", invalid, "fields", "channel_id"), () -> {}, Long.MAX_VALUE));
+            if (!missing.equals(miss) || reads.size() != before) throw new AssertionError("Out-of-catalog read: " + missing);
         }
+        var names = Map.of("table", qualified, "fields", "channel_id");
+        var detail = turn.execute("get_named_table_fields", names, () -> {}, Long.MAX_VALUE);
+        String sql = "SELECT c.channel_id FROM " + qualified + " c";
+        var proposal = call(turn, "propose_sql", "sql", sql);
+        var context = scene.resolve("11", "");
+        var evidence = scene.result(context, "", List.of(
+                new io.dataease.api.ai.conversation.AiConversationDtos.Tool("read", "get_named_table_fields", "SUCCEEDED", names, detail),
+                new io.dataease.api.ai.conversation.AiConversationDtos.Tool("sql", "propose_sql", "SUCCEEDED", Map.of("sql", sql), proposal)),
+                "editor", "1").evidence();
+        if (evidence.size() != 1 || !evidence.getFirst().table().equals("Channel_Live")
+                || evidence.getFirst().fields().size() != 1) throw new AssertionError(evidence);
+        var history = scene.historicalEvidence(context, new AiConversationScene.HistoricalStep(1, "read", "get_named_table_fields",
+                "SUCCEEDED", names, detail, null), new AiConversationScene.HistoricalFields(List.of(), false, false, true));
+        if (!List.of("channel_id").equals(history.get("fieldNames"))) throw new AssertionError(history);
         allowed.set(false);
         try { call(turn, "get_table_fields", "table", "Channel_Live"); throw new AssertionError("returned revoked cache"); }
         catch (SecurityException expected) {}
@@ -90,8 +111,25 @@ public final class DatasetSqlPhysicalRegression {
         empty.set(true);
         var next = scene.beginTurn(scene.resolve("11", ""));
         if (!call(next, "search_physical_tables", "terms", "渠道").contains("EMPTY_CATALOG")
-                || !reads.equals(List.of("directory", "Channel_Live", "T300", "T304", "directory"))) throw new AssertionError(reads);
+                || !reads.equals(List.of("directory", "Channel_Live", "T300", "T304", "Channel_Live", "directory"))) throw new AssertionError(reads);
+        verifyQuotedNames();
         for (int size : List.of(591, 10_000, 100_000)) verifyBusinessAndPhysicalNames(size);
+    }
+
+    private static void verifyQuotedNames() {
+        var table = new DatasetTableDTO();
+        table.setTableName("Order.\"Items");
+        String schema = PhysicalTableCatalog.configuredNamespace("dm", "{\"schema\":\"wei.test\",\"customDriver\":{}}");
+        var catalog = new PhysicalTableCatalog(schema, List.of(table), name -> { throw new AssertionError(name); });
+        if (!table.getTableName().equals(catalog.resolveTable("\"wei.test\".\"Order.\"\"Items\""))
+                || !table.getTableName().equals(catalog.resolveTable("[wei.test].[Order.\"Items]"))
+                || catalog.resolveTable("\"other\".\"Order.\"\"Items\"") != null
+                || PhysicalTableCatalog.configuredNamespace("custom", "opaque") != null
+                || PhysicalTableCatalog.configuredNamespace("pg", "{\"dataBase\":\"postgres\"}") != null
+                || !"sales".equals(PhysicalTableCatalog.configuredNamespace("mysql", "{\"dataBase\":\"sales\"}"))
+                || !"actual".equals(PhysicalTableCatalog.configuredNamespace("mysql",
+                "{\"urlType\":\"jdbcUrl\",\"jdbcUrl\":\"jdbc:mysql://localhost:3306/actual?ssl=false\",\"dataBase\":\"stale\"}")))
+            throw new AssertionError("Qualifier and identifier escaping must bind to the selected namespace");
     }
 
     private static void verifyBusinessAndPhysicalNames(int size) throws Exception {
