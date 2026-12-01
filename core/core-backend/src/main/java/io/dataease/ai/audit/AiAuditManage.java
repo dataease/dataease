@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
 /** Bounded audit evidence, isolated from task/result transactions. Failure queues contain metadata only. */
@@ -28,6 +29,8 @@ import java.util.function.Supplier;
 public class AiAuditManage {
     public static final int MAX_BODY = 4 * 1024 * 1024;
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(AiAuditManage.class);
+    private static final ThreadFactory MODEL_START_WRITER = Thread.ofVirtual().name("de-ai-audit-start-", 0)
+            .inheritInheritableThreadLocals(false).factory();
     private final EntityManager em;
     private final TransactionTemplate tx;
     private final AiAccess access;
@@ -60,6 +63,7 @@ public class AiAuditManage {
         row.setIncomplete(true); return value.substring(0, limit);
     }
     public final class Session {
+        private final ReentrantLock lock = new ReentrantLock();
         private final CoreAiAuditExecution row;
         private final AiRecovery recovery;
         private final Map<String, Long> previous = new HashMap<>();
@@ -69,23 +73,42 @@ public class AiAuditManage {
             this.row = row; this.recovery = recovery; retentionMillis = TimeUnit.DAYS.toMillis(retentionDays);
         }
         public Exchange begin(String kind, String request, String secret) {
-            synchronized (this) {
+            return begin(kind, request, secret, null);
+        }
+        public Exchange beginModel(String request, String secret, Runnable dispatch) {
+            return begin("MODEL", request, secret, Objects.requireNonNull(dispatch));
+        }
+        private Exchange begin(String kind, String request, String secret, Runnable dispatch) {
+            lock.lock();
+            try {
                 var link = recovery == null ? null : recovery.link();
-                if (link != null) { row.setTaskId(bounded(row, link.taskId(), 100)); row.setAttemptId(bounded(row, link.attemptId(), 100)); row.setSourceAttemptId(bounded(row, link.sourceAttemptId(), 100)); row.setAttemptNumber(link.attemptNumber()); }
-                if (row.getStartedAt() == null) row.setStartedAt(System.currentTimeMillis());
                 var entry = new CoreAiAuditEntry(); entry.setId(IDUtils.snowID()); entry.setExecutionId(row.getId());
-                entry.setSequence(row.getLastSequence() + 1); row.setLastSequence(entry.getSequence());
                 var p = recovery == null ? null : recovery.progress();
                 String step = p == null || p.stepId() == null ? UUID.randomUUID().toString() : p.stepId();
-                entry.setStepId(step); entry.setPreviousEntryId(previous.put(step, entry.getId())); entry.setKind(kind);
+                entry.setStepId(step); entry.setKind(kind);
                 entry.setTechnicalRetries(p == null ? 0 : p.technicalRetries()); entry.setCorrections(p == null ? 0 : p.corrections());
                 entry.setModelId(row.getModelId()); entry.setModelRevision(row.getModelRevision()); entry.setCredentialRevision(row.getCredentialRevision());
                 entry.setSettingRevision(row.getSettingRevision()); entry.setModelIdentifier(row.getModelIdentifier());
+                var exchange = new Exchange(this, entry, secret != null ? secret : knownSecret);
+                entry.setRequestBody(exchange.clean(request));
+                if (dispatch != null) dispatch.run();
+                if (link != null) { row.setTaskId(bounded(row, link.taskId(), 100)); row.setAttemptId(bounded(row, link.attemptId(), 100)); row.setSourceAttemptId(bounded(row, link.sourceAttemptId(), 100)); row.setAttemptNumber(link.attemptNumber()); }
                 entry.setStartedAt(System.currentTimeMillis()); entry.setStatus("RUNNING"); entry.setIncomplete(true);
+                if (row.getStartedAt() == null) row.setStartedAt(entry.getStartedAt());
+                entry.setSequence(row.getLastSequence() + 1); row.setLastSequence(entry.getSequence());
+                entry.setPreviousEntryId(previous.put(step, entry.getId()));
                 if (secret != null) knownSecret = secret;
-                var exchange = new Exchange(this, entry, knownSecret); entry.setRequestBody(exchange.clean(request));
-                save(this, entry); return exchange;
-            }
+                if (dispatch == null) save(this, entry);
+                else {
+                    // One writer per admitted HTTP call. Its transport worker joins it before releasing the exchange.
+                    exchange.startedWrite = CompletableFuture.runAsync(() -> {
+                        lock.lock();
+                        try { save(this, entry); }
+                        finally { lock.unlock(); }
+                    }, task -> MODEL_START_WRITER.newThread(task).start());
+                }
+                return exchange;
+            } finally { lock.unlock(); }
         }
         public <T> T tool(String callId, String name, Map<String, String> arguments, Supplier<T> work) {
             String payload;
@@ -96,17 +119,21 @@ public class AiAuditManage {
             catch (RuntimeException failure) { code = safeCode(failure); throw failure; }
             finally { exchange.finish(success, code); }
         }
-        public synchronized void end(String status) {
-            if (row.getFinishedAt() != null) return;
-            knownSecret = null;
-            row.setStatus(status); row.setFinishedAt(System.currentTimeMillis()); row.setRetentionExpiresAt(row.getFinishedAt() + retentionMillis);
-            if (!"COMPLETED".equals(status)) row.setIncomplete(true);
-            save(this, null);
+        public void end(String status) {
+            lock.lock();
+            try {
+                if (row.getFinishedAt() != null) return;
+                knownSecret = null;
+                row.setStatus(status); row.setFinishedAt(System.currentTimeMillis()); row.setRetentionExpiresAt(row.getFinishedAt() + retentionMillis);
+                if (!"COMPLETED".equals(status)) row.setIncomplete(true);
+                save(this, null);
+            } finally { lock.unlock(); }
         }
     }
     public final class Exchange {
         private final Session session;
         private final CoreAiAuditEntry entry;
+        private CompletableFuture<Void> startedWrite;
         private String secret;
         private final ByteArrayOutputStream response = new ByteArrayOutputStream();
         private boolean truncated, redacted, ended;
@@ -180,7 +207,9 @@ public class AiAuditManage {
             byte[] bytes = text.getBytes(StandardCharsets.UTF_8); bytes(bytes, 0, bytes.length);
         }
         public void finish(boolean success, String code) {
-            synchronized (session) {
+            if (startedWrite != null) startedWrite.join();
+            session.lock.lock();
+            try {
                 synchronized (this) {
                     if (ended) return; ended = true;
                     String body = clean(response.toString(StandardCharsets.UTF_8)); response.reset(); secret = null;
@@ -192,7 +221,7 @@ public class AiAuditManage {
                 save(session, entry);
                 // Captured bodies have a single bounded owner and are discarded after the persistence boundary.
                 entry.setRequestBody(null); entry.setResponseBody(null);
-            }
+            } finally { session.lock.unlock(); }
         }
     }
     private record TextPart(String text, java.util.function.Consumer<String> replace) { }

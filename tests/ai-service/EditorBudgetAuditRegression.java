@@ -63,6 +63,7 @@ final class EditorBudgetAuditRegression {
             if ("1".equals(System.getenv("AI_EDITOR_BUDGET_BROWSER"))) {
                 var service = ConversationSocketRegression.editorServer(manage);
                 try {
+                    service.start();
                     ConversationSocketRegression.browserSuite(service.getPort(), "dataset-calc-assistant-budget.live.spec.cjs");
                     var evidence = System.getenv("DATASET_BUDGET_EVIDENCE");
                     if (evidence != null) {
@@ -72,7 +73,10 @@ final class EditorBudgetAuditRegression {
                             audit(mvc, row.path("executionId").asText(), auth ? 1 : 2, auth ? 0 : 2, auth ? "provider_authentication" : "step_limit");
                         }
                     }
-                } finally { service.stop(); }
+                } finally {
+                    service.stop();
+                    service.destroy();
+                }
             }
         } finally { configure(mvc, settings(mvc), previous); }
     }

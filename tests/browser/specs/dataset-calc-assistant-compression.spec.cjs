@@ -1,4 +1,8 @@
-const { test, expect } = require("../fixtures/dataset-editor/conversations.cjs");
+const {
+  test,
+  expect,
+  usePriceDataset,
+} = require("../fixtures/dataset-editor/conversations.cjs");
 
 async function openSqlEditor(page) {
   await page.getByRole("button", { name: "数据表关联", exact: true }).click();
@@ -24,49 +28,7 @@ for (const editor of ["SQL", "计算字段"]) {
         route.fulfill({ json: { available: true } })
       );
       if (editor === "计算字段") {
-        await page.addInitScript(() => {
-          const field = {
-            id: "102",
-            datasetTableId: "1",
-            datasourceId: "11",
-            name: "Price",
-            originName: "ID",
-            checked: true,
-            deType: 2,
-            extField: 0,
-            groupType: "q",
-            deExtractType: 0,
-          };
-          window.fixturePhysicalTables = {
-            AI_PROBE: [{ ...field, name: "ID", type: "BIGINT" }],
-          };
-          const table = {
-            id: "1",
-            datasourceId: "11",
-            type: "db",
-            name: "AI_PROBE",
-            tableName: "AI_PROBE",
-            info: JSON.stringify({ table: "AI_PROBE" }),
-          };
-          sessionStorage.setItem(
-            "savedDataset",
-            JSON.stringify({
-              id: "42",
-              name: "收入",
-              pid: "0",
-              isCross: false,
-              union: [
-                {
-                  currentDs: table,
-                  currentDsFields: [field],
-                  childrenDs: [],
-                  unionToParent: { unionType: "left", unionFields: [] },
-                },
-              ],
-              allFields: [field],
-            })
-          );
-        });
+        await usePriceDataset(page);
       }
       await page.goto("/?sqlNode=1");
       if (editor === "SQL") await openSqlEditor(page);

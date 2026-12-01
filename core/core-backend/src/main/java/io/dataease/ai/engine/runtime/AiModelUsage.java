@@ -20,9 +20,8 @@ public final class AiModelUsage {
 
     public int maxModelRequests() { return maxModelRequests; }
     public synchronized int modelRequests() { return sent.size(); }
-    public synchronized boolean exhausted() { return sent.size() >= maxModelRequests; }
     public synchronized void requireRemaining() {
-        if (exhausted()) throw AiErrors.error("step_limit");
+        if (sent.size() >= maxModelRequests) throw AiErrors.error("step_limit");
     }
 
     final class Request {

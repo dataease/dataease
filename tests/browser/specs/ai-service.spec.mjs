@@ -960,6 +960,34 @@ test('管理员可保存每次提问的模型请求上限，拒绝非正整数',
   }
 })
 
+test('旧服务未返回模型请求上限时，仍可保存数据使用范围和调用限制', async ({ page }) => {
+  delete state.settings.maxModelRequests
+  await page.reload()
+  await page.getByRole('tab', { name: '使用设置', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  const save = dialog.getByRole('button', { name: '保存', exact: true })
+
+  await page.getByRole('button', { name: '数据使用范围', exact: true }).click()
+  await dialog.locator('.ed-switch').click()
+  await expect(save).toBeEnabled()
+  await save.click()
+  await expect(dialog).not.toBeVisible()
+
+  await page.getByRole('button', { name: '调用限制', exact: true }).click()
+  await expect(dialog.getByText('每次提问最多请求模型次数', { exact: true })).toHaveCount(0)
+  await dialog.getByRole('spinbutton', { name: '请求超时（秒）' }).fill('90')
+  await save.click()
+  await expect(dialog).not.toBeVisible()
+
+  const bodies = requests
+    .filter((r) => r.path === '/ai/settings' && r.method === 'POST')
+    .map((r) => r.body)
+  expect(bodies).toHaveLength(2)
+  expect(bodies[0].allowSamples).toBe(true)
+  expect(bodies[1].requestTimeoutSeconds).toBe(90)
+  for (const body of bodies) expect(body).not.toHaveProperty('maxModelRequests')
+})
+
 test('无配置权限时页面隐藏模型请求上限和保存入口', async ({ page }) => {
   await page.route('**/fixture-api/ai/settings', (route) =>
     route.fulfill({ status: 403, json: { msg: 'forbidden' } })

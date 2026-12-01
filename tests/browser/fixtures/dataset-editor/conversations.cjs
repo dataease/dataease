@@ -31,4 +31,50 @@ function expectConversationRoute(value) {
   expect(value).toMatch(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
 }
 
-module.exports = { test, expect, expectConversationRoute };
+async function usePriceDataset(page) {
+  await page.addInitScript(() => {
+    const field = {
+      id: "102",
+      datasetTableId: "1",
+      datasourceId: "11",
+      name: "Price",
+      originName: "ID",
+      checked: true,
+      deType: 2,
+      extField: 0,
+      groupType: "q",
+      deExtractType: 0,
+    };
+    window.fixturePhysicalTables = {
+      AI_PROBE: [{ ...field, name: "ID", type: "BIGINT" }],
+    };
+    const table = {
+      id: "1",
+      datasourceId: "11",
+      type: "db",
+      name: "AI_PROBE",
+      tableName: "AI_PROBE",
+      info: JSON.stringify({ table: "AI_PROBE" }),
+    };
+    sessionStorage.setItem(
+      "savedDataset",
+      JSON.stringify({
+        id: "42",
+        name: "收入",
+        pid: "0",
+        isCross: false,
+        union: [
+          {
+            currentDs: table,
+            currentDsFields: [field],
+            childrenDs: [],
+            unionToParent: { unionType: "left", unionFields: [] },
+          },
+        ],
+        allFields: [field],
+      })
+    );
+  });
+}
+
+module.exports = { usePriceDataset, test, expect, expectConversationRoute };

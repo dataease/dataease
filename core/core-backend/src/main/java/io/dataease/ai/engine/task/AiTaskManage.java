@@ -820,6 +820,7 @@ public class AiTaskManage implements AiToolConversationFeature {
             }
             if (step.calls().size() != 1) throw AiErrors.error("tool_batch_limit");
             var call = step.calls().get(0); var scene = scene(run.work.input().scene());
+            if (run.ids.contains(call.id())) throw AiErrors.error("duplicate_tool_call");
             var definition = scene.tools(run.work.context()).stream().filter(tool -> tool.name().equals(call.name())).findFirst().orElseThrow(() -> AiErrors.error("unsupported"));
             Map<String, String> arguments;
             try { arguments = AiToolProtocol.arguments(definition, call); }
@@ -830,7 +831,8 @@ public class AiTaskManage implements AiToolConversationFeature {
                 stream.send(new AiToolProtocol.Input(run.transcript, scene.tools(run.work.context())), () -> progress(run), value -> append(run, value), next -> step(run, next), failure -> fail(run, failure));
                 return;
             }
-            if (!run.ids.add(call.id()) || !run.requests.add(call.name() + ":" + new TreeMap<>(arguments))) throw AiErrors.error("duplicate_tool_call");
+            if (!run.requests.add(call.name() + ":" + new TreeMap<>(arguments))) throw AiErrors.error("duplicate_tool_call");
+            run.ids.add(call.id());
             java.util.function.Supplier<String> execute = () -> authorized(run.work.owner(), () -> {
                 check(run); stream.verifyStep();
                 String value = scene.execute(run.work.context(), call.name(), arguments, () -> progress(run), stream.deadline());
@@ -849,10 +851,6 @@ public class AiTaskManage implements AiToolConversationFeature {
             if (AiToolProtocol.invalidResult(result) && !stream.recovery().correct(call.name() + ":" + new TreeMap<>(arguments))) throw AiErrors.error("invalid");
             run.tools.add(new Tool(call.id(), call.name(), "SUCCEEDED", arguments, result));
             run.transcript.add(AiToolProtocol.Message.assistant(step)); run.transcript.add(AiToolProtocol.Message.result(call, result));
-            if (stream.recovery().usage().exhausted()) {
-                complete(run, AiPromptFingerprint.of(new Prompt(Objects.toString(run.work.input().sql(), ""))), true);
-                return;
-            }
             stream.send(new AiToolProtocol.Input(run.transcript, scene.tools(run.work.context())), () -> progress(run), value -> append(run, value), next -> step(run, next), failure -> fail(run, failure));
         } catch (RuntimeException failure) { fail(run, failure); }
     }
@@ -865,7 +863,7 @@ public class AiTaskManage implements AiToolConversationFeature {
             if (!requireCandidate && run.text.toString().isBlank()) throw AiErrors.error("response_invalid");
             var scene = scene(run.work.input().scene());
             Result result = scene.result(run.work.context(), run.text.toString(), run.tools, run.work.input().editorId(), draft);
-            if (requireCandidate && !scene.applicable(result)) throw AiErrors.error("step_limit");
+            if (requireCandidate && !scene.applicable(result)) { fail(run, "step_limit"); return; }
             String encoded = encode(result);
             if (encoded.getBytes(StandardCharsets.UTF_8).length > 1048576) throw AiErrors.error("output_limit");
             terminal(run, "COMPLETED", null, encoded);
@@ -873,6 +871,13 @@ public class AiTaskManage implements AiToolConversationFeature {
     }
     private void fail(Run run, Throwable failure) {
         String code = run.unsafeToolInFlight ? "outcome_unknown" : failure instanceof AiErrors.Failure known ? known.safeCode() : "upstream_failed";
+        if ("step_limit".equals(code) && run.stream instanceof AiRuntimeManage.ToolStreaming) {
+            complete(run, AiPromptFingerprint.of(new Prompt(Objects.toString(run.work.input().sql(), ""))), true);
+            return;
+        }
+        fail(run, code);
+    }
+    private void fail(Run run, String code) {
         try { terminal(run, Set.of("disabled", "organization_disabled", "forbidden", "scope_changed", "conflict", "model_unavailable").contains(code) ? "CANCELLED" : "FAILED", code, null); }
         catch (RuntimeException unavailable) {
             // Keep a bounded slot until a failure terminal can commit; never strand RUNNING under a healthy node.

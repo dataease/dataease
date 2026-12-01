@@ -49,7 +49,7 @@ final class DatasetSqlBatchRegression {
             case "batch-read" -> List.of(FIELDS, GUIDE);
             case "batch-early", "batch-resubmit" -> List.of(OFFER, FIELDS);
             case "batch-correct" -> List.of(INVALID_FIELDS, GUIDE);
-            case "batch-reuse-executed" -> List.of(FIELDS, GUIDE);
+            case "batch-reuse-executed", "batch-reuse-malformed" -> List.of(FIELDS, GUIDE);
             case "batch-stop" -> List.of(REGISTERED, PHYSICAL, GUIDE);
             case "batch-duplicate-id" -> List.of(FIELDS, new Call(FIELDS.id(), GUIDE.name(), GUIDE.key(), GUIDE.value()));
             default -> throw new IllegalArgumentException(mode);
@@ -66,7 +66,7 @@ final class DatasetSqlBatchRegression {
                 return call(FIELDS.id(), FIELDS.name(), FIELDS.arguments());
             return frame(Map.of("content", "已核对当前数据源的字段。"), "stop");
         }
-        if ("batch-budget-proposal".equals(mode)) return call(OFFER.id(), OFFER.name(), OFFER.arguments());
+        if (Set.of("batch-budget-proposal", "batch-budget-retry-candidate").contains(mode)) return call(OFFER.id(), OFFER.name(), OFFER.arguments());
         if ("batch-budget-read".equals(mode)) return fragments(List.of(GUIDE));
         if (mode.startsWith("batch-budget-")) return frame(Map.of("content", "已完成。"), "stop");
         if ("batch-twelve-reads".equals(mode)) {
@@ -91,6 +91,8 @@ final class DatasetSqlBatchRegression {
             return call(FIELDS.id(), FIELDS.name(), FIELDS.arguments());
         if ("batch-reuse-executed".equals(mode) && GUIDE.id().equals(lastId))
             return call(FIELDS.id(), PHYSICAL.name(), PHYSICAL.arguments());
+        if ("batch-reuse-malformed".equals(mode) && GUIDE.id().equals(lastId))
+            return call(FIELDS.id(), FIELDS.name(), "{}");
         return frame(Map.of("content", "已核对本轮工具结果。"), "stop");
     }
 
@@ -105,8 +107,8 @@ final class DatasetSqlBatchRegression {
         var originalRetries = new Recovery(settings.getRecoveryStepRetries(), settings.getRecoveryAttemptRetries(),
                 settings.getRecoveryInitialDelayMillis());
         try {
-            for (String scenario : List.of("text", "proposal", "read", "retry-exhausted", "retry-success", "retry-disabled")) {
-                int limit = scenario.equals("retry-success") || scenario.equals("retry-disabled") ? 2 : 1;
+            for (String scenario : List.of("text", "proposal", "read", "retry-exhausted", "retry-success", "retry-disabled", "retry-candidate")) {
+                int limit = Set.of("retry-success", "retry-disabled", "retry-candidate").contains(scenario) ? 2 : 1;
                 var retries = scenario.equals("retry-disabled") ? new Recovery(0, 0, 100) : new Recovery(1, 1, 100);
                 saveLimit(config, limit, retries);
                 sent.clear();
@@ -127,12 +129,12 @@ final class DatasetSqlBatchRegression {
                         case "retry-disabled" -> "provider_unavailable";
                         default -> null;
                     };
-                    int expectedSends = scenario.equals("retry-success") ? 2 : 1;
+                    int expectedSends = scenario.equals("retry-success") || scenario.equals("retry-candidate") ? 2 : 1;
                     if (sent.size() != expectedSends || end.path("modelRequests").asInt() != expectedSends
                             || end.path("maxModelRequests").asInt() != limit
                             || !(expectedError == null ? "COMPLETED" : "FAILED").equals(end.path("type").asText())
                             || !Objects.equals(expectedError, end.path("error").asText(null))
-                            || scenario.equals("proposal") && !OFFER.value().equals(page.at("/result/sql").asText())
+                            || (scenario.equals("proposal") || scenario.equals("retry-candidate")) && !OFFER.value().equals(page.at("/result/sql").asText())
                             || scenario.equals("read") && events.findParents("callId").stream().noneMatch(tool -> "SUCCEEDED".equals(tool.path("status").asText())))
                         throw new AssertionError("Incorrect terminal delivery or request count for " + scenario + ": " + page);
                     if (scenario.equals("read")) {
@@ -260,7 +262,7 @@ final class DatasetSqlBatchRegression {
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
         }
 
-        for (String scenario : List.of("batch-correct", "batch-reuse-executed")) {
+        for (String scenario : List.of("batch-correct", "batch-reuse-executed", "batch-reuse-malformed")) {
             sent.clear(); reads.clear(); mode.set(scenario);
             var session = openEditor(mvc, scenario);
             var page = terminal(mvc, start(mvc, session, "查询 per_user 的 id"));

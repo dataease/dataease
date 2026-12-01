@@ -67,6 +67,11 @@ const limits = [
   { key: 'interactiveConcurrency', min: 1, max: 20 },
   { key: 'backgroundConcurrency', min: 1, max: 20 }
 ] as const
+const supportedLimits = computed(() =>
+  limits.filter(
+    limit => limit.key !== 'maxModelRequests' || props.settings.maxModelRequests !== undefined
+  )
+)
 const validTaskScheduling = () => {
   const limits = settingsDraft.value?.taskScheduling
   return (
@@ -97,7 +102,10 @@ const valid = computed(() => {
   const s = settingsDraft.value
   return Boolean(
     s &&
-      limits.every(l => Number.isInteger(s[l.key]) && s[l.key] >= l.min && s[l.key] <= l.max) &&
+      supportedLimits.value.every(({ key, min, max }) => {
+        const value = s[key]
+        return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
+      }) &&
       s.backgroundConcurrency <= s.interactiveConcurrency &&
       validTaskScheduling() &&
       s.retention &&
@@ -483,7 +491,7 @@ watch(
         :disabled="saving"
         class="ai-limits-form"
         ><p class="ai-secondary">{{ tr('length_hint') }}</p>
-        <el-form-item v-for="limit in limits" :key="limit.key" :label="tr(limit.key)"
+        <el-form-item v-for="limit in supportedLimits" :key="limit.key" :label="tr(limit.key)"
           ><LengthLimitInput
             v-if="limit.key === 'maxInputChars' || limit.key === 'maxOutputTokens'"
             v-model="settingsDraft[limit.key]"

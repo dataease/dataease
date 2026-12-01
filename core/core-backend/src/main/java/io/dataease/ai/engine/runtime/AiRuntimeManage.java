@@ -273,9 +273,9 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         public void send(AiToolProtocol.Input input, Runnable progress, java.util.function.Consumer<String> delta,
                                       java.util.function.Consumer<AiToolProtocol.Step> completed, java.util.function.Consumer<Throwable> failed) {
             if (closed) throw AiErrors.error("cancelled"); progress.run();
+            recovery.usage().requireRemaining();
             var model = verify(true);
             var feature = (AiToolConversationFeature) feature(context.feature()); feature.authorizeToolInput(context, input);
-            recovery.usage().requireRemaining();
             int allocation = budget.output;
             var payload = AiToolProtocol.payload(input);
             if (context.snapshot() != null) payload.putObject("stream_options").put("include_usage", true);

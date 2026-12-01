@@ -16,6 +16,7 @@ export interface AnswerFailure {
     | 'incomplete'
     | 'validation_step'
     | 'submission_step'
+    | 'retry_submission_step'
     | 'stopped_step'
   reason: string
   requestId?: string

@@ -920,7 +920,11 @@ const retryAnswer = async (source: Turn) => {
       if (accessLost(error)) {
         fail(error)
         failure.value = ''
-        boundaryIssue.value = { step: 'submission_step', ...diagnostic }
+        boundaryIssue.value = {
+          step: 'retry_submission_step',
+          reason: diagnostic.reason,
+          retryRequestId: diagnostic.requestId
+        }
       } else {
         source.issue.retryMessage = diagnostic.reason
         source.issue.retryRequestId = diagnostic.requestId

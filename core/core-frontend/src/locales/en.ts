@@ -5,7 +5,7 @@ export default {
     diagnostic_execution: 'Execution ID (for the AI execution audit): {id}',
     diagnostic_request: 'Request ID (for the server log of this request): {id}',
     diagnostic_retry_request: 'Retry request ID (for the server log of the retry submission): {id}',
-    retry_failed: 'Retry submission failed: {reason}',
+    retry_submission: 'Retry submission: {reason}',
     diagnostic_details: 'Diagnostic details',
     resize_panel: 'Resize assistant panel',
     copy_code: 'Copy code',
@@ -29,11 +29,11 @@ export default {
     validation_step: 'Validation failed',
     stopped_step: 'Answer stopped',
     submission_step: 'Submission failed',
-    unknown_failure: 'The specific cause is unknown.',
+    retry_submission_step: 'Retry submission failed',
+    unknown_failure:
+      'The specific cause is unknown. Contact your AI service administrator to investigate.',
     no_formula: 'No formula was generated.',
     check_proposal: 'Review the proposal and validation details before retrying.',
-    check_service:
-      'Check service availability or share the diagnostic information with an administrator.',
     copy_diagnostic: 'Copy diagnostics',
     retry_answer: 'Retry',
     previous_answer: 'Previous answer',
