@@ -103,12 +103,19 @@ export class Quadrant extends G2ChartView {
     'yAxis',
     'yAxisExt',
     'extBubble',
+    'extColor',
     'filter',
     'drill',
     'extLabel',
     'extTooltip'
   ]
   axisConfig: AxisConfig = {
+    extColor: {
+      name: `${t('chart.lightness')} / ${t('chart.quota')}`,
+      type: 'q',
+      limit: 1,
+      allowEmpty: true
+    },
     extBubble: {
       name: `${t('chart.bubble_size')} / ${t('chart.quota')}`,
       type: 'q',
@@ -276,13 +283,39 @@ export class Quadrant extends G2ChartView {
   protected configBasicStyle(chart: Chart, options: G2Spec): G2Spec {
     const customAttr = parseJson(chart.customAttr)
     const basicStyle = customAttr.basicStyle
+    const lightValues = chart.extColor?.length
+      ? (chart.data?.data || [])
+          .map(item => item.lightness)
+          .filter(value => value !== null && value !== undefined && value !== '')
+          .map(Number)
+          .filter(Number.isFinite)
+      : []
+    const minLightness = Math.min(...lightValues)
+    const maxLightness = Math.max(...lightValues)
     const sizeOptions = {
       style: {
         // 禁用动画后显式保留原始透明度，供取消联动时恢复
         opacity: 1,
-        fillOpacity: 0.8,
+        fillOpacity: lightValues.length
+          ? datum => {
+              const value = datum.lightness
+              if (
+                value === null ||
+                value === undefined ||
+                value === '' ||
+                !Number.isFinite(Number(value))
+              ) {
+                return 0.8
+              }
+              const ratio =
+                maxLightness === minLightness
+                  ? 0.5
+                  : (Number(value) - minLightness) / (maxLightness - minLightness)
+              return 0.2 + ratio * 0.8
+            }
+          : 0.8,
         stroke: hexColorToRGBA('#bbb', basicStyle.alpha),
-        lineWidth: 1
+        lineWidth: 0.25
       },
       scale: {
         color: {
@@ -630,7 +663,7 @@ export class Quadrant extends G2ChartView {
         pre[next.seriesId] = next
         return pre
       }, {}) as Record<string, SeriesFormatter>
-    const { yAxis, extBubble } = chart
+    const { yAxis, extBubble, extColor } = chart
     const tooltipOptions: G2Spec = {
       tooltip: d => d,
       interaction: {
@@ -682,6 +715,13 @@ export class Quadrant extends G2ChartView {
                 validField.push('popSize')
               }
             }
+            if (
+              extColor?.length &&
+              (!tooltipAttr.seriesTooltipFormatter?.length ||
+                formatterMap[`${extColor[0].id}-extColor`])
+            ) {
+              validField.push('lightness')
+            }
             const result = []
             validField.forEach(field => {
               let seriesId = `${head.quotaList[0].id}-yAxis`
@@ -691,7 +731,11 @@ export class Quadrant extends G2ChartView {
               if (field === 'popSize') {
                 seriesId = `${head.quotaList[2].id}-extBubble`
               }
-              const formatter = formatterMap[seriesId] ?? yAxis[0]
+              if (field === 'lightness') {
+                seriesId = `${extColor[0].id}-extColor`
+              }
+              const formatter =
+                formatterMap[seriesId] ?? (field === 'lightness' ? extColor[0] : yAxis[0])
               const invalidBubble =
                 field === 'popSize' &&
                 ['auto', 'custom'].includes(customAttr.basicStyle?.quadrantBubble?.mode) &&
