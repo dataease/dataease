@@ -10,6 +10,22 @@ import java.sql.Types;
 
 public class CustomSQLServerDialect extends SQLServerDialect {
 
+    /**
+     * VARCHAR 已映射为 NVARCHAR，容量上限也需遵循 Unicode 类型
+     */
+    @Override
+    public int getMaxVarcharLength() {
+        return getMaxNVarcharLength();
+    }
+
+    /**
+     * 二进制类型保留 SQL Server 原有上限，不随字符串容量调整
+     */
+    @Override
+    public int getMaxVarbinaryLength() {
+        return 8000;
+    }
+
     @Override
     protected String columnType(int sqlTypeCode) {
         return switch (sqlTypeCode) {
