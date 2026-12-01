@@ -103,7 +103,8 @@ public final class AiQueryDialect {
                 this.topics = Collections.unmodifiableSortedMap(effective);
             }
             // Each installed registration is resolved once. Subsequent authorization compares only its digest.
-            this.fingerprint = AiPromptFingerprint.of(new Prompt(JsonUtil.toJSONString(Arrays.asList(displayName, adapter, topics)).toString()));
+            this.fingerprint = AiPromptFingerprint.of(new Prompt(
+                    JsonUtil.toJSONString(Arrays.asList(displayName, adapter, topics, hasDateOverride)).toString()));
         }
 
         public String displayName() { return displayName; }
