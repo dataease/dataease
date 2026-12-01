@@ -77,6 +77,10 @@ final class CalcFieldRegression {
     private final String formula = "[Price] * 2";
 
     AiCalcFieldScene scene(AiDatasourceTools metadata) {
+        return scene(metadata, null);
+    }
+
+    AiCalcFieldScene scene(AiDatasourceTools metadata, AiQueryDialect registeredDialects) {
         var identity = new AiAccess(null, null) {
             @Override public Identity capture() {
                 return new Identity(1L, null, null, new AiDeploymentMode.State(licensed ? AiDeploymentMode.Mode.LICENSED : AiDeploymentMode.Mode.COMMUNITY, "fixture"));
@@ -277,7 +281,7 @@ final class CalcFieldRegression {
             }
         };
         return new AiCalcFieldScene(metadata, access, preview, new DatasetSqlSemanticTools(metadata, registry),
-                new AiQueryDialect(engine, dialectRegistry));
+                registeredDialects == null ? new AiQueryDialect(engine, dialectRegistry) : registeredDialects);
     }
 
     String respond(String mode, int step) throws Exception {
@@ -358,8 +362,8 @@ final class CalcFieldRegression {
                 : frame(Map.of("content", explanation), "stop");
     }
 
-    void verify(AiConversationManage manage, MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, AtomicBoolean secondResourceAllowed) throws Exception {
-        String opening = """
+    static String opening() {
+        return """
                 {"scene":"dataset-calc-field","resourceId":"11","editorId":"calc-301","sql":"","isCross":false,
                  "calcField":{"fieldId":"301","preserveType":true,"dataset":{"pid":"0","isCross":false,
                   "union":[{"currentDs":{"id":"1","datasourceId":"11","type":"db","tableName":"AI_PROBE","info":"{\\"table\\":\\"AI_PROBE\\"}"},
@@ -367,6 +371,10 @@ final class CalcFieldRegression {
                   "allFields":[{"id":"102","datasetTableId":"1","datasourceId":"11","name":"Price","originName":"ID","deType":2,"extField":0,"checked":true,
                   "description":"private-context-value"},{"id":"301","name":"","extField":2,"deType":2,"originName":"","checked":true}]}}}
                 """;
+    }
+
+    void verify(AiConversationManage manage, MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, AtomicBoolean secondResourceAllowed) throws Exception {
+        String opening = opening();
         ToolConversationRegression.verifyTopicTrace(mvc, mode, requests, opening);
         verifyColumnAccess(mvc, mode, requests, opening);
         verifyIndependentOpen(mvc, mode, opening);

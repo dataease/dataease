@@ -2,6 +2,7 @@ package io.dataease.ai.dialect;
 
 import io.dataease.extensions.datasource.vo.DatasourceAiTopic;
 import io.dataease.extensions.datasource.vo.DatasourceAiDialect;
+import io.dataease.extensions.datasource.vo.DatasourceAiTopicCatalog;
 import io.dataease.api.ai.runtime.AiPromptFingerprint;
 import io.dataease.datasource.manage.EngineManage;
 import io.dataease.extensions.datasource.api.PluginManageApi;
@@ -22,7 +23,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public final class AiQueryDialect {
     public static final String INDEPENDENT_PLUGIN = "plugin";
-    private record Registration(DatasourceAiDialect source, Dialect dialect) { }
+    private record Registration(DatasourceAiTopicCatalog source, Dialect dialect) { }
     private final Map<String, Registration> registered = new ConcurrentHashMap<>();
     private final Map<String, Dialect> builtIns = new ConcurrentHashMap<>();
     private static final Dialect CALCITE = new Dialect("Apache Calcite", "calcite");
@@ -51,7 +52,7 @@ public final class AiQueryDialect {
                 return builtIns.computeIfAbsent(type, ignored -> new Dialect(connector.getName(), adapter(type)));
             }
         }
-        var plugin = plugins == null ? null : plugins.queryAiDialect(type);
+        var plugin = plugins == null ? null : plugins.queryAiTopicCatalog(type);
         if (plugin == null) {
             registered.remove(type);
             return UNSPECIFIED;
@@ -60,16 +61,17 @@ public final class AiQueryDialect {
                 ? previous : new Registration(plugin, pluginDialect(type, plugin))).dialect();
     }
 
-    private static Dialect pluginDialect(String type, DatasourceAiDialect plugin) {
+    private static Dialect pluginDialect(String type, DatasourceAiTopicCatalog catalog) {
+        var plugin = catalog.dialect();
         String name = plugin.displayName() == null || plugin.displayName().isBlank() ? type : plugin.displayName().strip();
         if (!plugin.valid()) return new Dialect(name, null);
         String base = adapter(plugin.baseDialect());
         if (base == null) {
             if ((plugin.baseDialect() != null && !plugin.baseDialect().isBlank())
-                    || plugin.identifiers() == null || plugin.date() == null) return new Dialect(name, null);
+                    || !catalog.supportsIndependentDialect()) return new Dialect(name, null);
             base = INDEPENDENT_PLUGIN;
         }
-        return new Dialect(name, base, plugin.identifiers(), plugin.date());
+        return new Dialect(name, base, catalog.topics());
     }
 
     private static String adapter(String type) {
@@ -114,16 +116,7 @@ public final class AiQueryDialect {
         }
 
         public Dialect(String displayName, @Nullable String adapter, @Nullable String identifiers, @Nullable String date) {
-            this(displayName, adapter, legacyTopics(identifiers, date));
-        }
-
-        private static Map<String, DatasourceAiTopic> legacyTopics(String identifiers, String date) {
-            var topics = new TreeMap<String, DatasourceAiTopic>();
-            if (identifiers != null) topics.put("identifiers", new DatasourceAiTopic("identifiers", "引用表名与列名",
-                    "使用物理名称、大小写或限定表名时读。", identifiers));
-            if (date != null) topics.put("date", new DatasourceAiTopic("date", "日期与月份",
-                    "分组自然年月或提取月份数字时读。", date));
-            return topics;
+            this(displayName, adapter, DatasourceAiTopicCatalog.legacy(new DatasourceAiDialect(displayName, adapter, identifiers, date, true)).topics());
         }
 
         public boolean supported() { return adapter != null; }
