@@ -153,7 +153,7 @@ public final class ToolConversationRegression {
             try {
                 var body = JSON.readTree(exchange.getRequestBody()); sent.add(body);
                 authorizations.add(exchange.getRequestHeaders().getFirst("Authorization"));
-                if (mode.get().startsWith("batch-budget-retry-") && sent.size() == 1) {
+                if (mode.get().startsWith("batch-budget-retry-") && sent.size() == (mode.get().equals("batch-budget-retry-candidate") ? 2 : 1)) {
                     exchange.sendResponseHeaders(503, -1);
                     exchange.close();
                     return;

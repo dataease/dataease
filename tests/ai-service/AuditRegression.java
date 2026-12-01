@@ -41,8 +41,17 @@ public final class AuditRegression {
         var failures = new java.util.concurrent.atomic.AtomicInteger();
         var partialReady = new java.util.concurrent.CountDownLatch(1);
         var releasePartial = new java.util.concurrent.CountDownLatch(1);
+        var holdAuditWrite = new java.util.concurrent.atomic.AtomicBoolean();
+        var writing = new java.util.concurrent.CountDownLatch(1);
+        var allowWrite = new java.util.concurrent.CountDownLatch(1);
+        var received = new java.util.concurrent.CountDownLatch(1);
+        var allowResponse = new java.util.concurrent.CountDownLatch(1);
         server.createContext("/v1/chat/completions", exchange -> {
             exchange.getRequestBody().readAllBytes(); sends.incrementAndGet();
+            if ("held-audit-write".equals(mode.get())) {
+                received.countDown();
+                waitFor(allowResponse);
+            }
             if (failures.getAndUpdate(value -> Math.max(0, value - 1)) > 0) {
                 byte[] body = "{\"error\":{\"message\":\"retry-failure-body synthetic-audit-secret\"}}".getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "application/json"); exchange.sendResponseHeaders(503, body.length);
@@ -100,7 +109,25 @@ public final class AuditRegression {
                 public void verify(Identity identity, boolean configurationAccess) { access.verify(identity, configurationAccess); }
                 public AiDeploymentMode.State mode() { return access.mode(); }
             };
-            var audit = new AiAuditManage(em, manager, auditAccess, json);
+            var auditManager = new org.springframework.orm.jpa.JpaTransactionManager(factory) {
+                @Override protected void doBegin(Object transaction, org.springframework.transaction.TransactionDefinition definition) {
+                    if (holdAuditWrite.compareAndSet(true, false)) {
+                        writing.countDown(); waitFor(allowWrite);
+                    }
+                    super.doBegin(transaction, definition);
+                }
+            };
+            var preparing = new java.util.concurrent.CountDownLatch(1);
+            var allowPreparation = new java.util.concurrent.CountDownLatch(1);
+            var auditJson = new ObjectMapper() {
+                @Override public com.fasterxml.jackson.databind.JsonNode readTree(String payload) throws com.fasterxml.jackson.core.JsonProcessingException {
+                    if ("held-audit-preparation".equals(mode.get()) && payload.contains("audit-question")) {
+                        preparing.countDown(); waitFor(allowPreparation);
+                    }
+                    return super.readTree(payload);
+                }
+            };
+            var audit = new AiAuditManage(em, auditManager, auditAccess, auditJson);
             var migration = new io.dataease.listener.sql.AiAuditInit(jdbc, factory, em, manager); migration.execute(); migration.execute();
             var runtime = new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), configuration, policies, keys, transport, json, access, audit);
             beans.addBean("runtime", runtime);
@@ -108,6 +135,48 @@ public final class AuditRegression {
             var retention = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
             retention.put("expectedVersion",retention.path("rowVersion").asLong()); retention.putObject("retention").put("auditDays",45).put("deliveryDays",7);
             if (mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(retention))).andReturn().getResponse().getStatus() != 200) throw new AssertionError("configured audit retention through public settings API");
+            mode.set("held-audit-write"); holdAuditWrite.set(true);
+            var active = invoke(mvc, json, "audit-during-send");
+            try {
+                waitFor(writing);
+                if (!received.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                    throw new AssertionError("A blocked audit insert prevented the counted request from reaching its provider");
+                allowWrite.countDown();
+                String path = "/ai/audit/" + active.path("executionId").asText();
+                boolean visible = false;
+                for (int attempt = 0; attempt < 100 && !visible; attempt++) {
+                    try {
+                        var detail = json.readTree(mvc.perform(get(path)).andReturn().getResponse().getContentAsString());
+                        visible = "RUNNING".equals(detail.at("/entries/0/status").asText()) && "MODEL".equals(detail.at("/entries/0/kind").asText());
+                    } catch (jakarta.servlet.ServletException pending) {
+                        if (!(pending.getCause() instanceof AiErrors.Failure)) throw pending;
+                    }
+                    if (!visible) Thread.sleep(20);
+                }
+                if (!visible) throw new AssertionError("An in-flight model request must be visible before response headers arrive");
+            } finally { allowWrite.countDown(); allowResponse.countDown(); }
+            await(mvc, json, active, "COMPLETED");
+            retention = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
+            retention.put("expectedVersion", retention.path("rowVersion").asLong()).put("requestTimeoutSeconds", 5);
+            mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(retention)));
+            mode.set("held-audit-preparation");
+            int beforePreparation = sends.get();
+            var expired = invoke(mvc, json, "audit-before-send");
+            waitFor(preparing);
+            Thread.sleep(Math.max(0, expired.path("deadline").asLong() - System.currentTimeMillis()) + 100);
+            allowPreparation.countDown();
+            String expiredRun = "/ai/conversations/" + expired.path("sessionId").asText() + "/executions/" + expired.path("executionId").asText();
+            var page = ToolConversationRegression.terminal(mvc, expiredRun);
+            var last = page.path("events").path(page.path("events").size() - 1);
+            var expiredAudit = json.readTree(mvc.perform(get("/ai/audit/" + expired.path("executionId").asText())).andReturn().getResponse().getContentAsString());
+            if (!"timeout".equals(last.path("error").asText()) || last.path("modelRequests").asInt(-1) != 0
+                    || sends.get() != beforePreparation || !expiredAudit.path("entries").isEmpty())
+                throw new AssertionError("Deadline before dispatch must yield zero upstream sends, zero model requests and no MODEL audit entry: " + last);
+            System.out.println("PASS blocked audit write allows upstream dispatch and a RUNNING audit before response headers; deadline during preparation yields 0 sends, 0 counted requests and 0 MODEL entries");
+            mvc.perform(delete("/ai/conversations/" + expired.path("sessionId").asText()));
+            retention = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
+            retention.put("expectedVersion", retention.path("rowVersion").asLong()).put("requestTimeoutSeconds", 60);
+            mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(retention)));
             mode.set("native");
             var previousRequest = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
             org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(new org.springframework.web.context.request.ServletRequestAttributes(new org.springframework.mock.web.MockHttpServletRequest()));
@@ -240,6 +309,10 @@ public final class AuditRegression {
         return json.readTree(mvc.perform(post("/ai/conversations/capabilities/sql.assist").contentType("application/json")
                 .content(json.writeValueAsBytes(Map.of("scene", "sql", "resourceId", "11", "editorId", editor, "sql", "select 1", "text", "audit-question"))))
                 .andReturn().getResponse().getContentAsString());
+    }
+    private static void waitFor(java.util.concurrent.CountDownLatch gate) {
+        try { if (!gate.await(10, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("Timed out waiting for audit test boundary"); }
+        catch (InterruptedException e) { throw new AssertionError(e); }
     }
     private static void await(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json, com.fasterxml.jackson.databind.JsonNode run, String status) throws Exception {
         for (int i = 0; i < 350; i++) {

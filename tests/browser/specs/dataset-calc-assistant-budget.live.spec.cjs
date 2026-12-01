@@ -1,4 +1,8 @@
-const { test, expect } = require("@playwright/test");
+const {
+  test,
+  expect,
+  usePriceDataset,
+} = require("../fixtures/dataset-editor/conversations.cjs");
 const { appendFile } = require("node:fs/promises");
 
 test.skip(
@@ -17,6 +21,7 @@ for (const [scene, probe] of [
       await page.route("**/fixture-api/ai/availability", (route) =>
         route.fulfill({ json: { available: true } })
       );
+      if (scene === "dataset-calc-field") await usePriceDataset(page);
       // The SQL editor needs a SQL node, while the formula editor uses regular tables.
       await page.goto(scene === "dataset-sql" ? "/?sqlNode=1" : "/");
       if (scene === "dataset-sql") {
@@ -42,12 +47,18 @@ for (const [scene, probe] of [
       const started = page.waitForResponse(
         (response) =>
           response.request().method() === "POST" &&
-          /\/executions$/.test(new URL(response.url()).pathname)
+          (/\/executions$/.test(new URL(response.url()).pathname) ||
+            (!response.ok() &&
+              new URL(response.url()).pathname.endsWith("/ai/conversations")))
       );
       await panel.locator("textarea").fill(probe);
       await panel.getByRole("button", { name: "发送", exact: true }).click();
       const admission = await started;
-      expect(admission.ok()).toBeTruthy();
+      const endpoint = new URL(admission.url()).pathname;
+      expect(
+        admission.ok(),
+        "Editor request " + endpoint + " returned HTTP " + admission.status()
+      ).toBeTruthy();
       const { executionId } = await admission.json();
 
       const alert = panel.getByRole("alert");

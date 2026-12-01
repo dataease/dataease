@@ -23,7 +23,7 @@ export interface AiSettings {
   defaultModelId: string | null
   allowSamples: boolean
   requestTimeoutSeconds: number
-  maxModelRequests: number
+  maxModelRequests?: number
   maxInputChars: number
   maxOutputTokens: number
   interactiveConcurrency: number

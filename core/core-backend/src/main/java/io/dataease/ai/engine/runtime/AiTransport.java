@@ -158,8 +158,20 @@ public class AiTransport {
                 AiAdmission.Permit permit = acquire(s, background, deadline, recheck, cancellation, acceptedConversation);
                 try {
                     recheck.run();
-                    if (usage != null) usage.sent();
-                    if (audit != null) capture[0] = audit.begin("MODEL", new String(bytes, java.nio.charset.StandardCharsets.UTF_8), c.key());
+                    Runnable dispatch = () -> {
+                        if (System.currentTimeMillis() >= deadline) throw AiErrors.error("timeout");
+                        if (cancellation.cancelled() || Thread.currentThread().isInterrupted()) throw AiErrors.error("cancelled");
+                        if (usage != null) usage.sent();
+                    };
+                    if (audit == null) dispatch.run();
+                    else {
+                        String input = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+                        if (usage != null) capture[0] = audit.beginModel(input, c.key(), dispatch);
+                        else {
+                            capture[0] = audit.begin("MODEL", input, c.key());
+                            dispatch.run();
+                        }
+                    }
                     var response = bounded(execution.execute(request, bytes), permit, deadline);
                     if (capture[0] == null) return response;
                     return captured(response, capture[0]);

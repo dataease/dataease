@@ -155,29 +155,59 @@ test("a timed-out model answer retains its original formula and retries under th
 
 test("a step limit explains why the answer stopped after a successful model call", async ({ page }) => {
   await serveTurns(page);
-  await page.route("**/executions/e1/events?*", route => route.fulfill({ json: {
-    sessionId: "s1", executionId: "e1", contextVersion: "v1", attemptId: "a1",
-    retryEligible: true, status: "FAILED", cursor: 2,
-    recovery: { stepKind: "MODEL", technicalRetries: 0, corrections: 0 },
-    events: [
-      { sequence: 1, type: "TOOL", tool: {
-        name: "propose_calc_field", callId: "proposal-1", status: "SUCCEEDED",
-        parameters: {name: "更新时间"}, outcome: "INVALID",
-        result: JSON.stringify({status: "INVALID", code: "unsupported_formula_function", function: "DATE_FORMAT"})
-      } },
-      { sequence: 2, type: "FAILED", error: "step_limit", modelRequests: 2, maxModelRequests: 2 }
-    ]
-  }}));
+  await page.route("**/executions/e1/events?*", (route) =>
+    route.fulfill({
+      json: {
+        sessionId: "s1",
+        executionId: "e1",
+        contextVersion: "v1",
+        attemptId: "a1",
+        retryEligible: true,
+        status: "FAILED",
+        cursor: 2,
+        recovery: { stepKind: "MODEL", technicalRetries: 0, corrections: 0 },
+        events: [
+          {
+            sequence: 1,
+            type: "TOOL",
+            tool: {
+              name: "propose_calc_field",
+              callId: "proposal-1",
+              status: "SUCCEEDED",
+              parameters: { name: "更新时间" },
+              outcome: "INVALID",
+              result: JSON.stringify({
+                status: "INVALID",
+                code: "unsupported_formula_function",
+                function: "DATE_FORMAT",
+              }),
+            },
+          },
+          {
+            sequence: 2,
+            type: "FAILED",
+            error: "step_limit",
+            modelRequests: 2,
+            maxModelRequests: 2,
+          },
+        ],
+      },
+    })
+  );
   await page.goto("/");
   const drawer = await openDrawer(page);
   await ask(drawer, "按日期展示更新时间");
   const error = drawer.getByRole("alert");
   await expect(error.locator("strong")).toHaveText("未完成");
-  await expect(error).toContainText("本轮已向模型请求 2 次，达到上限 2 次，无法继续请求。");
+  await expect(error).toContainText(
+    "本轮已向模型请求 2 次，达到上限 2 次，无法继续请求。"
+  );
   await expect(error).not.toContainText(/输出长度|检查服务状态/);
   await drawer.locator(".assistant-process > summary").click();
   await drawer.locator(".tool-step > summary").click();
-  await expect(drawer.locator(".tool-detail")).toContainText("计算字段助手暂不支持函数 DATE_FORMAT。");
+  await expect(drawer.locator(".tool-detail")).toContainText(
+    "计算字段助手暂不支持函数 DATE_FORMAT。"
+  );
   await expect(button(error, "重试")).toBeEnabled();
 });
 
@@ -959,7 +989,9 @@ test("rejected HTTP admission shows the public reason and request ID in the copi
   await error.getByText("诊断详情", { exact: true }).click();
   await button(error, "复制诊断信息").click();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
-  expect(copied).toContain("请求编号（用于查询本次接口请求的日志）：" + requestId);
+  expect(copied).toContain(
+    "请求编号（用于查询本次接口请求的日志）：" + requestId
+  );
   expect(copied).not.toContain("执行编号");
   expect(copied).toContain("编辑版本已更新");
   expect(copied).not.toContain("internal-fixture-only");
@@ -1167,6 +1199,7 @@ test("stopping a pending manual retry records that attempt and the next retry ha
   }
   await expect.poll(() => keys.length, { timeout: 4000 }).toBe(3);
   await expect(button(drawer, "核对同次提交")).toBeEnabled();
+  await expect(drawer.getByRole("alert")).toContainText("重试提交：受理结果尚未确认");
   await expect(button(drawer, "发送")).toHaveCount(0);
   offline = false;
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
@@ -1231,9 +1264,32 @@ test("a definite retry rejection has its own copyable public reason and request 
   await error.getByText("诊断详情", { exact: true }).click();
   await button(error, "复制诊断信息").click();
   const info = await page.evaluate(() => navigator.clipboard.readText());
-  expect(info).toContain("重试请求编号（用于查询重试提交的日志）：" + requestId);
+  expect(info).toContain(
+    "重试请求编号（用于查询重试提交的日志）：" + requestId
+  );
   expect(info).toContain("这次重答的上下文已更新。");
   expect(info).not.toContain("hidden-retry-detail");
+
+  await page.route("**/e1/retry?*", (route) =>
+    route.fulfill({
+      status: 403,
+      json: {
+        category: "FORBIDDEN",
+        messageKey: "i18n_ai_forbidden",
+        msg: "当前无权重试。",
+        requestId,
+      },
+    })
+  );
+  await button(error, "重试").click();
+  await expect(error.locator("strong")).toHaveText("重试提交失败");
+  await error.getByText("诊断详情", { exact: true }).click();
+  await button(error, "复制诊断信息").click();
+  const denied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(denied).toContain(
+    "重试请求编号（用于查询重试提交的日志）：" + requestId
+  );
+  expect(denied).not.toContain("执行编号");
 });
 
 test("a clarification after retry keeps the selected suggestion as its basis", async ({

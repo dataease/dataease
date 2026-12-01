@@ -121,7 +121,9 @@ public final class TaskRegression {
                 if (!sceneAllowed.get() || !Objects.equals(io.dataease.permission.util.V3UserUtil.getUid(), 1L)) throw io.dataease.ai.support.AiErrors.error("forbidden");
             }
             public io.dataease.api.ai.conversation.AiConversationDtos.Result result(Context context, String text, List<io.dataease.api.ai.conversation.AiConversationDtos.Tool> tools, String editor, String draft) {
-                if (text.isEmpty())
+                boolean approved = "retain-budget-candidate".equals(context.instruction()) && tools.stream()
+                        .anyMatch(tool -> "inspect".equals(tool.name()) && "SUCCEEDED".equals(tool.status()));
+                if (text.isEmpty() && !approved)
                     return new io.dataease.api.ai.conversation.AiConversationDtos.Result("EXPLANATION", "", null, context.resourceId(), context.resourceName(), context.revision(), editor, draft);
                 return new io.dataease.api.ai.conversation.AiConversationDtos.Result("SQL_SUGGESTION", text, "select 1", context.resourceId(), context.resourceName(), context.revision(), editor, draft);
             }
@@ -275,7 +277,8 @@ public final class TaskRegression {
                 followed.set(questions == 1 && messages.contains("durable answer") && candidate);
             }
             if (modelRequest.path("messages").toString().contains("state-save-failure")) { stateSends.incrementAndGet(); failCommit.set(true); }
-            if (modelRequest.path("messages").toString().contains("authorized_table") && continuationFailures.getAndUpdate(value -> Math.max(0, value - 1)) > 0) {
+            if (modelRequest.path("messages").toString().contains("authorized_table") && (modelRequest.path("messages").toString().contains("retain-budget-candidate")
+                    || continuationFailures.getAndUpdate(value -> Math.max(0, value - 1)) > 0)) {
                 exchange.sendResponseHeaders(503, -1); exchange.close(); return;
             }
             boolean needsTool = modelRequest.has("tools") && !modelRequest.path("messages").toString().contains("authorized_table");
@@ -423,6 +426,15 @@ public final class TaskRegression {
             if (!closedDenied) throw new AssertionError("closed conversation is never recreated from persisted task");
             int beforeTools = executed.get();
             toolsOn.set(true);
+            budget(configMvc, json, 2);
+            var retain = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(request);
+            retain.put("submissionKey", "retain-budget-candidate").put("text", "budget-retain").put("sql", "retain-budget-candidate");
+            var accepted = json.readTree(mvc.perform(post("/ai/tasks").contentType("application/json")
+                    .content(json.writeValueAsBytes(retain))).andReturn().getResponse().getContentAsString());
+            var retained = await(mvc, json, "/ai/tasks/" + accepted.path("taskId").asText(), "COMPLETED");
+            if (!"select 1".equals(retained.at("/result/sql").asText()) || budgetSends.get("budget-retain") != 2)
+                throw new AssertionError("Last-send 503 must deliver the already validated candidate using exactly two model requests");
+            budget(configMvc, json, 12);
             for (var failure : Map.of("background-batch", "tool_batch_limit", "background-repeat", "duplicate_tool_call",
                     "oversized-result", "tool_result_limit").entrySet()) {
                 int before = executed.get();

@@ -30,7 +30,7 @@ const identifiers = computed(() =>
 )
 const retryReason = computed(() =>
   props.issue.retryMessage
-    ? t('ai_conversation.retry_failed', { reason: props.issue.retryMessage })
+    ? t('ai_conversation.retry_submission', { reason: props.issue.retryMessage })
     : ''
 )
 const { toClipboard } = useClipboard()
