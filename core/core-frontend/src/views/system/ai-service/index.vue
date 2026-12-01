@@ -767,10 +767,12 @@ onMounted(load)
   }
 
   .ed-message-box__headerbtn {
-    top: 20px;
-    right: 24px;
-    width: 16px;
-    height: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    top: 14px;
+    right: 18px;
+    font-size: var(--ed-message-close-size, 16px);
   }
 
   .ed-message-box__content {
