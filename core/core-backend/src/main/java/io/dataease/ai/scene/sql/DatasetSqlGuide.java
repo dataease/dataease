@@ -29,12 +29,14 @@ final class DatasetSqlGuide {
             var topic = arguments.get("topic");
             String example = EXAMPLES.get(topic);
             var dialect = dialects.resolve(source.type(), scope.isCross());
-            if (!dialect.supported()) return AiToolProtocol.result(unsupported(dialect));
+            if (!dialect.canGenerateDraft()) return AiToolProtocol.result(unsupported(dialect));
 
             var guide = new LinkedHashMap<String, String>();
             guide.put("dialect", dialect.displayName());
             guide.put("topic", topic);
+            if (dialect.modelOnly()) guide.put("status", "NO_DIALECT_REFERENCE");
             if (example == null) {
+                if (dialect.modelOnly()) return AiToolProtocol.result(guide);
                 var article = dialect.topics().get(topic);
                 if (article == null) throw AiErrors.error("invalid");
                 // Retain the two legacy response keys. Other IDs can coincide with metadata keys.

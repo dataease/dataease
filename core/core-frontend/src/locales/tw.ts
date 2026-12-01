@@ -40,6 +40,7 @@ export default {
     new_formula: '另寫公式',
     replace_formula: '用這項建議取代目前公式？',
     detail_pass: '預覽校驗通過',
+    calc_manual_validation_required: '公式尚未驗證。套用至草稿後，請手動驗證。',
     calc_sql_manual: '請先儲存自訂 SQL 節點及其參數，或使用計算欄位編輯器的手動驗證。',
     no_preview_rows: '預覽未傳回資料列，無法驗證明細公式。',
     empty_preview: '預覽查詢成功，未傳回資料列。請在有資料時核對計算結果。',

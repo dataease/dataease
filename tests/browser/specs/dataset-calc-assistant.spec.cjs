@@ -188,6 +188,61 @@ test("an aggregate placeholder explains chart verification and allows explicit a
   expect(await page.evaluate(() => window.saved)).toBeUndefined();
 });
 
+test("an unverified plugin formula can be applied to the draft and manually validated", async ({
+  page,
+}) => {
+  const expression = "MONTH([orders_id])";
+  const boundExpression = "MONTH([orders1])";
+  const validation = "MANUAL_VALIDATION_REQUIRED";
+  const label = "公式尚未校验。应用到草稿后，请点击「校验」。";
+  const state = await backend(page, {
+    expression,
+    boundExpression,
+    validation,
+    events: [
+      {
+        type: "TOOL",
+        sequence: 1,
+        tool: {
+          callId: "proposal",
+          name: "propose_calc_field",
+          status: "SUCCEEDED",
+          parameters: { expression },
+          outcome: validation,
+        },
+      },
+    ],
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "新建计算字段", exact: true }).click();
+  const drawer = page.locator(".calc-field-drawer");
+  await drawer.getByRole("button", { name: "计算字段助手" }).click();
+  await ask(drawer.getByRole("complementary"), "生成月份公式");
+  await expect(drawer.locator(".suggestion-heading")).toContainText(label);
+  await drawer.locator(".assistant-process > summary").click();
+  await expect(drawer.locator(".tool-step > summary")).toContainText(label);
+  await expect(drawer.getByText("预览校验通过", { exact: true })).toHaveCount(0);
+  await expect(drawer.locator(".cm-content")).toHaveText("");
+  await drawer.getByRole("button", { name: "应用到当前草稿" }).click();
+  await expect(drawer.locator(".cm-content")).toHaveText(expression);
+  expect(state.checks).toBe(1);
+  const manualPreviews = () =>
+    page.evaluate(() =>
+      (window.previewRequests ?? []).filter((request) => request.previewFieldId)
+    );
+  expect(await manualPreviews()).toHaveLength(0);
+  await page.evaluate(() => {
+    window.manualPreviewValidation = "DETAIL_PASS";
+  });
+  await drawer.getByRole("button", { name: "校验", exact: true }).click();
+  await expect(page.getByText("字段表达式校验成功")).toBeVisible();
+  const [preview] = await manualPreviews();
+  expect(
+    preview.allFields.find((f) => f.id === preview.previewFieldId).originName
+  ).toBe(boundExpression);
+  expect(await page.evaluate(() => window.saved)).toBeUndefined();
+});
+
 test("manual aggregate validation reports the chart check for the current field", async ({
   page,
 }) => {

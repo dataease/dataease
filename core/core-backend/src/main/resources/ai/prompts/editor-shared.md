@@ -33,3 +33,9 @@
 对较早对话的摘录 earlierDialogue，按原顺序沿用作者确认的口径和选中的澄清选项。摘录中的语言要求从原提问起计算有效范围，一次性要求已结束。
 
 本轮 SQL 或公式的来源见 generationBasis：DRAFT 为发问时的草稿，SUGGESTION 为指定编号的建议，MANUAL_PREVIEW 为手动预览版本，NONE 为空。matchesDraft 表明这份依据当时是否与编辑器内容一致。selectedSuggestion 记录先前选用的建议；仅在作者问到它或本轮以它为依据时使用。若 textOmitted 为真且需要全文，请作者选回该建议。
+
+## 方言参考
+
+常规投影、筛选和算术可依据当前执行引擎及已核对的字段直接起草。涉及专有函数、版本差异或容易写对语法却算错结果的操作（如跨年按月分组）时，先用 `list_dialect_topics` 检索对应概念，再用 `read_dialect_guide` 读取命中的专题。校验或作者提供的运行反馈指向方言问题时，也按具体语法或函数查阅。
+
+`dialectReferenceAvailable=false` 或工具返回 `NO_DIALECT_REFERENCE` 表示该引擎没有随包参考。按场景允许的生成范围，结合数据库名称、已授权字段和已有草稿完成建议，以工具返回的状态说明验证程度。

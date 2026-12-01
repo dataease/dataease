@@ -67,8 +67,11 @@ public final class AiQueryDialect {
         if (!plugin.valid()) return new Dialect(name, null);
         String base = adapter(plugin.baseDialect());
         if (base == null) {
-            if ((plugin.baseDialect() != null && !plugin.baseDialect().isBlank())
-                    || !catalog.supportsIndependentDialect()) return new Dialect(name, null);
+            if (plugin.baseDialect() != null && !plugin.baseDialect().isBlank()) return new Dialect(name, null);
+            if (!catalog.supportsIndependentDialect()) {
+                boolean noReference = plugin.identifiers() == null && plugin.date() == null;
+                return new Dialect(name, null, Map.of(), noReference);
+            }
             base = INDEPENDENT_PLUGIN;
         }
         return new Dialect(name, base, catalog.topics());
@@ -87,11 +90,17 @@ public final class AiQueryDialect {
         private final String adapter;
         private final String fingerprint;
         private final boolean hasDateOverride;
+        private final boolean modelOnly;
         private final Map<String, DatasourceAiTopic> topics;
 
         public Dialect(String displayName, @Nullable String adapter, Map<String, DatasourceAiTopic> pluginTopics) {
+            this(displayName, adapter, pluginTopics, false);
+        }
+
+        private Dialect(String displayName, @Nullable String adapter, Map<String, DatasourceAiTopic> pluginTopics, boolean modelOnly) {
             this.displayName = displayName;
             this.adapter = adapter;
+            this.modelOnly = modelOnly;
             var overrides = new TreeMap<>(pluginTopics);
             this.hasDateOverride = overrides.containsKey("date");
             var base = adapter == null || INDEPENDENT_PLUGIN.equals(adapter) ? Map.<String, DatasourceAiTopic>of() : DialectTopics.builtIn(adapter);
@@ -104,7 +113,7 @@ public final class AiQueryDialect {
             }
             // Each installed registration is resolved once. Subsequent authorization compares only its digest.
             this.fingerprint = AiPromptFingerprint.of(new Prompt(
-                    JsonUtil.toJSONString(Arrays.asList(displayName, adapter, topics, hasDateOverride)).toString()));
+                    JsonUtil.toJSONString(Arrays.asList(displayName, adapter, topics, hasDateOverride, modelOnly)).toString()));
         }
 
         public String displayName() { return displayName; }
@@ -121,6 +130,8 @@ public final class AiQueryDialect {
         }
 
         public boolean supported() { return adapter != null; }
+        public boolean modelOnly() { return modelOnly; }
+        public boolean canGenerateDraft() { return supported() || modelOnly; }
 
         @Nullable public String identifiers() { return body(topics(), "identifiers"); }
 

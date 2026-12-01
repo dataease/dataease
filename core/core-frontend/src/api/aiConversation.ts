@@ -40,6 +40,7 @@ export interface AiCalcFieldSuggestion {
     | 'DETAIL_PASS'
     | 'NO_PREVIEW_ROWS'
     | 'AGGREGATE_PLACEHOLDER'
+    | 'MANUAL_VALIDATION_REQUIRED'
     | 'INVALID'
     | 'PREVIEW_FAILED'
   reason?:

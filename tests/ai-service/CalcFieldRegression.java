@@ -341,6 +341,7 @@ final class CalcFieldRegression {
             case "calc-unit-literal" -> "[Amount #102 #303] * [Rate]";
 
             case "calc-join" -> "[Other] + [Price]";
+            case "calc-legacy" -> "EXTRACT(MONTH FROM [Order date])";
             case "calc-mysql" -> step == 1 ? "EXTRACT(MONTH FROM [Order date])" : "MONTH([Order date])";
             case "calc-date-override" -> ("pg".equals(ordersPlugin.getAiSqlBaseDialect()) ? "MONTH([Order date])"
                     : "EXTRACT(MONTH FROM [Order date])") + " + [Previous month]";
@@ -1154,6 +1155,7 @@ final class CalcFieldRegression {
         ((com.fasterxml.jackson.databind.node.ObjectNode) noTables.at("/calcField/dataset")).putArray("union");
         expectManualValidation(mvc, noTables.toString(), "calc_canvas_manual");
         if (!requests.isEmpty()) throw new AssertionError("Unsupported editor scope reached the model");
+        verifyModelOnlyDialect(mvc, mode, requests, opening);
         record Example(String source, boolean cross, String dialect) {}
         for (var example : List.of(new Example("mysql", false, "mysql"), new Example("mysql", true, "calcite"),
                 new Example("API", false, "mysql"), new Example("orders-plugin", false, "calcite"),
@@ -1257,6 +1259,45 @@ final class CalcFieldRegression {
         connector = "mysql";
         ordersPlugin.setAiSqlBaseDialect("calcite");
         previewMode = "";
+    }
+
+    private void verifyModelOnlyDialect(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening) throws Exception {
+        connector = "orders-plugin";
+        ordersPlugin.setAiSqlBaseDialect(null);
+        mode.set("calc-legacy");
+        String input = opening.replace("Price", "Order date");
+        int previousPreviews = previews.get();
+        var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(input))
+                .andReturn().getResponse().getContentAsByteArray());
+        String run = start(mvc, session, "Draft the month of the order date");
+        var candidate = terminal(mvc, run).at("/result/calcField");
+        if (!"MANUAL_VALIDATION_REQUIRED".equals(candidate.path("validation").asText())
+                || !"EXTRACT(MONTH FROM [102])".equals(candidate.path("boundExpression").asText())
+                || !requests.getFirst().at("/messages/0/content").asText().contains("\"dialectReferenceAvailable\":false"))
+            throw new AssertionError("Expected a bound plugin draft awaiting manual validation: " + candidate);
+        assertPrivateBindingAbsent(requests);
+        byte[] apply = JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
+                "draftVersion", session.path("draftVersion").asText()));
+        var checked = JSON.readTree(mvc.perform(post(run + "/check-application").contentType(MediaType.APPLICATION_JSON)
+                .content(apply)).andReturn().getResponse().getContentAsByteArray());
+        if (!candidate.equals(checked.path("calcField"))) throw new AssertionError("Unverified plugin draft could not be applied");
+        writable.set(false);
+        try {
+            mvc.perform(post(run + "/check-application").contentType(MediaType.APPLICATION_JSON).content(apply));
+            throw new AssertionError("Revoked dataset access allowed application of a manual draft");
+        } catch (jakarta.servlet.ServletException revoked) {
+            if (!(revoked.getCause() instanceof AiErrors.Failure failure) || !"forbidden".equals(failure.safeCode())) throw revoked;
+        } finally { writable.set(true); }
+
+        requests.clear();
+        mode.set("calc-invalid");
+        session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(input))
+                .andReturn().getResponse().getContentAsByteArray());
+        candidate = terminal(mvc, start(mvc, session, "Use a missing field")).at("/result/calcField");
+        if (!"INVALID".equals(candidate.path("validation").asText()) || candidate.hasNonNull("boundExpression"))
+            throw new AssertionError("An unavailable reference became an applicable plugin draft");
+        if (previews.get() != previousPreviews) throw new AssertionError("Unadapted plugin received an automatic formula preview");
+        mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
     }
 
     private static void expectManualValidation(MockMvc mvc, String opening, String code) throws Exception {

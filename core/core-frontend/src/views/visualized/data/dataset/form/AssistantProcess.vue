@@ -51,6 +51,8 @@ const verdict = (tool: AiConversationTool) => {
       return tr('empty_preview')
     case 'AGGREGATE_PLACEHOLDER':
       return tr('aggregate_placeholder')
+    case 'MANUAL_VALIDATION_REQUIRED':
+      return tr('calc_manual_validation_required')
     case 'NOT_RUN':
       return tr('unrun_sql')
     case 'CLARIFY_ROLE':
