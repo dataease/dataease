@@ -264,6 +264,7 @@ def main():
             commands[1] = [*java, '-cp', classpath, 'io.dataease.ai.TaskProgressRegression', 'metadata']
         if args.recovery_tools:
             commands.append([*java, '-cp', classpath, 'io.dataease.ai.CalcFieldPreviewRegression'])
+            commands.append([*java, '-cp', classpath, 'io.dataease.ai.H2DialectRegression'])
             commands.append([*java, '-cp', classpath, 'io.dataease.ai.PluginJarDialectRegression'])
         if args.task_structure:
             commands.append([*java, '-cp', classpath, 'io.dataease.ai.TaskStructureNodeRegression'])
