@@ -2521,6 +2521,7 @@ const getMenuList = (val: boolean, data?: any) => {
       padding: 24px;
       margin: 24px;
       background: #fff;
+      border-radius: 6px;
       height: calc(100vh - 200px);
 
       .search-operate {
