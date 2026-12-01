@@ -1,15 +1,37 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getConversationToolDetail } from '@/api/aiConversation'
+import { parseToolResult } from './assistantProcess'
 import { useI18n } from '@/hooks/web/useI18n'
 
-const props = defineProps<{ sessionId: string; executionId: string; sequence: number }>()
+const props = defineProps<{
+  result?: string
+  sessionId?: string
+  executionId?: string
+  sequence?: number
+}>()
 const emit = defineEmits<{ (event: 'detail-error', error: unknown): void }>()
 const { t } = useI18n()
-const result = ref('')
+const fetched = ref('')
+const raw = computed(() => props.result ?? fetched.value)
+const parsed = computed(() => parseToolResult(raw.value))
+const rejectedFunction = computed(() => {
+  const value = parsed.value
+  if (
+    value &&
+    typeof value === 'object' &&
+    'code' in value &&
+    value.code === 'unsupported_formula_function' &&
+    'function' in value &&
+    typeof value.function === 'string'
+  )
+    return value.function
+  return undefined
+})
 const failed = ref(false)
 const read = new AbortController()
 onMounted(async () => {
+  if (!props.sequence || !props.sessionId || !props.executionId) return
   try {
     const tool = await getConversationToolDetail(
       props.sessionId,
@@ -18,12 +40,7 @@ onMounted(async () => {
       read.signal
     )
     if (read.signal.aborted) return
-    const value = tool.result ?? ''
-    try {
-      result.value = JSON.stringify(JSON.parse(value), null, 2)
-    } catch {
-      result.value = value
-    }
+    fetched.value = tool.result ?? ''
   } catch (error) {
     if (read.signal.aborted) return
     failed.value = true
@@ -34,13 +51,22 @@ onBeforeUnmount(() => read.abort())
 </script>
 
 <template>
-  <pre v-if="result">{{ result }}</pre>
+  <template v-if="raw">
+    <p v-if="rejectedFunction">
+      {{ t('ai_conversation.unsupported_formula_function', { name: rejectedFunction }) }}
+    </p>
+    <pre>{{ typeof parsed === 'string' ? parsed : JSON.stringify(parsed, null, 2) }}</pre>
+  </template>
   <span v-else role="status">{{
     t(failed ? 'ai_conversation.failed' : 'ai_conversation.tool_running')
   }}</span>
 </template>
 
 <style scoped>
+p {
+  margin: 0 0 4px;
+}
+
 pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

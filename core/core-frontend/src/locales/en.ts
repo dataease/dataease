@@ -1,11 +1,28 @@
 export default {
   ai_conversation: {
+    model_request_limit:
+      'This answer used {used} model requests and reached its limit of {limit}. No further request can be sent.',
+    diagnostic_execution: 'Execution ID (for the AI execution audit): {id}',
+    diagnostic_request: 'Request ID (for the server log of this request): {id}',
+    diagnostic_retry_request: 'Retry request ID (for the server log of the retry submission): {id}',
+    retry_failed: 'Retry submission failed: {reason}',
     diagnostic_details: 'Diagnostic details',
     resize_panel: 'Resize assistant panel',
     copy_code: 'Copy code',
     copy_sql: 'Copy SQL',
     copy_code_failed: 'Copy failed',
     progress_step: 'Progress interrupted',
+    input_step: 'Input preparation stopped',
+    output_step: 'Output processing stopped',
+    tool_protocol_step: 'Tool call validation failed',
+    tool_result_step: 'Tool result processing stopped',
+    model_interrupted: 'Model call interrupted',
+    provider_authentication:
+      'The model service rejected authentication. Ask your AI service administrator to check the API key and access permissions for this model.',
+    input_limit:
+      'The input exceeds the length limit. Shorten the question or its reference material and try again.',
+    output_limit: 'The output exceeds the length limit. Ask for a shorter answer and try again.',
+    timeout: 'This execution timed out before the answer was complete.',
     model_step: 'Model call failed',
     tool_step: 'Tool execution failed',
     execution_step: 'Answer failed',
@@ -53,6 +70,7 @@ export default {
     aggregate_placeholder: 'Verify the aggregate result in a chart',
     calc_failed: 'Preview validation failed',
     copy_formula: 'Copy formula',
+    unsupported_formula_function: 'The calculated field assistant does not support {name}.',
     invalid_formula: 'Check the field references, functions and formula syntax.',
     formula_execution_failed:
       'The data source could not evaluate this formula. Check its function arguments, types and arithmetic.',
@@ -351,6 +369,11 @@ export default {
       'The model reached its output length limit. The response was truncated and is incomplete. Request a shorter answer or ask an administrator to increase the output limit before retrying.',
     failure_unsupported: 'This model option or capability is not supported.',
     failure_output_limit: 'Requested output exceeds the system limit.',
+    failure_tool_batch_limit:
+      'The model requested too many tool calls in one reply. Processing stopped.',
+    failure_duplicate_tool_call: 'The model repeated a tool call. Processing stopped.',
+    failure_tool_result_limit:
+      'Tool results exceeded the size limit. Narrow the scope of the request and try again.',
     failure_step_limit:
       'The assistant reached the step limit before it could complete this request.',
     failure_input_limit: 'Final input exceeds the system limit.',
@@ -540,6 +563,9 @@ export default {
     samples_hint: 'Confirm each interactive call. Background tasks never send samples.',
     limits: 'Invocation limits',
     limits_summary: 'Timeout {timeout}s · Interactive {interactive} · Background {background}',
+    maxModelRequests: 'Maximum model requests per question',
+    model_requests_hint:
+      'Each request sent to the model counts once, including technical retries. Multiple tool calls in one response use no additional requests.',
     requestTimeoutSeconds: 'Request timeout (seconds)',
     length_follow_model: 'Follow model',
     length_custom: 'Custom limit',

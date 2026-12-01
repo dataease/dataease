@@ -177,6 +177,7 @@ async function backend(page, options = {}) {
           events: [{
             sequence: 1,
             type: "FAILED",
+            ...state.failed,
             error: state.failed.error ?? "model_unavailable",
           }],
         });
@@ -382,17 +383,65 @@ test("availability and reauthorization control the editor entry and application"
   expect(state.checks).toBe(1);
   await assertUnrun(page, state);
 });
+for (const [code, stage, reason] of [
+  ["tool_batch_limit", "工具调用校验未通过", "单次模型回复中的工具调用数量超过限制"],
+  ["duplicate_tool_call", "工具调用校验未通过", "模型重复请求了相同的工具调用"],
+  ["tool_result_limit", "工具结果处理未完成", "工具返回的数据超过大小限制"],
+  ["input_limit", "输入准备未完成", "本轮输入超过长度限制"],
+  ["output_limit", "输出处理未完成", "本轮输出超过长度限制"],
+  ["response_truncated", "输出处理未完成", "回答已被截断"],
+  ["timeout", "模型调用失败", "本轮执行超过允许的时间"],
+  ["upstream_failed", "模型调用阶段中断", "尚未确认具体原因"],
+  ["step_limit", "未完成", "本轮已向模型请求 3 次，达到上限 3 次"],
+]) {
+  test("SQL assistant identifies the phase and cause of " + code, async ({ page }) => {
+    await backend(page, { failed: {error: code, modelRequests: 3, maxModelRequests: 3} });
+    await enter(page);
+    await expand(page);
+    await ask(page);
+    const alert = control(page, "panel").getByRole("alert");
+    await expect(alert.locator("strong")).toHaveText(stage);
+    await expect(alert).toContainText(reason);
+  });
+}
+
+test("authentication failure directs the SQL author to the administrator and copies a standalone diagnostic", async ({ page, context }) => {
+  await backend(page, { failed: { error: "provider_authentication", text: "private-model-payload" } });
+  await enter(page);
+  await expand(page);
+  await ask(page);
+  const alert = control(page, "panel").getByRole("alert");
+  await expect(alert).toContainText("模型服务拒绝认证，请联系 AI 服务管理员核对该模型的 API Key 和访问权限。");
+  await expect(alert.locator("strong")).toHaveText("模型调用失败");
+  const copy = alert.getByRole("button", {name: "复制诊断信息"});
+  await expect(copy).toBeHidden();
+  await alert.getByText("诊断详情", { exact: true }).click();
+  await expect(alert).toContainText("执行编号（用于查询 AI 执行审计）");
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await copy.click();
+  const blank = await context.newPage();
+  await blank.setContent('<textarea aria-label="诊断记录"></textarea>');
+  const record = blank.getByRole("textbox", { name: "诊断记录" });
+  await record.press("ControlOrMeta+v");
+  const diagnostic = await record.inputValue();
+  expect(diagnostic).toContain("SQL 助手");
+  expect(diagnostic).toContain("模型调用失败");
+  expect(diagnostic).toContain("模型服务拒绝认证");
+  expect(diagnostic).toContain("执行编号（用于查询 AI 执行审计）：run-session-1");
+  expect(diagnostic).not.toContain("private-model-payload");
+});
+
 test("failed and stopped executions preserve the active draft", async ({
   page,
 }) => {
-  const state = await backend(page, { failed: true });
+  const state = await backend(page, { failed: { error: "model_unavailable" } });
   await enter(page);
   await expand(page);
   await ask(page);
   const error = control(page, "panel").getByRole("article").getByRole("alert");
   await expect(error).toContainText("模型调用失败");
   await expect(error).toContainText("模型未配置、已停用或不可用");
-  await expect(error.getByRole("button", {name: "复制诊断信息"})).toBeVisible();
+  await expect(error.getByRole("button", {name: "复制诊断信息"})).toBeHidden();
   await expect(control(page, "apply")).toHaveCount(0);
   state.failed = false;
   state.slow = true;

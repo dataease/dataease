@@ -132,7 +132,8 @@ public class AiDatasourceTools {
         authorize(scope);
         var request = new DatasetTableDTO(); request.setDatasourceId(Long.valueOf(scope.resourceId()));
         var result = datasources.getTables(request);
-        if (result == null || result.size() > 256) throw AiErrors.error("output_limit");
+        if (result == null) throw AiErrors.error("upstream_failed");
+        if (result.size() > 256) throw AiErrors.error("tool_result_limit");
         authorize(scope);
         return result;
     }
@@ -157,7 +158,8 @@ public class AiDatasourceTools {
         var fields = datasources.getTableField(new DatasetTableFieldRequest(Long.valueOf(scope.resourceId()), table));
         active.run();
         authorize(scope);
-        if (fields == null || fields.size() > 256) throw AiErrors.error("output_limit");
+        if (fields == null) throw AiErrors.error("upstream_failed");
+        if (fields.size() > 256) throw AiErrors.error("tool_result_limit");
         return fields.stream().map(field -> safe(field.getOriginName() == null ? field.getName() : field.getOriginName(), 256)).toList();
     }
     public TableFields fields(Scope scope, String table) {
@@ -203,7 +205,7 @@ public class AiDatasourceTools {
         scope.turnCatalog.fields.remove(table);
         var fields = catalog.fields(table);
         authorize(scope);
-        if (fields == null) throw AiErrors.error("output_limit");
+        if (fields == null) throw AiErrors.error("upstream_failed");
         var selected = fields.stream()
                 .filter(field -> names.contains(Objects.toString(field.getOriginName(), field.getName())))
                 .toList();
@@ -211,7 +213,8 @@ public class AiDatasourceTools {
     }
 
     private TableFields projectFields(String table, List<TableField> fields, boolean nativeType) {
-        if (fields == null || fields.size() > 256) throw AiErrors.error("output_limit");
+        if (fields == null) throw AiErrors.error("upstream_failed");
+        if (fields.size() > 256) throw AiErrors.error("tool_result_limit");
         return new TableFields(table, fields.stream().map(field -> new Field(
                 safe(field.getOriginName() == null ? field.getName() : field.getOriginName(), 256),
                 safe(nativeType && field.getFieldType() != null && !field.getFieldType().isBlank() ? field.getFieldType() : field.getType(), 128), safe(field.getName(), 512))).toList());
@@ -254,7 +257,7 @@ public class AiDatasourceTools {
     }
     private String safe(String value, int limit) {
         if (value == null) return "";
-        if (value.length() > limit) throw AiErrors.error("output_limit");
+        if (value.length() > limit) throw AiErrors.error("tool_result_limit");
         return value;
     }
     private DatasourceDTO load(String resourceId) {

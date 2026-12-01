@@ -6,11 +6,13 @@ import jakarta.validation.constraints.*;
 import jakarta.validation.Valid;
 import lombok.Getter;
 import lombok.Setter;
+import java.math.BigDecimal;
 import java.util.List;
 
 /** 管理 HTTP 契约不包含 Spring AI 对象、密文或凭据摘要。 */
 public final class AiConfigDtos {
     private AiConfigDtos() { }
+    public static final int DEFAULT_MAX_MODEL_REQUESTS = 12;
     @Getter @Setter
     public static class Candidate {
         @JsonSerialize(using = ToStringSerializer.class)
@@ -44,7 +46,15 @@ public final class AiConfigDtos {
             boolean allowSamples, int requestTimeoutSeconds, int maxInputChars, int maxOutputTokens,
             int interactiveConcurrency, int backgroundConcurrency, long revision, long rowVersion,
             long persistedRevision, long appliedRevision, String runtimeState, boolean organizationPolicyAvailable,
-            TaskScheduling taskScheduling, Recovery recovery, Retention retention) {
+            TaskScheduling taskScheduling, Recovery recovery, Retention retention, int maxModelRequests) {
+        public Settings(boolean enabled, Long defaultModelId, boolean allowSamples, int requestTimeoutSeconds, int maxInputChars,
+                int maxOutputTokens, int interactiveConcurrency, int backgroundConcurrency, long revision, long rowVersion,
+                long persistedRevision, long appliedRevision, String runtimeState, boolean organizationPolicyAvailable,
+                TaskScheduling taskScheduling, Recovery recovery, Retention retention) {
+            this(enabled, defaultModelId, allowSamples, requestTimeoutSeconds, maxInputChars, maxOutputTokens, interactiveConcurrency,
+                    backgroundConcurrency, revision, rowVersion, persistedRevision, appliedRevision, runtimeState, organizationPolicyAvailable,
+                    taskScheduling, recovery, retention, DEFAULT_MAX_MODEL_REQUESTS);
+        }
         public Settings(boolean enabled, Long defaultModelId, boolean allowSamples, int requestTimeoutSeconds, int maxInputChars,
                 int maxOutputTokens, int interactiveConcurrency, int backgroundConcurrency, long revision, long rowVersion,
                 long persistedRevision, long appliedRevision, String runtimeState, boolean organizationPolicyAvailable, TaskScheduling taskScheduling, Recovery recovery) {
@@ -71,7 +81,14 @@ public final class AiConfigDtos {
             @JsonSerialize(using = ToStringSerializer.class) Long defaultModelId, @NotNull Boolean allowSamples,
             @Min(5) @Max(300) int requestTimeoutSeconds, @Min(0) int maxInputChars,
             @Min(0) int maxOutputTokens, @Min(1) @Max(20) int interactiveConcurrency,
-            @Min(1) @Max(20) int backgroundConcurrency, String impactToken, @Valid TaskScheduling taskScheduling, @Valid Recovery recovery, @Valid Retention retention) {
+            @Min(1) @Max(20) int backgroundConcurrency, String impactToken, @Valid TaskScheduling taskScheduling, @Valid Recovery recovery, @Valid Retention retention,
+            @Min(1) @Max(Integer.MAX_VALUE) @Digits(integer = 10, fraction = 0) BigDecimal maxModelRequests) {
+        public SettingsChange(Long expectedVersion, Boolean enabled, Long defaultModelId, Boolean allowSamples, int requestTimeoutSeconds,
+                int maxInputChars, int maxOutputTokens, int interactiveConcurrency, int backgroundConcurrency, String impactToken,
+                TaskScheduling taskScheduling, Recovery recovery, Retention retention) {
+            this(expectedVersion, enabled, defaultModelId, allowSamples, requestTimeoutSeconds, maxInputChars, maxOutputTokens,
+                    interactiveConcurrency, backgroundConcurrency, impactToken, taskScheduling, recovery, retention, null);
+        }
         public SettingsChange(Long expectedVersion, Boolean enabled, Long defaultModelId, Boolean allowSamples, int requestTimeoutSeconds,
                 int maxInputChars, int maxOutputTokens, int interactiveConcurrency, int backgroundConcurrency, String impactToken, TaskScheduling taskScheduling, Recovery recovery) {
             this(expectedVersion, enabled, defaultModelId, allowSamples, requestTimeoutSeconds, maxInputChars, maxOutputTokens,

@@ -23,6 +23,7 @@ export interface AiSettings {
   defaultModelId: string | null
   allowSamples: boolean
   requestTimeoutSeconds: number
+  maxModelRequests: number
   maxInputChars: number
   maxOutputTokens: number
   interactiveConcurrency: number
@@ -180,6 +181,9 @@ const safeFailureCodes = new Set([
   'unsupported',
   'output_limit',
   'step_limit',
+  'tool_batch_limit',
+  'duplicate_tool_call',
+  'tool_result_limit',
   'input_limit',
   'needs_test',
   'referenced',

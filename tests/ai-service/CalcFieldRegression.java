@@ -349,6 +349,7 @@ final class CalcFieldRegression {
             case "calc-pg" -> step == 1 && "pg".equals(connector) ? "ABS([Order date])"
                     : step == 1 ? "MONTH([Order date])" : "EXTRACT(MONTH FROM [Order date])";
             case "calc-calcite" -> step == 1 ? "MONTH([Order date])" : "EXTRACT(MONTH FROM [Order date])";
+            case "calc-rejected-function" -> "DATE_FORMAT([Price], '%Y')";
             case "calc-invalid" -> "[Unknown] * 2";
             case "calc-exhaust" -> "[Missing" + step + "] + 1";
             case "calc-repair" -> step == 1 ? "[Missing] + 1" : formula;
@@ -376,6 +377,7 @@ final class CalcFieldRegression {
 
     void verify(AiConversationManage manage, MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, AtomicBoolean secondResourceAllowed) throws Exception {
         String opening = opening();
+        verifyRejectedFunction(mvc, mode, requests, opening);
         ToolConversationRegression.verifyTopicTrace(mvc, mode, requests, opening);
         verifyColumnAccess(mvc, mode, requests, opening);
         verifyIndependentOpen(mvc, mode, opening);
@@ -1109,6 +1111,28 @@ final class CalcFieldRegression {
         }
     }
 
+    private void verifyRejectedFunction(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening) throws Exception {
+        requests.clear();
+        mode.set("calc-rejected-function");
+        var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(opening))
+                .andReturn().getResponse().getContentAsByteArray());
+        try {
+            var page = terminal(mvc, start(mvc, session, "Format the price as a year"));
+            var candidate = page.at("/result/calcField");
+            var messages = requests.get(1).path("messages");
+            var correction = JSON.readTree(messages.get(messages.size() - 1).path("content").asText());
+            var events = page.path("events").findValuesAsText("result");
+            if (!"unsupported_formula_function".equals(correction.path("code").asText())
+                    || !"DATE_FORMAT".equals(correction.path("function").asText())
+                    || !"DATE_FORMAT".equals(candidate.path("function").asText())
+                    || events.stream().noneMatch(value -> value.contains("unsupported_formula_function") && value.contains("DATE_FORMAT")))
+                throw new AssertionError("The validation step, correction and editor must identify DATE_FORMAT: " + correction + ", " + candidate);
+        } finally {
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            requests.clear();
+        }
+    }
+
     private void verifyEpochTimestamps(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening) throws Exception {
         String input = opening.replace("\"Price\"", "\"更新时间\"").replace("\"preserveType\":true", "\"preserveType\":false");
         for (var unit : List.of("seconds", "millis", "unknown")) {
@@ -1177,7 +1201,7 @@ final class CalcFieldRegression {
             String expected = extract ? "EXTRACT(MONTH FROM [Order date])" : "MONTH([Order date])";
             if (!"DETAIL_PASS".equals(candidate.path("validation").asText()) || !expected.equals(candidate.path("expression").asText())
                     || requests.size() != 4) throw new AssertionError("dialect correction " + candidate + " sends=" + requests.size());
-            String cause = "pg".equals(connector) ? "formula_execution_failed" : "invalid_formula";
+            String cause = "pg".equals(connector) ? "formula_execution_failed" : "unsupported_formula_function";
             if (!requests.get(2).toString().contains(cause))
                 throw new AssertionError("Wrong reason for the rejected candidate: " + requests.get(2));
             String system = requests.getFirst().at("/messages/0/content").asText();

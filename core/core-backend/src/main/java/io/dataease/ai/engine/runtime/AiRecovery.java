@@ -12,23 +12,22 @@ import java.util.function.Supplier;
 /** Attempt-scoped recovery: counters/deadline never reset between model or tool steps. */
 public final class AiRecovery {
     public record Progress(String stepId, String stepKind, int technicalRetries, int corrections, String reason) { }
-    private final AiModelUsage usage = new AiModelUsage();
+    private final AiModelUsage usage;
     public AiModelUsage usage() { return usage; }
     private int stepLimit, attemptLimit, delay;
     private boolean frozen;
-    private int retries, corrections, modelSends, toolSends;
+    private int retries, corrections;
     private io.dataease.api.ai.runtime.AiExecutionLink link;
     public synchronized void link(io.dataease.api.ai.runtime.AiExecutionLink link) {
-        if (modelSends != 0 || this.link != null) throw AiErrors.error("conflict"); this.link = java.util.Objects.requireNonNull(link);
+        if (usage.modelRequests() != 0 || this.link != null) throw AiErrors.error("conflict"); this.link = java.util.Objects.requireNonNull(link);
     }
     public synchronized io.dataease.api.ai.runtime.AiExecutionLink link() { return link; }
     public io.dataease.api.ai.config.AiConfigDtos.Recovery policy() { return new io.dataease.api.ai.config.AiConfigDtos.Recovery(stepLimit, attemptLimit, delay); }
     private Progress progress = new Progress(null, null, 0, 0, null);
     private java.util.function.Consumer<Progress> observer = ignored -> { };
-    private final AiToolProtocol.StepLimit limit;
-    public AiRecovery(CoreAiSetting settings) { this(settings, AiToolProtocol.StepLimit.DEFAULT); }
-    AiRecovery(CoreAiSetting settings, AiToolProtocol.StepLimit limit) {
-        this.limit = limit;
+    public AiRecovery(CoreAiSetting settings) { this(settings, settings.getMaxModelRequests()); }
+    AiRecovery(CoreAiSetting settings, int maxModelRequests) {
+        this.usage = new AiModelUsage(maxModelRequests);
         stepLimit = settings.getRecoveryStepRetries(); attemptLimit = settings.getRecoveryAttemptRetries(); delay = settings.getRecoveryInitialDelayMillis();
     }
     /** A trusted lifecycle may install the policy captured at acceptance, before any step is published. */
@@ -53,16 +52,12 @@ public final class AiRecovery {
         if (corrections >= 2) return false;
         corrections++; publish(progress.stepId(), progress.stepKind(), "model_correction"); return true;
     }
-    public <T> T execute(String kind, long deadline, Runnable guard, BooleanSupplier delivered, Runnable retrySend, Supplier<T> work) {
+    public <T> T execute(String kind, long deadline, Runnable guard, BooleanSupplier delivered, Supplier<T> work) {
         String step = UUID.randomUUID().toString(); int retry = 0;
         publish(step, kind, null);
         while (true) {
             guard.run();
             try {
-                synchronized (this) {
-                    if ("MODEL".equals(kind) && ++modelSends > limit.modelSteps
-                            || "TOOL".equals(kind) && ++toolSends > limit.modelSteps - 1) throw AiErrors.error("step_limit");
-                }
                 return work.get();
             }
             catch (RuntimeException failure) {
@@ -70,6 +65,7 @@ public final class AiRecovery {
                 synchronized (this) {
                     if (delivered.getAsBoolean() || !Set.of("connection_failed", "provider_rate_limit", "provider_unavailable").contains(code)
                             || retry >= stepLimit || retries >= attemptLimit || System.currentTimeMillis() >= deadline) throw failure;
+                    if ("MODEL".equals(kind)) usage.requireRemaining();
                     retry++; retries++; publish(step, kind, code);
                 }
                 long vendor = failure instanceof AiErrors.Failure known ? known.retryAfterMillis() : 0;
@@ -80,7 +76,6 @@ public final class AiRecovery {
                     try { Thread.sleep(Math.min(50, Math.max(1, until - System.currentTimeMillis()))); }
                     catch (InterruptedException stopped) { Thread.currentThread().interrupt(); throw AiErrors.error("cancelled"); }
                 }
-                guard.run(); retrySend.run();
             }
         }
     }

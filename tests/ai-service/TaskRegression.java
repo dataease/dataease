@@ -42,6 +42,20 @@ public final class TaskRegression {
         current.set("recovery", json.valueToTree(Map.of("stepRetries", step, "attemptRetries", attempt, "initialDelayMillis", 100)));
         if (mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(current))).andReturn().getResponse().getStatus() != 200) throw new AssertionError("recovery settings accepted through public configuration HTTP");
     }
+    private static void budget(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json, int limit) throws Exception {
+        var current = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
+        current.put("expectedVersion", current.path("rowVersion").asLong()).put("maxModelRequests", limit);
+        var saved = json.readTree(mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(current))).andReturn().getResponse().getContentAsString());
+        if (saved.path("maxModelRequests").asInt() != limit) throw new AssertionError("model request limit was not published");
+    }
+
+    private static com.fasterxml.jackson.databind.JsonNode submitBudgetTask(org.springframework.test.web.servlet.MockMvc mvc,
+            ObjectMapper json, String template, String key) throws Exception {
+        var input = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(template);
+        input.put("submissionKey", key).put("sql", "budget fixture").put("text", key);
+        return json.readTree(mvc.perform(post("/ai/tasks").contentType("application/json").content(json.writeValueAsBytes(input))).andReturn().getResponse().getContentAsString());
+    }
+
     @RestController
     static final class BusinessTasks {
         private final AiTaskManage tasks;
@@ -107,14 +121,19 @@ public final class TaskRegression {
                 if (!sceneAllowed.get() || !Objects.equals(io.dataease.permission.util.V3UserUtil.getUid(), 1L)) throw io.dataease.ai.support.AiErrors.error("forbidden");
             }
             public io.dataease.api.ai.conversation.AiConversationDtos.Result result(Context context, String text, List<io.dataease.api.ai.conversation.AiConversationDtos.Tool> tools, String editor, String draft) {
+                if (text.isEmpty())
+                    return new io.dataease.api.ai.conversation.AiConversationDtos.Result("EXPLANATION", "", null, context.resourceId(), context.resourceName(), context.revision(), editor, draft);
                 return new io.dataease.api.ai.conversation.AiConversationDtos.Result("SQL_SUGGESTION", text, "select 1", context.resourceId(), context.resourceName(), context.revision(), editor, draft);
             }
             public List<io.dataease.ai.engine.runtime.AiToolProtocol.Definition> tools(Context context) {
-                return toolsOn.get() ? List.of(new io.dataease.ai.engine.runtime.AiToolProtocol.Definition("inspect", "inspect authorized metadata", Map.of(), uncertain.get() ? io.dataease.ai.engine.runtime.AiToolProtocol.RetrySafety.UNKNOWN : io.dataease.ai.engine.runtime.AiToolProtocol.RetrySafety.READ_ONLY)) : List.of();
+                return (toolsOn.get() || "budget fixture".equals(context.instruction())) ? List.of(new io.dataease.ai.engine.runtime.AiToolProtocol.Definition("inspect", "inspect authorized metadata", Map.of(), uncertain.get() ? io.dataease.ai.engine.runtime.AiToolProtocol.RetrySafety.UNKNOWN : io.dataease.ai.engine.runtime.AiToolProtocol.RetrySafety.READ_ONLY)) : List.of();
             }
             public String execute(Context context, String name, Map<String, String> arguments) {
                 if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) throw new AssertionError("tool I/O must not hold metadata transaction");
-                authorize(context); executed.incrementAndGet(); if (uncertain.get() || toolFailures.getAndUpdate(value -> Math.max(0, value - 1)) > 0) throw io.dataease.ai.support.AiErrors.error("connection_failed"); return "{\"tables\":[\"authorized_table\"]}";
+                authorize(context); executed.incrementAndGet();
+                if ("oversized-result".equals(context.instruction())) return "x".repeat(32769);
+                if (uncertain.get() || toolFailures.getAndUpdate(value -> Math.max(0, value - 1)) > 0) throw io.dataease.ai.support.AiErrors.error("connection_failed");
+                return "{\"tables\":[\"authorized_table\"]}";
             }
         });
         var followed = new java.util.concurrent.atomic.AtomicBoolean();
@@ -123,6 +142,7 @@ public final class TaskRegression {
         var continuationFailures = new java.util.concurrent.atomic.AtomicInteger();
         var policyFailures = new java.util.concurrent.atomic.AtomicInteger(3);
         var policySends = new java.util.concurrent.atomic.AtomicInteger();
+        var budgetSends = new java.util.concurrent.ConcurrentHashMap<String, Integer>();
         var legacyPolicySends = new java.util.concurrent.atomic.AtomicInteger();
         var failCommit = new java.util.concurrent.atomic.AtomicBoolean();
         var failingManager = new org.springframework.orm.jpa.JpaTransactionManager(em.getEntityManagerFactory()) {
@@ -224,6 +244,12 @@ public final class TaskRegression {
         var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/chat/completions", exchange -> {
             var modelRequest = json.readTree(exchange.getRequestBody());
+            if (modelRequest.has("tools")) {
+                for (var message : modelRequest.path("messages")) {
+                    String content = message.path("content").asText();
+                    if ("user".equals(message.path("role").asText()) && content.startsWith("budget-")) budgetSends.merge(content, 1, Integer::sum);
+                }
+            }
             if (modelRequest.path("messages").toString().contains("Generate business metadata")) {
                 byte[] body = "{\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"business answer\"},\"finish_reason\":\"stop\"}]}"
                         .getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -254,6 +280,13 @@ public final class TaskRegression {
             }
             boolean needsTool = modelRequest.has("tools") && !modelRequest.path("messages").toString().contains("authorized_table");
             String toolFrame = "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"inspect-1\",\"type\":\"function\",\"function\":{\"name\":\"inspect\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n";
+            String question = modelRequest.path("messages").path(1).path("content").asText();
+            if ("background-batch".equals(question)) {
+                var firstCall = Map.of("index", 0, "id", "a", "type", "function", "function", Map.of("name", "inspect", "arguments", "{}"));
+                var secondCall = Map.of("index", 1, "id", "b", "type", "function", "function", Map.of("name", "inspect", "arguments", "{}"));
+                toolFrame = ToolConversationRegression.frame(Map.of("tool_calls", List.of(firstCall, secondCall)), "tool_calls") + "data: [DONE]\n\n";
+            }
+            if ("background-repeat".equals(question)) needsTool = true;
             byte[] body = (needsTool ? toolFrame : ("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"durable answer\",\"reasoning\":\"administrator-process-only\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")).getBytes(java.nio.charset.StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "text/event-stream"); exchange.sendResponseHeaders(200, body.length);
             try { exchange.getResponseBody().write(body); } finally { exchange.close(); }
@@ -302,7 +335,37 @@ public final class TaskRegression {
             if (json.readTree(mvc.perform(get("/ai/tasks")).andReturn().getResponse().getContentAsString()).size() != 2) {
                 throw new AssertionError("business tasks do not enter the conversation task list");
             }
+            budget(configMvc, json, 2);
+            var held = submitBudgetTask(mvc, json, request, "budget-accepted");
+            var legacy = submitBudgetTask(mvc, json, request, "budget-legacy");
+            new org.springframework.transaction.support.TransactionTemplate(manager).executeWithoutResult(status -> {
+                var row = em.find(io.dataease.ai.dao.entity.CoreAiTaskAttempt.class, legacy.path("attemptId").asLong());
+                try {
+                    var old = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(row.getRecoveryJson());
+                    old.remove("maxModelRequests");
+                    row.setRecoveryJson(json.writeValueAsString(old));
+                } catch (com.fasterxml.jackson.core.JsonProcessingException failure) {
+                    throw new AssertionError(failure);
+                }
+            });
+            budget(configMvc, json, 1);
+            var small = submitBudgetTask(mvc, json, request, "budget-new");
             tasks.start();
+            await(mvc, json, "/ai/tasks/" + held.path("taskId").asText(), "COMPLETED");
+            await(mvc, json, "/ai/tasks/" + legacy.path("taskId").asText(), "COMPLETED");
+            String smallPath = "/ai/tasks/" + small.path("taskId").asText();
+            var limited = await(mvc, json, smallPath, "FAILED");
+            if (!"step_limit".equals(limited.path("errorCode").asText())
+                    || !Map.of("budget-accepted", 2, "budget-legacy", 2, "budget-new", 1).equals(budgetSends))
+                throw new AssertionError("background tool requests use the accepted limit or the legacy default: " + budgetSends);
+            budget(configMvc, json, 2);
+            mvc.perform(post(smallPath + "/retry").contentType("application/json").content(json.writeValueAsBytes(
+                    Map.of("retryKey", "larger-budget", "expectedAttemptId", small.path("attemptId").asText()))));
+            var budgetRetry = await(mvc, json, smallPath, "COMPLETED");
+            if (budgetRetry.path("attemptNumber").asInt() != 2 || budgetSends.get("budget-new") != 3)
+                throw new AssertionError("manual background retry must get a fresh limit and counter");
+            budget(configMvc, json, 12);
+            System.out.println("PASS background model requests: queued budget 2 sent 2, legacy attempt sent 2 despite current limit 1, new budget 1 sent 1, manual retry budget 2 sent 2");
             var relationDone = await(businessMvc, json, relationPath + "?taskId=" + relationTask.path("id").asText(), "COMPLETED");
             var semanticDone = await(businessMvc, json, semanticPath + "?taskId=" + semanticTask.path("id").asText(), "FAILED");
             if (json.readTree(relationDone.path("summary").asText()).path("written").asInt() != 1
@@ -358,10 +421,24 @@ public final class TaskRegression {
             try { mvc.perform(post(linkedPath + "/conversation").contentType("application/json").content("{\"sessionId\":\"" + origin.path("sessionId").asText() + "\",\"contextVersion\":\"" + origin.path("contextVersion").asText() + "\"}")); }
             catch (jakarta.servlet.ServletException expected) { closedDenied = expected.getCause() instanceof io.dataease.ai.support.AiErrors.Failure; }
             if (!closedDenied) throw new AssertionError("closed conversation is never recreated from persisted task");
+            int beforeTools = executed.get();
             toolsOn.set(true);
+            for (var failure : Map.of("background-batch", "tool_batch_limit", "background-repeat", "duplicate_tool_call",
+                    "oversized-result", "tool_result_limit").entrySet()) {
+                int before = executed.get();
+                var input = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(request);
+                input.put("submissionKey", failure.getKey()).put("text", failure.getKey()).put("sql", failure.getKey());
+                var rejected = json.readTree(mvc.perform(post("/ai/tasks").contentType("application/json")
+                        .content(json.writeValueAsBytes(input))).andReturn().getResponse().getContentAsString());
+                var terminal = await(mvc, json, "/ai/tasks/" + rejected.path("taskId").asText(), "FAILED");
+                if (!failure.getValue().equals(terminal.path("errorCode").asText())
+                        || executed.get() - before != ("background-batch".equals(failure.getKey()) ? 0 : 1))
+                    throw new AssertionError("Background tool protocol must identify the actual boundary: " + terminal);
+            }
+            beforeTools = executed.get();
             var withTools = json.readTree(mvc.perform(post("/ai/tasks").contentType("application/json").content(request.replace("same-submit", "with-tools"))).andReturn().getResponse().getContentAsString());
             var toolResult = await(mvc, json, "/ai/tasks/" + withTools.path("taskId").asText(), "COMPLETED");
-            if (executed.get() != 1 || !"durable answer".equals(toolResult.path("result").path("text").asText())) throw new AssertionError("trusted task executes actual authorized tool and correlated continuation");
+            if (executed.get() - beforeTools != 1 || !"durable answer".equals(toolResult.path("result").path("text").asText())) throw new AssertionError("trusted task executes actual authorized tool and correlated continuation");
             toolFailures.set(1);
             var safeToolRetry = json.readTree(mvc.perform(post("/ai/tasks").contentType("application/json").content(request.replace("same-submit", "safe-tool-retry"))).andReturn().getResponse().getContentAsString());
             var safeToolResult = await(mvc, json, "/ai/tasks/" + safeToolRetry.path("taskId").asText(), "COMPLETED");

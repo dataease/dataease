@@ -80,7 +80,7 @@ public final class DatasetSqlTableSearch {
             var selected = Stream.concat(leaders, others).map(Hit::table).distinct().limit(LIMIT).toList();
             var candidates = new ArrayList<Candidate>();
             for (String table : selected) {
-                if (table.length() > 256) throw AiErrors.error("output_limit");
+                if (table.length() > 256) throw AiErrors.error("tool_result_limit");
                 String label = tables.get(table);
                 String name = table.toLowerCase(Locale.ROOT);
                 String foldedLabel = label.toLowerCase(Locale.ROOT);

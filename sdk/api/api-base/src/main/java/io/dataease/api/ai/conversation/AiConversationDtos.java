@@ -1,6 +1,7 @@
 package io.dataease.api.ai.conversation;
 
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -92,7 +93,12 @@ public final class AiConversationDtos {
             this(callId, name, status, parameters, result, null, null);
         }
     }
-    public record Event(long sequence, String type, String text, String error, Tool tool) {
+    public record Event(long sequence, String type, String text, String error, Tool tool,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) Integer modelRequests,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) Integer maxModelRequests) {
+        public Event(long sequence, String type, String text, String error, Tool tool) {
+            this(sequence, type, text, error, tool, null, null);
+        }
         public Event(long sequence, String type, String text, String error) { this(sequence, type, text, error, null); }
     }
     public record ValueMeaning(String value, String meaning) { }
@@ -109,7 +115,10 @@ public final class AiConversationDtos {
         }
     }
     public record CalcFieldSuggestion(String expression, String name, String groupType, int deType, String validation, String reason,
-                                      String boundExpression) {
+                                      String boundExpression, String function) {
+        public CalcFieldSuggestion(String expression, String name, String groupType, int deType, String validation, String reason, String boundExpression) {
+            this(expression, name, groupType, deType, validation, reason, boundExpression, null);
+        }
         public CalcFieldSuggestion(String expression, String name, String groupType, int deType, String validation, String reason) {
             this(expression, name, groupType, deType, validation, reason, null);
         }

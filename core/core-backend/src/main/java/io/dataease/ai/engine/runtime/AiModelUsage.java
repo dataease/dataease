@@ -10,6 +10,20 @@ import java.util.List;
 /** Provider-reported usage for the bounded upstream requests of one execution attempt. */
 public final class AiModelUsage {
     private final List<Request> sent = new ArrayList<>();
+    private final int maxModelRequests;
+    private boolean finished;
+
+    AiModelUsage(int maxModelRequests) {
+        if (maxModelRequests < 1) throw AiErrors.error("configuration_unavailable");
+        this.maxModelRequests = maxModelRequests;
+    }
+
+    public int maxModelRequests() { return maxModelRequests; }
+    public synchronized int modelRequests() { return sent.size(); }
+    public synchronized boolean exhausted() { return sent.size() >= maxModelRequests; }
+    public synchronized void requireRemaining() {
+        if (exhausted()) throw AiErrors.error("step_limit");
+    }
 
     final class Request {
         private Integer input;
@@ -17,6 +31,8 @@ public final class AiModelUsage {
 
         void sent() {
             synchronized (AiModelUsage.this) {
+                if (finished) throw AiErrors.error("cancelled");
+                requireRemaining();
                 sent.add(this);
             }
         }
@@ -39,7 +55,8 @@ public final class AiModelUsage {
         }
     }
 
-    public synchronized Metering snapshot(long elapsedMillis) {
+    public synchronized Metering finish(long elapsedMillis) {
+        finished = true;
         long input = 0, output = 0;
         int inputReports = 0, outputReports = 0;
         for (Request request : sent) {

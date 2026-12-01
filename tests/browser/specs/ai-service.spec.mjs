@@ -39,6 +39,7 @@ test.beforeEach(async ({ page }) => {
       allowSamples: false,
       requestTimeoutSeconds: 60,
       maxInputChars: 30000,
+      maxModelRequests: 12,
       maxOutputTokens: 4096,
       interactiveConcurrency: 5,
       backgroundConcurrency: 2,
@@ -431,9 +432,9 @@ for (const viewport of [
     await page.getByRole('tab', { name: '使用设置', exact: true }).click()
     await page.getByRole('button', { name: '调用限制', exact: true }).click()
     const dialog = page.getByRole('dialog')
-    await expect(dialog.getByRole('spinbutton')).toHaveCount(12)
+    await expect(dialog.getByRole('spinbutton')).toHaveCount(13)
     await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeInViewport()
-    await dialog.getByRole('spinbutton').nth(4).fill('6')
+    await dialog.getByRole('spinbutton', { name: '后台模型请求并发上限（个）' }).fill('6')
     await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.screenshot({ path: `output/ai-limits-${viewport.width}.png` })
@@ -930,6 +931,45 @@ test('能力字段缺失时显示加载失败，不把未知状态当作社区�
   await page.reload()
   await expect(page.getByText('加载失败，请重试。', { exact: true })).toBeVisible()
   expect(requests.filter((r) => r.path.startsWith('/ai/org-policies'))).toHaveLength(0)
+})
+
+test('管理员可保存每次提问的模型请求上限，拒绝非正整数', async ({ page }) => {
+  await page.getByRole('tab', { name: '使用设置', exact: true }).click()
+  const open = page.getByRole('button', { name: '调用限制', exact: true })
+  await open.click()
+  const dialog = page.getByRole('dialog')
+  const input = dialog.getByRole('spinbutton', { name: '每次提问最多请求模型次数' })
+  const save = dialog.getByRole('button', { name: '保存', exact: true })
+  await expect(input).toHaveValue('12')
+  await expect(
+    dialog.getByText('每次实际发送给模型的请求计 1 次，包括技术重试时的重发。同一回复中的多个工具调用不额外计数。')
+  ).toBeVisible()
+  for (const invalid of ['0', '-1', '1.5', '']) {
+    await input.fill(invalid)
+    await input.blur()
+    await expect(save).toBeDisabled()
+  }
+  for (const valid of ['1', '24']) {
+    await input.fill(valid)
+    await save.click()
+    await expect(dialog).not.toBeVisible()
+    const saved = requests.filter((r) => r.path === '/ai/settings' && r.method === 'POST').at(-1)
+    expect(saved.body.maxModelRequests).toBe(Number(valid))
+    await open.click()
+    await expect(input).toHaveValue(valid)
+  }
+})
+
+test('无配置权限时页面隐藏模型请求上限和保存入口', async ({ page }) => {
+  await page.route('**/fixture-api/ai/settings', (route) =>
+    route.fulfill({ status: 403, json: { msg: 'forbidden' } })
+  )
+  await page.reload()
+  await page.getByRole('tab', { name: '使用设置', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('加载失败')
+  await expect(page.getByRole('button', { name: '调用限制', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('spinbutton', { name: '每次提问最多请求模型次数' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '保存', exact: true })).toHaveCount(0)
 })
 
 test('管理员在调用限制中保存独立后台任务容量', async ({ page }) => {
