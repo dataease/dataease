@@ -2,9 +2,6 @@
 
 > 字符串截取、字符或字节长度、匹配、编码或摘要计算；CONVERT、DIFFERENCE、ENDS_WITH、FORMAT_DATE、FORMAT_DATETIME、FORMAT_TIME、FORMAT_TIMESTAMP、FROM_BASE32、FROM_BASE64时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## CONVERT
 
 区分标准字符集转换、兼容库的目标类型转换以及 JDBC 形式 {fn CONVERT(value, SQL_type)}。跨源的类型转换优先 CAST。

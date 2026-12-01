@@ -21,6 +21,3 @@
   `LTRIM(s)`、`RTRIM(s)` 去除左/右空格。`TRIM(s)` 去两边空格。
   `TRIM([[BOTH|LEADING|TRAILING] [part] FROM] s)` 去除边界连续的指定整段。如
   `TRIM(LEADING 'ab' FROM 'ababc')` 为 'c'。
-
-MySQL 8.0.46 · 2026-12-01。
-[string-functions](https://dev.mysql.com/doc/refman/8.0/en/string-functions.html)

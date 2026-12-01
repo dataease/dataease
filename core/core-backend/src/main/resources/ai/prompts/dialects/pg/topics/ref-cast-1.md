@@ -250,5 +250,3 @@
 - `macaddr8(macaddr) → macaddr8`
 
 例如 `SELECT pg_catalog.macaddr8(macaddr '08:00:2b:11:22:33')`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/datatype.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

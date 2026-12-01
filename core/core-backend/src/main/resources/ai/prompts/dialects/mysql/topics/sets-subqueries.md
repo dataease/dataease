@@ -33,11 +33,3 @@ SELECT n FROM seq ORDER BY n
 返回 1、2、3。递归项限制聚合、窗口、GROUP BY、ORDER BY 和 DISTINCT 等写法。递归深度受
 cte_max_recursion_depth 控制，8.0.19+ 可在递归项设 LIMIT。UNION DISTINCT 去重依据整行，
 路径或深度列变化时仍须主动终止。
-
-MySQL 8.0.46 · 2026-12-01。
-[set-operations](https://dev.mysql.com/doc/refman/8.0/en/set-operations.html)
-[parenthesized-query-expressions](https://dev.mysql.com/doc/refman/8.0/en/parenthesized-query-expressions.html)
-[table](https://dev.mysql.com/doc/refman/8.0/en/table.html)
-[values](https://dev.mysql.com/doc/refman/8.0/en/values.html)
-[subqueries](https://dev.mysql.com/doc/refman/8.0/en/subqueries.html)
-[with](https://dev.mysql.com/doc/refman/8.0/en/with.html)

@@ -14,5 +14,3 @@
 - `unaccent(text) → text`
 
 例如 `SELECT unaccent('unaccent'::regdictionary,'Été'),unaccent('Été')`。使用默认词典文件时两列均为 Ete。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/unaccent.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/unaccent)

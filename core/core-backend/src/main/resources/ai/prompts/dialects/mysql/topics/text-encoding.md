@@ -19,6 +19,3 @@
   `WEIGHT_STRING(s [AS CHAR(n)|BINARY(n)] [flags])` 产生排序比较用二进制权重。例如
   `HEX(WEIGHT_STRING(_utf8mb4'A' COLLATE utf8mb4_bin))` 可观察该规则的字节表示。内部调试用途，自
   8.0.23 弃用，结果随版本和排序规则而变。
-
-MySQL 8.0.46 · 2026-12-01。
-[string-functions](https://dev.mysql.com/doc/refman/8.0/en/string-functions.html)

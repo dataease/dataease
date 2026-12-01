@@ -258,5 +258,3 @@ bit_length 统计位数。octet_length 与单参 length 统计字节数。指定
 - `sha256(bytea) → bytea`
 
 例如 `sha256(convert_to('Q2','UTF8'))`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-binarystring.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

@@ -91,5 +91,3 @@
 - `hash_page_type(page bytea) → text`
 
 例如 `SELECT hash_page_type(get_raw_page('demo_hash',0)),hash_page_type(get_raw_page('demo_hash',1))`。(metapage,bucket)。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/pageinspect.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/pageinspect)

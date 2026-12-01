@@ -79,5 +79,3 @@
 - `text_soundex(text) → text`
 
 例如 `SELECT text_soundex('Q2'::text)`，得到 `Q000`。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/fuzzystrmatch.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/fuzzystrmatch)

@@ -83,5 +83,3 @@
 - `point <@> point → float8`　两点球面距离（英里）。
 
 例如 `SELECT point(4,3) <@> point(4,3)` 得到 `4.437080837959243e-15`。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/earthdistance.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/earthdistance)

@@ -21,7 +21,3 @@ ALL 的三个操作分别对元素计数求和、取最小值、相减到零为�
 
 用 `SELECT n FROM UNNEST(ARRAY[2,3]) AS t(n) ORDER BY n` 可把数组展开为两行 2 和 3；WITH
 ORDINALITY 增加从 1 开始的位置列。需要数组作为单值时保留 ARRAY，不要展开为行。
-
-来源为
-[Calcite 1.35.0 集合和构造器](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#value-constructors)
-。宿主版本 1.35.40-de，核对日期 2026-12-01。

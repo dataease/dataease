@@ -2,9 +2,6 @@
 
 > 检索集合元素、按位置访问、转换或合并集合；ARRAY_REVERSE、ARRAY_SIZE、ARRAY_TO_STRING、ARRAY_UNION、CARDINALITY、ELEMENT、MAP_CONCAT、MAP_ENTRIES、MAP_FROM_ARRAYS时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## ARRAY_REVERSE
 
 按反向顺序返回数组。

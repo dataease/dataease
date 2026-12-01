@@ -187,5 +187,3 @@ xml_is_well_formed / xml_is_well_formed_content / xml_is_well_formed_document，
 - `xml_is_well_formed(text) → boolean`
 
 例如 `xml_is_well_formed('<q/>')`。该样例得到 `t`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-xml.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

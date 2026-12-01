@@ -37,13 +37,3 @@ WHERE o.customer_id=c.id ORDER BY amount DESC LIMIT 1) x ON TRUE`
 优化器提示依赖索引、版本和执行计划。HIGH_PRIORITY、SQL_SMALL_RESULT、SQL_BIG_RESULT、
 SQL_BUFFER_RESULT 是执行选项。SQL_NO_CACHE 在 8.0 无效果。SQL_CALC_FOUND_ROWS 自 8.0.17 弃用，
 单独用 COUNT 查询总数。
-
-MySQL 8.0.46 · 2026-12-01。
-[select](https://dev.mysql.com/doc/refman/8.0/en/select.html)
-[join](https://dev.mysql.com/doc/refman/8.0/en/join.html)
-[derived-tables](https://dev.mysql.com/doc/refman/8.0/en/derived-tables.html)
-[lateral-derived-tables](https://dev.mysql.com/doc/refman/8.0/en/lateral-derived-tables.html)
-[group-by-handling](https://dev.mysql.com/doc/refman/8.0/en/group-by-handling.html)
-[group-by-modifiers](https://dev.mysql.com/doc/refman/8.0/en/group-by-modifiers.html)
-[index-hints](https://dev.mysql.com/doc/refman/8.0/en/index-hints.html)
-[optimizer-hints](https://dev.mysql.com/doc/refman/8.0/en/optimizer-hints.html)

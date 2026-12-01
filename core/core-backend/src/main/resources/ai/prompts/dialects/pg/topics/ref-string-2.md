@@ -196,5 +196,3 @@ repeat / replace / reverse，分别重复文本、替换所有字面子串、倒
 - `repeat(text, integer) → text`
 
 例如 `repeat('ab',3)`。该样例得到 `ababab`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-string.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

@@ -198,5 +198,3 @@
 - `upc <> upc → boolean`　不相等。
 
 例如 `SELECT '9780306406157'::ean13 <> '9780306406157'::ean13` 得到 `f`。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/isn.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/isn)

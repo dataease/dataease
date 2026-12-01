@@ -38,5 +38,3 @@ per_record 默认为 false，按资源管理器聚合。true 细分到记录类�
 - `pg_get_wal_stats(start_lsn pg_lsn, end_lsn pg_lsn, per_record boolean DEFAULT false, OUT "resource_manager/record_type" text, OUT count bigint, OUT count_percentage float8, OUT record_size bigint, OUT record_size_percentage float8, OUT fpi_size bigint, OUT fpi_size_percentage float8, OUT combined_size bigint, OUT combined_size_percentage float8) → SETOF record`
 
 例如 `SELECT s."resource_manager/record_type",s.count FROM demo_wal_window w CROSS JOIN LATERAL pg_get_wal_stats(w.lo,w.hi,true) s WHERE s.count>0`。按资源管理器及记录类型返回非零计数。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/pgwalinspect.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/pg_walinspect)

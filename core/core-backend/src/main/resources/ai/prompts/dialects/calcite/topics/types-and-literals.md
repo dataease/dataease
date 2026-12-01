@@ -27,7 +27,3 @@ EPOCH 等字段。当前包实测 `INTERVAL '1' DAY + INTERVAL '2' DAY` 得到 3
 
 ROW、ARRAY、MULTISET、MAP 的构造和取值见集合专题。ANY 表示泛型参数族，UNKNOWN 是类型解析占位。CURSOR
 仅用于声明接受查询结果的表函数参数。GEOMETRY 和 ST 空间函数依赖空间扩展，本宿主默认配置拒绝 GEOMETRY。
-
-来源为
-[Calcite 1.35.0 数据类型](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#data-types)
-。宿主版本 1.35.40-de，核对日期 2026-12-01。

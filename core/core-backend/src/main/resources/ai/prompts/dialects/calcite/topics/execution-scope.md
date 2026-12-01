@@ -23,7 +23,3 @@ ST_GeomFromText 解析 WKT，ST_AsText 输出 WKT，ST_Intersects 判断相交�
 DEFAULT。提示可以跟在 SELECT 或表引用之后，如 `SELECT /*+ hint_name */ ...`；语法被解析后，只有注册了该提示的规
 划器会采取对应动作。TABLESAMPLE、流式 SELECT STREAM、扩展列和系统版本表还分别依赖表模型、适配器或一致性级别。DDL、SET、
 CALL 及改变序列状态的操作超出只读查询范围。
-
-来源为
-[Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md)
-和 DataEase 的 CalciteProvider.initConnection。核对日期 2026-12-01。

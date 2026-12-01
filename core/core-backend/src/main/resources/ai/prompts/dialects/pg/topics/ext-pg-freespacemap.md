@@ -14,5 +14,3 @@
 - `pg_freespace(rel regclass, OUT blkno bigint, OUT avail smallint) → SETOF record`
 
 例如 `SELECT f.blkno,f.avail,pg_freespace('demo_heap',f.blkno) AS single_page FROM pg_freespace('demo_heap') f ORDER BY f.blkno LIMIT 1`。第 0 块及整表、单块两种调用读到的估算字节数，值可能随并发变动。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/pgfreespacemap.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/pg_freespacemap)

@@ -39,11 +39,3 @@ SIGNED [INTEGER]、UNSIGNED [INTEGER]、JSON、FLOAT[(p)]、DOUBLE、REAL、YEAR
 `CAST(expr AS BINARY)`。`CAST(ts AT TIME ZONE 'UTC' AS DATETIME(6))` 自 8.0.22 起可将
 TIMESTAMP 转成 UTC。也支持 '+00:00'。`CAST(... AS type ARRAY)` 为多值索引用的建索引表达式。普通 SELECT
 读 JSON 数组用 JSON_TABLE。混合数字与字符比较可能转成近似数，例如标识码用同类型比较以保留前导零。
-
-MySQL 8.0.46 · 2026-12-01。
-[data-types](https://dev.mysql.com/doc/refman/8.0/en/data-types.html)
-[other-vendor-data-types](https://dev.mysql.com/doc/refman/8.0/en/other-vendor-data-types.html)
-[literals](https://dev.mysql.com/doc/refman/8.0/en/literals.html)
-[cast-functions](https://dev.mysql.com/doc/refman/8.0/en/cast-functions.html)
-[type-conversion](https://dev.mysql.com/doc/refman/8.0/en/type-conversion.html)
-[charset-collation-coercibility](https://dev.mysql.com/doc/refman/8.0/en/charset-collation-coercibility.html)

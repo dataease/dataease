@@ -35,10 +35,3 @@ FROM sales ORDER BY id
 - COUNT、SUM、AVG、MIN、MAX、位/统计聚合等可作窗口，窗口模式不支持 DISTINCT。GROUP_CONCAT 不支持 OVER。8.0
   不支持窗口嵌套、GROUPS 帧、EXCLUDE 或 IGNORE NULLS。计算字段需使用编辑器已支持的表达式，完整 OVER 子句应在 SQL
   编辑器表达。
-
-MySQL 8.0.46 · 2026-12-01。
-[window-function-descriptions](https://dev.mysql.com/doc/refman/8.0/en/window-function-descriptions.html)
-[window-function-concepts](https://dev.mysql.com/doc/refman/8.0/en/window-function-concepts.html)
-[window-functions-framespec](https://dev.mysql.com/doc/refman/8.0/en/window-functions-framespec.html)
-[window-functions-named-windows](https://dev.mysql.com/doc/refman/8.0/en/window-functions-named-windows.html)
-[window-function-restrictions](https://dev.mysql.com/doc/refman/8.0/en/window-function-restrictions.html)

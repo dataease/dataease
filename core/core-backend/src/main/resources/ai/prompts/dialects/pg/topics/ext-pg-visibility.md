@@ -47,5 +47,3 @@
 - `pg_visibility_map_summary(regclass, OUT all_visible bigint, OUT all_frozen bigint) → record`
 
 例如 `SELECT pg_visibility_map_summary('pg_catalog.pg_class'::regclass)`。返回 all-visible 和 all-frozen 的页数。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/pgvisibility.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/pg_visibility)

@@ -183,5 +183,3 @@ SQL/JSON 聚合，可控制空值、返回类型。对象还可要求键唯一�
 - `jsonb_object_agg_unique_strict(key "any", value "any") → jsonb`
 
 例如 `SELECT jsonb_object_agg_unique_strict(v::text,v) FROM (VALUES (2),(4)) AS t(v)`。该样例得到 `{"2": 2, "4": 4}`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-aggregate.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

@@ -24,9 +24,3 @@ Enterprise Edition 的旧插件始于 8.0.13，组件始于 8.0.33。下列函�
 - `gen_dictionary_load`、`gen_dictionary_drop` 修改旧插件的词典。
   `masking_dictionary_remove`、`masking_dictionary_term_add`、
   `masking_dictionary_term_remove` 修改组件持久化词典。这些入口归管理员维护。
-
-MySQL 8.0.46 · 2026-12-01。
-[loadable-function-reference](https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html)
-[data-masking](https://dev.mysql.com/doc/refman/8.0/en/data-masking.html)
-[data-masking-component-functions](https://dev.mysql.com/doc/refman/8.0/en/data-masking-component-functions.html)
-[data-masking-plugin-functions](https://dev.mysql.com/doc/refman/8.0/en/data-masking-plugin-functions.html)

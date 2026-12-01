@@ -13,5 +13,3 @@
 - `postgres_fdw_get_connections(OUT server_name text, OUT valid boolean) → SETOF record`
 
 例如 `SELECT postgres_fdw_get_connections() LIMIT 1`。已有缓存连接时返回服务器名和有效标志，否则返回零行。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/postgres-fdw.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/postgres_fdw)

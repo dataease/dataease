@@ -23,7 +23,3 @@
   `UpdateXML(xml,xpath,replacement)` 返回替换了唯一匹配节点的 XML 字符串，匹配数非 1 则保留原文。
   `UpdateXML('<r><q>1</q></r>','/r/q','<q>2</q>')` 得 `<r><q>2</q></r>`。实现仅支持
   XPath 1.0 的子集。
-
-MySQL 8.0.46 · 2026-12-01。
-[encryption-functions](https://dev.mysql.com/doc/refman/8.0/en/encryption-functions.html)
-[xml-functions](https://dev.mysql.com/doc/refman/8.0/en/xml-functions.html)

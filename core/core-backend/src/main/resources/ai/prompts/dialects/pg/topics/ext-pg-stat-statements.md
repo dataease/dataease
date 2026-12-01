@@ -21,5 +21,3 @@
 - `pg_stat_statements_info(OUT dealloc bigint, OUT stats_reset timestamptz) → record`
 
 例如 `SELECT pg_stat_statements_info()`。返回统计项被淘汰的次数和最近重置时间。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/pgstatstatements.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/pg_stat_statements)

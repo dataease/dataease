@@ -9,5 +9,3 @@
 - `boolean AND boolean
   boolean OR boolean
   NOT boolean → boolean`
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-logical.html)

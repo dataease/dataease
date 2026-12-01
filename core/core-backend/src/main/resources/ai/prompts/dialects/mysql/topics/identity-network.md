@@ -31,12 +31,3 @@
   `GTID_SUBSET('','')` 为 1。Group Replication 插件提供
   `group_replication_get_communication_protocol()`（版本文本）、
   `group_replication_get_write_concurrency()`（并发共识实例数），限已启用且允许查看的实例。
-
-MySQL 8.0.46 · 2026-12-01。
-[information-functions](https://dev.mysql.com/doc/refman/8.0/en/information-functions.html)
-[miscellaneous-functions](https://dev.mysql.com/doc/refman/8.0/en/miscellaneous-functions.html)
-[performance-schema-functions](https://dev.mysql.com/doc/refman/8.0/en/performance-schema-functions.html)
-[locking-functions](https://dev.mysql.com/doc/refman/8.0/en/locking-functions.html)
-[gtid-functions](https://dev.mysql.com/doc/refman/8.0/en/gtid-functions.html)
-[group-replication-functions-for-communication-protocol](https://dev.mysql.com/doc/refman/8.0/en/group-replication-functions-for-communication-protocol.html)
-[group-replication-functions-for-maximum-consensus](https://dev.mysql.com/doc/refman/8.0/en/group-replication-functions-for-maximum-consensus.html)

@@ -221,5 +221,3 @@
 - `pg_index_column_has_property(regclass, integer, text) → boolean`
 
 例如 `SELECT pg_index_column_has_property('pg_class_oid_index'::regclass,1,'orderable')`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-info.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

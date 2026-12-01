@@ -2,9 +2,6 @@
 
 > 构造或提取 JSON、遍历路径、处理 XML 表达式；EXISTSNODE、EXTRACTVALUE、JSON_ARRAY、JSON_ARRAYAGG、JSON_DEPTH、JSON_EXISTS、JSON_INSERT、JSON_KEYS、JSON_LENGTH时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## EXISTSNODE
 
 测试 XPath 路径是否选择到 XML 节点，存在返回 1，否则返回 0。

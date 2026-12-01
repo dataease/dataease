@@ -161,5 +161,3 @@ timestamp 不含时区，timestamptz 按会话时区显示。AT TIME ZONE 对无
 - `timestamptz >= timestamp → boolean`　大于等于。
 
 例如 `SELECT date '2025-03-17' >= date '2025-03-17'` 得到 `t`。
-
-PostgreSQL 17.12，2026-12-01 核对。[运算符目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_operator.dat) · [表达式](https://www.postgresql.org/docs/17/sql-expressions.html)

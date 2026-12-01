@@ -146,5 +146,3 @@
 - `anyrange @> anymultirange → boolean`　包含右操作数。
 
 例如 `SELECT int4multirange(int4range(2,4)) @> 3` 得到 `t`。
-
-PostgreSQL 17.12，2026-12-01 核对。[运算符目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_operator.dat) · [表达式](https://www.postgresql.org/docs/17/sql-expressions.html)

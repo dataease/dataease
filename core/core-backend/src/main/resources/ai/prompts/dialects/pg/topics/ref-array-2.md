@@ -25,5 +25,3 @@
 - `anycompatiblearray || anycompatiblearray → anycompatiblearray`
 - `anycompatible || anycompatiblearray → anycompatiblearray`
 - `anycompatiblearray || anycompatible → anycompatiblearray`
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-array.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

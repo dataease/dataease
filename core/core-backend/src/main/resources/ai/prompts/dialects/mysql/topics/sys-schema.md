@@ -29,6 +29,3 @@
   `sys.ps_thread_trx_info(thread_id)` 返回事务 JSON 文本。例
   `sys.ps_thread_account(sys.ps_thread_id(CONNECTION_ID()))` 返回当前线程的账号。
   诊断历史取决于已启用的采集项和保留长度。
-
-MySQL 8.0.46 · 2026-12-01。
-[sys-schema-functions](https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html)

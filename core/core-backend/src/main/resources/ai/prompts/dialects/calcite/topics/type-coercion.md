@@ -34,7 +34,3 @@ INTERSECT / EXCEPT 对齐位置的各列，需要有公共类型；行值和 IN 
 
 函数有明确形参时先看其声明；只约束类型族时使用族的兼容类型。对数字、时间、字符的比较和四则运算，输入有歧义时显式 CAST。带字符集的转换还可用
 CONVERT / TRANSLATE；根据注册库区分字符集转换和数据类型转换重载。
-
-来源为
-[Calcite 1.35.0 类型转换](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#type-conversion)
-。宿主版本 1.35.40-de，核对日期 2026-12-01。

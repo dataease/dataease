@@ -26,12 +26,3 @@ poly=ST_GeomFromText('POLYGON((0 0,2 0,2 2,0 0))')。同一组函数可将示例
   点形式使用适用 SRS。`ST_LatFromGeoHash(hash)`、`ST_LongFromGeoHash(hash)` 返回编码格中心的纬/经度，
   `ST_PointFromGeoHash(hash,srid)` 返回对应点。`ST_GeoHash(0,0,5)` 取赤道/本初子午线处至多五位编码。
   编解码精度受位数限制。
-
-MySQL 8.0.46 · 2026-12-01。
-[gis-general-property-functions](https://dev.mysql.com/doc/refman/8.0/en/gis-general-property-functions.html)
-[gis-point-property-functions](https://dev.mysql.com/doc/refman/8.0/en/gis-point-property-functions.html)
-[gis-linestring-property-functions](https://dev.mysql.com/doc/refman/8.0/en/gis-linestring-property-functions.html)
-[gis-polygon-property-functions](https://dev.mysql.com/doc/refman/8.0/en/gis-polygon-property-functions.html)
-[gis-geometrycollection-property-functions](https://dev.mysql.com/doc/refman/8.0/en/gis-geometrycollection-property-functions.html)
-[spatial-convenience-functions](https://dev.mysql.com/doc/refman/8.0/en/spatial-convenience-functions.html)
-[spatial-geohash-functions](https://dev.mysql.com/doc/refman/8.0/en/spatial-geohash-functions.html)

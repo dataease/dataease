@@ -2,9 +2,6 @@
 
 > 解析或格式化时间、按日历计算、换算纪元数值；TIMESTAMP_MICROS、TIMESTAMP_MILLIS、TIMESTAMP_SECONDS、TIMESTAMP_SUB、TIMESTAMP_TRUNC、TIME_ADD、TIME_DIFF、TIME_SUB、TIME_TRUNC时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## TIMESTAMP_MICROS
 
 把自纪元起的整数微秒换算为时间点。

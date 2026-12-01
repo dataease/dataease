@@ -14,5 +14,3 @@ ORDER BY o.id, d.pos
 ```
 
 三行依次为 (31,A,1)、(31,B,2)、(32,NULL,NULL)。LATERAL 子查询可读取左侧当前行。FROM 中函数参数可以直接引用左表。ROWS FROM(f(),g()) 并列对齐各集合，较短集合用空值补齐。WITH ORDINALITY 加从 1 开始的 bigint 序号。`SELECT * FROM orders TABLESAMPLE BERNOULLI(2) REPEATABLE(42)` 逐行抽约 2%。SYSTEM 按块抽样，行分布不均时结果可能偏斜。重复种子用于同一数据状态的比较。
-
-PostgreSQL 17.12，2026-12-01 核对。[表表达式](https://www.postgresql.org/docs/17/queries-table-expressions.html) · [SELECT](https://www.postgresql.org/docs/17/sql-select.html)

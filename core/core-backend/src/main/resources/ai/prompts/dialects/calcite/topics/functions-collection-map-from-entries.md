@@ -2,9 +2,6 @@
 
 > 检索集合元素、按位置访问、转换或合并集合；MAP_FROM_ENTRIES、MAP_KEYS、MAP_VALUES、SORT_ARRAY、STR_TO_MAP时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## MAP_FROM_ENTRIES
 
 将键值对的行数组转成映射。

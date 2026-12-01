@@ -137,5 +137,3 @@ SQL NULL、JSON null 和缺失字段有不同含义。数组按零起始。-> �
 例如 `SELECT '{"qty":8}'::jsonb || '{"qty":8}'::jsonb` 得到 `{"qty": 8}`。
 
 例如 `SELECT '{"a":1}'::jsonb || '{"a":2}'::jsonb, '[1]'::jsonb || '[2,1]'::jsonb`。重复的对象键取右值，得到 `{"a": 2}`。两个数组按原顺序拼接为 `[1, 2, 1]`。
-
-PostgreSQL 17.12，2026-12-01 核对。[运算符目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_operator.dat) · [表达式](https://www.postgresql.org/docs/17/sql-expressions.html)

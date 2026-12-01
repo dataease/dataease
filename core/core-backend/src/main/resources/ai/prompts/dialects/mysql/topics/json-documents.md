@@ -27,10 +27,3 @@
   `JSON_SCHEMA_VALIDATION_REPORT(schema,doc)` 返回含 valid 以及失败时位置、原因的 JSON 对象。
   `JSON_SCHEMA_VALID('{"type":"array"}','[2]')` 为 1。支持 JSON Schema Draft 4 的受限实现，
   不支持外部引用。非法 JSON/schema 可能报错。
-
-MySQL 8.0.46 · 2026-12-01。
-[json-creation-functions](https://dev.mysql.com/doc/refman/8.0/en/json-creation-functions.html)
-[json-modification-functions](https://dev.mysql.com/doc/refman/8.0/en/json-modification-functions.html)
-[json-attribute-functions](https://dev.mysql.com/doc/refman/8.0/en/json-attribute-functions.html)
-[json-utility-functions](https://dev.mysql.com/doc/refman/8.0/en/json-utility-functions.html)
-[json-validation-functions](https://dev.mysql.com/doc/refman/8.0/en/json-validation-functions.html)

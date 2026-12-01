@@ -148,5 +148,3 @@
 - `pg_read_binary_file(text, boolean) → bytea`
 
 例如 `SELECT pg_read_binary_file('dialect_demo/sample.bin',0,4,true)`。仅限获授权的示例文件，缺失返回 NULL。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-admin.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

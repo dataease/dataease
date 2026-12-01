@@ -18,5 +18,3 @@ SELECT array_agg(n ORDER BY n) FROM week
 结果为 `{1,2,3}`。锚点与递归项之间用 UNION [ALL]。遍历树时，`SEARCH BREADTH FIRST BY id SET ord` 或 `SEARCH DEPTH FIRST BY id SET ord` 生成排序列，最后 ORDER BY ord。`CYCLE id SET cyclic USING path` 追踪同一路径访问过的键并停止循环分支。
 
 WITH name(cols) AS (...) 把只读中间结果命名。对无副作用的非递归 CTE，MATERIALIZED 强制单独求值，NOT MATERIALIZED 允许与外层合并，重复引用时可能重复计算。数据集只用只读 CTE。WITH 内的写操作、SELECT INTO 与 FOR UPDATE / SHARE 系列会写入或锁定资源。
-
-PostgreSQL 17.12，2026-12-01 核对。[WITH](https://www.postgresql.org/docs/17/queries-with.html) · [集合运算](https://www.postgresql.org/docs/17/queries-union.html) · [子查询](https://www.postgresql.org/docs/17/functions-subquery.html)

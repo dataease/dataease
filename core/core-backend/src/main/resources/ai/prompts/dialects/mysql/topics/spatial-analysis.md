@@ -40,10 +40,3 @@ NULL、空几何、非法形状和 SRS 不匹配的处理依具体函数而定�
   `SELECT ST_AsText(ST_Collect(p)) FROM (SELECT Point(0,0) p
   UNION ALL SELECT Point(1,0)) d`
   返回包含两点的集合。
-
-MySQL 8.0.46 · 2026-12-01。
-[spatial-relation-functions-mbr](https://dev.mysql.com/doc/refman/8.0/en/spatial-relation-functions-mbr.html)
-[spatial-relation-functions-object-shapes](https://dev.mysql.com/doc/refman/8.0/en/spatial-relation-functions-object-shapes.html)
-[spatial-operator-functions](https://dev.mysql.com/doc/refman/8.0/en/spatial-operator-functions.html)
-[spatial-convenience-functions](https://dev.mysql.com/doc/refman/8.0/en/spatial-convenience-functions.html)
-[spatial-aggregate-functions](https://dev.mysql.com/doc/refman/8.0/en/spatial-aggregate-functions.html)

@@ -224,5 +224,3 @@
 - `citext ~~* citext → boolean`　忽略大小写的 LIKE 匹配。
 
 例如 `SELECT 'Qty'::citext ~~* 'qty'::text` 得到 `t`。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/citext.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/citext)

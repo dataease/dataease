@@ -2,9 +2,6 @@
 
 > 排序编号、访问相邻行、计算累积分布或使用匹配模式；CLASSIFIER、CUME_DIST、DENSE_RANK、FIRST、FIRST_VALUE、LAG、LAST、LAST_VALUE、LEAD时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## CLASSIFIER
 
 返回匹配当前行的模式变量名（VARCHAR）。

@@ -58,5 +58,3 @@
 - `normal_rand(integer, float8, float8) → SETOF float8`
 
 例如 `SELECT normal_rand(2,2.5::float8,2.5::float8) LIMIT 1`。生成两个均值为 2.5、标准差为 2.5 的随机样本，LIMIT 1 取其一。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/tablefunc.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/tablefunc)

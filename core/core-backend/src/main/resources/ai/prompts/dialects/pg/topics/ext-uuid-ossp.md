@@ -85,5 +85,3 @@
 - `uuid_ns_x500() → uuid`
 
 例如 `SELECT uuid_ns_x500()`，得到 `6ba7b814-9dad-11d1-80b4-00c04fd430c8`。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/uuid-ossp.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/uuid-ossp)

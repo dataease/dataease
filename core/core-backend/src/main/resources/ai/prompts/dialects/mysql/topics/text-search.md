@@ -25,9 +25,3 @@ m/n/u 分别控制多行锚点、点匹配换行、Unix 换行。pos 和 occurre
 `SELECT id,MATCH(title) AGAINST ('海运' IN NATURAL LANGUAGE MODE) AS score
 FROM articles WHERE MATCH(title) AGAINST ('海运') ORDER BY score DESC,id`
 仅取命中行。确认 FULLTEXT 索引的列组合、InnoDB/MyISAM、停用词与词长。中文等文本的效果取决于 ngram 等解析配置。
-
-MySQL 8.0.46 · 2026-12-01。
-[string-comparison-functions](https://dev.mysql.com/doc/refman/8.0/en/string-comparison-functions.html)
-[regexp](https://dev.mysql.com/doc/refman/8.0/en/regexp.html)
-[fulltext-search](https://dev.mysql.com/doc/refman/8.0/en/fulltext-search.html)
-[string-functions](https://dev.mysql.com/doc/refman/8.0/en/string-functions.html)

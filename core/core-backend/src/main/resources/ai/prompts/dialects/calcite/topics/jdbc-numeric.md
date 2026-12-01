@@ -2,8 +2,7 @@
 
 > 查询 JDBC 花括号写法、核对 数值 转义名、参数或返回类型时读。
 
-在 DataEase Calcite 1.35.40-de 直接执行以下表达式。JDBC 转义以花括号包住 fn 和调用。示例按单行常量求值，数据库身份、
-当前时间以及随机值依运行环境而变。
+JDBC 转义写作 `{fn 函数名(参数)}`。
 
 - `{fn ABS(numeric)}`。例 `{fn ABS(2)}` → `2`（INTEGER）。
 - `{fn ACOS(numeric)}`。例 `{fn ACOS(0.5)}` → `1.0471975511965979`（DOUBLE）。
@@ -31,6 +30,3 @@
 - `{fn SQRT(numeric)}`。例 `{fn SQRT(2)}` → `1.4142135623730951`（DOUBLE）。
 - `{fn TAN(numeric)}`。例 `{fn TAN(2)}` → `-2.185039863261519`（DOUBLE）。
 - `{fn TRUNCATE(numeric1, numeric2)}`。例 `{fn TRUNCATE(4, 2)}` → `4`（INTEGER）。
-
-[Apache Calcite 1.35.0 JDBC 转义参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#jdbc-function-escape)
-。核对日期 2026-12-01。

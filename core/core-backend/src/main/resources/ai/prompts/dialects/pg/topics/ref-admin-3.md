@@ -180,5 +180,3 @@ pg_database_size / pg_indexes_size / pg_relation_size / pg_table_size / pg_table
 - `pg_tablespace_size(oid) → bigint`
 
 例如 `SELECT pg_tablespace_size('pg_default'::name)`。得到字节数，依实例而变。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-admin.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

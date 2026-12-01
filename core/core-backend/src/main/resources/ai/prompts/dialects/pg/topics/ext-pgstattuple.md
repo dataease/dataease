@@ -56,5 +56,3 @@
 - `pgstattuple_approx(reloid regclass, OUT table_len bigint, OUT scanned_percent float8, OUT approx_tuple_count bigint, OUT approx_tuple_len bigint, OUT approx_tuple_percent float8, OUT dead_tuple_count bigint, OUT dead_tuple_len bigint, OUT dead_tuple_percent float8, OUT approx_free_space bigint, OUT approx_free_percent float8) → record`
 
 例如 `SELECT pgstattuple_approx('pg_catalog.pg_class'::regclass)`。返回实际扫描百分比、近似活元组数和空间占用等统计。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/pgstattuple.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/pgstattuple)

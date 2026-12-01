@@ -27,5 +27,3 @@ currval 指定序列，lastval 指上次使用的序列。当前连接尚无相�
 - `lastval() → bigint`
 
 例如 `lastval()`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-sequence.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

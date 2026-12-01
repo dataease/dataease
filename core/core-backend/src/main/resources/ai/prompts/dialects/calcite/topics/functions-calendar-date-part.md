@@ -2,9 +2,6 @@
 
 > 解析或格式化时间、按日历计算、换算纪元数值；DATE_PART、DATE_SUB、DATE_TRUNC、DAYNAME、DAYOFMONTH、DAYOFWEEK、DAYOFYEAR、DE_CAST_DATE_FORMAT、DE_DATE_FORMAT时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## DATE_PART
 
 提取一个日历字段，整数结果。当前解析器使用 EXTRACT(unit FROM datetime)。

@@ -2,9 +2,6 @@
 
 > 检索集合元素、按位置访问、转换或合并集合。查 ARRAY_INTERSECT、ARRAY_JOIN、ARRAY_LENGTH、ARRAY_MAX、ARRAY_MIN、ARRAY_POSITION、ARRAY_PREPEND、ARRAY_REMOVE、ARRAY_REPEAT时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## ARRAY_INTERSECT
 
 求两个数组共有的元素，返回去重的数组。

@@ -60,5 +60,3 @@ BETWEEN 包含两端，SYMMETRIC 自动调整端点。IS [NOT] DISTINCT FROM 总
 - `num_nulls(VARIADIC "any") → integer`
 
 例如 `num_nulls(3,NULL,0)`。该样例得到 `1`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-comparison.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

@@ -205,5 +205,3 @@ WITHIN GROUP 把指定假设行放入已排序的组，算其排名、紧密排�
 - `dense_rank(VARIADIC "any") WITHIN GROUP (ORDER BY VARIADIC "any") → bigint`
 
 例如 `SELECT dense_rank(15) WITHIN GROUP (ORDER BY v) FROM (VALUES (10),(20)) AS t(v)`。该样例得到 `2`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-aggregate.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

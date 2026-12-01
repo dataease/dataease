@@ -153,5 +153,3 @@
 - `has_tablespace_privilege(text, text) → boolean`
 
 例如 `SELECT has_tablespace_privilege('pg_default','CREATE')`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-info.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

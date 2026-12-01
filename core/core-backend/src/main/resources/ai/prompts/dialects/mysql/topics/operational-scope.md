@@ -2,8 +2,7 @@
 
 > 某个函数出现在官方索引，却涉及系统字典、锁、文件读写、复制管理或延迟执行时读。
 
-MySQL 8.0 的函数索引还包含系统实现入口。数据集查询的输入是当前获准表/列。普通业务查询使用公开查询接口。本页给出官方索引和 8.0.46
-运行时注册表中其余入口的归属。
+MySQL 8.0 提供若干仅供服务器内部或管理操作使用的函数。业务查询用公开查询函数读取已授权的表和列。
 
 - 会改变连接状态的命名锁函数包括 GET_LOCK、RELEASE_LOCK、RELEASE_ALL_LOCKS。SLEEP 会让连接等待、BENCHMARK
   重复执行表达式。二者属于诊断。LOAD_FILE 依赖 FILE 权限及服务器文件系统。它读取库外文件。VALUES(col) 是写入语句的旧取值写法，
@@ -49,12 +48,3 @@ MySQL 8.0 的函数索引还包含系统实现入口。数据集查询的输入�
   INTERNAL_TABLESPACE_ROW_FORMAT、INTERNAL_TABLESPACE_DATA_FREE、
   INTERNAL_TABLESPACE_STATUS、INTERNAL_TABLESPACE_EXTRA。LIKE_RANGE_MIN 与
   LIKE_RANGE_MAX 为调试/测试构建的范围函数，正式查询按 LIKE 表达式比较。
-
-MySQL 8.0.46 · 2026-12-01。
-[built-in-function-reference](https://dev.mysql.com/doc/refman/8.0/en/built-in-function-reference.html)
-[internal-functions](https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html)
-[locking-functions](https://dev.mysql.com/doc/refman/8.0/en/locking-functions.html)
-[replication-functions-async-failover](https://dev.mysql.com/doc/refman/8.0/en/replication-functions-async-failover.html)
-[replication-functions-synchronization](https://dev.mysql.com/doc/refman/8.0/en/replication-functions-synchronization.html)
-[gtid-functions](https://dev.mysql.com/doc/refman/8.0/en/gtid-functions.html)
-[8.0.46 源码](https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc)

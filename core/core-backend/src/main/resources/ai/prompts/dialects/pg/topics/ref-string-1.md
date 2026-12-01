@@ -268,5 +268,3 @@ bit_length / octet_length，分别统计位数和字节数，多字节字符占�
 - `pg_client_encoding() → name`
 
 例如 `pg_client_encoding()`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-string.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

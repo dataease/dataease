@@ -81,5 +81,3 @@
 - `xslt_process(text, text, text) → text`
 
 例如 `SELECT xslt_process('<r><n>8</n></r>',$x$<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:output method="text"/><xsl:param name="scale" select="1"/><xsl:template match="/"><xsl:value-of select="/r/n * $scale"/></xsl:template></xsl:stylesheet>$x$,'scale=2')`，得到 `16`。省略第三参时使用样式表中的默认值，得到 8。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/xml2.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/xml2)

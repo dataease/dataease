@@ -2,9 +2,6 @@
 
 > 字符串截取、字符或字节长度、匹配、编码或摘要计算；OCTET_LENGTH、OVERLAY、POSITION、REGEXP_REPLACE、REPEAT、REPLACE、REVERSE、RIGHT、RPAD时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## OCTET_LENGTH
 
 返回二进制或受支持字符串值的字节数。

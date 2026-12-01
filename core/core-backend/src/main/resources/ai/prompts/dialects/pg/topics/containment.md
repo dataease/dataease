@@ -11,5 +11,3 @@
 - **几何和网络**，point 的 <-> 求平面两点距离，几何 @> 表示包含。inet 的 <<= 判断子网或同一网段，&& 判断网段是否包含或重叠。bit / bytea / text 的 || 分别连接位串、字节或文本。
 
 检索具体符号，再按结果标题中的类型族读取准确重载。显式转换字符串或空数组可消除类型歧义。
-
-PostgreSQL 17.12，2026-12-01 核对。[数组](https://www.postgresql.org/docs/17/functions-array.html) · [范围](https://www.postgresql.org/docs/17/functions-range.html) · [JSON](https://www.postgresql.org/docs/17/functions-json.html) · [运算符解析](https://www.postgresql.org/docs/17/typeconv-oper.html)

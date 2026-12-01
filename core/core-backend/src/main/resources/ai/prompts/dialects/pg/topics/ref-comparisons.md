@@ -25,5 +25,3 @@
 - `row_constructor IS DISTINCT FROM row_constructor`
 - `row_constructor IS NOT DISTINCT FROM row_constructor`
 - `record operator record`
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-comparisons.html)

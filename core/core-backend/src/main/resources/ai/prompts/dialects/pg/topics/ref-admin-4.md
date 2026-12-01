@@ -51,5 +51,3 @@ pg_database_size / pg_indexes_size / pg_relation_size / pg_table_size / pg_table
 - `pg_walfile_name_offset(lsn pg_lsn, OUT file_name text, OUT file_offset integer) → record`
 
 例如 `SELECT pg_walfile_name_offset('0/8000000'::pg_lsn)`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-admin.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

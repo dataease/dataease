@@ -2,9 +2,6 @@
 
 > 解析或格式化时间、按日历计算、换算纪元数值；DE_FROM_UNIXTIME、DE_STR_TO_DATE、DE_STR_TO_DATE_T、DE_UNIX_TIMESTAMP、EXTRACT、formatDateTime、FROM_UNIXTIME、GETDATE、HOP时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## DE_FROM_UNIXTIME
 
 由纪元数值还原时间；输入单位取决于函数名和重载。

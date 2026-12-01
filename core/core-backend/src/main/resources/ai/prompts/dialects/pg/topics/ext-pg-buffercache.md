@@ -29,5 +29,3 @@
 - `pg_buffercache_usage_counts(OUT usage_count integer, OUT buffers integer, OUT dirty integer, OUT pinned integer) → SETOF record`
 
 例如 `SELECT pg_buffercache_usage_counts() LIMIT 1`。返回一组使用计数及其对应的缓冲槽数、脏槽数和固定槽数。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/pgbuffercache.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/pg_buffercache)

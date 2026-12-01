@@ -49,5 +49,3 @@
 - `xmlagg(xml) → xml`
 
 例如 `SELECT xmlagg(xmlelement(name v,v)) FROM (VALUES (10),(20)) AS t(v)`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-aggregate.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

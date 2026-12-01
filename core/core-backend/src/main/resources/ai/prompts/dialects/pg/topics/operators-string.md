@@ -175,5 +175,3 @@
 - `character ~~* text → boolean`　忽略大小写的LIKE匹配。
 
 例如 `SELECT 'pg_catalog'::name ~~* 'qty'::text` 得到 `f`。
-
-PostgreSQL 17.12，2026-12-01 核对。[运算符目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_operator.dat) · [表达式](https://www.postgresql.org/docs/17/sql-expressions.html)

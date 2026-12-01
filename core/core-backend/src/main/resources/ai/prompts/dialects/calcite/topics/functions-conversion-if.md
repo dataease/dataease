@@ -2,9 +2,6 @@
 
 > 转换类型、选择空值替代、比较行内多个值或取当前上下文；IF、IFNULL、LEAST、NULLIF、NVL、SAFE_CAST、SESSION_USER、SYSTEM_USER、TRY_CAST时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## IF
 
 按布尔条件选择相应分支的值。

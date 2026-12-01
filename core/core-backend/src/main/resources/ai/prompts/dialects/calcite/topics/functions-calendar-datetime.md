@@ -2,9 +2,6 @@
 
 > 解析或格式化时间、按日历计算、换算纪元数值；DATETIME、DATETIME_ADD、DATETIME_DIFF、DATETIME_SUB、DATETIME_TRUNC、DATE_ADD、DATE_DIFF、DATE_FORMAT、DATE_FROM_UNIX_DATE时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## DATETIME
 
 按输入构造或转换到相应日期时间类型，检查源值与时区。

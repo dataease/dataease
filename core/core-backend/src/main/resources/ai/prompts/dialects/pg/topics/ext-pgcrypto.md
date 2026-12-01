@@ -196,5 +196,3 @@
 - `pgp_sym_encrypt_bytea(bytea, text, text) → bytea`
 
 例如 `SELECT pgp_key_id(pgp_sym_encrypt_bytea(decode('00ff','hex'),'fixture','cipher-algo=aes256'))`，得到 `SYMKEY`。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/pgcrypto.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/pgcrypto)

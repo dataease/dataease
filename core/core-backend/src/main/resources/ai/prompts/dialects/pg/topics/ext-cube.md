@@ -198,5 +198,3 @@
 - `cube ~> integer → float8`　取排序所用端点坐标。
 
 例如 `SELECT cube(ARRAY[2,4]::float8[]) ~> 2` 得到 `2`。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/cube.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/cube)

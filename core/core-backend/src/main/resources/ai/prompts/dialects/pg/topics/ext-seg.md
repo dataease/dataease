@@ -131,5 +131,3 @@
 - `seg @> seg → boolean`　包含右值。
 
 例如 `SELECT '2 .. 8'::seg @> '2 .. 8'::seg` 得到 `t`。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/seg.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/seg)

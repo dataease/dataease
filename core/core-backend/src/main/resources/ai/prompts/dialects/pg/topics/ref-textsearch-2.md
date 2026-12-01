@@ -163,5 +163,3 @@ ts_debug / ts_parse / ts_token_type / ts_lexize，检查解析器、词典及分
 - `tsvector_to_array(tsvector) → text[]`
 
 例如 `tsvector_to_array(array_to_tsvector(ARRAY['sale','order']))`。该样例得到 `{order,sale}`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-textsearch.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)
