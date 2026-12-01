@@ -1,29 +1,31 @@
 <template>
-  <p class="router-title">{{ t('system.plugin_management') }}</p>
-  <div class="plugin-top-area">
-    <div class="plugin-top-search">
-      <el-input
-        v-model="keyword"
-        clearable
-        :placeholder="t('system.search_plugin_name')"
-        style="width: 240px"
-        @change="search"
-      >
-        <template #prefix>
-          <el-icon>
-            <Icon name="icon_search-outline_outlined"><icon_searchOutline_outlined /></Icon>
-          </el-icon>
-        </template>
-      </el-input>
+  <div class="plugin-header">
+    <p class="router-title">{{ t('system.plugin_management') }}</p>
+    <div class="plugin-top-area">
+      <div class="plugin-top-search">
+        <el-input
+          v-model="keyword"
+          clearable
+          :placeholder="t('system.search_plugin_name')"
+          style="width: 240px"
+          @change="search"
+        >
+          <template #prefix>
+            <el-icon>
+              <Icon name="icon_search-outline_outlined"><icon_searchOutline_outlined /></Icon>
+            </el-icon>
+          </template>
+        </el-input>
+      </div>
+      <PluginUpload @on-success="installSuccess">
+        <el-button type="primary">
+          <template #icon>
+            <Icon name="icon_upload_outlined"><icon_upload_outlined class="svg-icon" /></Icon>
+          </template>
+          {{ t('system.local_installation') }}
+        </el-button>
+      </PluginUpload>
     </div>
-    <PluginUpload @on-success="installSuccess">
-      <el-button type="primary">
-        <template #icon>
-          <Icon name="icon_upload_outlined"><icon_upload_outlined class="svg-icon" /></Icon>
-        </template>
-        {{ t('system.local_installation') }}
-      </el-button>
-    </PluginUpload>
   </div>
   <div class="plugin-container">
     <el-scrollbar>
@@ -244,6 +246,11 @@ onMounted(() => {
 </script>
 
 <style lang="less" scoped>
+.plugin-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
 .router-title {
   color: #1f2329;
   font-feature-settings: 'clig' off, 'liga' off;
@@ -254,11 +261,8 @@ onMounted(() => {
   line-height: 28px;
 }
 .plugin-top-area {
-  position: absolute;
   display: flex;
-  top: 70px;
-  right: 24px;
-  // width: 354px;
+  align-items: center;
   height: 32px;
   .plugin-top-search {
     width: 240px;
@@ -269,7 +273,7 @@ onMounted(() => {
 .plugin-container {
   padding-top: 16px;
   width: 100%;
-  height: calc(100% - 45px);
+  height: calc(100% - 49px);
   position: relative;
   overflow: hidden;
   border-radius: 12px;
