@@ -675,6 +675,61 @@ test('关闭 AI 服务弹窗对齐原型，取消不提交、确认保留配置'
   )
 })
 
+test('停用模型影响范围较长时使用标准滚动条并可查看全部内容', async ({ page }) => {
+  const organizations = Array.from({ length: 40 }, (_, index) => `测试组织 ${index + 1}`)
+  organizations[0] = `长组织${'a'.repeat(160)}`
+  await page.route('**/fixture-api/ai/models/1001/impact**', (route) =>
+    route.fulfill({
+      json: {
+        token: 'synthetic-impact',
+        systemDefault: true,
+        organizationCount: organizations.length,
+        organizations
+      }
+    })
+  )
+  const first = page.getByRole('row').filter({ hasText: '通用模型' })
+  await first.locator('.ed-switch').click()
+  const dialog = page.locator('.ai-model-disable-confirm')
+  const scroll = dialog.locator('.ed-scrollbar__wrap')
+  await expect(scroll).toHaveCount(1)
+  await expect(dialog.locator('.ed-scrollbar__bar.is-vertical')).toHaveCount(1)
+  const last = dialog.getByRole('listitem').last()
+  await expect(last).toHaveText('无组织调用与系统任务')
+  for (const viewport of [
+    { width: 1280, height: 720 },
+    { width: 900, height: 600 }
+  ]) {
+    await page.setViewportSize(viewport)
+    expect(await scroll.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(
+      true
+    )
+    expect(await scroll.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+    const dialogBox = await dialog.boundingBox()
+    const scrollBox = await scroll.boundingBox()
+    expect(
+      Math.abs(dialogBox.x + dialogBox.width - scrollBox.x - scrollBox.width - 24)
+    ).toBeLessThan(2)
+    await scroll.evaluate((element) => (element.scrollTop = 0))
+    await scroll.hover()
+    await page.mouse.wheel(0, 3000)
+    await expect
+      .poll(() => scroll.evaluate((element) => element.scrollTop + element.clientHeight))
+      .toBeGreaterThan(800)
+    expect(
+      await last.evaluate((element) => {
+        const bounds = element.getBoundingClientRect()
+        const container = element.closest('.ed-scrollbar__wrap').getBoundingClientRect()
+        return bounds.bottom <= container.bottom
+      })
+    ).toBe(true)
+    await expect(dialog.getByRole('button', { name: '确认停用', exact: true })).toBeInViewport()
+  }
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(first.getByRole('switch')).toBeChecked()
+  expect(requests.filter((r) => r.path.endsWith('/enabled'))).toHaveLength(0)
+})
+
 test('默认清空与停用先确认，取消不写入；引用模型禁止删除', async ({ page }) => {
   const first = page.getByRole('row').filter({ hasText: '通用模型' })
   await first.getByRole('button', { name: '更多', exact: true }).click()

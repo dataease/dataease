@@ -2,7 +2,7 @@
 import { computed, h, onMounted, ref, watch, type ComponentPublicInstance, type VNode } from 'vue'
 import { useResizeObserver } from '@vueuse/core'
 import { ArrowDown, CaretBottom, Operation } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus-secondary'
+import { ElMessage, ElMessageBox, ElScrollbar } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import ModelEditor from './ModelEditor.vue'
@@ -231,19 +231,26 @@ const toggleModel = async (model: AiModel, enabled: boolean) => {
       ]
       if (
         !(await confirm(
-          h('div', { class: 'ai-disable-content' }, [
-            h('p', tr('disable_text')),
-            ...(scopes.length
-              ? [
-                  h('p', { class: 'ai-impact-heading' }, tr('affected')),
-                  h(
-                    'ul',
-                    { class: 'ai-impact-list' },
-                    scopes.map(scope => h('li', scope))
-                  )
-                ]
-              : [])
-          ]),
+          h(
+            ElScrollbar,
+            { maxHeight: 'min(360px, 55vh)' },
+            {
+              default: () =>
+                h('div', { class: 'ai-disable-content' }, [
+                  h('p', tr('disable_text')),
+                  ...(scopes.length
+                    ? [
+                        h('p', { class: 'ai-impact-heading' }, tr('affected')),
+                        h(
+                          'ul',
+                          { class: 'ai-impact-list' },
+                          scopes.map(scope => h('li', scope))
+                        )
+                      ]
+                    : [])
+                ])
+            }
+          ),
           tr('disable_title', { name: model.name }),
           tr('confirm_disable'),
           true,
@@ -827,6 +834,12 @@ onMounted(load)
 
 .ai-model-confirm-overlay {
   background-color: rgb(0 0 0 / 30%);
+}
+
+.ai-model-disable-confirm .ed-message-box__message {
+  flex: 1;
+  max-height: none;
+  overflow: visible;
 }
 
 .dark .ai-model-confirm .ai-disable-content > p {
