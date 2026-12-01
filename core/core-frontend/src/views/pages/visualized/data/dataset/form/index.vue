@@ -4260,6 +4260,46 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
       }
     }
   }
+
+  .calcu-field {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .calcu-cont {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .calcu-cont > div:first-child {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .formula-editor {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .formula-editor .editor-placeholder {
+    flex: 1;
+    min-height: 160px;
+  }
+
+  .padding-lr {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .padding-lr .padding-lr-content {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+  }
 }
 .group-fields_dialog {
   .group-fields_item {

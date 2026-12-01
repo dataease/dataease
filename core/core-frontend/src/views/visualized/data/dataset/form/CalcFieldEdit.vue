@@ -632,6 +632,8 @@ getFunction().then(res => {
   }
 
   .mr0 {
+    flex: 1;
+    max-width: 376px;
     margin-right: 0;
 
     :deep(.ed-select__prefix::after) {
