@@ -52,7 +52,7 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
         AiAdmission.State state = admission.state(s);
         var result = new Settings(s.getEnabled(), s.getDefaultModelId(), s.getAllowSamples(), s.getRequestTimeoutSeconds(),
                 s.getMaxInputChars(), s.getMaxOutputTokens(), s.getInteractiveConcurrency(), s.getBackgroundConcurrency(),
-                s.getRevision(), s.getRowVersion(), s.getRevision(), state.revision(), state.name(), identity.deployment().organizations(), taskScheduling(s), new Recovery(s.getRecoveryStepRetries(), s.getRecoveryAttemptRetries(), s.getRecoveryInitialDelayMillis()), new Retention(s.getAuditRetentionDays(), s.getDeliveryRetentionDays()));
+                s.getRevision(), s.getRowVersion(), s.getRevision(), state.revision(), state.name(), identity.deployment().organizations(), taskScheduling(s), new Recovery(s.getRecoveryStepRetries(), s.getRecoveryAttemptRetries(), s.getRecoveryInitialDelayMillis()), new Retention(s.getAuditRetentionDays(), s.getDeliveryRetentionDays()), s.getMaxModelRequests());
         access.verify(identity, true);
         return result;
     }
@@ -82,6 +82,7 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 }
                 if (Boolean.TRUE.equals(s.getEnabled()) && !c.enabled()) s.setUsageEpoch(Math.addExact(s.getUsageEpoch(), 1L));
                 s.setEnabled(c.enabled()); s.setDefaultModelId(c.defaultModelId()); s.setAllowSamples(c.allowSamples());
+                if (c.maxModelRequests() != null) s.setMaxModelRequests(c.maxModelRequests().intValueExact());
                 s.setRequestTimeoutSeconds(c.requestTimeoutSeconds()); s.setMaxInputChars(c.maxInputChars());
                 s.setMaxOutputTokens(c.maxOutputTokens()); s.setInteractiveConcurrency(c.interactiveConcurrency());
                 s.setBackgroundConcurrency(c.backgroundConcurrency()); s.setRevision(s.getRevision() + 1);

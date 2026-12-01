@@ -125,7 +125,8 @@ public final class ToolConversationRegression {
         } catch (jakarta.servlet.ServletException failure) { if (failure.getCause() instanceof AiErrors.Failure) return; throw failure; }
         throw new AssertionError("revoked tool events/history must be inaccessible");
     }
-    public static void run(AiConfigurationManage config, CoreAiOrgPolicyRepository policies, AiSecrets keys, AiAdmission admission, AiAccess access) throws Exception {
+    public static void run(AiConfigurationManage config, CoreAiOrgPolicyRepository policies, AiSecrets keys, AiAdmission admission, AiAccess access,
+            java.util.function.Function<AiAccess, io.dataease.ai.audit.AiAuditManage> audits) throws Exception {
         DatasetSqlSemanticRegression.main(new String[0]);
         DatasetSqlPhysicalRegression.main(new String[0]);
         DatasetSqlProviderRegression.main(new String[0]);
@@ -152,6 +153,11 @@ public final class ToolConversationRegression {
             try {
                 var body = JSON.readTree(exchange.getRequestBody()); sent.add(body);
                 authorizations.add(exchange.getRequestHeaders().getFirst("Authorization"));
+                if (mode.get().startsWith("batch-budget-retry-") && sent.size() == 1) {
+                    exchange.sendResponseHeaders(503, -1);
+                    exchange.close();
+                    return;
+                }
                 for (int index = 1; index < body.path("messages").size(); index++) {
                     if (!"system".equals(body.path("messages").get(index).path("role").asText())) continue;
                     byte[] rejected = "{\"error\":{\"code\":\"invalid_request\",\"message\":\"System message must be at the beginning.\"}}".getBytes(StandardCharsets.UTF_8);
@@ -160,7 +166,14 @@ public final class ToolConversationRegression {
                     exchange.getResponseBody().write(rejected); exchange.close(); return;
                 }
                 String content;
-                if (mode.get().equals("dialect-discovery")) {
+                if ("editor-budget-audit".equals(mode.get())) {
+                    if (body.path("messages").toString().contains("probe-auth")) {
+                        exchange.sendResponseHeaders(401, -1);
+                        exchange.close();
+                        return;
+                    }
+                    content = EditorBudgetAuditRegression.reply(body);
+                } else if (mode.get().equals("dialect-discovery")) {
                     var messages = body.path("messages");
                     var last = messages.get(messages.size() - 1);
                     if (!"tool".equals(last.path("role").asText())) {
@@ -328,7 +341,7 @@ public final class ToolConversationRegression {
                     };
                 } else if (mode.get().equals("repeat")) {
                     content = call("repeat-" + sent.size(), "list_tables", "{}");
-                } else if (sent.size() == 1 && Set.of("fields", "input-results").contains(mode.get())) {
+                } else if (sent.size() == 1 && Set.of("fields", "input-results", "oversized-fields").contains(mode.get())) {
                     content = frame(Map.of("tool_calls", List.of(Map.of("index", 0, "id", "call-fields", "type", "function", "function", Map.of("name", "get_table_fields", "arguments", "{\"ta")))), "")
                             .replace("\"finish_reason\":\"\"", "\"finish_reason\":null")
                             + frame(Map.of("tool_calls", List.of(Map.of("index", 0, "function", Map.of("arguments", "ble\":\"AI_PROBE\"}")))), "tool_calls");
@@ -431,6 +444,7 @@ public final class ToolConversationRegression {
                     }
                     if (!Objects.equals(request.getDatasourceId(), 11L) || !request.getTableName().matches("AI_PROBE[234]?")) throw new AssertionError("field scope expanded");
                     reads.add("fields");
+                    if ("oversized-fields".equals(mode.get())) yield Collections.nCopies(257, new TableField());
                     var text = CalcFieldRegression.textCalculation(mode.get());
                     if (text != null) {
                         var field = new TableField(); field.setOriginName(text.column()); field.setFieldType("VARCHAR");
@@ -461,6 +475,7 @@ public final class ToolConversationRegression {
                 if (Set.of("checkAiAllowed", "checkAiCommunityAllowed").contains(method.getName())) {
                     usageChecks.incrementAndGet(); return userEnabled.get() && (Objects.equals(args[0], 1L) || "calc-open-concurrency".equals(mode.get()) && Objects.equals(args[0], 2L));
                 }
+                if (method.getName().equals("checkAiAuditAccess")) return Objects.equals(args[0], 1L);
                 if (method.getName().equals("checkAuth")) {
                     var request = (BusiPerCheckDTO) args[0];
                     if ("sql-field-history".equals(mode.get())) fieldHistory.authorizationChecks.incrementAndGet();
@@ -498,9 +513,21 @@ public final class ToolConversationRegression {
                 }
             });
             manage = new AiConversationManage(beans.getBeanProvider(AiConversationScene.class), beans.getBeanProvider(AiRuntimeManage.class), dialogueAccess); beans.addBean("conversation", manage);
+            var audit = audits.apply(dialogueAccess);
+            try {
+                beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), config, policies, keys, transport, JSON, dialogueAccess, audit));
+                var probeMvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(manage), new io.dataease.ai.server.AiAuditServer(audit),
+                        new io.dataease.ai.server.AiConfigurationServer(config, null)).build();
+                mode.set("editor-budget-audit");
+                EditorBudgetAuditRegression.verify(probeMvc, manage, sent, calculated.previews);
+            } finally {
+                audit.close();
+                mode.set("general"); sent.clear(); reads.clear(); readTargets.clear(); authorizations.clear();
+            }
             beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), config, policies, keys, transport, JSON, dialogueAccess));
             var mvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(manage)).build();
             DatasetSqlBatchRegression.verify(mvc, mode, sent, reads, toolEntered, toolRelease);
+            DatasetSqlBatchRegression.verifyBudget(mvc, config, mode, sent);
             mode.set("sql-field-history");
             fieldHistory.verify(manage, sent, reads, firstResourceAllowed);
             mode.set("general"); sent.clear(); reads.clear(); readTargets.clear();
@@ -1150,9 +1177,9 @@ public final class ToolConversationRegression {
                 throw new AssertionError("Corrected answer must include elapsed time and one usage report per actual request: " + metering);
             if (!reads.equals(List.of("tables", "fields", "tables", "fields"))) throw new AssertionError("validator must read authorized metadata only");
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
-            var transportErrors = Map.of("batch", "step_limit", "index", "unsupported",
+            var transportErrors = Map.of("batch", "tool_batch_limit", "index", "unsupported", "oversized-fields", "tool_result_limit",
                     "length", "response_truncated", "usage-allocation", "output_limit");
-            for (String invalid : List.of("unknown", "extra", "extra-order", "duplicate", "trailing", "outside", "batch", "index", "conflict", "length", "negative-usage", "tool-failure", "missing-id", "private-limit", "usage-allocation")) {
+            for (String invalid : List.of("unknown", "extra", "extra-order", "duplicate", "trailing", "outside", "batch", "index", "conflict", "length", "negative-usage", "tool-failure", "missing-id", "private-limit", "usage-allocation", "oversized-fields")) {
                 sent.clear(); reads.clear(); mode.set(invalid); session = open(mvc);
                 String run = start(mvc, session, "Invalid tool");
                 try { result = terminal(mvc, run); }
@@ -1161,7 +1188,7 @@ public final class ToolConversationRegression {
                 if (transportErrors.containsKey(invalid) && !transportErrors.get(invalid).equals(events.path(events.size() - 1).path("error").asText()))
                     throw new AssertionError("Unexpected tool stream error for " + invalid + ": " + events);
                 if (!result.path("status").asText().equals("FAILED") || sent.size() != (Set.of("extra", "extra-order", "duplicate", "trailing").contains(invalid) ? 2 : 1) || result.toString().contains("connection-secret") || result.toString().contains("private-budget-sentinel")) throw new AssertionError("invalid tool did not safely fail " + invalid + ": " + result);
-                if (!Set.of("outside", "tool-failure").contains(invalid) && !reads.isEmpty()) throw new AssertionError("invalid tool executed metadata " + invalid);
+                if (!Set.of("outside", "tool-failure", "oversized-fields").contains(invalid) && !reads.isEmpty()) throw new AssertionError("invalid tool executed metadata " + invalid);
                 mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
             }
             sent.clear(); reads.clear(); mode.set("chain"); session = open(mvc); result = terminal(mvc, start(mvc, session, "Four distinct tools"));
@@ -1176,11 +1203,11 @@ public final class ToolConversationRegression {
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
             setting = config.setting(); config.saveSettings(new SettingsChange(setting.getRowVersion(), true, saved.id(), false, 60, 30000, 4096, 5, 2, null));
             sent.clear(); reads.clear(); mode.set("chain-retry"); transientMetadata.set(2); session = open(mvc);
-            result = terminal(mvc, start(mvc, session, "Technical retries consume the four actual tool calls"));
+            result = terminal(mvc, start(mvc, session, "Retry metadata reads and continue with their results"));
             var retryEvents = result.path("events");
-            if (!result.path("status").asText().equals("FAILED") || !"step_limit".equals(retryEvents.path(retryEvents.size() - 1).path("error").asText())
-                    || sent.size() != 3 || Collections.frequency(reads, "fields") != 2)
-                throw new AssertionError("technical retries cannot exceed four actual tool executions: " + result + ": " + reads);
+            if (!result.path("status").asText().equals("COMPLETED") || retryEvents.path(retryEvents.size() - 1).path("modelRequests").asInt() != 5
+                    || sent.size() != 5 || result.at("/recovery/technicalRetries").asInt() != 2 || Collections.frequency(reads, "fields") != 4)
+                throw new AssertionError("Two local retries must not consume any of the five model sends: " + result + ": " + reads);
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
             sent.clear(); reads.clear(); mode.set("repeat"); session = open(mvc); result = terminal(mvc, start(mvc, session, "Repeat tools"));
             if (!result.path("status").asText().equals("FAILED") || sent.size() != 2 || reads.size() != 1) throw new AssertionError("repeated requests must terminate without executing again");
@@ -1264,17 +1291,18 @@ public final class ToolConversationRegression {
             candidate.setTestProof(config.testProof(config.candidate(candidate, true))); config.save(candidate, false);
             setting = config.setting();
             config.saveSettings(new SettingsChange(setting.getRowVersion(), false, saved.id(), false, 5, 30000, 512, 5, 2,
-                    config.impact("SETTINGS", saved.id() + ":false").token()));
+                    config.impact("SETTINGS", saved.id() + ":false").token(), null, null, null, java.math.BigDecimal.ONE));
             Thread.sleep(5100); // The new timeout must not replace this attempt's original deadline.
             toolRelease.get().countDown(); result = terminal(mvc, snapshotRun);
             if (!"COMPLETED".equals(result.path("status").asText()) || sent.size() != 2
+                    || result.path("events").path(result.path("events").size() - 1).path("maxModelRequests").asInt() != 12
                     || sent.stream().anyMatch(body -> !"tool-chat".equals(body.path("model").asText()))
                     || authorizations.stream().anyMatch(value -> !"Bearer synthetic-key".equals(value))
                     || sent.get(1).path("max_tokens").asInt() <= 512)
                 throw new AssertionError("accepted tool continuation changed its model, credential, budget or deadline");
             if (usageChecks.get() != beforeContinuation) throw new AssertionError("tool continuation and delivery must not requery accepted user enablement");
             setting = config.setting(); config.saveSettings(new SettingsChange(setting.getRowVersion(), true, saved.id(), false, 60, 30000, 512, 5, 2,
-                    config.impact("SETTINGS", saved.id() + ":true").token()));
+                    config.impact("SETTINGS", saved.id() + ":true").token(), null, null, null, java.math.BigDecimal.valueOf(12)));
             sent.clear(); authorizations.clear(); mode.set("tables");
             try { start(mvc, session, "Disabled user asks again"); throw new AssertionError("disabled user started new tool question"); }
             catch (jakarta.servlet.ServletException failure) { if (!(failure.getCause() instanceof AiErrors.Failure known) || !known.safeCode().equals("forbidden")) throw failure; }

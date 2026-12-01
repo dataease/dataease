@@ -11,7 +11,12 @@ import io.dataease.ai.engine.runtime.AiTransport;
 import io.dataease.ai.support.AiErrors;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpServer;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.RequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import io.dataease.api.ai.config.AiConfigDtos.SettingsChange;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -23,9 +28,55 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 /** Real provider wire requests against an owned server, with no external model or credentials. */
 public final class ModelLimitsRegression {
     private static void check(boolean value, String message) { if (!value) throw new AssertionError(message); }
-    public static void run(AiConfigurationManage configuration, AiAdmission admission) throws Exception {
+    private static void rejected(MockMvc mvc, RequestBuilder request, String code) throws Exception {
+        try {
+            int status = mvc.perform(request).andReturn().getResponse().getStatus();
+            if ("invalid".equals(code) && status == 400) return;
+        } catch (jakarta.servlet.ServletException failure) {
+            if (failure.getRootCause() instanceof AiErrors.Failure ai && code.equals(ai.safeCode())) return;
+            throw failure;
+        }
+        throw new AssertionError("expected configuration request to fail: " + code);
+    }
+
+    private static void requestLimits(AiConfigurationManage configuration, ObjectMapper json, AtomicBoolean permitted) throws Exception {
+        var mvc = MockMvcBuilders.standaloneSetup(new io.dataease.ai.server.AiConfigurationServer(configuration, null)).build();
+        var current = (ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
+        check(current.path("maxModelRequests").asInt() == 12, "administrator sees the default 12 model requests per question");
+        for (int limit : new int[]{1, 24}) {
+            current.put("expectedVersion", current.path("rowVersion").asLong());
+            current.put("maxModelRequests", limit);
+            var request = post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(current));
+            mvc.perform(request);
+            rejected(mvc, request, "conflict");
+            current = (ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
+            check(current.path("maxModelRequests").asInt() == limit, "saved limit survives re-reading the settings");
+        }
+        current.put("expectedVersion", current.path("rowVersion").asLong());
+        for (double invalid : new double[]{0, -1, 1.5, 2147483648d}) {
+            current.put("maxModelRequests", invalid);
+            rejected(mvc, post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(current)), "invalid");
+        }
+        current.remove("maxModelRequests");
+        current.put("requestTimeoutSeconds", 80);
+        var legacy = post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(current));
+        permitted.set(false);
+        try {
+            rejected(mvc, get("/ai/settings"), "forbidden");
+            rejected(mvc, legacy, "forbidden");
+        } finally {
+            permitted.set(true);
+        }
+        var saved = json.readTree(mvc.perform(legacy).andReturn().getResponse().getContentAsString());
+        check(saved.path("maxModelRequests").asInt() == 24 && saved.path("requestTimeoutSeconds").asInt() == 80,
+                "legacy client can change timeout without resetting the model request limit");
+        System.out.println("PASS model request limit HTTP settings: default 12, limits 1/24, invalid numbers, CAS, administrator access and legacy saves");
+    }
+
+    public static void run(AiConfigurationManage configuration, AiAdmission admission, AtomicBoolean permitted) throws Exception {
         SettingsDefaultsRegression.run();
         var json = new ObjectMapper();
+        requestLimits(configuration, json, permitted);
         var fresh = new CoreAiSetting();
         check(fresh.getMaxInputChars() == 0 && fresh.getMaxOutputTokens() == 0, "new installations must follow the model");
         try (var validators = jakarta.validation.Validation.buildDefaultValidatorFactory()) {
@@ -42,9 +93,6 @@ public final class ModelLimitsRegression {
         AiPromptPolicy.constrain(new Prompt("a".repeat(300000)), "synthetic", 0, 0, json);
         var explicit = AiPromptPolicy.constrain(new Prompt("SQL", OpenAiChatOptions.builder().maxTokens(65536).build()), "synthetic", 0, 0, json);
         check(explicit.getOptions().getMaxTokens() == 65536, "native SDK caller can explicitly request 64K");
-        var budget = new AiToolProtocol.Budget(65536);
-        for (int i = 0; i < 5; i++) check(budget.allocate() == 65536, "custom limit applies to each request without dividing by five");
-        try { budget.allocate(); throw new AssertionError("step count not bounded"); } catch (AiErrors.Failure expected) { }
         var wire = new AtomicReference<com.fasterxml.jackson.databind.JsonNode>();
         var temporaryFailures = new AtomicInteger();
         var wireRequests = new java.util.concurrent.CopyOnWriteArrayList<com.fasterxml.jackson.databind.JsonNode>();
@@ -80,7 +128,7 @@ public final class ModelLimitsRegression {
                     var unrestricted = new AiToolProtocol.Budget(0);
                     var payload = json.createObjectNode().put("model", "synthetic").put("stream", true);
                     try (var stream = transport.toolStream()) {
-                        stream.start(connection, settings, payload, System.currentTimeMillis() + 5000, unrestricted.allocate(), unrestricted, () -> { }, () -> { }, text::append, result -> done.countDown(), failed, recovery);
+                        stream.start(connection, settings, payload, System.currentTimeMillis() + 5000, unrestricted.output, unrestricted, () -> { }, () -> { }, text::append, result -> done.countDown(), failed, recovery);
                         check(done.await(5, TimeUnit.SECONDS), "tool stream completes");
                     }
                 } else {

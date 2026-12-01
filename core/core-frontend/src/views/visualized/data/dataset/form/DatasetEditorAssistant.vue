@@ -7,7 +7,7 @@ import AssistantProcess from './AssistantProcess.vue'
 import AssistantSqlEvidence from './AssistantSqlEvidence.vue'
 import AssistantAnswer from '@/components/assistant/AssistantAnswer.vue'
 import AssistantFailure from './AssistantFailure.vue'
-import type { AnswerFailure } from './assistantFailure'
+import { conversationFailureReason, terminalFailure, type AnswerFailure } from './assistantFailure'
 import { applyProcessEvent, hasFormulaProposal, type AnswerProcess } from './assistantProcess'
 import useClipboard from 'vue-clipboard3'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
@@ -248,10 +248,13 @@ const publicFailure = (error: unknown, fallback: string) => {
   const body = error.response?.data
   const code = 'messageKey' in error ? error.messageKey?.replace(/^i18n_ai_/, '') : undefined
   const key = aiFailureKey(code || null)
-  let reason = key === 'test_failed' ? fallback : t('ai_service.' + key)
+  let reason = key === 'test_failed' ? fallback : conversationFailureReason(code)
   if (
     'category' in error &&
     error.category &&
+    error.category !== 'INTERNAL' &&
+    code !== 'provider_authentication' &&
+    code !== 'upstream_failed' &&
     body &&
     typeof body === 'object' &&
     'msg' in body &&
@@ -267,7 +270,7 @@ const fail = (error: unknown, turn?: Turn) => {
     emit('invalidate-preview')
     clearHistory()
   }
-  let message = tr('failed')
+  let message = turn ? tr('unknown_failure') : tr('failed')
   if (isRequestError(error) && error.response?.status === 403)
     message = t('ai_service.failure_forbidden')
   if (
@@ -574,18 +577,8 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
     applyProcessEvent(turn, event)
     turn.cursor = event.sequence
     if (event.type === 'FAILED') {
-      const key = aiFailureKey(event.error ?? null)
       const tool = turn.process.entries.filter(entry => entry.tool).at(-1)?.tool
-      const kind = turn.recovery?.stepKind
-      let step: AnswerFailure['step'] = 'execution_step'
-      let reason = key === 'test_failed' ? tr('unknown_failure') : t(`ai_service.${key}`)
-      if (event.error === 'connection_interrupted') {
-        step = 'progress_step'
-        reason = tr('connection_interrupted')
-      } else if (event.error === 'step_limit') step = 'incomplete'
-      else if (kind === 'TOOL') step = 'tool_step'
-      else if (kind === 'MODEL') step = 'model_step'
-      turn.issue = { step, reason, tool: step === 'tool_step' ? tool?.name : undefined }
+      turn.issue = terminalFailure(event, turn.recovery?.stepKind, tool)
     }
   }
   if (page.metering) turn.metering = page.metering
@@ -597,10 +590,16 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
       latestRetryExecution = turn.executionId
     }
     turn.result = page.result
-    if (failedFormula(turn.result)) {
+    const formula = turn.result.calcField
+    if (formula && failedFormula(turn.result)) {
       turn.issue = {
         step: 'validation_step',
-        reason: tr(turn.result.calcField?.reason || 'unknown_failure')
+        reason:
+          formula.reason === 'unsupported_formula_function'
+            ? formula.function
+              ? t('ai_conversation.unsupported_formula_function', { name: formula.function })
+              : tr('invalid_formula')
+            : tr(formula.reason || 'unknown_failure')
       }
     }
     const options = page.result.type === 'EXPLANATION' && clarification(page.result.text)
@@ -1217,6 +1216,7 @@ const apply = async (turn: Turn) => {
         </div>
         <AssistantFailure
           v-if="turn.issue"
+          :assistant="title()"
           :issue="turn.issue"
           :execution-id="turn.executionId"
           :can-retry="turn.retryEligible && !!turn.attemptId"
@@ -1244,6 +1244,7 @@ const apply = async (turn: Turn) => {
       <template #notice>
         <AssistantFailure
           v-if="boundaryIssue"
+          :assistant="title()"
           :issue="boundaryIssue"
           :disabled="false"
           :no-formula="false"

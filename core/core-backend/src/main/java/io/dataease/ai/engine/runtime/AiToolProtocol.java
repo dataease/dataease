@@ -13,18 +13,12 @@ import java.util.*;
 /** Conversation-only protocol. No callbacks, provider extensions or private reasoning replay. */
 public final class AiToolProtocol {
     private AiToolProtocol() { }
-    public static final int MAX_MODEL_STEPS = 5, MAX_ARGUMENTS = 8192, MAX_RESULTS = 32768;
+    public static final int MAX_ARGUMENTS = 8192, MAX_RESULTS = 32768;
     private static final ObjectMapper JSON = new ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
     private static final String ARGUMENT_CORRECTION = AiPromptResources.read("tool-argument-correction.md");
     static {
         JSON.getFactory().setStreamReadConstraints(com.fasterxml.jackson.core.StreamReadConstraints.builder()
                 .maxNestingDepth(12).maxStringLength(65536).maxNumberLength(20).build());
-    }
-    public enum StepLimit {
-        DEFAULT(MAX_MODEL_STEPS), CALC_FIELD(MAX_MODEL_STEPS), DATASET_SQL(12);
-        public final int modelSteps;
-        StepLimit(int modelSteps) { this.modelSteps = modelSteps; }
-        public int maxCallsPerStep() { return this == DEFAULT ? 1 : modelSteps - 1; }
     }
     public enum RetrySafety { READ_ONLY, IDEMPOTENT, UNKNOWN }
     public record Definition(String name, String description, Map<String, String> parameters, RetrySafety retrySafety) {
@@ -91,7 +85,8 @@ public final class AiToolProtocol {
         String canonical = call.name() + ":" + Objects.toString(call.arguments(), "").strip();
         try { canonical = call.name() + ":" + JSON.writer().with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS).writeValueAsString(JSON.convertValue(JSON.readTree(call.arguments()), Object.class)); }
         catch (Exception ignored) { }
-        if (!invalid.add(canonical) || !recovery.correct(canonical)) throw AiErrors.error("invalid");
+        if (!invalid.add(canonical)) throw AiErrors.error("duplicate_tool_call");
+        if (!recovery.correct(canonical)) throw AiErrors.error("invalid");
         return result(Map.of("status", "INVALID", "code", "arguments", "message", ARGUMENT_CORRECTION));
     }
     public static boolean invalidResult(String result) {
@@ -101,27 +96,26 @@ public final class AiToolProtocol {
     public static String result(Object value) {
         try {
             String result = JSON.writeValueAsString(value);
-            if (result.length() > MAX_RESULTS || result.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_RESULTS) throw AiErrors.error("output_limit");
+            if (result.length() > MAX_RESULTS || result.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_RESULTS) throw AiErrors.error("tool_result_limit");
             return result;
         } catch (java.io.IOException invalid) { throw AiErrors.error("response_invalid"); }
     }
     /** Shared across all model steps; independent of provider-reported usage and packet sizes. */
     public static final class Budget {
         private long raw, generated, results;
-        private int steps, frames;
+        private int frames;
         public final int output;
-        private final StepLimit limit;
-        public Budget(int output) { this(output, StepLimit.DEFAULT); }
-        public Budget(int output, StepLimit limit) { this.output = output; this.limit = limit; }
-        int maxCallsPerStep() { return limit.maxCallsPerStep(); }
-        public synchronized int allocate() {
+        private final int maxCallsPerReply;
+        public Budget(int output) { this(output, 1); }
+        public Budget(int output, int maxCallsPerReply) {
             if (output < 0) throw AiErrors.error("output_limit");
-            if (steps >= limit.modelSteps) throw AiErrors.error("step_limit");
-            steps++; return output;
+            this.output = output;
+            this.maxCallsPerReply = maxCallsPerReply;
         }
+        int maxCallsPerReply() { return maxCallsPerReply; }
         public synchronized void frame() { if (++frames > 20000) throw AiErrors.error("response_invalid"); }
         public synchronized void raw(int bytes) { raw += bytes; if (raw > 4 * 1024 * 1024) throw AiErrors.error("response_invalid"); }
         public synchronized void generated(int chars) { generated += chars; if (generated > 262144L) throw AiErrors.error("output_limit"); }
-        public synchronized void result(String result) { results += result.getBytes(java.nio.charset.StandardCharsets.UTF_8).length; if (results > MAX_RESULTS) throw AiErrors.error("output_limit"); }
+        public synchronized void result(String result) { results += result.getBytes(java.nio.charset.StandardCharsets.UTF_8).length; if (results > MAX_RESULTS) throw AiErrors.error("tool_result_limit"); }
     }
 }

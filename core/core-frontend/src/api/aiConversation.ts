@@ -43,7 +43,9 @@ export interface AiCalcFieldSuggestion {
     | 'MANUAL_VALIDATION_REQUIRED'
     | 'INVALID'
     | 'PREVIEW_FAILED'
+  function?: string | null
   reason?:
+    | 'unsupported_formula_function'
     | 'invalid_formula'
     | 'formula_execution_failed'
     | 'dataset_preview_failed'
@@ -206,6 +208,8 @@ export interface AiConversationEvents {
     type: string
     text?: string
     error?: string
+    modelRequests?: number
+    maxModelRequests?: number
     tool?: AiConversationTool
   }[]
 }

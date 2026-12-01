@@ -12,6 +12,7 @@ import io.dataease.ai.security.identity.AiIdentityScope;
 import io.dataease.ai.support.AiErrors;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.dataease.api.ai.config.AiConfigDtos;
 import io.dataease.api.ai.runtime.*;
 import io.dataease.api.ai.conversation.AiConversationDtos.Tool;
 import io.dataease.api.ai.conversation.AiConversationDtos.Result;
@@ -66,11 +67,11 @@ public class AiTaskManage implements AiToolConversationFeature {
         final List<AiToolProtocol.Message> transcript = new ArrayList<>();
         final List<Tool> tools = new ArrayList<>();
         final Set<String> ids = new HashSet<>(), requests = new HashSet<>();
-        int toolSteps;
         final Set<String> invalidRequests = new HashSet<>();
         volatile String failureCode;
-        volatile boolean replayUnsafe;
+        volatile boolean unsafeToolInFlight;
         String recoverySource = "LEGACY";
+        int maxModelRequests = AiConfigDtos.DEFAULT_MAX_MODEL_REQUESTS;
         Run(Work work) { this.work = work; }
     }
     private static Thread daemon(Runnable work, String name) { var thread = new Thread(work, name); thread.setDaemon(true); return thread; }
@@ -275,7 +276,7 @@ public class AiTaskManage implements AiToolConversationFeature {
         var settings = em.find(CoreAiSetting.class, 1L); em.refresh(settings);
         attempt.setQueueDeadline(attempt.getCreatedAt() + settings.getTaskMaxWaitSeconds() * 1000L);
         attempt.setRecoveryJson(encode(new RecoverySnapshot(new io.dataease.api.ai.config.AiConfigDtos.Recovery(settings.getRecoveryStepRetries(),
-                settings.getRecoveryAttemptRetries(), settings.getRecoveryInitialDelayMillis()), null, "ACCEPTED")));
+                settings.getRecoveryAttemptRetries(), settings.getRecoveryInitialDelayMillis()), null, "ACCEPTED", settings.getMaxModelRequests())));
         return attempt;
     }
     public List<Task> active() {
@@ -708,11 +709,11 @@ public class AiTaskManage implements AiToolConversationFeature {
     private void check(Run run) {
         active(run); authorized(run.work.owner(), () -> { scene(run.work.input().scene()).authorize(run.work.context()); return null; });
     }
-    private record RecoverySnapshot(io.dataease.api.ai.config.AiConfigDtos.Recovery policy, io.dataease.api.ai.conversation.AiConversationDtos.RecoveryProgress progress, String source) { }
+    private record RecoverySnapshot(io.dataease.api.ai.config.AiConfigDtos.Recovery policy, io.dataease.api.ai.conversation.AiConversationDtos.RecoveryProgress progress, String source, Integer maxModelRequests) { }
     private void recoveryProgress(Run run) {
         var progress = run.stream.recovery().progress();
         String snapshot = encode(new RecoverySnapshot(run.stream.recovery().policy(), new io.dataease.api.ai.conversation.AiConversationDtos.RecoveryProgress(
-                progress.stepId(), progress.stepKind(), progress.technicalRetries(), progress.corrections(), progress.reason()), run.recoverySource));
+                progress.stepId(), progress.stepKind(), progress.technicalRetries(), progress.corrections(), progress.reason()), run.recoverySource, run.maxModelRequests));
         boolean saved = Boolean.TRUE.equals(tx.execute(status -> em.createQuery("update CoreAiTaskAttempt a set a.recoveryJson=:progress where a.id=:id and a.status='RUNNING' and a.fence=:fence and a.nodeId=:node")
                 .setParameter("progress", snapshot).setParameter("id", run.work.attemptId()).setParameter("fence", run.work.fence()).setParameter("node", run.work.nodeId()).executeUpdate() == 1));
         if (!saved) throw AiErrors.error("cancelled");
@@ -723,6 +724,11 @@ public class AiTaskManage implements AiToolConversationFeature {
         if (scene instanceof AiBusinessTaskScene business) {
             businessWorkers.execute(() -> executeBusiness(run, business));
             return;
+        }
+        var attemptIdentity = em.find(CoreAiTaskAttempt.class, work.attemptId());
+        var acceptedPolicy = attemptIdentity.getRecoveryJson() == null ? null : decode(attemptIdentity.getRecoveryJson(), RecoverySnapshot.class);
+        if (acceptedPolicy != null && acceptedPolicy.maxModelRequests() != null) {
+            run.maxModelRequests = acceptedPolicy.maxModelRequests();
         }
         var definitions = scene.tools(work.context());
         String draft = AiPromptFingerprint.of(new Prompt(Objects.toString(work.input().sql(), "")));
@@ -735,11 +741,9 @@ public class AiTaskManage implements AiToolConversationFeature {
         } else {
             run.transcript.add(AiToolProtocol.Message.text("system", work.context().instruction()));
             run.transcript.add(AiToolProtocol.Message.text("user", work.input().text())); input = new AiToolProtocol.Input(run.transcript, definitions);
-            stream = runtime.getObject().streamTaskTools(code(), work.taskId().toString(), new AiDataScope(work.taskId().toString(), version, AiToolProtocol.fingerprint(input), false, null), input, work.deadline());
+            stream = runtime.getObject().streamTaskTools(code(), work.taskId().toString(), new AiDataScope(work.taskId().toString(), version, AiToolProtocol.fingerprint(input), false, null), input, work.deadline(), run.maxModelRequests);
         }
         run.stream = stream;
-        var attemptIdentity = em.find(CoreAiTaskAttempt.class, work.attemptId());
-        var acceptedPolicy = attemptIdentity.getRecoveryJson() == null ? null : decode(attemptIdentity.getRecoveryJson(), RecoverySnapshot.class);
         // Legacy records never had an acceptance snapshot. Do not infer one from current admin settings.
         if (acceptedPolicy != null && "ACCEPTED".equals(acceptedPolicy.source())) {
             stream.recovery().freeze(acceptedPolicy.policy()); run.recoverySource = "ACCEPTED";
@@ -814,7 +818,7 @@ public class AiTaskManage implements AiToolConversationFeature {
             if (step.calls().isEmpty()) {
                 complete(run, AiPromptFingerprint.of(new Prompt(Objects.toString(run.work.input().sql(), "")))); return;
             }
-            if (step.calls().size() != 1 || run.toolSteps >= stream.maxToolSteps()) throw AiErrors.error("step_limit");
+            if (step.calls().size() != 1) throw AiErrors.error("tool_batch_limit");
             var call = step.calls().get(0); var scene = scene(run.work.input().scene());
             var definition = scene.tools(run.work.context()).stream().filter(tool -> tool.name().equals(call.name())).findFirst().orElseThrow(() -> AiErrors.error("unsupported"));
             Map<String, String> arguments;
@@ -826,40 +830,49 @@ public class AiTaskManage implements AiToolConversationFeature {
                 stream.send(new AiToolProtocol.Input(run.transcript, scene.tools(run.work.context())), () -> progress(run), value -> append(run, value), next -> step(run, next), failure -> fail(run, failure));
                 return;
             }
-            if (!run.ids.add(call.id()) || !run.requests.add(call.name() + ":" + new TreeMap<>(arguments))) throw AiErrors.error("output_limit");
-            run.toolSteps++;
+            if (!run.ids.add(call.id()) || !run.requests.add(call.name() + ":" + new TreeMap<>(arguments))) throw AiErrors.error("duplicate_tool_call");
             java.util.function.Supplier<String> execute = () -> authorized(run.work.owner(), () -> {
                 check(run); stream.verifyStep();
                 String value = scene.execute(run.work.context(), call.name(), arguments, () -> progress(run), stream.deadline());
                 check(run); stream.verifyStep(); return value;
             });
             if (definition.retrySafety() == AiToolProtocol.RetrySafety.UNKNOWN) {
-                run.replayUnsafe = true;
                 boolean safeSaved = Boolean.TRUE.equals(tx.execute(status -> em.createQuery("update CoreAiTaskAttempt a set a.retrySafe=false where a.id=:id and a.status='RUNNING' and a.fence=:fence and a.nodeId=:node")
                         .setParameter("id", run.work.attemptId()).setParameter("fence", run.work.fence()).setParameter("node", run.work.nodeId()).executeUpdate() == 1));
                 if (!safeSaved) throw AiErrors.error("cancelled");
+                run.unsafeToolInFlight = true;
             }
             String result = stream.recovery().execute("TOOL", stream.deadline(), () -> progress(run),
-                    () -> definition.retrySafety() == AiToolProtocol.RetrySafety.UNKNOWN, () -> { }, () -> stream.recovery().tool(call.id(), call.name(), arguments, execute));
+                    () -> definition.retrySafety() == AiToolProtocol.RetrySafety.UNKNOWN, () -> stream.recovery().tool(call.id(), call.name(), arguments, execute));
+            run.unsafeToolInFlight = false;
             active(run); stream.result(result);
             if (AiToolProtocol.invalidResult(result) && !stream.recovery().correct(call.name() + ":" + new TreeMap<>(arguments))) throw AiErrors.error("invalid");
             run.tools.add(new Tool(call.id(), call.name(), "SUCCEEDED", arguments, result));
             run.transcript.add(AiToolProtocol.Message.assistant(step)); run.transcript.add(AiToolProtocol.Message.result(call, result));
+            if (stream.recovery().usage().exhausted()) {
+                complete(run, AiPromptFingerprint.of(new Prompt(Objects.toString(run.work.input().sql(), ""))), true);
+                return;
+            }
             stream.send(new AiToolProtocol.Input(run.transcript, scene.tools(run.work.context())), () -> progress(run), value -> append(run, value), next -> step(run, next), failure -> fail(run, failure));
         } catch (RuntimeException failure) { fail(run, failure); }
     }
     private void complete(Run run, String draft) {
+        complete(run, draft, false);
+    }
+    private void complete(Run run, String draft, boolean requireCandidate) {
         try {
             check(run); run.stream.verifyDelivery();
-            if (run.text.toString().isBlank()) throw AiErrors.error("response_invalid");
-            Result result = scene(run.work.input().scene()).result(run.work.context(), run.text.toString(), run.tools, run.work.input().editorId(), draft);
+            if (!requireCandidate && run.text.toString().isBlank()) throw AiErrors.error("response_invalid");
+            var scene = scene(run.work.input().scene());
+            Result result = scene.result(run.work.context(), run.text.toString(), run.tools, run.work.input().editorId(), draft);
+            if (requireCandidate && !scene.applicable(result)) throw AiErrors.error("step_limit");
             String encoded = encode(result);
             if (encoded.getBytes(StandardCharsets.UTF_8).length > 1048576) throw AiErrors.error("output_limit");
             terminal(run, "COMPLETED", null, encoded);
         } catch (RuntimeException failure) { fail(run, failure); }
     }
     private void fail(Run run, Throwable failure) {
-        String code = run.replayUnsafe ? "outcome_unknown" : failure instanceof AiErrors.Failure known ? known.safeCode() : "upstream_failed";
+        String code = run.unsafeToolInFlight ? "outcome_unknown" : failure instanceof AiErrors.Failure known ? known.safeCode() : "upstream_failed";
         try { terminal(run, Set.of("disabled", "organization_disabled", "forbidden", "scope_changed", "conflict", "model_unavailable").contains(code) ? "CANCELLED" : "FAILED", code, null); }
         catch (RuntimeException unavailable) {
             // Keep a bounded slot until a failure terminal can commit; never strand RUNNING under a healthy node.

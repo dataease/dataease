@@ -20,15 +20,19 @@ final class CalcFieldCorrectionBatchRegression {
     private static final String REJECTED = "[Missing] + 1";
 
     static String respond(String scenario, int step) throws Exception {
-        if ("reads-at-limit".equals(scenario)) {
+        if ("read-topics".equals(scenario)) {
             if (step == 1) {
                 var calls = new ArrayList<Map<String, Object>>();
-                for (String query : List.of("ABS", "MONTH", "DATE_FORMAT", "FROM_UNIXTIME")) {
+                for (String query : List.of("DATE_FORMAT", "FROM_UNIXTIME")) {
                     calls.add(tool(calls.size(), query, "list_dialect_topics", JSON.writeValueAsString(Map.of("query", query, "offset", "0"))));
                 }
                 return frame(Map.of("tool_calls", calls), "tool_calls");
             }
-            return call("candidate", TOOL, arguments("[Price] * 2"));
+            if (step == 2) return frame(Map.of("tool_calls", List.of(
+                    tool(0, "read-date", "read_dialect_guide", "{\"topic\":\"date\"}"),
+                    tool(1, "read-calendar", "read_dialect_guide", "{\"topic\":\"calendar\"}"))), "tool_calls");
+            if (step == 3) return call("candidate", TOOL, arguments("[Price] * 2"));
+            return frame(Map.of("content", "The formula is ready."), "stop");
         }
         if ("dialect-search".equals(scenario) || "dialect-proposal".equals(scenario)) {
             if (step == 1) {
@@ -64,7 +68,7 @@ final class CalcFieldCorrectionBatchRegression {
         };
         if ("over-budget".equals(scenario)) {
             var calls = List.of(first, second, tool(2, "third", TOOL, arguments("[Price] + 3")),
-                    tool(3, "fourth", TOOL, arguments("[Price] + 4")));
+                    tool(3, "fourth", TOOL, arguments("[Price] + 4")), tool(4, "fifth", TOOL, arguments("[Price] + 5")));
             return frame(Map.of("tool_calls", calls), "tool_calls");
         }
         String prefix = frame(Map.of("tool_calls", List.of(first)), "").replace("\"finish_reason\":\"\"", "\"finish_reason\":null");
@@ -84,7 +88,7 @@ final class CalcFieldCorrectionBatchRegression {
                 "originName", "ID", "deType", 2, "extField", 0, "checked", true);
         var node = Map.of("id", "1", "datasourceId", "11", "type", "db", "tableName", "AI_PROBE", "info", "{\"table\":\"AI_PROBE\"}");
         for (var scenario : List.of("dialect-search", "dialect-proposal", "first", "next", "reused", "invalid", "duplicate-invalid", "initial",
-                "clarify", "empty", "outage", "unknown", "mixed", "truncated", "reads-at-limit", "over-budget")) {
+                "clarify", "empty", "outage", "unknown", "mixed", "truncated", "read-topics", "over-budget")) {
             sent.clear();
             int previews = fixture.previews.get();
             mode.set("formula-batch-" + scenario);
@@ -107,9 +111,10 @@ final class CalcFieldCorrectionBatchRegression {
                 var checked = new ArrayList<String>();
                 for (var event : page.path("events"))
                     if ("SUCCEEDED".equals(event.at("/tool/status").asText())) checked.add(event.at("/tool/callId").asText());
-                boolean success = List.of("dialect-search", "dialect-proposal", "first", "next", "reused", "initial", "empty").contains(scenario);
+                boolean success = List.of("read-topics", "dialect-search", "dialect-proposal", "first", "next", "reused", "initial", "empty").contains(scenario);
                 if (success) {
                     var expected = switch (scenario) {
+                        case "read-topics" -> List.of("DATE_FORMAT", "FROM_UNIXTIME", "read-date", "read-calendar", "candidate");
                         case "dialect-search" -> List.of("epoch", "format", "candidate");
                         case "dialect-proposal" -> List.of("dates", "early");
                         case "next" -> List.of("rejected", "first", "second");
@@ -156,15 +161,13 @@ final class CalcFieldCorrectionBatchRegression {
                 } else {
                     String expected = switch (scenario) {
                         case "truncated" -> "response_truncated";
-                        case "reads-at-limit", "over-budget" -> "step_limit";
+                        case "over-budget" -> "tool_batch_limit";
                         default -> "unsupported";
                     };
                     if (!"FAILED".equals(page.path("status").asText()) || !page.path("events").get(page.path("events").size() - 1).path("error").asText().equals(expected))
                         throw new AssertionError("Expected " + expected + " for " + scenario + ": " + page);
-                    if ("reads-at-limit".equals(scenario) && !List.of("ABS", "MONTH", "DATE_FORMAT", "FROM_UNIXTIME").equals(checked))
-                        throw new AssertionError("The four reads should complete before the fifth tool is rejected: " + checked);
                 }
-                int expectedSends = switch (scenario) { case "initial" -> 1; case "clarify", "dialect-search", "dialect-proposal" -> 3; default -> 2; };
+                int expectedSends = switch (scenario) { case "initial" -> 1; case "clarify", "dialect-search", "dialect-proposal" -> 3; case "read-topics" -> 4; default -> 2; };
                 if (sent.size() != expectedSends || fixture.previews.get() != previews + (success ? 1 : 0)
                         || sent.stream().anyMatch(request -> request.path("parallel_tool_calls").asBoolean(true)))
                     throw new AssertionError("Unexpected previews, model retries or parallel tool opt-in for " + scenario);

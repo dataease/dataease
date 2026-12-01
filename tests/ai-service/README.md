@@ -253,7 +253,7 @@ uv run python tests/ai-service/run.py --task-progress --progress-case text-burst
 
 ## 任务迁移升级回归
 
-`uv run python tests/ai-service/run.py --task-upgrade --ai-classpath <已有依赖 classpath 文件>` 使用真实启动监听器与隔离 H2（关闭 ddl-auto），覆盖原 dev-v3 已完成 2.44、旧 2.45 失败重试和已有 AI 配置、任务及菜单的升级。另覆盖已完成旧 2.60 的库。新版本从 2.45 连续执行到 2.61，保留原版本记录、配置和已有任务；再次启动跳过已完成迁移。
+`uv run python tests/ai-service/run.py --task-upgrade --ai-classpath <已有依赖 classpath 文件>` 使用真实启动监听器与隔离 H2（关闭 ddl-auto），覆盖原 dev-v3 已完成 2.44、旧 2.45 失败重试和已有 AI 配置、任务及菜单的升级。另覆盖已完成旧 2.60 的库。新版本从 2.45 连续执行到 2.62，保留原版本记录、配置和已有任务；再次启动跳过已完成迁移。
 
 ## Declared resource mutex regressions
 
@@ -276,7 +276,7 @@ These fixtures use synthetic identities and models, owned H2 and loopback ports.
 
 `uv run python tests/ai-service/run.py --retention --ai-classpath <既有依赖classpath文件>` 在独立 H2 样本上，通过公开设置/任务/审计 HTTP 与正式 `AiRetentionCleanup.clean()` 验证：默认值与管理员配置、旧请求兼容及 CAS、结果到期前后读取、通知确认、过期旧提交/重试/会话投递拒绝、混合尝试及运行/排队资源保护、交付分项提交失败、审计条目与父记录原子清理失败重跑、并发清理、晚到审计写入及定时缺口修复防复活。审计及清理结果只在隔离库读取观察。
 
-同一入口执行 2.56/2.58 的 MySQL/PostgreSQL/H2 方言注册表迁移及部分迁移重试，并验证审计期限补记、运行中任务保护、已完成条目保留和迟到写入隔离；承载数据库均为隔离 H2，不代表真实 MySQL/PostgreSQL 迁移。`--task-upgrade` 另通过实际启动迁移监听器验证从旧 AI 版本升级到 2.61，保留已有期限、配置和任务事实。已安装的真实 Vue/Playwright 配置回归中含独立留存字段及保存校验；这些隔离入口均不代替真实登录、配置模型或许可环境验收。
+同一入口执行 2.56/2.58 的 MySQL/PostgreSQL/H2 方言注册表迁移及部分迁移重试，并验证审计期限补记、运行中任务保护、已完成条目保留和迟到写入隔离；承载数据库均为隔离 H2，不代表真实 MySQL/PostgreSQL 迁移。`--task-upgrade` 另通过实际启动迁移监听器验证从旧 AI 版本升级到 2.62，保留已有期限、配置和任务事实。已安装的真实 Vue/Playwright 配置回归中含独立留存字段及保存校验；这些隔离入口均不代替真实登录、配置模型或许可环境验收。
 
 `uv run python tests/ai-service/run.py --audit-recovery --ai-classpath <既有依赖classpath文件>` 通过独立 JVM、共享隔离 H2 和本机合成模型验证实际工作进程被强制结束后，其他节点补记中断审计。覆盖执行开始后修改留存配置仍采用原快照、保留已采集请求、缺失结果不伪造、不重发模型，以及到期清理重复执行。运行期不连接产品数据库或已配置模型。
 
@@ -298,6 +298,6 @@ The unmapped AI authorization SPI requires explicit `Boolean.TRUE` (`checkAiAllo
 
 ## 模型默认长度与截断提示回归
 
-`uv run python tests/ai-service/run.py --model-limits --ai-classpath <已解析的依赖类路径文件>` 验证默认跟随模型、0/64K/1M 设置、真实本机模型 HTTP 参数省略、普通/工具增量响应，以及 2.59 修复 Hibernate 隐式 0 值后的配置保存前提。该迁移只修复任务容量、重试等待和留存天数的不合法值；保留合法的 0 次重试、已有自定义长度及历史执行快照。`--conversation` 验证完整对话协议（含同步/增量截断专用错误），`--recovery-tools` 验证工具协议和每次请求使用完整输出上限。
+`uv run python tests/ai-service/run.py --model-limits --ai-classpath <已解析的依赖类路径文件>` 验证默认跟随模型、0/64K/1M 设置、真实本机模型 HTTP 参数省略、普通/工具增量响应，以及与模型发送相关的配置权限、非法输入、版本冲突和旧客户端省略字段。2.62 为每次提问的模型请求上限补入默认值 12。回归也覆盖 2.59 修复 Hibernate 隐式 0 值后的配置保存前提。2.59 修复任务容量、重试等待和留存天数的不合法值；保留合法的 0 次重试、已有自定义长度及历史执行快照。`--conversation` 验证完整对话协议（含同步/增量截断专用错误），`--recovery-tools` 验证工具协议、实际模型请求次数、每次请求的输出上限，以及两个编辑器失败事件与授权审计的对应关系。设置 `AI_EDITOR_BUDGET_BROWSER=1` 后，该回归还会通过浏览器连接同一个隔离服务，检查请求次数耗尽和模型认证失败的页面提示。
 
 页面定向回归使用 `npm --prefix tests/browser test -- --config=playwright.ai-service.config.mjs --grep 'model length limits'`。正式 SQL 编辑器的截断提示由 `playwright.dataset-sql-assistant.config.cjs --grep 'truncated response'` 覆盖。

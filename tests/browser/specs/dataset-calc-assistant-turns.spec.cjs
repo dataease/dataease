@@ -132,11 +132,13 @@ test("a timed-out model answer retains its original formula and retries under th
   await expect(error).toContainText("超时");
   await expect(error).toContainText("尚未生成公式");
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await error.getByText("诊断详情", { exact: true }).click();
   await button(error, "复制诊断信息").click();
   const diagnostic = await page.evaluate(() => navigator.clipboard.readText());
   expect(diagnostic).toContain("模型调用失败");
   expect(diagnostic).toContain("尚未生成公式");
-  expect(diagnostic).toContain("e1");
+  expect(diagnostic).toContain("计算字段助手");
+  expect(diagnostic).toContain("执行编号（用于查询 AI 执行审计）：e1");
   expect(diagnostic).not.toContain(first);
   await editor.fill(manual);
   await button(error, "重试").click();
@@ -155,17 +157,27 @@ test("a step limit explains why the answer stopped after a successful model call
   await serveTurns(page);
   await page.route("**/executions/e1/events?*", route => route.fulfill({ json: {
     sessionId: "s1", executionId: "e1", contextVersion: "v1", attemptId: "a1",
-    retryEligible: true, status: "FAILED", cursor: 1,
+    retryEligible: true, status: "FAILED", cursor: 2,
     recovery: { stepKind: "MODEL", technicalRetries: 0, corrections: 0 },
-    events: [{ sequence: 1, type: "FAILED", error: "step_limit" }]
+    events: [
+      { sequence: 1, type: "TOOL", tool: {
+        name: "propose_calc_field", callId: "proposal-1", status: "SUCCEEDED",
+        parameters: {name: "更新时间"}, outcome: "INVALID",
+        result: JSON.stringify({status: "INVALID", code: "unsupported_formula_function", function: "DATE_FORMAT"})
+      } },
+      { sequence: 2, type: "FAILED", error: "step_limit", modelRequests: 2, maxModelRequests: 2 }
+    ]
   }}));
   await page.goto("/");
   const drawer = await openDrawer(page);
   await ask(drawer, "按日期展示更新时间");
   const error = drawer.getByRole("alert");
   await expect(error.locator("strong")).toHaveText("未完成");
-  await expect(error).toContainText("本轮执行步骤上限");
+  await expect(error).toContainText("本轮已向模型请求 2 次，达到上限 2 次，无法继续请求。");
   await expect(error).not.toContainText(/输出长度|检查服务状态/);
+  await drawer.locator(".assistant-process > summary").click();
+  await drawer.locator(".tool-step > summary").click();
+  await expect(drawer.locator(".tool-detail")).toContainText("计算字段助手暂不支持函数 DATE_FORMAT。");
   await expect(button(error, "重试")).toBeEnabled();
 });
 
@@ -944,9 +956,11 @@ test("rejected HTTP admission shows the public reason and request ID in the copi
   });
   await expect(error).toContainText(requestId);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await error.getByText("诊断详情", { exact: true }).click();
   await button(error, "复制诊断信息").click();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
-  expect(copied).toContain(requestId);
+  expect(copied).toContain("请求编号（用于查询本次接口请求的日志）：" + requestId);
+  expect(copied).not.toContain("执行编号");
   expect(copied).toContain("编辑版本已更新");
   expect(copied).not.toContain("internal-fixture-only");
 });
@@ -1214,9 +1228,10 @@ test("a definite retry rejection has its own copyable public reason and request 
   });
   await expect(error).toContainText(requestId);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await error.getByText("诊断详情", { exact: true }).click();
   await button(error, "复制诊断信息").click();
   const info = await page.evaluate(() => navigator.clipboard.readText());
-  expect(info).toContain(requestId);
+  expect(info).toContain("重试请求编号（用于查询重试提交的日志）：" + requestId);
   expect(info).toContain("这次重答的上下文已更新。");
   expect(info).not.toContain("hidden-retry-detail");
 });

@@ -161,7 +161,9 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         private final ModelSnapshot model;
         private final AiRecovery recovery;
         private Streaming(Context context, Prompt prompt, AiConfigurationManage.Connection connection, CoreAiSetting settings, Runnable verify, Runnable delivery, ModelSnapshot model) {
-            this.stream = transport.stream(context.background(), context.snapshot() != null); this.model = model; this.recovery = new AiRecovery(settings);
+            this.stream = transport.stream(context.background(), context.snapshot() != null); this.model = model;
+            // Plain background streaming keeps its existing retry ceiling. Tool tasks use their persisted attempt policy.
+            this.recovery = context.background() ? new AiRecovery(settings, 5) : new AiRecovery(settings);
             if (audit != null) recovery.audit(auditSession(context, model, settings.getRevision(), recovery, settings.getAuditRetentionDays()));
             this.context = context; this.prompt = prompt; this.connection = connection; this.settings = settings; this.verify = verify; this.delivery = delivery;
         }
@@ -245,15 +247,13 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         private AiTransport.ToolStream active;
         private AiConfigurationManage.Connection connection;
         private volatile boolean closed;
-        private final AiToolProtocol.StepLimit limit;
-        public int maxToolSteps() { return limit.modelSteps - 1; }
-        private ToolStreaming(Context context, CoreAiSetting settings, CoreAiModel model, AiToolProtocol.StepLimit limit) {
-            this.limit = limit;
+        private ToolStreaming(Context context, CoreAiSetting settings, CoreAiModel model, int maxCallsPerReply, int maxModelRequests) {
             this.context = context; this.settings = settings; this.modelIdentifier = model.getModelIdentifier();
             modelId = model.getId(); configRevision = model.getConfigRevision(); credentialRevision = model.getCredentialRevision(); settingRevision = settings.getRevision();
             if (context.snapshot() != null) connection = new AiConfigurationManage.Connection(model.getId(), model.getConfigRevision(), model.getProvider(), model.getBaseUrl(),
                     secrets.decrypt(model.getKeyEnvelope(), model.getId()), model.getModelIdentifier());
-            budget = new AiToolProtocol.Budget(settings.getMaxOutputTokens(), limit); recovery = new AiRecovery(settings, limit);
+            budget = new AiToolProtocol.Budget(settings.getMaxOutputTokens(), maxCallsPerReply);
+            recovery = new AiRecovery(settings, maxModelRequests);
             if (audit != null) recovery.audit(auditSession(context, model(), settingRevision, recovery, settings.getAuditRetentionDays()));
         }
         public String executionId() { return context.executionId(); }
@@ -275,7 +275,8 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             if (closed) throw AiErrors.error("cancelled"); progress.run();
             var model = verify(true);
             var feature = (AiToolConversationFeature) feature(context.feature()); feature.authorizeToolInput(context, input);
-            int allocation = budget.allocate();
+            recovery.usage().requireRemaining();
+            int allocation = budget.output;
             var payload = AiToolProtocol.payload(input);
             if (context.snapshot() != null) payload.putObject("stream_options").put("include_usage", true);
             payload.put("model", model.getModelIdentifier()); payload.put("stream", true); payload.put("n", 1);
@@ -300,18 +301,21 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         public synchronized void close() { closed = true; if (active != null) active.close(); active = null; connection = null; finishAudit("CANCELLED"); }
     }
     public ToolStreaming streamTools(String feature, AiDataScope scope, AiToolProtocol.Input input) {
-        return streamTools(feature, scope, input, AiToolProtocol.StepLimit.DEFAULT);
+        return streamTools(feature, scope, input, 1);
     }
-    public ToolStreaming streamTools(String feature, AiDataScope scope, AiToolProtocol.Input input, AiToolProtocol.StepLimit limit) {
-        return streamTools((Context) currentConversation(feature, scope), input, limit);
+    public ToolStreaming streamTools(String feature, AiDataScope scope, AiToolProtocol.Input input, int maxCallsPerReply) {
+        return streamTools((Context) currentConversation(feature, scope), input, maxCallsPerReply, null);
     }
     public ToolStreaming streamTaskTools(String feature, String taskId, AiDataScope scope, AiToolProtocol.Input input) {
-        return streamTools((Context) task(feature, taskId, scope), input, AiToolProtocol.StepLimit.DEFAULT);
+        return streamTools((Context) task(feature, taskId, scope), input, 1, null);
     }
     public ToolStreaming streamTaskTools(String feature, String taskId, AiDataScope scope, AiToolProtocol.Input input, long deadline) {
-        return streamTools(boundedTask(feature, taskId, scope, deadline), input, AiToolProtocol.StepLimit.DEFAULT);
+        return streamTools(boundedTask(feature, taskId, scope, deadline), input, 1, null);
     }
-    private ToolStreaming streamTools(Context request, AiToolProtocol.Input input, AiToolProtocol.StepLimit limit) {
+    public ToolStreaming streamTaskTools(String feature, String taskId, AiDataScope scope, AiToolProtocol.Input input, long deadline, int maxModelRequests) {
+        return streamTools(boundedTask(feature, taskId, scope, deadline), input, 1, maxModelRequests);
+    }
+    private ToolStreaming streamTools(Context request, AiToolProtocol.Input input, int maxCallsPerReply, Integer acceptedMaxModelRequests) {
         String feature = request.feature(); AiDataScope scope = request.scope(); caller(request);
         if (TransactionSynchronizationManager.isActualTransactionActive()) throw AiErrors.error("transaction_active");
         if (!(feature(feature) instanceof AiToolConversationFeature toolFeature) || !toolFeature.supportsStreaming() || scope.samples()) throw AiErrors.error("unsupported");
@@ -319,7 +323,8 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         var original = settings(request); var model = resolve(request, original); toolFeature.authorizeToolInput(request, input);
         Context detached = new Context(request.executionId(), request.feature(), request.actorId(), request.organizationId(), request.background(),
                 request.deadline(), null, request.proxyBinding(), request.taskId(), request.taskVersion(), request.scope(), request.deployment(), request.usageRevision(), request.snapshot());
-        return new ToolStreaming(detached, json.convertValue(original, CoreAiSetting.class), model, limit);
+        return new ToolStreaming(detached, json.convertValue(original, CoreAiSetting.class), model, maxCallsPerReply,
+                acceptedMaxModelRequests == null ? original.getMaxModelRequests() : acceptedMaxModelRequests);
     }
     private void inspect(Context context, Prompt prompt) {
         java.util.List<org.springframework.ai.chat.messages.Message> messages = prompt.getInstructions().stream().map(message ->

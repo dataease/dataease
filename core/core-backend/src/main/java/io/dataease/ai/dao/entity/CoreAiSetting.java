@@ -37,6 +37,11 @@ public class CoreAiSetting extends AiConfigEntity {
     @Comment("request_timeout_seconds")
     private Integer requestTimeoutSeconds = 60;
 
+    @Column(name = "max_model_requests", nullable = false)
+    @org.hibernate.annotations.ColumnDefault("12")
+    @Comment("Maximum model requests per conversation attempt, including resends")
+    private Integer maxModelRequests = io.dataease.api.ai.config.AiConfigDtos.DEFAULT_MAX_MODEL_REQUESTS;
+
     @Column(name = "max_input_chars", nullable = false)
     @Comment("max_input_chars")
     private Integer maxInputChars = 0;

@@ -61,6 +61,7 @@ const effective = computed(() => {
 const formValue = () => JSON.stringify([mode.value, selectedModel.value, settingsDraft.value])
 const limits = [
   { key: 'requestTimeoutSeconds', min: 5, max: 300 },
+  { key: 'maxModelRequests', min: 1, max: 2147483647 },
   { key: 'maxInputChars', min: 0, max: 2147483647 },
   { key: 'maxOutputTokens', min: 0, max: 2147483647 },
   { key: 'interactiveConcurrency', min: 1, max: 20 },
@@ -487,6 +488,17 @@ watch(
             v-if="limit.key === 'maxInputChars' || limit.key === 'maxOutputTokens'"
             v-model="settingsDraft[limit.key]"
             :label="tr(limit.key)" />
+          <template v-else-if="limit.key === 'maxModelRequests'">
+            <el-input
+              v-model.number="settingsDraft.maxModelRequests"
+              type="number"
+              :min="limit.min"
+              :max="limit.max"
+              step="1"
+              :aria-label="tr(limit.key)"
+            />
+            <p class="ai-secondary">{{ tr('model_requests_hint') }}</p>
+          </template>
           <el-input-number
             v-else
             v-model="settingsDraft[limit.key]"

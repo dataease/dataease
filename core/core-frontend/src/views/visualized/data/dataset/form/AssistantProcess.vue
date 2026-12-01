@@ -3,13 +3,8 @@ import { computed } from 'vue'
 import AssistantToolResult from './AssistantToolResult.vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import type { AiConversationTool } from '@/api/aiConversation'
-import { aiFailureKey } from '@/api/aiService'
-import {
-  parseToolResult,
-  toolOutcome,
-  type AnswerProcess,
-  type ProcessEntry
-} from './assistantProcess'
+import { conversationFailureReason } from './assistantFailure'
+import { toolOutcome, type AnswerProcess, type ProcessEntry } from './assistantProcess'
 
 const props = defineProps<{
   process: AnswerProcess
@@ -127,7 +122,7 @@ const toggleTool = (entry: ProcessEntry) => {
           <div v-if="entry.tool.result">
             <dt>{{ tr('tool_result') }}</dt>
             <dd class="tool-value">
-              <pre>{{ format(parseToolResult(entry.tool.result)) }}</pre>
+              <AssistantToolResult :result="entry.tool.result" />
             </dd>
           </div>
           <div
@@ -146,12 +141,7 @@ const toggleTool = (entry: ProcessEntry) => {
           <div v-if="entry.error">
             <dt>{{ tr('tool_end_reason') }}</dt>
             <dd>
-              {{
-                entry.error === 'connection_interrupted'
-                  ? tr(entry.error)
-                  : t(`ai_service.${aiFailureKey(entry.error)}`)
-              }}
-              ({{ entry.error }})
+              {{ conversationFailureReason(entry.error) }}
             </dd>
           </div>
         </dl>

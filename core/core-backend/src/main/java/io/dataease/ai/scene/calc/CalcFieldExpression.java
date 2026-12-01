@@ -106,7 +106,7 @@ public final class CalcFieldExpression {
             if (!literal.matches("(?:[0-9]{1,32}(?:\\.[0-9]{1,16})?|\\.[0-9]{1,16})")) throw invalid();
             return literal;
         }
-        while (position < source.length() && (Character.isLetter(source.charAt(position)) || source.charAt(position) == '_')) position++;
+        while (position < source.length() && (Character.isLetterOrDigit(source.charAt(position)) || source.charAt(position) == '_')) position++;
         String function = source.substring(start, position).toUpperCase(Locale.ROOT);
         String adapter = dialect.adapter();
         boolean pluginMonth = dialect.modelOnly() || dialect.pluginDate() != null || AiQueryDialect.INDEPENDENT_PLUGIN.equals(adapter);
@@ -134,7 +134,11 @@ public final class CalcFieldExpression {
             return function + "(" + text + ", " + length + ")";
         }
         boolean aggregate = AGGREGATES.contains(function);
-        if (!FUNCTIONS.contains(function) && !aggregate && !(sibling && SIBLING_FUNCTIONS.contains(function))) throw invalid();
+        if (!FUNCTIONS.contains(function) && !aggregate && !(sibling && SIBLING_FUNCTIONS.contains(function))) {
+            if (!sibling && peek() == '(' && function.matches("[A-Z_][A-Z0-9_]{0,63}"))
+                throw new UnsupportedFunction(function);
+            throw invalid();
+        }
         require('(');
         StringBuilder args = new StringBuilder(expression(depth + 1));
         while (!aggregate && peek() == ',') {
@@ -163,4 +167,12 @@ public final class CalcFieldExpression {
     }
 
     static IllegalArgumentException invalid() { return new IllegalArgumentException("invalid_formula"); }
+
+    static final class UnsupportedFunction extends IllegalArgumentException {
+        final String function;
+        UnsupportedFunction(String function) {
+            super("unsupported_formula_function");
+            this.function = function;
+        }
+    }
 }

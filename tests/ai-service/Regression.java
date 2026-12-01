@@ -210,18 +210,18 @@ public class Regression {
             CoreAiSetting runtimeSetting=manage.setting();
             String runtimeImpact=manage.impact("SETTINGS",next.id()+":true").token();
             manage.saveSettings(new SettingsChange(runtimeSetting.getRowVersion(),true,next.id(),false,60,30000,4096,5,2,runtimeImpact));
-            if (Boolean.getBoolean("ai.test.modelLimitsOnly")) { ModelLimitsRegression.run(manage, limiter); return; }
+            if (Boolean.getBoolean("ai.test.modelLimitsOnly")) { ModelLimitsRegression.run(manage, limiter, permitted); return; }
             if (Boolean.getBoolean("ai.test.conversationOnly")) { ConversationRegression.run(manage, policies, keys, limiter, access); return; }
             if (Boolean.getBoolean("ai.test.runtimeOnly")) { RuntimeRegression.run(manage, policies, keys, limiter, access); return; }
             if (Boolean.getBoolean("ai.test.auditOnly")) { AuditRegression.run(manage,policies,keys,limiter,access,em,manager,jdbc,factory); return; }
-            if (Boolean.getBoolean("ai.test.recoveryToolsOnly")) { ToolConversationRegression.run(manage,policies,keys,limiter,access); return; }
+            if (Boolean.getBoolean("ai.test.recoveryToolsOnly")) { ToolConversationRegression.run(manage,policies,keys,limiter,access, identity -> new io.dataease.ai.audit.AiAuditManage(em,manager,identity,JSON)); return; }
             if (Boolean.getBoolean("ai.test.recoveryOnly")) { ConversationRegression.run(manage,policies,keys,limiter,access); return; }
             new io.dataease.listener.sql.AiAuditInit(jdbc,factory,em,manager).execute();
             TaskRegression.run(em,manager,access,manage,policies,keys,limiter);
             if (Boolean.getBoolean("ai.test.onlyTasks")) return;
             RuntimeRegression.run(manage,policies,keys,new AiAdmission("ehcache","standalone",new StaticListableBeanFactory().getBeanProvider(org.springframework.data.redis.connection.RedisConnectionFactory.class),settings,"test",manager),access);
             ConversationRegression.run(manage,policies,keys,limiter,access);
-            ToolConversationRegression.run(manage,policies,keys,limiter,access);
+            ToolConversationRegression.run(manage,policies,keys,limiter,access, identity -> new io.dataease.ai.audit.AiAuditManage(em,manager,identity,JSON));
             HttpRegression.run(new AiAdmission("ehcache","standalone",new StaticListableBeanFactory().getBeanProvider(org.springframework.data.redis.connection.RedisConnectionFactory.class),settings,"test",manager), manage.setting());
             TokenCapabilityRegression.run(manage,policies,access,keys,limiter,permitted);
             directory.set(List.of(new io.dataease.api.permissions.auth.api.InteractiveAuthApi.AiOrganization(88L,"Sales",0L),

@@ -19,6 +19,7 @@ import io.dataease.listener.sql.AiConfigurationMenuInit;
 import io.dataease.listener.sql.AiKeyringInit;
 import io.dataease.listener.sql.AiRecordsMenuInit;
 import io.dataease.listener.sql.AiSettingsDefaultsInit;
+import io.dataease.listener.sql.AiModelRequestLimitInit;
 import io.dataease.menu.dao.auto.entity.CoreMenu;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
@@ -47,7 +48,7 @@ public final class TaskMigrationRegression {
         upgrade("2.54");
         upgrade("2.55");
         upgrade("2.56");
-        System.out.println("PASS dev-v3 and legacy AI upgrades through 2.61, collision protection, retry and repeat startup");
+        System.out.println("PASS dev-v3 and legacy AI upgrades through 2.62, collision protection, retry and repeat startup");
     }
 
     private static void upgrade(String installedVersion) {
@@ -112,6 +113,7 @@ public final class TaskMigrationRegression {
             beans.registerSingleton("metadata", metadata);
             beans.registerSingleton("datasetSemantics", new DatasetSemanticsInit(jdbc, factory));
             beans.registerSingleton("valueReferences", new DatasourceValueReferencesInit(jdbc, factory));
+            beans.registerSingleton("modelRequestLimit", new AiModelRequestLimitInit(jdbc, factory));
             beans.registerSingleton("defaults", new AiSettingsDefaultsInit(jdbc));
             beans.registerSingleton("keyring", new AiKeyringInit(jdbc, factory));
             beans.registerSingleton("recordsMenu", new AiRecordsMenuInit(em, manager));
@@ -151,7 +153,7 @@ public final class TaskMigrationRegression {
             var versions = jdbc.queryForList("select version from de_standalone_version where success = true order by installed_rank", String.class);
             var expected = new ArrayList<String>();
             expected.add(failedMenu ? "2.44" : installedVersion);
-            for (int minor = 45; minor <= 61; minor++) expected.add("2." + minor);
+            for (int minor = 45; minor <= 62; minor++) expected.add("2." + minor);
             if (hasLegacyAi && (jdbc.queryForObject("select deadline from core_ai_audit_execution where id='legacy-audit'", Long.class) != 301000
                     || jdbc.queryForObject("select retention_days from core_ai_audit_execution where id='legacy-audit'", Integer.class) != 30))
                 throw new AssertionError("startup must apply 2.58 audit recovery after retention settings exist");
@@ -175,16 +177,23 @@ public final class TaskMigrationRegression {
                     || jdbc.queryForObject("select delivery_retention_days from core_ai_setting where id=1", Integer.class) != 7) throw new AssertionError("retention defaults unavailable after ordered startup");
             jdbc.queryForObject("select count(*) from core_ai_audit_retired", Long.class);
             jdbc.queryForObject("select count(delivery_purged_at) from core_ai_task_attempt", Long.class);
+            if (jdbc.queryForObject("select max_model_requests from core_ai_setting where id=1", Integer.class) != 12)
+                throw new AssertionError("fresh and upgraded configurations must allow 12 model requests");
+            jdbc.update("update core_ai_setting set max_model_requests=25 where id=1");
             if (!versions.equals(expected)) throw new AssertionError("startup skipped or reordered a migration: " + versions);
             if (jdbc.queryForObject("select usage_epoch from core_ai_setting where id=1", Long.class) != 0L) throw new AssertionError("legacy usage epoch default missing");
             jdbc.update("update core_ai_setting set usage_epoch=7 where id=1");
             int installedRecords = jdbc.queryForObject("select count(*) from de_standalone_version", Integer.class);
             listener.run(null);
+            new AiModelRequestLimitInit(jdbc, factory).execute();
             if (jdbc.queryForObject("select usage_epoch from core_ai_setting where id=1", Long.class) != 7L) throw new AssertionError("repeat startup rewrote durable shutdown epoch");
+            if (jdbc.queryForObject("select max_model_requests from core_ai_setting where id=1", Integer.class) != 25)
+                throw new AssertionError("repeat startup overwrote the administrator's model request limit");
             if (jdbc.queryForObject("select count(*) from de_standalone_version", Integer.class) != installedRecords
                     || jdbc.queryForObject("select count(*) from core_ai_task_attempt where id = 1", Integer.class) != 1) throw new AssertionError("repeat startup must preserve task and migration records");
             if ("2.44".equals(installedVersion)) {
-                // Restore the historical version numbers on a fully populated database.
+                // Restore the historical version numbers; version 2.62 did not exist on that branch.
+                jdbc.update("delete from de_standalone_version where version='2.62'");
                 for (int minor = 45; minor <= 61; minor++) {
                     String oldVersion = "2." + (minor - 1);
                     jdbc.update("update de_standalone_version set version=?, script=? where version=?",
@@ -235,6 +244,7 @@ public final class TaskMigrationRegression {
         for (String column : List.of("deadline", "retention_days", "recovered_at")) jdbc.execute("alter table core_ai_audit_execution drop column " + column);
         jdbc.update("insert into core_ai_audit_execution(id,status,started_at) values('legacy-audit','RUNNING',1000)");
         if (List.of("2.55", "2.56").contains(installedVersion)) new io.dataease.listener.sql.AiRetentionInit(jdbc, factory, em, manager).execute();
+        jdbc.execute("alter table core_ai_setting drop column max_model_requests");
         if (!"2.56".equals(installedVersion)) for (String table : List.of("core_ai_setting", "core_ai_org_policy")) jdbc.execute("alter table " + table + " drop column usage_epoch");
         if (!List.of("2.55", "2.56").contains(installedVersion)) for (String column : List.of("audit_retention_days", "delivery_retention_days")) jdbc.execute("alter table core_ai_setting drop column " + column);
         if (List.of("2.49", "2.50", "2.52", "2.54").contains(installedVersion)) jdbc.execute("alter table core_ai_task_attempt drop column delivery_purged_at");

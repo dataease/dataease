@@ -31,6 +31,12 @@ WebSocket 和 HTTP 指向不同节点时，可由原节点的 HTTP 补齐。
 原节点持续不可达时，编辑器提示状态未确认，恢复联网后可继续核对。
 主动新对话或关闭编辑器会释放旧订阅并结束该会话。
 
+## 每次提问的模型请求次数
+
+管理员在「AI 服务 → 使用设置 → 调用限制」设置每次提问最多请求模型次数，默认 12。前台提问、手动重答和后台任务尝试各自在受理时固定上限。重连或重放同一个提交继续原尝试。
+
+例如，模型首次回复要求检索两个关键词，第二次回复要求读取两篇方言专题，第三次回复提交一个通过校验的候选。这时共发送 3 次模型请求、执行 5 个工具。实际重发一次模型请求时，计数再增加 1；重试本地工具时，模型请求数保持原值。最后一次请求仍可交付已校验的候选。需要继续请求模型时，引擎保留已完成的步骤，并向作者显示本轮请求数和上限。
+
 ## 按历史步骤追问
 
 数据集 SQL 和计算字段编辑器按每条回答中的实际工具调用顺序编号。
@@ -173,7 +179,7 @@ sequenceDiagram
 
 同一次模型回复可以检索或读取多个方言专题。助手按顺序执行读取，将每份结果按调用 ID 返回给模型。如果回复中同时提交了候选公式，助手先返回资料，等模型参考资料后重新提交公式。重验编辑器当前公式的 `revalidate_current_formula` 需要单独调用。
 
-同一次回复中的调用全是 `propose_calc_field` 时，助手按顺序校验候选，返回第一条可应用公式。只有当前公式无效时才尝试下一条。遇到字段歧义时先请作者选择，数据集预览失败时保留失败原因。所有候选共用本轮工具调用预算。[对话执行](../../core/core-backend/src/main/java/io/dataease/ai/engine/conversation/AiConversationManage.java)
+同一次回复中的调用全是 `propose_calc_field` 时，助手按顺序校验候选，返回第一条可应用公式。只有当前公式无效时才尝试下一条。遇到字段歧义时先请作者选择，数据集预览失败时保留失败原因。整批候选来自一次模型请求，分别按场景规则校验。[对话执行](../../core/core-backend/src/main/java/io/dataease/ai/engine/conversation/AiConversationManage.java)
 
 ## 目录与扩展位置
 
@@ -289,7 +295,7 @@ Requests contain resource/editor input and the server-issued context version, ne
 
 ## 传输与协议
 
-Streaming is an explicit feature opt-in and uses a runtime-owned detached handle created in the authenticated request. No Servlet RequestAttributes, transaction, request-bound model proxy or managed JPA entity enters its worker. It stays in the interactive admission pool. The existing Apache transport supplies DNS/URL rules, TLS, no redirects/retries/cookies, bounded workers, a shared connection pool and hard cancellation. It reads upstream SSE incrementally (UTF-8, CRLF, comments, multiline data, role-only and usage-only chunks). Tiny private/content packetization does not trigger full repeated datasource/model verification while parsing: fresh verification remains at each model send, response completion, history commit and authenticated event delivery. Text-only completion requires visible text, `stop` and `[DONE]`; tool-enabled steps additionally accept one complete `tool_calls` finish followed by `[DONE]`, even with no visible text. The dataset SQL editor accepts several calls in one reply and assembles argument fragments by call index. It runs authorized reads in sequence, searches registered descriptions first when both table searches are present, and sends one correlated result per call before asking the model to continue. A SQL proposal bundled with a read is deferred until the model has seen the results. Other scenes accept one call at index 0. Each call requires a consistent id, type and name. Unknown calls, invalid arguments, truncation and unsupported finishes cannot start the requested tool. Provider-private string fields `reasoning_content` and `reasoning` are bounded and discarded, never delivered, included in history or logged. This standard Chat Completions TOOL capability does not replay private reasoning or opaque signatures; models requiring that continuation are unsupported until a separately verified narrow protocol adapter exists. The synchronous path also rejects SDK-normalized `LENGTH` truncation.
+Streaming is an explicit feature opt-in and uses a runtime-owned detached handle created in the authenticated request. No Servlet RequestAttributes, transaction, request-bound model proxy or managed JPA entity enters its worker. It stays in the interactive admission pool. The existing Apache transport supplies DNS/URL rules, TLS, no redirects/retries/cookies, bounded workers, a shared connection pool and hard cancellation. It reads upstream SSE incrementally (UTF-8, CRLF, comments, multiline data, role-only and usage-only chunks). Tiny private/content packetization does not trigger full repeated datasource/model verification while parsing: fresh verification remains at each model send, response completion, history commit and authenticated event delivery. Text-only completion requires visible text, `stop` and `[DONE]`; tool-enabled steps additionally accept one complete `tool_calls` finish followed by `[DONE]`, even with no visible text. The dataset SQL editor accepts several calls in one reply and assembles argument fragments by call index. It runs authorized reads in sequence, searches registered descriptions first when both table searches are present, and sends one correlated result per call before asking the model to continue. A SQL proposal bundled with a read is deferred until the model has seen the results. The calculated-field editor also accepts independent reads and batches of alternative proposals. Background tasks accept one call at index 0. Each call requires a consistent id, type and name. Unknown calls, invalid arguments, truncation and unsupported finishes cannot start the requested tool. Provider-private string fields `reasoning_content` and `reasoning` are bounded and discarded, never delivered, included in history or logged. This standard Chat Completions TOOL capability does not replay private reasoning or opaque signatures; models requiring that continuation are unsupported until a separately verified narrow protocol adapter exists. The synchronous path also rejects SDK-normalized `LENGTH` truncation.
 
 ## 取消、租约与会话
 
@@ -322,7 +328,7 @@ Static parsing is bounded to 8192 UTF-16 units, 4096 lexical units, 24 parenthes
 
 ## 预算与资源边界
 
-One run has at most five model sends and four serial tool executions, including technical retries. Exact repeated registered-name/normalized-arguments requests and reused call IDs terminate the loop. New installations default to following the model: `maxInputChars=0` disables the optional character quota and `maxOutputTokens=0` omits both output token parameters. This delegates capacity/defaults to the provider; it does not discover a model's context or output capacity. Existing saved positive settings remain explicit limits. A custom positive output limit B applies to each model send, including retries, without dividing it among five possible steps. Reported completion usage must be nonnegative and, when B is positive, must not exceed B. The provider remains responsible for enforcing its own context/token limits, including private generation. `finish_reason=length` is reported as `response_truncated` in synchronous, plain streaming and tool streaming paths; the UI retains partial output as incomplete, with no hidden retry or budget increase.
+Exact repeated registered-name/normalized-arguments requests and reused call IDs terminate the loop. New installations default to following the model: `maxInputChars=0` disables the optional character quota and `maxOutputTokens=0` omits both output token parameters. This delegates capacity/defaults to the provider; it does not discover a model's context or output capacity. Existing saved positive settings remain explicit limits. A custom positive output limit B applies to each model send, including retries. Reported completion usage must be nonnegative and, when B is positive, must not exceed B. The provider remains responsible for enforcing its own context/token limits, including private generation. `finish_reason=length` is reported as `response_truncated` in synchronous, plain streaming and tool streaming paths; the UI retains partial output as incomplete, with no hidden retry or budget increase.
 
 The configuration page accepts positive integers and K/M suffixes (case-insensitive; K=1024, M=1048576), as well as the explicit follow-model option. Input is counted in characters, not model context tokens. Setting an output limit of 64K sends 65536 for each model call. Following the model does not remove the transport/memory, timeout, concurrency or step bounds below.
 

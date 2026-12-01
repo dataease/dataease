@@ -1,0 +1,124 @@
+const { test, expect } = require("@playwright/test");
+const { appendFile } = require("node:fs/promises");
+
+test.skip(
+  !process.env.DATASET_ASSISTANT_BACKEND,
+  "requires the controlled model and editor HTTP fixture"
+);
+
+for (const [scene, probe] of [
+  ["dataset-sql", "probe-budget"],
+  ["dataset-calc-field", "probe-budget"],
+  ["dataset-sql", "probe-auth"],
+]) {
+  test(
+    scene + " shows the terminal event for " + probe,
+    async ({ page, context }) => {
+      await page.route("**/fixture-api/ai/availability", (route) =>
+        route.fulfill({ json: { available: true } })
+      );
+      // The SQL editor needs a SQL node, while the formula editor uses regular tables.
+      await page.goto(scene === "dataset-sql" ? "/?sqlNode=1" : "/");
+      if (scene === "dataset-sql") {
+        await page
+          .getByRole("button", { name: "数据表关联", exact: true })
+          .click();
+        const row = page.locator(".node-items .node-item").filter({
+          has: page.getByRole("button", { name: "items", exact: true }),
+        });
+        await row.locator(".hover-icon").click();
+        await page
+          .getByRole("menuitem", { name: "编辑SQL", exact: true })
+          .click();
+      } else {
+        await page
+          .getByRole("button", { name: "新建计算字段", exact: true })
+          .click();
+      }
+
+      const assistant = scene === "dataset-sql" ? "SQL 助手" : "计算字段助手";
+      await page.getByTestId("dataset-sql-assistant-toggle").click();
+      const panel = page.getByTestId("dataset-sql-assistant-panel");
+      const started = page.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          /\/executions$/.test(new URL(response.url()).pathname)
+      );
+      await panel.locator("textarea").fill(probe);
+      await panel.getByRole("button", { name: "发送", exact: true }).click();
+      const admission = await started;
+      expect(admission.ok()).toBeTruthy();
+      const { executionId } = await admission.json();
+
+      const alert = panel.getByRole("alert");
+      const budget = probe === "probe-budget";
+      const reason = budget
+        ? "本轮已向模型请求 2 次，达到上限 2 次，无法继续请求。"
+        : "模型服务拒绝认证，请联系 AI 服务管理员核对该模型的 API Key 和访问权限。";
+      await expect(alert).toContainText(reason);
+      await alert.getByText("诊断详情", { exact: true }).click();
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      await alert.getByRole("button", { name: "复制诊断信息" }).click();
+      const diagnostic = await page.evaluate(() =>
+        navigator.clipboard.readText()
+      );
+      expect(diagnostic).toContain(assistant);
+      expect(diagnostic).toContain(reason);
+      expect(diagnostic).toContain(
+        "执行编号（用于查询 AI 执行审计）：" + executionId
+      );
+
+      const url = new URL(admission.url());
+      url.pathname += "/" + executionId + "/events";
+      url.searchParams.set("after", "0");
+      const response = await page.request.get(url.href);
+      expect(response.ok()).toBeTruthy();
+      const pageEvents = await response.json();
+      expect(pageEvents.executionId).toBe(executionId);
+      const terminal = pageEvents.events.at(-1);
+      expect(terminal).toMatchObject({
+        type: "FAILED",
+        error: budget ? "step_limit" : "provider_authentication",
+        modelRequests: budget ? 2 : 1,
+        maxModelRequests: 2,
+      });
+      const toolCalls = pageEvents.events
+        .filter(
+          (event) => event.type === "TOOL" && event.tool.status === "SUCCEEDED"
+        )
+        .map((event) => ({ id: event.tool.callId, name: event.tool.name }));
+      if (budget) {
+        expect(toolCalls.map((call) => call.name)).toEqual([
+          scene === "dataset-sql"
+            ? "list_dialect_topics"
+            : "propose_calc_field",
+          "list_dialect_topics",
+        ]);
+        await panel.locator(".assistant-process > summary").click();
+        await expect(panel.locator(".tool-step")).toHaveCount(2);
+        if (scene !== "dataset-sql") {
+          await panel.locator(".tool-step > summary").first().click();
+          await expect(panel.locator(".tool-detail").first()).toContainText(
+            "计算字段助手暂不支持函数 DATE_FORMAT。"
+          );
+        }
+      } else expect(toolCalls).toHaveLength(0);
+      if (process.env.DATASET_BUDGET_EVIDENCE) {
+        const { modelRequests, maxModelRequests } = terminal;
+        await appendFile(
+          process.env.DATASET_BUDGET_EVIDENCE,
+          JSON.stringify({
+            scene,
+            probe,
+            executionId,
+            modelRequests,
+            maxModelRequests,
+            toolCalls,
+            reason,
+            diagnostic,
+          }) + "\n"
+        );
+      }
+    }
+  );
+}
