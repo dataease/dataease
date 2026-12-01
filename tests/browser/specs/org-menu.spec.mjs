@@ -55,3 +55,17 @@ test('organization menu stays anchored while scrolling and hides when its node l
   await expect(node).not.toHaveClass(/menu-open/)
   await expect(page.locator('.org-node-menu:visible')).toHaveCount(1)
 })
+
+test('organization with a whitespace-only name still exposes hover actions', async ({ page }) => {
+  await page.goto('/')
+  const node = page
+    .locator('.custom-tree-node')
+    .filter({ has: page.locator('.tree-node-label', { hasText: /^\s+$/ }) })
+  await expect(node).toHaveCount(1)
+
+  await node.hover()
+  await expect(node.locator('.icon-more')).toBeVisible()
+
+  await node.locator('.ed-dropdown').click()
+  await expect(page.locator('.org-node-menu:visible')).toBeVisible()
+})

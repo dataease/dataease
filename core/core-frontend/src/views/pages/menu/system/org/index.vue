@@ -642,6 +642,7 @@ onMounted(async () => {
 
     .custom-tree-node {
       width: calc(100% - 30px);
+      height: 100%;
       display: flex;
       align-items: center;
       padding-right: 4px;
