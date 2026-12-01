@@ -176,6 +176,7 @@ export default {
     validate_formula_object: '校驗公式 {object}',
     search_registered_tables: '尋找已登記的表 {object}',
     search_physical_tables: '尋找實體表 {object}',
+    list_dialect_topics: '尋找方言專題 {object}',
     read_dialect_guide: '讀取方言專題 {object}',
     read_sql_guide: '讀取 SQL 指南 {object}',
     read_relations: '尋找資料表關聯 {object}',

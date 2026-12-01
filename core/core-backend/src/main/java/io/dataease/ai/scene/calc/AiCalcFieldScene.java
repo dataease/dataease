@@ -1,6 +1,7 @@
 package io.dataease.ai.scene.calc;
 
 import io.dataease.ai.dialect.AiQueryDialect;
+import io.dataease.ai.dialect.DialectGuideTools;
 import io.dataease.ai.engine.conversation.AiConversationScene;
 import io.dataease.ai.engine.runtime.AiToolProtocol;
 import io.dataease.ai.tool.AiTool;
@@ -20,8 +21,8 @@ public class AiCalcFieldScene implements AiConversationScene {
     private static final String INSTRUCTION = AiPromptResources.read("editor-calc-field.md");
     private static final String REVALIDATE = "revalidate_current_formula";
     private static final AiToolProtocol.Definition CURRENT_FORMULA = AiTool.readOnly("tools/editor.md", REVALIDATE);
-    private static final String READ_GUIDE = "read_dialect_guide";
-    private static final AiToolProtocol.Definition GUIDE = AiTool.readOnly("tools/editor.md", READ_GUIDE, "topic");
+    private static final List<AiTool<AiQueryDialect.Dialect>> DIALECT_TOOLS = List.of(
+            DialectGuideTools.list(dialect -> dialect), DialectGuideTools.read(dialect -> dialect));
     private static final String PROPOSE = "propose_calc_field";
     private static final AiToolProtocol.Definition TOOL = AiTool.readOnly("tools/editor.md", PROPOSE, "expression", "name", "groupType", "deType");
     private record Draft(long target, String dataset, List<ResourceRevision> sources, Map<Long, CalcFieldAccess.Column> columns,
@@ -50,7 +51,7 @@ public class AiCalcFieldScene implements AiConversationScene {
     @Override public String code() { return "dataset-calc-field"; }
     @Override public List<Resource> resources() { return List.of(); }
     @Override public Context resolve(String resourceId, String input) { throw AiErrors.error("invalid"); }
-    @Override public List<AiToolProtocol.Definition> tools() { return List.of(TOOL, CURRENT_FORMULA, GUIDE); }
+    @Override public List<AiToolProtocol.Definition> tools() { return List.of(TOOL, CURRENT_FORMULA, DIALECT_TOOLS.getFirst().definition(), DIALECT_TOOLS.getLast().definition()); }
     @Override public AiToolProtocol.StepLimit toolStepLimit() { return AiToolProtocol.StepLimit.CALC_FIELD; }
     @Override public boolean editorConversation() { return true; }
 
@@ -88,7 +89,7 @@ public class AiCalcFieldScene implements AiConversationScene {
         var sources = canvas.sources.values().stream()
                 .map(s -> new ResourceRevision(s.resourceId(), s.revision(), isCross)).toList();
         String revision = AiPromptFingerprint.of(new Prompt(snapshot + CalcFieldCanvas.json(fields.projection) + CalcFieldCanvas.json(tableMeanings)
-                + CalcFieldCanvas.json(sources) + CalcFieldCanvas.json(dialect) + grant.savedVersion() + input.fieldId()));
+                + CalcFieldCanvas.json(sources) + dialect.fingerprint() + grant.savedVersion() + input.fieldId()));
         return new Context(resource.id(), resource.name(), revision, instruction, null, isCross, null,
                 new Draft(input.fieldId(), snapshot, sources, Map.copyOf(canvas.columns), grant, dialect, Boolean.TRUE.equals(input.preserveType()),
                         Objects.toString(input.currentExpression(), basis)));
@@ -98,7 +99,7 @@ public class AiCalcFieldScene implements AiConversationScene {
         var scope = (Draft) context.sceneState();
         for (var source : scope.sources()) {
             var current = metadata.authorize(new AiDatasourceTools.Scope(source.id(), source.revision(), source.isCross()));
-            if (source.id().equals(context.resourceId()) && !scope.dialect().equals(dialects.resolve(current.type(), source.isCross())))
+            if (source.id().equals(context.resourceId()) && !scope.dialect().fingerprint().equals(dialects.resolve(current.type(), source.isCross()).fingerprint()))
                 throw AiErrors.error("scope_changed");
         }
         var grant = access.grant(CalcFieldCanvas.copy(scope.dataset()), scope.columns(), scope.target());
@@ -110,14 +111,11 @@ public class AiCalcFieldScene implements AiConversationScene {
         var clarification = new java.util.concurrent.atomic.AtomicReference<String>();
         return (name, args, active, deadline) -> {
             boolean current = REVALIDATE.equals(name);
-            if (!current && !PROPOSE.equals(name) && !READ_GUIDE.equals(name)) throw AiErrors.error("unsupported");
             active.run();
             authorize(context);
             if (clarification.get() != null) return clarification.get();
-            if (READ_GUIDE.equals(name)) {
-                if (!"date".equals(args.get("topic"))) throw AiErrors.error("invalid");
-                return AiToolProtocol.result(Map.of("dialect", scope.dialect().displayName(), "date", scope.dialect().date()));
-            }
+            if (!current && !PROPOSE.equals(name))
+                return AiTool.execute(DIALECT_TOOLS, scope.dialect(), name, args, active, deadline);
             var draft = CalcFieldCanvas.copy(scope.dataset());
             var fields = new CalcFieldInputs(draft, scope.target(), scope.grant(), scope.columns(), scope.dialect(), null);
             String expression = current ? scope.currentExpression() : args.get("expression");

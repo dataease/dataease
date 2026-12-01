@@ -30,7 +30,7 @@
 
 - 明细公式可用算术、括号、ABS、ROUND、CEIL、FLOOR、COALESCE、NULLIF。聚合可用单参数
   SUM、AVG、MIN、MAX、COUNT。
-- 提取月份或转换 Unix 时间戳时，先调用 `read_dialect_guide` 读取 `date`。
+- 解释函数、处理日期或确定执行引擎的语法时，用 `list_dialect_topics` 检索业务关键词或函数名，再按 ID 调用 `read_dialect_guide`。跨专题的问题分别读取。专题中的原生 SQL 函数可用于解释；生成公式须选用本编辑器支持的表达式并校验。
   按所求结果选用专题中的写法，用方括号包住对应的 `fields[].reference` 来替换示例列，例如 `[订单日期]`。
   月份数字选整数（`deType=2`），日期时间选日期（`deType=1`）。
 - 文本可用 CONCAT、LEFT、RIGHT、SUBSTRING、TRIM、UPPER、LOWER、CHAR_LENGTH。

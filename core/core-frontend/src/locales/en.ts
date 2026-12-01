@@ -198,6 +198,7 @@ export default {
     validate_formula_object: 'Validate formula {object}',
     search_registered_tables: 'Find registered tables matching {object}',
     search_physical_tables: 'Find physical tables matching {object}',
+    list_dialect_topics: 'Find dialect topics {object}',
     read_dialect_guide: 'Read dialect guide for {object}',
     read_sql_guide: 'Read SQL guide for {object}',
     read_relations: 'Find table relationships for {object}',

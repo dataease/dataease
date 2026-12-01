@@ -151,7 +151,9 @@ sequenceDiagram
 
 生成或修改 SQL 时，`read_sql_guide` 按本轮主题提供示例和标识符写法。服务端按节点的实际执行引擎选择适配。跨源节点使用 Apache Calcite。单源直连 MySQL 和 PostgreSQL 分别使用各自的方言，Excel 和 API 等导入源取当前配置的数据引擎。尚未适配的单源方言可解释已有 SQL、核对元数据。生成工具遇到尚未适配的执行方言时返回 `UNSUPPORTED_DIALECT`，作者仍可在编辑器中手写和运行查询。[场景指令](../../core/core-backend/src/main/resources/ai/prompts/editor-dataset-sql.md) · [执行方言选择](../../core/core-backend/src/main/java/io/dataease/ai/dialect/AiQueryDialect.java)
 
-增加内置方言时，在 `AiQueryDialect` 登记执行引擎类型，在该方言目录的 `reference.md` 中编写 `identifiers` 和 `date` 专题，并通过正式编辑器场景验证。日期专题说明按自然年月汇总和取月份数字各自的写法与结果。将可嵌入 SQL 的独立表达式放在 `month_bucket` 段，日期专题和按月查询模板均以 `{{month_bucket}}` 引用它。选表、关联、粒度、参数和提交建议的规则由 SQL 场景统一维护。[MySQL 方言](../../core/core-backend/src/main/resources/ai/prompts/dialects/mysql/reference.md) · [Calcite 方言](../../core/core-backend/src/main/resources/ai/prompts/dialects/calcite/reference.md) · [PostgreSQL 方言](../../core/core-backend/src/main/resources/ai/prompts/dialects/pg/reference.md) · [插件配置契约](../../sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/vo/XpackPluginsDatasourceVO.java) · [方言回归](../../tests/ai-service/DatasetSqlDialectRegression.java)
+两个编辑器通过 `list_dialect_topics` 按业务关键词、函数名或别名查询本次执行方言的目录。目录分页，仅返回 ID、标题和读取条件。模型用 `read_dialect_guide` 按 ID 取单篇正文。SQL 选表、粒度、关联及参数等通用示例仍由 `read_sql_guide` 提供。计算字段的可用表达式、字段绑定及实际预览由编辑器决定。
+
+在 [内置方言目录](../../core/core-backend/src/main/resources/ai/prompts/dialects) 的 `<执行引擎类型小写>/topics/<id>.md` 新增 UTF-8 文件即可发布一个专题。ID 以小写字母开头，可含小写字母、数字和短横线，最长 96 字符。首个非空行写 `# 标题`（最多 128 字符），下一非空行写 `> 何时读`（单行，最多 384 字符），随后写正文。每篇最多 8 KiB，函数的别名也可通过正文检索。已有按月 SQL 模板使用同方言目录的 `month-bucket.sql` 表达式，日期正文以 `{{month_bucket}}` 引用。 [MySQL 字符长度示例](../../core/core-backend/src/main/resources/ai/prompts/dialects/mysql/topics/string-length.md) · [方言回归](../../tests/ai-service/DatasetSqlDialectRegression.java)
 
 数据源插件作者可随 JAR 交付独立方言、复用已有方言或替换特定专题。SQL 编辑器和计算字段抽屉使用同一份注册资料。[插件方言接入示例](plugin-dialect.md)
 
