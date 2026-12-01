@@ -4,47 +4,47 @@
 
 ### BOUNDARY
 
-`BOUNDARY`
+与 `ST_BOUNDARY` 等价。参数写法 `BOUNDARY(g)`。
 
 ### DIMENSION
 
-`DIMENSION`
+与 `ST_DIMENSION` 等价。参数写法 `DIMENSION(g)`。
 
 ### ENVELOPE
 
-`ENVELOPE`
+与 `ST_ENVELOPE` 等价。参数写法 `ENVELOPE(g)`。
 
 ### GeometryN
 
-`GeometryN`
+与 `ST_GeometryN` 等价。参数写法 `GeometryN(gc,N)`。
 
 ### GeometryType
 
-`GeometryType`
+与 `ST_GeometryType` 等价。参数写法 `GeometryType(g)`。
 
 ### IsClosed
 
-`IsClosed`
+与 `ST_IsClosed` 等价。参数写法 `IsClosed(g)`。
 
 ### IsEmpty
 
-`IsEmpty`
+与 `ST_IsEmpty` 等价。参数写法 `IsEmpty(g)`。
 
 ### IsRing
 
-`IsRing`
+与 `ST_IsRing` 等价。参数写法 `IsRing(g)`。
 
 ### IsSimple
 
-`IsSimple`
+与 `ST_IsSImple` 等价。参数写法 `IsSimple(g)`。
 
 ### NumGeometries
 
-`NumGeometries`
+与 `ST_NumGeometries` 等价。参数写法 `NumGeometries(gc)`。
 
 ### SRID
 
-`SRID`
+与 `ST_SRID` 等价。参数写法 `SRID(g)`。
 
 ### ST_BOUNDARY
 

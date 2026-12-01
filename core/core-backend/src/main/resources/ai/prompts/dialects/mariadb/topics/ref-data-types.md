@@ -34,7 +34,7 @@
 
 ### BLOB and TEXT Data Types
 
-`BLOB and TEXT Data Types`
+BLOB 保存字节串，TEXT 保存按字符集解释的文本。字符长度用 CHAR_LENGTH，存储字节长度用 OCTET_LENGTH。
 
 ### BOOLEAN
 
@@ -52,7 +52,7 @@
 
 ### CHAR BYTE
 
-`CHAR BYTE`
+BINARY 的别名。定长二进制串按字节比较。
 
 ### DATE
 
@@ -124,11 +124,11 @@
 
 ### JSON Data Type
 
-`JSON Data Type`
+JSON 是具有 JSON 有效性约束的文本类型。用 JSON_EXTRACT 取 JSON 值，JSON_VALUE 取标量。
 
 ### LONGBLOB
 
-`LONGBLOB`
+长二进制串，上限为 2^32−1 字节，实际传输还受包大小限制。
 
 ### LONGTEXT
 
@@ -136,7 +136,7 @@
 
 ### MEDIUMBLOB
 
-`MEDIUMBLOB`
+中型二进制串，最多 2^24−1 字节。
 
 ### MEDIUMINT
 
@@ -192,7 +192,7 @@
 
 ### TINYBLOB
 
-`TINYBLOB`
+短二进制串，最多 255 字节。
 
 ### TINYINT
 

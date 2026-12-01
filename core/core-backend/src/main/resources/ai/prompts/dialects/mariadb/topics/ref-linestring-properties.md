@@ -4,7 +4,7 @@
 
 ### ENDPOINT
 
-`ENDPOINT`
+与 `ST_ENDPOINT` 等价。参数写法 `ENDPOINT(ls)`。
 
 ### GLENGTH
 
@@ -12,15 +12,15 @@
 
 ### NumPoints
 
-`NumPoints`
+与 `ST_NumPoints` 等价。参数写法 `NumPoints(ls)`。
 
 ### PointN
 
-`PointN`
+与 `ST_PointN` 等价。参数写法 `PointN(ls,N)`。
 
 ### STARTPOINT
 
-`STARTPOINT`
+与 `ST_STARTPOINT` 等价。参数写法 `STARTPOINT(ls)`。
 
 ### ST_ENDPOINT
 

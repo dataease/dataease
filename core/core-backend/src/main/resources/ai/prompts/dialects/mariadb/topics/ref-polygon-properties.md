@@ -4,23 +4,23 @@
 
 ### AREA
 
-`AREA`
+与 `ST_AREA` 等价。参数写法 `AREA(poly)`。
 
 ### CENTROID
 
-`CENTROID`
+与 `ST_CENTROID` 等价。参数写法 `CENTROID(mpoly)`。
 
 ### ExteriorRing
 
-`ExteriorRing`
+与 `ST_ExteriorRing` 等价。参数写法 `ExteriorRing(poly)`。
 
 ### InteriorRingN
 
-`InteriorRingN`
+与 `ST_InteriorRingN` 等价。参数写法 `InteriorRingN(poly,N)`。
 
 ### NumInteriorRings
 
-`NumInteriorRings`
+与 `ST_NumInteriorRings` 等价。参数写法 `NumInteriorRings(poly)`。
 
 ### ST_AREA
 

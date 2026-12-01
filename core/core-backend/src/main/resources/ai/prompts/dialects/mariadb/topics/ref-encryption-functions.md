@@ -36,7 +36,7 @@
 
 ### DECODE_ORACLE
 
-`DECODE_ORACLE`
+DECODE_ORACLE(value, search1, result1[, search2, result2]...[, default]) 按顺序比较值。Oracle 兼容变体允许两个 NULL 匹配。
 
 ### DES_DECRYPT
 

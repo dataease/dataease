@@ -34,7 +34,7 @@
 
 ### Parentheses
 
-`Parentheses`
+括号改变表达式计算顺序，例如 (a+b)*c；过滤组合同时含 AND 和 OR 时应显式分组。
 
 ### TRUE FALSE
 

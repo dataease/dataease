@@ -4,35 +4,35 @@
 
 ### AsBinary
 
-`AsBinary`
+与 `ST_AsBinary` 等价。参数写法 `AsBinary(g)`。
 
 ### AsWKB
 
-`AsWKB`
+与 `ST_AsBinary` 等价。参数写法 `AsWKB(g)`。
 
 ### GeomCollFromWKB
 
-`GeomCollFromWKB`
+与 `ST_GeomCollFromWKB` 等价。参数写法 `GeomCollFromWKB(wkb[,srid])`。
 
 ### GeomFromWKB
 
-`GeomFromWKB`
+与 `ST_GeomFromWKB` 等价。参数写法 `GeomFromWKB(wkb[,srid])`。
 
 ### GeometryCollectionFromWKB
 
-`GeometryCollectionFromWKB`
+与 `ST_GeomCollFromWKB` 等价。参数写法 `GeometryCollectionFromWKB(wkb[,srid])`。
 
 ### GeometryFromWKB
 
-`GeometryFromWKB`
+与 `ST_GeomFromWKB` 等价。参数写法 `GeometryFromWKB(wkb[,srid])`。
 
 ### LineFromWKB
 
-`LineFromWKB`
+与 `ST_LineFromWKB` 等价。参数写法 `LineFromWKB(wkb[,srid])`。
 
 ### LineStringFromWKB
 
-`LineStringFromWKB`
+与 `ST_LineFromWKB` 等价。参数写法 `LineStringFromWKB(wkb[,srid])`。
 
 ### MLineFromWKB
 
@@ -48,27 +48,27 @@
 
 ### MultiLineStringFromWKB
 
-`MultiLineStringFromWKB`
+与 `MLineFromWKB` 等价。参数写法 `MultiLineStringFromWKB(wkb[,srid])`。
 
 ### MultiPointFromWKB
 
-`MultiPointFromWKB`
+与 `MPointFromWKB` 等价。参数写法 `MultiPointFromWKB(wkb[,srid])`。
 
 ### MultiPolygonFromWKB
 
-`MultiPolygonFromWKB`
+与 `MPolyFromWKB` 等价。参数写法 `MultiPolygonFromWKB(wkb[,srid])`。
 
 ### PointFromWKB
 
-`PointFromWKB`
+与 `ST_PointFromWKB` 等价。参数写法 `PointFromWKB(wkb[,srid])`。
 
 ### PolyFromWKB
 
-`PolyFromWKB`
+与 `ST_PolyFromWKB` 等价。参数写法 `PolyFromWKB(wkb[,srid])`。
 
 ### PolygonFromWKB
 
-`PolygonFromWKB`
+与 `ST_PolyFromWKB` 等价。参数写法 `PolygonFromWKB(wkb[,srid])`。
 
 ### ST_AsBinary
 
@@ -76,7 +76,7 @@
 
 ### ST_AsWKB
 
-`ST_AsWKB`
+与 `ST_AsBinary` 等价。参数写法 `ST_AsWKB(g)`。
 
 ### ST_GeomCollFromWKB
 
@@ -88,11 +88,11 @@
 
 ### ST_GeometryCollectionFromWKB
 
-`ST_GeometryCollectionFromWKB`
+与 `ST_GeomCollFromWKB` 等价。参数写法 `ST_GeometryCollectionFromWKB(wkb[,srid])`。
 
 ### ST_GeometryFromWKB
 
-`ST_GeometryFromWKB`
+与 `ST_GeomFromWKB` 等价。参数写法 `ST_GeometryFromWKB(wkb[,srid])`。
 
 ### ST_LineFromWKB
 
@@ -100,7 +100,7 @@
 
 ### ST_LineStringFromWKB
 
-`ST_LineStringFromWKB`
+与 `ST_LineFromWKB` 等价。参数写法 `ST_LineStringFromWKB(wkb[,srid])`。
 
 ### ST_PointFromWKB
 
@@ -112,8 +112,8 @@
 
 ### ST_PolygonFromWKB
 
-`ST_PolygonFromWKB`
+与 `ST_PolyFromWKB` 等价。参数写法 `ST_PolygonFromWKB(wkb[,srid])`。
 
 ### Well-Known Binary (WKB) Format
 
-`Well-Known Binary (WKB) Format`
+WKB 使用二进制标记和坐标表示几何对象；从 WKB 还原几何用 ST_GeomFromWKB，转换回字节串用 ST_AsBinary。

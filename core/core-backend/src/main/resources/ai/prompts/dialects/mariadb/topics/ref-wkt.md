@@ -4,35 +4,35 @@
 
 ### AsText
 
-`AsText`
+与 `ST_AsText` 等价。参数写法 `AsText(g)`。
 
 ### AsWKT
 
-`AsWKT`
+与 `ST_AsText` 等价。参数写法 `AsWKT(g)`。
 
 ### GeomCollFromText
 
-`GeomCollFromText`
+与 `ST_GeomCollFromText` 等价。参数写法 `GeomCollFromText(wkt[,srid])`。
 
 ### GeomFromText
 
-`GeomFromText`
+与 `ST_GeomFromText` 等价。参数写法 `GeomFromText(wkt[,srid])`。
 
 ### GeometryCollectionFromText
 
-`GeometryCollectionFromText`
+与 `ST_GeomCollFromText` 等价。参数写法 `GeometryCollectionFromText(wkt[,srid])`。
 
 ### GeometryFromText
 
-`GeometryFromText`
+与 `ST_GeomFromText` 等价。参数写法 `GeometryFromText(wkt[,srid])`。
 
 ### LineFromText
 
-`LineFromText`
+与 `ST_LineFromText` 等价。参数写法 `LineFromText(wkt[,srid])`。
 
 ### LineStringFromText
 
-`LineStringFromText`
+与 `ST_LineFromText` 等价。参数写法 `LineStringFromText(wkt[,srid])`。
 
 ### MLineFromText
 
@@ -48,31 +48,31 @@
 
 ### MultiLineStringFromText
 
-`MultiLineStringFromText`
+与 `MLineFromText` 等价。参数写法 `MultiLineStringFromText(wkt[,srid])`。
 
 ### MultiPointFromText
 
-`MultiPointFromText`
+与 `MPointFromText` 等价。参数写法 `MultiPointFromText(wkt[,srid])`。
 
 ### MultiPolygonFromText
 
-`MultiPolygonFromText`
+与 `MPolyFromText` 等价。参数写法 `MultiPolygonFromText(wkt[,srid])`。
 
 ### PointFromText
 
-`PointFromText`
+与 `ST_PointFromText` 等价。参数写法 `PointFromText(wkt[,srid])`。
 
 ### PolyFromText
 
-`PolyFromText`
+与 `ST_PolyFromText` 等价。参数写法 `PolyFromText(wkt[,srid])`。
 
 ### PolygonFromText
 
-`PolygonFromText`
+与 `ST_PolyFromText` 等价。参数写法 `PolygonFromText(wkt[,srid])`。
 
 ### ST_ASWKT
 
-`ST_ASWKT`
+与 `ST_ASTEXT` 等价。参数写法 `ST_ASWKT(g)`。
 
 ### ST_AsText
 
@@ -88,11 +88,11 @@
 
 ### ST_GeometryCollectionFromText
 
-`ST_GeometryCollectionFromText`
+与 `ST_GeomCollFromText` 等价。参数写法 `ST_GeometryCollectionFromText(wkt[,srid])`。
 
 ### ST_GeometryFromText
 
-`ST_GeometryFromText`
+与 `ST_GeomFromText` 等价。参数写法 `ST_GeometryFromText(wkt[,srid])`。
 
 ### ST_LineFromText
 
@@ -100,7 +100,7 @@
 
 ### ST_LineStringFromText
 
-`ST_LineStringFromText`
+与 `ST_LineFromText` 等价。参数写法 `ST_LineStringFromText(wkt[,srid])`。
 
 ### ST_PointFromText
 
@@ -112,7 +112,7 @@
 
 ### ST_PolygonFromText
 
-`ST_PolygonFromText`
+与 `ST_PolyFromText` 等价。参数写法 `ST_PolygonFromText(wkt[,srid])`。
 
 ### WKT Definition
 
