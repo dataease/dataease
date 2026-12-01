@@ -1,0 +1,53 @@
+# types · 构造组合值 至 路径
+
+> 在 KingbaseES V8 查 types 的参数、写法或返回结果时读。
+
+### 构造组合值
+
+`'( val1 , val2 , ... )'`
+
+`'("fuzzy dice",42,1.99)'`
+
+`'("fuzzy dice",42,)'`
+
+### 点
+
+`( x , y ) x , y`
+
+### 线
+
+`{ A, B, C }`
+
+`[ ( x1 , y1 ) , ( x2 , y2 ) ] ( ( x1 , y1 ) , ( x2 , y2 ) ) ( x1 , y1 ) , ( x2 , y2 ) x1 , y1 , x2 , y2`
+
+### 线段
+
+`[ ( x1 , y1 ) , ( x2 , y2 ) ] ( ( x1 , y1 ) , ( x2 , y2 ) ) ( x1 , y1 ) , ( x2 , y2 ) x1 , y1 , x2 , y2`
+
+### 组合类型输入和输出语法
+
+`'( 42)'`
+
+### 美元引用的字符串常量
+
+`$$Dianne's horse$$ $SomeTag$Dianne's horse$SomeTag$`
+
+`$function$ BEGIN RETURN ($1 ~ $q$[\t\r\n\v\\]$q$); END; $function$`
+
+### 范围输入/输出
+
+`(lower-bound,upper-bound) (lower-bound,upper-bound] [lower-bound,upper-bound) [lower-bound,upper-bound] empty`
+
+### 访问组合类型
+
+示例 `SELECT item.name FROM on_hand WHERE item.price > 9.99;`
+
+### 货币类型
+
+`MONEY`
+
+示例 `SELECT '12.34'::float8::numeric::money; SELECT '52093.89'::money::numeric::float8;`
+
+### 路径
+
+`[ ( x1 , y1 ) , ... , ( xn , yn ) ] ( ( x1 , y1 ) , ... , ( xn , yn ) ) ( x1 , y1 ) , ... , ( xn , yn ) ( x1 , y1 , ... , xn , yn ) x1 , y1 , ... , xn , yn`
