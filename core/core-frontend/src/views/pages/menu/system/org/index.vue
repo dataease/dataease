@@ -36,6 +36,7 @@ const addMemberDialogRef = ref()
 const keyword = ref('')
 const currentOrgId = ref<string | null>(null)
 const currentOrgName = ref('')
+const openOrgMenuId = ref<string | null>(null)
 const expandRowKeys = ref<string[]>([])
 const syncDelResource = ref<boolean>(false)
 interface OrgNode {
@@ -89,6 +90,11 @@ const loadTree = async () => {
 
 const handleTreeSearch = () => {
   loadTree()
+}
+
+const handleOrgMenuVisible = (visible: boolean, orgId: string) => {
+  if (visible) openOrgMenuId.value = orgId
+  else if (openOrgMenuId.value === orgId) openOrgMenuId.value = null
 }
 
 const handleNodeClick = (data: OrgNode) => {
@@ -358,7 +364,7 @@ onMounted(async () => {
           @node-expand="handleNodeExpand"
         >
           <template #default="{ node, data }">
-            <span class="custom-tree-node">
+            <span class="custom-tree-node" :class="{ 'menu-open': openOrgMenuId === data.id }">
               <span class="tree-node-label">{{ node.label }}</span>
               <span class="icon-more">
                 <el-icon class="hover-icon" @click.stop="handleAddChild(data)">
@@ -366,7 +372,19 @@ onMounted(async () => {
                 </el-icon>
                 <el-dropdown
                   trigger="click"
+                  placement="right-start"
+                  :popper-options="{
+                    modifiers: [
+                      {
+                        name: 'flip',
+                        options: {
+                          fallbackPlacements: ['right-end', 'left-start', 'left-end']
+                        }
+                      }
+                    ]
+                  }"
                   popper-class="org-node-menu"
+                  @visible-change="visible => handleOrgMenuVisible(visible, data.id)"
                   @command="(cmd: string) => { if (cmd === 'toOrg') handleEnterOrg(data); else if (cmd === 'rename') handleRename(data); else if (cmd === 'delete') handleDelete(data); }"
                 >
                   <el-icon class="hover-icon" @click.stop>
@@ -655,7 +673,8 @@ onMounted(async () => {
         }
       }
 
-      &:hover {
+      &:hover,
+      &.menu-open {
         .tree-node-label {
           width: calc(100% - 48px);
         }
@@ -760,6 +779,11 @@ onMounted(async () => {
 .org-node-menu {
   min-width: 120px;
   margin-top: -2px !important;
+
+  &[data-popper-reference-hidden='true'] {
+    visibility: hidden;
+    pointer-events: none;
+  }
 
   .handle-icon {
     font-size: 16px;
