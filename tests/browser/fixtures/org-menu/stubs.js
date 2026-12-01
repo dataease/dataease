@@ -10,11 +10,14 @@ export const useI18n = () => ({ t: key => key })
 export const useUserStoreWithOut = () => ({ getUid: '1' })
 export const lazyTreeApi = async () => ({
   data: {
-    nodes: Array.from({ length: 30 }, (_, index) => ({
-      id: String(index + 1),
-      name: `组织${index + 1}`,
-      hasChildren: false
-    }))
+    nodes: [
+      ...Array.from({ length: 30 }, (_, index) => ({
+        id: String(index + 1),
+        name: `组织${index + 1}`,
+        hasChildren: false
+      })),
+      { id: '31', name: '   ', hasChildren: false }
+    ]
   }
 })
 export const sysOrgMemberPageApi = async () => ({ data: { records: [], total: 0 } })
