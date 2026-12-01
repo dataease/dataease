@@ -367,6 +367,7 @@ final class CalcFieldRegression {
                   "allFields":[{"id":"102","datasetTableId":"1","datasourceId":"11","name":"Price","originName":"ID","deType":2,"extField":0,"checked":true,
                   "description":"private-context-value"},{"id":"301","name":"","extField":2,"deType":2,"originName":"","checked":true}]}}}
                 """;
+        ToolConversationRegression.verifyTopicTrace(mvc, mode, requests, opening);
         verifyColumnAccess(mvc, mode, requests, opening);
         verifyIndependentOpen(mvc, mode, opening);
         verifySiblings(mvc, mode, requests, opening);

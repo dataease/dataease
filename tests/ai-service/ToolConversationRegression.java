@@ -93,6 +93,32 @@ public final class ToolConversationRegression {
     static String call(String id, String name, String arguments) throws JsonProcessingException {
         return frame(Map.of("tool_calls", List.of(Map.of("index", 0, "id", id, "type", "function", "function", Map.of("name", name, "arguments", arguments)))), "tool_calls");
     }
+    static void verifyTopicTrace(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening) throws Exception {
+        mode.set("dialect-discovery");
+        requests.clear();
+        var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                .content(opening)).andReturn().getResponse().getContentAsByteArray());
+        try {
+            var run = terminal(mvc, start(mvc, session, "How does CHARACTER_LENGTH count characters?"));
+            if (!"COMPLETED".equals(run.path("status").asText()) || requests.size() != 3)
+                throw new AssertionError("Expected discovery and a single topic read: " + run);
+            String system = requests.getFirst().at("/messages/0/content").asText();
+            var last = requests.getLast().path("messages");
+            var catalog = JSON.readTree(last.get(last.size() - 3).path("content").asText());
+            var article = JSON.readTree(last.get(last.size() - 1).path("content").asText());
+            if (system.contains("CHAR_LENGTH(") || catalog.toString().contains("CHAR_LENGTH('")
+                    || !"string-length".equals(catalog.at("/topics/0/id").asText()) || catalog.path("topics").size() != 1
+                    || !article.path("body").asText().contains("CHAR_LENGTH(") || article.toString().contains("DATE_FORMAT("))
+                throw new AssertionError("The editor must see the index and selected body separately");
+            System.out.println("PASS " + JSON.readTree(opening).path("scene").asText()
+                    + " list_dialect_topics(character_length,0) -> " + catalog
+                    + " -> read_dialect_guide(" + article.path("topic").asText() + ")");
+        } finally {
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            requests.clear();
+        }
+    }
+
     static void denied(MockMvc mvc, String run) throws Exception {
         try {
             if (mvc.perform(get(run + "/events").param("after", "0")).andReturn().getResponse().getStatus() >= 400) return;
@@ -134,7 +160,18 @@ public final class ToolConversationRegression {
                     exchange.getResponseBody().write(rejected); exchange.close(); return;
                 }
                 String content;
-                if (mode.get().startsWith("batch-")) {
+                if (mode.get().equals("dialect-discovery")) {
+                    var messages = body.path("messages");
+                    var last = messages.get(messages.size() - 1);
+                    if (!"tool".equals(last.path("role").asText())) {
+                        content = call("index", "list_dialect_topics", JSON.writeValueAsString(Map.of("query", "character_length", "offset", "0")));
+                    } else {
+                        var result = JSON.readTree(last.path("content").asText());
+                        content = result.has("topics") ? call("article", "read_dialect_guide",
+                                JSON.writeValueAsString(Map.of("topic", result.at("/topics/0/id").asText())))
+                                : frame(Map.of("content", "字符长度按码点计算。"), "stop");
+                    }
+                } else if (mode.get().startsWith("batch-")) {
                     content = DatasetSqlBatchRegression.respond(mode.get(), body);
                 } else if (mode.get().startsWith("formula-batch-")) {
                     content = CalcFieldCorrectionBatchRegression.respond(mode.get().substring("formula-batch-".length()), sent.size());
@@ -321,7 +358,7 @@ public final class ToolConversationRegression {
             if (!Objects.equals(V3UserUtil.getUid(), 1L)) throw new AssertionError("metadata lost trusted actor");
             return switch (method.getName()) {
                 case "tree" -> { var nodes = new ArrayList<BusiNodeVO>(); for (long id : List.of(11L, 12L)) { var node = new BusiNodeVO(); node.setId(id); node.setLeaf(true); node.setName("Probe " + id); nodes.add(node); } yield nodes; }
-                case "getSimpleDs" -> { var ds = new DatasourceDTO(); ds.setId((Long) args[0]); ds.setName("Probe " + args[0]); ds.setType(mode.get().equals("unsupported-dialect") ? DatasourceType.oracle.getType() : calculated.connector); ds.setUpdateTime(sourceRevision.get()); yield ds; }
+                case "getSimpleDs" -> { var ds = new DatasourceDTO(); ds.setId((Long) args[0]); ds.setName("Probe " + args[0]); ds.setType(mode.get().equals("unsupported-dialect") ? "unregistered-dialect" : calculated.connector); ds.setUpdateTime(sourceRevision.get()); yield ds; }
                 case "getTables" -> { var request = (DatasetTableDTO) args[0]; if (!Set.of(11L, 12L).contains(request.getDatasourceId()) || request.getInfo() != null || request.getType() != null) throw new AssertionError("metadata request expanded scope"); reads.add("tables"); readTargets.add(request.getDatasourceId());
                     if (mode.get().equals("chain-retry") && transientMetadata.getAndUpdate(value -> Math.max(0, value - 1)) > 0) throw AiErrors.error("connection_failed");
                     if (mode.get().equals("preview-revoke")) secondResourceAllowed.set(false);
@@ -621,6 +658,9 @@ public final class ToolConversationRegression {
             mvc.perform(delete("/ai/conversations/" + detailSession.path("sessionId").asText()));
             reads.clear(); readTargets.clear();
 
+            verifyTopicTrace(mvc, mode, sent, """
+                    {"scene":"dataset-sql","resourceId":"11","editorId":"discover-sql","sql":"","isCross":false}
+                    """);
             mode.set("dataset-guide");
             for (boolean cross : List.of(false, true)) {
                 for (String question : List.of("Show a plain column projection", "Show monthly totals")) {
@@ -661,7 +701,7 @@ public final class ToolConversationRegression {
                     || !sent.getFirst().at("/messages/0/content").asText().contains("\"sqlGenerationSupported\":false")
                     || !"UNSUPPORTED_DIALECT".equals(proposalFeedback.path("status").asText()) || proposalFeedback.has("sql")
                     || !"EXPLANATION".equals(unsupportedRun.at("/result/type").asText()) || unsupportedRun.path("result").hasNonNull("sql"))
-                throw new AssertionError("A model's proposal on an unsupported native engine must stay explanatory: " + proposalFeedback);
+                throw new AssertionError("A model's proposal on an unsupported engine must stay explanatory: " + proposalFeedback);
             mvc.perform(delete("/ai/conversations/" + unsupportedEditor.path("sessionId").asText()));
             sent.clear();
             mode.set("dataset-suggest");

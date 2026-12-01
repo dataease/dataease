@@ -28,7 +28,6 @@ final class DatasetSqlGuide {
             var source = metadata.authorize(scope);
             var topic = arguments.get("topic");
             String example = EXAMPLES.get(topic);
-            if (example == null && !"date".equals(topic) && !"identifiers".equals(topic)) throw AiErrors.error("invalid");
             var dialect = dialects.resolve(source.type(), scope.isCross());
             if (!dialect.supported()) return AiToolProtocol.result(unsupported(dialect));
 
@@ -36,13 +35,16 @@ final class DatasetSqlGuide {
             guide.put("dialect", dialect.displayName());
             guide.put("topic", topic);
             if (example == null) {
-                guide.put(topic, "date".equals(topic) ? dialect.date() : dialect.identifiers());
+                var article = dialect.topics().get(topic);
+                if (article == null) throw AiErrors.error("invalid");
+                // Retain the two legacy response keys. Other IDs can coincide with metadata keys.
+                guide.put("date".equals(topic) || "identifiers".equals(topic) ? topic : "body", article.body());
                 return AiToolProtocol.result(guide);
             }
             guide.put("rules", RULES);
-            guide.put("identifiers", dialect.identifiers());
+            if (dialect.identifiers() != null) guide.put("identifiers", dialect.identifiers());
             if ("monthly".equals(topic)) {
-                guide.put("date", dialect.date());
+                if (dialect.date() != null) guide.put("date", dialect.date());
                 String bucket = dialect.monthBucket();
                 example = bucket == null ? null : example.replace("{{month_bucket}}", bucket);
             }

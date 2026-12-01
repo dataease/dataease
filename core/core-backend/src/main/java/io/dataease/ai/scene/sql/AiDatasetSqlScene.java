@@ -1,6 +1,7 @@
 package io.dataease.ai.scene.sql;
 
 import io.dataease.ai.dialect.AiQueryDialect;
+import io.dataease.ai.dialect.DialectGuideTools;
 import io.dataease.ai.engine.runtime.AiToolProtocol;
 import io.dataease.ai.tool.AiTool;
 import io.dataease.ai.support.AiErrors;
@@ -26,7 +27,9 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     private final AiQueryDialect dialects;
 
     public AiDatasetSqlScene(AiDatasourceTools metadata, AiQueryDialect dialects, DatasetSqlSemanticTools semantics, DatasourceRelationManage relations) {
-        super(metadata, List.of(semantics.search(), DatasetSqlTableSearch.tool(metadata), semantics.fields(), semantics.namedFields(), DatasetSqlRelations.tool(metadata, relations), DatasetSqlGuide.tool(metadata, dialects), proposal(metadata, dialects)));
+        super(metadata, List.of(semantics.search(), DatasetSqlTableSearch.tool(metadata), semantics.fields(), semantics.namedFields(), DatasetSqlRelations.tool(metadata, relations), DatasetSqlGuide.tool(metadata, dialects),
+                DialectGuideTools.list(scope -> dialects.resolve(metadata.authorize(scope).type(), scope.isCross())),
+                DialectGuideTools.read(scope -> dialects.resolve(metadata.authorize(scope).type(), scope.isCross())), proposal(metadata, dialects)));
         this.dialects = dialects;
     }
 

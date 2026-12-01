@@ -1,6 +1,7 @@
 package io.dataease.ai.dialect;
 
-import io.dataease.ai.support.AiPromptResources;
+import io.dataease.extensions.datasource.vo.DatasourceAiTopic;
+import io.dataease.extensions.datasource.vo.DatasourceAiDialect;
 import io.dataease.api.ai.runtime.AiPromptFingerprint;
 import io.dataease.datasource.manage.EngineManage;
 import io.dataease.extensions.datasource.api.PluginManageApi;
@@ -11,13 +12,21 @@ import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 import java.util.Locale;
-import java.util.Set;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** Selects the query reference for the engine that executes a dataset query. */
 @Component
 public final class AiQueryDialect {
     public static final String INDEPENDENT_PLUGIN = "plugin";
-    private static final Set<String> ADAPTERS = Set.of("mysql", "calcite", "pg");
+    private record Registration(DatasourceAiDialect source, Dialect dialect) { }
+    private final Map<String, Registration> registered = new ConcurrentHashMap<>();
+    private final Map<String, Dialect> builtIns = new ConcurrentHashMap<>();
+    private static final Dialect CALCITE = new Dialect("Apache Calcite", "calcite");
+    private static final Dialect UNSPECIFIED = new Dialect("Unspecified plugin dialect", null);
     private final EngineManage engines;
     private final PluginManageApi plugins;
 
@@ -27,7 +36,7 @@ public final class AiQueryDialect {
     }
 
     public Dialect resolve(String sourceType, boolean isCross) {
-        if (isCross) return new Dialect("Apache Calcite", "calcite");
+        if (isCross) return CALCITE;
         String executionType = DatasourceConfiguration.usesDeEngine(sourceType) ? engines.getDeEngine().getType() : sourceType;
         return connector(executionType);
     }
@@ -39,11 +48,19 @@ public final class AiQueryDialect {
     private Dialect connector(String type) {
         for (var connector : DatasourceConfiguration.DatasourceType.values()) {
             if (connector.getType().equals(type)) {
-                return new Dialect(connector.getName(), adapter(connector.getType()));
+                return builtIns.computeIfAbsent(type, ignored -> new Dialect(connector.getName(), adapter(type)));
             }
         }
         var plugin = plugins == null ? null : plugins.queryAiDialect(type);
-        if (plugin == null) return new Dialect("Unspecified plugin dialect", null);
+        if (plugin == null) {
+            registered.remove(type);
+            return UNSPECIFIED;
+        }
+        return registered.compute(type, (key, previous) -> previous != null && previous.source().equals(plugin)
+                ? previous : new Registration(plugin, pluginDialect(type, plugin))).dialect();
+    }
+
+    private static Dialect pluginDialect(String type, DatasourceAiDialect plugin) {
         String name = plugin.displayName() == null || plugin.displayName().isBlank() ? type : plugin.displayName().strip();
         if (!plugin.valid()) return new Dialect(name, null);
         String base = adapter(plugin.baseDialect());
@@ -58,30 +75,73 @@ public final class AiQueryDialect {
     private static String adapter(String type) {
         if (type == null) return null;
         String key = type.strip().toLowerCase(Locale.ROOT);
-        return ADAPTERS.contains(key) ? key : null;
+        boolean builtIn = "calcite".equals(key) || Arrays.stream(DatasourceConfiguration.DatasourceType.values())
+                .anyMatch(connector -> connector.getType().equalsIgnoreCase(key));
+        return builtIn && !DialectTopics.builtIn(key).isEmpty() ? key : null;
     }
 
-    public record Dialect(String displayName, @Nullable String adapter, @Nullable String pluginIdentifiers,
-                          @Nullable String pluginDate) {
+    public static final class Dialect {
+        private final String displayName;
+        private final String adapter;
+        private final String fingerprint;
+        private final boolean hasDateOverride;
+        private final Map<String, DatasourceAiTopic> topics;
+
+        public Dialect(String displayName, @Nullable String adapter, Map<String, DatasourceAiTopic> pluginTopics) {
+            this.displayName = displayName;
+            this.adapter = adapter;
+            var overrides = new TreeMap<>(pluginTopics);
+            this.hasDateOverride = overrides.containsKey("date");
+            var base = adapter == null || INDEPENDENT_PLUGIN.equals(adapter) ? Map.<String, DatasourceAiTopic>of() : DialectTopics.builtIn(adapter);
+            if (overrides.isEmpty()) {
+                this.topics = base;
+            } else {
+                var effective = new TreeMap<>(base);
+                effective.putAll(overrides);
+                this.topics = Collections.unmodifiableSortedMap(effective);
+            }
+            // Each installed registration is resolved once. Subsequent authorization compares only its digest.
+            this.fingerprint = AiPromptFingerprint.of(new Prompt(JsonUtil.toJSONString(Arrays.asList(displayName, adapter, topics)).toString()));
+        }
+
+        public String displayName() { return displayName; }
+        @Nullable public String adapter() { return adapter; }
+        public String fingerprint() { return fingerprint; }
+        public Map<String, DatasourceAiTopic> topics() { return topics; }
+
         private Dialect(String displayName, @Nullable String adapter) {
-            this(displayName, adapter, null, null);
+            this(displayName, adapter, Map.of());
+        }
+
+        public Dialect(String displayName, @Nullable String adapter, @Nullable String identifiers, @Nullable String date) {
+            this(displayName, adapter, legacyTopics(identifiers, date));
+        }
+
+        private static Map<String, DatasourceAiTopic> legacyTopics(String identifiers, String date) {
+            var topics = new TreeMap<String, DatasourceAiTopic>();
+            if (identifiers != null) topics.put("identifiers", new DatasourceAiTopic("identifiers", "引用表名与列名",
+                    "使用物理名称、大小写或限定表名时读。", identifiers));
+            if (date != null) topics.put("date", new DatasourceAiTopic("date", "日期与月份",
+                    "分组自然年月或提取月份数字时读。", date));
+            return topics;
         }
 
         public boolean supported() { return adapter != null; }
 
-        public String fingerprint() { return AiPromptFingerprint.of(new Prompt(JsonUtil.toJSONString(this).toString())); }
+        @Nullable public String identifiers() { return body(topics(), "identifiers"); }
 
-        public String identifiers() { return pluginIdentifiers == null ? section("identifiers") : pluginIdentifiers; }
+        @Nullable public String date() { return body(topics(), "date"); }
 
-        public String date() {
-            return pluginDate == null ? section("date").replace("{{month_bucket}}", monthBucket()) : pluginDate;
+        @Nullable public String pluginDate() { return hasDateOverride ? date() : null; }
+
+        private static String body(Map<String, DatasourceAiTopic> topics, String id) {
+            var topic = topics.get(id);
+            return topic == null ? null : topic.body();
         }
 
         /** Only the built-in date reference provides an expression for the host's monthly SQL template. */
-        @Nullable public String monthBucket() { return pluginDate == null ? section("month_bucket") : null; }
-
-        private String section(String key) {
-            return AiPromptResources.section("dialects/" + adapter + "/reference.md", key);
+        @Nullable public String monthBucket() {
+            return pluginDate() == null && adapter != null && !INDEPENDENT_PLUGIN.equals(adapter) ? DialectTopics.monthBucket(adapter) : null;
         }
     }
 }

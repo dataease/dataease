@@ -20,13 +20,25 @@
 
 最近一次回答的第 N 步用 last.N，第 A 次回答的第 N 步用 A.N。按其他线索查找时用 any；取最近一次匹配用 latest；按数据源查找用 `source:<确切数据源名>`；指定回答时填回答编号。
 
+## list_dialect_topics
+
+检索本次执行方言的专题。返回稳定 ID、标题、读取条件；有下一页时返回 nextOffset。
+
+## list_dialect_topics.query
+
+填一个业务关键词、函数名或别名。浏览目录填 `*`。无匹配时换关键词或浏览目录。
+
+## list_dialect_topics.offset
+
+首次填 `0`。同一关键词继续浏览时，填上次返回的 nextOffset 数字字符串。
+
 ## read_dialect_guide
 
-读取当前执行方言的查询专题，供计算字段编辑器选用函数和理解结果。
+按目录 ID 读取当前执行方言的一篇正文。跨专题问题可分别调用。
 
 ## read_dialect_guide.topic
 
-提取月份或转换 Unix 时间戳填 date。
+填 list_dialect_topics 返回的确切 ID。遇到 UNKNOWN_TOPIC 时重新检索当前目录。
 
 ## revalidate_current_formula
 

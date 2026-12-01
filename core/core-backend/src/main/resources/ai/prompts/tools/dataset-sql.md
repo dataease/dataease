@@ -2,11 +2,11 @@
 
 ## read_sql_guide
 
-读取当前节点的执行方言、通用规则和指定主题的写法。方言由当前数据源和查询模式决定。
+读取 SQL 编辑器的通用规则和指定场景的示例。查询当前执行方言的函数与语法时，用 list_dialect_topics 定位专题。
 
 ## read_sql_guide.topic
 
-按自然年月汇总用 monthly，取月份数字或处理日期、时间戳用 date，核对表名或列名的引用写法用 identifiers。
+按自然年月汇总用 monthly。
 明细取列用 projection，其他聚合用 aggregate，同源关联用 join，筛选参数或系统变量用 parameters。
 
 ## unsupported

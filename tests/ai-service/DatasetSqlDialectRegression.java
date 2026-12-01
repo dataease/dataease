@@ -73,6 +73,19 @@ public final class DatasetSqlDialectRegression {
             throw new AssertionError("An editor without a datasource cannot offer SQL generation");
         var context = scene.resolve("11", PROPOSAL.get("sql"));
         var cross = scene.resolve(new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null, true));
+        for (String query : List.of("字符数", "character_length")) {
+            var directory = JSON.readTree(scene.execute(context, "list_dialect_topics", Map.of("query", query, "offset", "0")));
+            var items = directory.path("topics");
+            if (items.size() != 1 || !"string-length".equals(items.get(0).path("id").asText())
+                    || items.get(0).path("title").asText().isBlank() || items.get(0).path("whenToRead").asText().isBlank()
+                    || items.get(0).size() != 3 || directory.toString().contains("CHAR_LENGTH('"))
+                throw new AssertionError("Search should return the matching topic metadata: " + directory);
+        }
+        var article = JSON.readTree(scene.execute(context, "read_dialect_guide", Map.of("topic", "string-length")));
+        if (!article.path("body").asText().contains("CHAR_LENGTH(") || article.toString().contains("DATE_FORMAT("))
+            throw new AssertionError("Read only the selected MySQL article: " + article);
+        if (!"UNKNOWN_TOPIC".equals(JSON.readTree(scene.execute(cross, "read_dialect_guide", Map.of("topic", "string-length"))).path("status").asText()))
+            throw new AssertionError("Cross-source queries must read the Calcite directory");
         var mysql = monthlyGuide(scene, context);
         var calcite = monthlyGuide(scene, cross);
         checkDateReference(scene, context, "DATE_FORMAT(date_column, '%Y-%m')", "MONTH(date_column)");
