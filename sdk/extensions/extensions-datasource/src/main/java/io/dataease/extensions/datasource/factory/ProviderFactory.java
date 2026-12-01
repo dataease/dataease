@@ -5,6 +5,7 @@ import io.dataease.extensions.datasource.plugin.DataEaseDatasourcePlugin;
 import io.dataease.extensions.datasource.provider.Provider;
 import io.dataease.extensions.datasource.utils.SpringContextUtil;
 import io.dataease.extensions.datasource.vo.DatasourceAiDialect;
+import io.dataease.extensions.datasource.vo.DatasourceAiTopicCatalog;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import io.dataease.extensions.datasource.vo.XpackPluginsDatasourceVO;
 import io.dataease.license.utils.LicenseUtil;
@@ -51,7 +52,7 @@ public class ProviderFactory {
     }
 
 
-    private record Registration(DataEaseDatasourcePlugin plugin, XpackPluginsDatasourceVO config, DatasourceAiDialect dialect) {}
+    private record Registration(DataEaseDatasourcePlugin plugin, XpackPluginsDatasourceVO config, DatasourceAiTopicCatalog catalog) {}
 
     private static final Map<String, Registration> templateMap = new ConcurrentHashMap<>();
 
@@ -65,7 +66,15 @@ public class ProviderFactory {
         var registration = templateMap.get(type);
         if (registration == null) return null;
         if (!LicenseUtil.licenseValid()) DEException.throwException("插件功能只对企业版本可用！");
-        return registration.dialect();
+        return registration.catalog().dialect();
+    }
+
+    /** Only attach JAR topics to the same descriptor selected by the caller's visible registry. */
+    public static DatasourceAiTopicCatalog aiTopicCatalog(String type, DatasourceAiDialect selected) {
+        var registration = templateMap.get(type);
+        if (registration == null || registration.catalog().dialect() != selected) return DatasourceAiTopicCatalog.legacy(selected);
+        if (!LicenseUtil.licenseValid()) DEException.throwException("插件功能只对企业版本可用！");
+        return registration.catalog();
     }
 
     public static void loadPlugin(String type, DataEaseDatasourcePlugin plugin) {
@@ -75,7 +84,7 @@ public class ProviderFactory {
                 String moduleName = plugin.getPluginMetadata().getModuleName();
                 var config = copyConfig(plugin.getConfig());
                 config.setType(key);
-                var reference = plugin.readAiDialect(key);
+                var reference = plugin.readAiTopicCatalog(key);
                 DataEasePluginFactory.loadTemplate(moduleName, plugin);
                 return new Registration(plugin, config, reference);
             } catch (Exception e) {
