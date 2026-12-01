@@ -1,0 +1,43 @@
+# Impala MADlib 向量
+
+> 在 Apache Impala 4.5.0 生成向量、提取分量或处理编码时读。
+
+## MADLIB_VECTOR
+
+以浮点分量构造内部向量字节串。
+
+`(DOUBLE, ...)` → `STRING`
+
+示例 `MADLIB_VECTOR(1.0, 2.0)`
+
+## MADLIB_VECTOR_GET
+
+按从 0 开始的下标取向量分量。
+
+`(BIGINT, STRING)` → `DOUBLE`
+
+示例 `MADLIB_VECTOR_GET(0, MADLIB_VECTOR(1.0, 2.0))`
+
+## MADLIB_PRINT_VECTOR
+
+将内部向量转成人可读文本。
+
+`(STRING)` → `STRING`
+
+示例 `MADLIB_PRINT_VECTOR(MADLIB_VECTOR(1.0, 2.0))`
+
+## MADLIB_ENCODE_VECTOR
+
+把内部向量编码为可存储或传输的字符串。
+
+`(STRING)` → `STRING`
+
+示例 `MADLIB_ENCODE_VECTOR(MADLIB_VECTOR(1.0, 2.0))`
+
+## MADLIB_DECODE_VECTOR
+
+解码已编码的向量。
+
+`(STRING)` → `STRING`
+
+示例 `MADLIB_DECODE_VECTOR(MADLIB_ENCODE_VECTOR(MADLIB_VECTOR(1.0, 2.0)))`
