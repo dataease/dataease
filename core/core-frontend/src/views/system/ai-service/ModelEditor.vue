@@ -383,7 +383,7 @@ onBeforeUnmount(clear)
         :closable="false"
         :title="testError || tr('test_failed')"
       />
-      <p v-if="testState" class="ai-form-hint">
+      <p v-if="testState === 'FAILED'" class="ai-form-hint">
         {{ tr('basic') }}：{{ tr(basic ? 'PASSED' : 'FAILED') }} · {{ tr('structured') }}：{{
           tr(structured ? 'PASSED' : 'FAILED')
         }}
