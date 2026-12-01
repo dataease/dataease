@@ -159,6 +159,7 @@ export default {
     tool_started: '开始',
     tool_running: '执行中',
     tool_succeeded: '成功',
+    table_no_match: '当前表目录没有匹配项',
     tool_failed: '失败',
     tool_cancelled: '已取消',
     tool_end_reason: '原因',

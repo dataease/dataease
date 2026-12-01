@@ -56,6 +56,13 @@ final class DatasetSqlBatchRegression {
     static String respond(String mode, JsonNode body) throws Exception {
         var messages = body.path("messages");
         var last = messages.get(messages.size() - 1);
+        if ("batch-table-scope".equals(mode)) {
+            if ("user".equals(last.path("role").asText()))
+                return call("outside", FIELDS.name(), JSON.writeValueAsString(Map.of("table", "\"other\".\"per_user\"")));
+            if ("outside".equals(last.path("tool_call_id").asText()))
+                return call(FIELDS.id(), FIELDS.name(), FIELDS.arguments());
+            return frame(Map.of("content", "已核对当前数据源的字段。"), "stop");
+        }
         if ("user".equals(last.path("role").asText())) {
             if ("batch-history".equals(mode)) return lookupStep("1.1", "*");
             return fragments(calls(mode));
@@ -105,7 +112,8 @@ final class DatasetSqlBatchRegression {
             var session = openEditor(mvc, scenario);
             var expected = calls(scenario);
             boolean discover = expected.contains(PHYSICAL);
-            var page = terminal(mvc, start(mvc, session, discover ? "查询所有用户" : "查询 per_user 的 id"));
+            String run = start(mvc, session, discover ? "查询所有用户" : "查询 per_user 的 id");
+            var page = terminal(mvc, run);
             if (!sent.getFirst().path("parallel_tool_calls").isBoolean() || sent.getFirst().get("parallel_tool_calls").asBoolean())
                 throw new AssertionError("The request must retain the existing provider setting");
             if ("batch-duplicate-id".equals(scenario)) {
@@ -134,6 +142,19 @@ final class DatasetSqlBatchRegression {
                             || (resubmit ? !OFFER.value().equals(page.at("/result/sql").asText()) : !page.at("/result/sql").isNull())))
                         throw new AssertionError("Only a separate model proposal after the reads can produce SQL: " + page);
                 }
+            }
+            if ("batch-resubmit".equals(scenario)) {
+                mode.set("batch-table-scope");
+                sent.clear(); reads.clear();
+                var repaired = terminal(mvc, start(mvc, session, "再核对一次表字段"));
+                if (!"COMPLETED".equals(repaired.path("status").asText()) || sent.size() != 3
+                        || !reads.equals(List.of("tables", "per_user")))
+                    throw new AssertionError("An out-of-scope table name must allow a corrected read in the same turn");
+                var correctionMessages = sent.get(1).path("messages");
+                var miss = JSON.readTree(correctionMessages.get(correctionMessages.size() - 1).path("content").asText());
+                if (!"table_not_found".equals(miss.path("code").asText()) || miss.has("fields")
+                        || !OFFER.value().equals(terminal(mvc, run).at("/result/sql").asText()))
+                    throw new AssertionError("A catalog miss must not disclose fields or discard the previous SQL suggestion");
             }
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
         }

@@ -48,6 +48,11 @@ public class AiDatasourceTools {
         public String resourceId() { return resourceId; }
         public String revision() { return revision; }
         public boolean isCross() { return isCross; }
+
+        /** Proposal lineage may reuse a field read's catalog without probing a datasource just to draft SQL. */
+        public String knownTable(String reference) {
+            return turnCatalog == null || turnCatalog.directory == null ? null : turnCatalog.directory.resolveTable(reference);
+        }
     }
 
     private static final class TurnCatalog {
@@ -158,17 +163,28 @@ public class AiDatasourceTools {
     public TableFields fields(Scope scope, String table) {
         return fields(scope, table, false);
     }
+
+    public TableFields editorFields(Scope scope, String reference) {
+        var catalog = directory(scope);
+        String name = catalog.resolveTable(reference);
+        return name == null ? null : readCachedFields(scope, catalog, name);
+    }
+
+    private TableFields readCachedFields(Scope scope, PhysicalTableCatalog catalog, String table) {
+        var current = scope.turnCatalog.fields.get(table);
+        if (current == null) {
+            current = projectFields(table, catalog.fields(table), true);
+            authorize(scope);
+            scope.turnCatalog.fields.put(table, current);
+        }
+        return current;
+    }
+
     public TableFields fields(Scope scope, String table, boolean nativeType) {
         if (scope.turnCatalog != null && nativeType) {
             var catalog = directory(scope);
             if (!catalog.labels().containsKey(table)) throw AiErrors.error("forbidden");
-            var current = scope.turnCatalog.fields.get(table);
-            if (current == null) {
-                current = projectFields(table, catalog.fields(table), true);
-                authorize(scope);
-                scope.turnCatalog.fields.put(table, current);
-            }
-            return current;
+            return readCachedFields(scope, catalog, table);
         }
         if (table == null || table.length() > 256 || authorizedTables(scope).stream().noneMatch(value -> Objects.equals(table, value.getTableName())))
             throw AiErrors.error("forbidden");
@@ -181,7 +197,8 @@ public class AiDatasourceTools {
 
     public TableFields namedFields(Scope scope, String table, List<String> names) {
         var catalog = directory(scope);
-        if (!catalog.labels().containsKey(table)) throw AiErrors.error("forbidden");
+        table = catalog.resolveTable(table);
+        if (table == null) return null;
         if (names.isEmpty()) return new TableFields(table, List.of());
         scope.turnCatalog.fields.remove(table);
         var fields = catalog.fields(table);

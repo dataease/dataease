@@ -483,7 +483,8 @@ public class CalciteProvider extends Provider {
         var listing = new DatasourceRequest();
         listing.setDatasource(schema);
         var tables = getTables(listing).stream().filter(t -> include.test(t.getTableName(), t.getName())).toList();
-        return new PhysicalTableCatalog(tables, name -> {
+        var namespace = PhysicalTableCatalog.configuredNamespace(schema.getType(), schema.getConfiguration());
+        return new PhysicalTableCatalog(namespace, tables, name -> {
             var request = new DatasourceRequest();
             request.setDatasource(schema);
             request.setDsList(Map.of(schema.getId(), schema));

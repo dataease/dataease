@@ -181,6 +181,7 @@ export default {
     tool_started: 'Started',
     tool_running: 'Running',
     tool_succeeded: 'Succeeded',
+    table_no_match: 'No matching table in the current catalog',
     tool_failed: 'Failed',
     tool_cancelled: 'Cancelled',
     tool_end_reason: 'Reason',

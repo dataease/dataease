@@ -15,6 +15,7 @@ import net.sf.jsqlparser.statement.select.*;
 import net.sf.jsqlparser.util.TablesNamesFinder;
 
 import java.util.*;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /** Attribute a proposal to its own tool reads. Failure to extract lineage never blocks applying a draft. */
@@ -47,7 +48,8 @@ final class DatasetSqlEvidence {
         if (expectedTable == null || !details && !selection.count() && !selection.listNames()) return Map.of();
         try {
             var data = result == null ? JSON.createObjectNode().put("table", expectedTable) : JSON.readTree(result);
-            if (!expectedTable.equals(data.path("table").asText())) return Map.of();
+            // The snapshot pairs the submitted argument with the authorized tool result's canonical name.
+            if (!data.path("table").isTextual()) return Map.of();
             var rows = data.path("fields");
             boolean complete = rows.isArray() && data.path("inspected").asBoolean(false);
             var evidence = new LinkedHashMap<String, Object>();
@@ -87,14 +89,14 @@ final class DatasetSqlEvidence {
         }
     }
 
-    static Map<String, Object> lineage(String sql) {
+    static Map<String, Object> lineage(String sql, Function<String, String> knownTable) {
         try {
             var statement = CCJSqlParserUtil.parse(sql, parser -> parser.withTimeOut(500).withAllowComplexParsing(false));
-            var columns = new Columns();
+            var columns = new Columns(knownTable);
             var tables = columns.getTables(statement);
             var result = new TreeMap<String, Set<String>>();
             for (var table : tables) {
-                var name = identifier(table);
+                var name = columns.tableName(table);
                 result.put(name, columns.references.getOrDefault(name, Set.of()));
             }
             return Map.of("status", "NOT_RUN", "references", result, "joins", columns.joins);
@@ -125,9 +127,17 @@ final class DatasetSqlEvidence {
     }
 
     private static final class Columns extends TablesNamesFinder {
+        private final Function<String, String> knownTable;
         private final Map<String, Set<String>> references = new HashMap<>();
         private final List<JoinedKeys> joins = new ArrayList<>();
         private Map<String, String> bindings = Map.of();
+
+        Columns(Function<String, String> knownTable) { this.knownTable = knownTable; }
+
+        private String tableName(String reference) {
+            var name = knownTable.apply(reference);
+            return name == null ? identifier(reference) : name;
+        }
 
         @Override public void visit(PlainSelect select) {
             var outer = bindings;
@@ -137,7 +147,7 @@ final class DatasetSqlEvidence {
                 bind(join.getRightItem());
                 if (!(join.getRightItem() instanceof Table table) || join.isSimple() || join.isNatural()
                         || join.isCross() || join.isSemi() || join.isApply() || join.isStraight() || join.isWindowJoin()) continue;
-                var rightTable = identifier(table.getFullyQualifiedName());
+                var rightTable = tableName(table.getFullyQualifiedName());
                 var keys = new HashSet<List<String>>();
                 for (var on : join.getOnExpressions()) equalities(on, keys);
                 if (!keys.isEmpty()) {
@@ -161,8 +171,8 @@ final class DatasetSqlEvidence {
                 equalities(and.getRightExpression(), keys);
             } else if (on instanceof EqualsTo eq && eq.getLeftExpression() instanceof Column a
                     && eq.getRightExpression() instanceof Column b && a.getTable() != null && b.getTable() != null) {
-                var left = bindings.get(identifier(a.getTable().getFullyQualifiedName()));
-                var right = bindings.get(identifier(b.getTable().getFullyQualifiedName()));
+                var left = bindings.get(tableName(a.getTable().getFullyQualifiedName()));
+                var right = bindings.get(tableName(b.getTable().getFullyQualifiedName()));
                 if (left != null && !left.isEmpty() && right != null && !right.isEmpty() && !left.equals(right)
                         && Collections.frequency(bindings.values(), left) == 1 && Collections.frequency(bindings.values(), right) == 1)
                     keys.add(List.of(left, identifier(a.getColumnName()), right, identifier(b.getColumnName())));
@@ -171,13 +181,13 @@ final class DatasetSqlEvidence {
 
         private void bind(FromItem item) {
             if (item == null) return;
-            var name = item instanceof Table table ? identifier(table.getFullyQualifiedName()) : "";
+            var name = item instanceof Table table ? tableName(table.getFullyQualifiedName()) : "";
             bindings.put(item.getAlias() == null ? name : identifier(item.getAlias().getName()), name);
         }
 
         private void record(Table qualifier, String column) {
             String name = qualifier == null && bindings.size() == 1 ? bindings.values().iterator().next()
-                    : qualifier == null ? null : bindings.get(identifier(qualifier.getFullyQualifiedName()));
+                    : qualifier == null ? null : bindings.get(tableName(qualifier.getFullyQualifiedName()));
             if (name != null && !name.isEmpty()) references.computeIfAbsent(name, k -> new TreeSet<>()).add(column);
         }
 
@@ -202,8 +212,8 @@ final class DatasetSqlEvidence {
                     if (table.inspected()) inspected.put(table.table(), table);
                 } else if ("get_named_table_fields".equals(tool.name())) {
                     var read = JSON.readTree(tool.result());
-                    String name = tool.parameters().get("table");
-                    if (name == null || !name.equals(read.path("table").asText()) || !read.path("fields").isArray()) continue;
+                    String name = read.path("table").asText(null);
+                    if (name == null || !read.path("fields").isArray()) continue;
                     var previous = inspected.getOrDefault(name, new TableEvidence(name, false, null, null, List.of()));
                     var fields = new LinkedHashMap<String, FieldEvidence>();
                     previous.fields().forEach(field -> fields.put(field.name(), field));

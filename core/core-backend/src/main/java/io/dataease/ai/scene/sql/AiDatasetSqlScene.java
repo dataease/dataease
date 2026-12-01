@@ -137,7 +137,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             var dialect = dialects.resolve(source.type(), scope.isCross());
             if (!dialect.supported()) return AiToolProtocol.result(DatasetSqlGuide.unsupported(dialect));
             return AiToolProtocol.result(SqlUtil.isSingleReadQuery(arguments.get("sql"))
-                    ? DatasetSqlEvidence.lineage(arguments.get("sql"))
+                    ? DatasetSqlEvidence.lineage(arguments.get("sql"), scope::knownTable)
                     : Map.of("status", "INVALID", "message", AiPromptResources.section("tools/dataset-sql.md", "propose_sql.invalid")));
         });
     }

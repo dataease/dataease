@@ -29,7 +29,7 @@ public final class DatasetSqlSemanticRegression {
             @Override public TableFields namedFields(Scope scope, String table, List<String> names) {
                 return new TableFields(table, List.of(new Field("actual_amt", "BIGINT", "latest amount")));
             }
-            @Override public TableFields fields(Scope scope, String table, boolean nativeType) {
+            @Override public TableFields editorFields(Scope scope, String table) {
                 if (revokeAfterRead.get()) allowed.set(false);
                 return new TableFields(table, List.of(new Field("actual_amt", "DECIMAL", ""),
                         new Field("pay_code", "CHAR", ""), new Field("due_amt", "DECIMAL", ""),

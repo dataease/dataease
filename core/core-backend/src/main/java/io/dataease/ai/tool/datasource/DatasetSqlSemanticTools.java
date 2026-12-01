@@ -13,6 +13,8 @@ import java.util.stream.Collectors;
 /** Search the local registration before inspecting a selected table's current physical structure. */
 @Component
 public class DatasetSqlSemanticTools {
+    private static final String TABLE_NOT_FOUND = AiToolProtocol.result(Map.of(
+            "status", "NO_MATCH", "code", "table_not_found", "nextTool", "search_physical_tables"));
     private final AiDatasourceTools metadata;
     private final DatasourceSemanticManage registry;
 
@@ -25,9 +27,10 @@ public class DatasetSqlSemanticTools {
         var definition = AiTool.readOnly("tools/dataset-sql.md", "get_table_fields", "table");
         return new AiTool<>(definition, (scope, args, active, deadline) -> {
             String table = args.get("table");
-            var structure = metadata.fields(scope, table, true);
+            var structure = metadata.editorFields(scope, table);
             active.run();
-            return AiToolProtocol.result(inspect(scope, table, structure));
+            if (structure == null) return TABLE_NOT_FOUND;
+            return AiToolProtocol.result(inspect(scope, structure.table(), structure));
         });
     }
 
@@ -40,9 +43,10 @@ public class DatasetSqlSemanticTools {
                 return AiToolProtocol.result(Map.of("status", "INVALID", "code", "fields"));
             var physical = metadata.namedFields(scope, table, names);
             active.run();
-            var selected = inspect(scope, table, physical).fields();
+            if (physical == null) return TABLE_NOT_FOUND;
+            var selected = inspect(scope, physical.table(), physical).fields();
             var found = selected.stream().map(FieldEvidence::name).collect(Collectors.toSet());
-            return AiToolProtocol.result(Map.of("source", "CURRENT_READ", "table", table, "fields", selected,
+            return AiToolProtocol.result(Map.of("source", "CURRENT_READ", "table", physical.table(), "fields", selected,
                     "absentFields", names.stream().filter(n -> !found.contains(n)).toList()));
         });
     }

@@ -58,7 +58,8 @@ public class DatasourceMetadataSource {
             return provider.openCatalog(schema, (name, label) -> !oracle
                     || !(DatasourceServer.isOracleRecycleBinName(name) || DatasourceServer.isOracleRecycleBinName(label)));
         }
-        return new PhysicalTableCatalog(datasource.listPhysicalTables(id, source), name -> fields(source, name));
+        var namespace = PhysicalTableCatalog.configuredNamespace(source.getType(), source.getConfiguration());
+        return new PhysicalTableCatalog(namespace, datasource.listPhysicalTables(id, source), name -> fields(source, name));
     }
 
     public List<TableField> fields(CoreDatasource source, String tableName) {

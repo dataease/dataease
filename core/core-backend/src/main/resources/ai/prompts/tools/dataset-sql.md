@@ -35,7 +35,7 @@
 
 ## get_table_fields.table
 
-问题、已有 SQL 或搜索结果中出现的确切物理表名。
+优先使用表目录返回的原名，保留大小写。引用已有 SQL 时可用当前 Schema 的限定表名。
 
 ## get_named_table_fields
 
@@ -43,7 +43,7 @@
 
 ## get_named_table_fields.table
 
-当前数据源中的确切物理表名。
+沿用表目录或上次字段读取返回的表名，保留大小写。
 
 ## get_named_table_fields.fields
 

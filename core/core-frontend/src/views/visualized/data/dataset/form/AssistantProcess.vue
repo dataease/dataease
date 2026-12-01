@@ -39,6 +39,8 @@ const verdict = (tool: AiConversationTool) => {
   if (tool.status === 'CANCELLED') return tr('tool_cancelled')
   if (tool.status === 'FAILED') return tr('tool_failed')
   switch (toolOutcome(tool)) {
+    case 'NO_MATCH':
+      return tr('table_no_match')
     case 'INVALID':
     case 'PREVIEW_FAILED':
       return tr('validation_rejected')

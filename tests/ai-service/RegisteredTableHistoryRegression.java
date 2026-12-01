@@ -23,5 +23,16 @@ public final class RegisteredTableHistoryRegression {
                 }
             }
         }
+        var history = new EditorStepHistory();
+        var fields = "get_table_fields";
+        var parameters = Map.of("table", "\"sales-test\".\"REL_ORDERS\"");
+        var clues = Map.of("action", fields, "subject", "REL_ORDERS", "fields", "#names", "selection", "latest");
+        for (String read : List.of("{\"status\":\"NO_MATCH\"}", "{\"table\":\"REL_ORDERS\",\"fields\":[{\"name\":\"ORDER_ID\"}]}")) {
+            history.record("answer", context, List.of(new AiConversationScene.HistoricalStep(1, "read", fields,
+                    "SUCCEEDED", parameters, read, null)));
+            var result = EditorStepSearch.find(history.answers(), scene, clues);
+            boolean matched = "FOUND".equals(result.get("lookup"));
+            if (matched != read.contains("ORDER_ID")) throw new AssertionError(result);
+        }
     }
 }
