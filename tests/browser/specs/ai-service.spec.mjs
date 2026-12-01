@@ -559,6 +559,37 @@ test('系统默认模型入口、菜单和变更/清除确认与原型一致', a
   await expect(trigger).toHaveAttribute('title', '当前：不设置默认模型')
 })
 
+test('清除默认模型弹窗使用标准关闭按钮且关闭不提交', async ({ page }) => {
+  const trigger = page.locator('.ai-default-model-select')
+  await trigger.click()
+  await page.getByRole('option', { name: '不设置默认模型', exact: true }).click()
+  const dialog = page.locator('.ai-model-default-confirm')
+  const close = dialog.locator('.ed-message-box__headerbtn')
+  await expect(dialog).toContainText('清除系统默认模型？')
+  await page.mouse.move(0, 0)
+  await expect(close).toHaveCSS('width', '28px')
+  await expect(close).toHaveCSS('height', '28px')
+  await expect(close).toHaveCSS('font-size', '16px')
+  await expect(close).toHaveCSS('border-top-width', '0px')
+  await expect(close).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await close.hover()
+  await expect(close).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  const offset = await close.evaluate((button) => {
+    const bounds = button.getBoundingClientRect()
+    const icon = button.querySelector('svg').getBoundingClientRect()
+    return {
+      x: icon.left + icon.width / 2 - (bounds.left + bounds.width / 2),
+      y: icon.top + icon.height / 2 - (bounds.top + bounds.height / 2)
+    }
+  })
+  expect(Math.abs(offset.x)).toBeLessThanOrEqual(0.5)
+  expect(Math.abs(offset.y)).toBeLessThanOrEqual(0.5)
+  await close.click()
+  await expect(dialog).toHaveCount(0)
+  expect(requests.filter((r) => r.path === '/ai/settings' && r.method === 'POST')).toHaveLength(0)
+  await expect(trigger).toHaveAttribute('title', '当前：通用模型')
+})
+
 for (const [option, message] of [
   ['财务内网模型', '设置系统默认模型失败'],
   ['不设置默认模型', '清除系统默认模型失败']
