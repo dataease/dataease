@@ -1,5 +1,6 @@
 package io.dataease.api.xpack.dataFilling.dto;
 
+import io.dataease.resource.move.ResourceMoveOptions;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import lombok.Data;
@@ -9,7 +10,7 @@ import java.io.Serializable;
 
 
 @Data
-public class DataFillingDTO implements Serializable {
+public class DataFillingDTO implements Serializable, ResourceMoveOptions {
 
     @Serial
     private static final long serialVersionUID = 1L;
@@ -92,4 +93,11 @@ public class DataFillingDTO implements Serializable {
     private boolean useExistsTable;
 
     private Boolean orgRoot;
+
+    private Boolean keepUser;
+    private Boolean keepRole;
+    private Boolean cascade;
+    private Long expectedTargetOrgId;
+    private Long expectedSourcePid;
+    private Long expectedSourceOrgId;
 }

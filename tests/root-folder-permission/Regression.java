@@ -121,7 +121,14 @@ public class Regression {
             DatasourceServer datasource = new DatasourceServer();
             DataSourceManage datasourceManage = mock(DataSourceManage.class);
             inject(datasource, "dataSourceManage", datasourceManage);
-            inject(datasource, "rootFolderCreatePermissionManage", guard);
+            var store = mock(io.dataease.resource.CoreResourceMoveStore.class);
+            var structure = mock(io.dataease.resource.move.ResourceMoveGuard.class);
+            when(store.checkCreationDestination(any(), any())).thenAnswer(call -> {
+                guard.check(call.getArgument(1), call.getArgument(0));
+                return null;
+            });
+            inject(datasource, "resourceMoveStore", store);
+            inject(datasource, "resourceMoveGuard", structure);
             BusiCreateFolderRequest folder = new BusiCreateFolderRequest();
             folder.setPid(0L);
             folder.setName("synthetic-folder");
@@ -190,6 +197,8 @@ public class Regression {
             verifyNoInteractions(datasourceManage);
             var visual = new io.dataease.visualization.server.DataVisualizationServer();
             inject(visual, "rootFolderCreatePermissionManage", guard);
+            inject(visual, "resourceMoveStore", store);
+            inject(visual, "resourceMoveGuard", structure);
             for (String type : List.of("dashboard", "dataV")) {
                 var canvas = new io.dataease.api.visualization.request.DataVisualizationBaseRequest();
                 canvas.setType(type);
@@ -260,10 +269,14 @@ public class Regression {
             inject(visual, "dataVisualizationInfoRepository", canvases);
             inject(visual, "coreVisualizationManage", canvasManage);
             inject(visual, "chartDataManage", charts);
+            inject(visual, "lockedResourceManageCheck", mock(io.dataease.resource.move.LockedResourceManageCheck.class));
+            inject(visual, "perBusiResourceRepository", mock(io.dataease.dao.auto.repo.PerBusiResourceRepository.class));
             var savedCanvas = new io.dataease.dao.auto.entity.DataVisualizationInfo();
             savedCanvas.setId(66L);savedCanvas.setPid(-1L);savedCanvas.setType("dashboard");
-            when(canvases.lockForSave(66L)).thenReturn(java.util.Optional.of(savedCanvas));
-            when(canvases.findDvInfoStats(66L)).thenReturn(0);
+            savedCanvas.setCreateBy("11");
+            var drafts = mock(io.dataease.visualization.manage.VisualizationDraftManage.class);
+            inject(visual, "visualizationDraftManage", drafts);
+            when(drafts.lockAndCheck(any())).thenReturn(savedCanvas);
             var editCanvas = new io.dataease.api.visualization.request.DataVisualizationBaseRequest();
             editCanvas.setId(66L);editCanvas.setPid(-1L);editCanvas.setType("dashboard");
             editCanvas.setCanvasViewInfo(java.util.Map.of());

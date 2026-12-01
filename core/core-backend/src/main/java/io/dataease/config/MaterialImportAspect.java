@@ -25,10 +25,13 @@ import java.util.Set;
 public class MaterialImportAspect {
     private final ImportedImageManage importedImages;
     private final TransactionTemplate transactions;
+    private final TransactionTemplate canvasTransactions;
 
     public MaterialImportAspect(ImportedImageManage importedImages, PlatformTransactionManager manager) {
         this.importedImages = importedImages;
         this.transactions = new TransactionTemplate(manager);
+        this.canvasTransactions = new TransactionTemplate(manager);
+        this.canvasTransactions.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
     @Around("execution(* io.dataease.visualization.server.DataVisualizationServer.saveCanvas(..)) || "
@@ -58,7 +61,7 @@ public class MaterialImportAspect {
         Set<String> images = importedImages.imageReferences(style, components);
         Object[] result = new Object[1];
         Throwable[] error = new Throwable[1];
-        transactions.executeWithoutResult(status -> {
+        (method.equals("saveCanvas") ? canvasTransactions : transactions).executeWithoutResult(status -> {
             // The preview can be edited before saving. Restore only the images still in use.
             Map<String, String> mapping = importedImages.restore(bundle, images);
             if (argument instanceof DataVisualizationBaseRequest request) {

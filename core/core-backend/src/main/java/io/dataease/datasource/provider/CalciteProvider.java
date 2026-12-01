@@ -33,6 +33,7 @@ import org.apache.calcite.schema.impl.LongSchemaVersion;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.parser.SqlParser;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.dbcp2.BasicDataSource;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -70,6 +71,21 @@ public class CalciteProvider extends Provider {
     // Only registry lookups and mutations hold this monitor. Never wait for a source or run SQL under it.
     private final Object schemaMonitor = new Object();
     private final ConcurrentMap<String, StampedLock> sourceLocks = new MapMaker().weakValues().makeMap();
+
+    private static final class RegisteredPool extends BasicDataSource {
+        private final String type;
+        private final byte[] configDigest;
+
+        RegisteredPool(DatasourceDTO source) {
+            type = source.getType();
+            configDigest = DigestUtils.sha256(source.getConfiguration());
+        }
+
+        boolean matches(DatasourceDTO source) {
+            return Objects.equals(type, source.getType())
+                    && Arrays.equals(configDigest, DigestUtils.sha256(source.getConfiguration()));
+        }
+    }
 
     private StampedLock sourceLock(String alias) {
         return sourceLocks.computeIfAbsent(alias, ignored -> new StampedLock());
@@ -1386,15 +1402,16 @@ public class CalciteProvider extends Provider {
         }
     }
 
-    private void replaceSchema(DatasourceSchemaDTO ds, SchemaPlus rootSchema) throws Exception {
+    private JdbcSchema replaceSchema(DatasourceSchemaDTO ds, SchemaPlus rootSchema) throws Exception {
         String alias = ds.getSchemaAlias();
         closeRegisteredPool(rootSchema, alias);
-        var pool = new BasicDataSource();
+        var pool = new RegisteredPool(ds);
         try {
             var schema = createSchema(ds, rootSchema, pool);
             synchronized (schemaMonitor) {
                 rootSchema.add(alias, schema);
             }
+            return schema;
         } catch (Exception | Error failure) {
             unregisterSchema(rootSchema, alias);
             try {
@@ -2256,6 +2273,50 @@ public class CalciteProvider extends Provider {
         buildSchema(datasourceSchemaDTO, calciteConnection.getRootSchema());
     }
 
+    /** Register a new alias and return a cleanup action bound to this exact pool. */
+    public Runnable registerForCreate(DatasourceDTO datasource) throws Exception {
+        Long id = Objects.requireNonNull(datasource.getId());
+        String alias = String.format(SQLConstants.SCHEMA, id);
+        var ds = new DatasourceSchemaDTO();
+        BeanUtils.copyBean(ds, datasource);
+        ds.setSchemaAlias(alias);
+        var root = take().unwrap(CalciteConnection.class).getRootSchema();
+        try (var access = new SchemaAccess()) {
+            access.acquire(sourceLock(alias).asWriteLock());
+            if (registeredSchema(root, alias) != null || Provider.getSessions().containsKey(id)
+                    || Provider.getLPorts().containsKey(id)) {
+                throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT, "i18n_error_conflict");
+            }
+            JdbcSchema created;
+            try {
+                created = replaceSchema(ds, root);
+            } catch (Exception | Error failure) {
+                releaseCreatedTunnel(id, Provider.getSessions().get(id), Provider.getLPorts().get(id));
+                throw failure;
+            }
+            var session = Provider.getSessions().get(id);
+            var port = Provider.getLPorts().get(id);
+            return () -> {
+                try (var cleanup = new SchemaAccess()) {
+                    cleanup.acquire(sourceLock(alias).asWriteLock());
+                    var current = registeredSchema(root, alias);
+                    if (current == null || current.unwrap(JdbcSchema.class) != created) return;
+                    closeRegisteredPool(root, alias);
+                    unregisterSchema(root, alias);
+                    releaseCreatedTunnel(id, session, port);
+                } catch (SQLException ex) {
+                    throw new IllegalStateException("Failed to release the created datasource pool", ex);
+                }
+            };
+        }
+    }
+
+    private void releaseCreatedTunnel(Long id, Session session, Integer port) {
+        if (Provider.getSessions().get(id) != session) return;
+        if (session != null && Provider.getSessions().remove(id, session)) session.disconnect();
+        if (port != null) Provider.getLPorts().remove(id, port);
+    }
+
     public void updateDsPoolAfterCheckStatus(DatasourceDTO datasourceDTO) throws DEException {
         DatasourceSchemaDTO datasourceSchemaDTO = new DatasourceSchemaDTO();
         BeanUtils.copyBean(datasourceSchemaDTO, datasourceDTO);
@@ -2314,6 +2375,20 @@ public class CalciteProvider extends Provider {
         ConnectionObj connection = new ConnectionObj();
         connection.setConnection(getConnectionFromPool(datasource.getId()));
         return connection;
+    }
+
+    /** Pin the configured pool so subsequent create/import/cleanup cannot switch engines with this alias. */
+    public javax.sql.DataSource captureEngineDataSource(DatasourceDTO expected) throws SQLException {
+        String alias = String.format(SQLConstants.SCHEMA, expected.getId());
+        try (var access = new SchemaAccess()) {
+            access.acquire(sourceLock(alias).asReadLock());
+            var source = registeredSchema(take().unwrap(CalciteConnection.class).getRootSchema(), alias);
+            if (source != null && source.unwrap(JdbcSchema.class).getDataSource() instanceof RegisteredPool pool
+                    && pool.matches(expected)) {
+                return pool;
+            }
+            throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT, "i18n_error_conflict");
+        }
     }
 
     private Connection getConnectionFromPool(Long dsId) {

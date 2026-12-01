@@ -47,6 +47,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
@@ -134,7 +135,7 @@ public class XpackShareManage {
         }
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void doSwitcher(Long resourceId) {
         Long oid = shareAuthorizationManage.requireManage(resourceId);
         Long userId = V3UserUtil.getUid();
@@ -171,7 +172,7 @@ public class XpackShareManage {
         xpackShareRepository.saveAndFlush(xpackShare);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public String editUuid(XpackShareUuidEditor editor) {
         Long resourceId = editor.getResourceId();
         shareAuthorizationManage.requireManage(resourceId);

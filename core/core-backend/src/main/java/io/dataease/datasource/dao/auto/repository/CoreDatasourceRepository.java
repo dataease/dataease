@@ -2,7 +2,7 @@ package io.dataease.datasource.dao.auto.repository;
 
 import io.dataease.dao.auto.entity.CoreDatasource;
 import jakarta.persistence.LockModeType;
-import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
@@ -21,50 +21,26 @@ public interface CoreDatasourceRepository extends JpaRepository<CoreDatasource, 
 
     List<CoreDatasource> findByTaskStatus(String taskStatus);
 
+    @Modifying
     @Transactional
-    default void updateTaskStatusByIds(List<Long> ids, String taskStatus) {
-        Specification<CoreDatasource> spec = (root, query, cb) ->
-                root.get("id").in(ids);
-        findAll(spec).forEach(coreDatasource -> {
-            coreDatasource.setTaskStatus(taskStatus);
-            saveAndFlush(coreDatasource);
-        });
-    }
+    @Query("update CoreDatasource d set d.taskStatus = :taskStatus where d.id in :ids")
+    void updateTaskStatusByIds(@Param("ids") List<Long> ids, @Param("taskStatus") String taskStatus);
 
+    @Modifying
     @Transactional
-    default void updateStatusById(String status, Long id) {
-        Specification<CoreDatasource> spec = (root, query, criteriaBuilder) -> criteriaBuilder.equal(root.get("id"), id);
-        CoreDatasource datasource = findOne(spec).orElse(null);
-        if (datasource != null) {
-            datasource.setStatus(status);
-            saveAndFlush(datasource);
-        }
-    }
+    @Query("update CoreDatasource d set d.status = :status where d.id = :id")
+    void updateStatusById(@Param("status") String status, @Param("id") Long id);
 
+    @Modifying
     @Transactional
-    default void updateQrtzInstanceById(String qrtzInstance, Long id) {
-        Specification<CoreDatasource> spec = (root, query, cb) ->
-                cb.equal(root.get("id"), id);
-        CoreDatasource datasource = findOne(spec).orElse(null);
-        if (datasource != null) {
-            datasource.setQrtzInstance(qrtzInstance);
-            saveAndFlush(datasource);
-        }
-    }
+    @Query("update CoreDatasource d set d.qrtzInstance = :qrtzInstance where d.id = :id")
+    void updateQrtzInstanceById(@Param("qrtzInstance") String qrtzInstance, @Param("id") Long id);
 
+    @Modifying
     @Transactional
-    default void move(Long id, Long updateTime, Long pid, String name, Long updateBy) {
-        Specification<CoreDatasource> spec = (root, query, cb) ->
-                cb.equal(root.get("id"), id);
-        CoreDatasource datasource = findOne(spec).orElse(null);
-        if (datasource != null) {
-            datasource.setUpdateTime(updateTime);
-            datasource.setPid(pid);
-            datasource.setName(name);
-            datasource.setUpdateBy(updateBy);
-            saveAndFlush(datasource);
-        }
-    }
+    @Query("update CoreDatasource d set d.updateTime = :updateTime, d.name = :name, d.updateBy = :updateBy where d.id = :id")
+    void rename(@Param("id") Long id, @Param("updateTime") Long updateTime,
+                @Param("name") String name, @Param("updateBy") Long updateBy);
 
     List<CoreDatasource> findByTypeNot(String type);
 }

@@ -14,6 +14,7 @@ import io.dataease.extensions.datasource.dto.DatasourceRequest;
 import io.dataease.extensions.datasource.factory.ProviderFactory;
 import io.dataease.extensions.datasource.provider.Provider;
 import io.dataease.permission.util.V3UserUtil;
+import io.dataease.resource.move.ResourceMoveGuard;
 import io.dataease.result.ResultMessage;
 import io.dataease.template.dao.auto.entity.DeTemplateVersion;
 import io.dataease.template.dao.auto.mapper.DeTemplateVersionRepository;
@@ -54,6 +55,8 @@ public class EngineManage {
     private final Set<String> pendingPoolRefresh = java.util.concurrent.ConcurrentHashMap.newKeySet();
     @Resource
     private DataSourceManage dataSourceManage;
+    @Resource
+    private ResourceMoveGuard resourceMoveGuard;
     @Value("${dataease.path.engine:jdbc:h2:/opt/dataease3.0/desktop_data;AUTO_SERVER=TRUE;AUTO_RECONNECT=TRUE;MODE=MySQL;CASE_INSENSITIVE_IDENTIFIERS=TRUE;DATABASE_TO_UPPER=FALSE}")
     private String engineUrl;
 
@@ -298,6 +301,7 @@ public class EngineManage {
         initDatasource.setStatus("success");
         initDatasource.setTaskStatus("WaitingForExecution");
         V3UserUtil.setUid(1L);
+        resourceMoveGuard.lockForChange();
         coreDatasourceRepository.findById(985188400292302848L).ifPresent(coreDatasource1 -> {
             coreDatasourceRepository.deleteById(coreDatasource1.getId());
             boolean notFullDs = List.of("folder", "Excel", "API").stream().allMatch(e -> !StringUtils.contains(coreDatasource1.getType(), e));

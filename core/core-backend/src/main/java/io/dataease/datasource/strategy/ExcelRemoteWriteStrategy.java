@@ -6,7 +6,6 @@ import io.dataease.datasource.dao.auto.entity.CoreDatasourceTask;
 import io.dataease.datasource.manage.DatasourceSaveOrchestrator;
 import io.dataease.datasource.manage.DatasourceSyncManage;
 import io.dataease.datasource.provider.ExcelUtils;
-import io.dataease.exception.DEException;
 import io.dataease.datasource.server.DatasourceTaskServer;
 import io.dataease.extensions.datasource.dto.DatasourceDTO;
 import io.dataease.extensions.datasource.dto.DatasourceRequest;
@@ -40,61 +39,31 @@ public class ExcelRemoteWriteStrategy implements DatasourceWriteStrategy {
     }
 
     @Override
-    public void executeCreate(DatasourceDTO dto, CoreDatasource coreDatasource, Long executionId) throws Exception {
-        DatasourceRequest datasourceRequest = new DatasourceRequest();
-        datasourceRequest.setDatasource(dto);
-        List<DatasetTableDTO> tables = ExcelUtils.getTables(datasourceRequest);
-        List<String> createdTables = new ArrayList<>();
-        CoreDatasourceTask coreDatasourceTask = null;
-        boolean scheduleAdded = false;
-        try {
+    public void executeCreate(DatasourceDTO dto, CoreDatasource coreDatasource, Long executionId, DatasourceCreateReceipt receipt) throws Exception {
+        DatasourceRequest request = new DatasourceRequest();
+        request.setDatasource(dto);
+        List<DatasetTableDTO> tables = ExcelUtils.getTables(request);
+        if (!tables.isEmpty()) {
+            var engine = datasourceSyncManage.captureCreationEngine();
             for (DatasetTableDTO table : tables) {
-                datasourceRequest.setTable(table.getTableName());
-                List<TableField> tableFields = ExcelUtils.getTableFields(datasourceRequest);
-                try {
-                    datasourceSyncManage.createEngineTable(datasourceRequest.getTable(), tableFields);
-                    createdTables.add(datasourceRequest.getTable());
-                } catch (Exception e) {
-                    String message;
-                    if (e.getMessage() != null && e.getMessage().toLowerCase().contains("Row size too large".toLowerCase())) {
-                        message = "文本内容超出最大支持范围： " + datasourceRequest.getTable() + ", " + e.getMessage();
-                    } else {
-                        message = "Failed to create table " + datasourceRequest.getTable() + ", " + e.getMessage();
-                    }
-                    orchestrator.mark(executionId, "TABLE_CREATE", DatasourceSaveOrchestrator.STATUS_FAILED, message);
-                    DEException.throwException(message);
-                }
+                request.setTable(table.getTableName());
+                List<TableField> fields = ExcelUtils.getTableFields(request);
+                engine.create(table.getTableName(), fields, receipt);
             }
-            coreDatasourceTask = buildTask(dto, coreDatasource);
-            datasourceTaskServer.insert(coreDatasourceTask);
-            scheduleAdded = true;
-            datasourceSyncManage.addSchedule(coreDatasourceTask);
-            orchestrator.mark(executionId, "SCHEDULE", DatasourceSaveOrchestrator.STATUS_SUCCESS, null);
-        } catch (Exception e) {
-            if (scheduleAdded && coreDatasourceTask != null) {
-                try {
-                    datasourceSyncManage.deleteSchedule(coreDatasourceTask);
-                } catch (Exception ignore) {
-                }
-            }
-            if (coreDatasourceTask != null && coreDatasourceTask.getId() != null) {
-                try {
-                    datasourceTaskServer.delete(coreDatasourceTask.getId());
-                } catch (Exception ignore) {
-                }
-            }
-            for (String createdTable : createdTables) {
-                try {
-                    datasourceSyncManage.dropEngineTable(createdTable);
-                } catch (Exception ignore) {
-                }
-            }
-            throw e;
         }
+        CoreDatasourceTask task = buildTask(dto, coreDatasource);
+        datasourceTaskServer.insertForCreate(task);
+        Long taskId = task.getId();
+        Long datasourceId = task.getDsId();
+        receipt.record(() -> datasourceTaskServer.deleteCreatedTask(taskId, datasourceId));
+        datasourceSyncManage.addScheduleForCreate(task, receipt);
+        orchestrator.mark(executionId, "SCHEDULE", DatasourceSaveOrchestrator.STATUS_PENDING, null);
     }
 
     @Override
-    public void executeUpdate(DatasourceDTO dto, DatasourceDTO sourceData, CoreDatasource requestDatasource, Long executionId) throws Exception {
+    public void executeUpdate(DatasourceDTO dto, DatasourceDTO sourceData, CoreDatasource requestDatasource,
+                              DatasourceSaveOrchestrator.EditExecution execution) throws Exception {
+        Long executionId = execution.id();
         DatasourceRequest sourceTableRequest = new DatasourceRequest();
         sourceTableRequest.setDatasource(sourceData);
         DatasourceRequest datasourceRequest = new DatasourceRequest();
@@ -129,9 +98,6 @@ public class ExcelRemoteWriteStrategy implements DatasourceWriteStrategy {
         List<String> preparedNewTables = new ArrayList<>();
         List<String> preparedTmpTables = new ArrayList<>();
         CoreDatasourceTask oldTask = datasourceTaskServer.selectByDSId(dto.getId());
-        CoreDatasourceTask newTask = null;
-        boolean taskUpdated = false;
-        boolean scheduleAdded = false;
         boolean tablesSwitched = false;
 
         try {
@@ -143,8 +109,7 @@ public class ExcelRemoteWriteStrategy implements DatasourceWriteStrategy {
                     preparedNewTables.add(toCreateTable);
                 } catch (Exception e) {
                     String message = "Failed to create table " + toCreateTable + ", " + e.getMessage();
-                    orchestrator.mark(executionId, "TABLE_CREATE", DatasourceSaveOrchestrator.STATUS_FAILED, message);
-                    DEException.throwException(message);
+                    throw DatasourceSaveOrchestrator.EditFailure.tableCreate(message);
                 }
             }
 
@@ -157,17 +122,14 @@ public class ExcelRemoteWriteStrategy implements DatasourceWriteStrategy {
                     preparedTmpTables.add(tmpTable);
                 } catch (Exception e) {
                     String message = "Failed to create table " + replacedTable + ", " + e.getMessage();
-                    orchestrator.mark(executionId, "TABLE_CREATE", DatasourceSaveOrchestrator.STATUS_FAILED, message);
-                    DEException.throwException(message);
+                    throw DatasourceSaveOrchestrator.EditFailure.tableCreate(message);
                 }
             }
 
-            // 3. 先准备任务与调度，再执行破坏性表切换；切换失败时可在 catch 中恢复旧任务/旧调度。
-            newTask = buildTask(dto, requestDatasource);
+            // 3. 先准备任务与调度。任务和配置一起提交，调度由事务结果决定。
+            CoreDatasourceTask newTask = buildTask(dto, requestDatasource);
             datasourceTaskServer.update(newTask);
-            taskUpdated = true;
-            scheduleAdded = true;
-            datasourceSyncManage.addSchedule(newTask);
+            datasourceSyncManage.addSchedule(newTask, execution);
 
             // 4. 切换：批量 replace 结构变化表并删除纯删除表（同一事务，尽量原子化）。
             List<String> pureDeleteTables = toDeleteTables.stream()
@@ -176,14 +138,10 @@ public class ExcelRemoteWriteStrategy implements DatasourceWriteStrategy {
             datasourceSyncManage.switchEngineTables(replacedTables, pureDeleteTables);
             tablesSwitched = true;
 
-            // 5. 旧调度指向不同任务时才摘除；失败仅记录，不影响已就绪的新调度。
             if (oldTask != null && oldTask.getId() != null && !oldTask.getId().equals(newTask.getId())) {
-                try {
-                    datasourceSyncManage.deleteSchedule(oldTask);
-                } catch (Exception ignore) {
-                }
+                datasourceSyncManage.retireScheduleAfterEdit(oldTask, execution);
             }
-            orchestrator.mark(executionId, "SCHEDULE", DatasourceSaveOrchestrator.STATUS_SUCCESS, null);
+            orchestrator.mark(executionId, "SCHEDULE", DatasourceSaveOrchestrator.STATUS_PENDING, null);
         } catch (Exception e) {
             // 清理本次新建但尚未切换的资源。
             for (String tmpTable : preparedTmpTables) {
@@ -198,7 +156,7 @@ public class ExcelRemoteWriteStrategy implements DatasourceWriteStrategy {
                 } catch (Exception ignore) {
                 }
             }
-            // 表切换前失败：尝试恢复被部分切换的旧表，并回滚任务与调度，保留旧表与旧调度。
+            // 表切换前失败时尝试恢复旧表。
             if (!tablesSwitched) {
                 for (String replacedTable : replacedTables) {
                     try {
@@ -206,57 +164,8 @@ public class ExcelRemoteWriteStrategy implements DatasourceWriteStrategy {
                     } catch (Exception ignore) {
                     }
                 }
-                if (scheduleAdded && newTask != null) {
-                    try {
-                        datasourceSyncManage.deleteSchedule(newTask);
-                    } catch (Exception ignore) {
-                    }
-                }
-                if (taskUpdated && newTask != null) {
-                    if (oldTask != null && oldTask.getId() != null) {
-                        try {
-                            datasourceTaskServer.update(oldTask);
-                        } catch (Exception ignore) {
-                        }
-                        try {
-                            datasourceSyncManage.addSchedule(oldTask);
-                        } catch (Exception ignore) {
-                        }
-                    } else {
-                        try {
-                            datasourceTaskServer.delete(newTask.getId());
-                        } catch (Exception ignore) {
-                        }
-                    }
-                }
             }
             throw e;
-        }
-    }
-
-    @Override
-    public void cleanupCreate(DatasourceDTO dto, CoreDatasource coreDatasource) {
-        CoreDatasourceTask task = datasourceTaskServer.selectByDSId(dto.getId());
-        if (task != null && task.getId() != null) {
-            try {
-                datasourceSyncManage.deleteSchedule(task);
-            } catch (Exception ignore) {
-            }
-            try {
-                datasourceTaskServer.delete(task.getId());
-            } catch (Exception ignore) {
-            }
-        }
-        DatasourceRequest datasourceRequest = new DatasourceRequest();
-        datasourceRequest.setDatasource(dto);
-        try {
-            for (DatasetTableDTO table : ExcelUtils.getTables(datasourceRequest)) {
-                try {
-                    datasourceSyncManage.dropEngineTable(table.getTableName());
-                } catch (Exception ignore) {
-                }
-            }
-        } catch (Exception ignore) {
         }
     }
 

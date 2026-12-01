@@ -7,6 +7,8 @@ import io.dataease.datasource.dao.auto.repository.CoreDatasourceRelationReposito
 import io.dataease.datasource.dao.auto.repository.CoreDatasourceTableSemanticRepository;
 import io.dataease.exception.DEException;
 import io.dataease.i18n.Translator;
+import io.dataease.resource.move.ResourceMoveGuard;
+import jakarta.annotation.Resource;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -14,6 +16,9 @@ import java.util.Locale;
 
 @Component
 public class DatasourceMetadataAccess {
+    @Resource
+    private ResourceMoveGuard resourceMoveGuard;
+
     private final CoreDatasourceRepository repository;
     private final CoreDatasourceRelationRepository relations;
     private final CoreDatasourceFieldSemanticRepository fields;
@@ -29,6 +34,7 @@ public class DatasourceMetadataAccess {
 
     @Transactional
     public void deleteDatasource(Long datasourceId) {
+        resourceMoveGuard.lockForChange();
         repository.findByIdForUpdate(datasourceId).ifPresent(datasource -> {
             relations.deleteAll(relations.findWithConditions(datasourceId));
             fields.deleteAll(fields.findByTableSemantic_Datasource_Id(datasourceId));

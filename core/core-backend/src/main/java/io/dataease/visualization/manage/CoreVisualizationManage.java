@@ -23,6 +23,7 @@ import io.dataease.dao.auto.entity.QCoreDatasetGroup;
 import io.dataease.dao.auto.entity.QCoreDatasource;
 import io.dataease.dao.auto.entity.QDataVisualizationInfo;
 import io.dataease.dao.auto.entity.QPerBusiResource;
+import io.dataease.license.utils.LicenseUtil;
 import io.dataease.operation.dao.auto.entity.QCoreOptRecent;
 import io.dataease.dao.auto.repo.VisualizationReportFilterRepository;
 import io.dataease.exception.DEException;
@@ -32,6 +33,7 @@ import io.dataease.model.BusiNodeRequest;
 import io.dataease.model.BusiNodeVO;
 import io.dataease.operation.manage.CoreOptRecentManage;
 import io.dataease.permission.util.V3UserUtil;
+import io.dataease.resource.move.ResourceMoveGuard;
 import io.dataease.result.PageResult;
 import io.dataease.utils.*;
 import io.dataease.visualization.dao.auto.entity.*;
@@ -52,6 +54,7 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 
 import java.util.*;
 import java.util.stream.Collectors;
@@ -59,6 +62,9 @@ import java.util.stream.Collectors;
 @Component
 @Transactional
 public class CoreVisualizationManage {
+    @Resource
+    private ResourceMoveGuard resourceMoveGuard;
+
     @Resource
     private JPAQueryFactory queryFactory;
     @Resource
@@ -80,6 +86,7 @@ public class CoreVisualizationManage {
     private VisualizationReportFilterRepository reportFilterRepository;
 
     @XpackInteract(value = "visualizationResourceTree", replace = true, invalid = true)
+    @Transactional(readOnly = true, isolation = Isolation.READ_COMMITTED)
     public List<BusiNodeVO> tree(BusiNodeRequest request) {
         List<VisualizationNodeBO> nodes = new ArrayList<>();
         if (ObjectUtils.isEmpty(request.getLeaf()) || !request.getLeaf()) {
@@ -133,6 +140,7 @@ public class CoreVisualizationManage {
     @XpackInteract(value = "visualizationResourceTree", before = false)
     @Transactional
     public void delete(Long id, boolean rootOrgNode) {
+        resourceMoveGuard.lockForChange();
         if (!rootOrgNode) {
             DataVisualizationInfo info = dataVisualizationInfoRepository.findById(id).orElse(null);
             if (ObjectUtils.isEmpty(info)) {
@@ -178,20 +186,8 @@ public class CoreVisualizationManage {
     }
 
     @XpackInteract(value = "visualizationResourceTree", before = false)
-    public void move(DataVisualizationBaseRequest request) {
-        if (!request.getMoveFromUpdate()) {
-            DataVisualizationInfo visualizationInfo = new DataVisualizationInfo();
-            BeanUtils.copyBean(visualizationInfo, request);
-            if (ObjectUtils.isEmpty(visualizationInfo.getId())) {
-                DEException.throwException("resource not exist");
-            }
-            visualizationInfo.setUpdateTime(System.currentTimeMillis());
-            SnapshotDataVisualizationInfo snapshotVisualizationInfo = new SnapshotDataVisualizationInfo();
-            BeanUtils.copyBean(snapshotVisualizationInfo, visualizationInfo);
-            coreOptRecentManage.saveOpt(visualizationInfo.getId(), OptConstants.OPT_RESOURCE_TYPE.VISUALIZATION, OptConstants.OPT_TYPE.UPDATE);
-            dataVisualizationInfoRepository.saveAndFlush(visualizationInfo);
-            snapshotDataVisualizationInfoRepository.saveAndFlush(snapshotVisualizationInfo);
-        }
+    public void registerProvisional(DataVisualizationInfo resource) {
+        // Registration uses the same enterprise creation policy as a newly saved canvas.
     }
 
     @XpackInteract(value = "visualizationResourceTree", before = false)
@@ -201,13 +197,15 @@ public class CoreVisualizationManage {
     }
 
     public Long preInnerSave(DataVisualizationInfo visualizationInfo) {
+        resourceMoveGuard.lockForChange();
         if (visualizationInfo.getId() == null) {
             Long id = IDUtils.snowID();
             visualizationInfo.setId(id);
         }
 
         Long uid = V3UserUtil.getUid();
-        java.lang.Long oid = V3UserUtil.getUser().getOid();
+        Long oid = Objects.equals(visualizationInfo.getPid(), -1L) || !LicenseUtil.licenseValid()
+                ? V3UserUtil.getUser().getOid() : visualizationInfo.getOrgId();
         visualizationInfo.setDeleteFlag(DataVisualizationConstants.DELETE_FLAG.AVAILABLE);
         visualizationInfo.setStatus(visualizationInfo.getStatus());
         visualizationInfo.setCreateBy(uid.toString());
@@ -226,6 +224,10 @@ public class CoreVisualizationManage {
 
     @XpackInteract(value = "visualizationResourceTree", before = false)
     public void innerEdit(DataVisualizationInfo visualizationInfo) {
+        saveDraftContent(visualizationInfo);
+    }
+
+    public void saveDraftContent(DataVisualizationInfo visualizationInfo) {
         if (Boolean.TRUE.equals(visualizationInfo.getOrgRoot())) {
             return;
         }
@@ -243,6 +245,7 @@ public class CoreVisualizationManage {
         coreVisualizationInfo.setId(visualizationInfo.getId());
         coreVisualizationInfo.setStatus(visualizationInfo.getStatus());
         coreVisualizationInfo.setPid(visualizationInfo.getPid());
+        coreVisualizationInfo.setOrgId(visualizationInfo.getOrgId());
         coreVisualizationInfo.setContentId(visualizationInfo.getContentId());
         coreVisualizationInfo.setName(visualizationInfo.getName());
         coreVisualizationInfo.setUpdateTime(System.currentTimeMillis());

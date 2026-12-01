@@ -62,7 +62,7 @@ public interface SpreadsheetApi {
     List<SpreadsheetTreeVO> tree(@RequestBody BusiNodeRequest request);
 
     @Operation(summary = "移动资源")
-    @DePermit({"#p0.id+':manage'", "#p0.pid+':manage'"})
+    @DePermit({"#p0.id+':auth'", "#p0.pid+':manage'"})
     @PostMapping("/move")
     void move(@RequestBody SpreadsheetEditor editor);
 

@@ -79,6 +79,22 @@ public class DatasourceTaskServer {
         coreDatasourceTaskRepository.deleteByDsId(dsId);
     }
 
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
+
+    @org.springframework.transaction.annotation.Transactional
+    public void insertForCreate(CoreDatasourceTask task) {
+        task.setId(IDUtils.snowID());
+        entityManager.persist(task);
+        entityManager.flush();
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    public void deleteCreatedTask(Long taskId, Long datasourceId) {
+        entityManager.createQuery("delete from CoreDatasourceTask t where t.id = :id and t.dsId = :ds")
+                .setParameter("id", taskId).setParameter("ds", datasourceId).executeUpdate();
+    }
+
     public void insert(CoreDatasourceTask coreDatasourceTask) {
         coreDatasourceTask.setId(IDUtils.snowID());
         coreDatasourceTaskRepository.saveAndFlush(coreDatasourceTask);

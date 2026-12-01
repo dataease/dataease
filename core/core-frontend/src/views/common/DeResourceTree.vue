@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ResourceMoveDialog from '@/views/common/ResourceMoveDialog.vue'
+import { canOfferMove, type MoveKind } from '@/views/common/resourceMove'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 const treeQuery = useLatestQuery('resource-tree')
 import dvDashboardSpineMobile from '@/assets/svg/dv-dashboard-spine-mobile.svg'
@@ -98,7 +100,7 @@ const defaultProps = {
 const mounted = ref(false)
 const rootManage = ref(false)
 const anyManage = ref(false)
-const disabledMove = ref(true)
+const moveDialog = ref<InstanceType<typeof ResourceMoveDialog>>()
 const { curCanvasType, showPosition } = toRefs(props)
 const resourceLabel =
   curCanvasType.value === 'dataV' ? t('work_branch.big_data_screen') : t('work_branch.dashboard')
@@ -192,10 +194,7 @@ const { handleDrop, allowDrop, handleDragStart } = treeDraggbleChart(
   curCanvasType.value
 )
 
-const allowDrag = (node: any) => {
-  if (disabledMove.value) return false
-  return !node.data?.orgRoot
-}
+const allowDrag = () => false
 
 const menuListWithCopy = [
   {
@@ -383,6 +382,10 @@ const openType = wsCache.get('open-backend') === '1' ? '_self' : '_blank'
 const emit = defineEmits(['nodeClick'])
 
 const operation = (cmd: string, data: BusiTreeNode, nodeType: string) => {
+  if (cmd === 'move') {
+    moveDialog.value?.open(curCanvasType.value as MoveKind, data, state.originResourceTree)
+    return
+  }
   if (cmd === 'delete') {
     let msg = ''
     if (!data.leaf) {
@@ -875,7 +878,7 @@ defineExpose({
                 @handle-command="cmd => operation(cmd, data, data.leaf ? 'leaf' : 'folder')"
                 :node="data"
                 :any-manage="anyManage"
-                :disabled-move="disabledMove"
+                :disabled-move="!canOfferMove(data, !appStore.getXpackValid)"
                 :resource-type="curCanvasType"
                 :menu-list="data.leaf ? menuListWithCopy : state.folderMenuList"
               ></dv-handle-more>
@@ -896,6 +899,7 @@ defineExpose({
     </el-scrollbar>
   </div>
   <OpenHandler v-if="appStore.getXpackValid" ref="openHandler" />
+  <ResourceMoveDialog ref="moveDialog" @moved="getTree(true)" @refresh="getTree(true)" />
 </template>
 <style lang="less" scoped>
 .filter-icon-span {

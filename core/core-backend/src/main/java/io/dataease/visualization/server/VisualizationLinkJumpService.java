@@ -30,6 +30,7 @@ import io.dataease.exception.ErrorCategory;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.license.utils.LicenseUtil;
 import io.dataease.permission.util.V3UserUtil;
+import io.dataease.resource.move.ResourcePermissionRead;
 import io.dataease.utils.BeanUtils;
 import io.dataease.utils.IDUtils;
 import io.dataease.utils.LocalModelUtils;
@@ -41,6 +42,7 @@ import jakarta.annotation.Resource;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.util.Assert;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -84,6 +86,9 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
 
     @Resource
     private ObjectProvider<InteractiveAuthApi> interactiveAuthApis;
+
+    @Resource
+    private ResourcePermissionRead permissionRead;
 
     @Override
     public List<DatasetTableFieldDTO> getTableFieldWithViewId(Long viewId) {
@@ -129,7 +134,7 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
         return visualizationLinkJumpManage.queryWithViewId(dvId, viewId, V3UserUtil.getUid(), LocalModelUtils.isDesktop());
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     @Override
     public void updateJumpSet(VisualizationLinkJumpDTO jumpDTO) {
         Long dvId = jumpDTO.getSourceDvId();
@@ -157,14 +162,17 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
             }
         }
         if (!spreadsheetTargets.isEmpty()) {
-            authorizeSpreadsheetJumpSource(dvId, AuthEnum.MANAGE);
-            QSnapshotCoreChartView sourceView = QSnapshotCoreChartView.snapshotCoreChartView;
-            if (queryFactory.selectOne().from(sourceView)
-                    .where(sourceView.id.eq(viewId), sourceView.sceneId.eq(dvId)).fetchFirst() == null) {
-                throw invalidJump();
-            }
-            SpreadsheetLinkJumpService service = requireSpreadsheetLinkJumpService();
-            spreadsheetTargets.forEach(service::validateTargets);
+            permissionRead.consistent(() -> {
+                authorizeSpreadsheetJumpSource(dvId, AuthEnum.MANAGE);
+                QSnapshotCoreChartView sourceView = QSnapshotCoreChartView.snapshotCoreChartView;
+                if (queryFactory.selectOne().from(sourceView)
+                        .where(sourceView.id.eq(viewId), sourceView.sceneId.eq(dvId)).fetchFirst() == null) {
+                    throw invalidJump();
+                }
+                SpreadsheetLinkJumpService service = requireSpreadsheetLinkJumpService();
+                spreadsheetTargets.forEach(service::validateTargets);
+                return null;
+            });
         }
         //清理原有数据
         visualizationLinkJumpManage.deleteJumpTargetViewInfoSnapshot(dvId, viewId);

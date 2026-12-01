@@ -33,6 +33,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.util.CollectionUtils;
 
 import java.util.*;
@@ -216,6 +217,7 @@ public class DatasetTableFieldManage {
         return map;
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, List<DatasetTableFieldDTO>> copilotFields(Long id) throws Exception {
         DatasetGroupInfoDTO datasetGroupInfoDTO = datasetQueryManage.getDatasetGroupInfoDTO(id, null);
         Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(datasetGroupInfoDTO, null);

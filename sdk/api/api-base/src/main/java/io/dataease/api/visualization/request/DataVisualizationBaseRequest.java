@@ -1,5 +1,6 @@
 package io.dataease.api.visualization.request;
 
+import io.dataease.resource.move.ResourceMoveOptions;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import io.dataease.api.visualization.vo.DataVisualizationVO;
@@ -11,7 +12,7 @@ import java.util.List;
 
 @Data
 @NoArgsConstructor
-public class DataVisualizationBaseRequest extends DataVisualizationVO {
+public class DataVisualizationBaseRequest extends DataVisualizationVO implements ResourceMoveOptions {
 
     private String opt;
 
@@ -78,4 +79,11 @@ public class DataVisualizationBaseRequest extends DataVisualizationVO {
         this.busiFlag = busiFlag;
         super.setId(id);
     }
+
+    private Boolean keepUser;
+    private Boolean keepRole;
+    private Boolean cascade;
+    private Long expectedTargetOrgId;
+    private Long expectedSourcePid;
+    private Long expectedSourceOrgId;
 }
