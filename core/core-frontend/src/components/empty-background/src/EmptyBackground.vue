@@ -51,14 +51,16 @@ const getAssetsFile = {
 }
 :deep(.ed-empty__description) {
   margin-top: 8px;
-
-  color: var(--N600, #646a73);
   text-align: center;
-  /* 正文-字号 14，行高 22，字重适中（Regular），用于列表Feed会话 */
-  font-family: var(--de-custom_font, 'PingFang');
-  font-size: 14px;
-  font-style: normal;
-  font-weight: 400;
-  line-height: 22px;
+
+  p {
+    color: var(--N600, #646a73);
+    /* 正文-字号 14，行高 22，字重适中（Regular），用于列表Feed会话 */
+    font-family: var(--de-custom_font, 'PingFang');
+    font-size: 14px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 22px;
+  }
 }
 </style>
