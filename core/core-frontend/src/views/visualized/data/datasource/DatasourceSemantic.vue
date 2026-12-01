@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, h, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import FixedSizeList from 'element-plus-secondary/es/components/virtual-list/src/components/fixed-size-list.mjs'
 import icon_close_outlined from '@/assets/svg/icon_close_outlined.svg'
@@ -215,11 +215,15 @@ const addTables = () =>
 
 const removeTable = async (tableName: string) => {
   try {
-    await ElMessageBox.confirm(tr('removeTablePrompt', { name: tableName }), tr('remove'), {
-      type: 'warning',
-      confirmButtonText: tr('remove'),
-      cancelButtonText: t('common.cancel')
-    })
+    await ElMessageBox.confirm(
+      h('span', tr('removeTablePrompt', { name: tableName })),
+      tr('remove'),
+      {
+        type: 'warning',
+        confirmButtonText: tr('remove'),
+        cancelButtonText: t('common.cancel')
+      }
+    )
   } catch {
     return
   }
@@ -228,11 +232,15 @@ const removeTable = async (tableName: string) => {
 
 const refreshTable = async (tableName: string) => {
   try {
-    await ElMessageBox.confirm(tr('refreshTablePrompt', { name: tableName }), tr('refreshTable'), {
-      type: 'warning',
-      confirmButtonText: tr('refreshTable'),
-      cancelButtonText: t('common.cancel')
-    })
+    await ElMessageBox.confirm(
+      h('span', tr('refreshTablePrompt', { name: tableName })),
+      tr('refreshTable'),
+      {
+        type: 'warning',
+        confirmButtonText: tr('refreshTable'),
+        cancelButtonText: t('common.cancel')
+      }
+    )
   } catch {
     return
   }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, h, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus-secondary'
 import GridTable from '@/components/grid-table/src/GridTable.vue'
 import DatasourceMetadataAi from './DatasourceMetadataAi.vue'
@@ -196,11 +196,15 @@ const removeRelation = async (row: Relation) => {
   if (!row.id) return
   const id = row.id
   try {
-    await ElMessageBox.confirm(tr('removeRelationPrompt', { name: row.name }), tr('remove'), {
-      type: 'warning',
-      confirmButtonText: tr('remove'),
-      cancelButtonText: t('common.cancel')
-    })
+    await ElMessageBox.confirm(
+      h('span', tr('removeRelationPrompt', { name: row.name })),
+      tr('remove'),
+      {
+        type: 'warning',
+        confirmButtonText: tr('remove'),
+        cancelButtonText: t('common.cancel')
+      }
+    )
   } catch {
     return
   }
