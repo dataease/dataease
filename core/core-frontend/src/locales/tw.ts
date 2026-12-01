@@ -671,6 +671,7 @@ export default {
     tree_structure: '下拉樹的結構不能為空',
     timeout_tips: '請求逾時，請稍後再試',
     secret_changed_tips: '金鑰資訊已變更，請重新整理頁面後重試',
+    authorization_conflict_tips: '權限在驗證期間發生變更，請重新操作。',
     file_size_exceed_tips: '檔案大小超出限制，請修改相關組態檔',
     permission_denied_tips: '目前權限不允許存取，請聯繫管理員',
     resource_not_exist_tips: '資源不存在或已經被刪除',
