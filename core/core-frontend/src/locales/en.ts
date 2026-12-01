@@ -43,6 +43,8 @@ export default {
     new_formula: 'New formula',
     replace_formula: 'Replace the current formula with this suggestion?',
     detail_pass: 'Preview validation passed',
+    calc_manual_validation_required:
+      'Formula not validated. Apply it to the draft, then run validation in the editor.',
     calc_sql_manual:
       'Save the custom SQL node and its parameters first, or use manual validation in the calculated-field editor.',
     no_preview_rows: 'The preview returned no rows to validate the detail formula.',

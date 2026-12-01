@@ -15,6 +15,8 @@
 - `NO_PREVIEW_ROWS` 表示查询成功，返回零行，没有样本可核对计算结果。
 - `AGGREGATE_PLACEHOLDER` 表示预览查询成功，聚合值需在图表的实际分组粒度下核对。
 
+`MANUAL_VALIDATION_REQUIRED` 表示字段引用已绑定，公式尚待数据库校验。提交候选公式得到此结果后，交付草稿并请作者回填到编辑器后点击“校验”；复核当前公式得到此结果时，提示作者在编辑器手动校验。
+
 `CLARIFY_FIELD` 时列出工具返回的 `choices`，等作者选择。
 `INVALID` 时按 `code` 说明校验结果。`invalid_formula` 表示助手未接受这条表达式。
 `formula_execution_failed` 表示数据源无法执行候选公式，核对字段类型、函数参数和运算。
@@ -30,8 +32,7 @@
 
 - 明细公式可用算术、括号、ABS、ROUND、CEIL、FLOOR、COALESCE、NULLIF。聚合可用单参数
   SUM、AVG、MIN、MAX、COUNT。
-- 解释函数、处理日期或确定执行引擎的语法时，用 `list_dialect_topics` 检索业务关键词或函数名，再按 ID 调用 `read_dialect_guide`。跨专题的问题分别读取。专题中的原生 SQL 函数可用于解释；生成公式须选用本编辑器支持的表达式并校验。
-  按所求结果选用专题中的写法，用方括号包住对应的 `fields[].reference` 来替换示例列，例如 `[订单日期]`。
+- 选择编辑器支持的表达式。引用 `read_dialect_guide` 的函数示例时，用方括号包住对应的 `fields[].reference` 替换示例列，例如 `[订单日期]`。
   月份数字选整数（`deType=2`），日期时间选日期（`deType=1`）。
 - 文本可用 CONCAT、LEFT、RIGHT、SUBSTRING、TRIM、UPPER、LOWER、CHAR_LENGTH。
   文本常量用单引号包住，内部单引号写成两个单引号。常量内容不能含半角方括号或圆括号、美元符、反斜杠、控制字符，以及保留标记

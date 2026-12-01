@@ -46,6 +46,7 @@ export function hasFormulaProposal(process: AnswerProcess): boolean {
       'DETAIL_PASS',
       'NO_PREVIEW_ROWS',
       'AGGREGATE_PLACEHOLDER',
+      'MANUAL_VALIDATION_REQUIRED',
       'INVALID',
       'PREVIEW_FAILED'
     ].includes(toolOutcome(proposal) ?? '')

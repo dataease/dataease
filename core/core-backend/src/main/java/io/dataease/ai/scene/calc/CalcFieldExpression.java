@@ -109,7 +109,7 @@ public final class CalcFieldExpression {
         while (position < source.length() && (Character.isLetter(source.charAt(position)) || source.charAt(position) == '_')) position++;
         String function = source.substring(start, position).toUpperCase(Locale.ROOT);
         String adapter = dialect.adapter();
-        boolean pluginMonth = dialect.pluginDate() != null || AiQueryDialect.INDEPENDENT_PLUGIN.equals(adapter);
+        boolean pluginMonth = dialect.modelOnly() || dialect.pluginDate() != null || AiQueryDialect.INDEPENDENT_PLUGIN.equals(adapter);
         if (function.equals("EXTRACT") && ("calcite".equals(adapter) || "pg".equals(adapter) || pluginMonth)) {
             require('(');
             requireWord("MONTH");
@@ -119,7 +119,7 @@ public final class CalcFieldExpression {
             return "EXTRACT(MONTH FROM " + date + ")";
         }
         if ((function.equals("MONTH") && ("mysql".equals(adapter) || pluginMonth))
-                || (function.equals("FROM_UNIXTIME") && "mysql".equals(adapter))) {
+                || (function.equals("FROM_UNIXTIME") && ("mysql".equals(adapter) || dialect.modelOnly()))) {
             require('(');
             String argument = expression(depth + 1);
             require(')');

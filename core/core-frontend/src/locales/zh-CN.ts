@@ -40,6 +40,7 @@ export default {
     new_formula: '另写公式',
     replace_formula: '用这条建议替换当前公式？',
     detail_pass: '预览校验通过',
+    calc_manual_validation_required: '公式尚未校验。应用到草稿后，请点击「校验」。',
     calc_sql_manual: '请先保存自定义 SQL 节点及其参数，或使用计算字段编辑器的手动校验。',
     no_preview_rows: '预览没有返回数据行，无法验证明细公式。',
     empty_preview: '预览查询成功，未返回数据行。请在有数据时核对计算结果。',

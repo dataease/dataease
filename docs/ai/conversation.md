@@ -151,13 +151,15 @@ sequenceDiagram
     end
 ```
 
-生成或修改 SQL 时，`read_sql_guide` 按本轮主题提供示例和标识符写法。服务端按节点的实际执行引擎选择适配。跨源节点使用 Apache Calcite。单源直连 MySQL 和 PostgreSQL 分别使用各自的方言，Excel 和 API 等导入源取当前配置的数据引擎。尚未适配的单源方言可解释已有 SQL、核对元数据。生成工具遇到尚未适配的执行方言时返回 `UNSUPPORTED_DIALECT`，作者仍可在编辑器中手写和运行查询。[场景指令](../../core/core-backend/src/main/resources/ai/prompts/editor-dataset-sql.md) · [执行方言选择](../../core/core-backend/src/main/java/io/dataease/ai/dialect/AiQueryDialect.java)
+服务端按节点的实际执行引擎选择方言。跨源节点使用 Apache Calcite。单源直连 MySQL 和 PostgreSQL 分别使用各自的方言，Excel 和 API 等导入源取当前配置的数据引擎。已注册的旧插件即使没有声明基础方言或提供专题，助手也可依据连接器名称与授权元数据生成尚未运行的 SQL 草稿。尚未适配的内置引擎和无效的插件方言声明仍返回 `UNSUPPORTED_DIALECT`。[场景指令](../../core/core-backend/src/main/resources/ai/prompts/editor-dataset-sql.md) · [执行方言选择](../../core/core-backend/src/main/java/io/dataease/ai/dialect/AiQueryDialect.java)
 
-两个编辑器通过 `list_dialect_topics` 按业务关键词、函数名或别名查询本次执行方言的目录。目录分页，仅返回 ID、标题和读取条件。模型用 `read_dialect_guide` 按 ID 取单篇正文。SQL 选表、粒度、关联及参数等通用示例仍由 `read_sql_guide` 提供。计算字段的可用表达式、字段绑定及实际预览由编辑器决定。
+两个编辑器可以直接起草常规投影、筛选或算术。遇到专有函数、版本差异、容易产生歧义的运算，或已有校验反馈指向方言问题时，通过 `list_dialect_topics` 查询本次执行方言的目录。目录分页，仅返回 ID、标题和读取条件。模型用 `read_dialect_guide` 按 ID 取单篇正文。DataEase 的粒度、关联及参数等通用示例由 `read_sql_guide` 提供。
 
 在 [内置方言目录](../../core/core-backend/src/main/resources/ai/prompts/dialects) 的 `<执行引擎类型小写>/topics/<id>.md` 新增 UTF-8 文件即可发布一个专题。ID 以小写字母开头，可含小写字母、数字和短横线，最长 96 字符。首个非空行写 `# 标题`（最多 128 字符），下一非空行写 `> 何时读`（单行，最多 384 字符），随后写正文。每篇最多 8 KiB，函数的别名也可通过正文检索。已有按月 SQL 模板使用同方言目录的 `month-bucket.sql` 表达式，日期正文以 `{{month_bucket}}` 引用。 [MySQL 字符长度示例](../../core/core-backend/src/main/resources/ai/prompts/dialects/mysql/topics/string-length.md) · [方言回归](../../tests/ai-service/DatasetSqlDialectRegression.java)
 
 数据源插件作者可随 JAR 交付独立方言、复用已有方言或替换特定专题。SQL 编辑器和计算字段抽屉使用同一份注册资料。[插件方言接入示例](plugin-dialect.md)
+
+新增内置方言或插件专题时，开发验收分别核对检索命中、参照专题后的实库结果，以及真实模型面对自然提问时的查阅行为。[助手方言专题验收](../development/validation.md#助手方言专题验收)
 
 图中的 `propose_sql` 属于正式编辑器的 `dataset-sql` 场景。`NOT_RUN` 表示候选 SQL 已通过单条只读规则，可供作者应用；实际数据库执行由作者点击“运行”触发。通用 `sql` 场景注册了另一个同名工具，使用静态校验器的 `PASS` 作为可应用条件。[建议结果组装](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/AbstractSqlConversationScene.java) · [通用 SQL 工具定义](../../core/core-backend/src/main/java/io/dataease/ai/tool/sql/AiSqlTools.java)
 
@@ -165,7 +167,7 @@ sequenceDiagram
 
 作者新建或编辑数据集计算字段时，计算字段抽屉与 SQL 编辑器均按 `/ai/availability` 的结果显示助手入口。提问时服务端检查数据源读取权限、已有数据集的管理权限或新建数据集的目标目录权限。自动校验按实际执行方言选择公式语法，画布须由物理表或自定义 SQL 节点组成一棵关联树。取月份和转换 Unix 时间戳时，计算字段场景通过 `read_dialect_guide` 读取与 SQL 编辑器共用的日期专题。方言未适配或画布未就绪时，助手提示原因，作者可以继续编辑并使用“校验”按钮。
 
-助手把候选公式中的字段和本字段参数绑定到实际 ID，在草稿副本上执行最多一行的预览。明细查询成功时建议可以应用，包括字段值为 `NULL`、空文本或查询返回零行。零行时界面会提示没有样本可核对。聚合公式在数据集预览中使用占位值，实际结果需在图表的分组粒度下验证。模型收到校验状态和原因，预览行留在业务服务中。字段和参数引用、支持的公式语法及文本常量限制见[计算字段场景指令](../../core/core-backend/src/main/resources/ai/prompts/editor-calc-field.md)和[公式解析器](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/CalcFieldExpression.java)。
+助手把候选公式中的字段和本字段参数绑定到实际 ID。使用未提供方言资料的已注册旧插件时，工具返回 `MANUAL_VALIDATION_REQUIRED`，作者可将公式回填至草稿并点击“校验”。支持自动校验的方言在草稿副本上执行最多一行的预览。明细查询成功时建议可以应用，包括字段值为 `NULL`、空文本或查询返回零行。零行时界面会提示没有样本可核对。聚合公式在数据集预览中使用占位值，实际结果需在图表的分组粒度下验证。模型收到校验状态和原因，预览行留在业务服务中。字段和参数引用、支持的公式语法及文本常量限制见[计算字段场景指令](../../core/core-backend/src/main/resources/ai/prompts/editor-calc-field.md)和[公式解析器](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/CalcFieldExpression.java)。
 
 点击“应用”会回填抽屉中的公式草稿。新字段还可采用建议的名称、维度或度量分组及数据类型，作者手动设置过的属性优先。编辑已有字段时保留其属性。点击“确认”将字段更新到数据集草稿，保存数据集后生效。PostgreSQL 的函数或运算类型错误会在同一画布上用常量公式复检。复检成功时，助手可以纠正候选并重新预览。数据库拒绝读取或连接失败时，抽屉会提示对应原因。仅要求复核时，助手校验发问时编辑器里的公式并报告结果。追问历史校验时，助手读取当时的记录。[计算字段编辑器](../../core/core-frontend/src/views/visualized/data/dataset/form/CalcFieldEdit.vue) · [场景与预览校验](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/AiCalcFieldScene.java)
 

@@ -28,6 +28,8 @@ public final class DialectGuideTools {
     }
 
     private static String directory(AiQueryDialect.Dialect dialect, Map<String, String> args) {
+        if (dialect.modelOnly()) return AiToolProtocol.result(Map.of("dialect", dialect.displayName(),
+                "status", "NO_DIALECT_REFERENCE", "topics", java.util.List.of()));
         if (!dialect.supported()) return unavailable(dialect, "UNSUPPORTED_DIALECT");
         String query = args.get("query").strip().toLowerCase(Locale.ROOT);
         if (query.length() > 128 || !args.get("offset").matches("[0-9]{1,9}")) throw AiErrors.error("invalid");
@@ -62,6 +64,7 @@ public final class DialectGuideTools {
     }
 
     private static String article(AiQueryDialect.Dialect dialect, String id) {
+        if (dialect.modelOnly()) return unavailable(dialect, "NO_DIALECT_REFERENCE");
         if (!dialect.supported()) return unavailable(dialect, "UNSUPPORTED_DIALECT");
         var topic = dialect.topics().get(id);
         if (topic == null) return unavailable(dialect, "UNKNOWN_TOPIC");

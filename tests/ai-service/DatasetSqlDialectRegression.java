@@ -52,6 +52,10 @@ public final class DatasetSqlDialectRegression {
                 if (!authorized.get()) throw AiErrors.error("forbidden");
                 return new Datasource(id, "orders", "1", connector.get());
             }
+            @Override public TableFields editorFields(Scope scope, String table) {
+                authorize(scope);
+                return "orders".equals(table) ? new TableFields(table, List.of(new Field("oid", "INT", "order id"))) : null;
+            }
         };
         var engineType = new AtomicReference<>("pg");
         var engine = new EngineManage() {
@@ -138,7 +142,7 @@ public final class DatasetSqlDialectRegression {
         connector.set("unregistered_mysql");
         checkBinding(scene, false, "Unspecified plugin dialect", "Unspecified plugin dialect", null);
         connector.set(plugin.getType());
-        checkBinding(scene, false, plugin.getName(), plugin.getName(), null);
+        checkModelOnly(scene, plugin.getName());
         plugin.setAiSqlBaseDialect("pg");
         checkBinding(scene, false, plugin.getName(), plugin.getName(), postgres);
         plugin.setAiSqlBaseDialect("unknown");
@@ -152,8 +156,12 @@ public final class DatasetSqlDialectRegression {
         checkBinding(scene, false, "Unspecified plugin dialect", "Unspecified plugin dialect", null);
         connector.set(plugin.getType());
         registeredPlugin.set(JsonUtil.parseObject(oldConfig, XpackPluginsDatasourceVO.class));
-        checkUnsupportedGuide(monthlyGuide(scene, enabledEditor));
-        checkProposal(scene, enabledEditor, false);
+        try {
+            scene.authorize(enabledEditor);
+            throw new AssertionError("Removing a plugin reference must invalidate proposals from the former scope");
+        } catch (AiErrors.Failure changed) {
+            if (!"scope_changed".equals(changed.safeCode())) throw changed;
+        }
         checkBinding(scene, true, plugin.getName(), "Apache Calcite", calcite);
         pluginReferences(source, engine, connector, authorized, mysql, calcite);
     }
@@ -265,6 +273,7 @@ public final class DatasetSqlDialectRegression {
         boolean supported = template != null;
         if (!editor.instruction().contains("\"sourceConnector\":" + JSON.writeValueAsString(source))
                 || !editor.instruction().contains("\"executionDialect\":" + JSON.writeValueAsString(dialect))
+                || !editor.instruction().contains("\"dialectReferenceAvailable\":" + supported)
                 || !editor.instruction().contains("\"sqlGenerationSupported\":" + supported))
             throw new AssertionError("Wrong model context for " + source + " (cross=" + cross + ", supported=" + supported + ")");
         var guide = monthlyGuide(scene, editor);
@@ -278,6 +287,36 @@ public final class DatasetSqlDialectRegression {
         }
         checkProposal(scene, editor, supported);
         return editor;
+    }
+
+    private static void checkModelOnly(AiDatasetSqlScene scene, String connectorName) throws Exception {
+        var editor = scene.resolve("11", "");
+        if (!editor.instruction().contains("\"sourceConnector\":" + JSON.writeValueAsString(connectorName))
+                || !editor.instruction().contains("\"resourceName\":\"orders\"")
+                || !editor.instruction().contains("\"dialectReferenceAvailable\":false")
+                || !editor.instruction().contains("\"sqlGenerationSupported\":true"))
+            throw new AssertionError("An authorized legacy connector must allow drafts by name without a dialect reference");
+        for (var topic : List.of("monthly", "identifiers", "date", "parameters")) {
+            var guide = JSON.readTree(scene.execute(editor, "read_sql_guide", Map.of("topic", topic)));
+            if (!"NO_DIALECT_REFERENCE".equals(guide.path("status").asText()) || !connectorName.equals(guide.path("dialect").asText())
+                    || guide.has("identifiers") || guide.has("date") || guide.has("example") != "parameters".equals(topic))
+                throw new AssertionError("Legacy connectors must only receive host-supplied editing guidance: " + guide);
+            if ("parameters".equals(topic) && !guide.path("example").asText().contains("$DE_PARAM{"))
+                throw new AssertionError("DataEase parameter syntax must remain available: " + guide);
+        }
+        var fields = Map.of("table", "orders");
+        var read = scene.execute(editor, "get_table_fields", fields);
+        var offer = scene.execute(editor, "propose_sql", PROPOSAL);
+        var result = scene.result(editor, "", List.of(
+                new AiConversationDtos.Tool("read", "get_table_fields", "SUCCEEDED", fields, read),
+                new AiConversationDtos.Tool("offer", "propose_sql", "SUCCEEDED", PROPOSAL, offer)), "node", "draft");
+        if (!"NOT_RUN".equals(JSON.readTree(offer).path("status").asText()) || !PROPOSAL.get("sql").equals(result.sql())
+                || result.evidence().size() != 1 || !result.evidence().getFirst().inspected()
+                || !result.evidence().getFirst().fields().stream().map(AiConversationDtos.FieldEvidence::name).toList().equals(List.of("oid")))
+            throw new AssertionError("A model-only proposal must remain an unrun draft with authorized field evidence: " + result);
+        var invalid = scene.execute(editor, "propose_sql", Map.of("sql", "UPDATE orders SET oid = 1"));
+        if (!"INVALID".equals(JSON.readTree(invalid).path("status").asText()))
+            throw new AssertionError("A model-only proposal must still pass the single-read rule: " + invalid);
     }
 
     private static void checkUnsupportedGuide(JsonNode guide) {

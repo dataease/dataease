@@ -24,6 +24,7 @@ public class AiCalcFieldScene implements AiConversationScene {
     private static final List<AiTool<AiQueryDialect.Dialect>> DIALECT_TOOLS = List.of(
             DialectGuideTools.list(dialect -> dialect), DialectGuideTools.read(dialect -> dialect));
     private static final String PROPOSE = "propose_calc_field";
+    private static final String MANUAL_VALIDATION_REQUIRED = "MANUAL_VALIDATION_REQUIRED";
     private static final AiToolProtocol.Definition TOOL = AiTool.readOnly("tools/editor.md", PROPOSE, "expression", "name", "groupType", "deType");
     private record Draft(long target, String dataset, List<ResourceRevision> sources, Map<Long, CalcFieldAccess.Column> columns,
                          CalcFieldAccess.Grant grant, AiQueryDialect.Dialect dialect, boolean preserveType, String currentExpression) implements SceneState { }
@@ -65,7 +66,7 @@ public class AiCalcFieldScene implements AiConversationScene {
         var resource = metadata.resolve(editor.resourceId());
         boolean isCross = editor.isCross();
         var dialect = dialects.resolve(resource.type(), isCross);
-        if (!dialect.supported()) throw AiErrors.error("calc_dialect_manual");
+        if (!dialect.canGenerateDraft()) throw AiErrors.error("calc_dialect_manual");
         var scope = AiDatasourceTools.Scope.editor(resource.id(), resource.revision(), isCross);
         var draft = CalcFieldCanvas.copy(CalcFieldCanvas.json(input.dataset()));
         var canvas = new CalcFieldCanvas(metadata, scope, sqlValidator, dialect.adapter());
@@ -82,7 +83,7 @@ public class AiCalcFieldScene implements AiConversationScene {
         // This is the author-selected editor text, including unfinished input. Only tool candidates execute.
         String basis = Objects.toString(editor.sql(), "");
         String instruction = INSTRUCTION + "\n" + AiToolProtocol.result(Map.of(
-                "executionDialect", dialect.displayName(), "fields", fields.projection,
+                "executionDialect", dialect.displayName(), "dialectReferenceAvailable", dialect.supported(), "fields", fields.projection,
                 "tables", tableMeanings, "currentExpression", basis));
         String snapshot = CalcFieldCanvas.json(draft);
         // Bind every physical source revision. Discard the metadata caches after this open operation.
@@ -134,8 +135,12 @@ public class AiCalcFieldScene implements AiConversationScene {
             } catch (IllegalArgumentException invalid) { return invalid(); }
             if (!fields.includePreviewFields(draft))
                 return verdict("PREVIEW_FAILED", "dataset_preview_failed", display);
-            // Keep the diagnostic baseline independent of aliases/SQL expansion mutated by a failed preview.
             String bound = fields.target.getOriginName();
+            if (scope.dialect().modelOnly()) {
+                // References are bound, but the plugin has no dialect contract for an automatic preview.
+                return AiToolProtocol.result(Map.of("status", MANUAL_VALIDATION_REQUIRED, "code", "", "expression", display, "boundExpression", bound));
+            }
+            // Keep the diagnostic baseline independent of aliases/SQL expansion mutated by a failed preview.
             String snapshot = CalcFieldCanvas.json(draft);
             Runnable guard = () -> {
                 active.run();
@@ -284,6 +289,7 @@ public class AiCalcFieldScene implements AiConversationScene {
     }
 
     static boolean canApply(String validation) {
-        return "DETAIL_PASS".equals(validation) || "NO_PREVIEW_ROWS".equals(validation) || "AGGREGATE_PLACEHOLDER".equals(validation);
+        return MANUAL_VALIDATION_REQUIRED.equals(validation) || "DETAIL_PASS".equals(validation)
+                || "NO_PREVIEW_ROWS".equals(validation) || "AGGREGATE_PLACEHOLDER".equals(validation);
     }
 }

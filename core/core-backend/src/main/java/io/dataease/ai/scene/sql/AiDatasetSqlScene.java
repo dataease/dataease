@@ -19,6 +19,7 @@ import org.springframework.stereotype.Component;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /** The dataset editor delivers a draft. Run and Save remain explicit editor operations. */
 @Component
@@ -52,7 +53,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     @Override protected String proposalStatus() { return "NOT_RUN"; }
 
     @Override public Context resolve(AiConversationDtos.Open editor) {
-        var context = resolve(java.util.Objects.toString(editor.resourceId(), ""), java.util.Objects.toString(editor.sql(), ""), Boolean.TRUE.equals(editor.isCross()));
+        var context = resolve(Objects.toString(editor.resourceId(), ""), Objects.toString(editor.sql(), ""), Boolean.TRUE.equals(editor.isCross()));
         var names = editor.systemVariableNames() == null ? List.of() : editor.systemVariableNames();
         var preview = editor.preview();
         ResourceRevision currentEditor = null;
@@ -105,8 +106,10 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         var dialect = dialects.resolve(source.type(), isCross);
         String connector = isCross || DatasourceConfiguration.usesDeEngine(source.type())
                 ? dialects.connectorName(source.type()) : dialect.displayName();
-        String instruction = INSTRUCTION + "\n" + JsonUtil.toJSONString(Map.of("sourceConnector", connector, "executionDialect", dialect.displayName(),
-                "sqlGenerationSupported", dialect.supported(), "sqlBasis", sql));
+        String instruction = INSTRUCTION + "\n" + JsonUtil.toJSONString(Map.of(
+                "resourceName", Objects.toString(source.name(), ""), "sourceConnector", connector,
+                "executionDialect", dialect.displayName(), "dialectReferenceAvailable", dialect.supported(),
+                "sqlGenerationSupported", dialect.canGenerateDraft(), "sqlBasis", sql));
         String revision = variableDialect(source.type(), isCross) ? source.revision() + ":" + dialect.fingerprint() : source.revision();
         return new Context(source.id(), source.name(), revision, instruction, null, isCross);
     }
@@ -135,7 +138,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         return new AiTool<>(definition, (scope, arguments, active, deadline) -> {
             var source = metadata.authorize(scope);
             var dialect = dialects.resolve(source.type(), scope.isCross());
-            if (!dialect.supported()) return AiToolProtocol.result(DatasetSqlGuide.unsupported(dialect));
+            if (!dialect.canGenerateDraft()) return AiToolProtocol.result(DatasetSqlGuide.unsupported(dialect));
             return AiToolProtocol.result(SqlUtil.isSingleReadQuery(arguments.get("sql"))
                     ? DatasetSqlEvidence.lineage(arguments.get("sql"), scope::knownTable)
                     : Map.of("status", "INVALID", "message", AiPromptResources.section("tools/dataset-sql.md", "propose_sql.invalid")));
