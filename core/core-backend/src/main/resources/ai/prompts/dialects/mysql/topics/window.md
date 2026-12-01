@@ -19,7 +19,8 @@ FROM sales ORDER BY id
 
 - `ROW_NUMBER() OVER w` 从 1 起逐行编号，并列顺序需要唯一键。`RANK()` 并列后跳号。
   `DENSE_RANK() OVER (ORDER BY v)` 得 1,1,2。`PERCENT_RANK()` 返回 (rank−1)/(行数−1)，
-  单行返回 0。`CUME_DIST()` 返回不大于当前排序值的行数占比，包含所有同序伙伴。
+  单行返回 0。`CUME_DIST()` 按窗口指定方向，返回排在当前行之前或与其并列的行数占分区总行数的比例。
+  金额 30、20、20 降序排列，三行的比例依次为 1/3、1、1。
 - `NTILE(n) OVER w` 分为最多 n 桶，返回 1 起的桶号，较大的桶在前。`LAG(v[,n[,fallback]])`、
   `LEAD(v[,n[,fallback]]) OVER w` 返回前/后 n 行的值，默认偏移 1，越界默认 NULL。
   `LAG(v,1,0) OVER w` 得 0,20,20。8.0.22+ 偏移为非 NULL 的非负整数字面量、参数或允许的变量，桶数为正整数。
