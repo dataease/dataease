@@ -62,6 +62,11 @@ public class ScheduleManager {
      */
     public void addCronJob(JobKey jobKey, TriggerKey triggerKey, Class jobClass, String cron, Date startTime,
                            Date endTime, JobDataMap jobDataMap) {
+        addCronJob(jobKey, triggerKey, jobClass, cron, startTime, endTime, jobDataMap, new JobDataMap());
+    }
+
+    private void addCronJob(JobKey jobKey, TriggerKey triggerKey, Class jobClass, String cron, Date startTime,
+                            Date endTime, JobDataMap jobDataMap, JobDataMap triggerData) {
         try {
 
             LogUtil.info("addCronJob: " + triggerKey.getName() + "," + triggerKey.getGroup());
@@ -75,6 +80,7 @@ public class ScheduleManager {
             TriggerBuilder<Trigger> triggerBuilder = TriggerBuilder.newTrigger();
 
             triggerBuilder.withIdentity(triggerKey);
+            triggerBuilder.usingJobData(triggerData);
 
             Date nTimeByCron = getNTimeByCron(cron, startTime);
             triggerBuilder.startAt(nTimeByCron);
@@ -107,6 +113,11 @@ public class ScheduleManager {
     }
 
     public void addSingleJob(JobKey jobKey, TriggerKey triggerKey, Class jobClass, Date date, JobDataMap jobDataMap) {
+        addSingleJob(jobKey, triggerKey, jobClass, date, jobDataMap, new JobDataMap());
+    }
+
+    private void addSingleJob(JobKey jobKey, TriggerKey triggerKey, Class jobClass, Date date, JobDataMap jobDataMap,
+                              JobDataMap triggerData) {
         try {
             LogUtil.info("addSingleJob: " + triggerKey.getName() + "," + triggerKey.getGroup());
 
@@ -119,6 +130,7 @@ public class ScheduleManager {
             TriggerBuilder<Trigger> triggerBuilder = TriggerBuilder.newTrigger();
 
             triggerBuilder.withIdentity(triggerKey);
+            triggerBuilder.usingJobData(triggerData);
 
             triggerBuilder.startAt(date).startNow();
             Trigger trigger = triggerBuilder.build();
@@ -144,13 +156,17 @@ public class ScheduleManager {
      */
     public void modifyCronJobTime(TriggerKey triggerKey, String cron, Date startTime, Date endTime)
             throws SchedulerException {
+        modifyCronJobTime(triggerKey, cron, startTime, endTime, new JobDataMap());
+    }
 
+    private void modifyCronJobTime(TriggerKey triggerKey, String cron, Date startTime, Date endTime,
+                                   JobDataMap triggerData) throws SchedulerException {
         LogUtil.info("modifyCronJobTime: " + triggerKey.getName() + "," + triggerKey.getGroup());
 
         try {
-            CronTrigger trigger = (CronTrigger) scheduler.getTrigger(triggerKey);
+            Trigger existing = scheduler.getTrigger(triggerKey);
 
-            if (trigger == null) {
+            if (existing == null) {
                 return;
             }
 
@@ -158,6 +174,7 @@ public class ScheduleManager {
             TriggerBuilder<Trigger> triggerBuilder = TriggerBuilder.newTrigger();// 触发器
 
             triggerBuilder.withIdentity(triggerKey);// 触发器名,触发器组
+            triggerBuilder.usingJobData(triggerData);
 
             Date nTimeByCron = getNTimeByCron(cron, startTime);
             triggerBuilder.startAt(nTimeByCron);
@@ -174,7 +191,7 @@ public class ScheduleManager {
 
             triggerBuilder.withSchedule(CronScheduleBuilder.cronSchedule(cron));// 触发器时间设定
 
-            trigger = (CronTrigger) triggerBuilder.build();// 创建Trigger对象
+            Trigger trigger = triggerBuilder.build();// 创建Trigger对象
 
             scheduler.rescheduleJob(triggerKey, trigger);// 修改一个任务的触发时间
         } catch (Exception e) {
@@ -226,7 +243,10 @@ public class ScheduleManager {
     }
 
     public void modifySingleJobTime(TriggerKey triggerKey, Date date) throws SchedulerException {
+        modifySingleJobTime(triggerKey, date, new JobDataMap());
+    }
 
+    private void modifySingleJobTime(TriggerKey triggerKey, Date date, JobDataMap triggerData) throws SchedulerException {
         try {
 
             LogUtil.info("modifySingleJobTime: " + triggerKey.getName() + "," + triggerKey.getGroup());
@@ -239,11 +259,12 @@ public class ScheduleManager {
 
             Date oldTime = trigger.getStartTime();
 
-            if (oldTime.getTime() != date.getTime()) {
+            if (oldTime.getTime() != date.getTime() || !trigger.getJobDataMap().equals(triggerData)) {
 
                 TriggerBuilder<Trigger> triggerBuilder = TriggerBuilder.newTrigger();// 触发器builder
 
                 triggerBuilder.withIdentity(triggerKey);// 触发器名,触发器组
+                triggerBuilder.usingJobData(triggerData);
 
                 triggerBuilder.startAt(date);
 
@@ -279,6 +300,53 @@ public class ScheduleManager {
             LogUtil.error(e.getMessage(), e);
             DEException.throwException(e);
         }
+    }
+
+    public Trigger readTrigger(TriggerKey key) {
+        try {
+            return scheduler.getTrigger(key);
+        } catch (SchedulerException exception) {
+            throw new IllegalStateException("Could not read the datasource trigger", exception);
+        }
+    }
+
+    public void removeUncommittedEditTrigger(TriggerKey key, String executionId) {
+        try {
+            Trigger current = scheduler.getTrigger(key);
+            if (current == null || !executionId.equals(current.getJobDataMap().getString(ExtractDataJob.UPDATE_EXECUTION_ID))) {
+                return;
+            }
+            scheduler.unscheduleJob(key);
+        } catch (SchedulerException exception) {
+            throw new IllegalStateException("Could not remove the uncommitted datasource trigger", exception);
+        }
+    }
+
+    public void removeUnchangedTrigger(Trigger previous) {
+        try {
+            Trigger current = scheduler.getTrigger(previous.getKey());
+            if (current == null || !previous.getJobKey().equals(current.getJobKey())
+                    || !Objects.equals(previous.getStartTime(), current.getStartTime())
+                    || !Objects.equals(previous.getEndTime(), current.getEndTime())
+                    || !sameSchedule(previous, current)
+                    || !previous.getJobDataMap().equals(current.getJobDataMap())) {
+                return;
+            }
+            scheduler.unscheduleJob(previous.getKey());
+        } catch (SchedulerException exception) {
+            throw new IllegalStateException("Could not retire the previous datasource trigger", exception);
+        }
+    }
+
+    private boolean sameSchedule(Trigger previous, Trigger current) {
+        if (previous instanceof CronTrigger cron && current instanceof CronTrigger other) {
+            return cron.getCronExpression().equals(other.getCronExpression())
+                    && cron.getTimeZone().equals(other.getTimeZone());
+        }
+        if (previous instanceof SimpleTrigger simple && current instanceof SimpleTrigger other) {
+            return simple.getRepeatCount() == other.getRepeatCount() && simple.getRepeatInterval() == other.getRepeatInterval();
+        }
+        return false;
     }
 
     public static void startJobs(Scheduler sched) {
@@ -335,12 +403,17 @@ public class ScheduleManager {
 
     public void addOrUpdateSingleJob(JobKey jobKey, TriggerKey triggerKey, Class clz,
                                      Date date, JobDataMap jobDataMap) throws DEException {
+        addOrUpdateSingleJob(jobKey, triggerKey, clz, date, jobDataMap, new JobDataMap());
+    }
+
+    public void addOrUpdateSingleJob(JobKey jobKey, TriggerKey triggerKey, Class clz,
+                                     Date date, JobDataMap jobDataMap, JobDataMap triggerData) throws DEException {
         try {
             if (scheduler.checkExists(triggerKey)) {
-                modifySingleJobTime(triggerKey, date);
+                modifySingleJobTime(triggerKey, date, triggerData);
             } else {
                 deleteJobIfExists(jobKey);
-                addSingleJob(jobKey, triggerKey, clz, date, jobDataMap);
+                addSingleJob(jobKey, triggerKey, clz, date, jobDataMap, triggerData);
             }
         } catch (Exception e) {
             DEException.throwException(e);
@@ -369,14 +442,18 @@ public class ScheduleManager {
      */
     public void addOrUpdateCronJob(JobKey jobKey, TriggerKey triggerKey, Class jobClass, String cron, Date startTime,
                                    Date endTime, JobDataMap jobDataMap) throws DEException {
+        addOrUpdateCronJob(jobKey, triggerKey, jobClass, cron, startTime, endTime, jobDataMap, new JobDataMap());
+    }
 
+    public void addOrUpdateCronJob(JobKey jobKey, TriggerKey triggerKey, Class jobClass, String cron, Date startTime,
+                                   Date endTime, JobDataMap jobDataMap, JobDataMap triggerData) throws DEException {
         LogUtil.info("AddOrUpdateCronJob: " + jobKey.getName() + "," + triggerKey.getGroup());
         try {
             if (scheduler.checkExists(triggerKey)) {
-                modifyCronJobTime(triggerKey, cron, startTime, endTime);
+                modifyCronJobTime(triggerKey, cron, startTime, endTime, triggerData);
             } else {
                 deleteJobIfExists(jobKey);
-                addCronJob(jobKey, triggerKey, jobClass, cron, startTime, endTime, jobDataMap);
+                addCronJob(jobKey, triggerKey, jobClass, cron, startTime, endTime, jobDataMap, triggerData);
             }
         } catch (Exception e) {
             DEException.throwException(e);

@@ -1,4 +1,6 @@
 <script lang="tsx" setup>
+import ResourceMoveDialog from '@/views/common/ResourceMoveDialog.vue'
+import { canOfferMove } from '@/views/common/resourceMove'
 import icon_down_outlined1 from '@/assets/svg/icon_down_outlined-1.svg'
 import icon_down_outlined from '@/assets/svg/icon_down_outlined.svg'
 import icon_copy_filled from '@/assets/svg/icon_copy_filled.svg'
@@ -171,7 +173,7 @@ const dsTableDetail = reactive({
   name: ''
 })
 const rootManage = ref(false)
-const disabledMove = ref(true)
+const moveDialog = ref<InstanceType<typeof ResourceMoveDialog>>()
 const nickName = ref('')
 const dsName = ref('')
 const userDrawer = ref(false)
@@ -521,8 +523,8 @@ const listDs = () => {
         sortTypeChange(curSortType)
         return
       }
-      originResourceTree.value = cloneDeep(unref(state.datasourceTree))
       state.datasourceTree = nodeData
+      originResourceTree.value = cloneDeep(unref(state.datasourceTree))
       sortTypeChange(curSortType)
     })
     .finally(() => {
@@ -822,10 +824,7 @@ const { handleDrop, allowDrop, handleDragStart } = treeDraggble(
   originResourceTree
 )
 
-const allowDrag = (node: any) => {
-  if (disabledMove.value) return false
-  return !node.data?.orgRoot
-}
+const allowDrag = () => false
 
 const handleCopy = async data => {
   getById(data.id).then(async res => {
@@ -902,6 +901,10 @@ const handleDatasourceTree = (cmd: string, data?: Tree) => {
 }
 const relationChartRef = ref()
 const operation = (cmd: string, data: Tree, nodeType: string) => {
+  if (cmd === 'move') {
+    moveDialog.value?.open('datasource', data, originResourceTree.value)
+    return
+  }
   if (cmd === 'copy') {
     handleCopy(data)
     return
@@ -1152,8 +1155,7 @@ const getMenuList = (val: boolean, data?: any) => {
         }
       ].concat(menuList)
   return list.filter(item => {
-    if (disabledMove.value && item.command === 'move') return false
-    if (data?.orgRoot && item.command === 'move') return false
+    if (item.command === 'move') return canOfferMove(data, !appStore.getXpackValid)
     return true
   })
 }
@@ -2165,6 +2167,7 @@ const getMenuList = (val: boolean, data?: any) => {
     <relationChart ref="relationChartRef"></relationChart>
 
     <DsCategoryHandler v-if="appStore.getXpackValid" @load-ds-plugin="loadDsPlugin" />
+    <ResourceMoveDialog ref="moveDialog" @moved="listDs()" @refresh="listDs()" />
   </div>
 </template>
 

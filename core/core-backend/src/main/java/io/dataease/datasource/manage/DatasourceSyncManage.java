@@ -8,9 +8,11 @@ import io.dataease.datasource.dao.auto.entity.CoreDatasourceTaskLog;
 import io.dataease.datasource.dao.auto.entity.CoreDeEngine;
 import io.dataease.datasource.dao.auto.repository.CoreDatasourceRepository;
 import io.dataease.datasource.provider.*;
+import io.dataease.datasource.strategy.DatasourceCreateReceipt;
 import io.dataease.datasource.server.DatasourceServer;
 import io.dataease.datasource.server.DatasourceTaskServer;
 import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
 import io.dataease.exportCenter.manage.ExportNodeIdentity;
 import io.dataease.extensions.datasource.dto.ConnectionObj;
 import io.dataease.extensions.datasource.dto.DatasetTableDTO;
@@ -25,9 +27,11 @@ import io.dataease.job.schedule.ScheduleManager;
 import io.dataease.license.utils.LicenseUtil;
 import io.dataease.utils.BeanUtils;
 import io.dataease.utils.LogUtil;
+import io.dataease.utils.JsonUtil;
 import jakarta.annotation.Resource;
 import org.apache.commons.lang3.StringUtils;
 import org.quartz.JobExecutionContext;
+import org.quartz.JobDataMap;
 import org.quartz.JobKey;
 import org.quartz.TriggerKey;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -429,6 +433,123 @@ public class DatasourceSyncManage {
         }
     }
 
+    /** One fixed engine for every table, import batch and cleanup action in a creation request. */
+    public static final class CreationEngine {
+        private final CoreDeEngine engine;
+        private final DatasourceDTO target;
+        private final EngineProvider dialect;
+        private final Provider provider;
+        private final javax.sql.DataSource pool;
+        private final int timeout;
+
+        private CreationEngine(CoreDeEngine configuration) throws Exception {
+            engine = BeanUtils.copyBean(new CoreDeEngine(), configuration);
+            target = BeanUtils.copyBean(new DatasourceDTO(), engine);
+            dialect = ProviderUtil.getEngineProvider(engine.getType());
+            provider = ProviderFactory.getProvider(engine.getType());
+            pool = provider instanceof CalciteProvider calcite
+                    ? Objects.requireNonNull(calcite.captureEngineDataSource(target), "Engine pool unavailable") : null;
+            timeout = JsonUtil.parseObject(engine.getConfiguration(), DatasourceConfiguration.class).getQueryTimeout();
+        }
+
+        private ConnectionObj connect() throws Exception {
+            if (pool == null) return provider.getConnection(target);
+            ConnectionObj connection = new ConnectionObj();
+            connection.setConnection(pool.getConnection());
+            return connection;
+        }
+
+        public void create(String name, List<TableField> fields, DatasourceCreateReceipt receipt) throws Exception {
+            String create = dialect.createTableSql(name, fields, engine);
+            if (!create.startsWith("CREATE TABLE ")) throw new IllegalStateException("Unsupported engine CREATE TABLE form");
+            if (create.startsWith("CREATE TABLE IF NOT EXISTS ")) {
+                create = "CREATE TABLE " + create.substring("CREATE TABLE IF NOT EXISTS ".length());
+            }
+            String drop = dialect.dropTable(name, engine);
+            try (ConnectionObj connection = connect(); Statement ddl = connection.getConnection().createStatement()) {
+                ddl.setQueryTimeout(timeout);
+                try {
+                    ddl.execute(create);
+                } catch (java.sql.SQLException e) {
+                    if (StringUtils.containsIgnoreCase(e.getMessage(), "row size too large")) {
+                        throw DEException.getException("文本内容超出最大支持范围： " + name);
+                    }
+                    throw e;
+                }
+                receipt.record(() -> {
+                    try (ConnectionObj cleanup = connect(); Statement statement = cleanup.getConnection().createStatement()) {
+                        statement.setQueryTimeout(timeout);
+                        statement.execute(drop);
+                    }
+                });
+            }
+        }
+    }
+
+    public CreationEngine captureCreationEngine() throws Exception {
+        return new CreationEngine(engineConfigManage.info());
+    }
+
+    /** An owned, empty table can be filled directly. The shared update path keeps its staging/swap logic. */
+    public void importCreatedExcelTable(DatasourceRequest request, List<TableField> fields, CreationEngine created) throws Exception {
+        CoreDeEngine engine = created.engine;
+        EngineProvider dialect = created.dialect;
+        boolean starRocks = engine.getType().equalsIgnoreCase("StarRocks");
+        int pageSize = engine.getType().equalsIgnoreCase("oracle") ? 1 : 1000;
+        CoreDatasourceTaskLog log = datasourceTaskServer.initTaskLog(request.getDatasource().getId(), null,
+                request.getTable(), CRON.toString());
+        try {
+            var indexes = buildSelectedColumnIndexes(fields);
+            var excel = new ExcelUtils();
+            var append = DatasourceServer.UpdateType.add_scope;
+            if (starRocks) {
+                excel.consumeDataByBatch(request, fields.size(), pageSize, indexes, batch ->
+                        ((StarRocksEngineProvider) dialect).streamLoadInsert(request.getTable(), append, batch, fields, engine));
+            } else {
+                try (ConnectionObj connection = created.connect(); Statement statement = connection.getConnection().createStatement()) {
+                    statement.setQueryTimeout(created.timeout);
+                    try {
+                        excel.consumeDataByBatch(request, fields.size(), pageSize, indexes, batch ->
+                                statement.execute(dialect.insertSql("Excel", request.getTable(), append, batch, 1, pageSize, fields, engine)));
+                    } catch (Exception failure) {
+                        if ("Excel".equalsIgnoreCase(request.getDatasource().getType())
+                                && fields.stream().anyMatch(field -> field.isChecked() && field.isPrimaryKey())
+                                && isDuplicateImportKey(failure, engine.getType())) {
+                            throw DEException.of(ErrorCategory.VALIDATION, "i18n_excel_duplicate_primary_key").causedBy(failure);
+                        }
+                        throw failure;
+                    }
+                }
+            }
+            log.setTaskStatus(TaskStatus.Completed.toString());
+        } catch (Exception failure) {
+            log.setTaskStatus(TaskStatus.Error.toString());
+            log.setInfo(log.getInfo() + "/n Failed to sync datatable: " + request.getTable());
+            throw failure;
+        } finally {
+            datasourceTaskServer.saveLog(log);
+        }
+    }
+
+    private static boolean isDuplicateImportKey(Throwable failure, String engineType) {
+        Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        Deque<Throwable> pending = new ArrayDeque<>();
+        pending.add(failure);
+        while (!pending.isEmpty()) {
+            Throwable current = pending.removeFirst();
+            if (!visited.add(current)) continue;
+            if (current instanceof java.sql.SQLException sql) {
+                if (("h2".equalsIgnoreCase(engineType) || "pg".equalsIgnoreCase(engineType))
+                        && "23505".equals(sql.getSQLState())) return true;
+                if (Set.of("mysql", "mariadb", "TiDB", "doris").contains(engineType)
+                        && sql.getErrorCode() == 1062 && "23000".equals(sql.getSQLState())) return true;
+                if (sql.getNextException() != null) pending.add(sql.getNextException());
+            }
+            if (current.getCause() != null) pending.add(current.getCause());
+        }
+        return false;
+    }
+
     public void createEngineTable(String tableName, List<TableField> tableFields) throws Exception {
         CoreDeEngine engine = engineConfigManage.info();
         Provider provider = ProviderFactory.getProvider(engine.getType());
@@ -467,22 +588,82 @@ public class DatasourceSyncManage {
         }
     }
 
-    public void addSchedule(CoreDatasourceTask datasourceTask) throws DEException {
-        if (StringUtils.equalsIgnoreCase(datasourceTask.getSyncRate(), DatasourceTaskServer.ScheduleType.RIGHTNOW.toString())) {
-            scheduleManager.addOrUpdateSingleJob(new JobKey(datasourceTask.getId().toString(), datasourceTask.getDsId().toString()), new TriggerKey(datasourceTask.getId().toString(), datasourceTask.getDsId().toString()), ExtractDataJob.class, new Date(datasourceTask.getStartTime()), scheduleManager.getDefaultJobDataMap(datasourceTask.getDsId().toString(), datasourceTask.getCron(), datasourceTask.getId().toString(), datasourceTask.getUpdateType()));
+    public void addScheduleForCreate(CoreDatasourceTask task, DatasourceCreateReceipt receipt) {
+        JobKey job = new JobKey(task.getId().toString(), task.getDsId().toString());
+        TriggerKey trigger = new TriggerKey(job.getName(), job.getGroup());
+        var data = scheduleManager.getDefaultJobDataMap(job.getGroup(), task.getCron(), job.getName(), task.getUpdateType());
+        Date start = new Date(task.getStartTime());
+        if (StringUtils.equalsIgnoreCase(task.getSyncRate(), DatasourceTaskServer.ScheduleType.RIGHTNOW.toString())) {
+            scheduleManager.addSingleJob(job, trigger, ExtractDataJob.class, start, data);
         } else {
-            Date endTime;
-            if (datasourceTask.getEndTime() == null || datasourceTask.getEndTime() == 0) {
-                endTime = null;
-            } else {
-                endTime = new Date(datasourceTask.getEndTime());
-                if (endTime.before(new Date())) {
-                    deleteSchedule(datasourceTask);
-                    return;
-                }
-            }
+            Date end = task.getEndTime() == null || task.getEndTime() == 0 ? null : new Date(task.getEndTime());
+            if (end != null && end.before(new Date())) return;
+            scheduleManager.addCronJob(job, trigger, ExtractDataJob.class, task.getCron(), start, end, data);
+        }
+        receipt.record(() -> scheduleManager.removeJob(job, trigger));
+    }
 
-            scheduleManager.addOrUpdateCronJob(new JobKey(datasourceTask.getId().toString(), datasourceTask.getDsId().toString()), new TriggerKey(datasourceTask.getId().toString(), datasourceTask.getDsId().toString()), ExtractDataJob.class, datasourceTask.getCron(), new Date(datasourceTask.getStartTime()), endTime, scheduleManager.getDefaultJobDataMap(datasourceTask.getDsId().toString(), datasourceTask.getCron(), datasourceTask.getId().toString(), datasourceTask.getUpdateType()));
+    public void addSchedule(CoreDatasourceTask datasourceTask) throws DEException {
+        addSchedule(datasourceTask, null);
+    }
+
+    public void addSchedule(CoreDatasourceTask datasourceTask, DatasourceSaveOrchestrator.EditExecution edit) throws DEException {
+        var job = new JobKey(datasourceTask.getId().toString(), datasourceTask.getDsId().toString());
+        var trigger = new TriggerKey(job.getName(), job.getGroup());
+        var data = scheduleManager.getDefaultJobDataMap(job.getGroup(), datasourceTask.getCron(), job.getName(),
+                datasourceTask.getUpdateType());
+        boolean immediate = StringUtils.equalsIgnoreCase(datasourceTask.getSyncRate(),
+                DatasourceTaskServer.ScheduleType.RIGHTNOW.toString());
+        Long end = datasourceTask.getEndTime();
+        Date endTime = end == null || end == 0 ? null : new Date(end);
+        if (!immediate && endTime != null && endTime.before(new Date())) {
+            if (edit == null) {
+                deleteSchedule(datasourceTask);
+            } else {
+                var previous = scheduleManager.readTrigger(trigger);
+                if (previous != null) edit.afterCommit(() -> scheduleManager.removeUnchangedTrigger(previous));
+            }
+            return;
+        }
+        var start = new Date(datasourceTask.getStartTime());
+        var triggerData = new JobDataMap();
+        Runnable publish = immediate
+                ? () -> scheduleManager.addOrUpdateSingleJob(job, trigger, ExtractDataJob.class, start, data, triggerData)
+                : () -> scheduleManager.addOrUpdateCronJob(job, trigger, ExtractDataJob.class, datasourceTask.getCron(),
+                        start, endTime, data, triggerData);
+        if (edit != null) {
+            String marker = edit.id().toString();
+            var previous = scheduleManager.readTrigger(trigger);
+            triggerData.put(ExtractDataJob.UPDATE_EXECUTION_ID, marker);
+            if (previous != null) {
+                // A replaced trigger can expire before rollback is resolved. Keep the old schedule
+                // in place until commit, while still checking the new cron before external tables change.
+                if (!immediate && ScheduleManager.getNTimeByCron(datasourceTask.getCron(), start) == null) {
+                    throw DEException.of(ErrorCategory.VALIDATION, "I18N_CRON_ERROR");
+                }
+                var expectedTask = TaskSchedule.of(datasourceTask);
+                edit.afterCommit(() -> {
+                    var current = datasourceTaskServer.selectById(expectedTask.id());
+                    if (current != null && expectedTask.equals(TaskSchedule.of(current))) publish.run();
+                });
+                return;
+            }
+            edit.afterRollback(() -> scheduleManager.removeUncommittedEditTrigger(trigger, marker));
+        }
+        publish.run();
+    }
+
+    public void retireScheduleAfterEdit(CoreDatasourceTask task, DatasourceSaveOrchestrator.EditExecution edit) {
+        var key = new TriggerKey(task.getId().toString(), task.getDsId().toString());
+        var previous = scheduleManager.readTrigger(key);
+        if (previous != null) edit.retireAfterCommit(() -> scheduleManager.removeUnchangedTrigger(previous));
+    }
+
+    private record TaskSchedule(Long id, Long datasourceId, String rate, String expression, Long start, Long end,
+                                String updateType) {
+        private static TaskSchedule of(CoreDatasourceTask task) {
+            return new TaskSchedule(task.getId(), task.getDsId(), task.getSyncRate(), task.getCron(), task.getStartTime(),
+                    task.getEndTime(), task.getUpdateType());
         }
     }
 

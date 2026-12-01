@@ -1,4 +1,6 @@
 <script lang="tsx" setup>
+import ResourceMoveDialog from '@/views/common/ResourceMoveDialog.vue'
+import { canOfferMove } from '@/views/common/resourceMove'
 import icon_intoItem_outlined from '@/assets/svg/icon_into-item_outlined.svg'
 import icon_rename_outlined from '@/assets/svg/icon_rename_outlined.svg'
 import icon_deleteTrash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
@@ -157,7 +159,7 @@ const showDownloadDrawer = ref(false)
 const { width, node } = useMoveLine('DATA-FILLING')
 
 const rootManage = ref(false)
-const disabledMove = ref(true)
+const moveDialog = ref<InstanceType<typeof ResourceMoveDialog>>()
 const dsName = ref('')
 const rawDatasourceList = ref([])
 
@@ -519,6 +521,10 @@ const handleFormTree = (cmd: string, data?: Tree) => {
   }
 }
 const operation = (cmd: string, data: Tree, nodeType: string) => {
+  if (cmd === 'move') {
+    moveDialog.value?.open('data-filling', data, originResourceTree)
+    return
+  }
   if (cmd === 'copy') {
     handleCopy(data)
   } else if (cmd === 'delete') {
@@ -617,8 +623,7 @@ const getMenuList = (val: boolean, data?: any) => {
         }
       ].concat(menuList)
   return list.filter(item => {
-    if (disabledMove.value && item.command === 'move') return false
-    if (data?.orgRoot && item.command === 'move') return false
+    if (item.command === 'move') return canOfferMove(data, !appStore.getXpackValid)
     return true
   })
 }
@@ -1540,6 +1545,7 @@ function getMultipleValueList(data) {
       @finish="finishUpload"
     />
   </el-drawer>
+  <ResourceMoveDialog ref="moveDialog" @moved="listDf()" @refresh="listDf()" />
 </template>
 
 <style lang="less" scoped>

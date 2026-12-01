@@ -1,5 +1,6 @@
 package io.dataease.datasource.manage;
 
+import io.dataease.exception.ErrorCategory;
 import com.querydsl.core.types.Projections;
 import com.querydsl.jpa.impl.JPAQuery;
 import com.querydsl.jpa.impl.JPAQueryFactory;
@@ -23,6 +24,7 @@ import io.dataease.model.BusiNodeRequest;
 import io.dataease.model.BusiNodeVO;
 import io.dataease.operation.manage.CoreOptRecentManage;
 import io.dataease.permission.util.V3UserUtil;
+import io.dataease.resource.move.ResourceMoveGuard;
 import io.dataease.utils.*;
 import jakarta.annotation.Resource;
 import jakarta.persistence.criteria.Predicate;
@@ -35,11 +37,13 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
-import java.util.Stack;
+import java.util.Objects;
 
 @Component
 public class DataSourceManage {
+    @Resource
+    private ResourceMoveGuard resourceMoveGuard;
+
 
     private final JPAQueryFactory queryFactory;
 
@@ -127,6 +131,7 @@ public class DataSourceManage {
 
     @XpackInteract(value = "datasourceResourceTree", before = false)
     public void innerSave(DatasourceDTO dataSourceDTO) {
+        resourceMoveGuard.lockForChange();
         CoreDatasource coreDatasource = new CoreDatasource();
         coreDatasource.setTaskStatus(TaskStatus.WaitingForExecution.name());
         BeanUtils.copyBean(coreDatasource, dataSourceDTO);
@@ -164,8 +169,7 @@ public class DataSourceManage {
             return criteriaBuilder.and(predicates.toArray(new Predicate[0]));
         };
 
-        List<CoreDatasource> list = coreDatasourceRepository.findAll(spec);
-        if (list.size() > 0) {
+        if (coreDatasourceRepository.exists(spec)) {
             DEException.throwException(Translator.get("i18n_ds_name_exists"));
         }
     }
@@ -176,8 +180,45 @@ public class DataSourceManage {
     }
 
 
+    void checkEditForCommit(CoreDatasource coreDatasource, String nodeType) {
+        checkEditForCommit(coreDatasource, nodeType, null);
+    }
+
+    void checkEditForCommit(CoreDatasource coreDatasource, String nodeType, DatasourceSaveOrchestrator.EditSource expected) {
+        resourceMoveGuard.lockForChange();
+        var stored = lockEditSource(coreDatasource.getId());
+        if (stored == null) throw DEException.of(ErrorCategory.NOT_FOUND, "i18n_error_not_found");
+        if ((expected != null && !expected.sameConfiguration(stored))
+                || (coreDatasource.getPid() != null && !Objects.equals(stored.pid(), coreDatasource.getPid()))) {
+            throw DEException.of(ErrorCategory.CONFLICT, "i18n_error_conflict");
+        }
+        coreDatasource.setPid(stored.pid());
+        if (coreDatasource.getName() == null) coreDatasource.setName(stored.name());
+        if (coreDatasource.getType() == null) coreDatasource.setType(stored.type());
+        DatasourceDTO candidate = new DatasourceDTO();
+        candidate.setId(coreDatasource.getId());
+        candidate.setPid(coreDatasource.getPid());
+        candidate.setName(coreDatasource.getName());
+        candidate.setType(coreDatasource.getType());
+        candidate.setNodeType(nodeType);
+        checkName(candidate);
+    }
+
+    DatasourceSaveOrchestrator.EditSource lockEditSource(Long id) {
+        var ds = QCoreDatasource.coreDatasource;
+        // Scalar values stay current even if the preflight loaded a managed entity before the move.
+        var stored = queryFactory.select(ds.id, ds.pid, ds.name, ds.type, ds.updateTime, ds.configuration, ds.status).from(ds)
+                .where(ds.id.eq(id))
+                .setLockMode(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE).fetchOne();
+        return stored == null ? null : new DatasourceSaveOrchestrator.EditSource(stored.get(ds.id), stored.get(ds.pid),
+                stored.get(ds.name), stored.get(ds.type), stored.get(ds.updateTime),
+                DatasourceSaveOrchestrator.EditSource.digest((String) EncryptUtils.aesDecrypt(stored.get(ds.configuration))),
+                stored.get(ds.status));
+    }
+
     @XpackInteract(value = "datasourceResourceTree", before = false)
     public void innerEdit(CoreDatasource coreDatasource) {
+        resourceMoveGuard.lockForChange();
         coreDatasource.setUpdateTime(System.currentTimeMillis());
         coreDatasource.setUpdateBy(V3UserUtil.getUid());
         coreDatasource.setTaskStatus(TaskStatus.WaitingForExecution.name());
@@ -188,10 +229,9 @@ public class DataSourceManage {
 
     @XpackInteract(value = "datasourceResourceTree", before = false)
     public void innerEditName(CoreDatasource coreDatasource) {
-        Optional<CoreDatasource> optionalCoreDatasource = coreDatasourceRepository.findById(coreDatasource.getId());
-        if (optionalCoreDatasource.isPresent()) {
-            coreDatasourceRepository.move(coreDatasource.getId(), System.currentTimeMillis(), coreDatasource.getPid(), coreDatasource.getName(), V3UserUtil.getUid());
-        }
+        resourceMoveGuard.lockForChange();
+        coreDatasourceRepository.rename(coreDatasource.getId(), System.currentTimeMillis(),
+                coreDatasource.getName(), V3UserUtil.getUid());
         coreOptRecentManage.saveOpt(coreDatasource.getId(), OptConstants.OPT_RESOURCE_TYPE.DATASOURCE, OptConstants.OPT_TYPE.UPDATE);
     }
 
@@ -200,18 +240,6 @@ public class DataSourceManage {
         coreDatasourceRepository.updateStatusById(coreDatasource.getStatus(), coreDatasource.getId());
     }
 
-
-    @XpackInteract(value = "datasourceResourceTree", before = false)
-    public void move(DatasourceDTO dataSourceDTO) {
-        Long id = dataSourceDTO.getId();
-        CoreDatasource sourceData = null;
-        if (ObjectUtils.isEmpty(id) || ObjectUtils.isEmpty(sourceData = getCoreDatasource(id))) {
-            DEException.throwException("resource not exist");
-        }
-        checkName(dataSourceDTO);
-        coreDatasourceRepository.move(id, System.currentTimeMillis(), dataSourceDTO.getPid(), dataSourceDTO.getName(), V3UserUtil.getUid());
-        coreOptRecentManage.saveOpt(sourceData.getId(), OptConstants.OPT_RESOURCE_TYPE.DATASOURCE, OptConstants.OPT_TYPE.UPDATE);
-    }
 
     @XpackInteract(value = "datasourceResourceTree", before = false)
     public CoreDatasource getCoreDatasource(Long id) {
@@ -229,25 +257,6 @@ public class DataSourceManage {
 
     }
 
-    public List<Long> getPidList(Long pid) {
-        if (ObjectUtils.isEmpty(pid) || pid.equals(0L)) {
-            return null;
-        }
-        List<Long> result = new ArrayList<>();
-        Stack<Long> stack = new Stack<>();
-        stack.push(pid);
-        while (!stack.isEmpty()) {
-            Long cid = stack.pop();
-            coreDatasourceRepository.findById(cid).ifPresent(coreDatasource -> {
-                result.add(cid);
-                Long cpid = null;
-                if (ObjectUtils.isNotEmpty(cpid = coreDatasource.getPid()) && !cpid.equals(0L)) {
-                    stack.add(cpid);
-                }
-            });
-        }
-        return result;
-    }
 
     public CoreDatasource getDatasource(Long id) {
         return getCoreDatasource(id);

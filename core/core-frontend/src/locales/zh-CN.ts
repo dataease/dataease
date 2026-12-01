@@ -1,4 +1,11 @@
 export default {
+  resource_move: {
+    keep_user: '保留原用户授权',
+    keep_role: '保留原角色授权',
+    cascade: '同步处理下级目录及资源',
+    subtree: '下级目录及资源一并移动，内部层级保持不变。',
+    refresh: '请刷新资源列表，然后重新选择目标目录。'
+  },
   ai_conversation: {
     model_request_limit: '本轮已向模型请求 {used} 次，达到上限 {limit} 次，无法继续请求。',
     diagnostic_execution: '执行编号（用于查询 AI 执行审计）：{id}',

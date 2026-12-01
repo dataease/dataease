@@ -38,7 +38,7 @@ public interface DataFillingApi {
     DataFillingDTO get(@PathVariable("id") Long id);
 
     @Operation(summary = "移动数据填报至文件夹")
-    @DePermit({"#p0.id+':manage'"})
+    @DePermit({"#p0.id+':auth'", "#p0.pid+':manage'"})
     @PostMapping("/move")
     DataFillingDTO move(@RequestBody DataFillingDTO dataFillingDTO);
 

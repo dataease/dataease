@@ -1,4 +1,11 @@
 export default {
+  resource_move: {
+    keep_user: '保留原使用者授權',
+    keep_role: '保留原角色授權',
+    cascade: '同步處理下級目錄及資源',
+    subtree: '下級目錄及資源一併移動，內部層級保持不變。',
+    refresh: '請重新整理資源清單，然後重新選擇目標目錄。'
+  },
   ai_conversation: {
     model_request_limit: '本輪已向模型請求 {used} 次，達到上限 {limit} 次，無法繼續請求。',
     diagnostic_execution: '執行編號（用於查詢 AI 執行稽核）：{id}',

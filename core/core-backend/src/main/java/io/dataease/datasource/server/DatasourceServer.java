@@ -1,4 +1,9 @@
 package io.dataease.datasource.server;
+import io.dataease.exception.ErrorCategory;
+import io.dataease.resource.CoreResourceMoveStore;
+import io.dataease.resource.move.DatasourceDeletePermissionProvider;
+import io.dataease.resource.move.ResourceMoveGuard;
+import io.dataease.dao.auto.repo.PerBusiResourceRepository;
 import io.dataease.utils.LogUtil;
 
 
@@ -42,6 +47,7 @@ import io.dataease.datasource.manage.DatasourceInvokeManage;
 import io.dataease.datasource.manage.DatasetTableQueryManage;
 import io.dataease.datasource.manage.DatasourceSaveOrchestrator;
 import io.dataease.datasource.strategy.DatasourceWriteStrategy;
+import io.dataease.datasource.strategy.DatasourceCreateReceipt;
 import io.dataease.datasource.provider.CalciteProvider;
 import io.dataease.datasource.provider.ExcelUtils;
 import io.dataease.datasource.provider.ExcelFileGuard;
@@ -50,7 +56,6 @@ import io.dataease.constant.AuthEnum;
 import io.dataease.constant.AuthResourceEnum;
 import io.dataease.constant.BusiResourceEnum;
 import io.dataease.system.manage.CorePermissionManage;
-import io.dataease.resource.RootFolderCreatePermissionManage;
 import io.dataease.datasource.type.H2;
 import io.dataease.datasource.type.Mysql;
 import io.dataease.datasource.type.Oracle;
@@ -86,11 +91,13 @@ import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.quartz.JobDataMap;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -114,6 +121,16 @@ import static io.dataease.datasource.server.DatasourceTaskServer.ScheduleType.RI
 @RestController
 @RequestMapping("/datasource")
 public class DatasourceServer implements DatasourceApi {
+    @Resource
+    private ResourceMoveGuard resourceMoveGuard;
+    @Resource
+    private PerBusiResourceRepository perBusiResourceRepository;
+    @Autowired
+    private ObjectProvider<DatasourceDeletePermissionProvider> datasourceDeletePermissions;
+
+    @Resource
+    private CoreResourceMoveStore resourceMoveStore;
+
     @org.springframework.beans.factory.annotation.Autowired
     private io.dataease.datasource.manage.DatasourceSemanticSnapshot semanticSnapshot;
 
@@ -133,8 +150,6 @@ public class DatasourceServer implements DatasourceApi {
     private static final ObjectMapper objectMapper = new ObjectMapper();
     @Resource
     private DataSourceManage dataSourceManage;
-    @Resource
-    private RootFolderCreatePermissionManage rootFolderCreatePermissionManage;
     @Resource
     private QrtzSchedulerStateRepository qrtzSchedulerStateRepository;
     @Resource
@@ -276,29 +291,16 @@ public class DatasourceServer implements DatasourceApi {
     }
 
     @DeLog(id = "#p0.id", ot = LogOT.MODIFY, st = LogST.DATASOURCE)
-    @Transactional
     public DatasourceDTO move(BusiCreateFolderRequest busiDsRequest) {
-        rootFolderCreatePermissionManage.check(busiDsRequest.getPid(), BusiResourceEnum.DATASOURCE);
+        resourceMoveStore.move(BusiResourceEnum.DATASOURCE, busiDsRequest.getId(), busiDsRequest.getPid(), busiDsRequest);
         DatasourceDTO dataSourceDTO = new DatasourceDTO();
         BeanUtils.copyBean(dataSourceDTO, busiDsRequest);
-        if (dataSourceDTO.getPid() == null) {
-            DEException.throwException("目录必选！");
-        }
-        if (Objects.equals(dataSourceDTO.getId(), dataSourceDTO.getPid())) {
-            DEException.throwException(Translator.get("i18n_pid_not_eq_id"));
-        }
-        if (dataSourceDTO.getPid() != 0) {
-            List<Long> pidList = dataSourceManage.getPidList(dataSourceDTO.getPid());
-            if (pidList.contains(dataSourceDTO.getId())) {
-                DEException.throwException(Translator.get("i18n_pid_not_eq_id"));
-            }
-        }
-        dataSourceManage.move(dataSourceDTO);
         return dataSourceDTO;
     }
 
     @Transactional
     public DatasourceDTO reName(BusiRenameRequest busiDsRequest) {
+        resourceMoveGuard.lockForChange();
         DatasourceDTO dataSourceDTO = new DatasourceDTO();
         BeanUtils.copyBean(dataSourceDTO, busiDsRequest);
         if (StringUtils.isEmpty(dataSourceDTO.getName())) {
@@ -324,7 +326,8 @@ public class DatasourceServer implements DatasourceApi {
     @DeLog(id = "#p0.id", pid = "#p0.pid", ot = LogOT.CREATE, st = LogST.DATASOURCE)
     @Transactional
     public DatasourceDTO createFolder(BusiCreateFolderRequest busiDsRequest) {
-        rootFolderCreatePermissionManage.check(busiDsRequest.getPid(), BusiResourceEnum.DATASOURCE);
+        resourceMoveGuard.lockForChange();
+        resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASOURCE, busiDsRequest.getPid());
         DatasourceDTO dataSourceDTO = new DatasourceDTO();
         BeanUtils.copyBean(dataSourceDTO, busiDsRequest);
         dataSourceDTO.setCreateTime(System.currentTimeMillis());
@@ -346,7 +349,7 @@ public class DatasourceServer implements DatasourceApi {
         if (dataSourceDTO.getId() != null && dataSourceDTO.getId() > 0) {
             return update(busiDsRequest);
         }
-        rootFolderCreatePermissionManage.check(dataSourceDTO.getPid(), BusiResourceEnum.DATASOURCE);
+        Long destinationOrg = resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASOURCE, dataSourceDTO.getPid());
         if (!syncImport && StringUtils.isNotEmpty(dataSourceDTO.getConfiguration())) {
             dataSourceDTO.setConfiguration(restoreConfiguration(dataSourceDTO.getConfiguration(),
                     credentialSourceId(busiDsRequest), busiDsRequest.getType()));
@@ -376,16 +379,23 @@ public class DatasourceServer implements DatasourceApi {
         CoreDatasource coreDatasource = new CoreDatasource();
         BeanUtils.copyBean(coreDatasource, dataSourceDTO);
         DatasourceWriteStrategy writeStrategy = strategyFor(dataSourceDTO.getType());
-        Long executionId = datasourceSaveOrchestrator.begin(dataSourceDTO.getId(), String.valueOf(dataSourceDTO.getUpdateTime()));
+        var execution = datasourceSaveOrchestrator.beginCreate(dataSourceDTO.getId(), String.valueOf(dataSourceDTO.getUpdateTime()));
+        Long executionId = execution.id();
+        DatasourceCreateReceipt receipt = new DatasourceCreateReceipt();
+        String step = "EXECUTE";
         try {
-            writeStrategy.executeCreate(dataSourceDTO, coreDatasource, executionId);
-            datasourceSaveOrchestrator.commitCreate(dataSourceDTO, executionId);
-            datasourceSaveOrchestrator.mark(executionId, "CONFIRM", DatasourceSaveOrchestrator.STATUS_SUCCESS, null);
+            writeStrategy.executeCreate(dataSourceDTO, coreDatasource, executionId, receipt);
+            step = "COMMIT";
+            datasourceSaveOrchestrator.commitPlannedCreate(dataSourceDTO, execution, destinationOrg);
         } catch (Exception e) {
-            datasourceSaveOrchestrator.markFailure(executionId, "EXECUTE", e.getMessage());
             try {
-                writeStrategy.cleanupCreate(dataSourceDTO, coreDatasource);
-            } catch (Exception ignore) {
+                var outcome = datasourceSaveOrchestrator.resolveCreateFailure(execution, dataSourceDTO.getId(), step, e.getMessage());
+                if (outcome == DatasourceSaveOrchestrator.CreateOutcome.COMMITTED) return dataSourceDTO;
+                if (outcome == DatasourceSaveOrchestrator.CreateOutcome.NOT_COMMITTED) receipt.rollback();
+                else LogUtil.warn("Unknown datasource creation outcome for execution " + executionId);
+            } catch (Exception resolutionFailure) {
+                e.addSuppressed(resolutionFailure);
+                LogUtil.warn("Unable to resolve or compensate datasource creation for execution " + executionId);
             }
             if (e instanceof DEException de) {
                 throw de;
@@ -407,6 +417,7 @@ public class DatasourceServer implements DatasourceApi {
             return save(busiDsRequest);
         }
         DatasourceDTO sourceData = dataSourceManage.getDs(pk);
+        var expectedSource = DatasourceSaveOrchestrator.EditSource.of(sourceData);
         dataSourceDTO.setConfiguration(restoreConfiguration(dataSourceDTO.getConfiguration(),
                 credentialSourceId(busiDsRequest), busiDsRequest.getType()));
         dataSourceDTO.setPid(sourceData.getPid());
@@ -443,21 +454,53 @@ public class DatasourceServer implements DatasourceApi {
 
         dataSourceManage.checkName(dataSourceDTO);
         Long executionId = datasourceSaveOrchestrator.begin(dataSourceDTO.getId(), String.valueOf(dataSourceDTO.getUpdateTime()));
+        var execution = new DatasourceSaveOrchestrator.EditExecution(executionId);
+        String step = "EXECUTE";
         try {
-            strategyFor(dataSourceDTO.getType()).executeUpdate(dataSourceDTO, sourceData, requestDatasource, executionId);
-            if (dataSourceDTO.getType().equals(DatasourceConfiguration.DatasourceType.Excel.name())) {
-                ExcelUtils.mergeSheets(requestDatasource, sourceData);
+            datasourceSaveOrchestrator.executePlannedEdit(expectedSource, requestDatasource, execution,
+                    dataSourceDTO.getNodeType(), () -> {
+                        strategyFor(dataSourceDTO.getType()).executeUpdate(dataSourceDTO, sourceData, requestDatasource, execution);
+                        if (dataSourceDTO.getType().equals(DatasourceConfiguration.DatasourceType.Excel.name())) {
+                            ExcelUtils.mergeSheets(requestDatasource, sourceData);
+                        }
+                    });
+        } catch (Exception failure) {
+            Throwable error = failure;
+            boolean updateStatus = false;
+            if (failure instanceof DatasourceSaveOrchestrator.EditFailure edit) {
+                step = edit.step();
+                updateStatus = edit.updateStatus();
+                error = edit.getCause();
             }
-            datasourceSaveOrchestrator.commitEdit(requestDatasource, executionId);
-            datasourceSaveOrchestrator.mark(executionId, "CONFIRM", DatasourceSaveOrchestrator.STATUS_SUCCESS, null);
-        } catch (Exception e) {
-            datasourceSaveOrchestrator.markFailure(executionId, "EXECUTE", e.getMessage());
-            if (e instanceof DEException de) {
+            boolean ownedFailure = false;
+            try {
+                ownedFailure = datasourceSaveOrchestrator.markFailure(executionId, step, error.getMessage());
+            } catch (Exception recordFailure) {
+                error.addSuppressed(recordFailure);
+                LogUtil.error(recordFailure);
+            }
+            if (updateStatus && ownedFailure) {
+                try {
+                    datasourceSaveOrchestrator.markEditErrorIfCurrent(expectedSource);
+                } catch (Exception statusFailure) {
+                    error.addSuppressed(statusFailure);
+                    LogUtil.error(statusFailure);
+                }
+            }
+            if (error instanceof DEException de) {
                 throw de;
             }
-            LogUtil.error("Datasource operation failed", e);
+            LogUtil.error("Datasource operation failed", error);
             DEException.throwException(Translator.get("i18n_error_internal"));
             return dataSourceDTO;
+        } finally {
+            if (execution.hasScheduleChanges()) {
+                try {
+                    datasourceSaveOrchestrator.finishEditSchedule(requestDatasource.getId(), execution);
+                } catch (Exception scheduleFailure) {
+                    LogUtil.error("Datasource schedule cleanup failed", scheduleFailure);
+                }
+            }
         }
         return dataSourceDTO;
     }
@@ -642,20 +685,106 @@ public class DatasourceServer implements DatasourceApi {
         return false;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     @DeLog(id = "#p0.id", ot = LogOT.DELETE, st = LogST.DATASOURCE)
     @Override
     public void delete(ResourceDeleteRequest request) throws DEException {
-        io.dataease.utils.CommonBeanFactory.getBean(DatasourceServer.class)
-                .delete(request.getId(), Boolean.TRUE.equals(request.getRootOrgNode()));
+        Long id = request.getId();
+        if (id == null || id <= 0) throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        boolean organizationRoot = Boolean.TRUE.equals(request.getRootOrgNode());
+        resourceMoveGuard.lock();
+        if (LicenseUtil.licenseValid()) {
+            var permissions = datasourceDeletePermissions.getIfAvailable();
+            if (permissions == null) throw DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+            permissions.delete(id, organizationRoot, this::deleteAuthorizedDatasources);
+            return;
+        }
+        if (organizationRoot) throw DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+        var root = coreDatasourceRepository.findById(id).orElse(null);
+        if (root == null) return;
+        var business = datasourceDeleteTree(root, List.of());
+        var ids = new ArrayList<>(business.keySet());
+        for (int start = 0; start < ids.size(); start += 500) {
+            if (perBusiResourceRepository.findAllById(ids.subList(start, Math.min(start + 500, ids.size()))).iterator().hasNext()) {
+                throw DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+            }
+        }
+        deleteDatasourceRows(business.values());
     }
 
+    private void deleteAuthorizedDatasources(List<DatasourceDeletePermissionProvider.Node> scope) {
+        var source = scope.getFirst();
+        var virtualRoots = scope.stream().filter(DatasourceDeletePermissionProvider.Node::organizationRoot)
+                .map(DatasourceDeletePermissionProvider.Node::id).toList();
+        for (int start = 0; start < virtualRoots.size(); start += 500) {
+            if (coreDatasourceRepository.findAllById(virtualRoots.subList(start, Math.min(start + 500, virtualRoots.size())))
+                    .iterator().hasNext()) throw deleteScopeConflict();
+        }
+        CoreDatasource root = source.organizationRoot() ? null
+                : coreDatasourceRepository.findById(source.id()).orElseThrow(DatasourceServer::deleteScopeConflict);
+        var business = datasourceDeleteTree(root, virtualRoots);
+        if (business.size() != scope.size() - virtualRoots.size()) throw deleteScopeConflict();
+        for (var node : scope) {
+            if (node.organizationRoot()) continue;
+            var row = business.get(node.id());
+            if (row == null || !Objects.equals(row.getPid(), node.pid()) || isDatasourceFolder(row) != node.folder()) {
+                throw deleteScopeConflict();
+            }
+        }
+        deleteDatasourceRows(business.values());
+    }
+
+    private Map<Long, CoreDatasource> datasourceDeleteTree(CoreDatasource root, List<Long> virtualRoots) {
+        Map<Long, CoreDatasource> rows = new LinkedHashMap<>();
+        List<Long> parents = new ArrayList<>(virtualRoots);
+        if (root != null) {
+            rows.put(root.getId(), root);
+            parents.add(root.getId());
+        }
+        while (!parents.isEmpty()) {
+            List<Long> next = new ArrayList<>();
+            for (int start = 0; start < parents.size(); start += 500) {
+                var chunk = parents.subList(start, Math.min(start + 500, parents.size()));
+                for (var child : coreDatasourceRepository.findAll((row, query, cb) -> row.get("pid").in(chunk))) {
+                    var parent = rows.get(child.getPid());
+                    if ((parent != null && !isDatasourceFolder(parent)) || rows.putIfAbsent(child.getId(), child) != null) {
+                        throw deleteScopeConflict();
+                    }
+                    next.add(child.getId());
+                }
+            }
+            parents = next;
+        }
+        return rows;
+    }
+
+    private void deleteDatasourceRows(Collection<CoreDatasource> rows) {
+        if (rows.isEmpty()) return;
+        resourceMoveGuard.markChanged();
+        for (var row : rows) {
+            // Keep the same compatibility decode as DataSourceManage.getDatasource without mutating the row.
+            deleteDatasourceData(row, (String) EncryptUtils.aesDecrypt(row.getConfiguration()));
+        }
+    }
+
+    private static boolean isDatasourceFolder(CoreDatasource row) {
+        return DatasourceConfiguration.DatasourceType.folder.name().equals(row.getType());
+    }
+
+    private static DEException deleteScopeConflict() {
+        return DEException.of(ErrorCategory.CONFLICT, "i18n_error_conflict");
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public void delete(Long datasourceId) {
-        delete(datasourceId, false);
+        Objects.requireNonNull(CommonBeanFactory.getBean(DatasourceServer.class)).delete(datasourceId, false);
     }
 
     @XpackInteract(value = "datasourceResourceTree", before = false)
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public void delete(Long datasourceId, boolean rootOrgNode) throws DEException {
+        // Keep the synchronous external cleanup and metadata deletion within the same structural lock.
+        resourceMoveGuard.lockForChange();
         if (rootOrgNode) {
             // 组织同名根目录为虚拟目录：跳过自身，递归删除 pid 指向它的子节点
             Specification<CoreDatasource> findByPidSpec = (root, query, cb) -> cb.equal(root.get("pid"), datasourceId);
@@ -667,16 +796,31 @@ public class DatasourceServer implements DatasourceApi {
             }
             return;
         }
-        Objects.requireNonNull(io.dataease.utils.CommonBeanFactory.getBean(DatasourceServer.class)).recursionDel(datasourceId);
+        recursionDel(datasourceId);
     }
 
-    public void recursionDel(Long datasourceId) throws DEException {
+    private void recursionDel(Long datasourceId) throws DEException {
         CoreDatasource coreDatasource = dataSourceManage.getDatasource(datasourceId);
         if (ObjectUtils.isEmpty(coreDatasource)) {
             return;
         }
+        deleteDatasourceData(coreDatasource, coreDatasource.getConfiguration());
+        if (isDatasourceFolder(coreDatasource)) {
+            Specification<CoreDatasource> findByPidSpec = (root, query, cb) -> cb.equal(root.get("pid"), datasourceId);
+            List<CoreDatasource> coreDatasources = coreDatasourceRepository.findAll(findByPidSpec);
+            if (ObjectUtils.isNotEmpty(coreDatasources)) {
+                for (CoreDatasource record : coreDatasources) {
+                    recursionDel(record.getId());
+                }
+            }
+        }
+    }
+
+    private void deleteDatasourceData(CoreDatasource coreDatasource, String configuration) {
+        Long datasourceId = coreDatasource.getId();
         DatasourceDTO datasourceDTO = new DatasourceDTO();
         BeanUtils.copyBean(datasourceDTO, coreDatasource);
+        datasourceDTO.setConfiguration(configuration);
         if (coreDatasource.getType().equals(DatasourceConfiguration.DatasourceType.Excel.name())) {
             DatasourceRequest datasourceRequest = new DatasourceRequest();
             datasourceRequest.setDatasource(datasourceDTO);
@@ -711,15 +855,6 @@ public class DatasourceServer implements DatasourceApi {
             calciteProvider.delete(coreDatasource);
         }
 
-        if (coreDatasource.getType().equals(DatasourceConfiguration.DatasourceType.folder.name())) {
-            Specification<CoreDatasource> findByPidSpec = (root, query, cb) -> cb.equal(root.get("pid"), datasourceId);
-            List<CoreDatasource> coreDatasources = coreDatasourceRepository.findAll(findByPidSpec);
-            if (ObjectUtils.isNotEmpty(coreDatasources)) {
-                for (CoreDatasource record : coreDatasources) {
-                    delete(record.getId());
-                }
-            }
-        }
     }
 
 
@@ -1655,8 +1790,7 @@ public class DatasourceServer implements DatasourceApi {
             datasourceDTO.setStatus("Error");
             DEException.throwException(e.getMessage());
         } finally {
-            coreDatasource.setStatus(datasourceDTO.getStatus());
-            dataSourceManage.innerEditStatus(coreDatasource);
+            datasourceSaveOrchestrator.commitStatus(coreDatasource, datasourceDTO.getStatus());
         }
         datasourceDTO.setConfiguration("");
         return datasourceDTO;

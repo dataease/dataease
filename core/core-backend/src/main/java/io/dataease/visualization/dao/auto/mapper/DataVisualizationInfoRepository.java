@@ -15,6 +15,18 @@ import java.util.Optional;
 
 public interface DataVisualizationInfoRepository extends JpaRepository<DataVisualizationInfo, Long>, JpaSpecificationExecutor<DataVisualizationInfo> {
 
+    interface ShareResource {
+        Long getId();
+        String getType();
+        String getNodeType();
+        Boolean getDeleteFlag();
+        Long getOrgId();
+    }
+
+    @Query("select v.id as id, v.type as type, v.nodeType as nodeType, v.deleteFlag as deleteFlag, "
+            + "v.orgId as orgId from DataVisualizationInfo v where v.id = :id")
+    Optional<ShareResource> shareResource(@Param("id") Long id);
+
     @Transactional
     default void updateMobileLayout() {
         List<DataVisualizationInfo> dataVisualizationInfos = findAll();

@@ -1,6 +1,8 @@
 package io.dataease.dataset.server;
 
 
+import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
 import io.dataease.api.dataset.DatasetTreeApi;
 import io.dataease.api.dataset.dto.DataSetExportRequest;
 import io.dataease.api.dataset.dto.DatasetNodeDTO;
@@ -19,6 +21,7 @@ import io.dataease.log.DeLog;
 import io.dataease.model.BusiNodeRequest;
 import io.dataease.model.BusiNodeVO;
 import io.dataease.model.ResourceDeleteRequest;
+import io.dataease.resource.CoreResourceMoveStore;
 import io.dataease.resource.RootFolderCreatePermissionManage;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletResponse;
@@ -33,6 +36,9 @@ import java.util.*;
 @RestController
 @RequestMapping("datasetTree")
 public class DatasetTreeServer implements DatasetTreeApi {
+    @Resource
+    private CoreResourceMoveStore resourceMoveStore;
+
     @Resource
     private DatasetGroupManage datasetGroupManage;
     @Resource
@@ -81,8 +87,8 @@ public class DatasetTreeServer implements DatasetTreeApi {
     @DeLog(id = "#p0.id", ot = LogOT.MODIFY, st = LogST.DATASET)
     @Override
     public DatasetNodeDTO move(DatasetGroupInfoDTO dto) throws Exception {
-        rootFolderCreatePermissionManage.check(dto.getPid(), BusiResourceEnum.DATASET);
-        return datasetGroupManage.move(dto);
+        resourceMoveStore.move(BusiResourceEnum.DATASET, dto.getId(), dto.getPid(), dto);
+        return dto;
     }
 
     @Override

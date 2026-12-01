@@ -1,4 +1,6 @@
 <script lang="tsx" setup>
+import ResourceMoveDialog from '@/views/common/ResourceMoveDialog.vue'
+import { canOfferMove } from '@/views/common/resourceMove'
 import icon_copy_filled from '@/assets/svg/icon_copy_filled.svg'
 import icon_dataset from '@/assets/svg/icon_dataset.svg'
 import icon_deleteTrash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
@@ -117,7 +119,7 @@ interface Node {
 }
 const appStore = useAppStoreWithOut()
 const rootManage = ref(false)
-const disabledMove = ref(true)
+const moveDialog = ref<InstanceType<typeof ResourceMoveDialog>>()
 const showExport = ref(false)
 const rowAuth = ref()
 const exportDatasetLoading = ref(false)
@@ -324,10 +326,7 @@ const { handleDrop, allowDrop, handleDragStart } = treeDraggble(
   originResourceTree
 )
 
-const allowDrag = (node: any) => {
-  if (disabledMove.value) return false
-  return !node.data?.orgRoot
-}
+const allowDrag = () => false
 
 const generateColumns = (arr: Field[]) =>
   arr.map(ele => ({
@@ -680,6 +679,10 @@ const handleClick = (tabName: TabPaneName) => {
 }
 const relationChartRef = ref()
 const operation = (cmd: string, data: BusiTreeNode, nodeType: string) => {
+  if (cmd === 'move') {
+    moveDialog.value?.open('dataset', data, originResourceTree.value)
+    return
+  }
   if (cmd === 'copy') {
     if (isDataEaseBi.value) {
       embedded.clearState()
@@ -922,8 +925,7 @@ const getMenuList = (val: boolean, data?: any) => {
         }
       ].concat(menuList)
   return list.filter(item => {
-    if (disabledMove.value && item.command === 'move') return false
-    if (data?.orgRoot && item.command === 'move') return false
+    if (item.command === 'move') return canOfferMove(data, !appStore.getXpackValid)
     return true
   })
 }
@@ -1368,6 +1370,7 @@ const proxyAllowDrop = throttle((arg1, arg2) => {
       </el-table-column>
     </el-table>
   </el-drawer>
+  <ResourceMoveDialog ref="moveDialog" @moved="getData()" @refresh="getData()" />
 </template>
 
 <style lang="less" scoped>

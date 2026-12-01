@@ -1,5 +1,6 @@
 package io.dataease.api.dataset.union;
 
+import io.dataease.resource.move.ResourceMoveOptions;
 import io.dataease.api.chart.dto.DeSortField;
 import io.dataease.api.dataset.dto.DatasetNodeDTO;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
@@ -12,7 +13,7 @@ import java.util.Map;
  * @Author Junjun
  */
 @Data
-public class DatasetGroupInfoDTO extends DatasetNodeDTO {
+public class DatasetGroupInfoDTO extends DatasetNodeDTO implements ResourceMoveOptions {
     private List<UnionDTO> union;// 关联数据集
 
     private List<DeSortField> sortFields;// 自定义排序（如仪表板查询组件）
@@ -33,4 +34,11 @@ public class DatasetGroupInfoDTO extends DatasetNodeDTO {
     private Long previewFieldId;
 
     private Boolean isCross;
+
+    private Boolean keepUser;
+    private Boolean keepRole;
+    private Boolean cascade;
+    private Long expectedTargetOrgId;
+    private Long expectedSourcePid;
+    private Long expectedSourceOrgId;
 }

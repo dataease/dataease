@@ -27,6 +27,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
@@ -54,7 +55,7 @@ public class ShareTicketManage {
         return coreShareTicketRepository.findOne(spec).orElse(null);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public String saveTicket(TicketCreator creator) {
         String uuid = creator.getUuid();
         if (StringUtils.isBlank(uuid)) {

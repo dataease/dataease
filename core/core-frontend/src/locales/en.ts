@@ -1,4 +1,11 @@
 export default {
+  resource_move: {
+    keep_user: 'Keep direct user permissions',
+    keep_role: 'Keep direct role permissions',
+    cascade: 'Apply these choices to all descendants',
+    subtree: 'All subfolders and resources move with this folder.',
+    refresh: 'Refresh the resource list and select the destination again.'
+  },
   ai_conversation: {
     model_request_limit:
       'This answer used {used} model requests and reached its limit of {limit}. No further request can be sent.',

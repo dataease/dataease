@@ -1,5 +1,6 @@
 package io.dataease.api.spreadsheet.dto;
 
+import io.dataease.resource.move.ResourceMoveOptions;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
@@ -8,7 +9,7 @@ import java.io.Serializable;
 
 @Schema(description = "电子表格编辑DTO")
 @Data
-public class SpreadsheetEditor implements Serializable {
+public class SpreadsheetEditor implements Serializable, ResourceMoveOptions {
 
     @Serial
     private static final long serialVersionUID = 1L;
@@ -42,4 +43,11 @@ public class SpreadsheetEditor implements Serializable {
 
     @Schema(description = "组织根节点")
     private Boolean orgRoot;
+
+    private Boolean keepUser;
+    private Boolean keepRole;
+    private Boolean cascade;
+    private Long expectedTargetOrgId;
+    private Long expectedSourcePid;
+    private Long expectedSourceOrgId;
 }
