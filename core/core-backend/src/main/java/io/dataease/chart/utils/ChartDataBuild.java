@@ -445,7 +445,7 @@ public class ChartDataBuild {
         return map;
     }
 
-    public static Map<String, Object> transQuadrantData(List<ChartViewFieldDTO> xAxis, List<ChartViewFieldDTO> yAxis, ChartViewDTO view, List<String[]> data, List<ChartViewFieldDTO> extBubble, boolean isDrill) {
+    public static Map<String, Object> transQuadrantData(List<ChartViewFieldDTO> xAxis, List<ChartViewFieldDTO> yAxis, ChartViewDTO view, List<String[]> data, List<ChartViewFieldDTO> extBubble, List<ChartViewFieldDTO> extColor, boolean isDrill) {
         Map<String, Object> map = new HashMap<>();
 
         List<AxisChartDataAntVDTO> dataList = new ArrayList<>();
@@ -465,7 +465,7 @@ public class ChartDataBuild {
                 }
             }
 
-            // yAxis 已包含气泡大小和提示字段，不能重复计入气泡列，否则动态提示索引会越界
+            // yAxis 已包含气泡大小、明暗和提示字段，按总列数定位末尾的动态提示
             int size = xAxis.size() + yAxis.size();
             int extSize = view.getExtLabel().size() + view.getExtTooltip().size();
 
@@ -516,6 +516,17 @@ public class ChartDataBuild {
                     quotaList.add(bubbleQuotaDTO);
                 } catch (Exception e) {
                     axisChartDataDTO.setPopSize(new BigDecimal(0));
+                }
+            }
+            if (!extColor.isEmpty()) {
+                var lightnessIndex = vIndex + 1 + extBubble.size();
+                ChartQuotaDTO lightnessQuota = new ChartQuotaDTO();
+                lightnessQuota.setId(extColor.getFirst().getId());
+                quotaList.add(lightnessQuota);
+                try {
+                    axisChartDataDTO.setLightness(StringUtils.isEmpty(row[lightnessIndex]) ? null : new BigDecimal(row[lightnessIndex]));
+                } catch (NumberFormatException e) {
+                    axisChartDataDTO.setLightness(null);
                 }
             }
             buildDynamicValue(view, axisChartDataDTO, row, size, extSize);

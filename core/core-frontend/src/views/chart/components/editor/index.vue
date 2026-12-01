@@ -558,6 +558,8 @@ const quotaItemRemove = item => {
     axis = view.value.extTooltip.splice(item.index, 1)
   } else if (item.removeType === 'extBubble') {
     axis = view.value.extBubble.splice(item.index, 1)
+  } else if (item.removeType === 'extColor') {
+    axis = view.value.extColor.splice(item.index, 1)
   }
   useEmitt().emitter.emit('removeAxis', { axisType, axis, editType: 'remove' })
 }
@@ -805,7 +807,10 @@ const addAxis = (e, axis: AxisType) => {
       }
       typeValid = valid
     }
-  } else if (view.value.type === 'box-plot' && axis === 'yAxis') {
+  } else if (
+    (view.value.type === 'box-plot' && axis === 'yAxis') ||
+    (view.value.type === 'quadrant' && axis === 'extColor')
+  ) {
     const list = view.value[axis]
     typeValid = dragCheckType(list, type)
     if (list?.length) {
@@ -1131,7 +1136,12 @@ const onTypeChange = (render, type) => {
       // check type
       if (type) {
         for (let i = axisArr.length - 1; i >= 0; i--) {
-          if (axisArr[i].groupType !== type) {
+          if (
+            axisArr[i].groupType !== type ||
+            (view.value.type === 'quadrant' &&
+              axis === 'extColor' &&
+              (![2, 3].includes(axisArr[i].deType) || axisArr[i].originName === '*'))
+          ) {
             const [axis] = axisArr.splice(i, 1)
             removedAxis.push(axis)
           }
@@ -1603,6 +1613,9 @@ const saveQuotaFilter = () => {
   } else if (state.quotaItem.filterType === 'quotaExt') {
     view.value.yAxisExt[state.quotaItem.index].filter = state.quotaItem.filter
     view.value.yAxisExt[state.quotaItem.index].logic = state.quotaItem.logic
+  } else if (state.quotaItem.filterType === 'extColor') {
+    view.value.extColor[state.quotaItem.index].filter = state.quotaItem.filter
+    view.value.extColor[state.quotaItem.index].logic = state.quotaItem.logic
   }
   closeQuotaFilter()
 }
@@ -1715,6 +1728,9 @@ const saveQuotaEditCompare = () => {
     view.value.yAxis[state.quotaItemCompare.index].compareCalc = state.quotaItemCompare.compareCalc
   } else if (state.quotaItemCompare.calcType === 'quotaExt') {
     view.value.yAxisExt[state.quotaItemCompare.index].compareCalc =
+      state.quotaItemCompare.compareCalc
+  } else if (state.quotaItemCompare.calcType === 'extColor') {
+    view.value.extColor[state.quotaItemCompare.index].compareCalc =
       state.quotaItemCompare.compareCalc
   } else if (state.quotaItemCompare.calcType === 'extLabel') {
     view.value.extLabel[state.quotaItemCompare.index].compareCalc =
@@ -2683,7 +2699,10 @@ const chartStyleScroll = (val: any) => {
                           </div>
                         </el-row>
 
-                        <el-row v-if="showAxis('extColor')" class="padding-lr drag-data">
+                        <el-row
+                          v-if="view.type !== 'quadrant' && showAxis('extColor')"
+                          class="padding-lr drag-data"
+                        >
                           <div class="form-draggable-title">
                             <span>
                               {{ chartViewInstance.axisConfig.extColor.name }}
@@ -3301,6 +3320,75 @@ const chartStyleScroll = (val: any) => {
                               </template>
                             </draggable>
                             <drag-placeholder :drag-list="view.extBubble" />
+                          </div>
+                        </el-row>
+
+                        <!-- 明暗指标 -->
+                        <el-row
+                          v-if="view.type === 'quadrant' && showAxis('extColor')"
+                          class="padding-lr drag-data"
+                        >
+                          <div class="form-draggable-title">
+                            <span>
+                              {{ chartViewInstance.axisConfig.extColor.name }}
+                              <i
+                                v-if="!chartViewInstance.axisConfig.extColor?.allowEmpty"
+                                class="required"
+                              ></i>
+                            </span>
+                            <el-tooltip
+                              :effect="toolTip"
+                              placement="top"
+                              :content="t('common.delete')"
+                            >
+                              <el-icon
+                                class="remove-icon"
+                                :class="{ 'remove-icon--dark': themes === 'dark' }"
+                                size="14px"
+                                @click="removeItems('extColor')"
+                              >
+                                <Icon class-name="inner-class" name="icon_delete-trash_outlined"
+                                  ><icon_deleteTrash_outlined class="svg-icon inner-class"
+                                /></Icon>
+                              </el-icon>
+                            </el-tooltip>
+                          </div>
+                          <div
+                            class="qw"
+                            @drop="$event => drop($event, 'extColor')"
+                            @dragenter="dragEnter"
+                            @dragover="$event => dragOver($event)"
+                          >
+                            <draggable
+                              :list="view.extColor"
+                              :move="onMove"
+                              item-key="id"
+                              group="drag"
+                              animation="300"
+                              class="drag-block-style"
+                              :class="{ dark: themes === 'dark' }"
+                              @add="addExtColor"
+                              @change="e => onAxisChange(e, 'extColor')"
+                            >
+                              <template #item="{ element, index }">
+                                <quota-item
+                                  :dimension-data="state.dimension"
+                                  :quota-data="state.quota"
+                                  :chart="view"
+                                  :item="element"
+                                  :index="index"
+                                  :themes="props.themes"
+                                  type="extColor"
+                                  @onQuotaItemChange="item => quotaItemChange(item, 'extColor')"
+                                  @onQuotaItemRemove="quotaItemRemove"
+                                  @onNameEdit="showRename"
+                                  @editItemFilter="showQuotaEditFilter"
+                                  @editItemCompare="showQuotaEditCompare"
+                                  @editSortPriority="editSortPriority"
+                                />
+                              </template>
+                            </draggable>
+                            <drag-placeholder :themes="themes" :drag-list="view.extColor" />
                           </div>
                         </el-row>
 
