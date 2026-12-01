@@ -4,11 +4,11 @@
 
 ### BUFFER
 
-`BUFFER`
+与 `ST_BUFFER` 等价。参数写法 `BUFFER(g1,r)`。
 
 ### CONVEXHULL
 
-`CONVEXHULL`
+与 `ST_CONVEXHULL` 等价。参数写法 `CONVEXHULL(g)`。
 
 ### GEOMETRYCOLLECTION
 
@@ -42,7 +42,7 @@
 
 ### PointOnSurface
 
-`PointOnSurface`
+与 `ST_PointOnSurface` 等价。参数写法 `PointOnSurface(g)`。
 
 ### ST_BUFFER
 

@@ -12,7 +12,7 @@
 
 ### SUBSTR
 
-`SUBSTR`
+与 `SUBSTRING` 等价。参数写法 `SUBSTR(str,pos), `。
 
 ### SUBSTRING
 

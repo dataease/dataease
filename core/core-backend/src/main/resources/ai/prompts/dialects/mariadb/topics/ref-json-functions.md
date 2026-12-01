@@ -4,7 +4,7 @@
 
 ### JSONPath Expressions
 
-`JSONPath Expressions`
+路径以 $ 表示根，$.city 取一个对象属性，$[0] 取首个数组元素。不同函数对多匹配和空匹配的返回行为不同。
 
 ### JSON_ARRAY
 
@@ -140,7 +140,7 @@
 
 ### JSON_PRETTY
 
-`JSON_PRETTY`
+JSON_DETAILED(document) 的别名，用于格式化 JSON 文本；不改变 JSON 值。
 
 ### JSON_QUERY
 

@@ -36,7 +36,7 @@
 
 ### NVL
 
-`NVL`
+NVL(expr, fallback) 是 IFNULL 的别名，原值非空时保留，例如 NVL(NULL, 7) 返回 7。
 
 ### NVL2
 

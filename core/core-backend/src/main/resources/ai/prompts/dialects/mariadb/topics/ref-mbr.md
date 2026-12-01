@@ -4,7 +4,7 @@
 
 ### MBR Definition
 
-`MBR Definition`
+MBR 是包含几何对象的最小外接矩形；矩形关系成立不保证两个几何对象自身相交。
 
 ### MBRContains
 
