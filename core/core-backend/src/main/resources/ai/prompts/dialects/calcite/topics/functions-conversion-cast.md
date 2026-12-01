@@ -2,9 +2,6 @@
 
 > 转换类型、选择空值替代、比较行内多个值或取当前上下文；CAST、COALESCE、CURRENT_CATALOG、CURRENT_PATH、CURRENT_ROLE、CURRENT_SCHEMA、CURRENT_USER、DECODE、GREATEST时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## CAST
 
 使用 CAST(value AS type)，目标类型决定返回类型；不合法的转换会失败。

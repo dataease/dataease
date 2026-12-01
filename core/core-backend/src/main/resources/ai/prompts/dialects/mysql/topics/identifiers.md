@@ -6,6 +6,3 @@
 
 给库、表、列分别加引号，如 `` `sales`.`orders`.`order` ``。名称内含反引号时写两次。双引号仅在 ANSI_QUOTES
 模式下用于标识符。
-
-MySQL 8.0.46 · 2026-12-01。
-[标识符](https://dev.mysql.com/doc/refman/8.0/en/identifiers.html)

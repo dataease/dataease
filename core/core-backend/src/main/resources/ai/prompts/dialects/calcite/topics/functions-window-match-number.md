@@ -2,9 +2,6 @@
 
 > 排序编号、访问相邻行、计算累积分布或使用匹配模式；MATCH_NUMBER、NEXT、NTH_VALUE、NTILE、PERCENTILE_CONT、PERCENTILE_DISC、PERCENT_RANK、PREV、RANK时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## MATCH_NUMBER
 
 返回分区内的匹配编号（BIGINT）。

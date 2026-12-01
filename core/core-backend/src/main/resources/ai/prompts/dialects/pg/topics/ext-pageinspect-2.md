@@ -70,5 +70,3 @@
 - `tuple_data_split(rel_oid oid, t_data bytea, t_infomask integer, t_infomask2 integer, t_bits text, do_detoast boolean) → bytea[]`
 
 例如 `SELECT cardinality(tuple_data_split('demo_heap'::regclass,h.t_data,h.t_infomask,h.t_infomask2,h.t_bits,false)) FROM heap_page_items(get_raw_page('demo_heap',0)) h WHERE h.lp_flags=1 LIMIT 1`。返回该普通元组包含的属性数。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/pageinspect.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/pageinspect)

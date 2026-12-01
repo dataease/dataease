@@ -29,7 +29,3 @@
   `UTC_TIME[(fsp)]`、`UTC_TIMESTAMP[(fsp)]` 为 UTC 的日期、TIME、DATETIME。
   `SYSDATE([fsp])` 一般在函数执行时取值，取决于 sysdate-is-now 配置。fsp=0..6，如
   `SELECT NOW(3), UTC_TIMESTAMP(3)` 得同一语句时刻在两个时区的毫秒表示。
-
-MySQL 8.0.46 · 2026-12-01。
-[date-and-time-functions](https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html)
-[expressions](https://dev.mysql.com/doc/refman/8.0/en/expressions.html)

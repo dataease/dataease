@@ -2,9 +2,6 @@
 
 > 检索集合元素、按位置访问、转换或合并集合。查 ARRAY、ARRAYS_OVERLAP、ARRAYS_ZIP、ARRAY_APPEND、ARRAY_COMPACT、ARRAY_CONCAT、ARRAY_CONTAINS、ARRAY_DISTINCT、ARRAY_EXCEPT时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## ARRAY
 
 构造数组，注意函数形式与方括号构造器的差异。

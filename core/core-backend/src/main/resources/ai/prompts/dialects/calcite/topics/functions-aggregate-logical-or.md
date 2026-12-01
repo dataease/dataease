@@ -2,9 +2,6 @@
 
 > 汇总度量、计算分位数或统计组内样本；LOGICAL_OR、MAX、MAX_BY、MIN、MIN_BY、MODE、REGR_COUNT、REGR_SXX、REGR_SYY时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## LOGICAL_OR
 
 聚合布尔值，检查有效输入是否至少一个为真。

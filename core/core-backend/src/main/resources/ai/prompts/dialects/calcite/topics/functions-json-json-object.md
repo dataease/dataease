@@ -2,9 +2,6 @@
 
 > 构造或提取 JSON、遍历路径、处理 XML 表达式；JSON_OBJECT、JSON_OBJECTAGG、JSON_PRETTY、JSON_QUERY、JSON_REMOVE、JSON_REPLACE、JSON_SET、JSON_STORAGE_SIZE、JSON_TYPE时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## JSON_OBJECT
 
 由表达式构造 JSON 数组或键值对象；核对空值子句。

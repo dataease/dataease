@@ -2,8 +2,7 @@
 
 > 查询 JDBC 花括号写法、核对 文本 转义名、参数或返回类型时读。
 
-在 DataEase Calcite 1.35.40-de 直接执行以下表达式。JDBC 转义以花括号包住 fn 和调用。示例按单行常量求值，数据库身份、
-当前时间以及随机值依运行环境而变。
+JDBC 转义写作 `{fn 函数名(参数)}`。
 
 - `{fn ASCII(string)}`。例 `{fn ASCII('abc')}` → `97`（INTEGER）。
 - `{fn CHAR(integer)}`。例 `{fn CHAR(2)}` → `单个控制字符`（CHAR）。
@@ -31,6 +30,3 @@
 - `{fn REPEAT('ab',2)}` 重复字符指定次数。实测得到 `abab`（VARCHAR）。
 - `{fn DIFFERENCE('Smith','Smyth')}` 比较两个文本的语音编码。实测得到 `4`（INTEGER）。
 - `{fn SPACE(3)}` 生成指定数量的空格。实测得到 `'   '`（VARCHAR）。
-
-[Apache Calcite 1.35.0 JDBC 转义参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#jdbc-function-escape)
-。核对日期 2026-12-01。

@@ -22,5 +22,3 @@
 - `interval <-> interval → interval`　标量绝对距离。
 
 例如 `SELECT 8::bigint <-> 2::bigint` 得到 `6`。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/btree-gist.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/btree_gist)

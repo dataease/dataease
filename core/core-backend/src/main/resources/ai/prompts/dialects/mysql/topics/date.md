@@ -9,6 +9,3 @@
 
 Unix 时间戳转换为日期时间时，秒用 `FROM_UNIXTIME(timestamp_column)`，
 毫秒用 `FROM_UNIXTIME(timestamp_column / 1000)`。单位未知时先确认单位。
-
-MySQL 8.0.46 · 2026-12-01。
-[日期与时间函数](https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html)

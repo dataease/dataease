@@ -2,9 +2,6 @@
 
 > 汇总度量、计算分位数或统计组内样本；BIT_OR、BIT_XOR、BOOL_AND、BOOL_OR、COLLECT、COUNT、COUNTIF、COVAR_POP、COVAR_SAMP时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## BIT_OR
 
 按位或聚合所有非空输入。接受整数或二进制，返回同类结果；没有非空输入时返回 NULL。
@@ -57,7 +54,7 @@ COUNT(*) 计行数，COUNT(x) 只计非空值，COUNT(DISTINCT x) 去重。空�
 `COUNT(value [, value]*) OVER window`；`COUNT(*) OVER window`。
 
 实测 `SELECT COUNT(DISTINCT x) OVER(ORDER BY x) FROM (VALUES(1),(2)) AS t(x)`
-按已排序的行累计去重计数，结果 1、2（BIGINT）；相同写法在上游手册的未实现列表中。
+按已排序的行累计去重计数，结果 1、2（BIGINT）。
 
 ## COUNTIF
 

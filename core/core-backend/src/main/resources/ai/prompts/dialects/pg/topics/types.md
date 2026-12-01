@@ -11,5 +11,3 @@ point、line、lseg、box、path、polygon、circle 是平面几何类型。inet
 用户定义 enum 的比较按声明顺序。domain 继承基础类型并附加约束。复合类型按字段访问。每个具体类型可对应数组类型。内置范围 int4range/int8range/numrange/daterange/tsrange/tstzrange 接收同型上下界及可选边界字符串，默认左闭右开。相应 int4multirange/int8multirange/nummultirange/datemultirange/tsmultirange/tstzmultirange 保存不连续区间。OID 别名 regclass、regprocedure、regtype 等在名称解析时读取目录。anyelement/anyarray/anyrange 要求同族类型一致。anycompatible 族尝试归并为共同类型。record 带结构信息。internal、cstring、触发器等伪类型由数据库内部调用。
 
 `SELECT upper(daterange(DATE '2025-03-01', DATE '2025-04-01'))` 得到 2025-04-01，边界当天不属于该区间。
-
-PostgreSQL 17.12，2026-12-01 核对。[类型总表](https://www.postgresql.org/docs/17/datatype.html) · [范围](https://www.postgresql.org/docs/17/rangetypes.html) · [类型转换](https://www.postgresql.org/docs/17/typeconv.html)

@@ -39,11 +39,3 @@
 bbox/短或长 CRS。`ST_GeomFromGeoJSON(json[,options[,srid]])` 返回几何，默认 SRID 4326，
 options 控制高维坐标拒绝或截为二维。`ST_AsGeoJSON(Point(2,4),2)` 表示 type=Point、
 coordinates=[2,4]。SQL NULL 和非法几何、未知 SRS、类型不符可导致不同的 NULL 或报错，需按各函数及实际输入核对。
-
-MySQL 8.0.46 · 2026-12-01。
-[gis-mysql-specific-functions](https://dev.mysql.com/doc/refman/8.0/en/gis-mysql-specific-functions.html)
-[gis-wkt-functions](https://dev.mysql.com/doc/refman/8.0/en/gis-wkt-functions.html)
-[gis-wkb-functions](https://dev.mysql.com/doc/refman/8.0/en/gis-wkb-functions.html)
-[gis-format-conversion-functions](https://dev.mysql.com/doc/refman/8.0/en/gis-format-conversion-functions.html)
-[spatial-geojson-functions](https://dev.mysql.com/doc/refman/8.0/en/spatial-geojson-functions.html)
-[gis-data-formats](https://dev.mysql.com/doc/refman/8.0/en/gis-data-formats.html)

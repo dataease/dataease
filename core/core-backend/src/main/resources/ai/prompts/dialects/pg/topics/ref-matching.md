@@ -17,5 +17,3 @@ LIKE 的 % 跨零或多个字符，_ 匹配一个字符，ILIKE 用当前区域�
 - `text ~* text → boolean`
 - `text !~ text → boolean`
 - `text !~* text → boolean`
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-matching.html)

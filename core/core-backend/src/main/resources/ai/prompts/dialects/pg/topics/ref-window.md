@@ -139,5 +139,3 @@ percent_rank / cume_dist，分别给出 (rank-1)/(行数-1) 和截至本同伴�
 - `row_number() OVER (…) → bigint`
 
 例如 `SELECT row_number() OVER (ORDER BY v) FROM (VALUES (10),(10),(20)) AS t(v)`。该样例得到 `1、2、3`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-window.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

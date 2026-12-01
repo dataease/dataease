@@ -2,9 +2,6 @@
 
 > 汇总度量、计算分位数或统计组内样本；SINGLE_VALUE、SOME、STDDEV、STDDEV_POP、STDDEV_SAMP、STRING_AGG、SUM、VARIANCE、VAR_POP时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## SINGLE_VALUE
 
 用于标量子查询内部的单行约束；组内至少两行就可能失败，即使值相等。生成用户查询时优先直接写标量子查询。

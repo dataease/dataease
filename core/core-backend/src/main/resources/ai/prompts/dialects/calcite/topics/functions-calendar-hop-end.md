@@ -2,9 +2,6 @@
 
 > 解析或格式化时间、按日历计算、换算纪元数值；HOP_END、HOP_START、HOUR、LAST_DAY、LOCALTIME、LOCALTIMESTAMP、MINUTE、MONTH、MONTHNAME时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## HOP_END
 
 建立滚动、滑动或会话时间窗口，或读取相应的开始、结束边界；要求匹配的分组或表函数上下文。

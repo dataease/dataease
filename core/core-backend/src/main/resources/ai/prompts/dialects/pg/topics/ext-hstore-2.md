@@ -47,5 +47,3 @@
 - `hstore || hstore → hstore`　拼接。
 
 例如 `SELECT hstore('qty','8') || hstore('qty','8')` 得到 `"qty"=>"8"`。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/hstore.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/hstore)

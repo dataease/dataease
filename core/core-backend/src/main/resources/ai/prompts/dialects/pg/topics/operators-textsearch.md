@@ -97,5 +97,3 @@
 - `tsquery || tsquery → tsquery`　合成 OR 查询。
 
 例如 `SELECT to_tsvector('simple','red pen') || to_tsvector('simple','red pen')` 得到 `'pen':2,4 'red':1,3`。
-
-PostgreSQL 17.12，2026-12-01 核对。[运算符目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_operator.dat) · [表达式](https://www.postgresql.org/docs/17/sql-expressions.html)

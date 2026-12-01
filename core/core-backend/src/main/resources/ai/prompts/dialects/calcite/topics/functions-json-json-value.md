@@ -2,9 +2,6 @@
 
 > 构造或提取 JSON、遍历路径、处理 XML 表达式，或查询 JSON_VALUE、XMLTRANSFORM 时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## JSON_VALUE
 
 取路径处的标量，默认字符结果，可用 RETURNING 指定 SQL 类型；ON EMPTY 处理未命中，ON ERROR 处理错误。

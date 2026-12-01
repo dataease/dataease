@@ -21,8 +21,3 @@ FROM orders ORDER BY id LIMIT 2 OFFSET 2
 排序方向与比较方向一致。混合升降序时拆开各键的比较条件。MySQL ASC 把 NULL 放在前面，DESC 放在后面。要让升序的 NULL 排后可用
 `ORDER BY amount IS NULL, amount, id`。8.0 不提供 FETCH FIRST、TOP 或 LIMIT WITH TIES。
 按业务规则保留并列名次可用内层 RANK 再在外层筛选。
-
-MySQL 8.0.46 · 2026-12-01。
-[select](https://dev.mysql.com/doc/refman/8.0/en/select.html)
-[limit-optimization](https://dev.mysql.com/doc/refman/8.0/en/limit-optimization.html)
-[row-subqueries](https://dev.mysql.com/doc/refman/8.0/en/row-subqueries.html)

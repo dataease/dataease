@@ -21,6 +21,26 @@
   isKeyword / isReservedWord 与上游关键字表。reserved 表示保留字，keyword 表示其余关键字，absent
   表示宿主未将它登记为该词类。
 
+## 运行时专题的手册出处
+
+`execution-scope` 对应上面的固定版本手册与宿主连接实现。其余专题按章节定位，单个调用形式的原文行号见下方行索引的 `reference` 记录。
+
+| 专题 ID | Apache Calcite 1.35.0 手册章节 |
+| --- | --- |
+| `functions-*`、`predicate-operators` | [运算符与函数](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions) |
+| `from-joins`、`grouping-and-sets`、`pagination`、`pivot-and-pattern` | [查询语法](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#grammar) |
+| `pivot-and-pattern` 的行模式 | [MATCH_RECOGNIZE](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#match_recognize) |
+| `jdbc-*` | [JDBC 转义函数](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#jdbc-function-escape) |
+| `identifiers` | [标识符](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#identifiers) |
+| `types-and-literals` | [数据类型](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#data-types) |
+| `type-coercion` | [类型转换](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#type-conversion) |
+| `collection-operators` | [集合和构造器](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#value-constructors) |
+| `date` | [日期时间函数](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#datetime-functions) |
+| `window-patterns` | [窗口函数](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#window-functions) |
+| `sql-json` | [JSON 函数](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#json-functions) |
+
+`grouping-and-sets` 中的聚合函数同时参照运算符与函数章节。手册将窗口内的 `COUNT(DISTINCT …)` 列为未实现，DataEase 打包版本的成功样本见 `reference/L1982`。
+
 ## 来源与数量
 
 | 来源 | 行数 | 含义 |

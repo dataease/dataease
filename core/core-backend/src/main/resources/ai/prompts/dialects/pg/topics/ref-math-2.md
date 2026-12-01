@@ -288,5 +288,3 @@ gcd / lcm，分别求最大公因数、最小公倍数。
 - `sqrt(numeric) → numeric`
 
 例如 `sqrt(81::numeric)`。该样例得到 `9.000000000000000`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-math.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

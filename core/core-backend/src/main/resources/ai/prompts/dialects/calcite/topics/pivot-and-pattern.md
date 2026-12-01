@@ -33,9 +33,3 @@ MATCH_RECOGNIZE (ORDER BY x MEASURES LAST(A.x) AS m
   ONE ROW PER MATCH AFTER MATCH SKIP PAST LAST ROW
   PATTERN (A+) DEFINE A AS A.x>0)
 ```
-
-来源为
-[Calcite 1.35.0 查询语法](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#grammar)
-和
-[行模式语法](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#match_recognize)
-。宿主版本 1.35.40-de，核对日期 2026-12-01。

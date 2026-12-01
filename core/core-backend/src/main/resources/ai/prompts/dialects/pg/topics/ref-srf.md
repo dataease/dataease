@@ -41,5 +41,3 @@
 - `generate_subscripts(anyarray, integer, boolean) → SETOF integer`
 
 例如 `SELECT * FROM generate_subscripts(ARRAY[5,8],1,true)`。该样例得到 `2、1`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-srf.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

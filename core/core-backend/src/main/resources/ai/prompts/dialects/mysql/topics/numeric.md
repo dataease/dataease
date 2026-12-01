@@ -20,8 +20,3 @@
   `WHERE RAND() < 0.05`。`CRC32(s)` 对字节串给出 32 位无符号校验值，用于检测变化。
   `CONV(n,from_base,to_base)` 将整数或数字串转成目标进制文本，基数绝对值 2 到 36，负目标基数表示有符号换算。
   `CONV('1F',16,10)` 返回文本 '31'。
-
-MySQL 8.0.46 · 2026-12-01。
-[mathematical-functions](https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html)
-[arithmetic-functions](https://dev.mysql.com/doc/refman/8.0/en/arithmetic-functions.html)
-[precision-math-rounding](https://dev.mysql.com/doc/refman/8.0/en/precision-math-rounding.html)

@@ -31,12 +31,3 @@ LIKE、REGEXP、IN）、BETWEEN/CASE、NOT、AND、XOR、OR。模式会移动 NO
 - `GREATEST(a,b,...)`、`LEAST(a,b,...)` 取同一行的最大/最小值，任一参数 NULL 即 NULL。
   可比较数或按排序规则比较文本。`INTERVAL(x,k1,k2,...)` 统计 x 已跨过的有序升序边界数，x 为 NULL 得 −1，如
   `INTERVAL(18,10,20,30)` 得 1。它与日期的 INTERVAL 数量单位语法各自独立。
-
-MySQL 8.0.46 · 2026-12-01。
-[comparison-operators](https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html)
-[logical-operators](https://dev.mysql.com/doc/refman/8.0/en/logical-operators.html)
-[bit-functions](https://dev.mysql.com/doc/refman/8.0/en/bit-functions.html)
-[arithmetic-functions](https://dev.mysql.com/doc/refman/8.0/en/arithmetic-functions.html)
-[flow-control-functions](https://dev.mysql.com/doc/refman/8.0/en/flow-control-functions.html)
-[operator-precedence](https://dev.mysql.com/doc/refman/8.0/en/operator-precedence.html)
-[assignment-operators](https://dev.mysql.com/doc/refman/8.0/en/assignment-operators.html)

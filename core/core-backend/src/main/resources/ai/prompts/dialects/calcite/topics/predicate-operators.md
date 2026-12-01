@@ -35,7 +35,3 @@ NULL。
 SELECT (DATE '2024-01-01', DATE '2024-01-15') OVERLAPS
        (DATE '2024-01-04', INTERVAL '2' DAY)
 ```
-
-来源为
-[Calcite 1.35.0 运算符](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-。宿主版本 1.35.40-de，核对日期 2026-12-01。

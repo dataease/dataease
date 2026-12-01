@@ -28,7 +28,3 @@ ORDER BY l.id
 / SYSTEM 根据表和适配器进行抽样，REPEATABLE(seed) 的可重现性也取决于实现。
 `table FOR SYSTEM_TIME AS OF t` 需要支持历史快照的表。EXTEND 的附加列声明要求允许该功能的一致性级别；
 查询可用字段以实际画布元数据为准。
-
-依据为
-[Calcite 1.35.0 Grammar](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#grammar)
-。宿主基线 1.35.40-de，检索日期 2026-12-01。

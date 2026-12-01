@@ -314,5 +314,3 @@ erf / erfc，分别计算高斯误差函数及其补函数。
 - `exp(numeric) → numeric`
 
 例如 `exp(2)`。该样例得到 `7.38905609893065`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-math.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

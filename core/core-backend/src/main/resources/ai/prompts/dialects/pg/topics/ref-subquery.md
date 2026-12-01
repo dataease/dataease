@@ -18,5 +18,3 @@ EXISTS 检查是否有行。= ANY 等价于 IN。ALL 遇空集为真。NOT IN �
 - `expression operator ALL(subquery)`
 - `row_constructor operator ALL(subquery)`
 - `row_constructor operator(subquery)`
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-subquery.html)

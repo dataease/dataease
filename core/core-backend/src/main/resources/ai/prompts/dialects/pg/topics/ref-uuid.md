@@ -39,5 +39,3 @@ gen_random_uuid 为核心。uuid-ossp 提供额外算法，需要在该数据库
 - `uuid_extract_version(uuid) → smallint`
 
 例如 `uuid_extract_version('2f60a6fa-2133-48d1-81b7-5bf861bde123'::uuid)`。该样例得到 `4`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-uuid.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

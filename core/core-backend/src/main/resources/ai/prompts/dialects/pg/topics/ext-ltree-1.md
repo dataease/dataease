@@ -207,5 +207,3 @@
 - `lquery ^~ ltree[] → boolean`　同 ~ 层级匹配，不利用索引。
 
 例如 `SELECT 'sales.eu'::ltree ^~ 'sales.*'::lquery` 得到 `t`。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/ltree.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/ltree)

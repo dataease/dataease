@@ -35,7 +35,7 @@ timestamp 不含时区，timestamptz 按会话时区显示。AT TIME ZONE 对无
 - `localtime → time`
 - `localtime(integer) → time`
 
-例如 `localtime`。该样例得到 `03:59:10.37126`。
+例如 `localtime` 返回事务开始时的会话当地时间，类型为 time without time zone。
 
 ## localtimestamp
 
@@ -44,7 +44,7 @@ timestamp 不含时区，timestamptz 按会话时区显示。AT TIME ZONE 对无
 - `localtimestamp → timestamp`
 - `localtimestamp(integer) → timestamp`
 
-例如 `localtimestamp`。该样例得到 `2026-12-01 03:59:10.371401`。
+例如 `localtimestamp` 返回事务开始时的会话当地日期和时间，类型为 timestamp without time zone。
 
 ## make_date
 
@@ -198,5 +198,3 @@ Unix 纪元起经过的秒数转带时区时间戳。
 - `timestamp - timestamp → interval`
 - `interval * double precision → interval`
 - `interval / double precision → interval`
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-datetime.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

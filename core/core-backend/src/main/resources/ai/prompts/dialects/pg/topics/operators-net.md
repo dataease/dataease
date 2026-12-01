@@ -121,5 +121,3 @@ inet 可包含主机位，cidr 输入须符合网络边界。IPv4 与 IPv6 的�
 - `~ macaddr8 → macaddr8`　逐位取反。
 
 例如 `SELECT ~ inet '192.0.2.4/24'` 得到 `63.255.253.251/24`。
-
-PostgreSQL 17.12，2026-12-01 核对。[运算符目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_operator.dat) · [表达式](https://www.postgresql.org/docs/17/sql-expressions.html)

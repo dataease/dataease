@@ -11,5 +11,3 @@ GROUP BY ROLLUP(region) ORDER BY total,region
 ```
 
 地区小计为 2、4，总计为 6。count(*) 计行，count(x) 只计非空值。大多数普通聚合在零个输入时返回 NULL，count 为 0。需要有序聚合时用 `string_agg(x, ',' ORDER BY id)`。使用 DISTINCT 时，聚合内排序表达式须满足对应限制。`percentile_cont(0.5) WITHIN GROUP (ORDER BY x)` 可插值，percentile_disc 选真实输入值。普通聚合加 OVER 可成为窗口聚合。
-
-PostgreSQL 17.12，2026-12-01 核对。[聚合表达式](https://www.postgresql.org/docs/17/sql-expressions.html) · [分组](https://www.postgresql.org/docs/17/queries-table-expressions.html)

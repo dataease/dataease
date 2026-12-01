@@ -137,5 +137,3 @@
 - `query_int ~~ integer[] → boolean`　query_int 匹配数组。
 
 例如 `SELECT '2 & 4'::query_int ~~ ARRAY[2,4]` 得到 `t`。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/intarray.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/intarray)

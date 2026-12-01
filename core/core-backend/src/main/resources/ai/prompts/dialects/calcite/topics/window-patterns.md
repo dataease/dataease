@@ -31,7 +31,3 @@ SELECT * FROM TABLE(
 HOP 的三个必需参数在表输入后依次是时间列描述、滑动步长、窗口长度；步长为一小时且窗长两小时时，这条事件进入两个窗口。SESSION 可在时间列描述后传
 DESCRIPTOR(k) 和空闲间隔，对同键事件分会话。普通维表、流输入及可下推调用的能力各异。WINDOW_START、WINDOW_END
 属于表函数输出时要引用真实列；分组辅助函数 TUMBLE_START、HOP_END 等需要对应的分组调用。
-
-依据为
-[Calcite 1.35.0 窗口及表函数](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#window-functions)
-。宿主 1.35.40-de，检索日期 2026-12-01。

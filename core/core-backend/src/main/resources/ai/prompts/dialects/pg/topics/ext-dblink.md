@@ -70,5 +70,3 @@
 - `dblink_is_busy(text) → integer`
 
 例如 `SELECT dblink_is_busy('report_link')`。已有连接空闲时为 0，异步结果仍在等待时为 1。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/dblink.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/dblink)

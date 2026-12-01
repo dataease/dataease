@@ -123,5 +123,3 @@ bit_length / length / octet_length，前两者返回位数，octet_length 向上
 - `~ bit → bit`
 - `bit << integer → bit`
 - `bit >> integer → bit`
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-bitstring.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

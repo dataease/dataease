@@ -28,7 +28,3 @@ SELECT。遇零月/零日、缺失日期，部分函数返回 0，要求完整�
   `FROM_UNIXTIME(1704067200000/1000)` 在 UTC 为 2024-01-01 00:00:00。夏令时可能使反向换算不唯一。
   `CONVERT_TZ(dt,from_tz,to_tz)` 返回目标墙钟时间，固定偏移可用 '+00:00'。命名时区依赖已装载的系统时区表，无效参数可得
   NULL。
-
-MySQL 8.0.46 · 2026-12-01。
-[date-and-time-functions](https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html)
-[time-zone-support](https://dev.mysql.com/doc/refman/8.0/en/time-zone-support.html)

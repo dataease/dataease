@@ -2,8 +2,7 @@
 
 > 查询 JDBC 花括号写法、核对 时间 转义名、参数或返回类型时读。
 
-在 DataEase Calcite 1.35.40-de 直接执行以下表达式。JDBC 转义以花括号包住 fn 和调用。示例按单行常量求值，数据库身份、
-当前时间以及随机值依运行环境而变。
+JDBC 转义写作 `{fn 函数名(参数)}`。
 
 - `{fn CURDATE()}`。例 `{fn CURDATE()}` → `随环境或求值时刻而变`（DATE）。
 - `{fn CURTIME()}`。例 `{fn CURTIME()}` → `随环境或求值时刻而变`（TIME）。
@@ -39,6 +38,3 @@
   按源时区和目标时区换算时间。样本校验为 DATE，本地计划未执行成功。
 - `{fn MONTHNAME(DATE '2024-01-12')}` 取月份名称。实测得到 `Jan`（VARCHAR）。
 - `{fn DAYNAME(DATE '2024-01-12')}` 取星期名称。实测得到 `Fri`（VARCHAR）。
-
-[Apache Calcite 1.35.0 JDBC 转义参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#jdbc-function-escape)
-。核对日期 2026-12-01。

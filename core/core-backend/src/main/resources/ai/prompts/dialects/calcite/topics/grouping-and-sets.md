@@ -27,7 +27,3 @@ RECURSIVE。多个固定中间步骤可用逗号分隔的普通 CTE，后面的 
 BY DISTINCT 去除重复的分组集。选择有序聚合时用其支持的 WITHIN GROUP (ORDER BY ...)，如 LISTAGG
 对字符分组排序拼接。WITHIN DISTINCT (键) 在对应键上去重；本包的 SUM 样本在本地生成执行代码时失败。PERCENTILE_CONT /
 DISC 的排序集形式也需可执行的适配器计划。
-
-依据为
-[Calcite 1.35.0 Grammar](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#grammar)
-和该版本的聚合函数参考。宿主 1.35.40-de，检索日期 2026-12-01。

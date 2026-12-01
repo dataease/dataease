@@ -193,5 +193,3 @@ json_exists / json_value / json_query，SQL/JSON 路径查询。分别测试路�
 - `jsonb_each_text(from_json jsonb, OUT key text, OUT value text) → SETOF record`
 
 例如 `jsonb_each_text('{"qty":8}')`。该样例得到 `(qty,8)`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-json.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

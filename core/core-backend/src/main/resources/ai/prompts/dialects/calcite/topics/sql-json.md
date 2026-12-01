@@ -24,7 +24,3 @@ ABSENT ON NULL，可显式切换。聚合放在 GROUP BY 查询层；数组需�
 
 JSON_SET、JSON_INSERT、JSON_REPLACE 接受路径和值的配对参数，分别用于设置、仅新增、仅替换；JSON_REMOVE
 只传待删除的路径。返回的是变更后的 JSON 文本。在只读查询中它们用于计算结果列。本版本上游将关系投影 JSON_TABLE 列为未实现。
-
-来源为
-[Calcite 1.35.0 JSON 函数](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#json-functions)
-。宿主版本 1.35.40-de，核对日期 2026-12-01。

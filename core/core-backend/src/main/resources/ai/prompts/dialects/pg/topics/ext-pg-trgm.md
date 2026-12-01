@@ -105,5 +105,3 @@
 - `text <<<-> text → real`　返回 1 减相似度（严格词边界匹配）。
 
 例如 `SELECT 'Q2'::text <<<-> 'qty'::text` 得到 `0.8333333`。
-
-PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/pgtrgm.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/pg_trgm)

@@ -207,5 +207,3 @@ avg / sum，分别求非空输入的平均值、总和。整数 sum/avg 可提�
 - `var_pop(smallint) → numeric`
 
 例如 `SELECT var_pop(v) FROM (VALUES (10),(20)) AS t(v)`。该样例得到 `25.0000000000000000`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-aggregate.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

@@ -231,5 +231,3 @@ pg_snapshot_xip / txid_snapshot_xip / pg_snapshot_xmin / txid_snapshot_xmin / pg
 - `txid_status(bigint) → text`
 
 例如 `SELECT txid_status(2::bigint)`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-info.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

@@ -200,5 +200,3 @@ ts_debug / ts_parse / ts_token_type / ts_lexize，检查解析器、词典及分
 - `ts_delete(tsvector, text[]) → tsvector`
 
 例如 `ts_delete(to_tsvector('simple','red pen'),'red')`。该样例得到 `'pen':2`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-textsearch.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

@@ -46,5 +46,3 @@ initcap / lower / upper，分别将单词首字母大写、转小写或转大写
 - `text || anynonarray → text`
 - `anynonarray || text → text`
 - `text ^@ text → boolean`
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-string.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

@@ -29,9 +29,3 @@ SELECT ... FROM t`
 - 除GROUP_CONCAT 和 COUNT(DISTINCT ...) 等不适用形式，以上常用数值/位/JSON 聚合可加 `OVER (...)`，
   在窗口模式省略 DISTINCT。`SUM(x) OVER (ORDER BY id ROWS UNBOUNDED PRECEDING)`
   保留明细并给出累计额。聚合函数遇空集与用户画布的聚合预览占位应分别理解。
-
-MySQL 8.0.46 · 2026-12-01。
-[aggregate-functions](https://dev.mysql.com/doc/refman/8.0/en/aggregate-functions.html)
-[group-by-modifiers](https://dev.mysql.com/doc/refman/8.0/en/group-by-modifiers.html)
-[miscellaneous-functions](https://dev.mysql.com/doc/refman/8.0/en/miscellaneous-functions.html)
-[spatial-aggregate-functions](https://dev.mysql.com/doc/refman/8.0/en/spatial-aggregate-functions.html)

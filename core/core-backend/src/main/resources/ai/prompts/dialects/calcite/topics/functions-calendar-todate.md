@@ -2,9 +2,6 @@
 
 > 解析或格式化时间、按日历计算、换算纪元数值；toDate、toDateTime、TO_CHAR、TO_DATE、TO_DAYS、TO_TIMESTAMP、TRUNC、TUMBLE、TUMBLE_END时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## toDate
 
 按输入构造或转换到相应日期时间类型，检查源值与时区。

@@ -40,8 +40,3 @@ SELECT j.seq,j.qty FROM JSON_TABLE(
 ```
 
 结果为 (1,2)、(2,0)。JSON_TABLE 是 SQL 行源。计算字段需核对当前支持的标量公式。
-
-MySQL 8.0.46 · 2026-12-01。
-[json-search-functions](https://dev.mysql.com/doc/refman/8.0/en/json-search-functions.html)
-[json-table-functions](https://dev.mysql.com/doc/refman/8.0/en/json-table-functions.html)
-[json](https://dev.mysql.com/doc/refman/8.0/en/json.html)

@@ -222,5 +222,3 @@ array_ndims / cardinality，分别返回维数、各维元素总数。cardinalit
 - `trim_array(anyarray, integer) → anyarray`
 
 例如 `trim_array(ARRAY[2,4,6],1)`。该样例得到 `{2,4}`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-array.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

@@ -2,9 +2,6 @@
 
 > 汇总度量、计算分位数或统计组内样本；AGGREGATE、ANY_VALUE、APPROX_COUNT_DISTINCT、ARG_MAX、ARG_MIN、ARRAY_AGG、ARRAY_CONCAT_AGG、AVG、BIT_AND时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## AGGREGATE
 
 参数是声明为 MEASURE 的度量，返回该度量在当前分组上下文中的值。普通数值列用 SUM、AVG 等聚合。

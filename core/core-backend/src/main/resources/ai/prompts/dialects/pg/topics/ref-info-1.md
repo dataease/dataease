@@ -203,5 +203,3 @@ age / mxid_age，分别估算距离当前事务分配计数的 XID 年龄或 Mul
 - `has_database_privilege(text, text) → boolean`
 
 例如 `SELECT has_database_privilege(current_database(), 'CONNECT')`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-info.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

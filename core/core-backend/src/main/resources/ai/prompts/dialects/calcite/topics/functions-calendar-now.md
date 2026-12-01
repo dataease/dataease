@@ -2,9 +2,6 @@
 
 > 解析或格式化时间、按日历计算、换算纪元数值；NOW、PARSE_DATE、PARSE_DATETIME、PARSE_TIME、PARSE_TIMESTAMP、QUARTER、SECOND、SESSION、SESSION_END时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## NOW
 
 读取引擎的当前日期或时间；类型、时区及重算时机依所用函数。

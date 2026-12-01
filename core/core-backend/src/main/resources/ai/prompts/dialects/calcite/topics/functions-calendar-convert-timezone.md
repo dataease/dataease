@@ -2,9 +2,6 @@
 
 > 解析或格式化时间、按日历计算、换算纪元数值；CONVERT_TIMEZONE、CURRENT_DATE、CURRENT_DATETIME、CURRENT_TIME、CURRENT_TIMESTAMP、DATE、DATEADD、DATEDIFF、DATEPART时读。
 
-DataEase Calcite 1.35.40-de，JAVA 词法，fun=all，2026-12-01 核对。
-[Apache Calcite 1.35.0 SQL 参考](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#operators-and-functions)
-
 ## CONVERT_TIMEZONE
 
 将时间值在给定时区间换算。

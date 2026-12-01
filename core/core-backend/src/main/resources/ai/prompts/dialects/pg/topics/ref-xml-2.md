@@ -152,5 +152,3 @@ xpath / xpath_exists / xmlexists，对 XML 文档执行 XPath 1.0。分别返回
 
 - `xml IS DOCUMENT → boolean`
 - `xml IS NOT DOCUMENT → boolean`
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-xml.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

@@ -2,7 +2,7 @@
 
 > 遇到 Enterprise Encryption、审计、查询属性、版本令牌或仅在插件中存在的函数时读。
 
-可加载函数需管理员已安装相应组件、插件或 UDF，并具备其权限。8.0.46 社区版的内置函数索引与此目录分别核对。第三方 UDF
+可加载函数需管理员已安装相应组件、插件或 UDF，并具备其权限。第三方 UDF
 和各库自定义存储函数的输入/副作用以部署定义为准。
 
 - Enterprise Encryption 从 8.0.30 使用组件。`create_digest(digest_type,s)` 返回二进制摘要。例
@@ -40,12 +40,3 @@
   version_tokens_delete、version_tokens_edit、version_tokens_lock_exclusive、
   version_tokens_lock_shared、version_tokens_set、version_tokens_unlock。
   上述操作不属于返回业务行的分析查询。
-
-MySQL 8.0.46 · 2026-12-01。
-[loadable-function-reference](https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html)
-[enterprise-encryption-functions](https://dev.mysql.com/doc/refman/8.0/en/enterprise-encryption-functions.html)
-[enterprise-encryption-functions-legacy](https://dev.mysql.com/doc/refman/8.0/en/enterprise-encryption-functions-legacy.html)
-[audit-log-reference](https://dev.mysql.com/doc/refman/8.0/en/audit-log-reference.html)
-[query-attributes](https://dev.mysql.com/doc/refman/8.0/en/query-attributes.html)
-[version-tokens-reference](https://dev.mysql.com/doc/refman/8.0/en/version-tokens-reference.html)
-[firewall-reference](https://dev.mysql.com/doc/refman/8.0/en/firewall-reference.html)

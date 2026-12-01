@@ -177,5 +177,3 @@ WITHIN GROUP 把指定假设行放入已排序的组，算其排名、紧密排�
 - `regr_avgx(float8, float8) → float8`
 
 例如 `SELECT regr_avgx(v,v+1) FROM (VALUES (10),(20)) AS t(v)`。该样例得到 `16`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-aggregate.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

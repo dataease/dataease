@@ -49,5 +49,3 @@ CASE WHEN 或 CASE expr WHEN 的各结果分支须能归并为同一类型，缺
 - `NULLIF(value1, value2)`
 
 例如 `nullif(0,0)`。
-
-PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-conditional.html)
