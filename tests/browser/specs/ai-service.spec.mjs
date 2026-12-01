@@ -439,6 +439,41 @@ for (const viewport of [
     await page.screenshot({ path: `output/ai-limits-${viewport.width}.png` })
   })
 
+test('调用限制抽屉滚动到底后最后一项不被操作栏遮挡', async ({ page }) => {
+  await page.getByRole('tab', { name: '使用设置', exact: true }).click()
+  await page.getByRole('button', { name: '调用限制', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  const body = dialog.locator('.ed-drawer__body')
+  const footer = dialog.locator('.ed-drawer__footer')
+  const lastField = dialog.getByRole('spinbutton', { name: '结果及待投递通知保留天数' })
+  for (const viewport of [
+    { width: 1600, height: 1000 },
+    { width: 1280, height: 720 },
+    { width: 900, height: 600 }
+  ]) {
+    await page.setViewportSize(viewport)
+    await body.hover()
+    await page.mouse.wheel(0, 10000)
+    await expect
+      .poll(() =>
+        body.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)
+      )
+      .toBeLessThan(2)
+    const bodyBox = await body.boundingBox()
+    const footerBox = await footer.boundingBox()
+    const fieldBox = await lastField.boundingBox()
+    expect(bodyBox.y + bodyBox.height).toBeLessThanOrEqual(footerBox.y)
+    expect(fieldBox.y + fieldBox.height).toBeLessThanOrEqual(footerBox.y)
+    await expect(lastField).toBeInViewport()
+    await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeInViewport()
+  }
+  await lastField.fill('8')
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  expect(
+    requests.find((r) => r.path === '/ai/settings' && r.method === 'POST').body.retention
+  ).toMatchObject({ deliveryDays: 8 })
+})
+
 test('保存结果未知时按稳定ID核对并保留候选，禁止自动另建', async ({ page }) => {
   const dialog = await openNew(page)
   await dialog.getByPlaceholder('例如：通用分析模型').fill('新的模型')
@@ -481,6 +516,58 @@ test('维护失败保留表单与手动模型标识，样本默认关闭', async
     page.getByRole('dialog').getByRole('switch', { name: '允许发送样本明细' })
   ).not.toBeChecked()
 })
+
+for (const mode of ['新增', '编辑'])
+  test(`${mode}模型抽屉滚动到底后最终处理位置说明不被遮挡`, async ({ page }) => {
+    let dialog
+    if (mode === '新增') {
+      dialog = await openNew(page)
+      await dialog.getByPlaceholder('例如：通用分析模型').fill('新增模型')
+      await dialog.getByRole('button', { name: '手动输入', exact: true }).click()
+      await dialog.getByPlaceholder('请输入模型标识').fill('manual-model')
+      await dialog.getByRole('button', { name: '测试模型', exact: true }).click()
+      await expect(dialog.getByRole('status', { name: '' })).toHaveText('测试通过')
+    } else {
+      await page
+        .getByRole('row')
+        .filter({ hasText: '通用模型' })
+        .getByRole('button', { name: '编辑', exact: true })
+        .click()
+      dialog = page.getByRole('dialog')
+      await expect(dialog.getByPlaceholder('留空保留原密钥')).toBeVisible()
+    }
+    const body = dialog.locator('.ed-drawer__body')
+    const footer = dialog.locator('.ed-drawer__footer')
+    const note = dialog.getByPlaceholder('选填，不含密钥或连接凭据')
+    for (const viewport of [
+      { width: 1600, height: 1000 },
+      { width: 1280, height: 720 },
+      { width: 900, height: 600 }
+    ]) {
+      await page.setViewportSize(viewport)
+      await body.hover()
+      await page.mouse.wheel(0, 10000)
+      await expect
+        .poll(() =>
+          body.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)
+        )
+        .toBeLessThan(2)
+      const bodyBox = await body.boundingBox()
+      const footerBox = await footer.boundingBox()
+      const noteBox = await note.boundingBox()
+      expect(bodyBox.y + bodyBox.height).toBeLessThanOrEqual(footerBox.y)
+      expect(noteBox.y + noteBox.height).toBeLessThanOrEqual(footerBox.y)
+      await expect(note).toBeInViewport()
+      await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeInViewport()
+    }
+    await note.fill('合成的处理位置说明')
+    await dialog.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(dialog).not.toBeVisible()
+    const path = mode === '新增' ? '/ai/models' : '/ai/models/1001'
+    expect(requests.find((r) => r.method === 'POST' && r.path === path).body.processingNote).toBe(
+      '合成的处理位置说明'
+    )
+  })
 
 for (const dark of [false, true])
   test(`模型抽屉视觉检查 ${dark ? 'dark' : 'light'}`, async ({ page }) => {
