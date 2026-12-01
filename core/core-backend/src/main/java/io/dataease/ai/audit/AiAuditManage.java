@@ -78,20 +78,31 @@ public class AiAuditManage {
         public Exchange beginModel(String request, String secret, Runnable dispatch) {
             return begin("MODEL", request, secret, Objects.requireNonNull(dispatch));
         }
+        private Exchange prepare(String request, String secret) {
+            var entry = new CoreAiAuditEntry();
+            var exchange = new Exchange(this, entry, secret);
+            entry.setRequestBody(exchange.clean(request));
+            return exchange;
+        }
         private Exchange begin(String kind, String request, String secret, Runnable dispatch) {
+            // A stopped request can finish while its model payload is still being redacted.
+            var prepared = dispatch == null ? null : prepare(request, secret);
             lock.lock();
             try {
+                var exchange = prepared != null ? prepared : prepare(request, secret != null ? secret : knownSecret);
+                var entry = exchange.entry;
                 var link = recovery == null ? null : recovery.link();
-                var entry = new CoreAiAuditEntry(); entry.setId(IDUtils.snowID()); entry.setExecutionId(row.getId());
+                entry.setId(IDUtils.snowID()); entry.setExecutionId(row.getId());
                 var p = recovery == null ? null : recovery.progress();
                 String step = p == null || p.stepId() == null ? UUID.randomUUID().toString() : p.stepId();
                 entry.setStepId(step); entry.setKind(kind);
                 entry.setTechnicalRetries(p == null ? 0 : p.technicalRetries()); entry.setCorrections(p == null ? 0 : p.corrections());
                 entry.setModelId(row.getModelId()); entry.setModelRevision(row.getModelRevision()); entry.setCredentialRevision(row.getCredentialRevision());
                 entry.setSettingRevision(row.getSettingRevision()); entry.setModelIdentifier(row.getModelIdentifier());
-                var exchange = new Exchange(this, entry, secret != null ? secret : knownSecret);
-                entry.setRequestBody(exchange.clean(request));
-                if (dispatch != null) dispatch.run();
+                if (dispatch != null) {
+                    if (row.getFinishedAt() != null) throw AiErrors.error("cancelled");
+                    dispatch.run();
+                }
                 if (link != null) { row.setTaskId(bounded(row, link.taskId(), 100)); row.setAttemptId(bounded(row, link.attemptId(), 100)); row.setSourceAttemptId(bounded(row, link.sourceAttemptId(), 100)); row.setAttemptNumber(link.attemptNumber()); }
                 entry.setStartedAt(System.currentTimeMillis()); entry.setStatus("RUNNING"); entry.setIncomplete(true);
                 if (row.getStartedAt() == null) row.setStartedAt(entry.getStartedAt());

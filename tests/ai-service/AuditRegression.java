@@ -119,10 +119,15 @@ public final class AuditRegression {
             };
             var preparing = new java.util.concurrent.CountDownLatch(1);
             var allowPreparation = new java.util.concurrent.CountDownLatch(1);
+            var cancelling = new java.util.concurrent.CountDownLatch(1);
+            var releaseCancelled = new java.util.concurrent.CompletableFuture<Void>();
             var auditJson = new ObjectMapper() {
                 @Override public com.fasterxml.jackson.databind.JsonNode readTree(String payload) throws com.fasterxml.jackson.core.JsonProcessingException {
                     if ("held-audit-preparation".equals(mode.get()) && payload.contains("audit-question")) {
                         preparing.countDown(); waitFor(allowPreparation);
+                    }
+                    if ("cancel-audit-preparation".equals(mode.get()) && payload.contains("audit-question")) {
+                        cancelling.countDown(); releaseCancelled.orTimeout(10, java.util.concurrent.TimeUnit.SECONDS).join();
                     }
                     return super.readTree(payload);
                 }
@@ -170,10 +175,24 @@ public final class AuditRegression {
             var last = page.path("events").path(page.path("events").size() - 1);
             var expiredAudit = json.readTree(mvc.perform(get("/ai/audit/" + expired.path("executionId").asText())).andReturn().getResponse().getContentAsString());
             if (!"timeout".equals(last.path("error").asText()) || last.path("modelRequests").asInt(-1) != 0
-                    || sends.get() != beforePreparation || !expiredAudit.path("entries").isEmpty())
+                    || sends.get() != beforePreparation || !expired.path("executionId").equals(expiredAudit.path("executionId")) || !expiredAudit.path("entries").isEmpty())
                 throw new AssertionError("Deadline before dispatch must yield zero upstream sends, zero model requests and no MODEL audit entry: " + last);
             System.out.println("PASS blocked audit write allows upstream dispatch and a RUNNING audit before response headers; deadline during preparation yields 0 sends, 0 counted requests and 0 MODEL entries");
             mvc.perform(delete("/ai/conversations/" + expired.path("sessionId").asText()));
+            mode.set("cancel-audit-preparation");
+            var stopped = invoke(mvc, json, "audit-stop-before-send");
+            String stopPath = "/ai/conversations/" + stopped.path("sessionId").asText() + "/executions/" + stopped.path("executionId").asText() + "/stop";
+            try {
+                waitFor(cancelling);
+                var stopPage = json.readTree(mvc.perform(post(stopPath)).andReturn().getResponse().getContentAsString());
+                var event = stopPage.path("events").path(stopPage.path("events").size() - 1);
+                if (!"CANCELLED".equals(event.path("type").asText()) || event.path("modelRequests").asInt(-1) != 0)
+                    throw new AssertionError("Stopping during audit preparation must immediately report zero sends: " + stopPage);
+            } finally { releaseCancelled.complete(null); }
+            var stoppedAudit = json.readTree(mvc.perform(get("/ai/audit/" + stopped.path("executionId").asText())).andReturn().getResponse().getContentAsString());
+            if (!"CANCELLED".equals(stoppedAudit.path("status").asText()) || !stoppedAudit.path("entries").isEmpty() || sends.get() != beforePreparation)
+                throw new AssertionError("Cancelled preparation must not create a MODEL entry or reach the provider");
+            mvc.perform(delete("/ai/conversations/" + stopped.path("sessionId").asText()));
             retention = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
             retention.put("expectedVersion", retention.path("rowVersion").asLong()).put("requestTimeoutSeconds", 60);
             mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(retention)));
