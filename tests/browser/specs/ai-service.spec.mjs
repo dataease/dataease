@@ -192,6 +192,7 @@ test('发现不要求名称，不自动选择；手动模式及改名免测、�
     'title',
     '基础生成和结构化响应均通过。'
   )
+  await expect(dialog.getByText('基础生成：测试通过', { exact: false })).toHaveCount(0)
   await dialog.getByPlaceholder('例如：通用分析模型').fill('新的模型')
   await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
   await dialog.getByPlaceholder('请输入 API Key').fill('changed-synthetic-key')
@@ -257,6 +258,9 @@ for (const [code, message] of [
     await expect(dialog.getByRole('alert')).toContainText(message)
     await expect(dialog.getByRole('status')).toHaveText('测试失败')
     await expect(dialog.getByRole('status')).toHaveClass(/ai-failed/)
+    await expect(
+      dialog.getByText(/基础生成：测试失败\s*·\s*结构化响应：测试失败/)
+    ).toBeVisible()
     await expect(dialog.getByRole('button', { name: '重新测试', exact: true })).toBeEnabled()
     await expect(dialog.getByPlaceholder('https://api.example.com/v1')).toHaveValue(
       'http://models.internal:11434/gateway/v1'
