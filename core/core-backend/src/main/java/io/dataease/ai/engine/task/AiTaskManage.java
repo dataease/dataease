@@ -814,7 +814,7 @@ public class AiTaskManage implements AiToolConversationFeature {
             if (step.calls().isEmpty()) {
                 complete(run, AiPromptFingerprint.of(new Prompt(Objects.toString(run.work.input().sql(), "")))); return;
             }
-            if (step.calls().size() != 1 || run.toolSteps >= AiToolProtocol.MAX_MODEL_STEPS - 1) throw AiErrors.error("output_limit");
+            if (step.calls().size() != 1 || run.toolSteps >= stream.maxToolSteps()) throw AiErrors.error("step_limit");
             var call = step.calls().get(0); var scene = scene(run.work.input().scene());
             var definition = scene.tools(run.work.context()).stream().filter(tool -> tool.name().equals(call.name())).findFirst().orElseThrow(() -> AiErrors.error("unsupported"));
             Map<String, String> arguments;

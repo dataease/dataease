@@ -61,7 +61,7 @@ public final class AiRecovery {
             try {
                 synchronized (this) {
                     if ("MODEL".equals(kind) && ++modelSends > limit.modelSteps
-                            || "TOOL".equals(kind) && ++toolSends > limit.modelSteps - 1) throw AiErrors.error("output_limit");
+                            || "TOOL".equals(kind) && ++toolSends > limit.modelSteps - 1) throw AiErrors.error("step_limit");
                 }
                 return work.get();
             }

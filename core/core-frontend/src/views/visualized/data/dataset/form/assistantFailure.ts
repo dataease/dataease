@@ -4,6 +4,7 @@ export interface AnswerFailure {
     | 'model_step'
     | 'tool_step'
     | 'execution_step'
+    | 'incomplete'
     | 'validation_step'
     | 'submission_step'
     | 'stopped_step'

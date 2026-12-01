@@ -54,6 +54,11 @@ public class AiCalcFieldScene implements AiConversationScene {
     @Override public Context resolve(String resourceId, String input) { throw AiErrors.error("invalid"); }
     @Override public List<AiToolProtocol.Definition> tools() { return List.of(TOOL, CURRENT_FORMULA, DIALECT_TOOLS.getFirst().definition(), DIALECT_TOOLS.getLast().definition()); }
     @Override public AiToolProtocol.StepLimit toolStepLimit() { return AiToolProtocol.StepLimit.CALC_FIELD; }
+    @Override public boolean usesProposalAlternatives(List<AiToolProtocol.Call> calls) {
+        // Revalidation reports on the author's current draft and must run on its own.
+        if (calls.stream().anyMatch(call -> REVALIDATE.equals(call.name()))) throw AiErrors.error("unsupported");
+        return calls.stream().allMatch(call -> PROPOSE.equals(call.name()));
+    }
     @Override public boolean editorConversation() { return true; }
 
     @Override public Context resolve(Open editor) {

@@ -17,7 +17,7 @@ const { t } = useI18n()
 const tr = (key: string) => t('ai_conversation.' + key)
 const title = computed(() => [tr(props.issue.step), props.issue.tool].filter(Boolean).join(' · '))
 const action = computed(() => {
-  if (props.issue.step === 'progress_step') return ''
+  if (props.issue.step === 'incomplete' || props.issue.step === 'progress_step') return ''
   if (props.issue.step === 'validation_step') return tr('check_proposal')
   return tr('check_service')
 })

@@ -171,7 +171,9 @@ sequenceDiagram
 
 点击“应用”会回填抽屉中的公式草稿。新字段还可采用建议的名称、维度或度量分组及数据类型，作者手动设置过的属性优先。编辑已有字段时保留其属性。点击“确认”将字段更新到数据集草稿，保存数据集后生效。PostgreSQL 的函数或运算类型错误会在同一画布上用常量公式复检。复检成功时，助手可以纠正候选并重新预览。数据库拒绝读取或连接失败时，抽屉会提示对应原因。仅要求复核时，助手校验发问时编辑器里的公式并报告结果。追问历史校验时，助手读取当时的记录。[计算字段编辑器](../../core/core-frontend/src/views/visualized/data/dataset/form/CalcFieldEdit.vue) · [场景与预览校验](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/AiCalcFieldScene.java)
 
-模型在同一次完整回复中提交多条 `propose_calc_field` 时，助手按顺序校验候选，返回第一条可应用公式。只有当前公式无效时才尝试下一条。遇到字段歧义时先请作者选择，数据集预览失败时保留失败原因。所有候选共用本轮工具调用预算。[对话执行](../../core/core-backend/src/main/java/io/dataease/ai/engine/conversation/AiConversationManage.java)
+同一次模型回复可以检索或读取多个方言专题。助手按顺序执行读取，将每份结果按调用 ID 返回给模型。如果回复中同时提交了候选公式，助手先返回资料，等模型参考资料后重新提交公式。重验编辑器当前公式的 `revalidate_current_formula` 需要单独调用。
+
+同一次回复中的调用全是 `propose_calc_field` 时，助手按顺序校验候选，返回第一条可应用公式。只有当前公式无效时才尝试下一条。遇到字段歧义时先请作者选择，数据集预览失败时保留失败原因。所有候选共用本轮工具调用预算。[对话执行](../../core/core-backend/src/main/java/io/dataease/ai/engine/conversation/AiConversationManage.java)
 
 ## 目录与扩展位置
 

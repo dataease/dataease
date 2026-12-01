@@ -351,6 +351,8 @@ export default {
       'The model reached its output length limit. The response was truncated and is incomplete. Request a shorter answer or ask an administrator to increase the output limit before retrying.',
     failure_unsupported: 'This model option or capability is not supported.',
     failure_output_limit: 'Requested output exceeds the system limit.',
+    failure_step_limit:
+      'The assistant reached the step limit before it could complete this request.',
     failure_input_limit: 'Final input exceeds the system limit.',
     failure_needs_test: 'Test the model successfully before enabling it.',
     failure_referenced: 'The referenced model cannot be deleted.',

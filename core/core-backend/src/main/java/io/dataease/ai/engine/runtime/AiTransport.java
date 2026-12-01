@@ -369,12 +369,16 @@ public class AiTransport {
             }
             var calls = chunk.path("tool_calls");
             if (chunk.hasNonNull("tool_calls") && !(calls.isArray() && calls.isEmpty())) {
-                if (!calls.isArray() || calls.size() > budget.maxCallsPerStep()) throw AiErrors.error("unsupported");
+                if (!calls.isArray()) throw AiErrors.error("unsupported");
+                if (calls.size() > budget.maxCallsPerStep()) throw AiErrors.error("step_limit");
                 var frameIndices = new HashSet<Integer>();
                 for (var call : calls) {
                     var index = call.path("index");
-                    if (!index.isInt() || index.intValue() < 0 || index.intValue() >= budget.maxCallsPerStep())
+                    if (!index.isInt() || index.intValue() < 0) throw AiErrors.error("unsupported");
+                    if (index.intValue() >= budget.maxCallsPerStep()) {
+                        if (pending.size() >= budget.maxCallsPerStep()) throw AiErrors.error("step_limit");
                         throw AiErrors.error("unsupported");
+                    }
                     if (!frameIndices.add(index.intValue())) throw AiErrors.error("response_invalid");
                     var partial = pending.computeIfAbsent(index.intValue(), ignored -> new StreamedCall());
                     generated += partial.append(call, budget);

@@ -1150,13 +1150,16 @@ public final class ToolConversationRegression {
                 throw new AssertionError("Corrected answer must include elapsed time and one usage report per actual request: " + metering);
             if (!reads.equals(List.of("tables", "fields", "tables", "fields"))) throw new AssertionError("validator must read authorized metadata only");
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            var transportErrors = Map.of("batch", "step_limit", "index", "unsupported",
+                    "length", "response_truncated", "usage-allocation", "output_limit");
             for (String invalid : List.of("unknown", "extra", "extra-order", "duplicate", "trailing", "outside", "batch", "index", "conflict", "length", "negative-usage", "tool-failure", "missing-id", "private-limit", "usage-allocation")) {
                 sent.clear(); reads.clear(); mode.set(invalid); session = open(mvc);
                 String run = start(mvc, session, "Invalid tool");
                 try { result = terminal(mvc, run); }
                 catch (jakarta.servlet.ServletException failure) { if (!invalid.equals("outside")) throw failure; denied(mvc, run); continue; }
-                if ("length".equals(invalid) && !result.toString().contains("response_truncated"))
-                    throw new AssertionError("tool stream truncation must have its own safe error");
+                var events = result.path("events");
+                if (transportErrors.containsKey(invalid) && !transportErrors.get(invalid).equals(events.path(events.size() - 1).path("error").asText()))
+                    throw new AssertionError("Unexpected tool stream error for " + invalid + ": " + events);
                 if (!result.path("status").asText().equals("FAILED") || sent.size() != (Set.of("extra", "extra-order", "duplicate", "trailing").contains(invalid) ? 2 : 1) || result.toString().contains("connection-secret") || result.toString().contains("private-budget-sentinel")) throw new AssertionError("invalid tool did not safely fail " + invalid + ": " + result);
                 if (!Set.of("outside", "tool-failure").contains(invalid) && !reads.isEmpty()) throw new AssertionError("invalid tool executed metadata " + invalid);
                 mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
@@ -1174,7 +1177,9 @@ public final class ToolConversationRegression {
             setting = config.setting(); config.saveSettings(new SettingsChange(setting.getRowVersion(), true, saved.id(), false, 60, 30000, 4096, 5, 2, null));
             sent.clear(); reads.clear(); mode.set("chain-retry"); transientMetadata.set(2); session = open(mvc);
             result = terminal(mvc, start(mvc, session, "Technical retries consume the four actual tool calls"));
-            if (!result.path("status").asText().equals("FAILED") || sent.size() != 3 || Collections.frequency(reads, "fields") != 2)
+            var retryEvents = result.path("events");
+            if (!result.path("status").asText().equals("FAILED") || !"step_limit".equals(retryEvents.path(retryEvents.size() - 1).path("error").asText())
+                    || sent.size() != 3 || Collections.frequency(reads, "fields") != 2)
                 throw new AssertionError("technical retries cannot exceed four actual tool executions: " + result + ": " + reads);
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
             sent.clear(); reads.clear(); mode.set("repeat"); session = open(mvc); result = terminal(mvc, start(mvc, session, "Repeat tools"));
