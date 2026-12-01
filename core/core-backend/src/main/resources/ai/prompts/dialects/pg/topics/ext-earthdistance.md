@@ -12,7 +12,7 @@
 
 - `earth() → float8`
 
-例如 `SELECT earth()`。
+例如 `SELECT earth()`。默认地球半径为 6378168 米。
 
 ## earth_box
 
@@ -20,7 +20,7 @@
 
 - `earth_box(earth, float8) → cube`
 
-例如 `SELECT earth_box(ll_to_earth(31,121),2.5::float8)`。
+例如 `SELECT earth_box(ll_to_earth(31,121),2.5::float8)`。返回包住给定半径范围的三维 cube，用 earth_distance 进一步筛选。
 
 ## earth_distance
 
@@ -28,7 +28,7 @@
 
 - `earth_distance(earth, earth) → float8`
 
-例如 `SELECT earth_distance(ll_to_earth(31,121),ll_to_earth(31,121))`。
+例如 `SELECT earth_distance(ll_to_earth(31,121),ll_to_earth(31,121))`，得到 `0`。
 
 ## gc_to_sec
 
@@ -36,7 +36,7 @@
 
 - `gc_to_sec(float8) → float8`
 
-例如 `SELECT gc_to_sec(2.5::float8)`。
+例如 `SELECT gc_to_sec(2.5::float8)`。默认半径下弦长约 2.5 米。
 
 ## geo_distance
 
@@ -44,7 +44,7 @@
 
 - `geo_distance(point, point) → float8`
 
-例如 `SELECT geo_distance(point(4,3),point(4,3))`。
+例如 `SELECT geo_distance(point(4,3),point(4,3))`。同一点间距离约为 0 英里，浮点计算可能有舍入误差。
 
 ## latitude
 
@@ -52,7 +52,7 @@
 
 - `latitude(earth) → float8`
 
-例如 `SELECT latitude(ll_to_earth(31,121))`。
+例如 `SELECT latitude(ll_to_earth(31,121))`，得到 `31`。
 
 ## ll_to_earth
 
@@ -60,7 +60,7 @@
 
 - `ll_to_earth(float8, float8) → earth`
 
-例如 `SELECT ll_to_earth(2.5::float8,2.5::float8)`。
+例如 `SELECT ll_to_earth(2.5::float8,2.5::float8)`。返回对应纬度、经度的三维地心坐标。
 
 ## longitude
 
@@ -68,7 +68,7 @@
 
 - `longitude(earth) → float8`
 
-例如 `SELECT longitude(ll_to_earth(31,121))`。
+例如 `SELECT longitude(ll_to_earth(31,121))`，得到 `121`。
 
 ## sec_to_gc
 
@@ -76,7 +76,7 @@
 
 - `sec_to_gc(float8) → float8`
 
-例如 `SELECT sec_to_gc(2.5::float8)`。
+例如 `SELECT sec_to_gc(2.5::float8)`。默认半径下弧长约 2.5 米。
 
 ## <@>
 

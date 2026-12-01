@@ -923,7 +923,7 @@ contrib_proc	excluded	operator	intarray/intarray_push_elem(integer[], integer)
 contrib_proc	topic	ext-intarray	intarray/intset(integer)
 contrib_proc	excluded	operator	intarray/intset_subtract(integer[], integer[])
 contrib_proc	excluded	operator	intarray/intset_union_elem(integer[], integer)
-contrib_proc	topic	ext-intarray	intarray/querytree(query_int)
+contrib_proc	excluded	obsolete	intarray/querytree(query_int)
 contrib_proc	excluded	operator	intarray/rboolop(query_int, integer[])
 contrib_proc	topic	ext-intarray	intarray/sort(integer[])
 contrib_proc	topic	ext-intarray	intarray/sort(integer[], text)
@@ -1269,20 +1269,20 @@ contrib_proc	topic	ext-pageinspect-1	pageinspect/bt_multi_page_stats(relname tex
 contrib_proc	topic	ext-pageinspect-1	pageinspect/bt_page_items(page bytea, OUT itemoffset smallint, OUT ctid tid, OUT itemlen smallint, OUT nulls boolean, OUT vars boolean, OUT data text, OUT dead boolean, OUT htid tid, OUT tids tid[])
 contrib_proc	topic	ext-pageinspect-1	pageinspect/bt_page_items(relname text, blkno bigint, OUT itemoffset smallint, OUT ctid tid, OUT itemlen smallint, OUT nulls boolean, OUT vars boolean, OUT data text, OUT dead boolean, OUT htid tid, OUT tids tid[])
 contrib_proc	topic	ext-pageinspect-1	pageinspect/bt_page_stats(relname text, blkno bigint, OUT blkno bigint, OUT type "char", OUT live_items integer, OUT dead_items integer, OUT avg_item_size integer, OUT page_size integer, OUT free_size integer, OUT btpo_prev bigint, OUT btpo_next bigint, OUT btpo_level bigint, OUT btpo_flags integer)
-contrib_proc	topic	ext-pageinspect-1	pageinspect/fsm_page_contents(page bytea)
-contrib_proc	topic	ext-pageinspect-1	pageinspect/get_raw_page(text, bigint)
-contrib_proc	topic	ext-pageinspect-1	pageinspect/get_raw_page(text, text, bigint)
-contrib_proc	topic	ext-pageinspect-1	pageinspect/gin_leafpage_items(page bytea, OUT first_tid tid, OUT nbytes smallint, OUT tids tid[])
-contrib_proc	topic	ext-pageinspect-1	pageinspect/gin_metapage_info(page bytea, OUT pending_head bigint, OUT pending_tail bigint, OUT tail_free_size integer, OUT n_pending_pages bigint, OUT n_pending_tuples bigint, OUT n_total_pages bigint, OUT n_entry_pages bigint, OUT n_data_pages bigint, OUT n_entries bigint, OUT version integer)
-contrib_proc	topic	ext-pageinspect-1	pageinspect/gin_page_opaque_info(page bytea, OUT rightlink bigint, OUT maxoff integer, OUT flags text[])
-contrib_proc	topic	ext-pageinspect-1	pageinspect/gist_page_items(page bytea, index_oid regclass, OUT itemoffset smallint, OUT ctid tid, OUT itemlen smallint, OUT dead boolean, OUT keys text)
-contrib_proc	topic	ext-pageinspect-1	pageinspect/gist_page_items_bytea(page bytea, OUT itemoffset smallint, OUT ctid tid, OUT itemlen smallint, OUT dead boolean, OUT key_data bytea)
-contrib_proc	topic	ext-pageinspect-1	pageinspect/gist_page_opaque_info(page bytea, OUT lsn pg_lsn, OUT nsn pg_lsn, OUT rightlink bigint, OUT flags text[])
-contrib_proc	topic	ext-pageinspect-1	pageinspect/hash_bitmap_info(index_oid regclass, blkno bigint, OUT bitmapblkno bigint, OUT bitmapbit integer, OUT bitstatus boolean)
-contrib_proc	topic	ext-pageinspect-1	pageinspect/hash_metapage_info(page bytea, OUT magic bigint, OUT version bigint, OUT ntuples float8, OUT ffactor integer, OUT bsize integer, OUT bmsize integer, OUT bmshift integer, OUT maxbucket bigint, OUT highmask bigint, OUT lowmask bigint, OUT ovflpoint bigint, OUT firstfree bigint, OUT nmaps bigint, OUT procid oid, OUT spares bigint[], OUT mapp bigint[])
-contrib_proc	topic	ext-pageinspect-1	pageinspect/hash_page_items(page bytea, OUT itemoffset integer, OUT ctid tid, OUT data bigint)
-contrib_proc	topic	ext-pageinspect-2	pageinspect/hash_page_stats(page bytea, OUT live_items integer, OUT dead_items integer, OUT page_size integer, OUT free_size integer, OUT hasho_prevblkno bigint, OUT hasho_nextblkno bigint, OUT hasho_bucket bigint, OUT hasho_flag integer, OUT hasho_page_id integer)
-contrib_proc	topic	ext-pageinspect-2	pageinspect/hash_page_type(page bytea)
+contrib_proc	topic	ext-pageinspect-2	pageinspect/fsm_page_contents(page bytea)
+contrib_proc	topic	ext-pageinspect-2	pageinspect/get_raw_page(text, bigint)
+contrib_proc	topic	ext-pageinspect-2	pageinspect/get_raw_page(text, text, bigint)
+contrib_proc	topic	ext-pageinspect-3	pageinspect/gin_leafpage_items(page bytea, OUT first_tid tid, OUT nbytes smallint, OUT tids tid[])
+contrib_proc	topic	ext-pageinspect-3	pageinspect/gin_metapage_info(page bytea, OUT pending_head bigint, OUT pending_tail bigint, OUT tail_free_size integer, OUT n_pending_pages bigint, OUT n_pending_tuples bigint, OUT n_total_pages bigint, OUT n_entry_pages bigint, OUT n_data_pages bigint, OUT n_entries bigint, OUT version integer)
+contrib_proc	topic	ext-pageinspect-3	pageinspect/gin_page_opaque_info(page bytea, OUT rightlink bigint, OUT maxoff integer, OUT flags text[])
+contrib_proc	topic	ext-pageinspect-3	pageinspect/gist_page_items(page bytea, index_oid regclass, OUT itemoffset smallint, OUT ctid tid, OUT itemlen smallint, OUT dead boolean, OUT keys text)
+contrib_proc	topic	ext-pageinspect-3	pageinspect/gist_page_items_bytea(page bytea, OUT itemoffset smallint, OUT ctid tid, OUT itemlen smallint, OUT dead boolean, OUT key_data bytea)
+contrib_proc	topic	ext-pageinspect-3	pageinspect/gist_page_opaque_info(page bytea, OUT lsn pg_lsn, OUT nsn pg_lsn, OUT rightlink bigint, OUT flags text[])
+contrib_proc	topic	ext-pageinspect-3	pageinspect/hash_bitmap_info(index_oid regclass, blkno bigint, OUT bitmapblkno bigint, OUT bitmapbit integer, OUT bitstatus boolean)
+contrib_proc	topic	ext-pageinspect-3	pageinspect/hash_metapage_info(page bytea, OUT magic bigint, OUT version bigint, OUT ntuples float8, OUT ffactor integer, OUT bsize integer, OUT bmsize integer, OUT bmshift integer, OUT maxbucket bigint, OUT highmask bigint, OUT lowmask bigint, OUT ovflpoint bigint, OUT firstfree bigint, OUT nmaps bigint, OUT procid oid, OUT spares bigint[], OUT mapp bigint[])
+contrib_proc	topic	ext-pageinspect-3	pageinspect/hash_page_items(page bytea, OUT itemoffset integer, OUT ctid tid, OUT data bigint)
+contrib_proc	topic	ext-pageinspect-3	pageinspect/hash_page_stats(page bytea, OUT live_items integer, OUT dead_items integer, OUT page_size integer, OUT free_size integer, OUT hasho_prevblkno bigint, OUT hasho_nextblkno bigint, OUT hasho_bucket bigint, OUT hasho_flag integer, OUT hasho_page_id integer)
+contrib_proc	topic	ext-pageinspect-3	pageinspect/hash_page_type(page bytea)
 contrib_proc	topic	ext-pageinspect-2	pageinspect/heap_page_item_attrs(page bytea, rel_oid regclass, OUT lp smallint, OUT lp_off smallint, OUT lp_flags smallint, OUT lp_len smallint, OUT t_xmin xid, OUT t_xmax xid, OUT t_field3 integer, OUT t_ctid tid, OUT t_infomask2 integer, OUT t_infomask integer, OUT t_hoff smallint, OUT t_bits text, OUT t_oid oid, OUT t_attrs bytea[])
 contrib_proc	topic	ext-pageinspect-2	pageinspect/heap_page_item_attrs(page bytea, rel_oid regclass, do_detoast boolean, OUT lp smallint, OUT lp_off smallint, OUT lp_flags smallint, OUT lp_len smallint, OUT t_xmin xid, OUT t_xmax xid, OUT t_field3 integer, OUT t_ctid tid, OUT t_infomask2 integer, OUT t_infomask integer, OUT t_hoff smallint, OUT t_bits text, OUT t_oid oid, OUT t_attrs bytea[])
 contrib_proc	topic	ext-pageinspect-2	pageinspect/heap_page_items(page bytea, OUT lp smallint, OUT lp_off smallint, OUT lp_flags smallint, OUT lp_len smallint, OUT t_xmin xid, OUT t_xmax xid, OUT t_field3 integer, OUT t_ctid tid, OUT t_infomask2 integer, OUT t_infomask integer, OUT t_hoff smallint, OUT t_bits text, OUT t_oid oid, OUT t_data bytea)
@@ -4896,7 +4896,7 @@ pg_proc	excluded	support	2921
 pg_proc	topic	ref-cast-2	2922
 pg_proc	topic	ref-xml-1	2923
 pg_proc	topic	ref-xml-1	2924
-pg_proc	topic	ref-xml-1	2925
+pg_proc	excluded	cursor	2925
 pg_proc	topic	ref-xml-1	2926
 pg_proc	topic	ref-xml-1	2927
 pg_proc	topic	ref-xml-1	2928

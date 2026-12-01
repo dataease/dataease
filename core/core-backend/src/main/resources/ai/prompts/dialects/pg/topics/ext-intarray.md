@@ -4,6 +4,8 @@
 
 需要在本数据库启用 intarray 1.5，并可解析扩展所在模式。仅针对不含 NULL 的 integer[]。支持交集、并集、删除、排序及 query_int 查询。uniq 相邻去重，配合 sort 可全局去重。
 
+17.12 的 querytree(query_int) 已停止实现，调用会报错。布尔匹配使用 @@ 和 ~~。
+
 例如 `SELECT uniq(sort(ARRAY[4,2,4]))`。结果为{2,4}。
 
 ## icount
@@ -12,7 +14,7 @@
 
 - `icount(integer[]) → integer`
 
-例如 `SELECT icount(ARRAY[2])`。
+例如 `SELECT icount(ARRAY[2])`，得到 `1`。
 
 ## idx
 
@@ -20,7 +22,7 @@
 
 - `idx(integer[], integer) → integer`
 
-例如 `SELECT idx(ARRAY[2],2)`。
+例如 `SELECT idx(ARRAY[2],2)`，得到 `1`。
 
 ## intset
 
@@ -28,13 +30,7 @@
 
 - `intset(integer) → integer[]`
 
-例如 `SELECT intset(2)`。
-
-## querytree
-
-提取可被索引利用的整数数组查询部分。
-
-- `querytree(query_int) → text`
+例如 `SELECT intset(2)`，得到 `{2}`。
 
 ## sort
 
@@ -43,7 +39,7 @@
 - `sort(integer[]) → integer[]`
 - `sort(integer[], text) → integer[]`
 
-例如 `SELECT sort(ARRAY[2])`。
+例如 `SELECT sort(ARRAY[3,1,2]),sort(ARRAY[3,1,2],'desc')`。{1,2,3} 与 {3,2,1}。
 
 ## sort_asc
 
@@ -51,7 +47,7 @@
 
 - `sort_asc(integer[]) → integer[]`
 
-例如 `SELECT sort_asc(ARRAY[2])`。
+例如 `SELECT sort_asc(ARRAY[3,1,2])`。{1,2,3}。
 
 ## sort_desc
 
@@ -59,7 +55,7 @@
 
 - `sort_desc(integer[]) → integer[]`
 
-例如 `SELECT sort_desc(ARRAY[2])`。
+例如 `SELECT sort_desc(ARRAY[3,1,2])`。{3,2,1}。
 
 ## subarray
 
@@ -68,7 +64,7 @@
 - `subarray(integer[], integer) → integer[]`
 - `subarray(integer[], integer, integer) → integer[]`
 
-例如 `SELECT subarray(ARRAY[2],2)`。
+例如 `SELECT subarray(ARRAY[4,6,8],2),subarray(ARRAY[4,6,8],2,1)`。{6,8} 与 {6}。起点从 1 计，第三参是长度。
 
 ## uniq
 
@@ -76,14 +72,14 @@
 
 - `uniq(integer[]) → integer[]`
 
-例如 `SELECT uniq(ARRAY[2])`。
+例如 `SELECT uniq(ARRAY[1,1,2,1])`。{1,2,1}，仅相邻重复会被删除。
 
 ## #
 
 - `# integer[] → integer`　元素计数或寻找下标。
 - `integer[] # integer → integer`　元素计数或寻找下标。
 
-例如 `SELECT # ARRAY[2,4]` 得到 `2`。
+例如 `SELECT # ARRAY[4,6,8],ARRAY[4,6,8] # 6`。(3,2)，一元形式数元素，二元形式找下标。
 
 ## &
 
@@ -102,7 +98,7 @@
 - `integer[] + integer → integer[]`　追加元素或数组。
 - `integer[] + integer[] → integer[]`　追加元素或数组。
 
-例如 `SELECT ARRAY[2,4] + 2` 得到 `{2,4,2}`。
+例如 `SELECT ARRAY[2,4]+2,ARRAY[2,4]+ARRAY[4,6]`。返回 {2,4,2} 与 {2,4,4,6}，右侧整数追加一个元素，右侧数组按顺序拼接，均保留重复值。
 
 ## -
 

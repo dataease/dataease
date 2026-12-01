@@ -15,10 +15,14 @@ SQL NULL、JSON null 和缺失字段有不同含义。数组按零起始。-> �
 - `jsonb #> text[] → jsonb`　按键路径取值，保留 JSON 类型。
 - `json #> text[] → json`　按键路径取值，保留 JSON 类型。
 
+例如 `SELECT '{"a":["red"]}'::json #> ARRAY['a','0'], '{"a":["red"]}'::jsonb #> ARRAY['a','0']`。两列均得到 JSON 字符串 `"red"`，结果类型分别为 json、jsonb。
+
 ## #>>
 
 - `jsonb #>> text[] → text`　按键路径取值并转为文本。
 - `json #>> text[] → text`　按键路径取值并转为文本。
+
+例如 `SELECT '{"a":["red"]}'::json #>> ARRAY['a','0'], '{}'::jsonb #>> ARRAY['a','0']`。第一列是文本 red，路径缺失的第二列为 SQL NULL。
 
 ## -
 
@@ -27,6 +31,8 @@ SQL NULL、JSON null 和缺失字段有不同含义。数组按零起始。-> �
 - `jsonb - text[] → jsonb`　删除多个对象键。
 
 例如 `SELECT '{"qty":8}'::jsonb - 'qty'::text` 得到 `{}`。
+
+例如 `SELECT '["red","blue"]'::jsonb - 0, '{"a":1,"b":2}'::jsonb - ARRAY['a','b']`。得到 `["blue"]` 与 `{}`。整数按零起始下标删数组元素，键数组逐键删除。
 
 ## ->
 
@@ -129,5 +135,7 @@ SQL NULL、JSON null 和缺失字段有不同含义。数组按零起始。-> �
 - `jsonb || jsonb → jsonb`　顺序拼接。
 
 例如 `SELECT '{"qty":8}'::jsonb || '{"qty":8}'::jsonb` 得到 `{"qty": 8}`。
+
+例如 `SELECT '{"a":1}'::jsonb || '{"a":2}'::jsonb, '[1]'::jsonb || '[2,1]'::jsonb`。重复的对象键取右值，得到 `{"a": 2}`。两个数组按原顺序拼接为 `[1, 2, 1]`。
 
 PostgreSQL 17.12，2026-12-01 核对。[运算符目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_operator.dat) · [表达式](https://www.postgresql.org/docs/17/sql-expressions.html)

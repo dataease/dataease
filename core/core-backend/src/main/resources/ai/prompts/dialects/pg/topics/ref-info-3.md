@@ -117,6 +117,8 @@ age / mxid_age，分别估算距离当前事务分配计数的 XID 年龄或 Mul
 - `obj_description(oid) → text`
 - `obj_description(oid, name) → text`
 
+例如 `SELECT obj_description('pg_class'::regclass,'pg_class')`。返回表的注释或 NULL。
+
 ## pg_available_wal_summaries
 
 读取 WAL 汇总的区间、区块内容或汇总器进度。要求支持的服务配置及权限。

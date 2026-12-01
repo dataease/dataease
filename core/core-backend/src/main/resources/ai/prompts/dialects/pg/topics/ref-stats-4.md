@@ -72,6 +72,8 @@
 
 - `pg_stat_get_db_checksum_failures(oid) → bigint`
 
+例如 `SELECT pg_stat_get_db_checksum_failures(oid) FROM pg_database WHERE datname=current_database()`。
+
 ## pg_stat_get_db_checksum_last_failure
 
 读取数据库 checksum 最近 failure。计数单位与所选数据库、对象或事务范围相对应。
@@ -79,6 +81,8 @@
 目录重载（参数 → 返回）
 
 - `pg_stat_get_db_checksum_last_failure(oid) → timestamptz`
+
+例如 `SELECT pg_stat_get_db_checksum_last_failure(oid) FROM pg_database WHERE datname=current_database()`。
 
 ## pg_stat_get_db_conflict_all
 

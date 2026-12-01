@@ -15,6 +15,8 @@
 - `pg_get_indexdef(oid) → text`
 - `pg_get_indexdef(oid, integer, boolean) → text`
 
+例如 `SELECT pg_get_indexdef('pg_class_oid_index'::regclass)`。
+
 ## pg_get_keywords
 
 列出服务器词法关键字及其类别。
@@ -36,6 +38,8 @@
 目录重载（参数 → 返回）
 
 - `pg_get_multixact_members(multixid xid, OUT xid xid, OUT mode text) → SETOF record`
+
+例如 `SELECT * FROM pg_get_multixact_members($1::xid)`。参数传仍有效的 MultiXact ID，返回成员事务 ID 和锁模式。
 
 ## pg_get_object_address
 
@@ -59,6 +63,8 @@
 
 - `pg_get_partition_constraintdef(oid) → text`
 
+例如 `SELECT pg_get_partition_constraintdef('orders_2025'::regclass)`。返回子分区边界对应的条件。
+
 ## pg_get_partkeydef
 
 根据对象 OID 反编译目录定义，返回可读的 SQL partkeydef。
@@ -68,6 +74,8 @@
 目录重载（参数 → 返回）
 
 - `pg_get_partkeydef(oid) → text`
+
+例如 `SELECT pg_get_partkeydef('orders'::regclass)`。分区父表返回分区策略与键。
 
 ## pg_get_ruledef
 
@@ -80,6 +88,8 @@
 - `pg_get_ruledef(oid) → text`
 - `pg_get_ruledef(oid, boolean) → text`
 
+例如 `SELECT pg_get_ruledef(oid) FROM pg_rewrite LIMIT 1`。返回该对象定义的 SQL 文本。
+
 ## pg_get_serial_sequence
 
 查找 serial 或 identity 列关联的序列名。
@@ -89,6 +99,8 @@
 目录重载（参数 → 返回）
 
 - `pg_get_serial_sequence(text, text) → text`
+
+例如 `SELECT pg_get_serial_sequence('public.orders','id')`。id 为 identity 或 serial 时返回归属序列名，否则为 NULL。
 
 ## pg_get_statisticsobjdef
 
@@ -100,6 +112,8 @@
 
 - `pg_get_statisticsobjdef(oid) → text`
 
+例如 `SELECT pg_get_statisticsobjdef(oid) FROM pg_statistic_ext LIMIT 1`。返回该对象定义的 SQL 文本。
+
 ## pg_get_triggerdef
 
 根据对象 OID 反编译目录定义，返回可读的 SQL triggerdef。
@@ -110,6 +124,8 @@
 
 - `pg_get_triggerdef(oid) → text`
 - `pg_get_triggerdef(oid, boolean) → text`
+
+例如 `SELECT pg_get_triggerdef(oid) FROM pg_trigger LIMIT 1`。返回该对象定义的 SQL 文本。
 
 ## pg_get_userbyid
 
@@ -138,6 +154,8 @@
 - `pg_get_viewdef(oid, integer) → text`
 - `pg_get_viewdef(text) → text`
 - `pg_get_viewdef(text, boolean) → text`
+
+例如 `SELECT pg_get_viewdef('pg_catalog.pg_tables'::regclass,true)`。返回视图的 SELECT 定义。
 
 ## pg_get_wal_summarizer_state
 
@@ -178,6 +196,8 @@
 
 - `pg_identify_object(classid oid, objid oid, objsubid integer, OUT type text, OUT schema text, OUT name text, OUT identity text) → record`
 
+例如 `SELECT * FROM pg_identify_object('pg_class'::regclass,'pg_class'::regclass,0)`。最后一个 0 指整张表，非列。
+
 ## pg_identify_object_as_address
 
 在人读名称、结构化标识与目录对象地址（类 OID、对象 OID、子 ID）间转换。
@@ -188,6 +208,8 @@
 
 - `pg_identify_object_as_address(classid oid, objid oid, objsubid integer, OUT type text, OUT object_names text[], OUT object_args text[]) → record`
 
+例如 `SELECT * FROM pg_identify_object_as_address('pg_class'::regclass,'pg_class'::regclass,0)`。最后一个 0 指整张表，非列。
+
 ## pg_index_column_has_property
 
 检查对应索引访问方法、索引或索引列是否具备指定属性，不适用的属性可返回 NULL。
@@ -197,5 +219,7 @@
 目录重载（参数 → 返回）
 
 - `pg_index_column_has_property(regclass, integer, text) → boolean`
+
+例如 `SELECT pg_index_column_has_property('pg_class_oid_index'::regclass,1,'orderable')`。
 
 PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-info.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

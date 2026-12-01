@@ -2,7 +2,7 @@
 
 > 用通配符、正则或 POSIX 模式过滤时读。
 
-LIKE 的 % 跨零或多个字符，_ 匹配一个字符，ILIKE 用当前区域规则忽略大小写，ESCAPE 指定转义。SIMILAR TO 匹配整个字符串，POSIX ~ 匹配任意子串，~* 忽略大小写，!~ 与 !~* 取反。例如 `'Q2-east' LIKE 'Q_-%' AND 'Q2-east' ~ '^Q[0-9]'` 为 true。非确定性排序规则对模式匹配有限制。
+LIKE 的 % 跨零或多个字符，_ 匹配一个字符，ILIKE 用当前区域规则忽略大小写，ESCAPE 指定转义。SIMILAR TO 匹配整个字符串，POSIX `~` 匹配任意子串，`~*` 忽略大小写，`!~` 与 `!~*` 取反。例如 `'Q2-east' LIKE 'Q_-%' AND 'Q2-east' ~ '^Q[0-9]'` 为 true。非确定性排序规则对模式匹配有限制。
 
 ## like / similar to / posix
 

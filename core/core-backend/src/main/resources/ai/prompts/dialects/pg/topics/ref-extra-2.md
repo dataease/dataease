@@ -23,6 +23,8 @@
 
 - `satisfies_hash_partition(oid, integer, integer, VARIADIC "any") → boolean`
 
+例如 `SELECT satisfies_hash_partition('hash_orders'::regclass,4,0,42)`。父表按单个整数键做 HASH 分区。检查键 42 对模数 4 是否落入余数 0。
+
 ## timezone
 
 转换时间的时区，与 AT TIME ZONE 对应的重载依输入类型选择。

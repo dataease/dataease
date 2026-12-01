@@ -118,6 +118,8 @@
 - `has_server_privilege(oid, text, text) → boolean`
 - `has_server_privilege(text, text) → boolean`
 
+例如 `SELECT has_server_privilege(oid,'USAGE') FROM pg_foreign_server`。对已登记的外部服务器逐个判断本用户权限。
+
 ## has_table_privilege
 
 测试当前或指定角色对 table 的请求权限，返回布尔值。

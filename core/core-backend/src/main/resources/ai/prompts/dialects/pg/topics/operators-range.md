@@ -45,12 +45,16 @@
 
 例如 `SELECT int4range(2,4) + int4range(2,4)` 得到 `[2,4)`。
 
+例如 `SELECT int4multirange(int4range(1,3)) + int4multirange(int4range(5,7))`。多范围能表示不连续的并集，结果为 `{[1,3),[5,7)}`。单范围的并集必须连续。
+
 ## -
 
 - `anyrange - anyrange → anyrange`　差集。
 - `anymultirange - anymultirange → anymultirange`　差集。
 
 例如 `SELECT int4range(2,4) - int4range(2,4)` 得到 `empty`。
+
+例如 `SELECT int4multirange(int4range(1,8)) - int4multirange(int4range(3,5))`。多范围允许中间出现缺口，结果为 `{[1,3),[5,8)}`。
 
 ## -|-
 

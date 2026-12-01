@@ -8,11 +8,11 @@
 
 ## pg_buffercache_pages
 
-分别返回各缓冲槽、汇总或按使用次数分布的统计行。
+直接调用返回匿名 record，必须提供与版本匹配的列定义。
 
 - `pg_buffercache_pages() → SETOF record`
 
-例如 `SELECT * FROM pg_buffercache LIMIT 1`。
+例如 `SELECT bufferid FROM pg_buffercache_pages() AS p(bufferid int,relfilenode oid,reltablespace oid,reldatabase oid,relforknumber smallint,relblocknumber bigint,isdirty boolean,usagecount smallint,pinning_backends int) ORDER BY bufferid LIMIT 1`，得到 `1`。视图 pg_buffercache 已声明这些列，日常查询可直接读取。
 
 ## pg_buffercache_summary
 
@@ -20,7 +20,7 @@
 
 - `pg_buffercache_summary(OUT buffers_used integer, OUT buffers_unused integer, OUT buffers_dirty integer, OUT buffers_pinned integer, OUT usagecount_avg float8) → record`
 
-例如 `SELECT pg_buffercache_summary()`。
+例如 `SELECT pg_buffercache_summary()`。返回已用、未用、脏、固定的缓冲槽数和平均使用计数。
 
 ## pg_buffercache_usage_counts
 
@@ -28,6 +28,6 @@
 
 - `pg_buffercache_usage_counts(OUT usage_count integer, OUT buffers integer, OUT dirty integer, OUT pinned integer) → SETOF record`
 
-例如 `SELECT pg_buffercache_usage_counts() LIMIT 1`。
+例如 `SELECT pg_buffercache_usage_counts() LIMIT 1`。返回一组使用计数及其对应的缓冲槽数、脏槽数和固定槽数。
 
 PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/pgbuffercache.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/pg_buffercache)

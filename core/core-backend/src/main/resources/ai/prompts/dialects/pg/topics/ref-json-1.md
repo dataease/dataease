@@ -56,7 +56,7 @@ array_to_json / row_to_json，分别将 SQL 数组、复合行转换为 JSON 数
 
 - `json_array_elements_text(from_json json, OUT value text) → SETOF text`
 
-例如 `json_array_elements_text('[8,null,10]')`。该样例得到 `8、、10`。
+例如 `json_array_elements_text('[8,null,10]')`。该样例得到 `8、NULL、10`。
 
 ## json_array_length
 

@@ -27,6 +27,8 @@
 
 - `pg_collation_actual_version(oid) → text`
 
+例如 `SELECT pg_collation_actual_version(oid) FROM pg_collation WHERE collname='C' LIMIT 1`。不提供版本的排序规则可返回 NULL。
+
 ## pg_column_compression
 
 查询值的物理字节数、压缩算法或外部 TOAST 值的 chunk ID。
@@ -147,6 +149,8 @@ pg_database_size / pg_indexes_size / pg_relation_size / pg_table_size / pg_table
 
 - `pg_get_wal_replay_pause_state() → text`
 
+例如 `SELECT CASE WHEN pg_is_in_recovery() THEN pg_get_wal_replay_pause_state() END`。在物理备库检查重放状态，主库示例返回 NULL。
+
 ## pg_get_wal_resource_managers
 
 列出已注册 WAL 资源管理器及其 ID。
@@ -192,6 +196,8 @@ pg_database_size / pg_indexes_size / pg_relation_size / pg_table_size / pg_table
 目录重载（参数 → 返回）
 
 - `pg_is_wal_replay_paused() → boolean`
+
+例如 `SELECT CASE WHEN pg_is_in_recovery() THEN pg_is_wal_replay_paused() END`。在物理备库检查重放状态，主库示例返回 NULL。
 
 ## pg_last_wal_receive_lsn
 

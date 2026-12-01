@@ -17,6 +17,8 @@
 - `pg_read_file(text, bigint, bigint, boolean) → text`
 - `pg_read_file(text, boolean) → text`
 
+例如 `SELECT pg_read_file('dialect_demo/sample.txt',0,12,true)`。示例文件需采用库编码，缺失返回 NULL。
+
 ## pg_relation_filenode
 
 在关系、文件节点编号及相对路径之间查询映射。映射可随重写改变。
@@ -64,6 +66,8 @@ pg_database_size / pg_indexes_size / pg_relation_size / pg_table_size / pg_table
 
 - `pg_replication_origin_oid(text) → oid`
 
+例如 `SELECT pg_replication_origin_oid(roname) FROM pg_replication_origin`。已有复制源且有相应权限时逐源读取。
+
 ## pg_replication_origin_progress
 
 检查复制来源标识、应用位置或会话是否关联来源。依赖相应复制配置和权限。
@@ -73,6 +77,8 @@ pg_database_size / pg_indexes_size / pg_relation_size / pg_table_size / pg_table
 目录重载（参数 → 返回）
 
 - `pg_replication_origin_progress(text, boolean) → pg_lsn`
+
+例如 `SELECT pg_replication_origin_progress(roname,false) FROM pg_replication_origin`。已有复制源且有相应权限时逐源读取。
 
 ## pg_replication_origin_session_is_setup
 
@@ -95,6 +101,8 @@ pg_database_size / pg_indexes_size / pg_relation_size / pg_table_size / pg_table
 目录重载（参数 → 返回）
 
 - `pg_replication_origin_session_progress(boolean) → pg_lsn`
+
+例如 `SELECT pg_replication_origin_session_progress(false)`。需当前会话已关联复制源。false 读取进度而无需等待同步刷盘。
 
 ## pg_size_bytes
 
@@ -145,6 +153,8 @@ pg_database_size / pg_indexes_size / pg_relation_size / pg_table_size / pg_table
 - `pg_stat_file(filename text, OUT size bigint, OUT access timestamptz, OUT modification timestamptz, OUT change timestamptz, OUT creation timestamptz, OUT isdir boolean) → record`
 - `pg_stat_file(filename text, missing_ok boolean, OUT size bigint, OUT access timestamptz, OUT modification timestamptz, OUT change timestamptz, OUT creation timestamptz, OUT isdir boolean) → record`
 
+例如 `SELECT pg_stat_file('dialect_demo/sample.txt',true)`。返回文件元数据，缺失返回 NULL。
+
 ## pg_table_size
 
 pg_database_size / pg_indexes_size / pg_relation_size / pg_table_size / pg_tablespace_size / pg_total_relation_size，返回对象使用的磁盘字节数。可分别按数据库、所有索引、关系分支、表（含 TOAST）、表空间或表加索引统计。需相应对象读取或统计权限。
@@ -168,5 +178,7 @@ pg_database_size / pg_indexes_size / pg_relation_size / pg_table_size / pg_table
 
 - `pg_tablespace_size(name) → bigint`
 - `pg_tablespace_size(oid) → bigint`
+
+例如 `SELECT pg_tablespace_size('pg_default'::name)`。得到字节数，依实例而变。
 
 PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-admin.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)

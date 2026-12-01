@@ -122,6 +122,8 @@
 
 - `pg_indexam_progress_phasename(oid, bigint) → text`
 
+例如 `SELECT pg_indexam_progress_phasename(oid,2) FROM pg_am WHERE amname='btree'`。阶段号由具体索引访问方法定义。
+
 ## pg_lock_status
 
 返回 lock status 的服务器目录信息。结果列见签名，依赖可见性、连接与服务器配置。

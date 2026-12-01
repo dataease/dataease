@@ -22,6 +22,8 @@
 
 - `pg_stat_get_last_analyze_time(oid) → timestamptz`
 
+例如 `SELECT pg_stat_get_last_analyze_time('pg_class'::regclass)`。以关系 OID 查询，时间可为 NULL。
+
 ## pg_stat_get_last_autoanalyze_time
 
 读取最近自动分析时间。计数单位与所选数据库、对象或事务范围相对应。
@@ -29,6 +31,8 @@
 目录重载（参数 → 返回）
 
 - `pg_stat_get_last_autoanalyze_time(oid) → timestamptz`
+
+例如 `SELECT pg_stat_get_last_autoanalyze_time('pg_class'::regclass)`。以关系 OID 查询，时间可为 NULL。
 
 ## pg_stat_get_last_autovacuum_time
 
@@ -38,6 +42,8 @@
 
 - `pg_stat_get_last_autovacuum_time(oid) → timestamptz`
 
+例如 `SELECT pg_stat_get_last_autovacuum_time('pg_class'::regclass)`。以关系 OID 查询，时间可为 NULL。
+
 ## pg_stat_get_last_vacuum_time
 
 读取最近清理时间。计数单位与所选数据库、对象或事务范围相对应。
@@ -45,6 +51,8 @@
 目录重载（参数 → 返回）
 
 - `pg_stat_get_last_vacuum_time(oid) → timestamptz`
+
+例如 `SELECT pg_stat_get_last_vacuum_time('pg_class'::regclass)`。以关系 OID 查询，时间可为 NULL。
 
 ## pg_stat_get_lastscan
 
@@ -114,6 +122,8 @@
 
 - `pg_stat_get_replication_slot(slot_name text, OUT slot_name text, OUT spill_txns bigint, OUT spill_count bigint, OUT spill_bytes bigint, OUT stream_txns bigint, OUT stream_count bigint, OUT stream_bytes bigint, OUT total_txns bigint, OUT total_bytes bigint, OUT stats_reset timestamptz) → record`
 
+例如 `SELECT pg_stat_get_replication_slot(slot_name) FROM pg_replication_slots`。
+
 ## pg_stat_get_slru
 
 读取slru。计数单位与所选数据库、对象或事务范围相对应。
@@ -142,6 +152,8 @@
 
 - `pg_stat_get_subscription(subid oid, OUT subid oid, OUT relid oid, OUT pid integer, OUT leader_pid integer, OUT received_lsn pg_lsn, OUT last_msg_send_time timestamptz, OUT last_msg_receipt_time timestamptz, OUT latest_end_lsn pg_lsn, OUT latest_end_time timestamptz, OUT worker_type text) → SETOF record`
 
+例如 `SELECT pg_stat_get_subscription(oid) FROM pg_subscription`。需存在订阅并具备查看其统计的权限。
+
 ## pg_stat_get_subscription_stats
 
 读取订阅统计。计数单位与所选数据库、对象或事务范围相对应。
@@ -149,6 +161,8 @@
 目录重载（参数 → 返回）
 
 - `pg_stat_get_subscription_stats(subid oid, OUT subid oid, OUT apply_error_count bigint, OUT sync_error_count bigint, OUT stats_reset timestamptz) → record`
+
+例如 `SELECT pg_stat_get_subscription_stats(oid) FROM pg_subscription`。需存在订阅并具备查看其统计的权限。
 
 ## pg_stat_get_tuples_deleted
 

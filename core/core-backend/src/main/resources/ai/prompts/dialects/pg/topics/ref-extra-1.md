@@ -42,6 +42,8 @@
 
 - `is_normalized(text, text DEFAULT 'NFC'::text) → boolean`
 
+例如 `SELECT is_normalized('ABC','NFC')`。UTF8 库中结果为 true。
+
 ## ishorizontal
 
 判定几何对象水平。
@@ -97,6 +99,8 @@
 - `lo_get(oid) → bytea`
 - `lo_get(oid, bigint, integer) → bytea`
 
+例如 `SELECT lo_get(oid,0,4) FROM pg_largeobject_metadata LIMIT 1`。选取当前用户获准读取的大对象时返回前四个字节。
+
 ## oidvectortypes
 
 把类型 OID 向量还原为逗号分隔的类型名。
@@ -136,6 +140,8 @@
 目录重载（参数 → 返回）
 
 - `pg_collation_for("any") → text`
+
+例如 `SELECT pg_collation_for('a'::text COLLATE "C")`。
 
 ## pg_column_is_updatable
 
@@ -204,6 +210,8 @@
 目录重载（参数 → 返回）
 
 - `pg_get_statisticsobjdef_expressions(oid) → text[]`
+
+例如 `SELECT pg_get_statisticsobjdef_expressions(oid) FROM pg_statistic_ext LIMIT 1`。已有表达式扩展统计对象时返回其表达式数组。
 
 ## pg_relation_is_publishable
 

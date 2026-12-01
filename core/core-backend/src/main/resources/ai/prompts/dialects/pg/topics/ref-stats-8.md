@@ -62,6 +62,8 @@
 
 - `pg_stat_have_stats(text, oid, oid) → boolean`
 
+例如 `SELECT pg_stat_have_stats('relation',oid,'pg_class'::regclass) FROM pg_database WHERE datname=current_database()`。
+
 ## pg_timezone_abbrevs
 
 返回 timezone abbrevs 的服务器目录信息。结果列见签名，依赖可见性、连接与服务器配置。

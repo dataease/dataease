@@ -12,7 +12,7 @@
 
 - `int_array_aggregate(integer) → integer[]`
 
-例如 `SELECT int_array_aggregate(2)`。
+例如 `SELECT int_array_aggregate(2)`，得到 `{2}`。
 
 ## int_array_enum
 
@@ -20,6 +20,6 @@
 
 - `int_array_enum(integer[]) → SETOF integer`
 
-例如 `SELECT int_array_enum(ARRAY[2]) LIMIT 1`。
+例如 `SELECT int_array_enum(ARRAY[2]) LIMIT 1`，得到 `2`。
 
 PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/intagg.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/intagg)

@@ -124,6 +124,8 @@ timestamp 不含时区，timestamptz 按会话时区显示。AT TIME ZONE 对无
 - `(start1, end1) OVERLAPS(start2, end2)
   (start1, length1) OVERLAPS(start2, length2)`
 
+例如 `SELECT (DATE '2025-01-01',DATE '2025-01-05') OVERLAPS (DATE '2025-01-03',DATE '2025-01-08')`。日期区间相交，得 true。
+
 ## statement_timestamp
 
 取当前语句开始时间。

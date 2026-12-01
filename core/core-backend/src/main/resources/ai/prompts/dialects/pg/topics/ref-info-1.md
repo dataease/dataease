@@ -50,6 +50,8 @@ age / mxid_age，分别估算距离当前事务分配计数的 XID 年龄或 Mul
 
 - `col_description(oid, integer) → text`
 
+例如 `SELECT col_description('pg_class'::regclass,1)`。没有列注释时返回 NULL。
+
 ## collation for
 
 返回表达式实际使用的排序规则。

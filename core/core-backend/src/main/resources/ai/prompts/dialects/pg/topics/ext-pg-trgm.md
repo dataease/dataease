@@ -12,7 +12,7 @@
 
 - `show_limit() → real`
 
-例如 `SELECT show_limit()`。
+例如 `SELECT show_limit()`。默认阈值为 0.3，实际值依会话设置。
 
 ## show_trgm
 
@@ -20,7 +20,7 @@
 
 - `show_trgm(text) → text[]`
 
-例如 `SELECT show_trgm('Q2'::text)`。
+例如 `SELECT show_trgm('Q2'::text)`，得到 `{"  q"," q2","q2 "}`。
 
 ## similarity
 
@@ -28,7 +28,7 @@
 
 - `similarity(text, text) → real`
 
-例如 `SELECT similarity('Q2'::text,'Q2'::text)`。
+例如 `SELECT similarity('Q2'::text,'Q2'::text)`，得到 `1`。
 
 ## strict_word_similarity
 
@@ -36,7 +36,7 @@
 
 - `strict_word_similarity(text, text) → real`
 
-例如 `SELECT strict_word_similarity('Q2'::text,'Q2'::text)`。
+例如 `SELECT strict_word_similarity('Q2'::text,'Q2'::text)`，得到 `1`。
 
 ## word_similarity
 
@@ -44,7 +44,7 @@
 
 - `word_similarity(text, text) → real`
 
-例如 `SELECT word_similarity('Q2'::text,'Q2'::text)`。
+例如 `SELECT word_similarity('Q2'::text,'Q2'::text)`，得到 `1`。
 
 ## %
 

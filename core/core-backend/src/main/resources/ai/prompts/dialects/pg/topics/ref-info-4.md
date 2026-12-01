@@ -99,6 +99,8 @@
 
 - `pg_describe_object(oid, oid, integer) → text`
 
+例如 `SELECT * FROM pg_describe_object('pg_class'::regclass,'pg_class'::regclass,0)`。最后一个 0 指整张表，非列。
+
 ## pg_encoding_to_char
 
 在 PostgreSQL 内部编码编号与标准名字间转换。
@@ -146,6 +148,8 @@
 - `pg_get_constraintdef(oid) → text`
 - `pg_get_constraintdef(oid, boolean) → text`
 
+例如 `SELECT pg_get_constraintdef(oid) FROM pg_constraint LIMIT 1`。返回该对象定义的 SQL 文本。
+
 ## pg_get_expr
 
 根据上下文关系反编译目录里已解析的表达式。输入来自相应系统目录。
@@ -156,6 +160,8 @@
 
 - `pg_get_expr(pg_node_tree, oid) → text`
 - `pg_get_expr(pg_node_tree, oid, boolean) → text`
+
+例如 `SELECT pg_get_expr(adbin,adrelid) FROM pg_attrdef LIMIT 1`。读取列默认值的表达式文本。
 
 ## pg_get_function_arguments
 

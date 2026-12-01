@@ -16,6 +16,8 @@ CASE WHEN 或 CASE expr WHEN 的各结果分支须能归并为同一类型，缺
   [ELSE result]
   END`
 
+例如 `SELECT CASE WHEN 5>3 THEN 'high' ELSE 'low' END`。结果为 high。
+
 ## coalesce
 
 按从左到右取首个非 NULL 值，所有输入须能归并为同一类型。

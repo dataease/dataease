@@ -12,7 +12,7 @@
 
 - `seg_center(seg) → real`
 
-例如 `SELECT seg_center('2 .. 8'::seg)`。
+例如 `SELECT seg_center('2 .. 8'::seg)`，得到 `5`。
 
 ## seg_inter
 
@@ -20,7 +20,7 @@
 
 - `seg_inter(seg, seg) → seg`
 
-例如 `SELECT seg_inter('2 .. 8'::seg,'2 .. 8'::seg)`。
+例如 `SELECT seg_inter('2 .. 8'::seg,'2 .. 8'::seg)`，得到 `2 .. 8`。
 
 ## seg_lower
 
@@ -28,7 +28,7 @@
 
 - `seg_lower(seg) → real`
 
-例如 `SELECT seg_lower('2 .. 8'::seg)`。
+例如 `SELECT seg_lower('2 .. 8'::seg)`，得到 `2`。
 
 ## seg_size
 
@@ -36,7 +36,7 @@
 
 - `seg_size(seg) → real`
 
-例如 `SELECT seg_size('2 .. 8'::seg)`。
+例如 `SELECT seg_size('2 .. 8'::seg)`，得到 `6`。
 
 ## seg_union
 
@@ -44,7 +44,7 @@
 
 - `seg_union(seg, seg) → seg`
 
-例如 `SELECT seg_union('2 .. 8'::seg,'2 .. 8'::seg)`。
+例如 `SELECT seg_union('2 .. 8'::seg,'2 .. 8'::seg)`，得到 `2 .. 8`。
 
 ## seg_upper
 
@@ -52,7 +52,7 @@
 
 - `seg_upper(seg) → real`
 
-例如 `SELECT seg_upper('2 .. 8'::seg)`。
+例如 `SELECT seg_upper('2 .. 8'::seg)`，得到 `8`。
 
 ## &&
 

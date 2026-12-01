@@ -19,31 +19,39 @@
 - `is_valid(issn13) → boolean`
 - `is_valid(upc) → boolean`
 
-例如 `SELECT is_valid('0306406152'::isbn)`。
+例如 `SELECT is_valid('0306406152'::isbn)`，得到 `true`。
 
 ## isbn
 
-在已有编号的兼容表示间转换，保留编号的校验规则。
+输入须是该编号类别的有效 EAN-13。
 
 - `isbn(ean13) → isbn`
 
+例如 `SELECT isbn('9780306406157'::ean13)`。该图书对应的短 ISBN。
+
 ## isbn13
 
-在已有编号的兼容表示间转换，保留编号的校验规则。
+输入须是该编号类别的有效 EAN-13。
 
 - `isbn13(ean13) → isbn13`
 
+例如 `SELECT isbn13('9780306406157'::ean13)`。含 978 前缀的 13 位图书编号。
+
 ## ismn
 
-在已有编号的兼容表示间转换，保留编号的校验规则。
+输入须是该编号类别的有效 EAN-13。
 
 - `ismn(ean13) → ismn`
 
+例如 `SELECT ismn('9790123456785'::ean13)`。M-1234-5678-5。
+
 ## ismn13
 
-在已有编号的兼容表示间转换，保留编号的校验规则。
+输入须是该编号类别的有效 EAN-13。
 
 - `ismn13(ean13) → ismn13`
+
+例如 `SELECT ismn13('9790123456785'::ean13)`。979-0-1234-5678-5。
 
 ## isn_weak
 
@@ -51,23 +59,27 @@
 
 - `isn_weak() → boolean`
 
-例如 `SELECT isn_weak()`。
+例如 `SELECT isn_weak()`。默认是 false，具体值由当前会话配置决定。
 
 ## issn
 
-在已有编号的兼容表示间转换，保留编号的校验规则。
+输入须是该编号类别的有效 EAN-13。
 
 - `issn(ean13) → issn`
 
+例如 `SELECT issn('9771234567003'::ean13)`。1234-5679。
+
 ## issn13
 
-在已有编号的兼容表示间转换，保留编号的校验规则。
+输入须是该编号类别的有效 EAN-13。
 
 - `issn13(ean13) → issn13`
 
+例如 `SELECT issn13('9771234567003'::ean13)`。977-1234-567-00-3。
+
 ## make_valid
 
-检查校验标志、清除无效标志，或读取当前弱校验模式。
+尾随 ! 表示人为标记无效。make_valid 清除此标志，保留输入编号类型。
 
 - `make_valid(ean13) → ean13`
 - `make_valid(isbn) → isbn`
@@ -78,13 +90,15 @@
 - `make_valid(issn13) → issn13`
 - `make_valid(upc) → upc`
 
-例如 `SELECT make_valid('0306406152'::isbn)`。
+例如 `SELECT is_valid('0306406152!'::isbn),is_valid(make_valid('0306406152!'::isbn))`。(false,true)。
 
 ## upc
 
-在已有编号的兼容表示间转换，保留编号的校验规则。
+输入须是该编号类别的有效 EAN-13。
 
 - `upc(ean13) → upc`
+
+例如 `SELECT upc('0123456789012'::ean13)`，得到 `123456789012`。
 
 ## <
 

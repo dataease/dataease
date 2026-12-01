@@ -26,6 +26,8 @@ pg_snapshot_xip / txid_snapshot_xip / pg_snapshot_xmin / txid_snapshot_xmin / pg
 
 - `pg_statistics_obj_is_visible(oid) → boolean`
 
+例如 `SELECT pg_statistics_obj_is_visible(oid) FROM pg_statistic_ext LIMIT 1`。
+
 ## pg_table_is_visible
 
 判断此类目录对象是否在当前 search_path 中可用未限定名称解析。
@@ -48,6 +50,8 @@ pg_snapshot_xip / txid_snapshot_xip / pg_snapshot_xmin / txid_snapshot_xmin / pg
 
 - `pg_tablespace_databases(oid) → SETOF oid`
 
+例如 `SELECT pg_tablespace_databases(oid) FROM pg_tablespace WHERE spcname='pg_default'`。
+
 ## pg_tablespace_location
 
 列出表空间中有对象的数据库 OID，或查询表空间文件位置，须遵守访问权。
@@ -57,6 +61,8 @@ pg_snapshot_xip / txid_snapshot_xip / pg_snapshot_xmin / txid_snapshot_xmin / pg
 目录重载（参数 → 返回）
 
 - `pg_tablespace_location(oid) → text`
+
+例如 `SELECT pg_tablespace_location(oid) FROM pg_tablespace WHERE spcname='pg_default'`。内置表空间可返回空字符串。
 
 ## pg_trigger_depth
 
@@ -164,6 +170,8 @@ pg_snapshot_xip / txid_snapshot_xip / pg_snapshot_xmin / txid_snapshot_xmin / pg
 
 - `pg_wal_summary_contents(tli bigint, start_lsn pg_lsn, end_lsn pg_lsn, OUT relfilenode oid, OUT reltablespace oid, OUT reldatabase oid, OUT relforknumber smallint, OUT relblocknumber bigint, OUT is_limit_block boolean) → SETOF record`
 
+例如 `SELECT b.relfilenode FROM pg_available_wal_summaries() s, LATERAL pg_wal_summary_contents(s.tli,s.start_lsn,s.end_lsn) b LIMIT 1`。需启用 WAL 摘要并留有对应文件。
+
 ## pg_xact_commit_timestamp
 
 查询提交时间或来源。服务器需启用 track_commit_timestamp 并仍保有相应记录。
@@ -210,5 +218,7 @@ pg_snapshot_xip / txid_snapshot_xip / pg_snapshot_xmin / txid_snapshot_xmin / pg
 
 - `row_security_active(oid) → boolean`
 - `row_security_active(text) → boolean`
+
+例如 `SELECT row_security_active('pg_catalog.pg_class'::regclass)`。
 
 PostgreSQL 17.12，2026-12-01 核对。[手册](https://www.postgresql.org/docs/17/functions-info.html) · [17.12 目录](https://github.com/postgres/postgres/blob/REL_17_12/src/include/catalog/pg_proc.dat)
