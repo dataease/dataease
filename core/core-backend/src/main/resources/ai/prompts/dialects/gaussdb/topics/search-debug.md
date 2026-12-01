@@ -17,10 +17,6 @@
 - `ts_parse(parser_name text, document text, OUT tokid integer, OUT token text)` → setof record。
 - `ts_parse(parser_oid oid, document text, OUT tokid integer, OUT token text)` → setof record。
 
-### ts_stat
-
-- `ts_stat(sqlquery text, [ weights text, ] OUT word text, OUT ndoc integer, OUT nentry integer)` → setof record。
-
 ### ts_token_type
 
 - `ts_token_type(parser_name text, OUT tokid integer, OUT alias text, OUT description text)` → setof record。

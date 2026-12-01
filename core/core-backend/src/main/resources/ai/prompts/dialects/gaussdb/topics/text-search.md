@@ -59,6 +59,5 @@
 ### ts_rewrite
 
 - `ts_rewrite(query tsquery, target tsquery, substitute tsquery)` → tsquery。
-- `ts_rewrite(query tsquery, select text)` → tsquery。
 
 [华为云 GaussDB 集中式 V2.0-8.x · 文本检索函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2029.html)

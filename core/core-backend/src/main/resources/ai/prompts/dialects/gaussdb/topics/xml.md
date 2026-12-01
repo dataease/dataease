@@ -4,18 +4,6 @@
 
 例如 `xpath('/sales/item', XMLPARSE(DOCUMENT '<sales><item>8</item></sales>'))` 返回命中节点组成的数组。
 
-### database_to_xml
-
-- `database_to_xml(nulls boolean, tableforest boolean, targetns text)` → xml。
-
-### database_to_xml_and_xmlschema
-
-- `database_to_xml_and_xmlschema(nulls boolean, tableforest boolean, targetns text)` → xml。
-
-### database_to_xmlschema
-
-- `database_to_xmlschema(nulls boolean, tableforest boolean, targetns text)` → xml。
-
 ### getclobval
 
 - `getclobval(xml)` → CLOB。关联设置 a_format_dev_version, a_format_version。
@@ -23,30 +11,6 @@
 ### getstringval
 
 - `getstringval(xml)` → VARCHAR2。关联设置 a_format_dev_version, a_format_version。
-
-### schema_to_xml
-
-- `schema_to_xml(schema name, nulls boolean, tableforest boolean, targetns text)` → xml。
-
-### schema_to_xml_and_xmlschema
-
-- `schema_to_xml_and_xmlschema(schema name, nulls boolean, tableforest boolean, targetns text)` → xml。
-
-### schema_to_xmlschema
-
-- `schema_to_xmlschema(schema name, nulls boolean, tableforest boolean, targetns text)` → xml。
-
-### table_to_xml
-
-- `table_to_xml(tbl regclass, nulls boolean, tableforest boolean, targetns text)` → xml。
-
-### table_to_xml_and_xmlschema
-
-- `table_to_xml_and_xmlschema(tbl regclass, nulls boolean, tableforest boolean, targetns text)` → xml。
-
-### table_to_xmlschema
-
-- `table_to_xmlschema(tbl regclass, nulls boolean, tableforest boolean, targetns text)` → xml。
 
 ### xml_is_well_formed
 
@@ -106,7 +70,7 @@
 
 ### xpath
 
-- `xpath(xpath, xml [, nsarray])` → xml。
+- `xpath(xpath, xml [, nsarray])`。厂商描述和示例返回 XML 数组，但返回类型一栏写 xml。绑定结果时在目标库核对 `pg_typeof(xpath(...))`。
 
 ### xpath_exists
 
