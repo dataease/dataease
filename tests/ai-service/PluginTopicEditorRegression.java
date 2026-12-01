@@ -121,6 +121,10 @@ final class PluginTopicEditorRegression {
                 if (legacy) {
                     check(directory.size() == 2, "Expected the legacy date and identifiers topics");
                     for (var item : expected.entrySet()) {
+                        String intent = item.getKey().equals("date") ? "月份数字" : "物理名称";
+                        var entry = list(turn, intent).path("topics").path(0);
+                        check(item.getKey().equals(entry.path("id").asText()) && !entry.path("title").asText().isBlank()
+                                && entry.path("whenToRead").asText().contains(intent), "Missing legacy reading condition: " + intent);
                         var guide = read(turn, item.getKey());
                         String field = item.getKey().equals("date") ? "date" : "body";
                         check(item.getValue().equals(guide.path(field).asText()), "Legacy guide differs from JAR");

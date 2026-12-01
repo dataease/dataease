@@ -62,6 +62,8 @@ SQL 追问选取相关字段。计算字段追问返回原步骤提交的公式�
 
 给模型的固定指令用中文编写，集中维护在 [ai/prompts](../../core/core-backend/src/main/resources/ai/prompts) 的 UTF-8 Markdown 文件中。编辑器共用的澄清、回答语言和步骤引用规则在 `editor-shared.md`，SQL 和计算字段的场景指令分别在 `editor-dataset-sql.md` 和 `editor-calc-field.md`。数据源语义、表关联、模型连接测试及演示场景各自使用对应的资源。
 
+旧版数据源插件只提供标识符和日期的正文。两篇专题的标题和读取条件由数据源 SDK 随包提供，维护在 [legacy-dialect](../../sdk/extensions/extensions-datasource/src/main/resources/ai/prompts/legacy-dialect) 的 UTF-8 Markdown 文件中。
+
 修改 SQL 写法或示例时，编辑 [dataset-sql-guide](../../core/core-backend/src/main/resources/ai/prompts/dataset-sql-guide) 中对应主题。修改工具用途或入参说明时，编辑 [tools](../../core/core-backend/src/main/resources/ai/prompts/tools) 下的 Markdown。二级标题 `## 工具名` 和 `## 工具名.参数名` 是 Java 读取对应片段的键。工具名、必填参数、允许的操作和运行时数据由 Java 定义。资源随应用打包，Maven 原样保留 SQL 占位符。
 
 按编号、名称、字段或执行动作追问时，模型根据用户的语言把线索作为参数传给 `find_historical_step`。第一次模型请求不附加步骤快照。工具核对原资源权限，在同一会话内定位原步骤，再把所问内容交给模型继续回答。只指定步骤号时查最近一次回答，指定回答号时查对应回答。同名数据源或不同公式版本可用来源名或回答与步骤号区分。询问最后一次校验时跳过中间的解释。作者要求重新校验当前公式时，`revalidate_current_formula` 直接校验发问时固定的草稿。

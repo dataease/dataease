@@ -95,7 +95,11 @@ def main():
         libraries = [license_sdk, *[file for file in libraries if not file.name.startswith('dataease-license-sdk-')]]
         classes = work / 'classes'
         classes.mkdir()
-        classpath = os.pathsep.join(map(str, [classes, root/'core/core-backend/src/main/resources', *[path for path in libraries if path.is_dir()], boot, *list((root/'sdk').glob('**/target/classes')), *list((root/'de-xpack').glob('**/target/classes')), *libraries]))
+        classpath = os.pathsep.join(map(str, [
+            classes, root/'core/core-backend/src/main/resources', root/'sdk/extensions/extensions-datasource/src/main/resources',
+            *[path for path in libraries if path.is_dir()], boot,
+            *(root/'sdk').glob('**/target/classes'), *(root/'de-xpack').glob('**/target/classes'), *libraries,
+        ]))
         product_only = {'AiBaseService.java'}
         sources = [file for file in (root/'core/core-backend/src/main/java/io/dataease/ai').rglob('*.java')
                    if file.name not in product_only]

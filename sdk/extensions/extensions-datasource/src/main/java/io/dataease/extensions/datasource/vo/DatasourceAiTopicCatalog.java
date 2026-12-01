@@ -1,5 +1,7 @@
 package io.dataease.extensions.datasource.vo;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -20,13 +22,21 @@ public record DatasourceAiTopicCatalog(DatasourceAiDialect dialect, Map<String, 
     public Map<String, DatasourceAiTopic> topics() {
         var topics = new HashMap<>(published);
         if (dialect.identifiers() != null && !topics.containsKey("identifiers")) {
-            topics.put("identifiers", new DatasourceAiTopic("identifiers", "引用表名与列名",
-                    "使用物理名称、大小写或限定表名时读。", dialect.identifiers()));
+            topics.put("identifiers", legacyTopic("identifiers", dialect.identifiers()));
         }
         if (dialect.date() != null && !topics.containsKey("date")) {
-            topics.put("date", new DatasourceAiTopic("date", "日期与月份",
-                    "分组自然年月或提取月份数字时读。", dialect.date()));
+            topics.put("date", legacyTopic("date", dialect.date()));
         }
         return Map.copyOf(topics);
+    }
+
+    private static DatasourceAiTopic legacyTopic(String id, String body) {
+        String resource = "/ai/prompts/legacy-dialect/" + id + ".md";
+        try (var input = DatasourceAiTopicCatalog.class.getResourceAsStream(resource)) {
+            if (input == null) throw new IllegalStateException("Missing legacy dialect metadata: " + resource);
+            return DatasourceAiTopic.fromMarkdown(id, new String(input.readAllBytes(), StandardCharsets.UTF_8), body);
+        } catch (IOException failure) {
+            throw new IllegalStateException("Cannot read legacy dialect metadata: " + resource, failure);
+        }
     }
 }
