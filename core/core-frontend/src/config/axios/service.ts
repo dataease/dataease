@@ -337,6 +337,12 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
   }
   const normalized = toDataEaseError(error)
   const syncOperation = /^\/sync\/(?:task|datasource)(?:\/|$)/.test(error.config?.url || '')
+  const header = AxiosHeaders.from(error.response?.headers as AxiosHeaders)
+  const authorizationConflict =
+    normalized.httpStatus === 409 && header.get('X-DE-Error-Reason') === 'CONFLICT'
+  if (authorizationConflict) {
+    normalized.message = useI18n().t('common.authorization_conflict_tips')
+  }
   const local = error.config?.handleErrorLocally
   if (typeof local === 'function' ? local(normalized) : local) return Promise.reject(normalized)
   if (error.message?.includes('timeout of')) {
@@ -386,7 +392,6 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
     normalized.presented = true
     return Promise.reject(normalized)
   }
-  const header = AxiosHeaders.from(error.response?.headers as AxiosHeaders)
   const reason = header.get('X-DE-Error-Reason') || normalized.category
   if (
     normalized.messageKey === 'i18n_error_key_changed' ||
@@ -396,7 +401,12 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
     wsCache.delete('DataEaseKey')
     normalized.message = useI18n().t('common.secret_changed_tips')
   }
-  if (!syncOperation && normalized.code === 50005 && normalized.httpStatus === 409) {
+  if (
+    !syncOperation &&
+    !authorizationConflict &&
+    normalized.code === 50005 &&
+    normalized.httpStatus === 409
+  ) {
     return Promise.reject(normalized)
   }
   const gatewayFailure = header.has('DE-GATEWAY-FLAG') || reason === 'UNAUTHENTICATED'

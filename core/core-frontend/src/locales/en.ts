@@ -749,6 +749,7 @@ export default {
     timeout_tips: 'Request timed out. Please try again later.',
     secret_changed_tips:
       'The secret information has been changed. Please refresh the page and try again.',
+    authorization_conflict_tips: 'Permissions changed during authorization. Please try again.',
     file_size_exceed_tips:
       'The file size exceeds the limit. Please modify the relevant configuration file.',
     permission_denied_tips: 'You are not allowed to access. Please contact the administrator.',

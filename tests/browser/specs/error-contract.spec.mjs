@@ -66,6 +66,46 @@ for (const status of [200, 400, 403, 404, 409, 500, 502, 504]) {
   })
 }
 
+test('proxy authorization conflict is shown once without replay or overwrite', async ({ page }) => {
+  let requests = 0
+  await page.route('**/fixture-save', route => {
+    requests++
+    return route.fulfill({
+      status: 409,
+      headers: { 'X-DE-Error-Reason': 'CONFLICT' },
+      json: {
+        code: 50005,
+        category: 'CONFLICT',
+        msg: 'synthetic overwrite prompt',
+        requestId: 'abcd0000000000000000000000001234',
+        retryable: false
+      }
+    })
+  })
+  const result = await page.evaluate(async () => {
+    let confirms = 0
+    try {
+      await window.saveWithConflict(
+        { expectedContentId: 'current' },
+        data => window.hmacService.post('/fixture-save', data),
+        async () => {
+          confirms++
+        }
+      )
+    } catch (error) {
+      window.presentError(error)
+      return { category: error.category, confirms, ...window.hmacErrorFixtureState }
+    }
+  })
+  expect(requests).toBe(1)
+  expect(result.category).toBe('CONFLICT')
+  expect(result.confirms).toBe(0)
+  expect(result.cleared).toBe(0)
+  expect(result.redirects).toEqual([])
+  expect(result.messages).toHaveLength(1)
+  expect(result.messages).toEqual(['权限在校验期间发生变化，请重新发起操作。'])
+})
+
 for (const status of [200, 400]) {
   test(`local handler owns presentation at HTTP ${status}`, async ({
     page

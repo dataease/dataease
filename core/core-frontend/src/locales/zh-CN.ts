@@ -673,6 +673,7 @@ export default {
     associated_chart_first: '第一层级已关联图表',
     timeout_tips: '请求超时，请稍后再试',
     secret_changed_tips: '密钥信息已变更，请刷新页面重试',
+    authorization_conflict_tips: '权限在校验期间发生变化，请重新发起操作。',
     file_size_exceed_tips: '文件大小超出限制, 请修改相关配置文件',
     permission_denied_tips: '当前权限不允许访问，请联系管理员',
     resource_not_exist_tips: '资源不存在或已经被删除',
