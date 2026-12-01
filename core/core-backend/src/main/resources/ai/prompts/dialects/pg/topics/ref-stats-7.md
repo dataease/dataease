@@ -132,6 +132,8 @@
 
 - `pg_stat_get_xact_function_calls(oid) → bigint`
 
+例如 `SELECT pg_stat_get_xact_function_calls(funcid) FROM pg_stat_user_functions LIMIT 1`。需开启相应函数统计。
+
 ## pg_stat_get_xact_function_self_time
 
 读取事务函数本体时间。计数单位与所选数据库、对象或事务范围相对应。
@@ -140,6 +142,8 @@
 
 - `pg_stat_get_xact_function_self_time(oid) → float8`
 
+例如 `SELECT pg_stat_get_xact_function_self_time(funcid) FROM pg_stat_user_functions LIMIT 1`。需开启相应函数统计。
+
 ## pg_stat_get_xact_function_total_time
 
 读取事务函数总计时间。计数单位与所选数据库、对象或事务范围相对应。
@@ -147,6 +151,8 @@
 目录重载（参数 → 返回）
 
 - `pg_stat_get_xact_function_total_time(oid) → float8`
+
+例如 `SELECT pg_stat_get_xact_function_total_time(funcid) FROM pg_stat_user_functions LIMIT 1`。需开启相应函数统计。
 
 ## pg_stat_get_xact_numscans
 

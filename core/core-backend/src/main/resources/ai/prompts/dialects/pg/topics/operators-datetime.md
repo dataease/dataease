@@ -33,6 +33,8 @@ timestamp 不含时区，timestamptz 按会话时区显示。AT TIME ZONE 对无
 
 例如 `SELECT date '2025-03-17' + interval '2 days'` 得到 `2025-03-19 00:00:00`。
 
+例如 `SELECT date '2025-03-17' + 2, date '2025-03-17' + time '09:15'`。分别按天数平移得到 2025-03-19、合成时间戳得到 2025-03-17 09:15:00。
+
 ## -
 
 - `date - interval → timestamp`　求差。
@@ -49,6 +51,8 @@ timestamp 不含时区，timestamptz 按会话时区显示。AT TIME ZONE 对无
 - `timestamp - interval → timestamp`　求差。
 
 例如 `SELECT date '2025-03-17' - interval '2 days'` 得到 `2025-03-15 00:00:00`。
+
+例如 `SELECT date '2025-03-19' - date '2025-03-17', time '09:15' - time '08:00', - interval '2 hours'`。日期差为整数 2，时间差及一元取负分别得到间隔 01:15:00 与 -02:00:00。
 
 ## /
 

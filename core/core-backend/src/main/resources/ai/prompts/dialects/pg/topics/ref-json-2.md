@@ -130,7 +130,7 @@ json_exists / json_value / json_query，SQL/JSON 路径查询。分别测试路�
 
 - `jsonb_array_elements_text(from_json jsonb, OUT value text) → SETOF text`
 
-例如 `jsonb_array_elements_text('[8,null,10]')`。该样例得到 `8、、10`。
+例如 `jsonb_array_elements_text('[8,null,10]')`。该样例得到 `8、NULL、10`。
 
 ## jsonb_array_length
 

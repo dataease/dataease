@@ -12,7 +12,7 @@
 
 - `akeys(hstore) → text[]`
 
-例如 `SELECT akeys(hstore('qty','8'))`。
+例如 `SELECT akeys(hstore('qty','8'))`，得到 `{qty}`。
 
 ## avals
 
@@ -20,7 +20,7 @@
 
 - `avals(hstore) → text[]`
 
-例如 `SELECT avals(hstore('qty','8'))`。
+例如 `SELECT avals(hstore('qty','8'))`，得到 `{8}`。
 
 ## defined
 
@@ -28,7 +28,7 @@
 
 - `defined(hstore, text) → boolean`
 
-例如 `SELECT defined(hstore('qty','8'),'Q2'::text)`。
+例如 `SELECT defined(hstore('qty','8'),'Q2'::text)`，得到 `false`。
 
 ## delete
 
@@ -38,7 +38,7 @@
 - `delete(hstore, text) → hstore`
 - `delete(hstore, text[]) → hstore`
 
-例如 `SELECT delete(hstore('qty','8'),'Q2'::text)`。
+例如 `WITH t(h) AS (VALUES ('a=>1,b=>2'::hstore)) SELECT delete(h,'a'::text),delete(h,ARRAY['a','b']),delete(h,'a=>2'::hstore) FROM t`。按单键删 a、按键数组清空、按键值删时因值不同而保留映射。
 
 ## each
 
@@ -46,7 +46,7 @@
 
 - `each(hs hstore, OUT key text, OUT value text) → SETOF record`
 
-例如 `SELECT each(hstore('qty','8')) LIMIT 1`。
+例如 `SELECT each(hstore('qty','8')) LIMIT 1`，得到 `(qty,8)`。
 
 ## exist
 
@@ -54,7 +54,7 @@
 
 - `exist(hstore, text) → boolean`
 
-例如 `SELECT exist(hstore('qty','8'),'Q2'::text)`。
+例如 `SELECT exist(hstore('qty','8'),'Q2'::text)`，得到 `false`。
 
 ## exists_all
 
@@ -62,7 +62,7 @@
 
 - `exists_all(hstore, text[]) → boolean`
 
-例如 `SELECT exists_all(hstore('qty','8'),ARRAY['Q2'::text])`。
+例如 `SELECT exists_all(hstore('qty','8'),ARRAY['Q2'::text])`，得到 `false`。
 
 ## exists_any
 
@@ -70,7 +70,7 @@
 
 - `exists_any(hstore, text[]) → boolean`
 
-例如 `SELECT exists_any(hstore('qty','8'),ARRAY['Q2'::text])`。
+例如 `SELECT exists_any(hstore('qty','8'),ARRAY['Q2'::text])`，得到 `false`。
 
 ## fetchval
 
@@ -78,7 +78,7 @@
 
 - `fetchval(hstore, text) → text`
 
-例如 `SELECT fetchval(hstore('qty','8'),'Q2'::text)`。
+例如 `SELECT fetchval(hstore('qty','8'),'Q2'::text)`，得到 `NULL`。
 
 ## hstore
 
@@ -89,7 +89,7 @@
 - `hstore(text, text) → hstore`
 - `hstore(text[], text[]) → hstore`
 
-例如 `SELECT hstore(ROW(2,'Q2'::text))`。
+例如 `SELECT hstore(ROW('a',1))->'f2',hstore(ARRAY['a','1'])->'a',hstore('a','1')->'a',hstore(ARRAY['a'],ARRAY['1'])->'a'`。四列均为文本 1，输入分别为复合行、交替键值数组、键值、并行键和值数组。
 
 ## hstore_to_array
 
@@ -97,7 +97,7 @@
 
 - `hstore_to_array(hstore) → text[]`
 
-例如 `SELECT hstore_to_array(hstore('qty','8'))`。
+例如 `SELECT hstore_to_array(hstore('qty','8'))`，得到 `{qty,8}`。
 
 ## hstore_to_json
 
@@ -105,7 +105,7 @@
 
 - `hstore_to_json(hstore) → json`
 
-例如 `SELECT hstore_to_json(hstore('qty','8'))`。
+例如 `SELECT hstore_to_json(hstore('qty','8'))`，得到 `{"qty": "8"}`。
 
 ## hstore_to_json_loose
 
@@ -113,7 +113,7 @@
 
 - `hstore_to_json_loose(hstore) → json`
 
-例如 `SELECT hstore_to_json_loose(hstore('qty','8'))`。
+例如 `SELECT hstore_to_json_loose(hstore('qty','8'))`，得到 `{"qty": 8}`。
 
 ## hstore_to_jsonb
 
@@ -121,7 +121,7 @@
 
 - `hstore_to_jsonb(hstore) → jsonb`
 
-例如 `SELECT hstore_to_jsonb(hstore('qty','8'))`。
+例如 `SELECT hstore_to_jsonb(hstore('qty','8'))`，得到 `{"qty": "8"}`。
 
 ## hstore_to_jsonb_loose
 
@@ -129,7 +129,7 @@
 
 - `hstore_to_jsonb_loose(hstore) → jsonb`
 
-例如 `SELECT hstore_to_jsonb_loose(hstore('qty','8'))`。
+例如 `SELECT hstore_to_jsonb_loose(hstore('qty','8'))`，得到 `{"qty": 8}`。
 
 ## hstore_to_matrix
 
@@ -137,7 +137,7 @@
 
 - `hstore_to_matrix(hstore) → text[]`
 
-例如 `SELECT hstore_to_matrix(hstore('qty','8'))`。
+例如 `SELECT hstore_to_matrix(hstore('qty','8'))`，得到 `{{qty,8}}`。
 
 ## isdefined
 
@@ -145,7 +145,7 @@
 
 - `isdefined(hstore, text) → boolean`
 
-例如 `SELECT isdefined(hstore('qty','8'),'Q2'::text)`。
+例如 `SELECT isdefined(hstore('qty','8'),'Q2'::text)`，得到 `false`。
 
 ## isexists
 
@@ -153,7 +153,7 @@
 
 - `isexists(hstore, text) → boolean`
 
-例如 `SELECT isexists(hstore('qty','8'),'Q2'::text)`。
+例如 `SELECT isexists(hstore('qty','8'),'Q2'::text)`，得到 `false`。
 
 ## populate_record
 
@@ -161,7 +161,7 @@
 
 - `populate_record(anyelement, hstore) → anyelement`
 
-例如 `SELECT populate_record(NULL::pg_catalog.pg_class,hstore('relpages','8'))`。
+例如 `SELECT populate_record(NULL::pg_catalog.pg_class,hstore('relpages','8'))`。返回 relpages 为 8 的复合行。
 
 ## skeys
 
@@ -169,7 +169,7 @@
 
 - `skeys(hstore) → SETOF text`
 
-例如 `SELECT skeys(hstore('qty','8')) LIMIT 1`。
+例如 `SELECT skeys(hstore('qty','8')) LIMIT 1`，得到 `qty`。
 
 ## slice
 
@@ -177,7 +177,7 @@
 
 - `slice(hstore, text[]) → hstore`
 
-例如 `SELECT slice(hstore('qty','8'),ARRAY['Q2'::text])`。
+例如 `SELECT slice(hstore('qty','8'),ARRAY['Q2'::text])`。未命中任何键，得到空 hstore。
 
 ## slice_array
 
@@ -185,7 +185,7 @@
 
 - `slice_array(hstore, text[]) → text[]`
 
-例如 `SELECT slice_array(hstore('qty','8'),ARRAY['Q2'::text])`。
+例如 `SELECT slice_array(hstore('qty','8'),ARRAY['Q2'::text])`，得到 `{NULL}`。
 
 ## svals
 
@@ -193,7 +193,7 @@
 
 - `svals(hstore) → SETOF text`
 
-例如 `SELECT svals(hstore('qty','8')) LIMIT 1`。
+例如 `SELECT svals(hstore('qty','8')) LIMIT 1`，得到 `8`。
 
 ## tconvert
 
@@ -201,7 +201,7 @@
 
 - `tconvert(text, text) → hstore`
 
-例如 `SELECT tconvert('Q2'::text,'Q2'::text)`。
+例如 `SELECT tconvert('Q2'::text,'Q2'::text)`，得到 `"Q2"=>"Q2"`。
 
 ## #<#
 
@@ -250,6 +250,8 @@
 - `hstore - text → hstore`　产生移除目标项的新值。
 - `hstore - text[] → hstore`　产生移除目标项的新值。
 - `hstore - hstore → hstore`　产生移除目标项的新值。
+
+例如 `WITH t(h) AS (VALUES ('a=>1,b=>2'::hstore)) SELECT h-'a'::text,h-ARRAY['a','b'],h-'a=>2'::hstore FROM t`。分别剩下 b、为空映射、保留原映射。传 hstore 时须同时匹配键和值。
 
 ## ->
 

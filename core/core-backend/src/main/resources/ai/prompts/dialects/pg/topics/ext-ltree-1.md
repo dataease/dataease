@@ -13,7 +13,7 @@
 - `index(ltree, ltree) → integer`
 - `index(ltree, ltree, integer) → integer`
 
-例如 `SELECT index('sales.eu.nl'::ltree,'sales.eu.nl'::ltree)`。
+例如 `SELECT index('r.a.r.b'::ltree,'r'::ltree),index('r.a.r.b'::ltree,'r'::ltree,1)`。(0,2)。不传第三参从开头搜索，传 1 从下标 1 开始。
 
 ## lca
 
@@ -28,7 +28,7 @@
 - `lca(ltree, ltree, ltree, ltree, ltree, ltree, ltree) → ltree`
 - `lca(ltree, ltree, ltree, ltree, ltree, ltree, ltree, ltree) → ltree`
 
-例如 `SELECT lca(ARRAY['sales.eu.nl'::ltree])`。
+例如 `SELECT lca('shop.eu.nl'::ltree,'shop.eu.be'::ltree),lca(ARRAY['shop.eu.nl','shop.eu.be']::ltree[])`。两列均为 shop.eu。可传 2 至 8 条路径，或把路径放进一个数组。
 
 ## ltree2text
 
@@ -36,7 +36,7 @@
 
 - `ltree2text(ltree) → text`
 
-例如 `SELECT ltree2text('sales.eu.nl'::ltree)`。
+例如 `SELECT ltree2text('sales.eu.nl'::ltree)`，得到 `sales.eu.nl`。
 
 ## nlevel
 
@@ -44,7 +44,7 @@
 
 - `nlevel(ltree) → integer`
 
-例如 `SELECT nlevel('sales.eu.nl'::ltree)`。
+例如 `SELECT nlevel('sales.eu.nl'::ltree)`，得到 `3`。
 
 ## subltree
 
@@ -52,7 +52,7 @@
 
 - `subltree(ltree, integer, integer) → ltree`
 
-例如 `SELECT subltree('sales.eu.nl'::ltree,2,2)`。
+例如 `SELECT subltree('sales.eu.nl'::ltree,2,2)`。起点和终点相同，得到零层路径。
 
 ## subpath
 
@@ -61,7 +61,7 @@
 - `subpath(ltree, integer) → ltree`
 - `subpath(ltree, integer, integer) → ltree`
 
-例如 `SELECT subpath('sales.eu.nl'::ltree,2)`。
+例如 `SELECT subpath('shop.eu.nl'::ltree,1),subpath('shop.eu.nl'::ltree,1,1)`。(eu.nl,eu)。起点从 0 计，省略长度截取到末尾。
 
 ## text2ltree
 
@@ -69,7 +69,7 @@
 
 - `text2ltree(text) → ltree`
 
-例如 `SELECT text2ltree('Q2'::text)`。
+例如 `SELECT text2ltree('Q2'::text)`，得到 `Q2`。
 
 ## <
 

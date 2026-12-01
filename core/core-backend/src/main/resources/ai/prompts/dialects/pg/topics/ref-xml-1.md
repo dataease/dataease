@@ -6,7 +6,7 @@
 
 ## cursor_to_xml
 
-已打开游标的指定行数，序列化成 XML 内容。需 XML 支持、对象读取权限及适合的结果规模。
+每次提取至多 count 行并推进游标位置，再把记录序列化为 XML。此接口改变后续 FETCH 的起点，归入有会话副作用的接口。
 
 目录重载（参数 → 返回）
 
@@ -14,11 +14,13 @@
 
 ## cursor_to_xmlschema
 
-已打开游标的指定行数，推导 XML Schema。需 XML 支持、对象读取权限及适合的结果规模。
+从已打开游标的结果列与类型推导 XML Schema。该接口没有 count 参数。
 
 目录重载（参数 → 返回）
 
 - `cursor_to_xmlschema(cursor refcursor, nulls boolean, tableforest boolean, targetns text) → xml`
+
+例如 `SELECT cursor_to_xmlschema('report_cursor'::refcursor,true,false,'')`。report_cursor 须为本事务已打开的游标。返回其结果集的 XSD。
 
 ## database_to_xml
 
@@ -28,6 +30,8 @@
 
 - `database_to_xml(nulls boolean, tableforest boolean, targetns text) → xml`
 
+例如 `SELECT database_to_xml(true,false,'')`。以当前角色可读的表为输入。请在小型示例库使用。
+
 ## database_to_xml_and_xmlschema
 
 当前数据库的可访问关系，返回 XML 及描述其结构的 Schema。需 XML 支持、对象读取权限及适合的结果规模。
@@ -36,6 +40,8 @@
 
 - `database_to_xml_and_xmlschema(nulls boolean, tableforest boolean, targetns text) → xml`
 
+例如 `SELECT database_to_xml_and_xmlschema(true,false,'')`。以当前角色可读的表为输入。请在小型示例库使用。
+
 ## database_to_xmlschema
 
 当前数据库的可访问关系，推导 XML Schema。需 XML 支持、对象读取权限及适合的结果规模。
@@ -43,6 +49,8 @@
 目录重载（参数 → 返回）
 
 - `database_to_xmlschema(nulls boolean, tableforest boolean, targetns text) → xml`
+
+例如 `SELECT database_to_xmlschema(true,false,'')`。以当前角色可读的表为输入。请在小型示例库使用。
 
 ## query_to_xml
 
@@ -95,6 +103,8 @@
 
 - `schema_to_xml(schema name, nulls boolean, tableforest boolean, targetns text) → xml`
 
+例如 `SELECT schema_to_xml('demo',true,false,'')`。以当前角色可读的表为输入。请在小型示例库使用。
+
 ## schema_to_xml_and_xmlschema
 
 指定模式内可访问关系，返回 XML 及描述其结构的 Schema。需 XML 支持、对象读取权限及适合的结果规模。
@@ -103,6 +113,8 @@
 
 - `schema_to_xml_and_xmlschema(schema name, nulls boolean, tableforest boolean, targetns text) → xml`
 
+例如 `SELECT schema_to_xml_and_xmlschema('demo',true,false,'')`。以当前角色可读的表为输入。请在小型示例库使用。
+
 ## schema_to_xmlschema
 
 指定模式内可访问关系，推导 XML Schema。需 XML 支持、对象读取权限及适合的结果规模。
@@ -110,6 +122,8 @@
 目录重载（参数 → 返回）
 
 - `schema_to_xmlschema(schema name, nulls boolean, tableforest boolean, targetns text) → xml`
+
+例如 `SELECT schema_to_xmlschema('demo',true,false,'')`。以当前角色可读的表为输入。请在小型示例库使用。
 
 ## table_to_xml
 

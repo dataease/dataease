@@ -14,6 +14,8 @@
 
 - `pg_index_has_property(regclass, text) → boolean`
 
+例如 `SELECT pg_index_has_property('pg_class_oid_index'::regclass,'clusterable')`。
+
 ## pg_indexam_has_property
 
 检查对应索引访问方法、索引或索引列是否具备指定属性，不适用的属性可返回 NULL。
@@ -23,6 +25,8 @@
 目录重载（参数 → 返回）
 
 - `pg_indexam_has_property(oid, text) → boolean`
+
+例如 `SELECT pg_indexam_has_property(oid,'can_unique') FROM pg_am WHERE amname='btree'`。
 
 ## pg_input_error_info
 
@@ -57,6 +61,8 @@
 目录重载（参数 → 返回）
 
 - `pg_is_other_temp_schema(oid) → boolean`
+
+例如 `SELECT pg_is_other_temp_schema('pg_catalog'::regnamespace)`。公共目录不是其他会话的临时模式，得 false。
 
 ## pg_jit_available
 
@@ -200,6 +206,8 @@ pg_conf_load_time / pg_postmaster_start_time，分别返回配置最近加载时
 
 - `pg_settings_get_flags(text) → text[]`
 
+例如 `SELECT pg_settings_get_flags('work_mem')`。输出适用于该设置的标志数组。
+
 ## pg_snapshot_xip
 
 pg_snapshot_xip / txid_snapshot_xip / pg_snapshot_xmin / txid_snapshot_xmin / pg_snapshot_xmax / txid_snapshot_xmax，分别取快照中的进行中事务集合、下界或上界。旧 txid 接口接受 txid_snapshot。
@@ -209,6 +217,8 @@ pg_snapshot_xip / txid_snapshot_xip / pg_snapshot_xmin / txid_snapshot_xmin / pg
 目录重载（参数 → 返回）
 
 - `pg_snapshot_xip(pg_snapshot) → SETOF xid8`
+
+例如 `SELECT * FROM pg_snapshot_xip('10:20:12,15'::pg_snapshot)`。样本快照列出进行中事务 12、15。
 
 ## pg_snapshot_xmax
 

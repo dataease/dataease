@@ -42,6 +42,8 @@
 
 - `pg_stat_get_backend_wait_event(integer) → text`
 
+例如 `SELECT pg_stat_get_backend_wait_event(id) FROM pg_stat_get_backend_idset() AS x(id) LIMIT 1`。权限或当前会话状态可使结果为空。
+
 ## pg_stat_get_backend_wait_event_type
 
 读取后端等待事件类型。计数单位与所选数据库、对象或事务范围相对应。
@@ -49,6 +51,8 @@
 目录重载（参数 → 返回）
 
 - `pg_stat_get_backend_wait_event_type(integer) → text`
+
+例如 `SELECT pg_stat_get_backend_wait_event_type(id) FROM pg_stat_get_backend_idset() AS x(id) LIMIT 1`。权限或当前会话状态可使结果为空。
 
 ## pg_stat_get_backend_xact_start
 

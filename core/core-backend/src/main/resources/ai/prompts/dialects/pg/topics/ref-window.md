@@ -52,7 +52,7 @@ percent_rank / cume_dist，分别给出 (rank-1)/(行数-1) 和截至本同伴�
 - `lag(anyelement) OVER (…) → anyelement`
 - `lag(anyelement, integer) OVER (…) → anyelement`
 
-例如 `SELECT lag(v) OVER (ORDER BY v) FROM (VALUES (10),(10),(20)) AS t(v)`。该样例得到 `10、10`。
+例如 `SELECT lag(v) OVER (ORDER BY v,id) FROM (VALUES (1,10),(2,10),(3,20)) AS t(id,v) ORDER BY v,id`。该样例得到 `NULL、10、10`。
 
 ## last_value
 
@@ -78,7 +78,7 @@ percent_rank / cume_dist，分别给出 (rank-1)/(行数-1) 和截至本同伴�
 - `lead(anyelement) OVER (…) → anyelement`
 - `lead(anyelement, integer) OVER (…) → anyelement`
 
-例如 `SELECT lead(v) OVER (ORDER BY v) FROM (VALUES (10),(10),(20)) AS t(v)`。该样例得到 `10、20`。
+例如 `SELECT lead(v) OVER (ORDER BY v,id) FROM (VALUES (1,10),(2,10),(3,20)) AS t(id,v) ORDER BY v,id`。该样例得到 `10、20、NULL`。
 
 ## nth_value
 

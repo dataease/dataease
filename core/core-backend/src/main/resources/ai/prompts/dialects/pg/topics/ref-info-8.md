@@ -26,6 +26,8 @@
 
 - `shobj_description(oid, name) → text`
 
+例如 `SELECT shobj_description(oid,'pg_database') FROM pg_database WHERE datname=current_database()`。
+
 ## system_user
 
 返回当前有效角色、会话发起角色或认证身份。CURRENT_ROLE 和 USER 同 CURRENT_USER。SYSTEM_USER 可因认证方式返回 NULL。

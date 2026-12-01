@@ -114,7 +114,7 @@ string_to_array / string_to_table，按固定分隔符拆分，分别返回数�
 - `string_to_table(text, text) → SETOF text`
 - `string_to_table(text, text, text) → SETOF text`
 
-例如 `string_to_table('A;NA;C',';','NA')`。该样例得到 `A、、C`。
+例如 `string_to_table('A;NA;C',';','NA')`。该样例得到 `A、NULL、C`。
 
 ## strpos
 

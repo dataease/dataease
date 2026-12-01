@@ -82,6 +82,8 @@
 
 - `pg_stat_get_autoanalyze_count(oid) → bigint`
 
+例如 `SELECT pg_stat_get_autoanalyze_count('pg_class'::regclass)`。以关系 OID 取得累计次数。
+
 ## pg_stat_get_autovacuum_count
 
 读取自动清理次数。计数单位与所选数据库、对象或事务范围相对应。
@@ -89,6 +91,8 @@
 目录重载（参数 → 返回）
 
 - `pg_stat_get_autovacuum_count(oid) → bigint`
+
+例如 `SELECT pg_stat_get_autovacuum_count('pg_class'::regclass)`。以关系 OID 取得累计次数。
 
 ## pg_stat_get_backend_activity
 
@@ -117,6 +121,8 @@
 目录重载（参数 → 返回）
 
 - `pg_stat_get_backend_client_addr(integer) → inet`
+
+例如 `SELECT pg_stat_get_backend_client_addr(id) FROM pg_stat_get_backend_idset() AS x(id) LIMIT 1`。权限或当前会话状态可使结果为空。
 
 ## pg_stat_get_backend_client_port
 

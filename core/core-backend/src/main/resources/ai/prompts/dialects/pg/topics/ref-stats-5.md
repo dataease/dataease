@@ -52,6 +52,8 @@
 
 - `pg_stat_get_db_stat_reset_time(oid) → timestamptz`
 
+例如 `SELECT pg_stat_get_db_stat_reset_time(oid) FROM pg_database WHERE datname=current_database()`。
+
 ## pg_stat_get_db_temp_bytes
 
 读取数据库临时字节数。计数单位与所选数据库、对象或事务范围相对应。
@@ -160,6 +162,8 @@
 
 - `pg_stat_get_function_calls(oid) → bigint`
 
+例如 `SELECT pg_stat_get_function_calls(funcid) FROM pg_stat_user_functions LIMIT 1`。需开启相应函数统计。
+
 ## pg_stat_get_function_self_time
 
 读取函数本体时间。计数单位与所选数据库、对象或事务范围相对应。
@@ -168,6 +172,8 @@
 
 - `pg_stat_get_function_self_time(oid) → float8`
 
+例如 `SELECT pg_stat_get_function_self_time(funcid) FROM pg_stat_user_functions LIMIT 1`。需开启相应函数统计。
+
 ## pg_stat_get_function_total_time
 
 读取函数总计时间。计数单位与所选数据库、对象或事务范围相对应。
@@ -175,6 +181,8 @@
 目录重载（参数 → 返回）
 
 - `pg_stat_get_function_total_time(oid) → float8`
+
+例如 `SELECT pg_stat_get_function_total_time(funcid) FROM pg_stat_user_functions LIMIT 1`。需开启相应函数统计。
 
 ## pg_stat_get_ins_since_vacuum
 

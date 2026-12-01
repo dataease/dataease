@@ -12,7 +12,7 @@
 
 - `ssl_cipher() → text`
 
-例如 `SELECT ssl_cipher()`。
+例如 `SELECT ssl_cipher()`。TLS 连接返回协商的密码套件，非 TLS 返回 SQL NULL。
 
 ## ssl_client_cert_present
 
@@ -20,7 +20,7 @@
 
 - `ssl_client_cert_present() → boolean`
 
-例如 `SELECT ssl_client_cert_present()`。
+例如 `SELECT ssl_client_cert_present()`。当前连接提供客户端证书时为 true，未提供时为 false。
 
 ## ssl_client_dn
 
@@ -28,7 +28,7 @@
 
 - `ssl_client_dn() → text`
 
-例如 `SELECT ssl_client_dn()`。
+例如 `SELECT ssl_client_dn()`。有客户端证书时返回主题 DN，否则为 SQL NULL。
 
 ## ssl_client_dn_field
 
@@ -36,7 +36,7 @@
 
 - `ssl_client_dn_field(text) → text`
 
-例如 `SELECT ssl_client_dn_field('Q2'::text)`。
+例如 `SELECT ssl_client_dn_field('CN')`。返回客户端证书主体的通用名，无客户端证书或无此字段时为 NULL。
 
 ## ssl_client_serial
 
@@ -44,7 +44,7 @@
 
 - `ssl_client_serial() → numeric`
 
-例如 `SELECT ssl_client_serial()`。
+例如 `SELECT ssl_client_serial()`。有客户端证书时返回序列号，否则为 SQL NULL。
 
 ## ssl_extension_info
 
@@ -52,7 +52,7 @@
 
 - `ssl_extension_info(OUT name text, OUT value text, OUT critical boolean) → SETOF record`
 
-例如 `SELECT ssl_extension_info() LIMIT 1`。
+例如 `SELECT ssl_extension_info() LIMIT 1`。客户端证书每个扩展占一行，无证书时返回零行。
 
 ## ssl_is_used
 
@@ -60,7 +60,7 @@
 
 - `ssl_is_used() → boolean`
 
-例如 `SELECT ssl_is_used()`。
+例如 `SELECT ssl_is_used()`。TLS 连接为 true，其他连接为 false。
 
 ## ssl_issuer_dn
 
@@ -68,7 +68,7 @@
 
 - `ssl_issuer_dn() → text`
 
-例如 `SELECT ssl_issuer_dn()`。
+例如 `SELECT ssl_issuer_dn()`。有客户端证书时返回签发者 DN，否则为 SQL NULL。
 
 ## ssl_issuer_field
 
@@ -76,7 +76,7 @@
 
 - `ssl_issuer_field(text) → text`
 
-例如 `SELECT ssl_issuer_field('Q2'::text)`。
+例如 `SELECT ssl_issuer_field('CN')`。返回客户端证书签发者的通用名，无客户端证书或无此字段时为 NULL。
 
 ## ssl_version
 
@@ -84,6 +84,6 @@
 
 - `ssl_version() → text`
 
-例如 `SELECT ssl_version()`。
+例如 `SELECT ssl_version()`。TLS 连接返回协商版本，非 TLS 返回 SQL NULL。
 
 PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/sslinfo.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/sslinfo)

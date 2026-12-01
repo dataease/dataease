@@ -12,6 +12,6 @@
 
 - `lo_oid(lo) → oid`
 
-例如 `SELECT lo_oid(7::lo)`。
+例如 `SELECT lo_oid(7::lo)`，得到 `7`。
 
 PostgreSQL 17.12，2026-12-01 核对。[扩展手册](https://www.postgresql.org/docs/17/lo.html) · [版本化 SQL](https://github.com/postgres/postgres/tree/REL_17_12/contrib/lo)

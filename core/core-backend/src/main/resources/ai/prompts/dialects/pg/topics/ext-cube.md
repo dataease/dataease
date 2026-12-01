@@ -8,7 +8,7 @@
 
 ## cube
 
-根据坐标或另一立方体构造多维点或方盒。
+单标量或单数组构造点，两标量构造一维区间，两数组给出两端点。首参为 cube 时在原有维度后追加一个坐标或一对区间边界。
 
 - `cube(cube, float8) → cube`
 - `cube(cube, float8, float8) → cube`
@@ -17,7 +17,7 @@
 - `cube(float8, float8) → cube`
 - `cube(float8[], float8[]) → cube`
 
-例如 `SELECT cube(2.5::float8)`。
+例如 `SELECT cube(2::float8),cube(2::float8,4::float8),cube(ARRAY[1,2]::float8[],ARRAY[3,4]::float8[]),cube(cube(1::float8),2::float8,4::float8)`。一维点、一维区间、二维方盒及在点 1 上追加区间 [2,4] 得到的二维方盒。
 
 ## cube_dim
 
@@ -25,7 +25,7 @@
 
 - `cube_dim(cube) → integer`
 
-例如 `SELECT cube_dim(cube(ARRAY[2,4]::float8[]))`。
+例如 `SELECT cube_dim(cube(ARRAY[2,4]::float8[]))`，得到 `2`。
 
 ## cube_distance
 
@@ -33,7 +33,7 @@
 
 - `cube_distance(cube, cube) → float8`
 
-例如 `SELECT cube_distance(cube(ARRAY[2,4]::float8[]),cube(ARRAY[2,4]::float8[]))`。
+例如 `SELECT cube_distance(cube(ARRAY[2,4]::float8[]),cube(ARRAY[2,4]::float8[]))`，得到 `0`。
 
 ## cube_enlarge
 
@@ -41,7 +41,7 @@
 
 - `cube_enlarge(cube, float8, integer) → cube`
 
-例如 `SELECT cube_enlarge(cube(ARRAY[2,4]::float8[]),2.5::float8,2)`。
+例如 `SELECT cube_enlarge(cube(ARRAY[2,4]::float8[]),2.5::float8,2)`，得到 `(-0.5, 1.5),(4.5, 6.5)`。
 
 ## cube_inter
 
@@ -49,7 +49,7 @@
 
 - `cube_inter(cube, cube) → cube`
 
-例如 `SELECT cube_inter(cube(ARRAY[2,4]::float8[]),cube(ARRAY[2,4]::float8[]))`。
+例如 `SELECT cube_inter(cube(ARRAY[2,4]::float8[]),cube(ARRAY[2,4]::float8[]))`，得到 `(2, 4)`。
 
 ## cube_is_point
 
@@ -57,7 +57,7 @@
 
 - `cube_is_point(cube) → boolean`
 
-例如 `SELECT cube_is_point(cube(ARRAY[2,4]::float8[]))`。
+例如 `SELECT cube_is_point(cube(ARRAY[2,4]::float8[]))`，得到 `true`。
 
 ## cube_ll_coord
 
@@ -65,7 +65,7 @@
 
 - `cube_ll_coord(cube, integer) → float8`
 
-例如 `SELECT cube_ll_coord(cube(ARRAY[2,4]::float8[]),2)`。
+例如 `SELECT cube_ll_coord(cube(ARRAY[2,4]::float8[]),2)`，得到 `4`。
 
 ## cube_size
 
@@ -73,7 +73,7 @@
 
 - `cube_size(cube) → float8`
 
-例如 `SELECT cube_size(cube(ARRAY[2,4]::float8[]))`。
+例如 `SELECT cube_size(cube(ARRAY[2,4]::float8[]))`，得到 `0`。
 
 ## cube_subset
 
@@ -81,7 +81,7 @@
 
 - `cube_subset(cube, integer[]) → cube`
 
-例如 `SELECT cube_subset(cube(ARRAY[2,4]::float8[]),ARRAY[2])`。
+例如 `SELECT cube_subset(cube(ARRAY[2,4]::float8[]),ARRAY[2])`，得到 `(4)`。
 
 ## cube_union
 
@@ -89,7 +89,7 @@
 
 - `cube_union(cube, cube) → cube`
 
-例如 `SELECT cube_union(cube(ARRAY[2,4]::float8[]),cube(ARRAY[2,4]::float8[]))`。
+例如 `SELECT cube_union(cube(ARRAY[2,4]::float8[]),cube(ARRAY[2,4]::float8[]))`，得到 `(2, 4)`。
 
 ## cube_ur_coord
 
@@ -97,7 +97,7 @@
 
 - `cube_ur_coord(cube, integer) → float8`
 
-例如 `SELECT cube_ur_coord(cube(ARRAY[2,4]::float8[]),2)`。
+例如 `SELECT cube_ur_coord(cube(ARRAY[2,4]::float8[]),2)`，得到 `4`。
 
 ## distance_chebyshev
 
@@ -105,7 +105,7 @@
 
 - `distance_chebyshev(cube, cube) → float8`
 
-例如 `SELECT distance_chebyshev(cube(ARRAY[2,4]::float8[]),cube(ARRAY[2,4]::float8[]))`。
+例如 `SELECT distance_chebyshev(cube(ARRAY[2,4]::float8[]),cube(ARRAY[2,4]::float8[]))`，得到 `0`。
 
 ## distance_taxicab
 
@@ -113,7 +113,7 @@
 
 - `distance_taxicab(cube, cube) → float8`
 
-例如 `SELECT distance_taxicab(cube(ARRAY[2,4]::float8[]),cube(ARRAY[2,4]::float8[]))`。
+例如 `SELECT distance_taxicab(cube(ARRAY[2,4]::float8[]),cube(ARRAY[2,4]::float8[]))`，得到 `0`。
 
 ## &&
 
