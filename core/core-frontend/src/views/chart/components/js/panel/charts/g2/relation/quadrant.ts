@@ -283,7 +283,8 @@ export class Quadrant extends G2ChartView {
   protected configBasicStyle(chart: Chart, options: G2Spec): G2Spec {
     const customAttr = parseJson(chart.customAttr)
     const basicStyle = customAttr.basicStyle
-    const lightValues = chart.extColor?.length
+    const hasLightnessAxis = Boolean(chart.extColor?.length)
+    const lightValues = hasLightnessAxis
       ? (chart.data?.data || [])
           .map(item => item.lightness)
           .filter(value => value !== null && value !== undefined && value !== '')
@@ -315,7 +316,7 @@ export class Quadrant extends G2ChartView {
             }
           : 0.8,
         stroke: hexColorToRGBA('#bbb', basicStyle.alpha),
-        lineWidth: 0.25
+        lineWidth: hasLightnessAxis ? 0.25 : 1
       },
       scale: {
         color: {
