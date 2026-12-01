@@ -309,6 +309,7 @@ export default {
       '模型輸出達到長度上限，回答已被截斷且未完成。請縮短回答要求，或聯絡管理員調高輸出上限 後重試。',
     failure_unsupported: '本期不支持此模型參數或調用能力。',
     failure_output_limit: '請求的輸出長度超過系統限制。',
+    failure_step_limit: '助手已達到本輪執行步驟上限，未能完成本次請求。',
     failure_input_limit: '最終輸入長度超過系統限制。',
     failure_needs_test: '請先測試模型，通過後再啓用。',
     failure_referenced: '該模型仍被引用，無法刪除。',

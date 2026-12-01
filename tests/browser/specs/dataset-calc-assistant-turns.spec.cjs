@@ -151,6 +151,24 @@ test("a timed-out model answer retains its original formula and retries under th
   expect(retryRequests).toEqual([{expectedAttemptId: "a1", retryKey: expect.any(String)}]);
 });
 
+test("a step limit explains why the answer stopped after a successful model call", async ({ page }) => {
+  await serveTurns(page);
+  await page.route("**/executions/e1/events?*", route => route.fulfill({ json: {
+    sessionId: "s1", executionId: "e1", contextVersion: "v1", attemptId: "a1",
+    retryEligible: true, status: "FAILED", cursor: 1,
+    recovery: { stepKind: "MODEL", technicalRetries: 0, corrections: 0 },
+    events: [{ sequence: 1, type: "FAILED", error: "step_limit" }]
+  }}));
+  await page.goto("/");
+  const drawer = await openDrawer(page);
+  await ask(drawer, "按日期展示更新时间");
+  const error = drawer.getByRole("alert");
+  await expect(error.locator("strong")).toHaveText("未完成");
+  await expect(error).toContainText("本轮执行步骤上限");
+  await expect(error).not.toContainText(/输出长度|检查服务状态/);
+  await expect(button(error, "重试")).toBeEnabled();
+});
+
 test("clarification accepts a free-text calculation period before suggesting a formula", async ({ page }) => {
   const state = await serveTurns(page);
   state.clarification = "增长率应对比哪个期间？\n1. 上月\n2. 去年同期";

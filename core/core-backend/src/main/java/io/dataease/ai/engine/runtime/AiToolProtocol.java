@@ -115,7 +115,8 @@ public final class AiToolProtocol {
         public Budget(int output, StepLimit limit) { this.output = output; this.limit = limit; }
         int maxCallsPerStep() { return limit.maxCallsPerStep(); }
         public synchronized int allocate() {
-            if (steps >= limit.modelSteps || output < 0) throw AiErrors.error("output_limit");
+            if (output < 0) throw AiErrors.error("output_limit");
+            if (steps >= limit.modelSteps) throw AiErrors.error("step_limit");
             steps++; return output;
         }
         public synchronized void frame() { if (++frames > 20000) throw AiErrors.error("response_invalid"); }

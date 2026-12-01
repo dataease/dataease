@@ -582,9 +582,10 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
       if (event.error === 'connection_interrupted') {
         step = 'progress_step'
         reason = tr('connection_interrupted')
-      } else if (kind === 'TOOL') step = 'tool_step'
+      } else if (event.error === 'step_limit') step = 'incomplete'
+      else if (kind === 'TOOL') step = 'tool_step'
       else if (kind === 'MODEL') step = 'model_step'
-      turn.issue = { step, reason, tool: kind === 'TOOL' ? tool?.name : undefined }
+      turn.issue = { step, reason, tool: step === 'tool_step' ? tool?.name : undefined }
     }
   }
   if (page.metering) turn.metering = page.metering

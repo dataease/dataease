@@ -179,6 +179,7 @@ const safeFailureCodes = new Set([
   'response_truncated',
   'unsupported',
   'output_limit',
+  'step_limit',
   'input_limit',
   'needs_test',
   'referenced',

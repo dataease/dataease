@@ -915,10 +915,14 @@ public class AiConversationManage implements AiToolConversationFeature {
                 complete(run, false, step.text()); return;
             }
             var scene = scene(run.state.view.scene());
-            boolean formulaBatch = scene.toolStepLimit() == AiToolProtocol.StepLimit.CALC_FIELD && step.calls().size() > 1;
+            boolean formulaBatch;
             List<PreparedCall> requests;
             synchronized (run.state) {
                 progress(run);
+                int count = step.calls().size();
+                if (count > scene.toolStepLimit().maxCallsPerStep() || count > stream.maxToolSteps() - run.toolSteps)
+                    throw AiErrors.error("step_limit");
+                formulaBatch = count > 1 && scene.usesProposalAlternatives(step.calls());
                 requests = prepareCalls(run, stream, scene, step.calls(), formulaBatch);
             }
             var results = new HashMap<String, String>();
@@ -971,14 +975,12 @@ public class AiConversationManage implements AiToolConversationFeature {
     /** Check the whole response before any of its tools touch business metadata. Called under the state lock. */
     private List<PreparedCall> prepareCalls(Run run, AiRuntimeManage.ToolStreaming stream, AiConversationScene scene,
                                              List<AiToolProtocol.Call> calls, boolean formulaBatch) {
-        int maxCalls = scene.toolStepLimit().maxCallsPerStep();
-        if (calls.size() > maxCalls || calls.size() > stream.maxToolSteps() - run.toolSteps) throw AiErrors.error("output_limit");
         var prepared = new ArrayList<PreparedCall>(calls.size());
         for (var call : calls) {
             var definition = run.task.input.tools().stream().filter(tool -> tool.name().equals(call.name()))
                     .findFirst().orElseThrow(() -> AiErrors.error("unsupported"));
-            // A rejected or deferred SQL call may reuse its ID after correction. Executed calls cannot.
-            if ((formulaBatch || scene.toolStepLimit() == AiToolProtocol.StepLimit.DATASET_SQL) && run.toolIds.contains(call.id())) throw AiErrors.error("output_limit");
+            // A deferred call may be resubmitted. Keep executed IDs out of the batch, including deferred proposals.
+            if ((calls.size() > 1 || scene.toolStepLimit() == AiToolProtocol.StepLimit.DATASET_SQL) && run.toolIds.contains(call.id())) throw AiErrors.error("output_limit");
             Map<String, String> arguments;
             try { arguments = AiToolProtocol.arguments(definition, call); }
             catch (AiErrors.Failure malformed) {
