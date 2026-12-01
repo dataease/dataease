@@ -41,14 +41,9 @@ public final class CalcFieldPreviewRegression {
             if (!bound.equals(formula.replace("[Order date]", "[102]")))
                 throw new AssertionError("Independent plugin month syntax lost its field binding: " + bound);
         }
-        for (String formula : List.of("VENDOR_MONTH([Order date])", "MONTH([Order date], 1)", "FROM_UNIXTIME([Order date])")) {
-            try {
-                CalcFieldExpression.bind(formula, "plugin", name -> "102");
-                throw new AssertionError("Unsupported plugin syntax was accepted: " + formula);
-            } catch (IllegalArgumentException expected) {
-                if (!"invalid_formula".equals(expected.getMessage())) throw expected;
-            }
-        }
+        assertRejectedFormula("VENDOR_MONTH([Order date])", "plugin", "unsupported_formula_function");
+        assertRejectedFormula("MONTH([Order date], 1)", "plugin", "invalid_formula");
+        assertRejectedFormula("FROM_UNIXTIME([Order date])", "plugin", "unsupported_formula_function");
         boolean mysql = List.of(args).contains("--mysql");
         var data = new DatasetDataManage();
         var schema = new DatasourceSchemaDTO();
@@ -229,7 +224,7 @@ public final class CalcFieldPreviewRegression {
             for (String invalid : List.of("'['", "']'", "'\\'", "'$'", "'('", "')'", "'\n'",
                     "'DE_CALC_FIELD_PLACEHOLDER_101'", "'-DENS-'", "'unfinished",
                     "LEFT([标签])", "RIGHT([标签], 3, 4)")) {
-                assertInvalidFormula(invalid, cross);
+                assertRejectedFormula(invalid, dialect(cross), "invalid_formula");
             }
             emptyDataset.set(true);
             verifyPreviewRows(data, draft, target, "NO_PREVIEW_ROWS", List.of());
@@ -321,19 +316,19 @@ public final class CalcFieldPreviewRegression {
                 throw new AssertionError("Wrong timestamp conversion for " + formula + ": " + value);
             datetime = value.substring(0, 19); // Fractional precision varies between integer and decimal arguments in MySQL.
         }
-        assertInvalidFormula("FROM_UNIXTIME()", false);
-        assertInvalidFormula("FROM_UNIXTIME([秒], '%Y')", false);
-        assertInvalidFormula("FROM_UNIXTIME([秒])", true);
+        assertRejectedFormula("FROM_UNIXTIME()", "mysql", "invalid_formula");
+        assertRejectedFormula("FROM_UNIXTIME([秒], '%Y')", "mysql", "invalid_formula");
+        assertRejectedFormula("FROM_UNIXTIME([秒])", "calcite", "unsupported_formula_function");
     }
 
     private static String dialect(boolean cross) { return cross ? "calcite" : "mysql"; }
 
-    private static void assertInvalidFormula(String formula, boolean cross) {
+    private static void assertRejectedFormula(String formula, String adapter, String expectedCode) {
         try {
-            CalcFieldExpression.bind(formula, dialect(cross), name -> "101");
-            throw new AssertionError("Invalid formula passed binding for cross=" + cross + ": " + formula);
+            CalcFieldExpression.bind(formula, adapter, name -> "101");
+            throw new AssertionError("Invalid formula passed binding for " + adapter + ": " + formula);
         } catch (IllegalArgumentException expected) {
-            if (!"invalid_formula".equals(expected.getMessage())) throw expected;
+            if (!expectedCode.equals(expected.getMessage())) throw expected;
         }
     }
 

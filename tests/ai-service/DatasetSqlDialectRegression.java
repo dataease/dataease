@@ -52,6 +52,10 @@ public final class DatasetSqlDialectRegression {
                 if (!authorized.get()) throw AiErrors.error("forbidden");
                 return new Datasource(id, "orders", "1", connector.get());
             }
+            @Override public TableFields fields(Scope scope, String table, boolean nativeType) {
+                authorize(scope);
+                return new TableFields(table, List.of(new Field("ID", "INTEGER", "")));
+            }
             @Override public TableFields editorFields(Scope scope, String table) {
                 authorize(scope);
                 return "orders".equals(table) ? new TableFields(table, List.of(new Field("oid", "INT", "order id"))) : null;
@@ -124,12 +128,23 @@ public final class DatasetSqlDialectRegression {
         if (!postgres.path("identifiers").asText().contains("\"OrderDate\"")
                 || !pgExample.contains("SELECT " + pgMonth) || !pgExample.contains("GROUP BY " + pgMonth))
             throw new AssertionError("PostgreSQL needs quoted identifiers and the same calendar month in SELECT and GROUP BY: " + postgres);
-        var nativeGuides = Map.of(DatasourceType.mysql, mysql, DatasourceType.pg, postgres);
+        checkNativeEditorTopics(source, dialects, connector, scene);
+        var nativeGuides = new java.util.EnumMap<DatasourceType, JsonNode>(DatasourceType.class);
+        nativeGuides.put(DatasourceType.mysql, mysql);
+        nativeGuides.put(DatasourceType.pg, postgres);
         for (var type : DatasourceType.values()) {
             if (type == DatasourceType.folder) continue;
             connector.set(type.getType());
             boolean imported = List.of(DatasourceType.API, DatasourceType.Excel, DatasourceType.ExcelRemote).contains(type);
             var execution = imported ? DatasourceType.pg : type;
+            if (!imported && !nativeGuides.containsKey(type)) {
+                var direct = scene.resolve("11", "");
+                var guide = monthlyGuide(scene, direct);
+                if (guide.path("identifiers").asText().isBlank() || guide.path("date").asText().isBlank()
+                        || !guide.path("example").asText().contains("GROUP BY"))
+                    throw new AssertionError("Missing native monthly or identifier reference for " + type);
+                nativeGuides.put(type, guide);
+            }
             checkBinding(scene, false, type.getName(), execution.getName(), nativeGuides.get(execution));
             checkBinding(scene, true, type.getName(), "Apache Calcite", calcite);
         }
@@ -164,6 +179,66 @@ public final class DatasetSqlDialectRegression {
         }
         checkBinding(scene, true, plugin.getName(), "Apache Calcite", calcite);
         pluginReferences(source, engine, connector, authorized, mysql, calcite);
+    }
+
+    private static void checkNativeEditorTopics(AiDatasourceTools metadata, AiQueryDialect dialects,
+                                               AtomicReference<String> source, AiDatasetSqlScene sql) throws Exception {
+        // Use source-specific spelling so an accidental fallback to MySQL or Calcite fails.
+        var probes = Map.ofEntries(
+                Map.entry(DatasourceType.mariadb, "VEC_DISTANCE_EUCLIDEAN"), Map.entry(DatasourceType.TiDB, "VEC_COSINE_DISTANCE"),
+                Map.entry(DatasourceType.oracle, "NVL"), Map.entry(DatasourceType.sqlServer, "DATEFROMPARTS"),
+                Map.entry(DatasourceType.db2, "VARCHAR_FORMAT"), Map.entry(DatasourceType.kingbase, "DATE_TRUNC"),
+                Map.entry(DatasourceType.gaussdb, "DATE_TRUNC"), Map.entry(DatasourceType.mongo, "DATE_FORMAT"),
+                Map.entry(DatasourceType.doris, "BITMAP_UNION_COUNT"), Map.entry(DatasourceType.impala, "NDV"),
+                Map.entry(DatasourceType.StarRocks, "BITMAP_UNION_COUNT"), Map.entry(DatasourceType.ck, "argMax"),
+                Map.entry(DatasourceType.es, "HISTOGRAM"), Map.entry(DatasourceType.redshift, "CONVERT_TIMEZONE"),
+                Map.entry(DatasourceType.h2, "CHARACTER_LENGTH"));
+        var fixture = new CalcFieldRegression();
+        var calculated = fixture.scene(metadata, dialects);
+        try {
+            for (var probe : probes.entrySet()) {
+                var type = probe.getKey();
+                source.set(type.getType());
+                fixture.connector = type.getType();
+                var sqlContext = sql.resolve("11", "");
+                var fieldContext = calculated.resolve(JSON.readValue(CalcFieldRegression.opening(), AiConversationDtos.Open.class));
+                var fieldTurn = calculated.beginTurn(fieldContext);
+                for (var query : List.of(probe.getValue(), "自然年月")) {
+                    var search = Map.of("query", query, "offset", "0");
+                    var listing = JSON.readTree(sql.execute(sqlContext, "list_dialect_topics", search));
+                    var second = JSON.readTree(fieldTurn.execute("list_dialect_topics", search, () -> {}, Long.MAX_VALUE));
+                    var topics = listing.path("topics");
+                    var id = topics.path(0).path("id").asText();
+                    if (query.equals("自然年月")) {
+                        id = "";
+                        for (var topic : topics) {
+                            if ("date".equals(topic.path("id").asText())) {
+                                id = "date";
+                                break;
+                            }
+                        }
+                    }
+                    if (id.isBlank() || !listing.equals(second) || !type.getName().equals(listing.path("dialect").asText()))
+                        throw new AssertionError(type + " failed source-specific discovery for " + query);
+                    var read = Map.of("topic", id);
+                    var article = JSON.readTree(sql.execute(sqlContext, "read_dialect_guide", read));
+                    second = JSON.readTree(fieldTurn.execute("read_dialect_guide", read, () -> {}, Long.MAX_VALUE));
+                    String body = article.path("date".equals(id) ? "date" : "body").asText();
+                    boolean expectedTopic = query.equals("自然年月")
+                            ? "date".equals(id) && body.contains(dialects.resolve(type.getType(), false).monthBucket())
+                            : body.toLowerCase(java.util.Locale.ROOT).contains(query.toLowerCase(java.util.Locale.ROOT));
+                    if (!article.equals(second) || body.isBlank() || !expectedTopic)
+                        throw new AssertionError(type + " failed source-specific reading for " + query + " (" + id + ")");
+                }
+                var proposal = JSON.readTree(fieldTurn.execute("propose_calc_field",
+                        Map.of("expression", "[Price] * 2", "name", "Double price", "groupType", "q", "deType", "2"), () -> {}, Long.MAX_VALUE));
+                if (!"DETAIL_PASS".equals(proposal.path("status").asText()))
+                    throw new AssertionError(type + " failed a supported calculated field: " + proposal);
+                System.out.println("PASS native SQL and calculated-field discovery, reading and bound proposal: " + type);
+            }
+        } finally {
+            calculated.close();
+        }
     }
 
     private static void pluginReferences(AiDatasourceTools source, EngineManage engine, AtomicReference<String> connector,
