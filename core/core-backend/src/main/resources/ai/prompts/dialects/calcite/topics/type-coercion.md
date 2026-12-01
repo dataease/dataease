@@ -1,0 +1,40 @@
+# Calcite 类型转换、兼容类型与 CAST 条件
+
+> 核对 CAST 或隐式转换，处理 CASE、COALESCE、IN、UNION 的不同输入类型和精度时读。
+
+CAST(value AS type) 显式指定目标。CASE 的 THEN / ELSE、COALESCE 的候选值，以及 UNION /
+INTERSECT / EXCEPT 对齐位置的各列，需要有公共类型；行值和 IN 子查询按列匹配。精确数值与浮点数混合可能丢失小数精度。
+输入的字符能否成功转换还取决于内容，例如普通 CAST 的非数字文本可能失败。TRY_CAST 在本宿主执行
+`TRY_CAST('x' AS INTEGER)` 返回 INTEGER 的 NULL。
+
+以下是上游 1.35.0 的类型族转换表。表中未列的目标组合未获手册支持。能隐式转换的类型对仍由具体操作和操作数决定。GEOMETRY 须先满足空间扩展条件。
+
+- NULL 可隐式转换到 NULL、BOOLEAN、TINYINT、SMALLINT、INT、BIGINT、DECIMAL、FLOAT or REAL、
+  DOUBLE、INTERVAL、DATE、TIME、TIMESTAMP、CHAR or VARCHAR、BINARY or VARBINARY、
+  GEOMETRY。
+- BOOLEAN 可隐式转换到 BOOLEAN、CHAR or VARCHAR。
+- TINYINT、SMALLINT、INT、BIGINT、DECIMAL 可隐式转换到 TINYINT、SMALLINT、INT、BIGINT、
+  DECIMAL、FLOAT or REAL、DOUBLE、CHAR or VARCHAR。须显式转换的目标为 BOOLEAN、INTERVAL、
+  TIMESTAMP。
+- FLOAT/REAL、DOUBLE 可隐式转换到 TINYINT、SMALLINT、INT、BIGINT、DECIMAL、FLOAT or REAL、
+  DOUBLE、CHAR or VARCHAR。须显式转换的目标为 BOOLEAN、TIMESTAMP。
+- INTERVAL 可隐式转换到 INTERVAL。须显式转换的目标为 TINYINT、SMALLINT、INT、BIGINT、DECIMAL、CHAR
+  or VARCHAR。
+- DATE 可隐式转换到 DATE、TIMESTAMP、CHAR or VARCHAR。
+- TIME 可隐式转换到 TIME、CHAR or VARCHAR。须显式转换的目标为 TIMESTAMP。
+- TIMESTAMP 可隐式转换到 DATE、TIMESTAMP、CHAR or VARCHAR。须显式转换的目标为 TINYINT、SMALLINT、
+  INT、BIGINT、DECIMAL、FLOAT or REAL、DOUBLE、TIME。
+- CHAR or VARCHAR 可隐式转换到 TINYINT、SMALLINT、INT、BIGINT、DECIMAL、FLOAT or REAL、
+  DOUBLE、INTERVAL、DATE、TIME、TIMESTAMP、CHAR or VARCHAR、BINARY or VARBINARY、
+  GEOMETRY、ARRAY。须显式转换的目标为 BOOLEAN。
+- BINARY or VARBINARY 可隐式转换到 CHAR or VARCHAR、BINARY or VARBINARY。须显式转换的目标为
+  DATE、TIME、TIMESTAMP。
+- GEOMETRY 可隐式转换到 CHAR or VARCHAR、GEOMETRY。
+- ARRAY 可隐式转换到 ARRAY。
+
+函数有明确形参时先看其声明；只约束类型族时使用族的兼容类型。对数字、时间、字符的比较和四则运算，输入有歧义时显式 CAST。带字符集的转换还可用
+CONVERT / TRANSLATE；根据注册库区分字符集转换和数据类型转换重载。
+
+来源为
+[Calcite 1.35.0 类型转换](https://github.com/apache/calcite/blob/calcite-1.35.0/site/_docs/reference.md#type-conversion)
+。宿主版本 1.35.40-de，核对日期 2026-12-01。
