@@ -1,0 +1,667 @@
+类别	条目	专题或边界	官方依据
+MySQL模式	ADDDATE（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#adddate-mysql
+MySQL模式	ADDTIME（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#addtime-mysql
+MySQL模式	CHAR（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#char-mysql
+MySQL模式	CONCAT（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#concat-mysql
+MySQL模式	CONVERT_TZ（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#convert-tz-mysql
+MySQL模式	CONVERT（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#convert-mysql
+MySQL模式	CURDATE（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#curdate-mysql
+MySQL模式	CURRENT_TIMESTAMP（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#current-timestamp-mysql
+MySQL模式	CURRENT_TIME（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#current-time-mysql
+MySQL模式	CURTIME（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#curtime-mysql
+MySQL模式	DATEDIFF（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#datediff-mysql
+MySQL模式	DATE_ADD（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#date-add-mysql
+MySQL模式	DATE_SUB（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#date-sub-mysql
+MySQL模式	DAYNAME（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#dayname-mysql
+MySQL模式	DAYOFMONTH（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#dayofmonth-mysql
+MySQL模式	DAYOFWEEK（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#dayofweek-mysql
+MySQL模式	DAYOFYEAR（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#dayofyear-mysql
+MySQL模式	DAY（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#day-mysql
+MySQL模式	DEFAULT（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#default-mysql
+MySQL模式	EXPORT_SET（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#export-set-mysql
+MySQL模式	EXTRACT（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#extract-mysql
+MySQL模式	FIELD（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#field-mysql
+MySQL模式	FIND_IN_SET（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#find-in-set-mysql
+MySQL模式	FORMAT_PICO_TIME（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#format-pico-time-mysql
+MySQL模式	FROM_BASE64（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#from-base64-mysql
+MySQL模式	FROM_DAYS（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#from-days-mysql
+MySQL模式	FROM_UNIXTIME（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#from-unixtime-mysql
+MySQL模式	GET_FORMAT（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#get-format-mysql
+MySQL模式	GROUP_CONCAT（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#group-concat-mysql
+MySQL模式	HOUR（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#hour-mysql
+MySQL模式	IFNULL（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#ifnull-mysql
+MySQL模式	ISNULL（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#isnull-mysql
+MySQL模式	JSON_ARRAYAGG（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-arrayagg-mysql
+MySQL模式	JSON_ARRAY（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-array-mysql
+MySQL模式	JSON_OBJECTAGG（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-objectagg-mysql
+MySQL模式	JSON_OBJECT（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-object-mysql
+MySQL模式	JSON_TABLE（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-table-mysql
+MySQL模式	JSON_VALUE（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-value-mysql
+MySQL模式	LAST_INSERT_ID（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#last-insert-id-mysql
+MySQL模式	LOCALTIMESTAMP（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#localtimestamp-mysql
+MySQL模式	LOCALTIME（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#localtime-mysql
+MySQL模式	LOCATE（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#locate-mysql
+MySQL模式	MAKEDATE（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#makedate-mysql
+MySQL模式	MAKETIME（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#maketime-mysql
+MySQL模式	MAKE_SET（MySQL模式）	ref-mysql-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#make-set-mysql
+MySQL模式	MICROSECOND（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#microsecond-mysql
+MySQL模式	MINUTE（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#minute-mysql
+MySQL模式	MONTHNAME（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#monthname-mysql
+MySQL模式	MONTH（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#month-mysql
+MySQL模式	PERIOD_ADD（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#period-add-mysql
+MySQL模式	PERIOD_DIFF（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#period-diff-mysql
+MySQL模式	QUARTER（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#quarter-mysql
+MySQL模式	ROW_COUNT（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#row-count-mysql
+MySQL模式	SECOND（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#second-mysql
+MySQL模式	SEC_TO_TIME（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sec-to-time-mysql
+MySQL模式	STDDEV（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#stddev-mysql
+MySQL模式	SUBDATE（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#subdate-mysql
+MySQL模式	SUBSTRING_INDEX（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#substring-index-mysql
+MySQL模式	SUBSTRING（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#substring-mysql
+MySQL模式	SUBSTR（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#substr-mysql
+MySQL模式	SUBTIME（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#subtime-mysql
+MySQL模式	TIMEDIFF（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#timediff-mysql
+MySQL模式	TIMESTAMPADD（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#timestampadd-mysql
+MySQL模式	TIMESTAMPDIFF（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#timestampdiff-mysql
+MySQL模式	TIMESTAMP（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#timestamp-mysql
+MySQL模式	TIME_FORMAT（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#time-format-mysql
+MySQL模式	TIME_TO_SEC（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#time-to-sec-mysql
+MySQL模式	TIME（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#time-mysql
+MySQL模式	TO_BASE64（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#to-base64-mysql
+MySQL模式	TO_DAYS（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#to-days-mysql
+MySQL模式	TO_SECONDS（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#to-seconds-mysql
+MySQL模式	UNIX_TIMESTAMP（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#unix-timestamp-mysql
+MySQL模式	UTC_DATE（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#utc-date-mysql
+MySQL模式	UTC_TIMESTAMP（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#utc-timestamp-mysql
+MySQL模式	UTC_TIME（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#utc-time-mysql
+MySQL模式	VALUES（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#values-mysql
+MySQL模式	VARIANCE（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#variance-mysql
+MySQL模式	WEEKDAY（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#weekday-mysql
+MySQL模式	WEEKOFYEAR（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#weekofyear-mysql
+MySQL模式	WEEK（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#week-mysql
+MySQL模式	YEARWEEK（MySQL模式）	ref-mysql-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#yearweek-mysql
+Oracle模式	ADD_MONTHS（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#add-months-oracle
+Oracle模式	CONCAT（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#concat-oracle
+Oracle模式	JSON_ARRAYAGG（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-arrayagg-oracle
+Oracle模式	JSON_ARRAY（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-array-oracle
+Oracle模式	JSON_EQUAL（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-equal-oracle
+Oracle模式	JSON_EXISTS（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-exists-oracle
+Oracle模式	JSON_OBJECTAGG（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-objectagg-oracle
+Oracle模式	JSON_OBJECT（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-object-oracle
+Oracle模式	JSON_QUERY（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-query-oracle
+Oracle模式	JSON_SCALAR（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-scalar-oracle
+Oracle模式	JSON_SERIALIZE（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-serialize-oracle
+Oracle模式	JSON_TABLE（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-table-oracle
+Oracle模式	JSON_VALUE（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-value-oracle
+Oracle模式	JSON（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-oracle
+Oracle模式	MOD（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#mod-oracle
+Oracle模式	MONTH（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#month-oracle
+Oracle模式	NLS_INITCAP（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#nls-initcap-oracle
+Oracle模式	NLS_LOWER（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#nls-lower-oracle
+Oracle模式	NLS_UPPER（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#nls-upper-oracle
+Oracle模式	REGEXP_REPLACE（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#regexp-replace-oracle
+Oracle模式	SYSDATE（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sysdate-oracle
+Oracle模式	TO_BLOB（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#to-blob-oracle
+Oracle模式	TO_CLOB（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#to-clob-oracle
+Oracle模式	WM_CONCAT（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#wm-concat-oracle
+Oracle模式	YEAR（Oracle模式）	ref-oracle	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#year-oracle
+XML 与 JSON	APPENDCHILDXML	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#appendchildxml
+XML 与 JSON	ARRAY_TO_JSON	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#array-to-json
+XML 与 JSON	CURSOR_TO_XML	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#cursor-to-xml
+XML 与 JSON	DELETEXML	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#deletexml
+XML 与 JSON	INSERTCHILDXML	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#insertchildxml
+XML 与 JSON	INSERTCHILDXMLAFTER	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#insertchildxmlafter
+XML 与 JSON	INSERTCHILDXMLBEFORE	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#insertchildxmlbefore
+XML 与 JSON	INSERTXMLAFTER	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#insertxmlafter
+XML 与 JSON	INSERTXMLBEFORE	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#insertxmlbefore
+XML 与 JSON	JSONB_AGG	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-agg
+XML 与 JSON	JSONB_ARRAY_ELEMENTS	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-array-elements
+XML 与 JSON	JSONB_ARRAY_ELEMENTS_TEXT	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-array-elements-text
+XML 与 JSON	JSONB_ARRAY_LENGTH	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-array-length
+XML 与 JSON	JSONB_BUILD_ARRAY	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-build-array
+XML 与 JSON	JSONB_BUILD_OBJECT	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-build-object
+XML 与 JSON	JSONB_EACH	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-each
+XML 与 JSON	JSONB_EACH_TEXT	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-each-text
+XML 与 JSON	JSONB_EXTRACT_PATH	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-extract-path
+XML 与 JSON	JSONB_EXTRACT_PATH_TEXT	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-extract-path-text
+XML 与 JSON	JSONB_INSERT	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-insert
+XML 与 JSON	JSONB_OBJECT	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-object
+XML 与 JSON	JSONB_OBJECT_AGG	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-object-agg
+XML 与 JSON	JSONB_OBJECT_KEYS	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-object-keys
+XML 与 JSON	JSONB_PATH_EXISTS	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-path-exists
+XML 与 JSON	JSONB_PATH_MATCH	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-path-match
+XML 与 JSON	JSONB_PATH_QUERY	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-path-query
+XML 与 JSON	JSONB_PATH_QUERY_ARRAY	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-path-query-array
+XML 与 JSON	JSONB_PATH_QUERY_FIRST	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-path-query-first
+XML 与 JSON	JSONB_POPULATE_RECORD	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-populate-record
+XML 与 JSON	JSONB_POPULATE_RECORDSET	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-populate-recordset
+XML 与 JSON	JSONB_PRETTY	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-pretty
+XML 与 JSON	JSONB_SET	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-set
+XML 与 JSON	JSONB_STRIP_NULLS	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-strip-nulls
+XML 与 JSON	JSONB_TO_RECORD	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-to-record
+XML 与 JSON	JSONB_TO_RECORDSET	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-to-recordset
+XML 与 JSON	JSONB_TYPEOF	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#jsonb-typeof
+XML 与 JSON	JSON_AGG	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-agg
+XML 与 JSON	JSON_ARRAY_ELEMENTS	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-array-elements
+XML 与 JSON	JSON_ARRAY_ELEMENTS_TEXT	ref-xml-json-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-array-elements-text
+XML 与 JSON	JSON_ARRAY_LENGTH	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-array-length
+XML 与 JSON	JSON_BUILD_ARRAY	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-build-array
+XML 与 JSON	JSON_BUILD_OBJECT	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-build-object
+XML 与 JSON	JSON_EACH	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-each
+XML 与 JSON	JSON_EACH_TEXT	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-each-text
+XML 与 JSON	JSON_EXTRACT_PATH	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-extract-path
+XML 与 JSON	JSON_EXTRACT_PATH_TEXT	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-extract-path-text
+XML 与 JSON	JSON_OBJECT_AGG	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-object-agg
+XML 与 JSON	JSON_OBJECT_KEYS	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-object-keys
+XML 与 JSON	JSON_POPULATE_RECORD	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-populate-record
+XML 与 JSON	JSON_STRIP_NULLS	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-strip-nulls
+XML 与 JSON	JSON_TO_RECORD	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-to-record
+XML 与 JSON	JSON_TO_RECORDSET	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-to-recordset
+XML 与 JSON	JSON_TYPEOF	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#json-typeof
+XML 与 JSON	QUERY_TO_XML	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#query-to-xml
+XML 与 JSON	ROW_TO_JSON	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#row-to-json
+XML 与 JSON	TABLE_TO_XML	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#table-to-xml
+XML 与 JSON	TO_JSON	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#to-json
+XML 与 JSON	TO_JSONB	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#to-jsonb
+XML 与 JSON	UPDATEXML	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#updatexml
+XML 与 JSON	XMLAGG	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#xmlagg
+XML 与 JSON	XMLCOMMENT	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#xmlcomment
+XML 与 JSON	XMLCONCAT	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#xmlconcat
+XML 与 JSON	XMLELEMENT	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#xmlelement
+XML 与 JSON	XMLEXISTS	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#xmlexists
+XML 与 JSON	XMLFOREST	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#xmlforest
+XML 与 JSON	XMLPARSE	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#xmlparse
+XML 与 JSON	XMLPI	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#xmlpi
+XML 与 JSON	XMLROOT	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#xmlroot
+XML 与 JSON	XMLSEQUENCE	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#xmlsequence
+XML 与 JSON	XMLSERIALIZE	ref-xml-json-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#xmlserialize
+XML 与 JSON	XMLTABLE	ref-xml-json-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#xmltable
+XML 与 JSON	XML_IS_WELL_FORMED	ref-xml-json-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#xml-is-well-formed
+XML 与 JSON	XML_IS_WELL_FORMED_CONTENT	ref-xml-json-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#xml-is-well-formed-content
+XML 与 JSON	XML_IS_WELL_FORMED_DOCUMENT	ref-xml-json-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#xml-is-well-formed-document
+XML 与 JSON	XPATH	ref-xml-json-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#xpath
+XML 与 JSON	XPATH_EXISTS	ref-xml-json-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#xpath-exists
+内置函数	ABBREV	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#abbrev
+内置函数	ABS	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#abs
+内置函数	ACOS	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#acos
+内置函数	ACOSH	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#acosh
+内置函数	AGE	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#age
+内置函数	ANY_VALUE	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#any-value
+内置函数	ARRAY_APPEND	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#array-append
+内置函数	ARRAY_CAT	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#array-cat
+内置函数	ARRAY_DIMS	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#array-dims
+内置函数	ARRAY_FILL	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#array-fill
+内置函数	ARRAY_LENGTH	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#array-length
+内置函数	ARRAY_LOWER	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#array-lower
+内置函数	ARRAY_NDIMS	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#array-ndims
+内置函数	ARRAY_POSITION	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#array-position
+内置函数	ARRAY_POSITIONS	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#array-positions
+内置函数	ARRAY_PREPEND	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#array-prepend
+内置函数	ARRAY_REMOVE	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#array-remove
+内置函数	ARRAY_REPLACE	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#array-replace
+内置函数	ARRAY_TO_STRING	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#array-to-string
+内置函数	ARRAY_TO_TSVECTOR	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#array-to-tsvector
+内置函数	ARRAY_UPPER	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#array-upper
+内置函数	ASIN	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#asin
+内置函数	ASINH	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#asinh
+内置函数	ATAN	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#atan
+内置函数	ATAN2	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#atan2
+内置函数	ATANH	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#atanh
+内置函数	AVG	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#avg
+内置函数	BFILENAME	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#bfilename
+内置函数	BITAND	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#bitand
+内置函数	BITTONUMERIC	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#bittonumeric
+内置函数	BIT_AND	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#bit-and
+内置函数	BIT_LENGTH	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#bit-length
+内置函数	BIT_OR	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#bit-or
+范围外	BLOB_EXPORT	涉及文件、运维状态、主动报错或管理操作，未作为业务查询专题提供	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#blob-export
+范围外	BLOB_IMPORT	涉及文件、运维状态、主动报错或管理操作，未作为业务查询专题提供	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#blob-import
+内置函数	BOOL_AND	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#bool-and
+内置函数	BOOL_OR	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#bool-or
+内置函数	BOUND_BOX	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#bound-box
+内置函数	BOX	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#box
+内置函数	BTRIM	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#btrim
+内置函数	CARDINALITY	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#cardinality
+内置函数	CAST	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#cast
+内置函数	CBRT	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#cbrt
+内置函数	CEIL	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#ceil
+内置函数	CEILING	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#ceiling
+内置函数	CENTER	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#center
+内置函数	CHARACTER_LENGTH	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#character-length
+内置函数	CHARINDEX	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#charindex
+内置函数	CHARTOROWID	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#chartorowid
+内置函数	CHAR_LENGTH	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#char-length
+内置函数	CHR	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#chr
+内置函数	CIRCLE	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#circle
+范围外	CLOB_EXPORT	涉及文件、运维状态、主动报错或管理操作，未作为业务查询专题提供	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#clob-export
+范围外	CLOB_IMPORT	涉及文件、运维状态、主动报错或管理操作，未作为业务查询专题提供	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#clob-import
+内置函数	CLOCK_TIMESTAMP	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#clock-timestamp
+内置函数	COALESCE	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#coalesce
+内置函数	COL_DESCRIPTION	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#col-description
+内置函数	CONCAT_WS	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#concat-ws
+内置函数	CONNECTIONS	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#connections
+内置函数	CONTAINS	ref-builtins-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#contains
+内置函数	CONVERT	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#convert
+内置函数	CONVERT_FROM	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#convert-from
+内置函数	CONVERT_TO	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#convert-to
+内置函数	CORR	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#corr
+内置函数	COS	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#cos
+内置函数	COSH	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#cosh
+内置函数	COT	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#cot
+内置函数	COUNT	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#count
+内置函数	COVAR_POP	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#covar-pop
+内置函数	COVAR_SAMP	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#covar-samp
+内置函数	CUME_DIST	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#cume-dist
+内置函数	CURRENT_DATABASE	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#current-database
+内置函数	CURRENT_DATE	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#current-date
+内置函数	CURRENT_QUERY	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#current-query
+内置函数	CURRENT_SCHEMA	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#current-schema
+内置函数	CURRENT_SCHEMAS	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#current-schemas
+内置函数	CURRENT_SETTING	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#current-setting
+内置函数	CURRENT_TIME	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#current-time
+内置函数	CURRENT_TIMESTAMP	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#current-timestamp
+内置函数	CURRVAL	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#currval
+内置函数	DATE_PART	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#date-part
+内置函数	DATE_TRUNC	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#date-trunc
+内置函数	DAYS_BETWEEN	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#days-between
+内置函数	DECODE	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#decode
+内置函数	DECODING	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#decoding
+内置函数	DEGREES	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#degrees
+内置函数	DIAMETER	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#diameter
+内置函数	DIV	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#div
+内置函数	EMPTY_BLOB	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#empty-blob
+内置函数	EMPTY_CLOB	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#empty-clob
+内置函数	EMPTY_NCLOB	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#empty-nclob
+内置函数	ENCODE	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#encode
+内置函数	ENUM_FIRST	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#enum-first
+内置函数	ENUM_LAST	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#enum-last
+内置函数	ENUM_RANGE	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#enum-range
+内置函数	EVERY	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#every
+内置函数	EXISTSNODE	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#existsnode
+内置函数	EXP	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#exp
+内置函数	EXTRACT	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#extract
+内置函数	EXTRACTVALUE	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#extractvalue
+内置函数	FAMILY	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#family
+内置函数	FIRST	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#first
+内置函数	FIRST_VALUE	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#first-value
+内置函数	FLOOR	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#floor
+内置函数	FORMAT	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#format
+内置函数	FORMAT_TYPE	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#format-type
+内置函数	GENERATE_SERIES	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#generate-series
+内置函数	GENERATE_SUBSCRIPTS	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#generate-subscripts
+内置函数	GETUSERNAME	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#getusername
+内置函数	GET_BIT	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#get-bit
+内置函数	GET_BYTE	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#get-byte
+内置函数	GET_CURRENT_TS_CONFIG	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#get-current-ts-config
+内置函数	GET_DISK_INFO	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#get-disk-info
+内置函数	GET_LICENSE_VALIDDAYS	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#get-license-validdays
+内置函数	GREATEST	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#greatest
+内置函数	GROUPING	ref-builtins-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#grouping
+内置函数	GROUPING_ID	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#grouping-id
+内置函数	GROUP_CONCAT	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#group-concat
+内置函数	HAS_ANY_COLUMN_PRIVILEGE	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#has-any-column-privilege
+内置函数	HAS_COLUMN_PRIVILEGE	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#has-column-privilege
+内置函数	HAS_DATABASE_PRIVILEGE	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#has-database-privilege
+内置函数	HAS_FOREIGN_DATA_WRAPPER_PRIVILEGE	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#has-foreign-data-wrapper-privilege
+内置函数	HAS_FUNCTION_PRIVILEGE	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#has-function-privilege
+内置函数	HAS_LANGUAGE_PRIVILEGE	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#has-language-privilege
+内置函数	HAS_PACKAGE_PRIVILEGE	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#has-package-privilege
+内置函数	HAS_SCHEMA_PRIVILEGE	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#has-schema-privilege
+内置函数	HAS_SEQUENCE_PRIVILEGE	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#has-sequence-privilege
+内置函数	HAS_SERVER_PRIVILEGE	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#has-server-privilege
+内置函数	HAS_TABLESPACE_PRIVILEGE	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#has-tablespace-privilege
+内置函数	HAS_TABLE_PRIVILEGE	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#has-table-privilege
+内置函数	HAS_TYPE_PRIVILEGE	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#has-type-privilege
+内置函数	HEIGHT	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#height
+内置函数	HEXTORAW	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#hextoraw
+内置函数	HOST	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#host
+内置函数	HOSTMASK	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#hostmask
+内置函数	IF	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#if
+内置函数	IFNULL	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#ifnull
+内置函数	INET_CLIENT_ADDR	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#inet-client-addr
+内置函数	INET_CLIENT_PORT	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#inet-client-port
+内置函数	INET_MERGE	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#inet-merge
+内置函数	INET_SAME_FAMILY	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#inet-same-family
+内置函数	INET_SERVER_ADDR	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#inet-server-addr
+内置函数	INET_SERVER_PORT	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#inet-server-port
+内置函数	INITCAP	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#initcap
+内置函数	INSTR	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#instr
+内置函数	INSTRB	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#instrb
+内置函数	ISEMPTY	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#isempty
+内置函数	ISFINITE	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#isfinite
+内置函数	ISNULL	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#isnull
+内置函数	ISOPEN	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#isopen
+内置函数	JUSTIFY_DAYS	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#justify-days
+内置函数	JUSTIFY_HOURS	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#justify-hours
+内置函数	JUSTIFY_INTERVAL	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#justify-interval
+内置函数	LAST	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#last
+内置函数	LASTVAL	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#lastval
+内置函数	LAST_DAY	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#last-day
+内置函数	LAST_VALUE	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#last-value
+内置函数	LCASE	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#lcase
+内置函数	LEAST	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#least
+内置函数	LEFT	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#left
+内置函数	LENGTH	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#length
+内置函数	LENGTHB	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#lengthb
+内置函数	LN	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#ln
+内置函数	LNNVL	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#lnnvl
+内置函数	LOCALTIME	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#localtime
+内置函数	LOCALTIMESTAMP	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#localtimestamp
+内置函数	LOG	ref-builtins-3	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#log
+内置函数	LOG10	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#log10
+内置函数	LOWER	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#lower
+内置函数	LOWER_INC	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#lower-inc
+内置函数	LOWER_INF	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#lower-inf
+内置函数	LPAD	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#lpad
+内置函数	LSEG	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#lseg
+内置函数	LTRIM	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#ltrim
+内置函数	MAKE_DATE	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#make-date
+内置函数	MAKE_INTERVAL	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#make-interval
+内置函数	MAKE_TIME	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#make-time
+内置函数	MAKE_TIMESTAMP	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#make-timestamp
+内置函数	MAKE_TIMESTAMPTZ	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#make-timestamptz
+内置函数	MAX	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#max
+内置函数	MD5	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#md5
+内置函数	MIN	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#min
+内置函数	MOD	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#mod
+内置函数	MODE	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#mode
+内置函数	MONTHS_BETWEEN	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#months-between
+内置函数	NANVL	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#nanvl
+内置函数	NEW_TIME	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#new-time
+内置函数	NEXT_DAY	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#next-day
+内置函数	NLSSORT	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#nlssort
+内置函数	NOW	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#now
+内置函数	NTH_VALUE	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#nth-value
+内置函数	NULLIF	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#nullif
+内置函数	NUMTODSINTERVAL	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#numtodsinterval
+内置函数	NUMTOYMINTERVAL	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#numtoyminterval
+内置函数	NVL	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#nvl
+内置函数	NVL2	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#nvl2
+内置函数	OCTET_LENGTH	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#octet-length
+内置函数	ORA_HASH	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#ora-hash
+内置函数	OVERLAY	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#overlay
+内置函数	PI	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#pi
+内置函数	POSITION	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#position
+内置函数	POWER	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#power
+内置函数	QUOTE_IDENT	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#quote-ident
+内置函数	QUOTE_LITERAL	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#quote-literal
+内置函数	QUOTE_NULLABLE	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#quote-nullable
+内置函数	RADIANS	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#radians
+内置函数	RADIUS	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#radius
+内置函数	RAND	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#rand
+内置函数	RANDOM	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#random
+内置函数	RANGE_MERGE	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#range-merge
+内置函数	RATIO_TO_REPORT	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#ratio-to-report
+内置函数	RAWTOHEX	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#rawtohex
+内置函数	RAWTONHEX	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#rawtonhex
+内置函数	REGEXP_COUNT	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#regexp-count
+内置函数	REGEXP_INSTR	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#regexp-instr
+内置函数	REGEXP_LIKE	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#regexp-like
+内置函数	REGEXP_MATCH	ref-builtins-4	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#regexp-match
+内置函数	REGEXP_MATCHES	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#regexp-matches
+内置函数	REGEXP_REPLACE	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#regexp-replace
+内置函数	REGEXP_SPLIT_TO_ARRAY	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#regexp-split-to-array
+内置函数	REGEXP_SPLIT_TO_TABLE	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#regexp-split-to-table
+内置函数	REMAINDER	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#remainder
+内置函数	REPEAT	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#repeat
+内置函数	REPLACE	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#replace
+内置函数	REVERSE	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#reverse
+内置函数	RIGHT	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#right
+内置函数	ROUND	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#round
+内置函数	ROWIDTOCHAR	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#rowidtochar
+内置函数	ROW_NUMBER	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#row-number
+内置函数	RPAD	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#rpad
+内置函数	RTRIM	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#rtrim
+内置函数	SCALE	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#scale
+内置函数	SCORE	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#score
+内置函数	SESSIONTIMEZONE	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sessiontimezone
+内置函数	SESSION_ID	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#session-id
+内置函数	SESSION_USER	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#session-user
+内置函数	SETSEED	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#setseed
+内置函数	SETWEIGHT	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#setweight
+内置函数	SHA224	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sha224
+内置函数	SHA256	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sha256
+内置函数	SHA384	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sha384
+内置函数	SHA512	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sha512
+内置函数	SIGN	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sign
+内置函数	SIN	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sin
+内置函数	SINH	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sinh
+内置函数	SPLIT_PART	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#split-part
+内置函数	SQRT	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sqrt
+内置函数	STATEMENT_TIMESTAMP	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#statement-timestamp
+内置函数	STRING_TO_ARRAY	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#string-to-array
+内置函数	STRIP	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#strip
+内置函数	STRPOS	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#strpos
+内置函数	STR_TO_DATE	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#str-to-date
+内置函数	STR_VALID	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#str-valid
+内置函数	SUBSTR	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#substr
+内置函数	SUBSTRB	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#substrb
+内置函数	SUBSTRING	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#substring
+内置函数	SUM	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sum
+内置函数	SUPPRESS_REDUNDANT_UPDATES_TRIGGER	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#suppress-redundant-updates-trigger
+内置函数	SYSDATE	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sysdate
+内置函数	SYS_BACKEND_PID	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-backend-pid
+内置函数	SYS_COLUMN_SIZE	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-column-size
+内置函数	SYS_CONTEXT	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-context
+内置函数	SYS_DATABASE_SIZE	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-database-size
+内置函数	SYS_EVENT_TRIGGER_DDL_COMMANDS	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-event-trigger-ddl-commands
+内置函数	SYS_EVENT_TRIGGER_DROPPED_OBJECTS	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-event-trigger-dropped-objects
+范围外	SYS_EVENT_TRIGGER_TABLE_REWRITE_OID	涉及文件、运维状态、主动报错或管理操作，未作为业务查询专题提供	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-event-trigger-table-rewrite-oid
+范围外	SYS_EVENT_TRIGGER_TABLE_REWRITE_REASON	涉及文件、运维状态、主动报错或管理操作，未作为业务查询专题提供	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-event-trigger-table-rewrite-reason
+内置函数	SYS_FUNCTION_IS_VISIBLE	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-function-is-visible
+内置函数	SYS_GET_CONSTRAINTDEF	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-get-constraintdef
+内置函数	SYS_GET_EXPR	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-get-expr
+内置函数	SYS_GET_FUNCTIONDEF	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-get-functiondef
+内置函数	SYS_GET_FUNCTION_ARGUMENTS	ref-builtins-5	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-get-function-arguments
+内置函数	SYS_GET_FUNCTION_IDENTITY_ARGUMENTS	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-get-function-identity-arguments
+内置函数	SYS_GET_FUNCTION_RESULT	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-get-function-result
+内置函数	SYS_GET_INDEXDEF	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-get-indexdef
+内置函数	SYS_GET_KEYWORDS	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-get-keywords
+内置函数	SYS_GET_OBJECT_ADDRESS	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-get-object-address
+内置函数	SYS_GET_PACKAGE_BODY_FUNCTION_DETAIL	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-get-package-body-function-detail
+内置函数	SYS_GET_PACKAGE_FUNCTION_DETAIL	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-get-package-function-detail
+内置函数	SYS_GET_RULEDEF	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-get-ruledef
+内置函数	SYS_GET_SERIAL_SEQUENCE	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-get-serial-sequence
+内置函数	SYS_GET_STATISTICSOBJDEF	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-get-statisticsobjdef
+内置函数	SYS_GET_TRIGGERDEF	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-get-triggerdef
+内置函数	SYS_GET_USERBYID	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-get-userbyid
+内置函数	SYS_GET_VIEWDEF	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-get-viewdef
+内置函数	SYS_GUID	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-guid
+内置函数	SYS_HAS_ROLE	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-has-role
+内置函数	SYS_IDENTIFY_OBJECT	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-identify-object
+内置函数	SYS_IDENTIFY_OBJECT_AS_ADDRESS	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-identify-object-as-address
+内置函数	SYS_INDEXES_SIZE	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-indexes-size
+范围外	SYS_LS_DIR	涉及文件、运维状态、主动报错或管理操作，未作为业务查询专题提供	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-ls-dir
+范围外	SYS_LS_LOGDIR	涉及文件、运维状态、主动报错或管理操作，未作为业务查询专题提供	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-ls-logdir
+范围外	SYS_LS_TMPDIR	涉及文件、运维状态、主动报错或管理操作，未作为业务查询专题提供	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-ls-tmpdir
+范围外	SYS_LS_WALDIR	涉及文件、运维状态、主动报错或管理操作，未作为业务查询专题提供	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-ls-waldir
+范围外	SYS_RELATION_FILENODE	涉及文件、运维状态、主动报错或管理操作，未作为业务查询专题提供	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-relation-filenode
+范围外	SYS_RELATION_FILEPATH	涉及文件、运维状态、主动报错或管理操作，未作为业务查询专题提供	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-relation-filepath
+内置函数	SYS_RELATION_SIZE	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-relation-size
+内置函数	SYS_SIZE_BYTES	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-size-bytes
+内置函数	SYS_SIZE_PRETTY	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-size-pretty
+范围外	SYS_SLEEP	涉及文件、运维状态、主动报错或管理操作，未作为业务查询专题提供	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-sleep
+范围外	SYS_SLEEP_FOR	涉及文件、运维状态、主动报错或管理操作，未作为业务查询专题提供	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-sleep-for
+范围外	SYS_SLEEP_UNTIL	涉及文件、运维状态、主动报错或管理操作，未作为业务查询专题提供	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-sleep-until
+范围外	SYS_STAT_FILE	涉及文件、运维状态、主动报错或管理操作，未作为业务查询专题提供	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-stat-file
+内置函数	SYS_TABLESPACE_DATABASES	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-tablespace-databases
+内置函数	SYS_TABLESPACE_LOCATION	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-tablespace-location
+内置函数	SYS_TABLESPACE_SIZE	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-tablespace-size
+内置函数	SYS_TABLE_IS_VISIBLE	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-table-is-visible
+内置函数	SYS_TABLE_SIZE	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-table-size
+内置函数	SYS_TOTAL_RELATION_SIZE	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-total-relation-size
+内置函数	TAN	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#tan
+内置函数	TANH	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#tanh
+内置函数	TIMEOFDAY	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#timeofday
+内置函数	TIMESUB	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#timesub
+内置函数	TO_ASCII	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#to-ascii
+内置函数	TO_BINARY_DOUBLE	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#to-binary-double
+内置函数	TO_CHAR	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#to-char
+内置函数	TO_DATE	ref-builtins-6	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#to-date
+内置函数	TO_DATETIME	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#to-datetime
+内置函数	TO_DSINTERVAL	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#to-dsinterval
+内置函数	TO_HEX	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#to-hex
+内置函数	TO_MULTI_BYTE	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#to-multi-byte
+内置函数	TO_NUMBER	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#to-number
+内置函数	TO_SINGLE_BYTE	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#to-single-byte
+内置函数	TO_TIMESTAMP	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#to-timestamp
+内置函数	TO_TIMESTAMP_TZ	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#to-timestamp-tz
+内置函数	TO_YMINTERVAL	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#to-yminterval
+内置函数	TRANSACTION_TIMESTAMP	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#transaction-timestamp
+内置函数	TRANSLATE	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#translate
+内置函数	TRIM	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#trim
+内置函数	TRUNC	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#trunc
+内置函数	UCASE	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#ucase
+内置函数	UNICODE	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#unicode
+内置函数	UNNEST	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#unnest
+内置函数	UPPER	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#upper
+内置函数	USER	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#user
+内置函数	USERENV	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#userenv
+内置函数	VALUE	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#value
+内置函数	VAR_POP	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#var-pop
+内置函数	VAR_SAMP	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#var-samp
+内置函数	VERSION	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#version
+内置函数	WM_CONCAT	ref-builtins-7	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#wm-concat
+窗口与聚合	ARRAY_AGG	ref-analytic	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#array-agg
+窗口与聚合	DENSE_RANK	ref-analytic	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#dense-rank
+窗口与聚合	LAG	ref-analytic	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#lag
+窗口与聚合	LEAD	ref-analytic	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#lead
+窗口与聚合	LISTAGG	ref-analytic	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#listagg
+窗口与聚合	NTILE	ref-analytic	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#ntile
+窗口与聚合	PERCENTILE_CONT	ref-analytic	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#percentile-cont
+窗口与聚合	PERCENTILE_DISC	ref-analytic	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#percentile-disc
+窗口与聚合	PERCENT_RANK	ref-analytic	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#percent-rank
+窗口与聚合	RANK	ref-analytic	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#rank
+窗口与聚合	STDDEV	ref-analytic	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#stddev
+窗口与聚合	STDDEV_POP	ref-analytic	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#stddev-pop
+窗口与聚合	STDDEV_SAMP	ref-analytic	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#stddev-samp
+窗口与聚合	STRING_AGG	ref-analytic	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#string-agg
+窗口与聚合	VARIANCE	ref-analytic	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#variance
+范围外	NEXTVAL	写入、操作系统资源或管理调用	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#nextval
+范围外	SETVAL	写入、操作系统资源或管理调用	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#setval
+范围外	SYS_CANCEL_BACKEND	写入、操作系统资源或管理调用	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-cancel-backend
+范围外	SYS_READ_BINARY_FILE	写入、操作系统资源或管理调用	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-read-binary-file
+范围外	SYS_READ_FILE	写入、操作系统资源或管理调用	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-read-file
+范围外	SYS_TERMINATE_BACKEND	写入、操作系统资源或管理调用	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-terminate-backend
+范围外	SYS_RELOAD_CONF	写入、操作系统资源或管理调用	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-reload-conf
+范围外	SYS_RELOAD_LICENSE	写入、操作系统资源或管理调用	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#sys-reload-license
+conditions	BETWEEN条件	grammar-conditions	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Conditions.html#between
+conditions	EXISTS条件	grammar-conditions	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Conditions.html#exists
+conditions	IN条件	grammar-conditions	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Conditions.html#in
+conditions	SQL/JSON条件	grammar-conditions	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Conditions.html#sql-json
+conditions	SQL条件简介	grammar-conditions	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Conditions.html#sql
+conditions	复合条件	grammar-conditions	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Conditions.html#id12
+conditions	模式匹配条件	grammar-conditions	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Conditions.html#id8
+conditions	比较条件	grammar-conditions	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Conditions.html#id4
+conditions	浮点条件	grammar-conditions	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Conditions.html#id6
+conditions	空条件	grammar-conditions	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Conditions.html#id10
+conditions	逻辑条件	grammar-conditions	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Conditions.html#id7
+expressions	CASE表达式	grammar-expressions	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Expressions.html#case
+expressions	Interval表达式（MySQL模式）	grammar-expressions	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Expressions.html#interval-mysql
+expressions	SQL表达式简介	grammar-expressions	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Expressions.html#sql
+expressions	函数表达式	grammar-expressions	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Expressions.html#id7
+expressions	占位符表达式	grammar-expressions	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Expressions.html#id9
+expressions	复合表达式	grammar-expressions	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Expressions.html#id4
+expressions	简单表达式	grammar-expressions	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Expressions.html#id3
+expressions	类型构造表达式	grammar-expressions	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Expressions.html#id11
+expressions	表达式列表	grammar-expressions	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Expressions.html#id12
+operators	SQL相关操作符	grammar-operators	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Operators.html#sql
+operators	文本匹配操作符	grammar-operators	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Operators.html#id12
+operators	比较操作符	grammar-operators	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Operators.html#id6
+operators	算术操作符	grammar-operators	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Operators.html#id3
+query	DUAL表查询	grammar-query	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/SQL_Queries_and_Subqueries.html#dual
+query	PIVOT行转列	grammar-query	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/SQL_Queries_and_Subqueries.html#pivot
+query	SELECT子句（MySQL模式）	grammar-query	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/SQL_Queries_and_Subqueries.html#select-mysql
+query	UNPIVOT列转行	grammar-query	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/SQL_Queries_and_Subqueries.html#unpivot
+query	使用子查询	grammar-query	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/SQL_Queries_and_Subqueries.html#id20
+query	关于查询和子查询	grammar-query	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/SQL_Queries_and_Subqueries.html#id3
+query	层次查询示例	grammar-query	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/SQL_Queries_and_Subqueries.html#id9
+query	查询结果排序	grammar-query	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/SQL_Queries_and_Subqueries.html#id17
+query	递归查询求值	grammar-query	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/SQL_Queries_and_Subqueries.html#id29
+types	BFILE类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#bfile
+types	BIGINT数据类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#bigint
+types	BIGSERIAL类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#bigserial
+types	BIGSERIAL类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id41
+types	BINARY_DOUBLE类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#binary-double
+types	BINARY_FLOAT类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#binary-float
+types	BINARY类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#binary
+types	BIT VARYING类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#bit-varying
+types	BIT类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#bit
+types	BIT类型（MySQL模式）	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#bit-mysql
+types	BLOB 类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#blob
+types	BYTEA 类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#bytea
+types	CLOB类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#clob
+types	DATE数据类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#date
+types	DECIMAL 数据类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#decimal
+types	FIXED 数据类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#fixed
+types	FLOAT 类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#float
+types	INTEGER数据类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#integer
+types	INTERVAL数据类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#interval
+types	JSONB包含和存在	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#jsonb
+types	JSONB索引	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id122
+types	LONG RAW 类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#long-raw
+types	LONGTEXT 数据类型（MySQL模式）	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#longtext-mysql
+types	MEDIUMINT/MIDDLEINT/INT3	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#mediumint-middleint-int3
+types	MEDIUMTEXT类型（MySQL模式）	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#mediumtext-mysql
+types	NCLOB类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#nclob
+types	NUMERIC 数据类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#numeric
+types	RAW 类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#raw
+types	REAL类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#real
+types	SERIAL类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#serial
+types	SIGNED/UNSIGNED数据类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#signed-unsigned
+types	SMALLINT数据类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#smallint
+types	SMALLSERIAL类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#smallserial
+types	TEXT类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#text
+types	TINYINT数据类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#tinyint
+types	TINYTEXT类型（MySQL模式）	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#tinytext-mysql
+types	UUID类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#uuid
+types	VARBINARY类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#varbinary
+types	YEAR类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#year
+types	character varying[(n [char | byte])] 数据类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#character-varying-n-char-byte
+types	character[(n [char | byte])]数据类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#character-n-char-byte
+types	interval输入	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id59
+types	time [ (p) ] with time zone类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#time-p-with-time-zone
+types	time [ (p) ] without time zone类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#time-p-without-time-zone
+types	timestamp[ (p)] [ without time zone ]类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#timestamp-p-without-time-zone
+types	timestamp[ (p)] with local time zone类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#timestamp-p-with-local-time-zone
+types	timestamp[ (p)] with time zone类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#timestamp-p-with-time-zone
+types	time类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id51
+types	其他类型的常量	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id242
+types	创建XML值	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id108
+types	圆	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id93
+types	在数组中搜索	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id209
+types	在查询中使用组合类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id192
+types	多边形	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id91
+types	字符串常量	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id230
+types	对象标识符类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id150
+types	对远程数据库中对象的引用	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id261
+types	布尔类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id70
+types	带有Unicode转义的字符串常量	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#unicode
+types	引用其他 Schema 中的对象	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id260
+types	引用对象类型的属性和方法	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id264
+types	数字常量	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id240
+types	数据库对象命名规则	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id254
+types	数据库对象引用方式	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id257
+types	数组值输入	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id203
+types	数组类型的定义	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id202
+types	方框	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id87
+types	构造组合值	grammar-types-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id186
+types	点	grammar-types-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id81
+types	线	grammar-types-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id83
+types	线段	grammar-types-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id85
+types	组合类型输入和输出语法	grammar-types-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id194
+types	美元引用的字符串常量	grammar-types-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id236
+types	范围输入/输出	grammar-types-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id135
+types	访问组合类型	grammar-types-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id188
+types	货币类型	grammar-types-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id43
+types	路径	grammar-types-2	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id89
+补充条目	REGR_SLOPE	regression-and-mid	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#regr
+补充条目	REGR_INTERCEPT	regression-and-mid	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#regr
+补充条目	REGR_COUNT	regression-and-mid	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#regr
+补充条目	REGR_R2	regression-and-mid	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#regr
+补充条目	REGR_AVGX	regression-and-mid	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#regr
+补充条目	REGR_AVGY	regression-and-mid	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#regr
+补充条目	REGR_SXX	regression-and-mid	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#regr
+补充条目	REGR_SYY	regression-and-mid	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#regr
+补充条目	REGR_SXY	regression-and-mid	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#regr
+补充条目	MID	regression-and-mid	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#mid-mysql
