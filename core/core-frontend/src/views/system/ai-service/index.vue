@@ -737,6 +737,7 @@ onMounted(load)
   }
 
   .ed-drawer__footer {
+    position: static;
     flex: none;
     padding: 16px 24px;
     color: var(--ed-text-color-primary);
