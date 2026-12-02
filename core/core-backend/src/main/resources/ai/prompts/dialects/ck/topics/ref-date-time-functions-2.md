@@ -36,6 +36,8 @@
 
 `formatDateTime(datetime, format[, timezone])`
 
+%M 在 23.4 前默认表示分钟，23.4 起默认表示英文月份名。日期专题 date 提供当前连接对应的分钟表达式与示例。
+
 适用于 1.1.0 起。别名 DATE_FORMAT。根据指定的格式返回日期和时间值。String
 
 示例 `SELECT formatDateTime(toDate('2010-01-04'), '%g')`

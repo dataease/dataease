@@ -12,6 +12,8 @@
 
 ### row_limiting_clause
 
+Oracle 12c 起支持此子句。旧版分页的完整示例见 pagination。
+
 `[ OFFSET offset { ROW | ROWS } ] [ FETCH { FIRST | NEXT } [ { rowcount | percent PERCENT } ] { ROW | ROWS } { ONLY | WITH TIES } ]`
 
 ### row_pattern

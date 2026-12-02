@@ -9,6 +9,7 @@ import io.dataease.ai.tool.datasource.AiDatasourceTools;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.Function;
 
 final class DatasetSqlGuide {
     private static final String DIR = "dataset-sql-guide/";
@@ -22,13 +23,12 @@ final class DatasetSqlGuide {
 
     private DatasetSqlGuide() {}
 
-    static AiTool<AiDatasourceTools.Scope> tool(AiDatasourceTools metadata, AiQueryDialect dialects) {
+    static AiTool<AiDatasourceTools.Scope> tool(Function<AiDatasourceTools.Scope, AiQueryDialect.Dialect> authorizedDialect) {
         var definition = AiTool.readOnly("tools/dataset-sql.md", "read_sql_guide", "topic");
         return new AiTool<>(definition, (scope, arguments, active, deadline) -> {
-            var source = metadata.authorize(scope);
+            var dialect = authorizedDialect.apply(scope);
             var topic = arguments.get("topic");
             String example = EXAMPLES.get(topic);
-            var dialect = dialects.resolve(source.type(), scope.isCross());
             if (!dialect.canGenerateDraft()) return AiToolProtocol.result(unsupported(dialect));
 
             var guide = new LinkedHashMap<String, String>();

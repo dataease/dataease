@@ -1,8 +1,12 @@
-# 稳定分页与每组前 N 行
+# SQL Server 分页与版本条件
 
 > 按日期翻页、TOP、OFFSET FETCH、同分并列或分组内取前几条时读。
 
-单次取前 N 行用 `TOP (n)` 配合 ORDER BY。SQL Server 2012 起支持 `ORDER BY ... OFFSET skip ROWS FETCH NEXT take ROWS ONLY`。OFFSET 可以单用。TOP 与 OFFSET/FETCH 分属不同查询块。分数相同也要稳定翻页时在排序尾端添加唯一键。
+服务端版本未知、已知上一页最后一个唯一订单号时，可用键值接续翻页。例如上页结束于 2，以下查询从 3 开始取两行。
+
+    SELECT TOP 2 order_id, amount FROM orders WHERE order_id > 2 ORDER BY order_id
+
+SQL Server 2005 和 2008 支持 ROW_NUMBER() 编号后在外层过滤页码。SQL Server 2012 起支持 `ORDER BY ... OFFSET skip ROWS FETCH NEXT take ROWS ONLY`；此时还可以使用下列带窗口累计的示例。OFFSET 可以单用。TOP 与 OFFSET/FETCH 分属不同查询块。分数相同也要稳定翻页时在排序尾端添加唯一键。
 
     SELECT id, SUM(amount) OVER (ORDER BY id ROWS UNBOUNDED PRECEDING) AS total
     FROM (VALUES (1,10), (2,5), (3,20), (4,7)) AS s(id,amount)

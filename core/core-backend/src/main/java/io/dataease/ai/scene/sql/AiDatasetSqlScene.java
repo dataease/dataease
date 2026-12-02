@@ -20,6 +20,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 
 /** The dataset editor delivers a draft. Run and Save remain explicit editor operations. */
 @Component
@@ -28,17 +29,24 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     private final AiQueryDialect dialects;
 
     public AiDatasetSqlScene(AiDatasourceTools metadata, AiQueryDialect dialects, DatasetSqlSemanticTools semantics, DatasourceRelationManage relations) {
-        super(metadata, List.of(semantics.search(), DatasetSqlTableSearch.tool(metadata), semantics.fields(), semantics.namedFields(), DatasetSqlRelations.tool(metadata, relations), DatasetSqlGuide.tool(metadata, dialects),
-                DialectGuideTools.list(scope -> dialects.resolve(metadata.authorize(scope).type(), scope.isCross())),
-                DialectGuideTools.read(scope -> dialects.resolve(metadata.authorize(scope).type(), scope.isCross())), proposal(metadata, dialects)));
+        super(metadata, editorTools(metadata, dialects, semantics, relations));
         this.dialects = dialects;
+    }
+
+    private static List<AiTool<AiDatasourceTools.Scope>> editorTools(AiDatasourceTools metadata, AiQueryDialect dialects,
+                                                                    DatasetSqlSemanticTools semantics, DatasourceRelationManage relations) {
+        Function<AiDatasourceTools.Scope, AiQueryDialect.Dialect> authorizedDialect = scope ->
+                dialects.resolve(metadata.authorize(scope).type(), scope.isCross(), scope.executionVersion());
+        return List.of(semantics.search(), DatasetSqlTableSearch.tool(metadata), semantics.fields(), semantics.namedFields(),
+                DatasetSqlRelations.tool(metadata, relations), DatasetSqlGuide.tool(authorizedDialect),
+                DialectGuideTools.list(authorizedDialect), DialectGuideTools.read(authorizedDialect), proposal(authorizedDialect));
     }
 
     @Override protected AiDatasourceTools.Scope scope(Context context) {
         String version = context.revision();
         int separator = version.lastIndexOf(':');
         String sourceRevision = separator < 0 ? version : version.substring(0, separator);
-        return AiDatasourceTools.Scope.editor(context.resourceId(), sourceRevision, context.isCross());
+        return AiDatasourceTools.Scope.editor(context.resourceId(), sourceRevision, context.isCross(), context.executionVersion());
     }
 
     @Override public String code() { return "dataset-sql"; }
@@ -67,7 +75,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         data.put("systemVariableNames", names);
         if (preview != null) data.put("manualPreview", preview);
         return new Context(context.resourceId(), context.resourceName(), context.revision(), context.instruction() + "\n" + JsonUtil.toJSONString(data),
-                context.selectedTables(), Boolean.TRUE.equals(editor.isCross()), currentEditor);
+                context.selectedTables(), Boolean.TRUE.equals(editor.isCross()), currentEditor, context.sceneState(), context.executionVersion());
     }
 
     @Override public void authorize(Context context) {
@@ -76,7 +84,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         } else {
             var source = metadata.authorize(scope(context));
             if (variableDialect(source.type(), context.isCross())
-                    && !context.revision().equals(source.revision() + ":" + dialects.resolve(source.type(), false).fingerprint()))
+                    && !context.revision().equals(source.revision() + ":" + dialects.resolve(source.type(), false, context.executionVersion()).fingerprint()))
                 throw AiErrors.error("scope_changed");
         }
         var current = context.editorResource();
@@ -103,17 +111,18 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     }
 
     @Override protected Context boundContext(AiDatasourceTools.Datasource source, String sql, boolean isCross) {
-        var dialect = dialects.resolve(source.type(), isCross);
+        var version = metadata.editorDatabaseVersion(source, isCross);
+        var dialect = dialects.resolve(source.type(), isCross, version);
         String connector = isCross || DatasourceConfiguration.usesDeEngine(source.type())
                 ? dialects.connectorName(source.type()) : dialect.displayName();
         var context = new java.util.LinkedHashMap<String, Object>(Map.of(
                 "resourceName", Objects.toString(source.name(), ""), "sourceConnector", connector,
                 "executionDialect", dialect.displayName(), "dialectReferenceAvailable", dialect.supported(),
                 "sqlGenerationSupported", dialect.canGenerateDraft(), "sqlBasis", sql));
-        String guidance = metadata.addEditorDatabaseVersion(context, source, isCross);
+        String guidance = AiDatasourceTools.addEditorDatabaseVersion(context, source, version);
         String instruction = INSTRUCTION + guidance + "\n" + JsonUtil.toJSONString(context);
         String revision = variableDialect(source.type(), isCross) ? source.revision() + ":" + dialect.fingerprint() : source.revision();
-        return new Context(source.id(), source.name(), revision, instruction, null, isCross);
+        return new Context(source.id(), source.name(), revision, instruction, null, isCross, null, null, version);
     }
 
     @Override public AiConversationDtos.Result result(Context context, String text, List<AiConversationDtos.Tool> tools,
@@ -135,11 +144,10 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         return "propose_sql".equals(tool) ? arguments.get("sql") : null;
     }
 
-    private static AiTool<AiDatasourceTools.Scope> proposal(AiDatasourceTools metadata, AiQueryDialect dialects) {
+    private static AiTool<AiDatasourceTools.Scope> proposal(Function<AiDatasourceTools.Scope, AiQueryDialect.Dialect> authorizedDialect) {
         var definition = AiTool.readOnly("tools/dataset-sql.md", "propose_sql", "sql");
         return new AiTool<>(definition, (scope, arguments, active, deadline) -> {
-            var source = metadata.authorize(scope);
-            var dialect = dialects.resolve(source.type(), scope.isCross());
+            var dialect = authorizedDialect.apply(scope);
             if (!dialect.canGenerateDraft()) return AiToolProtocol.result(DatasetSqlGuide.unsupported(dialect));
             return AiToolProtocol.result(SqlUtil.isSingleReadQuery(arguments.get("sql"))
                     ? DatasetSqlEvidence.lineage(arguments.get("sql"), scope::knownTable)
