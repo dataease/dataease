@@ -2,6 +2,8 @@
 
 > 取前几行、稳定翻页、过滤明细、限定分区或从 Region 取样时读。
 
+DataEase SQL 预览会在查询外再取样。仅在内层 ORDER BY 时，预览中各行可能重新排序；核对分页用唯一订单号，核对汇总用分组键。
+
 `SELECT [ALL|DISTINCT|DISTINCTROW] expr [AS alias],... [FROM tables] [WHERE predicate] [GROUP BY ...] [HAVING ...] [WINDOW ...] [ORDER BY key [ASC|DESC],...] [LIMIT n OFFSET off]`。省略 FROM 或 FROM DUAL 都可计算常量。ALL 保留重复行，DISTINCT 按全部输出列去重。WHERE 保留条件为真的行。HAVING 在聚合后筛组。
 
 LIMIT n 限行，LIMIT offset,n 先写跳过量；LIMIT n OFFSET offset 先写行数。FETCH FIRST/NEXT [n] ROW/ROWS ONLY 默认 1 行。ORDER BY 给并列项补唯一键。连续翻页也可传上页的复合键，例如`WHERE (ordered_at,id) > (?,?) ORDER BY ordered_at,id LIMIT 20`。

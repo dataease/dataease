@@ -17,4 +17,4 @@ DataEase 的原生单源连接使用 `doris`，跨源画布使用 Calcite。此�
 
 Java 21 的宿主资源解析器成功读回 54 篇，664 个正文标题与 TSV 双向一致。受控 SQL 编辑器已检索并读取 `date`，应用了 `DATE_FORMAT(order_date, '%Y-%m')` 的分组建议。受控计算字段编辑器也读到了同篇，公式白名单拒绝 `MONTH` 后接受 `ABS([金额])`，预览返回零行。
 
-本次没有连接 Doris 实例，未使用真实模型验证自然提问时的主动检索。实库复核可用两笔跨年一月订单（2024 年金额 10、2025 年金额 25），按上述年月表达式分组应分别得到 10 和 25。另可用 `SELECT JSON_EXTRACT_INT('{"qty":3}', '$.qty')` 检查整数结果 3，以 `SELECT number FROM NUMBERS("number" = "3") ORDER BY number` 检查表值结果 0、1、2。
+在官方 fe-3.0.8、be-3.0.8 镜像上运行，FE 与 BE 自报版本均为 doris-3.0.8-rc01-09b0cc49a6。通过正式 DataEase Provider 核对了三个自然月的金额 10、25、7，第二页两个订单的累计额为 35、42。JSON_EXTRACT_INT 对 {"n":42} 的 $.n 路径返回 42；NUMBERS("number"="4") 的 number 总和为 6。计算字段助手的 ABS 通过预览，四笔结果 10、20、5、7。手动 MONTH 返回 1、1、1、11，助手仍按现有公式门禁校验原生函数提案。浏览器使用受控的模型调用序列。
