@@ -167,6 +167,111 @@ const openNew = async (page) => {
   return dialog
 }
 
+test('完整必填项无需测试即可保存，发送草稿句柄且不伪造测试证明', async ({ page }) => {
+  const dialog = await openNew(page)
+  await dialog.getByPlaceholder('例如：通用分析模型').fill('未测试模型')
+  await dialog.getByRole('button', { name: '手动输入', exact: true }).click()
+  await dialog.getByPlaceholder('请输入模型标识').fill('manual-model')
+  const save = dialog.getByRole('button', { name: '保存', exact: true })
+  await expect(save).toBeEnabled()
+  for (const address of [
+    'invalid',
+    'https:invalid',
+    'https://model.invalid:',
+    'https://model.invalid/v1?secret=x',
+    'https://user@model.invalid/v1',
+    'ftp://model.invalid',
+    'http://model.invalid:0'
+  ]) {
+    await dialog.getByPlaceholder('https://api.example.com/v1').fill(address)
+    await dialog.getByPlaceholder('请输入模型标识').fill('manual-model')
+    await expect(save).toBeDisabled()
+  }
+  await dialog.getByPlaceholder('https://api.example.com/v1').fill('https://model.invalid/v1')
+  await dialog.getByPlaceholder('请输入 API Key').fill('   ')
+  await dialog.getByPlaceholder('请输入模型标识').fill('manual-model')
+  await expect(save).toBeDisabled()
+  await dialog.getByPlaceholder('请输入 API Key').fill('synthetic-key')
+  await dialog.getByPlaceholder('请输入模型标识').fill('manual-model')
+  await save.click()
+  await expect(dialog).not.toBeVisible()
+  const request = requests.find((r) => r.path === '/ai/models' && r.method === 'POST')
+  expect(request.body.draftHandle).toBe('synthetic-draft')
+  expect(request.body.testProof).toBeUndefined()
+  expect(
+    requests.filter((r) => ['/ai/models/test', '/ai/models/discover'].includes(r.path))
+  ).toHaveLength(0)
+})
+
+for (const failure of ['timeout', 'provider_authentication'])
+  test(`测试失败仍可保存 ${failure}`, async ({ page }) => {
+    const dialog = await openNew(page)
+    await dialog.getByPlaceholder('例如：通用分析模型').fill('失败后保存')
+    await dialog.getByRole('button', { name: '手动输入', exact: true }).click()
+    await dialog.getByPlaceholder('请输入模型标识').fill('manual-model')
+    await page.route('**/fixture-api/ai/models/test', (route) =>
+      route.fulfill({
+        json: {
+          basic: false,
+          structured: false,
+          errorCode: failure,
+          testProof: null
+        }
+      })
+    )
+    await dialog.getByRole('button', { name: '测试模型', exact: true }).click()
+    await expect(dialog.getByRole('status')).toHaveText('测试失败')
+    await dialog.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(dialog).not.toBeVisible()
+    expect(
+      requests.find((r) => r.path === '/ai/models' && r.method === 'POST').body.testProof
+    ).toBeUndefined()
+  })
+
+test('测试证明到期后仍能保存完整配置', async ({ page }) => {
+  await page.clock.install()
+  const dialog = await openNew(page)
+  await dialog.getByPlaceholder('例如：通用分析模型').fill('到期后保存')
+  await dialog.getByRole('button', { name: '手动输入', exact: true }).click()
+  await dialog.getByPlaceholder('请输入模型标识').fill('manual-model')
+  await dialog.getByRole('button', { name: '测试模型', exact: true }).click()
+  await expect(dialog.getByRole('status')).toHaveText('测试通过')
+  await page.clock.fastForward(9 * 60 * 1000 + 1)
+  await expect(dialog.getByRole('status')).toHaveCount(0)
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(dialog).not.toBeVisible()
+  expect(
+    requests.find((r) => r.path === '/ai/models' && r.method === 'POST').body.testProof
+  ).toBeUndefined()
+})
+
+test('未测试模型可以编辑，已验证模型改连接有失效提示且允许保存', async ({ page }) => {
+  await page
+    .getByRole('row')
+    .filter({ hasText: '测试模型' })
+    .getByRole('button', { name: '编辑', exact: true })
+    .click()
+  let dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(dialog).not.toBeVisible()
+  await page
+    .getByRole('row')
+    .filter({ hasText: '通用模型' })
+    .getByRole('button', { name: '编辑', exact: true })
+    .click()
+  dialog = page.getByRole('dialog')
+  await dialog.getByPlaceholder('https://api.example.com/v1').fill('https://changed.invalid/v1')
+  await dialog.getByRole('button', { name: '手动输入', exact: true }).click()
+  await dialog.getByPlaceholder('请输入模型标识').fill('changed-model')
+  await expect(dialog.locator('.ed-alert--warning')).toContainText('现有引用将暂时不可用')
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(dialog).not.toBeVisible()
+  expect(
+    requests.find((r) => r.path === '/ai/models/1001' && r.method === 'POST').body.apiKey
+  ).toBe('')
+})
+
 test('模型抽屉使用标准必填标记和密码输入，手动切换位于模型标识字段', async ({ page }) => {
   const dialog = await openNew(page)
   const field = dialog.locator('.ai-identifier-field')

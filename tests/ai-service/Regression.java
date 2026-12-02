@@ -53,11 +53,75 @@ public class Regression {
         check("AI 服务".equals(messages.getProperty("i18n_menu.ai-service")), "AI menu survives default properties encoding");
         new Translator().setMessageSource(new StaticMessageSource());
         new IDUtils().setSnowFlake(new SnowFlake()); V3UserUtil.setUid(1L);
+        if (Boolean.getBoolean("ai.test.modelSaveOnly")) { persistence(); return; }
         if (Boolean.getBoolean("ai.test.identityScopeOnly")) { ModeRegression.run(); return; }
         if (Boolean.getBoolean("ai.test.auditRecoveryOnly")) { TaskClusterRegression.run(); return; }
         if (Boolean.getBoolean("ai.test.modelLimitsOnly") || Boolean.getBoolean("ai.test.conversationOnly") || Boolean.getBoolean("ai.test.runtimeOnly") || Boolean.getBoolean("ai.test.retentionOnly") || Boolean.getBoolean("ai.test.auditOnly") || Boolean.getBoolean("ai.test.recoveryOnly") || Boolean.getBoolean("ai.test.recoveryToolsOnly")) { persistence(); return; }
         SqlStaticValidationRegression.run(); ModeRegression.run(); ConversationPermissionRegression.run(); ApiRoutingRegression.run(); crypto(); prompt(); TaskSchemaRegression.run(); persistence(); if (!Boolean.getBoolean("ai.test.taskContractsOnly")) { TaskProgressRegression.main(new String[0]); TaskStructureNodeRegression.main(new String[0]); TaskClusterRegression.run(); } if (!Boolean.getBoolean("ai.test.onlyTasks")) KeyringRegression.run();
         System.out.println("PASS AI regression " + checks + " assertions (in-memory H2, no application or provider)");
+    }
+    private static Candidate editing(Model model) {
+        Candidate c = new Candidate();
+        c.setId(model.id()); c.setExpectedVersion(model.rowVersion()); c.setExpectedConfigRevision(model.configRevision());
+        c.setName(model.name()); c.setProvider(model.provider()); c.setBaseUrl(model.baseUrl());
+        c.setModelIdentifier(model.modelIdentifier()); return c;
+    }
+    private static void modelSave(AiConfigurationManage manage, CoreAiModelRepository models, AiSecrets keys,
+                                  AiAccess access, java.util.concurrent.atomic.AtomicBoolean permitted, Candidate c) {
+        c.setApiKey(""); rejects(() -> manage.save(c, true), "new model requires key");
+        c.setApiKey("synthetic-key"); c.setBaseUrl("https://mock.invalid/v1?query=synthetic");
+        rejects(() -> new AiOutboundPolicy().normalize(c.getBaseUrl()), "invalid address rejected without testing");
+        c.setBaseUrl("https://mock.invalid/v1"); c.setTestProof("forged");
+        rejects(() -> manage.save(c, true), "invalid supplied proof rejected"); c.setTestProof(null);
+        permitted.set(false);
+        try { rejects(() -> manage.save(c, true), "unauthorized save denied"); } finally { permitted.set(true); }
+        Model saved = manage.save(c, true);
+        check(!saved.validated() && "UNTESTED".equals(saved.lastTestStatus()) && saved.lastTestTime() == null, "save without test does not claim success");
+        check("synthetic-key".equals(keys.decrypt(models.findById(saved.id()).orElseThrow().getKeyEnvelope(), saved.id())), "untested key encrypted");
+        rejects(() -> manage.available(saved.id()), "untested model unavailable");
+        rejects(() -> manage.action(saved.id(), new ModelAction(saved.rowVersion(), true, null), false), "untested model cannot be enabled");
+        rejects(() -> manage.save(c, true), "stable draft ID cannot overwrite saved model");
+        Candidate rename = editing(saved); rename.setName("Renamed untested");
+        Model renamed = manage.save(rename, false);
+        check(!renamed.validated(), "untested model editable without proof");
+        rejects(() -> manage.save(rename, false), "stale editor rejected");
+        var oldConnection = manage.candidate(editing(renamed), true); long started = System.currentTimeMillis();
+        manage.testSummary(oldConnection, false, started, "timeout", "MAX_TOKENS");
+        Model failed = manage.detail(saved.id());
+        check(!failed.validated() && "FAILED".equals(failed.lastTestStatus()), "failed test cannot validate configuration");
+        Model failedSaved = manage.save(editing(failed), false);
+        check("FAILED".equals(failedSaved.lastTestStatus()) && "timeout".equals(failedSaved.lastTestErrorCode()), "metadata save preserves failure");
+        manage.testSummary(manage.candidate(editing(failedSaved), true), true, started + 1, null, "MAX_TOKENS");
+        Model passed = manage.detail(saved.id()); manage.available(passed.id());
+        check(passed.validated() && passed.configRevision().equals(saved.configRevision()), "list success validates unchanged output parameter");
+        Model metadata = manage.save(editing(passed), false);
+        check(metadata.validated(), "metadata edit preserves validation");
+        Candidate change = editing(metadata); change.setBaseUrl("https://changed.invalid/v1");
+        Model changed = manage.save(change, false);
+        check(!changed.validated() && "UNTESTED".equals(changed.lastTestStatus()) && changed.lastTestTime() == null && changed.lastTestErrorCode() == null, "connection edit invalidates summary");
+        check(changed.configRevision() == metadata.configRevision() + 1, "connection edit increments revision");
+        check("synthetic-key".equals(keys.decrypt(models.findById(saved.id()).orElseThrow().getKeyEnvelope(), saved.id())), "blank edit retains key");
+        rejects(() -> manage.available(changed.id()), "changed model unavailable");
+        manage.testSummary(oldConnection, true, started + 2, null, "MAX_TOKENS");
+        check(!manage.detail(saved.id()).validated(), "late test cannot restore old qualification");
+        Candidate proof = editing(changed); proof.setTestProof(manage.testProof(manage.candidate(proof, true), "MAX_COMPLETION_TOKENS"));
+        Model qualified = manage.save(proof, false);
+        check(qualified.validated() && "MAX_COMPLETION_TOKENS".equals(qualified.outputTokenParameter()), "optional proof records negotiated capability");
+        Candidate mismatch = editing(qualified); mismatch.setTestProof(proof.getTestProof());
+        rejects(() -> manage.save(mismatch, false), "old baseline proof rejected");
+        mismatch.setTestProof(manage.testProof(manage.candidate(mismatch, true))); mismatch.setApiKey("changed-synthetic-key");
+        rejects(() -> manage.save(mismatch, false), "proof cannot validate a changed key");
+        mismatch.setTestProof(null); Model newKey = manage.save(mismatch, false);
+        check(!newKey.validated() && "MAX_TOKENS".equals(newKey.outputTokenParameter()), "untested new key resets capability");
+        check("changed-synthetic-key".equals(keys.decrypt(models.findById(saved.id()).orElseThrow().getKeyEnvelope(), saved.id())), "new key encrypted");
+        Draft draft = manage.draft(); c.setId(draft.id()); c.setName("Other model");
+        c.setDraftHandle(keys.sign("draft", Map.of("actor", access.identity(), "id", draft.id()), -1));
+        rejects(() -> manage.save(c, true), "expired draft rejected"); c.setDraftHandle(draft.draftHandle());
+        c.setTestProof(keys.sign("test", Map.of("actor", access.identity(), "id", draft.id()), -1));
+        rejects(() -> manage.save(c, true), "expired supplied test proof rejected"); c.setTestProof(null);
+        c.setDraftHandle(keys.sign("draft", Map.of("actor", "other-identity", "id", draft.id()), 600000));
+        rejects(() -> manage.save(c, true), "draft identity binding retained");
+        System.out.println("PASS model-save regression " + checks + " assertions (isolated H2, no model requests)");
     }
     private static void crypto() {
         AiSecrets keys = secrets();
@@ -173,7 +237,9 @@ public class Regression {
 
             rejects(() -> tx.executeWithoutResult(status -> manage.saveSettings(new SettingsChange(0L,false,null,false,60,30000,4096,5,2,null))),"configuration cannot publish before an outer transaction commits");
             Draft draft=manage.draft(); Candidate c=new Candidate();c.setId(draft.id());c.setDraftHandle(draft.draftHandle());c.setName("Model");c.setProvider("OPENAI_COMPATIBLE");c.setBaseUrl("https://mock.invalid/v1");c.setApiKey("synthetic-key");c.setModelIdentifier("general-chat");
-            rejects(() -> manage.save(c,true),"new model needs test proof");check(models.count()==0,"failed save rollback");
+            if (Boolean.getBoolean("ai.test.modelSaveOnly")) {
+                modelSave(manage, models, keys, access, permitted, c); return;
+            }
             c.setTestProof(manage.testProof(manage.candidate(c,true)));Model saved=manage.save(c,true);
             check(saved.enabled()&&saved.validated(),"tested model enabled on creation");
             var sensitive = new io.dataease.ai.configuration.AiSensitiveConfigurationProvider(manage, access, keys);

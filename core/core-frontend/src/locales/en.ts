@@ -355,7 +355,8 @@ export default {
     failure_conflict: 'Configuration changed. Refresh and retry.',
     failure_invalid: 'Invalid AI configuration.',
     failure_key_unavailable: 'AI server keys are unavailable. Contact an administrator.',
-    failure_proof_invalid: 'Test proof is invalid or expired. Test this configuration again.',
+    failure_proof_invalid:
+      'The operation proof is invalid or expired. Reopen the model configuration and try again.',
     failure_configuration_unavailable: 'AI configuration is unavailable.',
     failure_model_unavailable: 'The model is not configured, disabled or unavailable.',
     failure_address_invalid: 'Invalid base URL. Enter a valid HTTP/HTTPS base URL.',
@@ -456,6 +457,8 @@ export default {
     UNVERIFIED: 'Unverified',
     test: 'Test model',
     retest: 'Test again',
+    save_requires_retest:
+      'Connection settings have changed. After saving, test this model successfully before use. Existing references will be temporarily unavailable.',
     test_passed_detail: 'Basic generation and structured response both passed.',
     model_test_passed: '“{name}” passed the test',
     testing: 'Testing…',

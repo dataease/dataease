@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--model-save', action='store_true', help='optional model testing and persisted validation state on isolated H2')
     parser.add_argument('--model-limits', action='store_true', help='model defaults and optional per-request length limits')
     parser.add_argument('--conversation-socket', action='store_true', help='real authenticated HTTP and platform STOMP with a paced model')
     parser.add_argument('--conversation', action='store_true', help='complete public conversation protocol regression')
@@ -202,6 +203,8 @@ def main():
             'core/core-backend/src/main/java/io/dataease/listener/sql/DatasourceValueReferencesInit.java',
             'core/core-backend/src/main/java/io/dataease/listener/sql/DatasetSemanticsInit.java'])
         java = ['java']
+        if args.model_save:
+            java.append('-Dai.test.modelSaveOnly=true')
         if args.identity_scope:
             java.append('-Dai.test.identityScopeOnly=true')
         if args.disabled_errors:
