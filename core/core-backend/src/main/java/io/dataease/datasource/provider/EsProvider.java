@@ -53,10 +53,30 @@ public class EsProvider extends Provider {
         return null;
     }
 
+    public DatasourceExecutionVersion executionVersion(DatasourceDTO datasource) {
+        var config = new HttpClientConfig();
+        config.setResponseTimeout(2_000);
+        config.setSocketTimeout(2_000);
+        config.setConnectTimeout(2_000);
+        config.setConnectionRequestTimeout(2_000);
+        config.setMaxResponseSizeMb(1);
+        try {
+            Es es = JsonUtil.parseObject(datasource.getConfiguration(), Es.class);
+            var info = JsonParser.parseString(execGetQuery(es, config)).getAsJsonObject();
+            var version = info.getAsJsonObject("version");
+            if (version != null && version.has("number")) {
+                return new DatasourceExecutionVersion(DatasourceExecutionVersion.leadingVersion(version.get("number").getAsString()), null);
+            }
+        } catch (RuntimeException unavailable) {
+            return DatasourceExecutionVersion.unknown();
+        }
+        return DatasourceExecutionVersion.unknown();
+    }
+
     @Override
     public String checkStatus(DatasourceRequest datasourceRequest) throws Exception {
         Es es = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Es.class);
-        String response = execGetQuery(datasourceRequest);
+        String response = execGetQuery(es, new HttpClientConfig());
         if (JsonParser.parseString(response).getAsJsonObject().getAsJsonObject("error") != null) {
             throw new Exception(JsonParser.parseString(response).getAsJsonObject().getAsJsonObject("error").get("reason").getAsString());
         }
@@ -200,9 +220,7 @@ public class EsProvider extends Provider {
 
     }
 
-    private String execGetQuery(DatasourceRequest datasourceRequest) {
-        Es es = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Es.class);
-        HttpClientConfig httpClientConfig = new HttpClientConfig();
+    private String execGetQuery(Es es, HttpClientConfig httpClientConfig) {
         if (StringUtils.isNotEmpty(es.getUsername()) && StringUtils.isNotEmpty(es.getPassword())) {
             String auth = es.getUsername() + ":" + es.getPassword();
             byte[] encodedAuth = Base64.encodeBase64(auth.getBytes(StandardCharsets.UTF_8));

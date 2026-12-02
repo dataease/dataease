@@ -1,0 +1,135 @@
+package io.dataease.ai;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.dataease.ai.support.AiErrors;
+import io.dataease.datasource.provider.DatasourceExecutionVersion;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static io.dataease.ai.ToolConversationRegression.JSON;
+import static io.dataease.ai.ToolConversationRegression.start;
+import static io.dataease.ai.ToolConversationRegression.terminal;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+
+/** Inspect the outbound model request before any dialect tool can supply the database version. */
+final class EditorDatabaseVersionRegression {
+    private final AtomicInteger probes = new AtomicInteger();
+    private volatile boolean verifying;
+    private volatile String version;
+    private volatile Integer compatibilityLevel;
+    private volatile Runnable duringRead = () -> { };
+
+    DatasourceExecutionVersion read(long id, String expectedType, String connector) {
+        if (!verifying) return DatasourceExecutionVersion.unknown();
+        if (id != 11 || !expectedType.equals(connector)) throw new AssertionError("Unexpected version probe target");
+        probes.incrementAndGet();
+        duringRead.run();
+        return new DatasourceExecutionVersion(version, compatibilityLevel);
+    }
+
+    void verify(MockMvc mvc, CalcFieldRegression fixture, List<JsonNode> requests,
+                AtomicLong revision, AtomicBoolean allowed) throws Exception {
+        var savedType = fixture.connector;
+        long savedRevision = revision.get();
+        try {
+            verifying = true;
+            for (String opening : List.of(sqlOpening(), CalcFieldRegression.opening())) {
+                checkDirect(mvc, fixture, requests, revision, opening, "sqlServer", "16.0.5000.1", 120);
+                checkDirect(mvc, fixture, requests, revision, opening, "sqlServer", "16.0.5000.1", null);
+                checkDirect(mvc, fixture, requests, revision, opening, "sqlServer", null, 160);
+                checkDirect(mvc, fixture, requests, revision, opening, "oracle", "11.2.0.4", null);
+                checkDirect(mvc, fixture, requests, revision, opening, "oracle", "19.23.0.0", null);
+                checkDirect(mvc, fixture, requests, revision, opening, "ck", "23.3.1.1", null);
+                checkDirect(mvc, fixture, requests, revision, opening, "ck", "23.4.1.1", null);
+                checkDirect(mvc, fixture, requests, revision, opening, "oracle", null, null);
+
+                int before = probes.get();
+                var cross = firstRequest(mvc, requests, opening.replace("\"isCross\":false", "\"isCross\":true"));
+                if (!"Apache Calcite".equals(cross.path("executionDialect").asText())
+                        || cross.has("databaseVersion") || cross.has("databaseCompatibilityLevel") || probes.get() != before)
+                    throw new AssertionError("Cross-source context read or exposed a physical source version: " + cross);
+
+                allowed.set(false);
+                try {
+                    expectDenied(mvc, requests, opening);
+                    if (probes.get() != before) throw new AssertionError("Denied editor reached the database");
+                    allowed.set(true);
+                    duringRead = () -> allowed.set(false);
+                    expectDenied(mvc, requests, opening);
+                    if (probes.get() != before + 1) throw new AssertionError("Did not exercise revocation during the probe");
+                } finally {
+                    allowed.set(true);
+                    duringRead = () -> { };
+                }
+            }
+            System.out.println("PASS both first model requests carry the actual single-source version, independent SQL Server compatibility, and explicit unknowns; cross-source and denied editors never probe");
+        } finally {
+            verifying = false;
+            revision.set(savedRevision);
+            fixture.connector = savedType;
+            allowed.set(true);
+            requests.clear();
+        }
+    }
+
+    private static void expectDenied(MockMvc mvc, List<JsonNode> requests, String opening) throws Exception {
+        requests.clear();
+        try {
+            mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(opening));
+            throw new AssertionError("A denied datasource opened the editor");
+        } catch (jakarta.servlet.ServletException denied) {
+            if (!(denied.getCause() instanceof AiErrors.Failure failure) || !"forbidden".equals(failure.safeCode())) throw denied;
+        }
+        if (!requests.isEmpty()) throw new AssertionError("Denied editor reached the model");
+    }
+
+    private void checkDirect(MockMvc mvc, CalcFieldRegression fixture, List<JsonNode> requests, AtomicLong revision,
+                             String opening, String sourceType, String expectedVersion, Integer expectedLevel) throws Exception {
+        fixture.connector = sourceType;
+        revision.incrementAndGet();
+        version = expectedVersion;
+        compatibilityLevel = expectedLevel;
+        int before = probes.get();
+        var context = firstRequest(mvc, requests, opening);
+        if (!JSON.valueToTree(expectedVersion).equals(context.path("databaseVersion")))
+            throw new AssertionError(sourceType + " databaseVersion: expected " + expectedVersion + ", got " + context.path("databaseVersion"));
+        if ("sqlServer".equals(sourceType)) {
+            if (!JSON.valueToTree(expectedLevel).equals(context.path("databaseCompatibilityLevel")))
+                throw new AssertionError("SQL Server compatibilityLevel: expected " + expectedLevel + ", got " + context.path("databaseCompatibilityLevel"));
+        } else if (context.has("databaseCompatibilityLevel")) {
+            throw new AssertionError("Unexpected SQL Server compatibility in " + sourceType);
+        }
+        if (probes.get() != before + 1) throw new AssertionError("Expected one authorized probe for this editor context");
+    }
+
+    private static String sqlOpening() {
+        return "{\"scene\":\"dataset-sql\",\"resourceId\":\"11\",\"editorId\":\"editor-version\",\"isCross\":false,\"sql\":\"\"}";
+    }
+
+    private static JsonNode firstRequest(MockMvc mvc, List<JsonNode> requests, String opening) throws Exception {
+        requests.clear();
+        var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(opening))
+                .andReturn().getResponse().getContentAsByteArray());
+        try {
+            var run = terminal(mvc, start(mvc, session, "How can I filter rows where the amount is positive?"));
+            if (!"COMPLETED".equals(run.path("status").asText()) || requests.size() != 1)
+                throw new AssertionError("Expected one model request with no tools executed: " + run);
+            String system = requests.getFirst().at("/messages/0/content").asText();
+            for (String line : system.split("\n")) {
+                if (line.startsWith("{") && line.contains("\"executionDialect\"")) {
+                    return JSON.readValue(line, ObjectNode.class);
+                }
+            }
+            throw new AssertionError("No execution-dialect context in the model's first message");
+        } finally {
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+        }
+    }
+}

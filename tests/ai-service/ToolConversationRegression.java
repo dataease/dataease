@@ -43,6 +43,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
+import io.dataease.datasource.provider.DatasourceExecutionVersion;
 import io.dataease.constant.AuthEnum;
 import io.dataease.constant.BusiResourceEnum;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -146,6 +147,7 @@ public final class ToolConversationRegression {
         var toolRelease = new AtomicReference<CountDownLatch>(new CountDownLatch(1));
         var transientMetadata = new AtomicInteger();
         var calculated = new CalcFieldRegression();
+        var databaseVersions = new EditorDatabaseVersionRegression();
         var fieldHistory = new DatasetSqlHistoryRegression();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         var providerWorkers = Executors.newFixedThreadPool(4); server.setExecutor(providerWorkers);
@@ -507,6 +509,9 @@ public final class ToolConversationRegression {
                 }
             };
             var metadata = new AiDatasourceTools(datasource, beans.getBeanProvider(InteractiveAuthApi.class), dialogueAccess, new CorePermissionManage()) {
+                @Override protected DatasourceExecutionVersion readExecutionVersion(long id, String expectedType) {
+                    return databaseVersions.read(id, expectedType, calculated.connector);
+                }
                 @Override protected io.dataease.datasource.provider.PhysicalTableCatalog openCatalog(long id) {
                     var request = new DatasetTableDTO(); request.setDatasourceId(id);
                     return new io.dataease.datasource.provider.PhysicalTableCatalog(datasource.getTables(request),
@@ -538,6 +543,7 @@ public final class ToolConversationRegression {
             }
             beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), config, policies, keys, transport, JSON, dialogueAccess));
             var mvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(manage)).build();
+            databaseVersions.verify(mvc, calculated, sent, sourceRevision, firstResourceAllowed);
             DatasetSqlBatchRegression.verify(mvc, mode, sent, reads, toolEntered, toolRelease);
             DatasetSqlBatchRegression.verifyBudget(mvc, config, mode, sent);
             mode.set("sql-field-history");

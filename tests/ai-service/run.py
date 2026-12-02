@@ -150,6 +150,8 @@ def main():
             'core/core-backend/src/main/java/io/dataease/datasource/server/DatasourceMetadataSource.java',
             'core/core-backend/src/main/java/io/dataease/datasource/server/DatasourceServer.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/PhysicalTableCatalog.java',
+            'core/core-backend/src/main/java/io/dataease/datasource/provider/DatasourceExecutionVersion.java',
+            'core/core-backend/src/main/java/io/dataease/datasource/provider/EsProvider.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/CalciteProvider.java',
             'core/core-backend/src/main/java/io/dataease/datasource/manage/DatasourceSemanticManage.java',
             'core/core-backend/src/main/java/io/dataease/datasource/dao/auto/repository/CoreDatasourceFieldSemanticRepository.java',
@@ -263,6 +265,7 @@ def main():
         if args.metadata_tasks:
             commands[1] = [*java, '-cp', classpath, 'io.dataease.ai.TaskProgressRegression', 'metadata']
         if args.recovery_tools:
+            commands.append([*java, '-cp', classpath, 'io.dataease.datasource.provider.DatasourceExecutionVersionRegression'])
             commands.append([*java, '-cp', classpath, 'io.dataease.ai.CalcFieldPreviewRegression'])
             commands.append([*java, '-cp', classpath, 'io.dataease.ai.H2DialectRegression'])
             commands.append([*java, '-cp', classpath, 'io.dataease.ai.PluginJarDialectRegression'])

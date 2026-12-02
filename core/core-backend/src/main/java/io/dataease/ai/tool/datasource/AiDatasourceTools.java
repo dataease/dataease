@@ -3,12 +3,15 @@ package io.dataease.ai.tool.datasource;
 import io.dataease.ai.engine.runtime.AiToolProtocol;
 import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.support.AiErrors;
+import io.dataease.ai.support.AiPromptResources;
 import io.dataease.ai.tool.AiTool;
 
 import io.dataease.api.ds.DatasourceApi;
+import io.dataease.datasource.provider.DatasourceExecutionVersion;
 import io.dataease.datasource.provider.PhysicalTableCatalog;
 import io.dataease.datasource.server.DatasourceMetadataSource;
 import io.dataease.extensions.datasource.dto.TableField;
+import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import io.dataease.api.permissions.auth.api.InteractiveAuthApi;
 import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
 import io.dataease.constant.AuthEnum;
@@ -24,6 +27,7 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 import java.util.*;
+import java.util.concurrent.*;
 
 /** Shared authorized metadata operations and explicit model tools. No candidate SQL or data rows. */
 @Component
@@ -80,6 +84,54 @@ public class AiDatasourceTools {
     @org.springframework.beans.factory.annotation.Autowired
     private DatasourceMetadataSource physical;
     protected PhysicalTableCatalog openCatalog(long id) { return physical.openCatalog(id); }
+
+    // A blocked driver must not queue additional editor opens or consume every request thread.
+    private final ThreadPoolExecutor versionReaders = new ThreadPoolExecutor(0, 4, 10, TimeUnit.SECONDS,
+            new SynchronousQueue<>(), Thread.ofPlatform().daemon().inheritInheritableThreadLocals(false)
+                    .name("ai-datasource-version-", 0).factory());
+
+    @jakarta.annotation.PreDestroy
+    public void closeVersionReaders() { versionReaders.shutdownNow(); }
+
+    protected DatasourceExecutionVersion readExecutionVersion(long id, String expectedType) {
+        return physical == null ? DatasourceExecutionVersion.unknown() : physical.executionVersion(id, expectedType);
+    }
+
+    /** Add server-owned facts to a bound single-source prompt and return the guidance for those fields. */
+    public String addEditorDatabaseVersion(Map<String, Object> context, Datasource source, boolean isCross) {
+        if (isCross || DatasourceConfiguration.usesDeEngine(source.type())) return "";
+        var scope = new Scope(source.id(), source.revision());
+        authorize(scope);
+        var version = probeVersion(source);
+        authorize(scope);
+        context.put("databaseVersion", version.version());
+        if ("sqlServer".equals(source.type())) context.put("databaseCompatibilityLevel", version.compatibilityLevel());
+        return "\n" + AiPromptResources.section("conversation.md", "singleSourceDatabaseVersion");
+    }
+
+    private DatasourceExecutionVersion probeVersion(Datasource source) {
+        Future<DatasourceExecutionVersion> read;
+        try {
+            long id = Long.parseLong(source.id());
+            read = versionReaders.submit(() -> readExecutionVersion(id, source.type()));
+        } catch (RejectedExecutionException busy) {
+            return DatasourceExecutionVersion.unknown();
+        }
+        try {
+            return read.get(2, TimeUnit.SECONDS);
+        } catch (TimeoutException timeout) {
+            read.cancel(true);
+            return DatasourceExecutionVersion.unknown();
+        } catch (InterruptedException interrupted) {
+            read.cancel(true);
+            Thread.currentThread().interrupt();
+            throw AiErrors.error("upstream_failed");
+        } catch (ExecutionException failed) {
+            if (failed.getCause() instanceof RuntimeException cause) throw cause;
+            if (failed.getCause() instanceof Error error) throw error;
+            throw AiErrors.error("upstream_failed");
+        }
+    }
 
     private PhysicalTableCatalog directory(Scope scope) {
         authorize(scope);
