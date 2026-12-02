@@ -60,6 +60,10 @@ public final class EditorDialectProfileRegression {
 
         @Override public TableFields fields(Scope scope, String table, boolean nativeType) {
             authorize(scope);
+            if (DatasourceConfiguration.usesDeEngine(connector.getType())) {
+                if (!"Sales (Q1)".equals(table)) throw AiErrors.error("forbidden");
+                return new TableFields(table, List.of(new Field("Margin (%)", "INTEGER", "Margin (%)")));
+            }
             return new TableFields(table, List.of(new Field("ID", "INTEGER", "Order identifier")));
         }
 
@@ -92,9 +96,16 @@ public final class EditorDialectProfileRegression {
             if (scene.code().equals("dataset-sql")) return new Open(scene.code(), "11", "orders", "", null, null, cross);
             var request = JSON.readValue(CalcFieldRegression.opening().replace("\"isCross\":false", "\"isCross\":" + cross), Open.class);
             if (DatasourceConfiguration.usesDeEngine(connector.getType())) {
-                var table = request.calcField().dataset().getUnion().getFirst().getCurrentDs();
-                table.setType(null);
-                table.setInfo("{\"table\":\"AI_PROBE\",\"sql\":\"\"}");
+                var dataset = request.calcField().dataset();
+                var node = dataset.getUnion().getFirst();
+                var table = node.getCurrentDs();
+                table.setType(connector == DatasourceType.API ? "db" : null);
+                table.setTableName("Sales (Q1)");
+                table.setInfo("{\"table\":\"Sales (Q1)\",\"sql\":\"\"}");
+                for (var field : List.of(node.getCurrentDsFields().getFirst(), dataset.getAllFields().getFirst())) {
+                    field.setName("Margin (%)");
+                    field.setOriginName("Margin (%)");
+                }
             }
             return request;
         }
@@ -196,10 +207,11 @@ public final class EditorDialectProfileRegression {
                         "Restored SQL context lost its engine or observed version");
             } else {
                 var result = JSON.readTree(scene.beginTurn(imported.context()).execute("propose_calc_field",
-                        Map.of("name", "Double price", "expression", "[Price] * 2", "deType", "2", "groupType", "q"),
+                        Map.of("name", "Double margin", "expression", "[Margin (%)] * 2", "deType", "2", "groupType", "q"),
                         () -> {}, Long.MAX_VALUE));
                 check("DETAIL_PASS".equals(result.path("status").asText())
                         && "[102] * 2".equals(result.path("boundExpression").asText()), "Imported formula lost its selected field");
+                if (type == DatasourceType.Excel) checkImportedScope(source, scene);
             }
             source.engine.setUpdateTime(2L);
             expectScopeChange(imported);
@@ -226,6 +238,43 @@ public final class EditorDialectProfileRegression {
             source.engineConfigured = true;
         }
         System.out.println("PASS " + scene.code() + " API/local/remote imports, versioned SQL Server and PostgreSQL articles, Calcite, engine replacement and unconfigured engine");
+    }
+
+    private static void checkImportedScope(Source source, AiConversationScene scene) throws Exception {
+        var request = source.request(scene, false);
+        var node = request.calcField().dataset().getUnion().getFirst();
+        node.getCurrentDs().setTableName("Sales (Q2)");
+        node.getCurrentDs().setInfo("{\"table\":\"Sales (Q2)\"}");
+        expectOpenFailure(scene, request, "forbidden");
+
+        request = source.request(scene, false);
+        node = request.calcField().dataset().getUnion().getFirst();
+        node.getCurrentDsFields().getFirst().setOriginName("Cost (%)");
+        expectOpenFailure(scene, request, "invalid");
+
+        request = source.request(scene, false);
+        node = request.calcField().dataset().getUnion().getFirst();
+        node.getCurrentDs().setTableName("A".repeat(65));
+        node.getCurrentDs().setInfo(JSON.writeValueAsString(Map.of("table", "A".repeat(65))));
+        expectOpenFailure(scene, request, "invalid");
+
+        request = source.request(scene, false);
+        request.calcField().dataset().getUnion().getFirst().getCurrentDs().setType("db");
+        source.connector = DatasourceType.mysql;
+        try {
+            expectOpenFailure(scene, request, "invalid");
+        } finally {
+            source.connector = DatasourceType.Excel;
+        }
+    }
+
+    private static void expectOpenFailure(AiConversationScene scene, Open request, String code) {
+        try {
+            scene.resolve(request);
+            throw new AssertionError("Expected opening to fail with " + code);
+        } catch (AiErrors.Failure failure) {
+            check(code.equals(failure.safeCode()), "Expected " + code + " but got " + failure.safeCode());
+        }
     }
 
     private static void expectScopeChange(Editor previous) throws Exception {

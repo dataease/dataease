@@ -154,6 +154,7 @@ def main():
             'core/core-backend/src/main/java/io/dataease/datasource/server/DatasourceMetadataSource.java',
             'core/core-backend/src/main/java/io/dataease/datasource/server/DatasourceServer.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/PhysicalTableCatalog.java',
+            'core/core-backend/src/main/java/io/dataease/datasource/provider/EngineProvider.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/DatasourceExecutionVersion.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/EsProvider.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/CalciteProvider.java',
