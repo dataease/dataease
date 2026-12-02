@@ -60,6 +60,13 @@ final class DialectTopics {
                 String file = resource.getFilename();
                 String id = file.substring(0, file.length() - ".md".length());
                 String markdown = resource.getContentAsString(StandardCharsets.UTF_8);
+                if ("{{shared}}".equals(markdown.strip())) {
+                    var shared = RESOURCES.getResources("classpath*:ai/prompts/dialects/shared/" + file);
+                    if (shared.length != 1)
+                        throw new IllegalStateException("Expected one shared dialect topic for "
+                                + adapter + "/" + directory + "/" + id + ", found " + shared.length);
+                    markdown = shared[0].getContentAsString(StandardCharsets.UTF_8);
+                }
                 if (markdown.contains("{{month_bucket}}")) {
                     String bucket = monthBucket(adapter);
                     if (bucket == null) throw new IllegalStateException("Missing monthly expression for " + adapter);
