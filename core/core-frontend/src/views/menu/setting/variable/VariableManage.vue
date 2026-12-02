@@ -9,6 +9,7 @@ import icon_deleteTrash_outlined from '@/assets/svg/icon_delete-trash_outlined.s
 import { ref, reactive, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { Icon } from '@/components/icon-custom'
 import GridTable from '@/components/grid-table/src/GridTable.vue'
+import SettingSplitLayout from '@/views/system/common/SettingSplitLayout.vue'
 import {
   batchDelApi,
   searchVariableApi,
@@ -562,129 +563,128 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="variable-manage" v-loading="loading">
-    <div class="role-list role-height">
-      <div class="title">
-        <div class="text w100 flex-align-center">
-          <span>{{ t('system.variable_list') }}</span>
+  <SettingSplitLayout class="variable-manage" v-loading="loading">
+    <template #sidebar>
+      <div class="role-list role-height setting-split-sidebar">
+        <div class="title">
+          <div class="text w100 flex-align-center">
+            <span>{{ t('system.variable_list') }}</span>
+          </div>
+          <el-input
+            class="m16 w100"
+            v-model="roleKeyword"
+            clearable
+            @change="triggerFilterRole"
+            :placeholder="t('commons.search')"
+          >
+            <template #prefix>
+              <el-icon>
+                <Icon name="icon_search-outline_outlined"><icon_searchOutline_outlined /></Icon>
+              </el-icon>
+            </template>
+          </el-input>
         </div>
-        <el-input
-          class="m16 w100"
-          v-model="roleKeyword"
-          clearable
-          @change="triggerFilterRole"
-          :placeholder="t('commons.search')"
-        >
-          <template #prefix>
-            <el-icon>
-              <Icon name="icon_search-outline_outlined"><icon_searchOutline_outlined /></Icon>
-            </el-icon>
-          </template>
-        </el-input>
-      </div>
-      <el-scrollbar class="role-tree-container">
-        <div v-for="(roleGroup, index) in state.roleData" :key="roleGroup.id">
-          <div class="role-title text flex-align-center">
-            <span>{{ roleGroup.name }}</span>
-            <span class="icon-span">
-              <el-tooltip
-                effect="dark"
-                v-if="roleGroup.id === 'custom' && !roleGroup.root"
-                :content="t('system.add_variable')"
-                placement="top"
-              >
+        <el-scrollbar class="role-tree-container">
+          <div v-for="(roleGroup, index) in state.roleData" :key="roleGroup.id">
+            <div class="role-title text flex-align-center">
+              <span>{{ roleGroup.name }}</span>
+              <span class="icon-span">
+                <el-tooltip
+                  effect="dark"
+                  v-if="roleGroup.id === 'custom' && !roleGroup.root"
+                  :content="t('system.add_variable')"
+                  placement="top"
+                >
+                  <el-icon
+                    @click="roleAdd"
+                    style="font-size: 20px !important; color: #3370ff !important"
+                    class="hover-icon_primary"
+                  >
+                    <Icon name="icon_add_outlined"><icon_add_outlined class="svg-icon" /></Icon>
+                  </el-icon>
+                </el-tooltip>
                 <el-icon
+                  v-else-if="!roleGroup.root"
                   @click="roleAdd"
-                  style="color: #3370ff !important; font-size: 20px !important"
+                  style="font-size: 20px !important; color: #3370ff !important"
                   class="hover-icon_primary"
                 >
                   <Icon name="icon_add_outlined"><icon_add_outlined class="svg-icon" /></Icon>
                 </el-icon>
-              </el-tooltip>
-              <el-icon
-                v-else-if="!roleGroup.root"
-                @click="roleAdd"
-                style="color: #3370ff !important; font-size: 20px !important"
-                class="hover-icon_primary"
-              >
-                <Icon name="icon_add_outlined"><icon_add_outlined class="svg-icon" /></Icon>
-              </el-icon>
-            </span>
-          </div>
-          <div
-            class="list-item_primary"
-            :class="{
-              'de-role-hidden': role.hidden,
-              'de-is-active': selectedRoleId === role.id
-            }"
-            v-for="role in roleGroup.children"
-            :key="role.id"
-            @click.stop="handleNodeClick(role)"
-          >
-            <span class="flex-align-center label">
-              <el-icon v-if="iconName(role)" :style="{ marginRight: '4px', fontSize: '16px' }">
-                <Icon
-                  ><component
-                    class="svg-icon"
-                    :class="iconClassName(role)"
-                    :is="iconName(role)"
-                  ></component
-                ></Icon>
-              </el-icon>
-              <span v-if="role.colorName" class="label-text" v-dompurify-html="role.colorName">
               </span>
-              <span v-else class="label-text">
-                {{ role.name }}
-              </span>
-              <el-tooltip
-                class="box-item"
-                effect="dark"
-                :content="t('system.system_built_in_variable')"
-                placement="top"
-                v-if="role.root"
-                :disabled="isScrolling"
-              >
-                <span class="mark flex-center">{{ t('role.system') }}</span>
-              </el-tooltip>
-            </span>
-            <span v-if="!role.root" class="btn-list" :class="{ 'de-disabled-btn': role.root }">
-              <el-tooltip
-                class="box-item"
-                effect="dark"
-                :content="role.root ? t('role.system_role_edit_tips') : t('common.edit')"
-                placement="top"
-                :disabled="isScrolling"
-              >
-                <el-icon @click.stop="roleEdit(role)" class="hover-icon">
-                  <Icon name="icon_edit_outlined"><icon_edit_outlined class="svg-icon" /></Icon>
+            </div>
+            <div
+              class="list-item_primary"
+              :class="{
+                'de-role-hidden': role.hidden,
+                'de-is-active': selectedRoleId === role.id
+              }"
+              v-for="role in roleGroup.children"
+              :key="role.id"
+              @click.stop="handleNodeClick(role)"
+            >
+              <span class="flex-align-center label">
+                <el-icon v-if="iconName(role)" :style="{ marginRight: '4px', fontSize: '16px' }">
+                  <Icon
+                    ><component
+                      class="svg-icon"
+                      :class="iconClassName(role)"
+                      :is="iconName(role)"
+                    ></component
+                  ></Icon>
                 </el-icon>
-              </el-tooltip>
+                <span v-if="role.colorName" class="label-text" v-dompurify-html="role.colorName">
+                </span>
+                <span v-else class="label-text">
+                  {{ role.name }}
+                </span>
+                <el-tooltip
+                  class="box-item"
+                  effect="dark"
+                  :content="t('system.system_built_in_variable')"
+                  placement="top"
+                  v-if="role.root"
+                  :disabled="isScrolling"
+                >
+                  <span class="mark flex-center">{{ t('role.system') }}</span>
+                </el-tooltip>
+              </span>
+              <span v-if="!role.root" class="btn-list" :class="{ 'de-disabled-btn': role.root }">
+                <el-tooltip
+                  class="box-item"
+                  effect="dark"
+                  :content="role.root ? t('role.system_role_edit_tips') : t('common.edit')"
+                  placement="top"
+                  :disabled="isScrolling"
+                >
+                  <el-icon @click.stop="roleEdit(role)" class="hover-icon">
+                    <Icon name="icon_edit_outlined"><icon_edit_outlined class="svg-icon" /></Icon>
+                  </el-icon>
+                </el-tooltip>
 
-              <el-tooltip
-                class="box-item"
-                effect="dark"
-                :content="role.root ? t('role.system_role_del_tips') : t('common.delete')"
-                placement="top"
-                :disabled="isScrolling"
-              >
-                <el-icon @click.stop="delHandler(role)" class="hover-icon">
-                  <Icon name="icon_delete-trash_outlined"><icon_deleteTrash_outlined /></Icon>
-                </el-icon>
-              </el-tooltip>
-            </span>
+                <el-tooltip
+                  class="box-item"
+                  effect="dark"
+                  :content="role.root ? t('role.system_role_del_tips') : t('common.delete')"
+                  placement="top"
+                  :disabled="isScrolling"
+                >
+                  <el-icon @click.stop="delHandler(role)" class="hover-icon">
+                    <Icon name="icon_delete-trash_outlined"><icon_deleteTrash_outlined /></Icon>
+                  </el-icon>
+                </el-tooltip>
+              </span>
+            </div>
+            <el-divider v-if="!index" />
           </div>
-          <el-divider v-if="!index" />
-        </div>
-      </el-scrollbar>
-    </div>
+        </el-scrollbar>
+      </div>
+    </template>
     <div
       class="added-user-list role-height"
       v-if="selectedRoleId && selectedVariableType == 'text'"
     >
-      <div
-        class="flex-align-center"
-        style="font-size: 16px; font-weight: 500; line-height: 24px; margin-bottom: 16px"
-      >
+      <div class="flex-align-center variable-section-title">
         <el-icon
           v-if="iconName({ type: selectedVariableType })"
           :style="{ marginRight: '4px', fontSize: '16px' }"
@@ -791,10 +791,7 @@ onBeforeUnmount(() => {
       class="added-user-list role-height"
       v-if="selectedRoleId && selectedVariableType === 'num'"
     >
-      <div
-        class="flex-align-center"
-        style="font-size: 16px; font-weight: 500; line-height: 24px; margin-bottom: 16px"
-      >
+      <div class="flex-align-center variable-section-title">
         <el-icon
           v-if="iconName({ type: selectedVariableType })"
           :style="{ marginRight: '4px', fontSize: '16px' }"
@@ -851,10 +848,7 @@ onBeforeUnmount(() => {
       class="added-user-list role-height"
       v-if="selectedRoleId && selectedVariableType == 'time'"
     >
-      <div
-        class="flex-align-center"
-        style="font-size: 16px; font-weight: 500; line-height: 24px; margin-bottom: 16px"
-      >
+      <div class="flex-align-center variable-section-title">
         <el-icon
           v-if="iconName({ type: selectedVariableType })"
           :style="{ marginRight: '4px', fontSize: '16px' }"
@@ -920,7 +914,7 @@ onBeforeUnmount(() => {
       class="added-user-list role-height"
       :description="t('system.on_the_left_p')"
     />
-  </div>
+  </SettingSplitLayout>
   <variable-form ref="roleFormRef" @saved="roleSaved" />
   <el-dialog
     custom-class="value-form-dialog"
@@ -964,13 +958,19 @@ onBeforeUnmount(() => {
 </template>
 
 <style lang="less" scoped>
+@import '@/views/system/common/setting-layout.less';
+
+.variable-section-title {
+  .setting-section-title();
+  margin-bottom: 16px;
+}
+
 .variable-manage {
   width: 100%;
   background: var(--ContentBG, #ffffff);
   height: calc(100% - 8px) !important;
   box-sizing: border-box;
   margin-top: 8px;
-  display: flex;
   border-radius: 12px;
 
   .variable-form {
@@ -1002,8 +1002,6 @@ onBeforeUnmount(() => {
   }
 
   .role-list {
-    width: 269px;
-
     .title {
       padding: 0 16px;
       padding-top: 16px;
@@ -1133,12 +1131,10 @@ onBeforeUnmount(() => {
   }
 
   .title {
+    .setting-section-title();
     display: flex;
     justify-content: space-between;
     font-family: var(--de-custom_font, 'PingFang');
-    font-size: 20px;
-    font-weight: 500;
-    color: var(--TextPrimary, #1f2329);
     box-sizing: border-box;
     flex-wrap: wrap;
     position: sticky;

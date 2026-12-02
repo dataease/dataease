@@ -15,7 +15,7 @@ const server = await createServer({
   root: frontend,
   plugins: [
     vue(),
-    ...(metadata ? [require('vite-svg-loader')()] : []),
+    require('vite-svg-loader')(),
     {
       name: 'ai-fixture-entry',
       configureServer(server) {

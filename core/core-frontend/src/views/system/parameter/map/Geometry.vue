@@ -759,6 +759,8 @@ const onPlaceNameMappingChange = (mappingForm: Record<string, string>) => {
 </script>
 
 <style lang="less" scoped>
+@import '@/views/system/common/setting-layout.less';
+
 .geometry-container {
   height: 100%;
   .geonetry-aside {
@@ -772,9 +774,7 @@ const onPlaceNameMappingChange = (mappingForm: Record<string, string>) => {
       height: 24px;
       line-height: 24px;
       span:first-child {
-        font-size: 16px;
-        font-weight: 500;
-        line-height: 24px;
+        .setting-section-title();
       }
       margin-bottom: 16px;
     }

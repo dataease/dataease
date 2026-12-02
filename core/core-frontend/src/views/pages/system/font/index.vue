@@ -4,6 +4,7 @@ import icon_add_outlined from '@/assets/svg/icon_add_outlined.svg'
 import { onMounted, ref, computed } from 'vue'
 import UploadDetail from '@/views/system/font/UploadDetail.vue'
 import FontSettings from '@/views/system/font/FontSettings.vue'
+import SettingPageHeader from '@/views/system/common/SettingPageHeader.vue'
 import { pathValid } from '@/store/modules/permission'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
 import { useI18n } from '@/hooks/web/useI18n'
@@ -120,35 +121,37 @@ onMounted(() => {
 
 <template>
   <div class="font-management_system" v-loading="loading">
-    <div class="route-title">
-      {{ t('system.font_management') }}
-      <div class="search-font">
-        <el-input
-          v-model="fontKeyword"
-          clearable
-          style="width: 240px"
-          :placeholder="t('system.search_font_name')"
-        >
-          <template #prefix>
-            <el-icon>
-              <Icon name="icon_search-outline_outlined"
-                ><icon_searchOutline_outlined class="svg-icon"
-              /></Icon>
-            </el-icon>
-          </template>
-        </el-input>
+    <SettingPageHeader class="route-title">
+      <template #title>{{ t('system.font_management') }}</template>
+      <template #actions>
+        <div class="search-font">
+          <el-input
+            v-model="fontKeyword"
+            clearable
+            style="width: 240px"
+            :placeholder="t('system.search_font_name')"
+          >
+            <template #prefix>
+              <el-icon>
+                <Icon name="icon_search-outline_outlined"
+                  ><icon_searchOutline_outlined class="svg-icon"
+                /></Icon>
+              </el-icon>
+            </template>
+          </el-input>
 
-        <el-button v-if="canConfigure" @click="fontSettings?.open()">{{
-          t('system.font_limits_title')
-        }}</el-button>
-        <el-button type="primary" @click="uploadFont(t('system.a_new_font'), 'create', {})">
-          <template #icon>
-            <Icon name="icon_add_outlined"><icon_add_outlined class="svg-icon" /></Icon>
-          </template>
-          {{ t('system.add_font') }}
-        </el-button>
-      </div>
-    </div>
+          <el-button v-if="canConfigure" @click="fontSettings?.open()">{{
+            t('system.font_limits_title')
+          }}</el-button>
+          <el-button type="primary" @click="uploadFont(t('system.a_new_font'), 'create', {})">
+            <template #icon>
+              <Icon name="icon_add_outlined"><icon_add_outlined class="svg-icon" /></Icon>
+            </template>
+            {{ t('system.add_font') }}
+          </el-button>
+        </div>
+      </template>
+    </SettingPageHeader>
     <div class="font-content_overflow">
       <div class="font-content_list" v-if="fontListComputed.length">
         <div class="font-content_item border-radius-12" v-for="ele in fontListComputed" :key="ele">
@@ -198,14 +201,11 @@ onMounted(() => {
 </template>
 
 <style lang="less" scoped>
+@import '@/views/system/common/setting-layout.less';
+
 .font-management_system {
   .route-title {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-size: 20px;
-    font-weight: 500;
-    line-height: 28px;
+    .setting-page-title();
     margin-bottom: 16px;
 
     .search-font {
@@ -228,11 +228,9 @@ onMounted(() => {
     row-gap: 16px;
     justify-content: space-between;
     .font-content_item {
-      border-radius: 6px;
-      background: #fff;
+      .setting-card();
       width: calc(50% - 8px);
       position: relative;
-      padding: 24px;
       padding-bottom: 16px;
 
       .font-default {
@@ -252,9 +250,7 @@ onMounted(() => {
       }
 
       .font-name {
-        font-size: 16px;
-        font-weight: 500;
-        line-height: 24px;
+        .setting-section-title();
         display: flex;
         align-items: center;
         margin-bottom: 4px;

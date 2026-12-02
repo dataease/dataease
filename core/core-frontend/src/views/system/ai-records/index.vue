@@ -15,32 +15,27 @@ const { t } = useI18n()
 </template>
 
 <style scoped lang="less">
+@import '@/views/system/common/setting-layout.less';
+
 .ai-records-page {
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: 24px;
   gap: 20px;
   background: var(--ed-fill-color-light);
 
   h1 {
+    .setting-page-title();
     margin: 0;
-    font-size: 18px;
-    font-weight: 600;
-    line-height: 28px;
   }
 }
 .ai-records-placeholder {
+  .setting-card();
   flex: 1;
-  padding: 24px;
-  border-radius: 12px;
-  background: var(--ed-bg-color);
 
   h2 {
+    .setting-section-title();
     margin: 0 0 8px;
-    font-size: 16px;
-    font-weight: 500;
-    line-height: 24px;
   }
   p {
     margin: 0;

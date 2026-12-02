@@ -1,7 +1,7 @@
 <template>
   <div class="org-table__content" v-loading="loading" v-if="state.instanceList?.length || keyword">
-    <el-row class="top-operate">
-      <el-col :span="12">
+    <SettingTableToolbar class="top-operate">
+      <template #actions>
         <el-tooltip
           v-if="limitCount && state.instanceList?.length >= limitCount"
           effect="dark"
@@ -15,9 +15,9 @@
         <el-button v-else @click="addHandler" type="primary">
           {{ t('system.create_embedded_application') }}
         </el-button>
-      </el-col>
+      </template>
 
-      <el-col :span="12" class="embedded-right-filter">
+      <template #filters>
         <el-input
           v-model="keyword"
           clearable
@@ -32,8 +32,8 @@
             </el-icon>
           </template>
         </el-input>
-      </el-col>
-    </el-row>
+      </template>
+    </SettingTableToolbar>
     <div
       class="auth-card-container"
       :class="{ 'show-bottom-container': state.multipleSelection.length }"
@@ -247,6 +247,7 @@ import { useI18n } from '@/hooks/web/useI18n'
 import nothingNone from '@/assets/img/nothing-none.png'
 import request from '@/config/axios'
 import GridTable from '@/components/grid-table/src/GridTable.vue'
+import SettingTableToolbar from '@/views/system/common/SettingTableToolbar.vue'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import useClipboard from 'vue-clipboard3'
 import editor from '@/views/menu/setting/embedded/editor.vue'
@@ -463,14 +464,15 @@ getLimitCount()
 </script>
 
 <style lang="less" scoped>
+@import '@/views/system/common/setting-layout.less';
+
 .org-table__content {
+  .setting-card();
   padding: 24px 24px 0 24px;
   width: 100%;
-  background: var(--ContentBG, #ffffff);
   height: calc(100vh - 107px) !important;
   box-sizing: border-box;
   margin-top: 8px;
-  border-radius: 12px;
   .embedded-empty {
     padding-top: 136px !important;
     height: 155px;
@@ -569,15 +571,6 @@ getLimitCount()
   }
 }
 
-.embedded-right-filter {
-  text-align: right;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  .ed-input {
-    width: 300px;
-  }
-}
 .bottom-bar {
   position: absolute;
   bottom: 0;

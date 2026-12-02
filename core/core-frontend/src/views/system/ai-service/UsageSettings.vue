@@ -6,6 +6,8 @@ import RetentionSettings from './RetentionSettings.vue'
 import LengthLimitInput from './LengthLimitInput.vue'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { CaretBottom } from '@element-plus/icons-vue'
+import { Icon } from '@/components/icon-custom'
+import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import { useI18n } from '@/hooks/web/useI18n'
 import {
   getAiOrgs,
@@ -198,10 +200,12 @@ const close = async (done?: () => void) => {
     try {
       await ElMessageBox.confirm(tr('discard_text'), tr('discard_title'), {
         confirmButtonText: tr('discard'),
-        cancelButtonText: tr('keep_editing')
+        cancelButtonText: tr('keep_editing'),
+        type: 'warning'
       })
-    } catch {
-      return
+    } catch (error) {
+      if (error === 'cancel' || error === 'close') return
+      throw error
     }
   }
   drawer.value = ''
@@ -309,13 +313,15 @@ watch(
             ></template
           ></el-table-column
         >
-        <el-table-column :label="tr('operations')" min-width="100"
+        <el-table-column :label="tr('operations')" width="80" fixed="right"
           ><template #default="{ row }"
-            ><el-button link type="primary" @click="openOrg(row)">{{
-              tr('configure')
-            }}</el-button></template
-          ></el-table-column
-        >
+            ><el-tooltip effect="dark" :content="tr('configure')" placement="top">
+              <el-button text :aria-label="tr('configure')" @click="openOrg(row)">
+                <template #icon
+                  ><Icon><icon_edit_outlined class="svg-icon" /></Icon
+                ></template>
+              </el-button> </el-tooltip></template
+        ></el-table-column>
       </el-table>
     </section>
     <div class="ai-settings-cards">
@@ -373,6 +379,7 @@ watch(
       <el-form
         v-if="drawer === 'org' || drawer === 'batch'"
         label-position="top"
+        require-asterisk-position="right"
         :disabled="saving"
         class="ai-org-form"
       >
@@ -539,6 +546,8 @@ watch(
   </div>
 </template>
 <style scoped lang="less">
+@import '@/views/system/common/setting-layout.less';
+
 .ai-usage {
   flex: 1;
   min-height: 0;
@@ -547,17 +556,13 @@ watch(
   gap: 16px;
 }
 h2 {
-  font-size: 16px;
-  line-height: 24px;
+  .setting-section-title();
   margin: 0 0 20px;
-  font-weight: 600;
 }
 .ai-org-card {
+  .setting-card();
   flex: 1;
   min-height: 240px;
-  padding: 24px;
-  background: var(--ed-bg-color);
-  border-radius: 12px;
   display: flex;
   flex-direction: column;
 }
@@ -623,7 +628,7 @@ h2 {
 }
 .ai-org-form {
   .ed-form-item {
-    margin-bottom: 20px;
+    margin-bottom: 16px;
   }
   :deep(.ed-form-item__label) {
     height: auto;
@@ -801,9 +806,9 @@ h2 {
 }
 .ai-limits-form {
   .ed-form-item {
-    margin-bottom: 24px;
+    margin-bottom: 16px;
   }
-  .ed-input-number {
+  :deep(.ed-input-number) {
     width: 100%;
   }
 }
@@ -822,13 +827,6 @@ h2 {
 
   .ed-drawer__body {
     padding: 20px 24px;
-  }
-  .ed-drawer__footer .ed-button {
-    min-width: 0;
-    height: 32px;
-    padding: 4px 14px;
-    border-radius: 6px;
-    font-weight: 400;
   }
 }
 
