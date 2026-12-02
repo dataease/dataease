@@ -123,5 +123,3 @@
 ### reverse
 
 - `reverse(str)` → text。反转字符的排列顺序。示例 `reverse('Blue')`。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 字符处理函数和操作符](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-1838.html)

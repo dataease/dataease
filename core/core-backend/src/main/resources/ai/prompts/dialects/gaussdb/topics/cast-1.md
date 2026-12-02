@@ -348,5 +348,3 @@
 ### timestamptz_to_smalldatetime
 
 - `timestamptz_to_smalldatetime(timestamp with time zone)` → smalldatetime。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 函数类型转换](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2020.html)

@@ -47,5 +47,3 @@
 ### version
 
 - `version()` → text。返回当前服务端版本信息，核对连接实际产品及维护版本时读。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 会话信息函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2051.html)

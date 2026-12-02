@@ -13,5 +13,3 @@
 ### hll_union_agg
 
 - `hll_union_agg(hll)` → hll。聚合已经构造的 HLL 列，再对结果取基数。例如 `hll_cardinality(hll_union_agg(day_hll))`。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 聚合函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2036.html)

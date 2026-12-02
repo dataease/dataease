@@ -30,9 +30,9 @@
 
 ### bitmap
 
-`` BITMAP_UNION (expr)`: Calculate the union of the input Bitmaps, and returns the new Bitmap. ``
+`BITMAP_UNION(expr)`
 
-这里通过一个简单的示例来介绍 Bitmap 中的几个聚合函数的用法，具体的函数定义以及更多 Bitmap 函数请参考 bitmap-functions。
+按组对输入的 BITMAP 值取并集，返回 BITMAP。只需并集中的不同元素数时可用 `BITMAP_UNION_COUNT(expr)`。
 
 ### corr
 

@@ -51,5 +51,3 @@
 ### ora_hash
 
 - `ora_hash(expression,[seed])` 关联设置 a_format_dev_version, a_format_version。
-
-[华为云 GaussDB 集中式 V2.0-8.x · HashFunc函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0400.html)

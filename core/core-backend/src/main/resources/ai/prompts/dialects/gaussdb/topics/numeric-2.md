@@ -132,5 +132,3 @@
 
 - `width_bucket(op numeric, b1 numeric, b2 numeric, count int)` → int。按上下界和桶数或有序边界数组对值分桶。
 - `width_bucket(op dp, b1 dp, b2 dp, count int)` → int。按上下界和桶数或有序边界数组对值分桶。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 数字操作函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2014.html)

@@ -50,5 +50,3 @@
 ### upper_inf
 
 - `upper_inf(anyrange)` → Boolean。
-
-[范围类型与构造器](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0345.html) · [华为云 GaussDB 集中式 V2.0-8.x · 范围函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2043.html)

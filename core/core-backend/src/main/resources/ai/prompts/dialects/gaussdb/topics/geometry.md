@@ -52,5 +52,3 @@
 ### width
 
 - `width(box)` → double precision。读取几何对象沿相应坐标轴的跨度。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 几何函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2023.html)

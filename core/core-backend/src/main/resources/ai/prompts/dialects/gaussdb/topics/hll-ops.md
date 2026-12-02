@@ -11,5 +11,3 @@
 - `=` → bool。相等。
 
 - `||` → hll。将哈希值加入概要或合并概要。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 操作符](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2039.html)

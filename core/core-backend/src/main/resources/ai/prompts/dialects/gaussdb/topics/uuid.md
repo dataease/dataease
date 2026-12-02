@@ -15,5 +15,3 @@
 ### uuid_short
 
 - `uuid_short()` → uint64。数值标识依赖实例的生成条件。与文本 UUID 映射时保留类型差异。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 通用标识符函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0415.html)

@@ -49,5 +49,3 @@
 `DATE`、`TIME [(p)] [WITHOUT TIME ZONE]`、`TIME [(p)] [WITH TIME ZONE]`、`TIMESTAMP[(p)] [WITHOUT TIME ZONE]`、`TIMESTAMP[(p)][WITH TIME ZONE]`、`SMALLDATETIME`、`INTERVAL DAY (l) TO SECOND (p)`、`INTERVAL [FIELDS] [ (p) ]`、`reltime`、`abstime`、`datetime[(p)]`、`year[(w)]`。
 
 示例表达式 `TIMESTAMP '2025-01-02 03:00:00' + INTERVAL '2 hours'`。
-
-[数值类型](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0332.html) · [货币类型](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0333.html) · [布尔类型](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0334.html) · [字符类型](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0335.html) · [二进制类型](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0336.html) · [日期/时间类型](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0337.html)

@@ -23,5 +23,3 @@
 - `@>` 包含右数组的元素。
 
 - `||` 拼接数组或追加元素。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 数组操作符](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2040.html)

@@ -17,5 +17,3 @@
 ### SIMILAR
 
 - `SIMILAR TO`
-
-[华为云 GaussDB 集中式 V2.0-8.x · 模式匹配操作符](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0361.html)

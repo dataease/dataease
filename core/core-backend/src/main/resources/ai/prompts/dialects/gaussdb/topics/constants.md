@@ -8,5 +8,3 @@ CURRENT_CATALOG 取当前数据库，CURRENT_SCHEMA 取当前模式。CURRENT_US
 SELECT CURRENT_CATALOG, CURRENT_SCHEMA, CURRENT_USER, SESSION_USER,
        CAST(NULL AS INTEGER) IS NULL AS missing
 ```
-
-[常量与宏](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0354.html)

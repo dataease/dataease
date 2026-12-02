@@ -94,9 +94,9 @@
 
 ### SELECT WITH ROLLUP
 
-`See SELECT for the full syntax.`
+`GROUP BY column [, column ...] WITH ROLLUP` 在各分组的聚合行后追加汇总。多列分组可产生逐级小计，汇总行中被合并的分组列显示为 NULL。
 
-示例 `SELECT year, SUM(sales) FROM booksales GROUP BY year`
+示例 `SELECT year, SUM(sales) FROM booksales GROUP BY year` 返回各年份的销售额。在末尾加上 `WITH ROLLUP` 会追加一行总销售额。
 
 ### Scalar Subqueries
 

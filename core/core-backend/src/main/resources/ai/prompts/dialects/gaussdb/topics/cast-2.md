@@ -74,5 +74,3 @@
 - `to_nchar(interval, text)` → text。按模板生成字符结果，先区分时间与数值重载。
 - `to_nchar(integer, text)` → text。按模板生成字符结果，先区分时间与数值重载。
 - `to_nchar(set)` → text。按模板生成字符结果，先区分时间与数值重载。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 函数类型转换](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2020.html)

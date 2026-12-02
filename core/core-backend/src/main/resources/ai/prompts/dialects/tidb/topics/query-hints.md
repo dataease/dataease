@@ -2,7 +2,7 @@
 
 > 解释已有 SQL 的优化提示、区分 TiKV 和 TiFlash 下推、控制查询耗时或核对提示生效条件时读。
 
-紧随 SELECT 的 `/*+ ... */` 注释向优化器给出建议；提示仅改变计划选择。表名需与当前块的别名一致，必要时写库名。`QB_NAME(qb)` 给块命名，提示可用 @qb 指定块，视图内部的命名也要按手册作用域解析。能否生效取决于可用计划、版本和组件。
+紧随 SELECT 的 `/*+ ... */` 注释向优化器给出建议；提示仅改变计划选择。表名需与当前块的别名一致，必要时写库名。`QB_NAME(qb)` 给块命名。提示默认作用于当前查询块，`@qb` 可指定目标块。要从视图外定位内部查询块，使用 `QB_NAME(qb, view_name@query_block_name)` 将名称绑定到对应视图。能否生效取决于可用计划、版本和组件。
 
 - MERGE_JOIN(t,...)（别名 TIDB_SMJ）与 NO_MERGE_JOIN(t,...) 选择或排除归并连接；HASH_JOIN(t,...)（TIDB_HJ）与 NO_HASH_JOIN 选择或排除哈希连接。HASH_JOIN_BUILD(t,...)、HASH_JOIN_PROBE(t,...) 选择构建/探测端。
 - INL_JOIN(t,...)（TIDB_INLJ）和 INL_HASH_JOIN(t,...) 请求索引嵌套循环及其哈希变体。NO_INDEX_JOIN、NO_INDEX_HASH_JOIN 排除相应算法。INL_MERGE_JOIN 自 8.3 起弃用且被忽略；NO_INDEX_MERGE_JOIN 属于对应的排除提示。LEADING(t1,t2,...) 或 STRAIGHT_JOIN() 控制连接次序。

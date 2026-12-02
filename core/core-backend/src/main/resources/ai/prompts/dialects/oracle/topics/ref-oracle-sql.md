@@ -68,7 +68,7 @@
 
 `( ERROR | NULL ) ON ERROR`
 
-默认返回 VARCHAR2(4000)，可通过 RETURNING 选择手册支持的其他类型。
+Oracle 19c 默认返回 VARCHAR2(4000)。需要更长的文本结果时可指定 `RETURNING CLOB`，返回二进制结果可指定 `RETURNING BLOB`。
 
 ### JSON_SERIALIZE
 

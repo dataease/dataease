@@ -43,5 +43,3 @@ SET 的成员由建表时声明的值域决定。比较前区分成员串、成�
 向量有 FLOATVECTOR 与 BOOLVECTOR 两种。向量元素不能为 NULL，浮点元素还排除 NaN 和无穷值。
 
 `FLOATVECTOR`、`BOOLVECTOR`。
-
-[伪类型](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0347.html) · [XML类型](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0349.html) · [XMLTYPE类型](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0350.html) · [SET类型](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0352.html) · [数组类型](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-1665.html) · [向量数据类型](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-1666.html)

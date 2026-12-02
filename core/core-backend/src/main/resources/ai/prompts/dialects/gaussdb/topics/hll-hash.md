@@ -44,5 +44,3 @@
 ### hll_hashval_ne
 
 - `hll_hashval_ne(hll_hashval, hll_hashval)` → bool。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 哈希函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2033.html)

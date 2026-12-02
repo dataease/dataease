@@ -12,5 +12,3 @@ SELECT AVG(shop_total) FROM (
 ```
 
 集中式支持一次嵌套，要求在含 GROUP BY 的 SELECT 列表中使用支持的聚集函数，其他输出项应为嵌套聚集或常量。若还要展示每个门店一行，在外层使用 AVG(shop_total) OVER ()；此时每行仍代表一家门店。
-
-[聚集函数嵌套](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2045.html)

@@ -137,5 +137,3 @@
 ### lpad_s
 
 - `lpad_s(string text, length int [, fill text])` → text。关联设置 a_format_dev_version, a_format_version。在左侧重复填充指定文本直到达到目标长度。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 字符处理函数和操作符](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-1838.html)

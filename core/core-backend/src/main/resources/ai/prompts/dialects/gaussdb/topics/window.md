@@ -57,5 +57,3 @@
 ### ROW_NUMBER
 
 - `ROW_NUMBER()` → BIGINT。为每个分区逐行编号。若只留最新一笔，在日期之后再用唯一订单号打破平局。示例 `ROW_NUMBER() OVER (PARTITION BY shop_id ORDER BY amount DESC)`。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 窗口函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2046.html)
