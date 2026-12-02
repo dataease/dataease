@@ -315,9 +315,9 @@ public class ChartViewThresholdManage {
                         List<String> valueList = rows.stream().map(row -> ObjectUtils.isEmpty(row.get(dataeaseName)) ? null : row.get(dataeaseName).toString()).collect(Collectors.toList());
                         replacement = fieldDTOName + ": " + JsonUtil.toJSONString(valueList);
                     }
-                    matcher.appendReplacement(sb, replacement);
+                    matcher.appendReplacement(sb, Matcher.quoteReplacement(replacement));
                 } else {
-                    matcher.appendReplacement(sb, fieldDTOName);
+                    matcher.appendReplacement(sb, Matcher.quoteReplacement(fieldDTOName));
                 }
             }
 
@@ -383,7 +383,7 @@ public class ChartViewThresholdManage {
                 if (thresholdDataMatcher.find()) {
                     String originStyle = thresholdDataMatcher.group(2);
                     String tableStyleHtml = tableHtml.toString().replace("min-width:35%;", originStyle + "min-width:35%;");
-                    result = thresholdDataMatcher.replaceAll(tableStyleHtml);
+                    result = thresholdDataMatcher.replaceAll(Matcher.quoteReplacement(tableStyleHtml));
                 }
             }
             return new ThresholdCheckVO(true, result, null, null);
