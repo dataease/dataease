@@ -161,6 +161,9 @@ public class WhereTree2Str {
                     whereName = originName;
                 }
             }
+        } else if (EsNumericField.applies(field, isCross, dsType) && EsNumericField.hasExactIntegerMapping(field)) {
+            // Compare the exact source integer even if its display type is floating-point.
+            whereName = originName;
         } else if (field.getDeType() == 2 || field.getDeType() == 3) {
             if (field.getDeExtractType() == 0 || field.getDeExtractType() == 5) {
                 whereName = String.format(SQLConstants.CAST, originName, SQLConstants.DEFAULT_FLOAT_FORMAT);

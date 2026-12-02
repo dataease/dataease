@@ -112,6 +112,10 @@ public class Utils {
                     if (Objects.equals(ele.getExtField(), ExtFieldConstant.EXT_NORMAL)) {
                         if (isCross) {
                             originField = originField.replaceAll("\\[" + ele.getId() + "]", String.format(SQLConstants.FIELD_NAME, tableObj.getTableAlias(), ele.getDataeaseName()));
+                        } else if ("es".equalsIgnoreCase(datasourceType.getType())) {
+                            // The ES inner projection exports the index column name without a DataEase alias.
+                            String column = ele.getOriginName().replace("\"", "\"\"");
+                            originField = originField.replace("[" + ele.getId() + "]", "\"" + tableObj.getTableAlias() + "\".\"" + column + "\"");
                         } else {
                             originField = originField.replaceAll("\\[" + ele.getId() + "]", datasourceType.getPrefix() + tableObj.getTableAlias() + datasourceType.getSuffix() + "." + datasourceType.getPrefix() + ele.getDataeaseName() + datasourceType.getSuffix());
                         }
