@@ -8,6 +8,7 @@ spring:
   jpa:
     properties:
       hibernate:
+        # DataEase selects its Kingbase dialect from the database compatibility mode.
         dialect: org.hibernate.dialect.PostgreSQLDialect
         jdbc:
           batch_size: 1000
