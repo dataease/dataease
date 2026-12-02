@@ -3,7 +3,11 @@
 > 计数、求和、去重、近似统计、标准差、分组小计或按序合并文本。
 
 ```sql
-SELECT COUNT(*), COUNT(v), SUM(v), STRING_AGG(CAST(v AS varchar(12)), ',') WITHIN GROUP (ORDER BY v) FROM (VALUES (3),(2),(NULL)) AS s(v)
+SELECT COUNT(*) AS rows_total,
+       COUNT(v) AS nonnull_count,
+       SUM(v) AS sum_v,
+       STRING_AGG(CAST(v AS varchar(12)), ',') WITHIN GROUP (ORDER BY v) AS items
+FROM (VALUES (3),(2),(NULL)) AS s(v)
 ```
 
 预期为 3、2、5 和 2,3。分组聚合通常忽略 NULL。

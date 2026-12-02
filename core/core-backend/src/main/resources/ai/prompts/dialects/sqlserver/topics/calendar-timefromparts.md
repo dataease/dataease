@@ -3,7 +3,8 @@
 > 计算日期边界、日期差、时间桶、年周日、偏移量或构建时间戳。
 
 ```sql
-SELECT DATEDIFF(day, CAST('2024-12-31T23:59:59' AS datetime2), CAST('2025-01-01' AS datetime2)), EOMONTH(CAST('20240210' AS date))
+SELECT DATEDIFF(day, CAST('2024-12-31T23:59:59' AS datetime2), CAST('2025-01-01' AS datetime2)) AS day_boundaries,
+       EOMONTH(CAST('20240210' AS date)) AS month_end
 ```
 
 结果为 1 和 2024-02-29。DATEDIFF 数边界，未要求两个时间相隔完整一天。

@@ -8,4 +8,6 @@ DataEase MongoDB 数据源，通过 mongosqld 提供的 SQL 接口。核对日�
 
 两个助手共享检索与正文读取。计算字段的草稿应用仍通过 DataEase 的字段引用和公式校验。原生 SQL 函数的存在不能单独授予计算字段执行能力。
 
-本机无 mongosqld 服务。需映射后的关系表和列，包括日期、数值与可空列。
+2026-12-02 经 DataEase 单源 SQL 预览在 mongosqld 2.14.28 上实测。`VERSION()` 返回 MySQL 兼容版本 `5.7.12`，`@@version_comment` 返回连接器产品标识 `mongosqld v2.14.28`。两者均无法确定后端 MongoDB Server 版本。可在 mongosh 中直接连接目标实例，使用 `db.version()` 核实。[MongoDB 官方 db.version() 说明](https://www.mongodb.com/docs/manual/reference/method/db.version/)
+
+同一连接中，`DATE_FORMAT` 将两个年份的一月分别汇总为 10 和 25。计算字段编辑器以合成金额 -7 运行 `ABS([合成金额])`，明细预览得到 7。

@@ -8,6 +8,5 @@ OVER (PARTITION BY ... ORDER BY ...) 保留每条明细。需要逐行累计时�
 
     SELECT id, SUM(v) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS rolling
     FROM (VALUES (1,5),(2,9),(3,2)) AS x(id,v)
-    ORDER BY id
 
-结果依次为 5、14、11。
+id 为 1、2、3 的行对应的 rolling 分别是 5、14、11。

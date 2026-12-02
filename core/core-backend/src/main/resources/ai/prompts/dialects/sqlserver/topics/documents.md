@@ -3,7 +3,8 @@
 > 创建 JSON 对象或数组、检查路径存在、读取嵌套值或展开行集。
 
 ```sql
-SELECT JSON_VALUE(N'{"n":8}', '$.n'), JSON_PATH_EXISTS(N'{"n":null}', '$.n')
+SELECT JSON_VALUE(N'{"n":8}', '$.n') AS n_text,
+       JSON_PATH_EXISTS(N'{"n":null}', '$.n') AS has_n
 ```
 
 返回字符 8 和整数 1。路径存在与路径值非 NULL 是两种判断。

@@ -13,6 +13,10 @@ import io.dataease.api.ai.conversation.AiConversationDtos.Open;
 import io.dataease.datasource.provider.DatasourceExecutionVersion;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration.DatasourceType;
 import io.dataease.i18n.Translator;
+import net.sf.jsqlparser.parser.CCJSqlParserUtil;
+import net.sf.jsqlparser.schema.Column;
+import net.sf.jsqlparser.statement.select.PlainSelect;
+import net.sf.jsqlparser.statement.select.Select;
 import org.springframework.context.support.StaticMessageSource;
 
 import java.sql.DriverManager;
@@ -127,6 +131,7 @@ public final class EditorDialectProfileRegression {
                 oracle(source, scene);
                 sqlServer(source, scene);
                 clickHouse(source, scene);
+                mongo(source, scene);
             }
         } finally {
             calc.close();
@@ -163,9 +168,7 @@ public final class EditorDialectProfileRegression {
 
     private static void pagination(Editor editor, boolean modern) throws Exception {
         String body = editor.discover(modern ? "OFFSET" : "ROW_NUMBER", "pagination");
-        var sample = SQL_EXAMPLE.matcher(body);
-        check(sample.find(), "Missing pagination SQL example for " + editor.dialect());
-        String query = sample.group(1);
+        String query = firstExample(body);
         check((modern ? OFFSET_PAGE : NUMBERED_PAGE).matcher(query).find(), editor.scene().code() + " wrong pagination example: " + query);
         // H2 checks the selected article's row order and values on shuffled inputs, independently of vendor version selection.
         boolean oracle = editor.dialect().equals(DatasourceType.oracle.getName());
@@ -228,12 +231,51 @@ public final class EditorDialectProfileRegression {
                 "Unknown SQL Server compatibility needs explicit prerequisites");
         check(cross.article("pagination").contains("Calcite") && !cross.topics("*").contains("compatibility"),
                 "Cross-source catalog inherited SQL Server compatibility articles");
+        // The SQL preview wraps these queries in a derived table. The ORDER BY inside OVER is legal.
+        for (String guide : List.of(old.article("pagination"), firstOffset.article("pagination"), low, high, fallback,
+                level160.article("sources"), level160.article("text"))) {
+            String example = firstExample(guide);
+            var select = (Select) CCJSqlParserUtil.parse(example);
+            boolean hasTop = select instanceof PlainSelect plain && plain.getTop() != null;
+            check(select.getOrderByElements() == null || hasTop || select.getOffset() != null,
+                    "SQL Server cannot preview this derived table with a bare ORDER BY: " + example);
+            if (select instanceof PlainSelect plain) {
+                for (var item : plain.getSelectItems()) {
+                    check(item.getExpression() instanceof Column || item.getAlias() != null,
+                            "SQL Server derived table needs a column name for " + item + " in " + example);
+                }
+            }
+        }
         check(before == source.probes.get(), "SQL Server discovery, authorization or direct reads probed again");
         System.out.println("PASS " + scene.code() + " SQL Server 10.50/11+ paging, independent levels 120/150/160, Azure 12, unknown and Calcite");
     }
 
     private static boolean hasFrom(String body, String function) {
         return Pattern.compile("(?i)\\bFROM\\s+" + function + "\\s*\\(").matcher(body).find();
+    }
+
+    private static String firstExample(String body) {
+        var sample = SQL_EXAMPLE.matcher(body);
+        check(sample.find(), "Missing SQL example in " + body.lines().findFirst().orElse(""));
+        return sample.group(1).trim();
+    }
+
+    private static void mongo(Source source, AiConversationScene scene) throws Exception {
+        source.connector = DatasourceType.mongo;
+        var editor = source.open(scene, null, null, false);
+        String topic = "ref-information-functions";
+        for (String query : List.of("BI Connector 产品版本", "协议兼容号")) {
+            var page = editor.call("list_dialect_topics", Map.of("query", query, "offset", "0"));
+            check(page.path("topics").findValuesAsText("id").contains(topic),
+                    scene.code() + " could not find MongoDB BI version information on the first page for " + query);
+        }
+        String body = editor.article(topic);
+        String example = firstExample(body).toUpperCase(Locale.ROOT);
+        check(example.contains("VERSION()") && example.contains("@@VERSION_COMMENT"),
+                "MongoDB BI needs both the compatibility version and the connector's version comment in its example");
+        check(body.contains("5.7.12") && body.contains("mongosqld v2.14.28") && body.contains("MongoDB Server"),
+                "MongoDB BI guide must distinguish the two SQL results from the backend server version");
+        System.out.println("PASS " + scene.code() + " MongoDB BI connector and MySQL compatibility versions");
     }
 
     private static void clickHouse(Source source, AiConversationScene scene) throws Exception {

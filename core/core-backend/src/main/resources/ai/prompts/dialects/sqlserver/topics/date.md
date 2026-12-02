@@ -8,6 +8,5 @@
     SELECT CONVERT(char(7), d, 126) AS ym, SUM(amount) AS amount
     FROM (VALUES (CAST('20240102' AS date), 10), (CAST('20250103' AS date), 25)) AS v(d, amount)
     GROUP BY CONVERT(char(7), d, 126)
-    ORDER BY ym
 
 结果为 2024-01 金额 10，2025-01 金额 25。Unix 秒以 UTC 的 1970-01-01 为原点。2022 的 DATEADD 增量为 int，毫秒 bigint 拆成天和日内毫秒后分别加到 datetime2 上。

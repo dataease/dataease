@@ -22,6 +22,8 @@ DataEase 内置类型 `sqlServer` 在单源直连时使用 SQL Server T-SQL。�
 
 分页专题按服务端是否达到 2012（11.x）选择行号分页或 OFFSET/FETCH。当前数据库的兼容级别另用于选择函数专题，低于 130、130 至 159、160 及以上分别覆盖 JSON 行集与生成序列的能力差异。引擎版本和兼容级别各自未知时，其对应的专题使用通用正文。[Microsoft ORDER BY](https://learn.microsoft.com/en-us/sql/t-sql/queries/select-order-by-clause-transact-sql?view=sql-server-ver16) · [OPENJSON](https://learn.microsoft.com/en-us/sql/t-sql/functions/openjson-transact-sql?view=sql-server-ver16) · [GENERATE_SERIES](https://learn.microsoft.com/en-us/sql/t-sql/functions/generate-series-transact-sql?view=sql-server-ver16)
 
-自然年月、累计后分页、关联子查询、条件表达式、窗口、JSON/XML 和空间距离专题提供可以直接用于只读 SELECT 的示例及预期。SQL Server 数据源在本地 DataEase 3 的连接校验返回 40001，未取得数据库版本或执行结果。上述目标版本和样本值依据文档，SQL 实库查询和计算字段数据库预览待有可用的 SQL Server 环境再核验。
+2026-12-02 通过 DataEase 单源 SQL 预览逐段运行了 34 段含常量或合成订单的示例，覆盖通用与按版本选择的正文。在 SQL Server 2022（16.0.4265.3，当前库兼容级别 160）上全部得到预期行和值。预览将用户查询包装为派生表，函数和算术投影需要列名。需要选定排序后的行时，旧版分页示例使用 TOP 和行号，新版生成序列示例使用 ORDER BY value OFFSET 0 ROWS。实测后者返回 2、4、6。另验证了行内的 ODBC、层级、时区和递归示例，并确认包装后的查询不能带最外层 OPTION 提示。
 
-宿主工具采用现有 Java 21 依赖运行。基线上解析 sqlServer 得不到本地方言。加入资源后，实际方言解析、专题目录与单篇读取工具可打开全部 42 篇正文。按「分页」「自然年月」「递归」「坐标」「几何形状」「最大」及 DATETRUNC、PERCENTILE_CONT、OPENJSON 检索均命中对应专题，月份模板解析为 `CONVERT(char(7), date_column, 126)`。该验证针对宿主工具，未连接真实模型或 SQL Server。
+真实模型在自然提问时主动读取分页和排名专题，生成的累计后第二页为 (3,35)、(4,42)。计算字段建议 ABS([金额]) 在正式预览通过，输入 -25 得 25。更新专题后，同一真实模型在生成数列时读取兼容级别专题，在只收到预览失败分类、需要修正原 SQL 时读取行集与兼容级别专题。两次建议均保留 ORDER BY 和 OFFSET 0 ROWS，直接预览均返回 2、4、6。SQL Server 2012 以前的服务端和兼容级别低于 160 的实际数据库仍待对应环境验证。
+
+宿主工具采用现有 Java 21 依赖运行。基线上解析 sqlServer 得不到本地方言。加入资源后，实际方言解析、专题目录与单篇读取工具可打开全部 42 篇正文。按「分页」「自然年月」「递归」「坐标」「几何形状」「最大」及 DATETRUNC、PERCENTILE_CONT、OPENJSON 检索均命中对应专题，月份模板解析为 `CONVERT(char(7), date_column, 126)`。该项单独验证两个编辑器使用的检索工具。

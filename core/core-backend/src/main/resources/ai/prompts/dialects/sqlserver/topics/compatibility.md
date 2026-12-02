@@ -5,7 +5,9 @@
 兼容级别未知时，即使服务端版本已确认，也只能有条件地使用以下功能。固定短序列可使用跨级别的写法，示例返回 2、4、6。
 
 ```sql
-SELECT 2 AS value UNION ALL SELECT 4 UNION ALL SELECT 6 ORDER BY value
+SELECT TOP 3 s.value
+FROM (SELECT 2 AS value UNION ALL SELECT 4 UNION ALL SELECT 6) AS s
+ORDER BY s.value
 ```
 
 基线为 SQL Server 2022（16.x）数据库引擎，兼容级别 160。查询 `SELECT SERVERPROPERTY('ProductVersion') AS version, compatibility_level FROM sys.databases WHERE name=DB_NAME()` 可分别核实实例主版本和本库级别。数据库升级后可能沿用较低级别。全文、图、时态、CDC、FILESTREAM 等需要相应数据库对象、组件或读取权限。

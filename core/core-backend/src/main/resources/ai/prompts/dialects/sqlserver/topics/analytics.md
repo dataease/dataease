@@ -3,10 +3,10 @@
 > 名次并列、等人数分桶、排名比例、分位数或前后行比对。
 
 ```sql
-SELECT id, v, RANK() OVER (ORDER BY v DESC) AS r, DENSE_RANK() OVER (ORDER BY v DESC) AS dr FROM (VALUES (1,9),(2,9),(3,4)) AS s(id,v) ORDER BY id
+SELECT id, v, RANK() OVER (ORDER BY v DESC) AS r, DENSE_RANK() OVER (ORDER BY v DESC) AS dr FROM (VALUES (1,9),(2,9),(3,4)) AS s(id,v)
 ```
 
-第三行 r 为 3，dr 为 2。ROW_NUMBER 需要唯一的排序键才稳定。
+id 为 3 的行，r 为 3，dr 为 2。ROW_NUMBER 需要唯一的排序键才稳定。
 
 ## CUME_DIST
 
