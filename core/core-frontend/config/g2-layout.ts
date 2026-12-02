@@ -15,7 +15,7 @@ const G2_PACKAGE_NAME = '@antv/g2'
  * package.json 保留小版本自动升级能力，生产构建只接受这里登记的已验证版本
  * 验证新版本通过后更新此值，后续自动升级到其他版本时会再次触发构建保护
  */
-export const VERIFIED_G2_VERSION = '5.4.8'
+export const VERIFIED_G2_VERSION = '5.4.9'
 
 type G2VersionStatus = {
   declaredVersion: string
