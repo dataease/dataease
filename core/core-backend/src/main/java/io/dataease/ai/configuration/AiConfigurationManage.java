@@ -259,7 +259,8 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
             if (!create && !Objects.equals(m.getRowVersion(), c.getExpectedVersion())) throw AiErrors.error("conflict");
             boolean changed = create || !Objects.equals(m.getProvider(), connection.provider()) || !Objects.equals(m.getBaseUrl(), connection.url())
                     || !Objects.equals(m.getModelIdentifier(), connection.identifier()) || !Objects.equals(secrets.decrypt(m.getKeyEnvelope(), m.getId()), connection.key());
-            String parameter = changed || c.getTestProof() != null ? verifyTest(c, connection) : m.getOutputTokenParameter();
+            boolean tested = c.getTestProof() != null;
+            String parameter = tested ? verifyTest(c, connection) : changed ? "MAX_TOKENS" : m.getOutputTokenParameter();
             changed = changed || !Objects.equals(parameter, m.getOutputTokenParameter());
             m.setId(c.getId()); m.setName(name); m.setNameKey(nameKey); m.setProvider(connection.provider());
             if (changed) {
@@ -268,6 +269,9 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 m.setKeyEnvelope(secrets.encrypt(connection.key(), m.getId()));
                 if (!create) { m.setConfigRevision(m.getConfigRevision() + 1); if (keyChanged) m.setCredentialRevision(m.getCredentialRevision() + 1); }
                 m.setBaseUrl(connection.url()); m.setModelIdentifier(connection.identifier());
+                m.setValidatedRevision(null); m.setLastTestStatus("UNTESTED"); m.setLastTestTime(null); m.setLastTestErrorCode(null);
+            }
+            if (tested) {
                 m.setValidatedRevision(m.getConfigRevision()); m.setLastTestStatus("PASSED"); m.setLastTestTime(System.currentTimeMillis()); m.setLastTestErrorCode(null);
             }
             if (!changed && !m.getKeyEnvelope().startsWith(secrets.activeKey() + ".")) m.setKeyEnvelope(secrets.encrypt(connection.key(), m.getId()));
@@ -288,8 +292,8 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 if (!Objects.equals(model.getOutputTokenParameter(), parameter)) {
                     model.setOutputTokenParameter(parameter);
                     model.setConfigRevision(model.getConfigRevision() + 1);
-                    model.setValidatedRevision(model.getConfigRevision());
                 }
+                model.setValidatedRevision(model.getConfigRevision());
             }
             model.setLastTestStatus(success ? "PASSED" : "FAILED"); model.setLastTestTime(started);
             model.setLastTestErrorCode(success ? null : errorCode); em.flush();
