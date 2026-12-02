@@ -220,8 +220,9 @@ defineExpose({ open })
 .move-disabled {
   color: var(--ed-text-color-disabled);
 }
+
 .move-selected {
-  color: var(--ed-color-primary);
   font-weight: 600;
+  color: var(--ed-color-primary);
 }
 </style>

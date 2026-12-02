@@ -216,7 +216,11 @@ const addTables = () =>
 const removeTable = async (tableName: string) => {
   try {
     await ElMessageBox.confirm(
-      h('span', tr('removeTablePrompt', { name: tableName })),
+      h(
+        'span',
+        { style: { display: 'inline-block', marginTop: '8px' } },
+        tr('removeTablePrompt', { name: tableName })
+      ),
       tr('remove'),
       {
         type: 'warning',
@@ -233,7 +237,11 @@ const removeTable = async (tableName: string) => {
 const refreshTable = async (tableName: string) => {
   try {
     await ElMessageBox.confirm(
-      h('span', tr('refreshTablePrompt', { name: tableName })),
+      h(
+        'span',
+        { style: { display: 'inline-block', marginTop: '8px' } },
+        tr('refreshTablePrompt', { name: tableName })
+      ),
       tr('refreshTable'),
       {
         type: 'warning',

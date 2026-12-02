@@ -197,7 +197,11 @@ const removeRelation = async (row: Relation) => {
   const id = row.id
   try {
     await ElMessageBox.confirm(
-      h('span', tr('removeRelationPrompt', { name: row.name })),
+      h(
+        'span',
+        { style: { display: 'inline-block', marginTop: '8px' } },
+        tr('removeRelationPrompt', { name: row.name })
+      ),
       tr('remove'),
       {
         type: 'warning',
