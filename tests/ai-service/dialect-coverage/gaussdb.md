@@ -1,10 +1,10 @@
 # GaussDB 集中式 V2.0-8.x 查询参考对照
 
-DataEase 的直接连接类型是 `gaussdb`。连接配置使用华为驱动 `com.huawei.gaussdb.jdbc.Driver` 和 `jdbc:gaussdb://`，可填写当前 schema。连接类型本身不能确定服务器版本、部署形态或 SQL 兼容模式。专题 `connection` 提供读取部署、版本与当前模式的 SQL，跨源画布使用宿主的 Calcite 目录。
+DataEase 的直接连接类型是 `gaussdb`。连接配置使用华为驱动 `com.huawei.gaussdb.jdbc.Driver` 和 `jdbc:gaussdb://`，可填写当前 schema。单源 Provider 与两个助手均按 PostgreSQL 方言生成。实例兼容模式会影响部分函数的签名和执行结果，生成方言仍为 PostgreSQL。专题 `connection` 提供读取部署、版本与当前模式的 SQL，跨源画布使用宿主的 Calcite 目录。
 
 ## 资料和范围
 
-2026-12-01 核对华为云中文《开发指南（集中式_V2.0-8.x）》的查询语法、类型、表达式、运算符和函数。由产品索引读取 161 篇 Markdown 叶章节，另核对 SELECT 的综合语法页。厂商另列分布式开发指南和 M-Compatibility 开发指南。本对照以集中式主开发指南为基线。A、B 等模式和版本开关按对应条目处理。[产品索引](https://support.huaweicloud.com/gaussdb/llms.txt) · [SELECT 综合语法](https://support.huaweicloud.com/intl/zh-cn/centralized-devg-v8-gaussdb/gaussdb-42-0681.html)
+2026-12-01 核对华为云中文《开发指南（集中式_V2.0-8.x）》的查询语法、类型、表达式、运算符和函数。由产品索引读取 161 篇 Markdown 叶章节，另核对 SELECT 的综合语法页。厂商另列分布式开发指南和 M-Compatibility 开发指南。本对照以集中式主开发指南为基线。手册中的 A、B 等模式限定项留作厂商资料对照，处于这些模式的连接不在 DE 支持范围内。[产品索引](https://support.huaweicloud.com/gaussdb/llms.txt) · [SELECT 综合语法](https://support.huaweicloud.com/intl/zh-cn/centralized-devg-v8-gaussdb/gaussdb-42-0681.html)
 
 产品索引原始字节的 SHA-256 为 `339ab55a8716150b5b07048629f4c9cb2a8cc51fe188548116bb9678e003140b`。逐项索引的四列为章节、厂商条目、专题 ID 或处理状态、厂商章节 URL。同名函数、不同运算对象、显式重载或别名可能对应多行。各行共享本页的版本和检索日期。[逐项索引](gaussdb.tsv)
 
@@ -40,4 +40,4 @@ ORDER BY p.proname, p.oid
 
 通过正式的方言解析、目录和正文工具分 10 页读取全部 77 篇。按自然年月、DATE_TRUNC、DISTINCT ON、hll_add_agg、TIMESTAMPDIFF、数组下标、PREDICT BY、jsonb_exists_all、textlen、pg_collation_for 和 tstzrange 逐一检索并读取对应写法。切换到跨源时，GaussDB 专用的 HLL 聚合和 SELECT 子句专题均返回 Calcite 的 UNKNOWN_TOPIC。另查 11 个退役专题 ID，并检索 8 个运维或动态执行签名，业务目录均未返回对应正文。上述检查使用本地 Java 工具调用。
 
-未接入可用的 GaussDB 集中式 8.x 实例。本表中的 SQL 和表达式结果按官方资料与合成样例标明预期，实际版本、部署和兼容模式、结果值、计算字段绑定后的数据库预览均待实测。H2 或 PostgreSQL 上执行相似语法无法核准这些差异。
+待接入 GaussDB 集中式 8.x 的 PG 兼容模式实例。已用 openGauss 5.0.0 A 模式执行跨年月汇总、窗口与公式作为实测对照；此实例不计入 PG 模式验收。本表中的 SQL 和表达式结果按官方资料与合成样例标明预期，实际版本、部署和兼容模式、结果值、计算字段绑定后的数据库预览均待实测。H2 或 PostgreSQL 上执行相似语法无法核准这些差异。

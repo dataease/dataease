@@ -7,6 +7,7 @@ import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.engine.conversation.AiConversationScene;
 import io.dataease.ai.engine.conversation.AiConversationScene.Context;
 import io.dataease.ai.scene.sql.AiDatasetSqlScene;
+import io.dataease.ai.support.AiPromptResources;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.ai.tool.datasource.DatasetSqlSemanticTools;
 import io.dataease.api.ai.conversation.AiConversationDtos.Open;
@@ -132,6 +133,7 @@ public final class EditorDialectProfileRegression {
                 sqlServer(source, scene);
                 clickHouse(source, scene);
                 mongo(source, scene);
+                postgresqlProvider(source, scene);
             }
         } finally {
             calc.close();
@@ -252,6 +254,29 @@ public final class EditorDialectProfileRegression {
 
     private static boolean hasFrom(String body, String function) {
         return Pattern.compile("(?i)\\bFROM\\s+" + function + "\\s*\\(").matcher(body).find();
+    }
+
+    private static void postgresqlProvider(Source source, AiConversationScene scene) throws Exception {
+        String rule = AiPromptResources.section("conversation.md", "postgresqlProviderDialect");
+        check(rule.contains("PostgreSQL") && rule.contains("兼容模式不改变"),
+                "The provider rule must keep PostgreSQL syntax independently of the instance compatibility mode");
+        for (var connector : List.of(DatasourceType.kingbase, DatasourceType.gaussdb)) {
+            source.connector = connector;
+            String topic = connector == DatasourceType.kingbase ? "ref-oracle" : "connection";
+            var known = source.open(scene, "8.0", null, false);
+            var unknown = source.open(scene, null, null, false);
+            var cross = source.open(scene, "8.0", null, true);
+            check(known.context().instruction().contains(rule) && unknown.context().instruction().contains(rule),
+                    scene.code() + " needs the PostgreSQL provider rule on its first turn for " + connector);
+            check(!cross.context().instruction().contains(rule) && cross.article("pagination").contains("Calcite"),
+                    scene.code() + " inherited the native provider rule in cross-source " + connector);
+            known.article(topic);
+            check(!cross.topics("*").contains(topic), "Cross-source editor exposed the " + connector + " topic " + topic);
+        }
+        source.connector = DatasourceType.sqlServer;
+        check(!source.open(scene, "16.0", 160, false).context().instruction().contains(rule),
+                scene.code() + " inherited the PostgreSQL provider rule in SQL Server");
+        System.out.println("PASS " + scene.code() + " native Kingbase/GaussDB PostgreSQL guidance and dedicated catalogs, isolated from Calcite and SQL Server");
     }
 
     private static String firstExample(String body) {

@@ -121,7 +121,12 @@ public class AiDatasourceTools {
         if (version == null) return "";
         context.put("databaseVersion", version.version());
         if ("sqlServer".equals(source.type())) context.put("databaseCompatibilityLevel", version.compatibilityLevel());
-        return "\n" + AiPromptResources.section("conversation.md", "singleSourceDatabaseVersion");
+        String guidance = "\n" + AiPromptResources.section("conversation.md", "singleSourceDatabaseVersion");
+        // Provider.getDialect renders both connectors with PostgresqlSqlDialect.DEFAULT, regardless of the instance mode.
+        if ("kingbase".equals(source.type()) || "gaussdb".equals(source.type())) {
+            guidance += "\n" + AiPromptResources.section("conversation.md", "postgresqlProviderDialect");
+        }
+        return guidance;
     }
 
     private DatasourceExecutionVersion probeVersion(Datasource source) {
