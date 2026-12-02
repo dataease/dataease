@@ -379,6 +379,12 @@ public final class ToolConversationRegression {
                     if (Set.of("slow", "validate-stop", "slow-editor", "batch-stop").contains(mode.get())) { toolEntered.get().countDown(); boolean done = false; while (!done) try { done = toolRelease.get().await(5, TimeUnit.SECONDS); } catch (InterruptedException ignored) { } }
                     if (Set.of("revoke", "validate-revoke").contains(mode.get())) operationAllowed.set(false);
                     var tables = new ArrayList<DatasetTableDTO>();
+                    if ("calc-es-index".equals(mode.get())) {
+                        var index = new DatasetTableDTO();
+                        index.setType("es");
+                        index.setTableName("logs-2025.01");
+                        tables.add(index);
+                    }
                     if (mode.get().startsWith("batch-")) {
                         var users = new DatasetTableDTO(); users.setTableName("per_user"); users.setName("平台用户");
                         yield List.of(users);
@@ -410,6 +416,12 @@ public final class ToolConversationRegression {
                     yield tables; }
                 case "getTableField" -> {
                     var request = (DatasetTableFieldRequest) args[0];
+                    if ("calc-es-index".equals(mode.get()) && "logs-2025.01".equals(request.getTableName())) {
+                        var timestamp = new TableField();
+                        timestamp.setOriginName("@timestamp");
+                        timestamp.setFieldType("DATETIME");
+                        yield List.of(timestamp);
+                    }
                     if (mode.get().startsWith("batch-") && request.getDatasourceId() == 11L && "per_user".equals(request.getTableName())) {
                         reads.add("per_user");
                         var field = new TableField(); field.setOriginName("id"); field.setFieldType("BIGINT"); yield List.of(field);

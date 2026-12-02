@@ -54,10 +54,11 @@ final class CalcFieldCanvas {
         var table = node.getCurrentDs();
         if (table == null) throw AiErrors.error("invalid");
         boolean sql = "sql".equalsIgnoreCase(table.getType());
+        boolean db = "db".equalsIgnoreCase(table.getType());
         // EsProvider lists physical indices as "es". Native ES SQL supports a single index pattern.
-        boolean index = directElasticsearch && "es".equalsIgnoreCase(table.getType())
+        boolean index = directElasticsearch && (db || "es".equalsIgnoreCase(table.getType()))
                 && parent == null && (node.getChildrenDs() == null || node.getChildrenDs().isEmpty());
-        if (!sql && !index && !"db".equalsIgnoreCase(table.getType())) throw AiErrors.error("calc_canvas_manual");
+        if (!sql && !index && !db) throw AiErrors.error("calc_canvas_manual");
         String id = String.valueOf(table.getDatasourceId());
         if ((parent == null || !scope.isCross()) && !scope.resourceId().equals(id)) throw AiErrors.error("scope_changed");
         var source = sources.computeIfAbsent(id, key -> {
@@ -97,7 +98,7 @@ final class CalcFieldCanvas {
                 }
             } catch (java.io.IOException | IllegalArgumentException invalid) { throw AiErrors.error("calc_sql_manual"); }
         } else {
-            if (!identifier(name)) throw AiErrors.error("invalid");
+            if (!nodeIdentifier(name, index)) throw AiErrors.error("invalid");
             try {
                 if (!name.equals(JSON.readTree(table.getInfo()).path("table").asText())) throw AiErrors.error("invalid");
                 table.setInfo(JSON.writeValueAsString(Map.of("table", name)));
@@ -113,7 +114,7 @@ final class CalcFieldCanvas {
         if (fields == null || fields.isEmpty() || fields.size() > 256) throw AiErrors.error("invalid");
         for (var f : fields) {
             if (f == null || f.getId() == null || !Objects.equals(f.getExtField(), 0)
-                    || !(allowed.contains(f.getOriginName()) || Objects.equals(savedColumns.get(f.getId()), f.getOriginName())) || !identifier(f.getOriginName())
+                    || !(allowed.contains(f.getOriginName()) || Objects.equals(savedColumns.get(f.getId()), f.getOriginName())) || !nodeIdentifier(f.getOriginName(), index)
                     || !Objects.equals(table.getId(), f.getDatasetTableId())
                     || (f.getDatasourceId() != null && !Objects.equals(table.getDatasourceId(), f.getDatasourceId()))
                     || f.getChecked() == null || physical.putIfAbsent(f.getId(), f) != null) throw AiErrors.error("invalid");
@@ -150,6 +151,10 @@ final class CalcFieldCanvas {
 
     static boolean identifier(String value) {
         return value != null && value.matches("[\\p{L}\\p{N}_ $-]{1,128}");
+    }
+
+    private static boolean nodeIdentifier(String value, boolean esIndex) {
+        return esIndex ? value != null && value.matches("[\\p{L}\\p{N}_ $.@-]{1,128}") : identifier(value);
     }
 
     static String json(Object value) {
