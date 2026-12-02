@@ -9,3 +9,5 @@ Oracle 单源关系查询。核对日期为 2026-12-01，依据为[Oracle Databa
 两个助手共享检索与正文读取。计算字段的草稿应用仍通过 DataEase 的字段引用和公式校验。原生 SQL 函数的存在不能单独授予计算字段执行能力。
 
 缺 Oracle 实例。须复核 19c 会话字符集、时区、NLS，以及所选包或组件的执行权限。
+
+分页专题分别为 11g 和 12c 起的连接提供可复制示例。前者在内层计算 ROW_NUMBER 并在外层筛选行号，后者使用 row_limiting_clause。两者都要求稳定排序。服务端版本未知时，通用正文给出可用于 11g 和 19c 的行号写法。[Oracle ROW_NUMBER](https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ROW_NUMBER.html) · [Oracle SELECT 的行数限制](https://docs.oracle.com/en/database/oracle/oracle-database/12.2/sqlrf/SELECT.html)

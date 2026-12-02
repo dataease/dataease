@@ -70,10 +70,10 @@ public class AiCalcFieldScene implements AiConversationScene {
             throw AiErrors.error("unsupported");
         var resource = metadata.resolve(editor.resourceId());
         boolean isCross = editor.isCross();
-        var dialect = dialects.resolve(resource.type(), isCross);
-        if (!dialect.canGenerateDraft()) throw AiErrors.error("calc_dialect_manual");
+        var baseDialect = dialects.resolve(resource.type(), isCross);
+        if (!baseDialect.canGenerateDraft()) throw AiErrors.error("calc_dialect_manual");
         var draft = CalcFieldCanvas.copy(CalcFieldCanvas.json(input.dataset()));
-        var canvas = new CalcFieldCanvas(metadata, resource, isCross, sqlValidator, dialect.adapter());
+        var canvas = new CalcFieldCanvas(metadata, resource, isCross, sqlValidator, baseDialect.adapter());
         var saved = access.authorizedDataset(draft);
         canvas.rebuild(draft, saved);
         if (draft.getAllFields() == null || draft.getAllFields().size() > 256
@@ -82,14 +82,16 @@ public class AiCalcFieldScene implements AiConversationScene {
         if (canvas.hasDraftSql && (!grant.hidden().isEmpty() || grant.rowRestricted())) throw AiErrors.error("calc_sql_manual");
         CalcFieldInputs.checkNodes(draft.getUnion().getFirst(), grant);
         var semantics = new CalcFieldSemantics(canvas, semanticTools);
-        var fields = new CalcFieldInputs(draft, input.fieldId(), grant, canvas.columns, dialect, semantics);
+        var fields = new CalcFieldInputs(draft, input.fieldId(), grant, canvas.columns, baseDialect, semantics);
         var tableMeanings = semantics.tables();
+        var version = metadata.editorDatabaseVersion(resource, isCross);
+        var dialect = dialects.withVersion(resource.type(), baseDialect, version);
         // This is the author-selected editor text, including unfinished input. Only tool candidates execute.
         String basis = Objects.toString(editor.sql(), "");
         var context = new LinkedHashMap<String, Object>(Map.of(
                 "executionDialect", dialect.displayName(), "dialectReferenceAvailable", dialect.supported(), "fields", fields.projection,
                 "tables", tableMeanings, "currentExpression", basis));
-        String guidance = metadata.addEditorDatabaseVersion(context, resource, isCross);
+        String guidance = AiDatasourceTools.addEditorDatabaseVersion(context, resource, version);
         String instruction = INSTRUCTION + guidance + "\n" + AiToolProtocol.result(context);
         String snapshot = CalcFieldCanvas.json(draft);
         // Bind every physical source revision. Discard the metadata caches after this open operation.
@@ -99,14 +101,15 @@ public class AiCalcFieldScene implements AiConversationScene {
                 + CalcFieldCanvas.json(sources) + dialect.fingerprint() + grant.savedVersion() + input.fieldId()));
         return new Context(resource.id(), resource.name(), revision, instruction, null, isCross, null,
                 new Draft(input.fieldId(), snapshot, sources, Map.copyOf(canvas.columns), grant, dialect, Boolean.TRUE.equals(input.preserveType()),
-                        Objects.toString(input.currentExpression(), basis)));
+                        Objects.toString(input.currentExpression(), basis)), version);
     }
 
     @Override public void authorize(Context context) {
         var scope = (Draft) context.sceneState();
         for (var source : scope.sources()) {
             var current = metadata.authorize(new AiDatasourceTools.Scope(source.id(), source.revision(), source.isCross()));
-            if (source.id().equals(context.resourceId()) && !scope.dialect().fingerprint().equals(dialects.resolve(current.type(), source.isCross()).fingerprint()))
+            if (source.id().equals(context.resourceId()) && !scope.dialect().fingerprint().equals(
+                    dialects.resolve(current.type(), source.isCross(), context.executionVersion()).fingerprint()))
                 throw AiErrors.error("scope_changed");
         }
         var grant = access.grant(CalcFieldCanvas.copy(scope.dataset()), scope.columns(), scope.target());

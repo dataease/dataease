@@ -25,6 +25,7 @@ import io.dataease.model.BusiNodeVO;
 import io.dataease.system.manage.CorePermissionManage;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import java.util.*;
 import java.util.concurrent.*;
@@ -39,21 +40,27 @@ public class AiDatasourceTools {
         private final String resourceId, revision;
         private final boolean isCross;
         private final TurnCatalog turnCatalog;
+        private final DatasourceExecutionVersion executionVersion;
 
         public Scope(String resourceId, String revision) { this(resourceId, revision, false); }
-        public Scope(String resourceId, String revision, boolean isCross) { this(resourceId, revision, isCross, null); }
-        private Scope(String resourceId, String revision, boolean isCross, TurnCatalog turnCatalog) {
+        public Scope(String resourceId, String revision, boolean isCross) { this(resourceId, revision, isCross, null, null); }
+        private Scope(String resourceId, String revision, boolean isCross, TurnCatalog turnCatalog, DatasourceExecutionVersion executionVersion) {
             this.resourceId = resourceId;
             this.revision = revision;
             this.isCross = isCross;
             this.turnCatalog = turnCatalog;
+            this.executionVersion = executionVersion;
         }
         public static Scope editor(String id, String revision, boolean cross) {
-            return new Scope(id, revision, cross, new TurnCatalog());
+            return editor(id, revision, cross, null);
+        }
+        public static Scope editor(String id, String revision, boolean cross, @Nullable DatasourceExecutionVersion executionVersion) {
+            return new Scope(id, revision, cross, new TurnCatalog(), executionVersion);
         }
         public String resourceId() { return resourceId; }
         public String revision() { return revision; }
         public boolean isCross() { return isCross; }
+        @Nullable public DatasourceExecutionVersion executionVersion() { return executionVersion; }
 
         /** Proposal lineage may reuse a field read's catalog without probing a datasource just to draft SQL. */
         public String knownTable(String reference) {
@@ -99,13 +106,19 @@ public class AiDatasourceTools {
         return physical == null ? DatasourceExecutionVersion.unknown() : physical.executionVersion(id, expectedType, onPartial);
     }
 
-    /** Add server-owned facts to a bound single-source prompt and return the guidance for those fields. */
-    public String addEditorDatabaseVersion(Map<String, Object> context, Datasource source, boolean isCross) {
-        if (isCross || DatasourceConfiguration.usesDeEngine(source.type())) return "";
+    /** Read once when opening a native datasource editor. Unknown observations still belong in the prompt. */
+    @Nullable
+    public DatasourceExecutionVersion editorDatabaseVersion(Datasource source, boolean isCross) {
+        if (isCross || DatasourceConfiguration.usesDeEngine(source.type())) return null;
         var scope = new Scope(source.id(), source.revision());
         authorize(scope);
         var version = probeVersion(source);
         authorize(scope);
+        return version;
+    }
+
+    public static String addEditorDatabaseVersion(Map<String, Object> context, Datasource source, @Nullable DatasourceExecutionVersion version) {
+        if (version == null) return "";
         context.put("databaseVersion", version.version());
         if ("sqlServer".equals(source.type())) context.put("databaseCompatibilityLevel", version.compatibilityLevel());
         return "\n" + AiPromptResources.section("conversation.md", "singleSourceDatabaseVersion");

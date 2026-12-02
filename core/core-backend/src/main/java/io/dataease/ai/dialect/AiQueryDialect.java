@@ -5,6 +5,7 @@ import io.dataease.extensions.datasource.vo.DatasourceAiDialect;
 import io.dataease.extensions.datasource.vo.DatasourceAiTopicCatalog;
 import io.dataease.api.ai.runtime.AiPromptFingerprint;
 import io.dataease.datasource.manage.EngineManage;
+import io.dataease.datasource.provider.DatasourceExecutionVersion;
 import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import io.dataease.utils.JsonUtil;
@@ -12,9 +13,11 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
-import java.util.Locale;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -24,8 +27,10 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class AiQueryDialect {
     public static final String INDEPENDENT_PLUGIN = "plugin";
     private record Registration(DatasourceAiTopicCatalog source, Dialect dialect) { }
+    private record TopicProfiles(String type, List<String> profiles) { }
     private final Map<String, Registration> registered = new ConcurrentHashMap<>();
     private final Map<String, Dialect> builtIns = new ConcurrentHashMap<>();
+    private final Map<TopicProfiles, Dialect> versioned = new ConcurrentHashMap<>();
     private static final Dialect CALCITE = new Dialect("Apache Calcite", "calcite");
     private static final Dialect UNSPECIFIED = new Dialect("Unspecified plugin dialect", null);
     private final EngineManage engines;
@@ -40,6 +45,20 @@ public final class AiQueryDialect {
         if (isCross) return CALCITE;
         String executionType = DatasourceConfiguration.usesDeEngine(sourceType) ? engines.getDeEngine().getType() : sourceType;
         return connector(executionType);
+    }
+
+    public Dialect resolve(String sourceType, boolean isCross, @Nullable DatasourceExecutionVersion version) {
+        return withVersion(sourceType, resolve(sourceType, isCross), version);
+    }
+
+    /** Apply a later observation only when the base is the native catalog of the named connector. */
+    public Dialect withVersion(String sourceType, Dialect base, @Nullable DatasourceExecutionVersion version) {
+        if (version == null || version.equals(DatasourceExecutionVersion.unknown())
+                || base == CALCITE || base != builtIns.get(sourceType)) return base;
+        var selected = profiles(sourceType, version);
+        if (selected.isEmpty()) return base;
+        return versioned.computeIfAbsent(new TopicProfiles(sourceType, selected), key ->
+                new Dialect(base.displayName(), base.adapter(), Map.of(), false, key.profiles()));
     }
 
     public String connectorName(String type) {
@@ -59,6 +78,33 @@ public final class AiQueryDialect {
         }
         return registered.compute(type, (key, previous) -> previous != null && previous.source().equals(plugin)
                 ? previous : new Registration(plugin, pluginDialect(type, plugin))).dialect();
+    }
+
+    /** Only the host's finite set of resource directories can enter the cache key. */
+    private static List<String> profiles(String type, DatasourceExecutionVersion version) {
+        // DatasourceExecutionVersion admits only dotted numeric versions with bounded components.
+        String[] parts = version.version() == null ? new String[0] : version.version().split("\\.", 3);
+        int major = parts.length == 0 ? 0 : Integer.parseInt(parts[0]);
+        if ("sqlServer".equals(type)) return sqlServerProfiles(major, version.compatibilityLevel());
+        if (major == 0) return List.of();
+        return switch (type) {
+            case "oracle" -> List.of(major < 12 ? "pre-12" : "v12-plus");
+            case "ck" -> List.of(major < 23 || (major == 23 && Integer.parseInt(parts[1]) < 4)
+                    ? "pre-23.4" : "v23.4-plus");
+            default -> List.of();
+        };
+    }
+
+    private static List<String> sqlServerProfiles(int major, @Nullable Integer compatibility) {
+        var profiles = new ArrayList<String>(2);
+        if (major > 0) profiles.add(major < 11 ? "pre-2012" : "v2012-plus");
+        if (compatibility != null) {
+            // The connection reports its current database's compatibility independently of the product version.
+            if (compatibility < 130) profiles.add("compat-lt130");
+            else if (compatibility < 160) profiles.add("compat-130-159");
+            else profiles.add("compat-160-plus");
+        }
+        return List.copyOf(profiles);
     }
 
     private static Dialect pluginDialect(String type, DatasourceAiTopicCatalog catalog) {
@@ -98,12 +144,18 @@ public final class AiQueryDialect {
         }
 
         private Dialect(String displayName, @Nullable String adapter, Map<String, DatasourceAiTopic> pluginTopics, boolean modelOnly) {
+            this(displayName, adapter, pluginTopics, modelOnly, List.of());
+        }
+
+        private Dialect(String displayName, @Nullable String adapter, Map<String, DatasourceAiTopic> pluginTopics,
+                        boolean modelOnly, List<String> profiles) {
             this.displayName = displayName;
             this.adapter = adapter;
             this.modelOnly = modelOnly;
             var overrides = new TreeMap<>(pluginTopics);
             this.hasDateOverride = overrides.containsKey("date");
-            var base = adapter == null || INDEPENDENT_PLUGIN.equals(adapter) ? Map.<String, DatasourceAiTopic>of() : DialectTopics.builtIn(adapter);
+            var base = adapter == null || INDEPENDENT_PLUGIN.equals(adapter) ? Map.<String, DatasourceAiTopic>of()
+                    : DialectTopics.builtIn(adapter, profiles);
             if (overrides.isEmpty()) {
                 this.topics = base;
             } else {

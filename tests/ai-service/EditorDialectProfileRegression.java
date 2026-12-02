@@ -1,0 +1,268 @@
+package io.dataease.ai;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.dataease.ai.dialect.AiQueryDialect;
+import io.dataease.ai.engine.conversation.AiConversationScene;
+import io.dataease.ai.engine.conversation.AiConversationScene.Context;
+import io.dataease.ai.scene.sql.AiDatasetSqlScene;
+import io.dataease.ai.tool.datasource.AiDatasourceTools;
+import io.dataease.ai.tool.datasource.DatasetSqlSemanticTools;
+import io.dataease.api.ai.conversation.AiConversationDtos.Open;
+import io.dataease.datasource.provider.DatasourceExecutionVersion;
+import io.dataease.extensions.datasource.vo.DatasourceConfiguration.DatasourceType;
+import io.dataease.i18n.Translator;
+import org.springframework.context.support.StaticMessageSource;
+
+import java.sql.DriverManager;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+import java.util.regex.Pattern;
+
+/** Open multiple editor contexts on the same source revision and interleave model-facing tool calls. */
+public final class EditorDialectProfileRegression {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Pattern NUMBERED_PAGE = Pattern.compile("(?i)ROW_NUMBER\\s*\\(\\s*\\)\\s*OVER\\s*\\(");
+    private static final Pattern OFFSET_PAGE = Pattern.compile("(?i)OFFSET\\s+2\\s+ROWS\\s+FETCH\\s+NEXT\\s+2\\s+ROWS\\s+ONLY");
+    private static final Pattern SQL_EXAMPLE = Pattern.compile("(?is)```sql\\s+(SELECT\\b.*?)```");
+
+    private static final class Source extends AiDatasourceTools {
+        final AtomicInteger probes = new AtomicInteger();
+        DatasourceType connector;
+        DatasourceExecutionVersion version;
+
+        Source() { super(null, null, null, null); }
+
+        @Override public Datasource resolve(String id) {
+            return new Datasource(id, "Orders", "1", connector.getType());
+        }
+
+        @Override public TableFields fields(Scope scope, String table, boolean nativeType) {
+            authorize(scope);
+            return new TableFields(table, List.of(new Field("ID", "INTEGER", "Order identifier")));
+        }
+
+        @Override protected DatasourceExecutionVersion readExecutionVersion(long id, String type,
+                Consumer<DatasourceExecutionVersion> onPartial) {
+            check(id == 11 && type.equals(connector.getType()), "Unexpected version probe for " + type + "/" + id);
+            probes.incrementAndGet();
+            return version;
+        }
+
+        Editor open(AiConversationScene scene, String databaseVersion, Integer level, boolean cross) throws Exception {
+            version = new DatasourceExecutionVersion(databaseVersion, level);
+            int before = probes.get();
+            var request = scene.code().equals("dataset-sql") ? new Open(scene.code(), "11", "orders", "", null, null, cross)
+                    : JSON.readValue(CalcFieldRegression.opening().replace("\"isCross\":false", "\"isCross\":" + cross), Open.class);
+            Context context = scene.resolve(request);
+            check(probes.get() == before + (cross ? 0 : 1), "Unexpected probe count while opening " + scene.code() + "/" + version);
+            return new Editor(scene, context, cross ? "Apache Calcite" : connector.getName());
+        }
+    }
+
+    private record Editor(AiConversationScene scene, Context context, String dialect) {
+        JsonNode call(String tool, Map<String, String> args) throws Exception {
+            JsonNode result = JSON.readTree(scene.beginTurn(context).execute(tool, args, () -> {}, Long.MAX_VALUE));
+            check(dialect.equals(result.path("dialect").asText()), scene.code() + " returned a different dialect: " + result);
+            return result;
+        }
+
+        Set<String> topics(String query) throws Exception {
+            var ids = new HashSet<String>();
+            int offset = 0;
+            while (true) {
+                var page = call("list_dialect_topics", Map.of("query", query, "offset", Integer.toString(offset)));
+                var topics = page.path("topics");
+                check(topics.isArray() && topics.size() <= 8, "Invalid topic page: " + page);
+                for (var topic : topics) {
+                    String id = topic.path("id").asText();
+                    check(!id.isBlank() && ids.add(id) && !topic.path("whenToRead").asText().isBlank(),
+                            "Duplicate or incomplete topic: " + topic);
+                }
+                if (!page.has("nextOffset")) return ids;
+                int next = page.path("nextOffset").asInt();
+                check(next > offset && next == ids.size(), "Invalid nextOffset: " + page);
+                offset = next;
+            }
+        }
+
+        String article(String id) throws Exception {
+            var args = Map.of("topic", id);
+            var guide = call("read_dialect_guide", args);
+            var key = "date".equals(id) ? "date" : "body";
+            String body = guide.path(key).asText();
+            check(id.equals(guide.path("topic").asText()) && !body.isBlank(), "Missing article: " + guide);
+            if ("dataset-sql".equals(scene.code())) {
+                var legacy = call("read_sql_guide", args);
+                check(body.equals(legacy.path(key).asText()), "Legacy SQL guide selected a different " + id + " article");
+                if ("date".equals(id)) {
+                    var monthly = call("read_sql_guide", Map.of("topic", "monthly"));
+                    check(body.equals(monthly.path("date").asText()) && monthly.path("example").asText().contains("GROUP BY"),
+                            "Legacy monthly SQL example lost the editor's date article or month bucket");
+                }
+            }
+            return body;
+        }
+
+        String discover(String query, String id) throws Exception {
+            check(topics(query).contains(id), scene.code() + " could not find " + id + " for " + query + " in " + dialect);
+            return article(id);
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        new Translator().setMessageSource(new StaticMessageSource());
+        var source = new Source();
+        var dialects = new AiQueryDialect(null, null);
+        var sql = new AiDatasetSqlScene(source, dialects, new DatasetSqlSemanticTools(source, null), null);
+        var calc = new CalcFieldRegression().scene(source, dialects);
+        try {
+            for (var scene : List.<AiConversationScene>of(sql, calc)) {
+                oracle(source, scene);
+                sqlServer(source, scene);
+                clickHouse(source, scene);
+            }
+        } finally {
+            calc.close();
+            source.closeVersionReaders();
+        }
+    }
+
+    private static void oracle(Source source, AiConversationScene scene) throws Exception {
+        source.connector = DatasourceType.oracle;
+        var old = source.open(scene, "11.2.0.4.0", null, false);
+        var modern = source.open(scene, "19.23.0.0.0", null, false);
+        var unknown = source.open(scene, null, null, false);
+        var cross = source.open(scene, "11.2.0.4.0", null, true);
+        int before = source.probes.get();
+
+        pagination(modern, true);
+        pagination(old, false);
+        String safe = unknown.discover("分页", "pagination");
+        check(NUMBERED_PAGE.matcher(safe).find() && safe.contains("12c"), "Unknown Oracle needs portable paging and the 12c boundary");
+        check(cross.article("pagination").contains("Calcite"), "Cross-source pagination leaked Oracle");
+        check(old.topics("*").equals(modern.topics("*")), "Versioned articles changed the paged catalog's stable IDs");
+
+        if (scene instanceof AiDatasetSqlScene) {
+            ObjectNode snapshot = JSON.valueToTree(old.context());
+            var restored = new Editor(scene, JSON.treeToValue(snapshot, Context.class), old.dialect());
+            pagination(restored, false);
+            snapshot.remove("executionVersion");
+            var historical = new Editor(scene, JSON.treeToValue(snapshot, Context.class), old.dialect());
+            check(safe.equals(historical.article("pagination")), "SQL task snapshots saved without version metadata need the base article");
+        }
+        check(before == source.probes.get(), "Oracle discovery, authorization or direct reads probed again");
+        System.out.println("PASS " + scene.code() + " Oracle 11.2, 19c, unknown and cross-source paging");
+    }
+
+    private static void pagination(Editor editor, boolean modern) throws Exception {
+        String body = editor.discover(modern ? "OFFSET" : "ROW_NUMBER", "pagination");
+        var sample = SQL_EXAMPLE.matcher(body);
+        check(sample.find(), "Missing pagination SQL example for " + editor.dialect());
+        String query = sample.group(1);
+        check((modern ? OFFSET_PAGE : NUMBERED_PAGE).matcher(query).find(), editor.scene().code() + " wrong pagination example: " + query);
+        // H2 checks the selected article's row order and values on shuffled inputs, independently of vendor version selection.
+        boolean oracle = editor.dialect().equals(DatasourceType.oracle.getName());
+        try (var db = DriverManager.getConnection("jdbc:h2:mem:orders;MODE=" + (oracle ? "Oracle" : "MSSQLServer"));
+             var statement = db.createStatement()) {
+            statement.execute("CREATE TABLE orders(order_id INT PRIMARY KEY, amount INT)");
+            statement.execute("INSERT INTO orders VALUES (4,7), (1,10), (3,20), (2,5)");
+            try (var rows = statement.executeQuery(query)) {
+                boolean runningTotal = !oracle && modern;
+                check(rows.next() && rows.getInt(1) == 3 && rows.getInt(2) == (runningTotal ? 35 : 20)
+                        && rows.next() && rows.getInt(1) == 4 && rows.getInt(2) == (runningTotal ? 42 : 7) && !rows.next(),
+                        "Wrong second page for " + editor.dialect() + ": " + query);
+            }
+        }
+        // Search must use the same profile as the directly readable article.
+        check(editor.topics("OFFSET 2 ROWS").contains("pagination") == modern, "Pagination search indexed a different version");
+    }
+
+    private static void sqlServer(Source source, AiConversationScene scene) throws Exception {
+        source.connector = DatasourceType.sqlServer;
+        var old = source.open(scene, "10.50.6560.0", 100, false);
+        var firstOffset = source.open(scene, "11.0.7462.6", 110, false);
+        var level120 = source.open(scene, "16.0.4140.3", 120, false);
+        var level130 = source.open(scene, "16.0.4140.3", 130, false);
+        var level150 = source.open(scene, "16.0.4140.3", 150, false);
+        var level160 = source.open(scene, "16.0.4140.3", 160, false);
+        var azure = source.open(scene, "12.0.2000.8", 160, false);
+        var unknownLevel = source.open(scene, "16.0.4140.3", null, false);
+        var unknownEngine = source.open(scene, null, 160, false);
+        var unknown = source.open(scene, null, null, false);
+        var cross = source.open(scene, "16.0.4140.3", 160, true);
+        int before = source.probes.get();
+
+        pagination(firstOffset, true);
+        pagination(old, false);
+        pagination(level120, true);
+        pagination(unknownLevel, true);
+        String portable = unknownEngine.discover("分页", "pagination");
+        check(portable.contains("SELECT TOP 2") && portable.contains("2012"), "Unknown SQL Server needs portable paging and the 2012 boundary");
+        check(portable.equals(unknown.article("pagination")), "Compatibility level supplied the engine version for pagination");
+
+        String low = level120.discover("兼容", "compatibility");
+        String middle = level150.discover("兼容", "compatibility");
+        String high = level160.discover("兼容", "compatibility");
+        check(low.contains("UNION ALL") && !hasFrom(low, "OPENJSON") && !hasFrom(low, "GENERATE_SERIES"), "Level 120 needs a portable row source");
+        check(hasFrom(middle, "OPENJSON") && !hasFrom(middle, "GENERATE_SERIES"), "Level 150 should use OPENJSON");
+        check(middle.equals(level130.article("compatibility")), "OPENJSON should become available at level 130");
+        check(hasFrom(high, "GENERATE_SERIES"), "Level 160 should show GENERATE_SERIES");
+        check(high.equals(azure.article("compatibility")) && high.equals(unknownEngine.article("compatibility")),
+                "Engine version changed the observed compatibility profile");
+        check(!hasFrom(level120.article("sources"), "GENERATE_SERIES") && !hasFrom(level150.article("sources"), "GENERATE_SERIES")
+                && hasFrom(level160.discover("GENERATE_SERIES", "sources"), "GENERATE_SERIES"), "Row source example ignored compatibility");
+        check(!hasFrom(level120.discover("OPENJSON", "json-xml"), "OPENJSON") && hasFrom(level130.article("json-xml"), "OPENJSON"),
+                "JSON row source example ignored the level 130 threshold");
+        check(level120.discover("XSINIL", "json-xml").contains("FOR XML")
+                        && level120.topics("sql:column").contains("json-xml"),
+                "A lower compatibility level hid supported XML guidance");
+        String fallback = unknownLevel.discover("兼容", "compatibility");
+        check(fallback.contains("130") && fallback.contains("160") && fallback.equals(unknown.article("compatibility")),
+                "Unknown SQL Server compatibility needs explicit prerequisites");
+        check(cross.article("pagination").contains("Calcite") && !cross.topics("*").contains("compatibility"),
+                "Cross-source catalog inherited SQL Server compatibility articles");
+        check(before == source.probes.get(), "SQL Server discovery, authorization or direct reads probed again");
+        System.out.println("PASS " + scene.code() + " SQL Server 10.50/11+ paging, independent levels 120/150/160, Azure 12, unknown and Calcite");
+    }
+
+    private static boolean hasFrom(String body, String function) {
+        return Pattern.compile("(?i)\\bFROM\\s+" + function + "\\s*\\(").matcher(body).find();
+    }
+
+    private static void clickHouse(Source source, AiConversationScene scene) throws Exception {
+        source.connector = DatasourceType.ck;
+        var old = source.open(scene, "23.3.8.21", null, false);
+        var modern = source.open(scene, "23.4.1.1943", null, false);
+        var later = source.open(scene, "23.10.6.3", null, false);
+        var unknown = source.open(scene, null, null, false);
+        var cross = source.open(scene, "23.4.1.1943", null, true);
+        int before = source.probes.get();
+
+        String current = modern.discover("formatDateTime", "date");
+        String previous = old.discover("formatDateTime", "date");
+        String fallback = unknown.discover("formatDateTime", "date");
+        check(previous.contains("'%M'") && previous.contains("42") && !previous.contains("'%i'"),
+                "ClickHouse before 23.4 needs the minute interpretation of %M");
+        check(current.contains("'%i'") && current.contains("'%M'") && current.contains("42") && current.contains("January"),
+                "ClickHouse 23.4 needs distinct minute and full month examples");
+        check(current.equals(later.article("date")), "ClickHouse 23.10 must be newer than 23.4");
+        check(!previous.equals(current) && fallback.contains("23.4") && fallback.contains("toMinute("),
+                "ClickHouse unknown version needs a portable minute expression and the 23.4 boundary");
+        String calcite = cross.discover("自然年月", "date");
+        check(calcite.contains("FLOOR(") && !calcite.toLowerCase(Locale.ROOT).contains("formatdatetime"),
+                "Cross-source date guide inherited ClickHouse tokens");
+        check(before == source.probes.get(), "ClickHouse discovery, authorization or direct reads probed again");
+        System.out.println("PASS " + scene.code() + " ClickHouse 23.3/23.4 minute and month tokens, unknown and Calcite");
+    }
+
+    private static void check(boolean value, String message) {
+        if (!value) throw new AssertionError(message);
+    }
+}
