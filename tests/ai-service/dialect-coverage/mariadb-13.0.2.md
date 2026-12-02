@@ -14,4 +14,14 @@ DataEase 单源类型为 `mariadb`。SQL 编辑器和计算字段助手共用独
 
 使用临时 MariaDB 13.0.2 实例在默认 SQL 模式（含 STRICT_TRANS_TABLES）、系统时区执行上述合成样本。可选组件、Oracle 模式和各服务器配置的适用性见对应条目。
 
+2026-12-02 通过 DataEase 的 SQL 与计算字段会话接口，用已配置的真实模型分别提问。四笔合成订单按编号的金额为 10、20、5、7。每道题使用新会话，SQL 建议经数据集手动预览接口执行。
+
+| 问题 | 模型实际读取的资料 | 结果 |
+| --- | --- | --- |
+| 按自然年月汇总，分别列出两个年份的一月 | SQL 指南 `monthly` | 三个年月的金额依次为 10、25、7 |
+| 按日期、编号累计，只显示第 3、4 笔，未提示查阅专题 | 检索目录后读取 `pagination` 和 `ref-window-functions` | 订单 3、4 的累计金额为 35、42 |
+| 明确要求参考窗口函数专题，逐笔列出累计额 | 检索目录后读取 `ref-window-functions` | 10、30、35、42 |
+| 列出金额小于零的订单 | 核对表、字段和常规 SQL 指南 | 返回零行，与样本一致 |
+| 将每笔订单的金额取绝对值 | 直接提交计算字段建议 | `ABS([金额])` 通过明细预览校验 |
+
 [MariaDB Functions & Operators](https://mariadb.com/docs/server/reference/sql-functions/function-and-operator-reference) · [MariaDB 13.0.2 函数注册表](https://github.com/MariaDB/server/blob/mariadb-13.0.2/sql/item_create.cc)
