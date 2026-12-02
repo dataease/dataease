@@ -511,7 +511,11 @@ public final class ToolConversationRegression {
             var metadata = new AiDatasourceTools(datasource, beans.getBeanProvider(InteractiveAuthApi.class), dialogueAccess, new CorePermissionManage()) {
                 @Override protected DatasourceExecutionVersion readExecutionVersion(long id, String expectedType,
                         java.util.function.Consumer<DatasourceExecutionVersion> onPartial) {
-                    return databaseVersions.read(id, expectedType, calculated.connector, onPartial);
+                    return databaseVersions.read(id, expectedType, 11L, calculated.connector, onPartial);
+                }
+                @Override protected DatasourceExecutionVersion readEngineVersion(long id, String type,
+                        java.util.function.Consumer<DatasourceExecutionVersion> onPartial) {
+                    return databaseVersions.read(id, type, 91L, calculated.engineType, onPartial);
                 }
                 @Override protected io.dataease.datasource.provider.PhysicalTableCatalog openCatalog(long id) {
                     var request = new DatasetTableDTO(); request.setDatasourceId(id);
@@ -524,7 +528,7 @@ public final class ToolConversationRegression {
             beans.addBean("scene", scene);
             beans.addBean("calcField", calculated.scene(metadata));
             var joinPaths = new ArrayList<>(List.of(DatasetSqlRelationRegression.buyer()));
-            beans.addBean("datasetSql", new io.dataease.ai.scene.sql.AiDatasetSqlScene(metadata, new AiQueryDialect(new io.dataease.datasource.manage.EngineManage(), null), new io.dataease.ai.tool.datasource.DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), DatasetSqlRelationRegression.registry(joinPaths)) {
+            beans.addBean("datasetSql", new io.dataease.ai.scene.sql.AiDatasetSqlScene(metadata, new AiQueryDialect(calculated.engine(), null), new io.dataease.ai.tool.datasource.DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), DatasetSqlRelationRegression.registry(joinPaths)) {
                 @Override public Map<String, Object> historicalEvidence(Context context, HistoricalStep step, HistoricalFields fields) {
                     if ("sql-field-history".equals(mode.get())) fieldHistory.selectedSnapshots.incrementAndGet();
                     return super.historicalEvidence(context, step, fields);

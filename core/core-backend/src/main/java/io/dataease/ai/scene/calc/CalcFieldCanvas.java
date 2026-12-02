@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.ai.tool.sql.AiSqlStaticValidator;
 import io.dataease.extensions.datasource.utils.SqlUtil;
+import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import java.nio.charset.StandardCharsets;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.api.dataset.union.*;
@@ -58,13 +59,16 @@ final class CalcFieldCanvas {
         // EsProvider lists physical indices as "es". Native ES SQL supports a single index pattern.
         boolean index = directElasticsearch && (db || "es".equalsIgnoreCase(table.getType()))
                 && parent == null && (node.getChildrenDs() == null || node.getChildrenDs().isEmpty());
-        if (!sql && !index && !db) throw AiErrors.error("calc_canvas_manual");
         String id = String.valueOf(table.getDatasourceId());
         if ((parent == null || !scope.isCross()) && !scope.resourceId().equals(id)) throw AiErrors.error("scope_changed");
         var source = sources.computeIfAbsent(id, key -> {
             var resource = metadata.resolve(key);
             return AiDatasourceTools.Scope.editor(resource.id(), resource.revision(), true);
         });
+        // API and file listings omit the node type, including in saved canvases.
+        // Preserve that type for the preview compiler's imported-table ownership check.
+        boolean imported = table.getType() == null && DatasourceConfiguration.usesDeEngine(metadata.authorize(source).type());
+        if (!sql && !index && !db && !imported) throw AiErrors.error("calc_canvas_manual");
         String name = table.getTableName();
         Set<String> allowed = new HashSet<>();
         Map<Long,String> savedColumns = new HashMap<>();
@@ -100,7 +104,9 @@ final class CalcFieldCanvas {
         } else {
             if (!nodeIdentifier(name, index)) throw AiErrors.error("invalid");
             try {
-                if (!name.equals(JSON.readTree(table.getInfo()).path("table").asText())) throw AiErrors.error("invalid");
+                var info = JSON.readTree(table.getInfo());
+                if (info == null || !name.equals(info.path("table").asText())
+                        || imported && !info.path("sql").asText("").isEmpty()) throw AiErrors.error("invalid");
                 table.setInfo(JSON.writeValueAsString(Map.of("table", name)));
             } catch (java.io.IOException failure) { throw AiErrors.error("invalid"); }
             table.setSqlVariableDetails(null);

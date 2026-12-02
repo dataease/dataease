@@ -157,17 +157,27 @@ public class CalciteProvider extends Provider {
         return sql.toString();
     }
 
+    public DatasourceExecutionVersion engineExecutionVersion(DatasourceDTO engine, Consumer<DatasourceExecutionVersion> onProgress) {
+        return executionVersion(engine.getId(), engine.getType(), engine, onProgress);
+    }
+
     public DatasourceExecutionVersion executionVersion(long id, String type) {
         return executionVersion(id, type, snapshot -> {});
     }
 
     public DatasourceExecutionVersion executionVersion(long id, String type, Consumer<DatasourceExecutionVersion> onProgress) {
+        return executionVersion(id, type, null, onProgress);
+    }
+
+    private DatasourceExecutionVersion executionVersion(long id, String type, DatasourceDTO expectedEngine,
+                                                        Consumer<DatasourceExecutionVersion> onProgress) {
         // Their JDBC metadata reports protocol compatibility. Avoid opening a connection solely for that.
         if (Set.of("mongo", "kingbase", "gaussdb").contains(type)) {
             return DatasourceExecutionVersion.unknown();
         }
         var observed = DatasourceExecutionVersion.unknown();
-        try (Connection connection = getConnectionFromPool(id)) {
+        try (Connection connection = expectedEngine == null ? getConnectionFromPool(id)
+                : captureEngineDataSource(expectedEngine).getConnection()) {
             observed = DatasourceExecutionVersion.readJdbc(connection, type, onProgress);
         } catch (SQLException | DEException unavailable) {
             // Preserve metadata obtained before a pool return failure.

@@ -33,6 +33,7 @@ public final class AiQueryDialect {
     private final Map<TopicProfiles, Dialect> versioned = new ConcurrentHashMap<>();
     private static final Dialect CALCITE = new Dialect("Apache Calcite", "calcite");
     private static final Dialect UNSPECIFIED = new Dialect("Unspecified plugin dialect", null);
+    private static final Dialect UNKNOWN_ENGINE = new Dialect("Unknown DE data engine", null);
     private final EngineManage engines;
     private final PluginManageApi plugins;
 
@@ -41,20 +42,34 @@ public final class AiQueryDialect {
         this.plugins = plugins;
     }
 
+    /** The import connection belongs to the host. Only its dialect and observed version enter the model request. */
+    public record Execution(String type, Dialect base, boolean cross, Long engineId, String engineRevision) {
+        public String fingerprint(Dialect dialect) {
+            return engineRevision == null ? dialect.fingerprint()
+                    : AiPromptFingerprint.of(new Prompt(engineRevision + ":" + dialect.fingerprint()));
+        }
+    }
+
+    public Execution execution(String sourceType, boolean cross) {
+        if (cross) return new Execution("calcite", CALCITE, true, null, null);
+        if (!DatasourceConfiguration.usesDeEngine(sourceType))
+            return new Execution(sourceType, connector(sourceType), false, null, null);
+        var engine = engines.deEngine();
+        if (engine == null || engine.getType() == null || engine.getType().isBlank())
+            return new Execution("", UNKNOWN_ENGINE, false, null, "unconfigured");
+        String revision = engine.getType() + ":" + engine.getId() + ":" + engine.getUpdateTime();
+        return new Execution(engine.getType(), connector(engine.getType()), false, engine.getId(), revision);
+    }
+
     public Dialect resolve(String sourceType, boolean isCross) {
-        if (isCross) return CALCITE;
-        String executionType = DatasourceConfiguration.usesDeEngine(sourceType) ? engines.getDeEngine().getType() : sourceType;
-        return connector(executionType);
+        return execution(sourceType, isCross).base();
     }
 
-    public Dialect resolve(String sourceType, boolean isCross, @Nullable DatasourceExecutionVersion version) {
-        return withVersion(sourceType, resolve(sourceType, isCross), version);
-    }
-
-    /** Apply a later observation only when the base is the native catalog of the named connector. */
-    public Dialect withVersion(String sourceType, Dialect base, @Nullable DatasourceExecutionVersion version) {
-        if (version == null || version.equals(DatasourceExecutionVersion.unknown())
-                || base == CALCITE || base != builtIns.get(sourceType)) return base;
+    public Dialect withVersion(Execution execution, @Nullable DatasourceExecutionVersion version) {
+        var base = execution.base();
+        String sourceType = execution.type();
+        if (version == null || version.equals(DatasourceExecutionVersion.unknown()) || base != builtIns.get(sourceType))
+            return base;
         var selected = profiles(sourceType, version);
         if (selected.isEmpty()) return base;
         return versioned.computeIfAbsent(new TopicProfiles(sourceType, selected), key ->

@@ -36,17 +36,27 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     private static List<AiTool<AiDatasourceTools.Scope>> editorTools(AiDatasourceTools metadata, AiQueryDialect dialects,
                                                                     DatasetSqlSemanticTools semantics, DatasourceRelationManage relations) {
         Function<AiDatasourceTools.Scope, AiQueryDialect.Dialect> authorizedDialect = scope ->
-                dialects.resolve(metadata.authorize(scope).type(), scope.isCross(), scope.executionVersion());
+                authorizedDialect(dialects, metadata.authorize(scope), scope);
         return List.of(semantics.search(), DatasetSqlTableSearch.tool(metadata), semantics.fields(), semantics.namedFields(),
                 DatasetSqlRelations.tool(metadata, relations), DatasetSqlGuide.tool(authorizedDialect),
                 DialectGuideTools.list(authorizedDialect), DialectGuideTools.read(authorizedDialect), proposal(authorizedDialect));
+    }
+
+    private static AiQueryDialect.Dialect authorizedDialect(AiQueryDialect dialects, AiDatasourceTools.Datasource source,
+                                                           AiDatasourceTools.Scope scope) {
+        var execution = dialects.execution(source.type(), scope.isCross());
+        var dialect = dialects.withVersion(execution, scope.executionVersion());
+        if (variableDialect(source.type(), scope.isCross()) && !execution.fingerprint(dialect).equals(scope.dialectFingerprint()))
+            throw AiErrors.error("scope_changed");
+        return dialect;
     }
 
     @Override protected AiDatasourceTools.Scope scope(Context context) {
         String version = context.revision();
         int separator = version.lastIndexOf(':');
         String sourceRevision = separator < 0 ? version : version.substring(0, separator);
-        return AiDatasourceTools.Scope.editor(context.resourceId(), sourceRevision, context.isCross(), context.executionVersion());
+        return AiDatasourceTools.Scope.editor(context.resourceId(), sourceRevision, context.isCross(), context.executionVersion(),
+                separator < 0 ? null : version.substring(separator + 1));
     }
 
     @Override public String code() { return "dataset-sql"; }
@@ -82,10 +92,9 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         if (context.resourceId().isBlank()) {
             metadata.authorizeUnbound();
         } else {
-            var source = metadata.authorize(scope(context));
-            if (variableDialect(source.type(), context.isCross())
-                    && !context.revision().equals(source.revision() + ":" + dialects.resolve(source.type(), false, context.executionVersion()).fingerprint()))
-                throw AiErrors.error("scope_changed");
+            var scope = scope(context);
+            var source = metadata.authorize(scope);
+            if (variableDialect(source.type(), context.isCross())) authorizedDialect(dialects, source, scope);
         }
         var current = context.editorResource();
         if (current != null && (!current.id().equals(context.resourceId()) || current.isCross() != context.isCross()))
@@ -111,17 +120,18 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     }
 
     @Override protected Context boundContext(AiDatasourceTools.Datasource source, String sql, boolean isCross) {
-        var version = metadata.editorDatabaseVersion(source, isCross);
-        var dialect = dialects.resolve(source.type(), isCross, version);
+        var execution = dialects.execution(source.type(), isCross);
+        var version = metadata.editorDatabaseVersion(source, execution);
+        var dialect = dialects.withVersion(execution, version);
         String connector = isCross || DatasourceConfiguration.usesDeEngine(source.type())
                 ? dialects.connectorName(source.type()) : dialect.displayName();
         var context = new java.util.LinkedHashMap<String, Object>(Map.of(
                 "resourceName", Objects.toString(source.name(), ""), "sourceConnector", connector,
                 "executionDialect", dialect.displayName(), "dialectReferenceAvailable", dialect.supported(),
                 "sqlGenerationSupported", dialect.canGenerateDraft(), "sqlBasis", sql));
-        String guidance = AiDatasourceTools.addEditorDatabaseVersion(context, source, version);
+        String guidance = AiDatasourceTools.addEditorDatabaseVersion(context, execution.type(), version);
         String instruction = INSTRUCTION + guidance + "\n" + JsonUtil.toJSONString(context);
-        String revision = variableDialect(source.type(), isCross) ? source.revision() + ":" + dialect.fingerprint() : source.revision();
+        String revision = variableDialect(source.type(), isCross) ? source.revision() + ":" + execution.fingerprint(dialect) : source.revision();
         return new Context(source.id(), source.name(), revision, instruction, null, isCross, null, null, version);
     }
 

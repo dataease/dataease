@@ -27,7 +27,7 @@ public class AiCalcFieldScene implements AiConversationScene {
     private static final String MANUAL_VALIDATION_REQUIRED = "MANUAL_VALIDATION_REQUIRED";
     private static final AiToolProtocol.Definition TOOL = AiTool.readOnly("tools/editor.md", PROPOSE, "expression", "name", "groupType", "deType");
     private record Draft(long target, String dataset, List<ResourceRevision> sources, Map<Long, CalcFieldAccess.Column> columns,
-                         CalcFieldAccess.Grant grant, AiQueryDialect.Dialect dialect, boolean preserveType, String currentExpression) implements SceneState { }
+                         CalcFieldAccess.Grant grant, AiQueryDialect.Dialect dialect, String executionFingerprint, boolean preserveType, String currentExpression) implements SceneState { }
 
     private final io.dataease.ai.tool.sql.AiSqlStaticValidator sqlValidator = new io.dataease.ai.tool.sql.AiSqlStaticValidator();
 
@@ -70,7 +70,8 @@ public class AiCalcFieldScene implements AiConversationScene {
             throw AiErrors.error("unsupported");
         var resource = metadata.resolve(editor.resourceId());
         boolean isCross = editor.isCross();
-        var baseDialect = dialects.resolve(resource.type(), isCross);
+        var execution = dialects.execution(resource.type(), isCross);
+        var baseDialect = execution.base();
         if (!baseDialect.canGenerateDraft()) throw AiErrors.error("calc_dialect_manual");
         var draft = CalcFieldCanvas.copy(CalcFieldCanvas.json(input.dataset()));
         var canvas = new CalcFieldCanvas(metadata, resource, isCross, sqlValidator, baseDialect.adapter());
@@ -84,23 +85,24 @@ public class AiCalcFieldScene implements AiConversationScene {
         var semantics = new CalcFieldSemantics(canvas, semanticTools);
         var fields = new CalcFieldInputs(draft, input.fieldId(), grant, canvas.columns, baseDialect, semantics);
         var tableMeanings = semantics.tables();
-        var version = metadata.editorDatabaseVersion(resource, isCross);
-        var dialect = dialects.withVersion(resource.type(), baseDialect, version);
+        var version = metadata.editorDatabaseVersion(resource, execution);
+        var dialect = dialects.withVersion(execution, version);
         // This is the author-selected editor text, including unfinished input. Only tool candidates execute.
         String basis = Objects.toString(editor.sql(), "");
         var context = new LinkedHashMap<String, Object>(Map.of(
                 "executionDialect", dialect.displayName(), "dialectReferenceAvailable", dialect.supported(), "fields", fields.projection,
                 "tables", tableMeanings, "currentExpression", basis));
-        String guidance = AiDatasourceTools.addEditorDatabaseVersion(context, resource, version);
+        String guidance = AiDatasourceTools.addEditorDatabaseVersion(context, execution.type(), version);
         String instruction = INSTRUCTION + guidance + "\n" + AiToolProtocol.result(context);
         String snapshot = CalcFieldCanvas.json(draft);
         // Bind every physical source revision. Discard the metadata caches after this open operation.
         var sources = canvas.sources.values().stream()
                 .map(s -> new ResourceRevision(s.resourceId(), s.revision(), isCross)).toList();
+        String executionFingerprint = execution.fingerprint(dialect);
         String revision = AiPromptFingerprint.of(new Prompt(snapshot + CalcFieldCanvas.json(fields.projection) + CalcFieldCanvas.json(tableMeanings)
-                + CalcFieldCanvas.json(sources) + dialect.fingerprint() + grant.savedVersion() + input.fieldId()));
+                + CalcFieldCanvas.json(sources) + executionFingerprint + grant.savedVersion() + input.fieldId()));
         return new Context(resource.id(), resource.name(), revision, instruction, null, isCross, null,
-                new Draft(input.fieldId(), snapshot, sources, Map.copyOf(canvas.columns), grant, dialect, Boolean.TRUE.equals(input.preserveType()),
+                new Draft(input.fieldId(), snapshot, sources, Map.copyOf(canvas.columns), grant, dialect, executionFingerprint, Boolean.TRUE.equals(input.preserveType()),
                         Objects.toString(input.currentExpression(), basis)), version);
     }
 
@@ -108,9 +110,12 @@ public class AiCalcFieldScene implements AiConversationScene {
         var scope = (Draft) context.sceneState();
         for (var source : scope.sources()) {
             var current = metadata.authorize(new AiDatasourceTools.Scope(source.id(), source.revision(), source.isCross()));
-            if (source.id().equals(context.resourceId()) && !scope.dialect().fingerprint().equals(
-                    dialects.resolve(current.type(), source.isCross(), context.executionVersion()).fingerprint()))
-                throw AiErrors.error("scope_changed");
+            if (source.id().equals(context.resourceId())) {
+                var execution = dialects.execution(current.type(), source.isCross());
+                var dialect = dialects.withVersion(execution, context.executionVersion());
+                if (!scope.executionFingerprint().equals(execution.fingerprint(dialect)))
+                    throw AiErrors.error("scope_changed");
+            }
         }
         var grant = access.grant(CalcFieldCanvas.copy(scope.dataset()), scope.columns(), scope.target());
         if (!grant.equals(scope.grant())) throw AiErrors.error("scope_changed");
