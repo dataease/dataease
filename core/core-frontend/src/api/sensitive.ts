@@ -6,6 +6,7 @@ export type SecretType =
   | 'DATASOURCE_SSH_KEY_PASSWORD'
   | 'DATASOURCE_REMOTE_PASSWORD'
   | 'ENGINE_PASSWORD'
+  | 'AI_MODEL_API_KEY'
   | 'SYNC_PASSWORD'
 
 // A separate, short-lived response key is sent only inside the encrypted request.

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
+import { CustomPassword } from '@/components/custom-password'
 import {
   aiFailureKey,
   createAiDraft,
@@ -25,6 +26,7 @@ const saving = ref(false)
 const discovering = ref(false)
 const testing = ref(false)
 const manual = ref(false)
+const keyConfigured = ref(false)
 const choices = ref<string[]>([])
 const discoveryError = ref('')
 const discoveryState = ref('')
@@ -62,7 +64,7 @@ const canConnect = computed(
   () =>
     ready.value &&
     /^https?:\/\//.test(candidate.baseUrl) &&
-    (Boolean(candidate.apiKey) || Boolean(props.model?.keyConfigured))
+    (Boolean(candidate.apiKey) || keyConfigured.value)
 )
 const qualified = computed(
   () =>
@@ -227,6 +229,7 @@ const initialize = async () => {
     if (props.model) {
       const m = await getAiModel(props.model.id)
       if (generation !== current) return
+      keyConfigured.value = m.keyConfigured
       Object.assign(candidate, {
         id: m.id,
         expectedVersion: m.rowVersion,
@@ -282,15 +285,50 @@ onBeforeUnmount(clear)
       class="ai-model-form"
       @submit.prevent="save"
     >
-      <el-form-item :label="tr('model_name')" prop="name" required>
+      <el-form-item
+        :label="tr('model_name')"
+        prop="name"
+        required
+        :rules="[
+          {
+            required: true,
+            whitespace: true,
+            message: t('common.please_input') + t('common.empty') + tr('model_name'),
+            trigger: 'blur'
+          }
+        ]"
+      >
         <el-input v-model="candidate.name" :maxlength="128" :placeholder="tr('name_placeholder')" />
       </el-form-item>
-      <el-form-item :label="tr('provider')" prop="provider" required>
+      <el-form-item
+        :label="tr('provider')"
+        prop="provider"
+        required
+        :rules="[
+          {
+            required: true,
+            message: t('common.please_select') + t('common.empty') + tr('provider'),
+            trigger: 'change'
+          }
+        ]"
+      >
         <el-select v-model="candidate.provider" @change="invalidate(true)"
           ><el-option value="OPENAI_COMPATIBLE" :label="tr('openai')"
         /></el-select>
       </el-form-item>
-      <el-form-item :label="tr('address')" prop="baseUrl" required>
+      <el-form-item
+        :label="tr('address')"
+        prop="baseUrl"
+        required
+        :rules="[
+          {
+            required: true,
+            whitespace: true,
+            message: t('common.please_input') + t('common.empty') + tr('address'),
+            trigger: 'blur'
+          }
+        ]"
+      >
         <el-input
           v-model="candidate.baseUrl"
           :maxlength="2048"
@@ -298,11 +336,21 @@ onBeforeUnmount(clear)
           @input="invalidate(true, true)"
         />
       </el-form-item>
-      <el-form-item :label="tr('key')" prop="apiKey" :required="!editing">
-        <el-input
+      <el-form-item
+        :label="tr('key')"
+        prop="apiKey"
+        :required="!editing"
+        :rules="
+          editing ? [] : [{ required: true, message: tr('key_placeholder'), trigger: 'blur' }]
+        "
+      >
+        <CustomPassword
           v-model="candidate.apiKey"
           type="password"
           show-password
+          reveal-when-empty
+          :reveal-resource-id="editing && keyConfigured ? candidate.id : undefined"
+          reveal-secret-type="AI_MODEL_API_KEY"
           autocomplete="new-password"
           :maxlength="4096"
           :placeholder="tr(editing ? 'key_keep' : 'key_placeholder')"
@@ -332,6 +380,14 @@ onBeforeUnmount(clear)
         :label="tr('identifier')"
         prop="modelIdentifier"
         required
+        :rules="[
+          {
+            required: true,
+            whitespace: true,
+            message: tr(manual ? 'manual_placeholder' : 'choose_model'),
+            trigger: manual ? 'blur' : 'change'
+          }
+        ]"
       >
         <template #label
           ><div class="ai-field-label">
@@ -423,6 +479,10 @@ onBeforeUnmount(clear)
   }
   .ed-select {
     width: 100%;
+  }
+  :deep(.ed-form-item__error) {
+    font-size: 12px;
+    line-height: 14px;
   }
 }
 .ai-field-label {

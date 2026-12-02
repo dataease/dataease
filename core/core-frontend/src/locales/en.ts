@@ -600,6 +600,8 @@ export default {
     datasource_title: 'View datasource credentials',
     datasource_hint:
       'Enter your current password to view the saved credential for this datasource.',
+    ai_model_title: 'View model API key',
+    ai_model_hint: 'Enter your current password to view the saved API key for this model.',
     engine_title: 'View engine credentials',
     engine_hint: 'Enter your current password to view the saved engine connection password.',
     sync_title: 'View sync connection credentials',

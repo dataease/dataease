@@ -536,6 +536,8 @@ export default {
     action: '查看已保存值',
     datasource_title: '查看数据源敏感信息',
     datasource_hint: '请输入当前用户的密码，验证后可查看此数据源已保存的敏感信息。',
+    ai_model_title: '查看模型 API Key',
+    ai_model_hint: '请输入当前用户的密码，验证后可查看此模型已保存的 API Key。',
     engine_title: '查看引擎连接信息',
     engine_hint: '请输入当前用户的密码，验证后可查看引擎已保存的连接密码。',
     sync_title: '查看同步连接敏感信息',
