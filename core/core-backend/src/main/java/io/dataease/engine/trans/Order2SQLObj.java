@@ -120,6 +120,9 @@ public class Order2SQLObj {
                 fieldName = originField;
             }
         }
+        if (EsNumericField.applies(f, isCross, dsType)) {
+            originField = EsNumericField.expression(f, originField);
+        }
         SQLObj result = SQLObj.builder()
                 .orderField(String.format(SQLConstants.FIELD_DOT, originField))
                 .orderAlias(String.format(SQLConstants.FIELD_DOT, originField))

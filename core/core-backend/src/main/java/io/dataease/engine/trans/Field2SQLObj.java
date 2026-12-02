@@ -103,7 +103,7 @@ public class Field2SQLObj {
                     fieldAlias = String.format(FIELD_DOT_FIX, fieldAlias);
                 }
                 // 处理横轴字段
-                xFields.add(getXFields(x, originField, fieldAlias, isCross));
+                xFields.add(getXFields(x, originField, fieldAlias, isCross, dsType));
             }
         }
         meta.setXFields(xFields);
@@ -116,6 +116,10 @@ public class Field2SQLObj {
     }
 
     public static SQLObj getXFields(DatasetTableFieldDTO f, String originField, String fieldAlias, boolean isCross) {
+        return getXFields(f, originField, fieldAlias, isCross, null);
+    }
+
+    private static SQLObj getXFields(DatasetTableFieldDTO f, String originField, String fieldAlias, boolean isCross, String dsType) {
         String fieldName = "";
         if (originField != null) {
             // 处理横轴字段
@@ -133,6 +137,8 @@ public class Field2SQLObj {
                     }
                     fieldName = originField;
                 }
+            } else if (EsNumericField.applies(f, isCross, dsType)) {
+                fieldName = EsNumericField.expression(f, originField);
             } else if (Objects.equals(f.getDeExtractType(), DeTypeConstants.DE_STRING)) {
                 if (Objects.equals(f.getDeType(), DeTypeConstants.DE_INT)) {
                     fieldName = skipNumericCast(f.getType()) ? originField : String.format(SQLConstants.CAST, originField, SQLConstants.DEFAULT_INT_FORMAT);
