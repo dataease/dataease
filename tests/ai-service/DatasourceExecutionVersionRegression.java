@@ -12,6 +12,8 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -31,6 +33,11 @@ public final class DatasourceExecutionVersionRegression {
 
         String level = "SELECT compatibility_level FROM sys.databases WHERE database_id = DB_ID()";
         expect(jdbc("sqlServer", "16.00.1000", 16, 0, Map.of(level, "130")), "16.00.1000", 130);
+        var progress = new ArrayList<String>();
+        expect(jdbc("sqlServer", "16.00.1000", 16, 0, Map.of(level, "130"), progress, true), "16.00.1000", 130);
+        var ordered = List.of("16.00.1000/null", "executeQuery", "16.00.1000/130", "closeResult", "closeStatement");
+        if (!ordered.equals(progress)) throw new AssertionError("Late or missing version metadata: " + progress);
+        System.out.println("PASS SQL Server version is visible before the compatibility query, both values survive a JDBC close failure");
         expect(jdbc("sqlServer", "16.00.1000", 16, 0, Map.of()), "16.00.1000", null);
         expect(jdbc("sqlServer", null, 16, 0, Map.of(level, "110")), "16.0", 110);
         expect(jdbc("sqlServer", null, 0, 0, Map.of(level, "110")), null, 110);
@@ -54,6 +61,11 @@ public final class DatasourceExecutionVersionRegression {
     }
 
     private static DatasourceExecutionVersion jdbc(String type, String banner, int major, int minor, Map<String, String> answers) {
+        return jdbc(type, banner, major, minor, answers, new ArrayList<>(), false);
+    }
+
+    private static DatasourceExecutionVersion jdbc(String type, String banner, int major, int minor, Map<String, String> answers,
+                                                   List<String> progress, boolean failClosingResult) {
         DatabaseMetaData metadata = proxy(DatabaseMetaData.class, (object, method, args) -> switch (method.getName()) {
             case "getDatabaseProductVersion" -> {
                 if (banner == null) throw new SQLException("Version unavailable");
@@ -69,15 +81,20 @@ public final class DatasourceExecutionVersionRegression {
                 yield null;
             }
             case "executeQuery" -> {
+                progress.add("executeQuery");
                 if (!answers.containsKey(args[0])) throw new SQLException("Metadata unavailable");
                 yield proxy(ResultSet.class, (row, operation, column) -> switch (operation.getName()) {
                     case "next" -> true;
                     case "getString" -> answers.get(args[0]);
-                    case "close" -> null;
+                    case "close" -> {
+                        progress.add("closeResult");
+                        if (failClosingResult) throw new SQLException("Could not close result");
+                        yield null;
+                    }
                     default -> throw new AssertionError(operation);
                 });
             }
-            case "close" -> null;
+            case "close" -> { progress.add("closeStatement"); yield null; }
             default -> throw new AssertionError(method);
         });
         Connection connection = proxy(Connection.class, (object, method, args) -> switch (method.getName()) {
@@ -85,7 +102,8 @@ public final class DatasourceExecutionVersionRegression {
             case "getMetaData" -> metadata;
             default -> throw new AssertionError(method);
         });
-        return DatasourceExecutionVersion.readJdbc(connection, type);
+        return DatasourceExecutionVersion.readJdbc(connection, type,
+                snapshot -> progress.add(snapshot.version() + "/" + snapshot.compatibilityLevel()));
     }
 
     private static <T> T proxy(Class<T> api, InvocationHandler handler) {

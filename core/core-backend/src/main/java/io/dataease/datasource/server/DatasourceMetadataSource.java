@@ -24,6 +24,7 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -50,19 +51,23 @@ public class DatasourceMetadataSource {
                         || contains(node.getChildren(), datasourceId));
     }
 
-    public DatasourceExecutionVersion executionVersion(long id, String expectedType) {
+    public DatasourceExecutionVersion executionVersion(long id, String expectedType, Consumer<DatasourceExecutionVersion> onProgress) {
         var source = datasource(id);
         String type = source.getType();
         if (!type.equals(expectedType) || DatasourceConfiguration.usesDeEngine(type)) {
             return DatasourceExecutionVersion.unknown();
         }
         if (ProviderFactory.isCalciteDatasource(type) && ProviderFactory.getProvider(type) instanceof CalciteProvider jdbc) {
-            return jdbc.executionVersion(id, type);
+            return jdbc.executionVersion(id, type, onProgress);
         }
         if ("es".equals(type) && ProviderFactory.getProvider(type) instanceof EsProvider elastic) {
             var schema = new DatasourceSchemaDTO();
             BeanUtils.copyBean(schema, source);
-            return elastic.executionVersion(schema);
+            var observed = elastic.executionVersion(schema);
+            if (observed.version() != null) {
+                onProgress.accept(observed);
+            }
+            return observed;
         }
         return DatasourceExecutionVersion.unknown();
     }

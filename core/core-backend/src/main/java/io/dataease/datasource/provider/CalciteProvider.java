@@ -52,6 +52,7 @@ import java.util.*;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.StampedLock;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -157,15 +158,21 @@ public class CalciteProvider extends Provider {
     }
 
     public DatasourceExecutionVersion executionVersion(long id, String type) {
+        return executionVersion(id, type, snapshot -> {});
+    }
+
+    public DatasourceExecutionVersion executionVersion(long id, String type, Consumer<DatasourceExecutionVersion> onProgress) {
         // Their JDBC metadata reports protocol compatibility. Avoid opening a connection solely for that.
         if (Set.of("mongo", "kingbase", "gaussdb").contains(type)) {
             return DatasourceExecutionVersion.unknown();
         }
+        var observed = DatasourceExecutionVersion.unknown();
         try (Connection connection = getConnectionFromPool(id)) {
-            return DatasourceExecutionVersion.readJdbc(connection, type);
+            observed = DatasourceExecutionVersion.readJdbc(connection, type, onProgress);
         } catch (SQLException | DEException unavailable) {
-            return DatasourceExecutionVersion.unknown();
+            // Preserve metadata obtained before a pool return failure.
         }
+        return observed;
     }
 
     /**

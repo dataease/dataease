@@ -3,6 +3,8 @@ package io.dataease.datasource.provider;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.SQLException;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -48,27 +50,34 @@ public record DatasourceExecutionVersion(String version, Integer compatibilityLe
         return match.find() ? match.group(1) : null;
     }
 
-    static DatasourceExecutionVersion readJdbc(Connection connection, String type) {
-        String version = switch (type) {
-            case "ck" -> leadingVersion(scalar(connection, "SELECT version()"));
-            case "StarRocks" -> leadingVersion(scalar(connection, "SELECT current_version()"));
-            case "TiDB" -> extract(scalar(connection, "SELECT tidb_version()"), TIDB_VERSION);
-            case "doris" -> extract(scalar(connection, "SELECT @@version_comment"), DORIS_VERSION);
-            case "redshift" -> extract(scalar(connection, "SELECT version()"), REDSHIFT_VERSION);
-            case "impala" -> extract(scalar(connection, "SELECT version()"), IMPALA_VERSION);
-            case "mariadb" -> extract(scalar(connection, "SELECT version()"), MARIADB_VERSION);
-            case "mysql", "pg", "h2", "db2", "oracle", "sqlServer" -> jdbcProductVersion(connection, type);
-            // The MySQL / PostgreSQL protocol version can refer to a different product.
-            default -> null;
-        };
-        Integer level = null;
-        if ("sqlServer".equals(type)) {
-            String raw = scalar(connection, "SELECT compatibility_level FROM sys.databases WHERE database_id = DB_ID()");
-            if (raw != null && raw.matches("[1-9][0-9]{1,2}")) {
-                level = Integer.valueOf(raw);
+    static DatasourceExecutionVersion readJdbc(Connection connection, String type, Consumer<DatasourceExecutionVersion> onProgress) {
+        return switch (type) {
+            case "ck" -> queryVersion(connection, "SELECT version()", LEADING_VERSION, onProgress);
+            case "StarRocks" -> queryVersion(connection, "SELECT current_version()", LEADING_VERSION, onProgress);
+            case "TiDB" -> queryVersion(connection, "SELECT tidb_version()", TIDB_VERSION, onProgress);
+            case "doris" -> queryVersion(connection, "SELECT @@version_comment", DORIS_VERSION, onProgress);
+            case "redshift" -> queryVersion(connection, "SELECT version()", REDSHIFT_VERSION, onProgress);
+            case "impala" -> queryVersion(connection, "SELECT version()", IMPALA_VERSION, onProgress);
+            case "mariadb" -> queryVersion(connection, "SELECT version()", MARIADB_VERSION, onProgress);
+            case "mysql", "pg", "h2", "db2", "oracle", "sqlServer" -> {
+                var product = new DatasourceExecutionVersion(jdbcProductVersion(connection, type), null);
+                if (product.version() != null) {
+                    onProgress.accept(product);
+                }
+                if ("sqlServer".equals(type)) {
+                    yield query(connection, "SELECT compatibility_level FROM sys.databases WHERE database_id = DB_ID()",
+                            product, product::withCompatibilityLevel, onProgress);
+                }
+                yield product;
             }
-        }
-        return new DatasourceExecutionVersion(version, level);
+            // The MySQL / PostgreSQL protocol version can refer to a different product.
+            default -> UNKNOWN;
+        };
+    }
+
+    private DatasourceExecutionVersion withCompatibilityLevel(String raw) {
+        return raw != null && raw.matches("[1-9][0-9]{1,2}")
+                ? new DatasourceExecutionVersion(version, Integer.valueOf(raw)) : this;
     }
 
     private static String jdbcProductVersion(Connection connection, String type) {
@@ -110,14 +119,28 @@ public record DatasourceExecutionVersion(String version, Integer compatibilityLe
         }
     }
 
-    private static String scalar(Connection connection, String sql) {
+    private static DatasourceExecutionVersion queryVersion(Connection connection, String sql, Pattern pattern,
+                                                           Consumer<DatasourceExecutionVersion> onProgress) {
+        return query(connection, sql, UNKNOWN, raw -> new DatasourceExecutionVersion(extract(raw, pattern), null), onProgress);
+    }
+
+    private static DatasourceExecutionVersion query(Connection connection, String sql, DatasourceExecutionVersion known,
+                                                    Function<String, DatasourceExecutionVersion> decode,
+                                                    Consumer<DatasourceExecutionVersion> onProgress) {
         try (var statement = connection.createStatement()) {
             statement.setQueryTimeout(2);
             try (var row = statement.executeQuery(sql)) {
-                return row.next() ? row.getString(1) : null;
+                if (row.next()) {
+                    var observed = decode.apply(row.getString(1));
+                    if (!observed.equals(known)) {
+                        known = observed;
+                        onProgress.accept(known);
+                    }
+                }
             }
         } catch (SQLException unavailable) {
-            return null;
+            // Closing the cursor or statement can fail after a value has already been read.
         }
+        return known;
     }
 }

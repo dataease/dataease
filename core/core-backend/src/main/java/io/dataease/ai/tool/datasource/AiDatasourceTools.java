@@ -28,6 +28,8 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 /** Shared authorized metadata operations and explicit model tools. No candidate SQL or data rows. */
 @Component
@@ -93,8 +95,8 @@ public class AiDatasourceTools {
     @jakarta.annotation.PreDestroy
     public void closeVersionReaders() { versionReaders.shutdownNow(); }
 
-    protected DatasourceExecutionVersion readExecutionVersion(long id, String expectedType) {
-        return physical == null ? DatasourceExecutionVersion.unknown() : physical.executionVersion(id, expectedType);
+    protected DatasourceExecutionVersion readExecutionVersion(long id, String expectedType, Consumer<DatasourceExecutionVersion> onPartial) {
+        return physical == null ? DatasourceExecutionVersion.unknown() : physical.executionVersion(id, expectedType, onPartial);
     }
 
     /** Add server-owned facts to a bound single-source prompt and return the guidance for those fields. */
@@ -110,18 +112,21 @@ public class AiDatasourceTools {
     }
 
     private DatasourceExecutionVersion probeVersion(Datasource source) {
+        // SQL Server can return its version before the current database's compatibility query completes.
+        var confirmed = new AtomicReference<>(DatasourceExecutionVersion.unknown());
         Future<DatasourceExecutionVersion> read;
         try {
             long id = Long.parseLong(source.id());
-            read = versionReaders.submit(() -> readExecutionVersion(id, source.type()));
+            read = versionReaders.submit(() -> readExecutionVersion(id, source.type(), confirmed::set));
         } catch (RejectedExecutionException busy) {
             return DatasourceExecutionVersion.unknown();
         }
         try {
             return read.get(2, TimeUnit.SECONDS);
         } catch (TimeoutException timeout) {
+            var observed = confirmed.get();
             read.cancel(true);
-            return DatasourceExecutionVersion.unknown();
+            return observed;
         } catch (InterruptedException interrupted) {
             read.cancel(true);
             Thread.currentThread().interrupt();
