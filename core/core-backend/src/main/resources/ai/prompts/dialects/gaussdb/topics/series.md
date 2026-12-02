@@ -13,5 +13,3 @@
 ### gs_search_function_with_name
 
 - `gs_search_function_with_name(funcname)` → setof oid。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 序列号生成函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2048.html)

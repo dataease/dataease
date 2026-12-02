@@ -17,5 +17,3 @@ FROM monthly ORDER BY period
 ```
 
 有并列值时，`RANK` 会跳号，`DENSE_RANK` 连续排名。每组只选一条用 `ROW_NUMBER() OVER (PARTITION BY shop_id ORDER BY sold DESC, order_id DESC)`，然后在外层筛选等于 1。窗口 ORDER BY 写字段名，单写数字会被当作常量。时间戳带时区时先确定报表时区，再确定自然月边界。
-
-[时间/日期函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2016.html) · [窗口函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2046.html) · [窗口函数查询](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-1709.html)

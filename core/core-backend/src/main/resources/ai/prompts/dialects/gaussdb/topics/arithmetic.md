@@ -39,5 +39,3 @@
 - `||/` 立方根。
 
 - `~` 按位取反。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 数字操作符](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2013.html)

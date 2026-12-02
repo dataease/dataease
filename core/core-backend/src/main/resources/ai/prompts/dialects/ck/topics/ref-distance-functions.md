@@ -110,7 +110,7 @@
 
 `LpNorm(vector, p)`
 
-别名 normLp。返回 [Lp 范数](https://en.wikipedia.org/wiki/Norm_(mathematics)#p-norm)。Float64
+别名 normLp。返回向量的 Lp 范数，结果类型为 Float64。例如 p 为 2 时，取各分量平方和的平方根。
 
 示例 `SELECT LpNorm((1, -2), 2)`
 

@@ -11,5 +11,3 @@
 ### sys_connect_by_path
 
 - `sys_connect_by_path(col, separator)` → text。在层次查询中把根到当前节点路径串联。分隔符应与节点值的显示要求一致。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 层次递归查询函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0406.html)

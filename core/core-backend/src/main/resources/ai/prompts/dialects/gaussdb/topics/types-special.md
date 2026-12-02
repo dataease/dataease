@@ -65,5 +65,3 @@ OID 及 REGCLASS 等用于定位已存在的数据库对象。把表转为 REGCL
 `OID`、`CID`、`XID`、`TID`、`REGCONFIG`、`REGDICTIONARY`、`REGOPER`、`REGOPERATOR`、`REGPROC`、`REGPROCEDURE`、`REGCLASS`、`REGTYPE`。
 
 示例表达式 `'pg_catalog.pg_class'::regclass`。
-
-[几何类型](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0338.html) · [网络地址类型](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0339.html) · [位串类型](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0340.html) · [UUID类型](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0342.html) · [JSON/JSONB类型](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0343.html) · [HLL数据类型](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0344.html) · [范围类型](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0345.html) · [对象标识符类型](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0346.html)

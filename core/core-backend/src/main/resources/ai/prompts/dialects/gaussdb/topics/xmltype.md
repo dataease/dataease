@@ -59,5 +59,3 @@
 - `xmltype(varchar2 [,varchar2,numeric ,numeric])` → xmltype。
 - `xmltype(clob [,varchar2 ,numeric ,numeric])` → xmltype。
 - `xmltype(blob, numeric [,varchar2 ,numeric ,numeric])` → xmltype。
-
-[华为云 GaussDB 集中式 V2.0-8.x · XMLTYPE类型函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0412.html)

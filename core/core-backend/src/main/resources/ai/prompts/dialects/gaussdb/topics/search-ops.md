@@ -17,5 +17,3 @@
 - `@@@` @@ 的同义形式。
 
 - `||` 连接向量或对查询条件求或。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 文本检索操作符](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2028.html)

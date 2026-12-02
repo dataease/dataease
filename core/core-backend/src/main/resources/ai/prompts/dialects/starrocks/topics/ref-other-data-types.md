@@ -12,4 +12,4 @@
 
 ### HLL (HyperLogLog)
 
-HyperLogLog 类型，用于近似去重。详细的使用方法请参考 使用 HyperLogLog 实现近似去重。
+HLL 保存近似去重状态。`HLL_HASH(value)` 将值转为 HLL，`HLL_UNION(hll)` 按组将多个状态合为一个，`HLL_CARDINALITY(hll)` 返回估计的不同值个数。

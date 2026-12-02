@@ -172,5 +172,3 @@
 ### tintervalrel
 
 - `tintervalrel(tinterval)` → reltime。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 时间/日期函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2016.html)

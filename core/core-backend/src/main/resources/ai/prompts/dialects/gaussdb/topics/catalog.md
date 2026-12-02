@@ -11,5 +11,3 @@
 ### pg_typeof
 
 - `pg_typeof(any)` → regtype。读取解析后的表达式类型。 例如 `pg_typeof(42::bigint)`。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 系统表信息函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2054.html)

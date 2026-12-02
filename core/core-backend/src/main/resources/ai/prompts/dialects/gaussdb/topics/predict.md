@@ -10,5 +10,3 @@ FROM campaign_items
 ```
 
 结果类型由模型任务决定。公开查询语法 PREDICT BY 负责选择内部 db4ai_predict_by_* 实现；不要将新增、训练模型的管理语句加入只读查询。
-
-[PREDICT BY](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0662.html)

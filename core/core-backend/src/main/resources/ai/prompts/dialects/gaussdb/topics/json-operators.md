@@ -21,5 +21,3 @@
 - `jsonb > jsonb` → boolean。大于。
 - `jsonb <= jsonb` → boolean。小于或等于。
 - `jsonb >= jsonb` → boolean。大于或等于。
-
-[JSON/JSONB函数和操作符](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2031.html)

@@ -142,5 +142,3 @@
 ### stddev
 
 - `stddev(expression)` → double precision / numeric（依输入或兼容配置）。是 STDDEV_SAMP 的别名。 例如 `STDDEV(amount)` 计算非空金额的样本标准差。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 聚集函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2044.html)

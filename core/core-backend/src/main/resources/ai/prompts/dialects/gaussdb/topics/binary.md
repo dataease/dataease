@@ -71,5 +71,3 @@
 ### set_byte
 
 - `set_byte(string,offset, newvalue)` → bytea。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 二进制字符串函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2011.html)

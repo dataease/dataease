@@ -21,5 +21,3 @@
 
 - `ts_token_type(parser_name text, OUT tokid integer, OUT alias text, OUT description text)` → setof record。
 - `ts_token_type(parser_oid oid, OUT tokid integer, OUT alias text, OUT description text)` → setof record。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 文本检索调试函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2030.html)

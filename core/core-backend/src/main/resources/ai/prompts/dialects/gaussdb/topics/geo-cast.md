@@ -43,5 +43,3 @@
 ### slope
 
 - `slope(point, point)` → double。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 几何类型转换函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2024.html)

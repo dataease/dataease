@@ -28,8 +28,8 @@ SQL NULL、JSON null 和缺失字段有不同含义。数组按零起始。-> �
 - `value . decimal([ precision [ , scale ] ]) → decimal`
 - `value . integer() → integer`
 - `value . number() → numeric`
-- `string . datetime()(see note) → datetime_type`
-- `string . datetime(template)(see note) → datetime_type`
+- `string . datetime()` 依次匹配 ISO 日期、带时区时间、时间、带时区时间戳、时间戳的格式，结果类型由第一个匹配项决定。
+- `string . datetime(template)` 按模板中的字段确定日期或时间类型，分隔符须与输入文本一致。
 - `string . date() → date`
 - `string . time() → time without time zone`
 - `string . time(precision) → time without time zone`

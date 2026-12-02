@@ -75,5 +75,3 @@
 ### xpath_exists
 
 - `xpath_exists(xpath, xml [, nsarray])` → bool。
-
-[华为云 GaussDB 集中式 V2.0-8.x · XML类型函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0411.html)

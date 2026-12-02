@@ -14,7 +14,7 @@
 
 `areaSpherical(geom)`
 
-* 数值 — 面积。参见 Float64。
+返回球面几何对象的面积，结果类型为 Float64。
 
 示例 `SELECT areaSpherical(geom) FROM geo_dst`
 

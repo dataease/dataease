@@ -114,9 +114,9 @@
 
 `makeDate32(year, month, day) makeDate32(year, day_of_year)`
 
-返回由给定参数构造的 Date32 值。参见 Date32
+返回按年、月、日或年内序号构造的 Date32 值。
 
-示例 `SELECT makeDate(2023, 2, 28) AS date`
+示例 `SELECT makeDate32(2023, 2, 28) AS date`
 
 ### makeDateTime
 

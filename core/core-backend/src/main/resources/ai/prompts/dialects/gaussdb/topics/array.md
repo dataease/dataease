@@ -116,5 +116,3 @@
 - `unnest(anyarray)` → setof anyelement。把集合的元素展开为多行，按具体重载区分 SQL 数组与集合类型。示例 `unnest(ARRAY[3,5])`。
 - `unnest(anynesttable)` → setof anyelement。把集合的元素展开为多行，按具体重载区分 SQL 数组与集合类型。
 - `unnest(anyindexbytable)` → setof anyelement。把集合的元素展开为多行，按具体重载区分 SQL 数组与集合类型。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 数组函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2041.html)

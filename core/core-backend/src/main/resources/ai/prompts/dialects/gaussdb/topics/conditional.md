@@ -53,5 +53,3 @@
 ### nvl2
 
 - `nvl2( expr1, expr2，expr3 )` 关联设置 a_format_dev_version, a_format_version。第一项非空取第二项，否则取第三项。 例如 `NVL2(paid_at, '已付', '待付')`。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 条件表达式函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2050.html)

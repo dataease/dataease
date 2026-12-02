@@ -33,5 +33,3 @@
 ### wm_concat
 
 - `wm_concat(expression)` → text。把组内多行合并为文本，分隔符、排序和模式须匹配所选函数。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 聚集函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2044.html)

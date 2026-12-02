@@ -58,5 +58,3 @@
 ### yearweek
 
 - `yearweek(date[, mode])` → bigint。适用 B 兼容、b_format_version=5.7、b_format_dev_version=s1。周年边界可能落在相邻日历年，明确周起点与周编号规则。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 时间/日期函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2016.html)

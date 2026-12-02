@@ -31,5 +31,3 @@
 ### shufflemasking
 
 - `shufflemasking(col text)` → text。
-
-[华为云 GaussDB 集中式 V2.0-8.x · 动态数据脱敏函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0405.html)

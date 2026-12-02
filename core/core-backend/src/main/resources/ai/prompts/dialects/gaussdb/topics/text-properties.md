@@ -16,5 +16,3 @@ SELECT textlen('north'::text) AS label_length,
 ```
 
 预期 label_length 为 5，字符序名由目标库决定。
-
-[其它函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0394.html) · [系统表信息函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2054.html) · [字符处理函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-1838.html)
