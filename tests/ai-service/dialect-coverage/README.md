@@ -2,11 +2,13 @@
 
 SQL 编辑器和计算字段编辑器使用当前查询的执行方言检索专题。下表按 DataEase 数据源类型或执行方式列出资料基线、对应的官方来源对照及验证说明。跨源查询选用 Calcite。桌面 H2 还需要遵守桌面数据引擎的兼容模式。
 
+单源数据集生成 SQL 时也会使用 DataEase 自维护的 Calcite 方言类。各连接器实际选择哪个类、哪些写法随数据库版本变化、用户自定义 SQL 如何执行，见[单源方言实现与版本对照](calcite-de-single-source.md)。
+
 | 数据源类型或执行方式 | 资料基线与核对说明 |
 | --- | --- |
 | mysql | [MySQL 8.0.46](mysql-8.0.46.md) |
 | pg | [PostgreSQL 17.12](pg-17.12.md) |
-| 跨源查询 | [项目使用的 Apache Calcite 1.35.40-de](calcite-1.35.40-de.md) |
+| 跨源查询 | [DataEase 定制 Calcite 1.35.40-de](calcite-1.35.40-de.md) |
 | mariadb | [MariaDB 13.0.2](mariadb-13.0.2.md) |
 | TiDB | [TiDB 8.5.8](tidb-8.5.8.md) |
 | oracle | [Oracle Database 19c](oracle-guide.md) |
