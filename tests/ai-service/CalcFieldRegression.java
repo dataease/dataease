@@ -1171,6 +1171,11 @@ final class CalcFieldRegression {
     void verifyElasticsearchIndex(MockMvc mvc, String opening) throws Exception {
         String index = opening.replace("\"type\":\"db\"", "\"type\":\"es\"");
         expectManualValidation(mvc, index, "calc_canvas_manual");
+        String logs = index.replace("AI_PROBE", "logs-2025.01").replace("\"Price\"", "\"Event time\"")
+                .replace("\"originName\":\"ID\"", "\"originName\":\"@timestamp\"")
+                .replace("\"deType\":2,\"extField\":0", "\"deType\":1,\"extField\":0");
+        String legacy = logs.replace("\"type\":\"es\"", "\"type\":\"db\"");
+        expectDenied(mvc, legacy);
         connector = "es";
         try {
             expectManualValidation(mvc, index.replace("\"isCross\":false", "\"isCross\":true"), "calc_canvas_manual");
@@ -1179,12 +1184,15 @@ final class CalcFieldRegression {
             root.putArray("childrenDs").addObject();
             expectManualValidation(mvc, joined.toString(), "calc_canvas_manual");
             expectDenied(mvc, index.replace("\"originName\":\"ID\"", "\"originName\":\"UNKNOWN\""));
-            var savedIndex = (com.fasterxml.jackson.databind.node.ObjectNode) JSON.readTree(index);
+            for (String unlisted : List.of("logs-*", "logs-2025.02"))
+                expectDenied(mvc, logs.replace("logs-2025.01", unlisted));
+            expectDenied(mvc, logs.replace("@timestamp", "@missing"));
+            var savedIndex = (com.fasterxml.jackson.databind.node.ObjectNode) JSON.readTree(logs);
             var dataset = (com.fasterxml.jackson.databind.node.ObjectNode) savedIndex.at("/calcField/dataset");
             dataset.put("id", "42");
             savedDataset = JSON.treeToValue(dataset, DatasetGroupInfoDTO.class);
             savedDataset.setNodeType("dataset");
-            for (String input : List.of(index, savedIndex.toString(), opening)) {
+            for (String input : List.of(index, logs, savedIndex.toString(), legacy)) {
                 var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                         .content(input)).andReturn().getResponse().getContentAsByteArray());
                 if (!session.hasNonNull("sessionId")) throw new AssertionError("Elasticsearch index did not open: " + session);
@@ -1206,7 +1214,9 @@ final class CalcFieldRegression {
         mode.set("calc-mysql");
         expectManualValidation(mvc, opening.replace("\"resourceId\":\"11\"", "\"resourceId\":\"\""), "calc_canvas_manual");
         expectManualValidation(mvc, opening.replace("\"type\":\"db\"", "\"type\":\"Excel\""), "calc_canvas_manual");
+        mode.set("calc-es-index");
         verifyElasticsearchIndex(mvc, opening);
+        mode.set("calc-mysql");
         var noTables = JSON.readValue(opening, com.fasterxml.jackson.databind.node.ObjectNode.class);
         ((com.fasterxml.jackson.databind.node.ObjectNode) noTables.at("/calcField/dataset")).putArray("union");
         expectManualValidation(mvc, noTables.toString(), "calc_canvas_manual");
