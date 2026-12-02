@@ -3,6 +3,8 @@
 核对日期 2026-12-01。根据当前包和宿主配置，逐条关联注册实现、词法、JDBC 转义，以及上游参考的公开语法、类型和函数形式。运行时专题位于主程序
 资源的 calcite/topics；此表用于维护时反向检查。
 
+跨源方言文档随 DataEase 一同发布。升级宿主的 Calcite 构件时，用新 JAR 复验下面的注册项和 SQL 样本，并同步更新运行时专题、资料基线和源码链接。一个部署中的所有跨源会话共用这份参考。
+
 - 宿主使用 DataEase 维护的 `calcite-core-1.35.40-de.jar`。根 POM 指定版本 `1.35.40`，数据源 SDK 声明 `classifier=de`。核对源码为 DataEase 分支 `v1.35.40` 的提交 `2a25de9c67`。[定制源码](https://github.com/dataease/calcite-de/tree/2a25de9c679808164b9edc20726eebafc4ffd3c6) · [根 POM](../../../pom.xml) · [数据源 SDK POM](../../../sdk/extensions/extensions-datasource/pom.xml)
 - 跨源回放采用宿主连接的 `lex=JAVA`、`fun=all`、`caseSensitive=false`、`SqlParserImpl#FACTORY` 和 `defaultNullCollation=LAST`。2026-12-02 按相同属性回放合成订单，用 `FLOOR(ts TO MONTH)` 按年月分开汇总，得到 2024-01 为 10、2025-01 为 25、2025-11 为 7。[宿主连接实现](../../../core/core-backend/src/main/java/io/dataease/datasource/provider/CalciteProvider.java)
 - 以 calcite-1.35.0 标签的 reference.md 为上游基线。reference 的行号标识精确到各函数形式、符号、类型、
