@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.datasource.provider.DatasourceExecutionVersion;
+import io.dataease.extensions.datasource.vo.DatasourceConfiguration.DatasourceType;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -29,9 +30,9 @@ final class EditorDatabaseVersionRegression {
     private volatile Integer compatibilityLevel;
     private volatile Runnable duringRead = () -> { };
 
-    DatasourceExecutionVersion read(long id, String expectedType, String connector, Consumer<DatasourceExecutionVersion> onPartial) {
+    DatasourceExecutionVersion read(long id, String expectedType, long expectedId, String connector, Consumer<DatasourceExecutionVersion> onPartial) {
         if (!verifying) return DatasourceExecutionVersion.unknown();
-        if (id != 11 || !expectedType.equals(connector)) throw new AssertionError("Unexpected version probe target");
+        if (id != expectedId || !expectedType.equals(connector)) throw new AssertionError("Unexpected version probe target");
         probes.incrementAndGet();
         if ("sqlServer".equals(connector) && version != null) {
             onPartial.accept(new DatasourceExecutionVersion(version, null));
@@ -58,32 +59,61 @@ final class EditorDatabaseVersionRegression {
                 checkDirect(mvc, fixture, requests, revision, opening, "ck", "23.4.1.1", null);
                 checkDirect(mvc, fixture, requests, revision, opening, "oracle", null, null);
 
-                int before = probes.get();
-                var cross = firstRequest(mvc, requests, opening.replace("\"isCross\":false", "\"isCross\":true"));
-                if (!"Apache Calcite".equals(cross.path("executionDialect").asText())
-                        || cross.has("databaseVersion") || cross.has("databaseCompatibilityLevel") || probes.get() != before)
-                    throw new AssertionError("Cross-source context read or exposed a physical source version: " + cross);
+                checkCross(mvc, requests, opening);
+                checkAccess(mvc, requests, opening, allowed);
 
-                allowed.set(false);
-                try {
-                    expectDenied(mvc, requests, opening);
-                    if (probes.get() != before) throw new AssertionError("Denied editor reached the database");
-                    allowed.set(true);
-                    duringRead = () -> allowed.set(false);
-                    expectDenied(mvc, requests, opening);
-                    if (probes.get() != before + 1) throw new AssertionError("Did not exercise revocation during the probe");
-                } finally {
-                    allowed.set(true);
-                    duringRead = () -> { };
+                String imported = opening.replace("\"type\":\"db\",", "");
+                for (var type : List.of(DatasourceType.API, DatasourceType.Excel, DatasourceType.ExcelRemote)) {
+                    fixture.connector = type.getType();
+                    fixture.engineType = "pg";
+                    checkObservation(mvc, requests, imported, "pg", "17.4", null);
+                    fixture.engineType = "sqlServer";
+                    checkObservation(mvc, requests, imported, "sqlServer", "16.0.4140.3", 160);
+                    checkObservation(mvc, requests, imported, "sqlServer", null, 120);
+                    checkObservation(mvc, requests, imported, "sqlServer", "16.0.4140.3", null);
+                    checkObservation(mvc, requests, imported, "sqlServer", null, null);
+                    checkCross(mvc, requests, imported);
                 }
+                duringRead = () -> fixture.engineRevision++;
+                try {
+                    expectDenied(mvc, requests, imported, "scope_changed");
+                } finally {
+                    duringRead = () -> {};
+                }
+                checkAccess(mvc, requests, imported, allowed);
             }
-            System.out.println("PASS both first model requests carry the actual single-source version, independent SQL Server compatibility, and explicit unknowns; cross-source and denied editors never probe");
+            System.out.println("PASS both first HTTP model requests reflect the native or import execution engine and independent SQL Server compatibility, including unknowns, cross-source isolation, revocation and concurrent engine changes");
         } finally {
             verifying = false;
             revision.set(savedRevision);
             fixture.connector = savedType;
+            fixture.engineType = "mysql";
             allowed.set(true);
             requests.clear();
+        }
+    }
+
+    private void checkCross(MockMvc mvc, List<JsonNode> requests, String opening) throws Exception {
+        int before = probes.get();
+        var cross = firstRequest(mvc, requests, opening.replace("\"isCross\":false", "\"isCross\":true"));
+        if (!"Apache Calcite".equals(cross.path("executionDialect").asText())
+                || cross.has("databaseVersion") || cross.has("databaseCompatibilityLevel") || probes.get() != before)
+            throw new AssertionError("Cross-source context read or exposed a database version: " + cross);
+    }
+
+    private void checkAccess(MockMvc mvc, List<JsonNode> requests, String opening, AtomicBoolean allowed) throws Exception {
+        int before = probes.get();
+        allowed.set(false);
+        try {
+            expectDenied(mvc, requests, opening, "forbidden");
+            if (probes.get() != before) throw new AssertionError("Denied editor reached the database");
+            allowed.set(true);
+            duringRead = () -> allowed.set(false);
+            expectDenied(mvc, requests, opening, "forbidden");
+            if (probes.get() != before + 1) throw new AssertionError("Did not exercise revocation during the probe");
+        } finally {
+            allowed.set(true);
+            duringRead = () -> { };
         }
     }
 
@@ -107,13 +137,13 @@ final class EditorDatabaseVersionRegression {
         }
     }
 
-    private static void expectDenied(MockMvc mvc, List<JsonNode> requests, String opening) throws Exception {
+    private static void expectDenied(MockMvc mvc, List<JsonNode> requests, String opening, String reason) throws Exception {
         requests.clear();
         try {
             mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(opening));
             throw new AssertionError("A denied datasource opened the editor");
         } catch (jakarta.servlet.ServletException denied) {
-            if (!(denied.getCause() instanceof AiErrors.Failure failure) || !"forbidden".equals(failure.safeCode())) throw denied;
+            if (!(denied.getCause() instanceof AiErrors.Failure failure) || !reason.equals(failure.safeCode())) throw denied;
         }
         if (!requests.isEmpty()) throw new AssertionError("Denied editor reached the model");
     }
@@ -122,17 +152,24 @@ final class EditorDatabaseVersionRegression {
                              String opening, String sourceType, String expectedVersion, Integer expectedLevel) throws Exception {
         fixture.connector = sourceType;
         revision.incrementAndGet();
+        checkObservation(mvc, requests, opening, sourceType, expectedVersion, expectedLevel);
+    }
+
+    private void checkObservation(MockMvc mvc, List<JsonNode> requests, String opening, String executionType,
+                                  String expectedVersion, Integer expectedLevel) throws Exception {
         version = expectedVersion;
         compatibilityLevel = expectedLevel;
         int before = probes.get();
         var context = firstRequest(mvc, requests, opening);
+        if (!DatasourceType.valueOf(executionType).getName().equals(context.path("executionDialect").asText()))
+            throw new AssertionError("Unexpected execution dialect: " + context);
         if (!JSON.valueToTree(expectedVersion).equals(context.path("databaseVersion")))
-            throw new AssertionError(sourceType + " databaseVersion: expected " + expectedVersion + ", got " + context.path("databaseVersion"));
-        if ("sqlServer".equals(sourceType)) {
+            throw new AssertionError(executionType + " databaseVersion: expected " + expectedVersion + ", got " + context.path("databaseVersion"));
+        if ("sqlServer".equals(executionType)) {
             if (!JSON.valueToTree(expectedLevel).equals(context.path("databaseCompatibilityLevel")))
                 throw new AssertionError("SQL Server compatibilityLevel: expected " + expectedLevel + ", got " + context.path("databaseCompatibilityLevel"));
         } else if (context.has("databaseCompatibilityLevel")) {
-            throw new AssertionError("Unexpected SQL Server compatibility in " + sourceType);
+            throw new AssertionError("Unexpected SQL Server compatibility in " + executionType);
         }
         if (probes.get() != before + 1) throw new AssertionError("Expected one authorized probe for this editor context");
     }
@@ -150,6 +187,7 @@ final class EditorDatabaseVersionRegression {
             if (!"COMPLETED".equals(run.path("status").asText()) || requests.size() != 1)
                 throw new AssertionError("Expected one model request with no tools executed: " + run);
             String system = requests.getFirst().at("/messages/0/content").asText();
+            if (system.contains("fixture-private-")) throw new AssertionError("Model received private engine metadata");
             for (String line : system.split("\n")) {
                 if (line.startsWith("{") && line.contains("\"executionDialect\"")) {
                     return JSON.readValue(line, ObjectNode.class);

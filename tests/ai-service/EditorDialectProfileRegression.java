@@ -8,6 +8,10 @@ import io.dataease.ai.engine.conversation.AiConversationScene;
 import io.dataease.ai.engine.conversation.AiConversationScene.Context;
 import io.dataease.ai.scene.sql.AiDatasetSqlScene;
 import io.dataease.ai.support.AiPromptResources;
+import io.dataease.ai.support.AiErrors;
+import io.dataease.dao.auto.entity.CoreDatasource;
+import io.dataease.datasource.manage.EngineManage;
+import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.ai.tool.datasource.DatasetSqlSemanticTools;
 import io.dataease.api.ai.conversation.AiConversationDtos.Open;
@@ -41,10 +45,16 @@ public final class EditorDialectProfileRegression {
         final AtomicInteger probes = new AtomicInteger();
         DatasourceType connector;
         DatasourceExecutionVersion version;
+        final CoreDatasource engine = new CoreDatasource();
+        boolean engineConfigured = true;
 
-        Source() { super(null, null, null, null); }
+        Source() {
+            super(null, null, null, null);
+            engine.setId(91L);
+        }
 
         @Override public Datasource resolve(String id) {
+            check("11".equals(id), "Metadata must stay on the selected datasource");
             return new Datasource(id, "Orders", "1", connector.getType());
         }
 
@@ -60,14 +70,33 @@ public final class EditorDialectProfileRegression {
             return version;
         }
 
+        @Override protected DatasourceExecutionVersion readEngineVersion(long id, String type, Consumer<DatasourceExecutionVersion> onPartial) {
+            check(id == 91 && type.equals(engine.getType()), "Expected the configured import engine");
+            probes.incrementAndGet();
+            return version;
+        }
+
         Editor open(AiConversationScene scene, String databaseVersion, Integer level, boolean cross) throws Exception {
             version = new DatasourceExecutionVersion(databaseVersion, level);
             int before = probes.get();
-            var request = scene.code().equals("dataset-sql") ? new Open(scene.code(), "11", "orders", "", null, null, cross)
-                    : JSON.readValue(CalcFieldRegression.opening().replace("\"isCross\":false", "\"isCross\":" + cross), Open.class);
+            var request = request(scene, cross);
             Context context = scene.resolve(request);
-            check(probes.get() == before + (cross ? 0 : 1), "Unexpected probe count while opening " + scene.code() + "/" + version);
-            return new Editor(scene, context, cross ? "Apache Calcite" : connector.getName());
+            boolean imported = DatasourceConfiguration.usesDeEngine(connector.getType());
+            int expected = cross || imported && !engineConfigured ? 0 : 1;
+            check(probes.get() == before + expected, "Unexpected probe count opening " + scene.code() + "/" + version);
+            String dialect = imported ? DatasourceType.valueOf(engine.getType()).getName() : connector.getName();
+            return new Editor(scene, context, cross ? "Apache Calcite" : dialect);
+        }
+
+        Open request(AiConversationScene scene, boolean cross) throws Exception {
+            if (scene.code().equals("dataset-sql")) return new Open(scene.code(), "11", "orders", "", null, null, cross);
+            var request = JSON.readValue(CalcFieldRegression.opening().replace("\"isCross\":false", "\"isCross\":" + cross), Open.class);
+            if (DatasourceConfiguration.usesDeEngine(connector.getType())) {
+                var table = request.calcField().dataset().getUnion().getFirst().getCurrentDs();
+                table.setType(null);
+                table.setInfo("{\"table\":\"AI_PROBE\",\"sql\":\"\"}");
+            }
+            return request;
         }
     }
 
@@ -124,11 +153,15 @@ public final class EditorDialectProfileRegression {
     public static void main(String[] args) throws Exception {
         new Translator().setMessageSource(new StaticMessageSource());
         var source = new Source();
-        var dialects = new AiQueryDialect(null, null);
+        var engine = new EngineManage() {
+            @Override public CoreDatasource deEngine() { return source.engineConfigured ? source.engine : null; }
+        };
+        var dialects = new AiQueryDialect(engine, null);
         var sql = new AiDatasetSqlScene(source, dialects, new DatasetSqlSemanticTools(source, null), null);
         var calc = new CalcFieldRegression().scene(source, dialects);
         try {
             for (var scene : List.<AiConversationScene>of(sql, calc)) {
+                imports(source, scene);
                 oracle(source, scene);
                 sqlServer(source, scene);
                 clickHouse(source, scene);
@@ -138,6 +171,69 @@ public final class EditorDialectProfileRegression {
         } finally {
             calc.close();
             source.closeVersionReaders();
+        }
+    }
+
+    private static void imports(Source source, AiConversationScene scene) throws Exception {
+        for (var type : List.of(DatasourceType.API, DatasourceType.Excel, DatasourceType.ExcelRemote)) {
+            source.connector = type;
+            source.engine.setType("sqlServer");
+            source.engine.setUpdateTime(1L);
+            var imported = source.open(scene, "16.0.4140.3", 160, false);
+            var partial = source.open(scene, null, 120, false);
+            var cross = source.open(scene, null, null, true);
+            check(hasFrom(imported.discover("GENERATE_SERIES", "compatibility"), "GENERATE_SERIES"), "Missing level 160 article");
+            check(partial.discover("兼容", "compatibility").contains("UNION ALL"), "Missing level 120 article");
+            check(imported.topics("*").contains("compatibility") && !cross.topics("*").contains("compatibility"),
+                    "Paged directory does not match the execution engine");
+            check(OFFSET_PAGE.matcher(imported.discover("OFFSET", "pagination")).find(), "Expected SQL Server 2012+ paging");
+            check(cross.discover("分页", "pagination").contains("Calcite"), "Expected bundled Calcite paging");
+
+            check(imported.discover("自然年月", "date").contains("CONVERT(char(7)"), "Expected SQL Server month expression");
+            if (scene instanceof AiDatasetSqlScene) {
+                var restored = JSON.readValue(JSON.writeValueAsString(imported.context()), Context.class);
+                check(imported.article("compatibility").equals(new Editor(scene, restored, imported.dialect()).article("compatibility")),
+                        "Restored SQL context lost its engine or observed version");
+            } else {
+                var result = JSON.readTree(scene.beginTurn(imported.context()).execute("propose_calc_field",
+                        Map.of("name", "Double price", "expression", "[Price] * 2", "deType", "2", "groupType", "q"),
+                        () -> {}, Long.MAX_VALUE));
+                check("DETAIL_PASS".equals(result.path("status").asText())
+                        && "[102] * 2".equals(result.path("boundExpression").asText()), "Imported formula lost its selected field");
+            }
+            source.engine.setUpdateTime(2L);
+            expectScopeChange(imported);
+            source.engine.setType("pg");
+            expectScopeChange(partial);
+            var postgres = source.open(scene, "17.4", null, false);
+            check(postgres.discover("自然年月", "date").contains("date_trunc"), "Expected PostgreSQL month expression");
+            check(cross.article("pagination").contains("Calcite"), "Changing the engine invalidated cross-source editing");
+        }
+        source.engineConfigured = false;
+        try {
+            if (scene instanceof AiDatasetSqlScene) {
+                var unconfigured = scene.resolve(source.request(scene, false));
+                check(unconfigured.instruction().contains("\"sqlGenerationSupported\":false"), "Unconfigured engine allowed SQL generation");
+            } else {
+                try {
+                    scene.resolve(source.request(scene, false));
+                    throw new AssertionError("Unconfigured engine allowed formula generation");
+                } catch (AiErrors.Failure failure) {
+                    check("calc_dialect_manual".equals(failure.safeCode()), "Missing manual-validation guidance");
+                }
+            }
+        } finally {
+            source.engineConfigured = true;
+        }
+        System.out.println("PASS " + scene.code() + " API/local/remote imports, versioned SQL Server and PostgreSQL articles, Calcite, engine replacement and unconfigured engine");
+    }
+
+    private static void expectScopeChange(Editor previous) throws Exception {
+        try {
+            previous.article("pagination");
+            throw new AssertionError("Reconfigured engine allowed a tool read in the previous context");
+        } catch (AiErrors.Failure failure) {
+            check("scope_changed".equals(failure.safeCode()), "Expected scope_changed");
         }
     }
 

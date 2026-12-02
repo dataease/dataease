@@ -76,6 +76,23 @@ final class CalcFieldRegression {
     private String columnPolicy = "";
     private final String formula = "[Price] * 2";
 
+    volatile String engineType = "mysql";
+    volatile long engineRevision = 1;
+
+    io.dataease.datasource.manage.EngineManage engine() {
+        return new io.dataease.datasource.manage.EngineManage() {
+            @Override public io.dataease.dao.auto.entity.CoreDatasource deEngine() {
+                var engine = new io.dataease.dao.auto.entity.CoreDatasource();
+                engine.setId(91L);
+                engine.setType(engineType);
+                engine.setUpdateTime(engineRevision);
+                engine.setName("fixture-private-engine");
+                engine.setConfiguration("fixture-private-configuration");
+                return engine;
+            }
+        };
+    }
+
     AiCalcFieldScene scene(AiDatasourceTools metadata) {
         return scene(metadata, null);
     }
@@ -261,13 +278,6 @@ final class CalcFieldRegression {
                         "", true, "BIGINT", "", List.of(new ValueReference("P", "source paid")))), 0);
             }
         };
-        var engine = new io.dataease.datasource.manage.EngineManage() {
-            @Override public io.dataease.dao.auto.entity.CoreDatasource getDeEngine() {
-                var source = new io.dataease.dao.auto.entity.CoreDatasource();
-                source.setType("mysql");
-                return source;
-            }
-        };
         ordersPlugin.setType("orders-plugin");
         ordersPlugin.setName("Orders");
         ordersPlugin.setAiSqlBaseDialect("calcite");
@@ -281,7 +291,7 @@ final class CalcFieldRegression {
             }
         };
         return new AiCalcFieldScene(metadata, access, preview, new DatasetSqlSemanticTools(metadata, registry),
-                registeredDialects == null ? new AiQueryDialect(engine, dialectRegistry) : registeredDialects);
+                registeredDialects == null ? new AiQueryDialect(engine(), dialectRegistry) : registeredDialects);
     }
 
     String respond(String mode, int step) throws Exception {
