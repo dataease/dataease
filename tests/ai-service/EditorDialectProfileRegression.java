@@ -11,6 +11,7 @@ import io.dataease.ai.support.AiPromptResources;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.dao.auto.entity.CoreDatasource;
 import io.dataease.datasource.manage.EngineManage;
+import io.dataease.extensions.datasource.vo.DatasourceAiTopic;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.ai.tool.datasource.DatasetSqlSemanticTools;
@@ -162,6 +163,7 @@ public final class EditorDialectProfileRegression {
     }
 
     public static void main(String[] args) throws Exception {
+        sharedStringLengthResources();
         new Translator().setMessageSource(new StaticMessageSource());
         var source = new Source();
         var engine = new EngineManage() {
@@ -172,6 +174,7 @@ public final class EditorDialectProfileRegression {
         var calc = new CalcFieldRegression().scene(source, dialects);
         try {
             for (var scene : List.<AiConversationScene>of(sql, calc)) {
+                stringLength(source, scene);
                 imports(source, scene);
                 oracle(source, scene);
                 sqlServer(source, scene);
@@ -183,6 +186,39 @@ public final class EditorDialectProfileRegression {
             calc.close();
             source.closeVersionReaders();
         }
+    }
+
+    private static void sharedStringLengthResources() throws Exception {
+        for (String adapter : List.of("mysql", "tidb")) {
+            String declaration = AiPromptResources.read("dialects/" + adapter + "/topics/string-length.md");
+            check("{{shared}}".equals(declaration), adapter + " must explicitly select the shared string-length guide");
+        }
+        String path = "dialects/shared/string-length.md";
+        var copies = EditorDialectProfileRegression.class.getClassLoader().getResources("ai/prompts/" + path);
+        check(java.util.Collections.list(copies).size() == 1, "Expected exactly one packaged string-length guide");
+        var topic = DatasourceAiTopic.parse("string-length", AiPromptResources.read(path));
+        check(topic.title().equals("文本字符数与字节数") && topic.whenToRead().contains("CHARACTER_LENGTH"),
+                "The shared guide must publish its original title and reading condition");
+    }
+
+    private static void stringLength(Source source, AiConversationScene scene) throws Exception {
+        for (var type : List.of(DatasourceType.mysql, DatasourceType.TiDB)) {
+            source.connector = type;
+            String version = type == DatasourceType.mysql ? "8.0.46" : "8.5.3";
+            var known = source.open(scene, version, null, false);
+            var unknown = source.open(scene, null, null, false);
+            String body = known.discover("字符数", "string-length");
+            check(unknown.discover("OCTET_LENGTH", "string-length").equals(body),
+                    type + " must retain the same length guide when the server version is unknown");
+            check(body.contains("CHAR_LENGTH('订单'), LENGTH('订单')` 返回 2 和 6")
+                            && body.contains("BIT_LENGTH('月')` 为 24") && body.contains("NULL"),
+                    type + " lost its utf8mb4 examples or NULL behavior");
+            var cross = source.open(scene, version, null, true);
+            check(!cross.topics("OCTET_LENGTH").contains("string-length") && "UNKNOWN_TOPIC".equals(
+                    cross.call("read_dialect_guide", Map.of("topic", "string-length")).path("status").asText()),
+                    "Cross-source Calcite exposed " + type + "'s length guide");
+        }
+        System.out.println("PASS " + scene.code() + " MySQL/TiDB string-length discovery, known/unknown versions and Calcite isolation");
     }
 
     private static void imports(Source source, AiConversationScene scene) throws Exception {

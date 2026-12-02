@@ -161,7 +161,9 @@ sequenceDiagram
 
 两个编辑器可以直接起草常规投影、筛选或算术。遇到专有函数、版本差异、容易产生歧义的运算，或已有校验反馈指向方言问题时，通过 `list_dialect_topics` 查询本次执行方言的目录。目录分页，仅返回 ID、标题和读取条件。模型用 `read_dialect_guide` 按 ID 取单篇正文。DataEase 的粒度、关联及参数等通用示例由 `read_sql_guide` 提供。
 
-在 [内置方言目录](../../core/core-backend/src/main/resources/ai/prompts/dialects) 的 `<执行引擎类型小写>/topics/<id>.md` 新增 UTF-8 文件即可发布一个专题。ID 以小写字母开头，可含小写字母、数字和短横线，最长 96 字符。首个非空行写 `# 标题`（最多 128 字符），下一非空行写 `> 何时读`（单行，最多 384 字符），随后写正文。每篇最多 8 KiB，函数的别名也可通过正文检索。已有按月 SQL 模板使用同方言目录的 `month-bucket.sql` 表达式，日期正文以 `{{month_bucket}}` 引用。 [MySQL 字符长度示例](../../core/core-backend/src/main/resources/ai/prompts/dialects/mysql/topics/string-length.md) · [方言回归](../../tests/ai-service/DatasetSqlDialectRegression.java)
+在 [内置方言目录](../../core/core-backend/src/main/resources/ai/prompts/dialects) 的 `<执行引擎类型小写>/topics/<id>.md` 新增 UTF-8 文件即可发布一个专题。ID 以小写字母开头，可含小写字母、数字和短横线，最长 96 字符。首个非空行写 `# 标题`（最多 128 字符），下一非空行写 `> 何时读`（单行，最多 384 字符），随后写正文。每篇最多 8 KiB，函数的别名也可通过正文检索。已有按月 SQL 模板使用同方言目录的 `month-bucket.sql` 表达式，日期正文以 `{{month_bucket}}` 引用。
+
+多个产品选用同一篇时，把完整 Markdown 放在 `shared/<id>.md`，选用它的产品在各自的 `topics/<id>.md` 中只写一行 `{{shared}}`。共享正文按当前产品的模板展开。产品已有的 `variants/<版本或兼容级别目录>/<id>.md` 继续覆盖同 ID 的基础专题。未命中版本条件时沿用该产品的基础专题。[字符长度共享正文](../../core/core-backend/src/main/resources/ai/prompts/dialects/shared/string-length.md) · [选用产品和资料基线](../../tests/ai-service/dialect-coverage/README.md#跨数据库复用专题) · [方言回归](../../tests/ai-service/EditorDialectProfileRegression.java)
 
 专题按离线阅读编写。把函数签名、版本条件和示例结果直接写在正文中。厂商手册链接及核对日期放在运行时资源目录之外的[资料对照表](../../tests/ai-service/dialect-coverage/README.md)。
 
