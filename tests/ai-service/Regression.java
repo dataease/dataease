@@ -176,6 +176,14 @@ public class Regression {
             rejects(() -> manage.save(c,true),"new model needs test proof");check(models.count()==0,"failed save rollback");
             c.setTestProof(manage.testProof(manage.candidate(c,true)));Model saved=manage.save(c,true);
             check(saved.enabled()&&saved.validated(),"tested model enabled on creation");
+            var sensitive = new io.dataease.ai.configuration.AiSensitiveConfigurationProvider(manage, access, keys);
+            check("synthetic-key".equals(JSON.readTree(sensitive.loadAuthorized(saved.id().toString())).get("apiKey").textValue()), "authorized saved model key");
+            permitted.set(false);
+            rejects(() -> sensitive.loadAuthorized(saved.id().toString()), "model key requires configuration authorization");
+            permitted.set(true);
+            rejects(() -> sensitive.loadAuthorized("-1"), "invalid model key id rejected");
+            rejects(() -> sensitive.loadAuthorized("not-an-id"), "malformed model key id rejected");
+            rejects(() -> sensitive.loadAuthorized("999999"), "unknown model key rejected");
             rejects(() -> manage.save(c,true),"stable ID INSERT rejects duplicate");check(models.count()==1,"no duplicate model");
             Candidate edit=new Candidate();edit.setId(saved.id());edit.setExpectedVersion(saved.rowVersion());edit.setExpectedConfigRevision(saved.configRevision());edit.setName("Renamed");edit.setProvider(saved.provider());edit.setBaseUrl(saved.baseUrl());edit.setModelIdentifier(saved.modelIdentifier());
             Model renamed=manage.save(edit,false);check(renamed.name().equals("Renamed"),"name-only edit without retest");
@@ -204,6 +212,7 @@ public class Regression {
             Model before=manage.detail(saved.id());manage.action(saved.id(),new ModelAction(before.rowVersion(),null,null),true);
             check(models.findById(saved.id()).orElseThrow().getDeletedAt()!=null,"deleted ID tombstone");
             check(models.findById(saved.id()).orElseThrow().getKeyEnvelope()==null,"deleted key cleared");
+            rejects(() -> sensitive.loadAuthorized(saved.id().toString()), "deleted model key rejected");
             rejects(() -> manage.save(c,true),"old create cannot resurrect deleted ID");
             Draft next=manage.draft();c.setId(next.id());c.setDraftHandle(next.draftHandle());c.setName("Renamed");c.setTestProof(manage.testProof(manage.candidate(c,true)));manage.save(c,true);
             check(models.count()==2,"soft delete releases name but preserves ID");

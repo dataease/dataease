@@ -91,6 +91,14 @@ public class SensitiveRegression {
             }));
             Regression.check(decrypt(server.reveal(new SensitiveApi.Request("sync-allowed", SecretType.SYNC_PASSWORD, "current-user-password", encoded)), key).equals("sync-synthetic"));
             Regression.denied(() -> server.reveal(new SensitiveApi.Request("other-org", SecretType.SYNC_PASSWORD, "current-user-password", encoded)));
+            Regression.inject(server, "providers", List.of(new SensitiveConfigurationProvider() {
+                public String resourceKind() { return "AI_MODEL"; }
+                public String loadAuthorized(String id) { if (!"101".equals(id)) throw new io.dataease.exception.DEException(403, "denied"); return "{\"apiKey\":\"synthetic-ai-key\"}"; }
+            }));
+            var aiRequest = new SensitiveApi.Request("101", SecretType.AI_MODEL_API_KEY, "current-user-password", encoded);
+            Regression.check(decrypt(server.reveal(aiRequest), key).equals("synthetic-ai-key"));
+            Regression.denied(() -> server.reveal(new SensitiveApi.Request("101", SecretType.AI_MODEL_API_KEY, "wrong-password", encoded)));
+            Regression.denied(() -> server.reveal(new SensitiveApi.Request("102", SecretType.AI_MODEL_API_KEY, "current-user-password", encoded)));
             Regression.denied(() -> server.reveal(new SensitiveApi.Request("101", SecretType.ENGINE_PASSWORD, "current-user-password", encoded)));
             verifier.engineAllowed = true;
             var engine = new CoreDeEngine(); engine.setConfiguration("{\"password\":\"engine-synthetic\"}");

@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { readFileSync } from 'node:fs'
+import { createCipheriv, randomBytes } from 'node:crypto'
 
 const productRadioRule = readFileSync(
   new URL('../../../core/core-frontend/src/style/index.less', import.meta.url),
@@ -128,6 +129,20 @@ test.beforeEach(async ({ page }) => {
       const term = url.searchParams.get('search') || ''
       const items = state.models.filter((m) => (m.name + m.modelIdentifier).includes(term))
       result = { items, total: items.length }
+    } else if (path === '/sensitive/reveal') {
+      if (body.password !== 'synthetic-password') {
+        await route.fulfill({ status: 403, json: {} })
+        return
+      }
+      const iv = randomBytes(12)
+      const cipher = createCipheriv('aes-256-gcm', Buffer.from(body.responseKey, 'base64'), iv)
+      cipher.setAAD(Buffer.from('dataease:sensitive-reveal:v1'))
+      const encrypted = Buffer.concat([
+        cipher.update('saved-synthetic-key', 'utf8'),
+        cipher.final(),
+        cipher.getAuthTag()
+      ])
+      result = { iv: iv.toString('base64'), ciphertext: encrypted.toString('base64') }
     } else if (path === '/ai/org-policies') {
       const term = url.searchParams.get('search') || ''
       const items = state.orgs.filter((o) => o.name.includes(term))
@@ -231,6 +246,9 @@ test('编辑留空密钥，改名直接保存；请求不带旧密钥', async ({
     .click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByPlaceholder('留空保留原密钥')).toHaveValue('')
+  await dialog.getByPlaceholder('留空保留原密钥').focus()
+  await dialog.getByPlaceholder('留空保留原密钥').blur()
+  await expect(dialog.getByText('请输入 API Key', { exact: true })).toHaveCount(0)
   await dialog.getByPlaceholder('例如：通用分析模型').fill('通用模型改名')
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(dialog).not.toBeVisible()
@@ -238,6 +256,109 @@ test('编辑留空密钥，改名直接保存；请求不带旧密钥', async ({
   expect(save.body.apiKey).toBe('')
   expect(save.body.testProof).toBeUndefined()
   expect(save.body.expectedVersion).toBe(0)
+})
+
+test('编辑模型查看已保存密钥需要验证，且不会修改表单', async ({ page }) => {
+  await page
+    .getByRole('row')
+    .filter({ hasText: '通用模型' })
+    .getByRole('button', { name: '编辑', exact: true })
+    .click()
+  const editor = page.getByRole('dialog', { name: '编辑模型' })
+  const key = editor.getByPlaceholder('留空保留原密钥')
+  await expect(editor.getByRole('button', { name: '查看已保存值' })).toHaveCount(0)
+  await key.locator('..').locator('.ed-input__password').click()
+  const reveal = page.getByRole('dialog', { name: '查看模型 API Key' })
+  await expect(
+    reveal.getByText('请输入当前用户的密码，验证后可查看此模型已保存的 API Key。')
+  ).toBeVisible()
+  await reveal.getByLabel('当前用户密码').fill('incorrect')
+  await reveal.getByRole('button', { name: '验证并查看' }).click()
+  await expect(reveal.getByText(/无法查看/)).toBeVisible()
+  await expect(reveal.getByText('saved-synthetic-key')).toHaveCount(0)
+  await reveal.getByLabel('当前用户密码').fill('synthetic-password')
+  await reveal.getByRole('button', { name: '验证并查看' }).click()
+  await expect(reveal.getByText('saved-synthetic-key')).toBeVisible()
+  expect(requests.filter((r) => r.path === '/sensitive/reveal').at(-1).body).toMatchObject({
+    resourceId: '1001',
+    secretType: 'AI_MODEL_API_KEY'
+  })
+  await reveal.getByRole('button', { name: '关闭' }).click()
+  await expect(key).toHaveValue('')
+  await key.locator('..').locator('.ed-input__password').click()
+  await expect(reveal.getByText('saved-synthetic-key')).toHaveCount(0)
+  await expect(reveal.getByLabel('当前用户密码')).toHaveValue('')
+  await reveal.getByRole('button', { name: '关闭' }).click()
+  await editor.getByPlaceholder('例如：通用分析模型').fill('更名')
+  await editor.getByRole('button', { name: '保存', exact: true }).click()
+  expect(requests.find((r) => r.method === 'POST' && r.path === '/ai/models/1001').body.apiKey).toBe(
+    ''
+  )
+})
+
+test('编辑模型时新输入的六颗星按本地密钥显隐', async ({ page }) => {
+  await page
+    .getByRole('row')
+    .filter({ hasText: '通用模型' })
+    .getByRole('button', { name: '编辑', exact: true })
+    .click()
+  const editor = page.getByRole('dialog', { name: '编辑模型' })
+  const key = editor.getByPlaceholder('留空保留原密钥')
+  await key.fill('******')
+  await key.locator('..').locator('.ed-input__password').click()
+  await expect(key).toHaveAttribute('type', 'text')
+  await expect(page.getByRole('dialog', { name: '查看模型 API Key' })).toHaveCount(0)
+})
+
+test('手动模型标识必填提示使用本地化文案', async ({ page }) => {
+  const dialog = await openNew(page)
+  await dialog.getByRole('button', { name: '手动输入', exact: true }).click()
+  const identifier = dialog.getByPlaceholder('请输入模型标识')
+  await identifier.fill('example')
+  await identifier.clear()
+  await identifier.blur()
+  await expect(dialog.locator('.ai-identifier-field .ed-form-item__error')).toHaveText(
+    '请输入模型标识'
+  )
+  await expect(dialog.locator('.ai-identifier-field .ed-form-item__error')).toHaveCSS(
+    'font-size',
+    '12px'
+  )
+  await expect(dialog.locator('.ai-identifier-field .ed-form-item__error')).toHaveCSS(
+    'line-height',
+    '14px'
+  )
+  await identifier.fill('   ')
+  await identifier.blur()
+  await expect(dialog.locator('.ai-identifier-field .ed-form-item__error')).toHaveText(
+    '请输入模型标识'
+  )
+  await identifier.fill('example')
+  await identifier.blur()
+  await expect(dialog.locator('.ai-identifier-field .ed-form-item__error')).toHaveCount(0)
+})
+
+test('模型必填字段使用本地化校验提示和 12px 字号', async ({ page }) => {
+  const dialog = await openNew(page)
+  for (const [placeholder, message] of [
+    ['例如：通用分析模型', '请输入模型名称'],
+    ['https://api.example.com/v1', '请输入接口地址'],
+    ['请输入 API Key', '请输入 API Key']
+  ]) {
+    const input = dialog.getByPlaceholder(placeholder)
+    await input.fill(' ')
+    await input.clear()
+    await input.blur()
+    const error = input.locator('xpath=ancestor::div[contains(@class,"ed-form-item")]').locator(
+      '.ed-form-item__error'
+    )
+    await expect(error).toHaveText(message)
+    await expect(error).toHaveCSS('font-size', '12px')
+    await expect(error).toHaveCSS('line-height', '14px')
+    await input.fill(placeholder === 'https://api.example.com/v1' ? 'https://mock.invalid/v1' : 'test')
+    await input.blur()
+    await expect(error).toHaveCount(0)
+  }
 })
 
 test('同连接刷新失败保留列表，过期测试响应不能恢复资格', async ({ page }) => {
