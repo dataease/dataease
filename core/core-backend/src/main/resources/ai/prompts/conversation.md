@@ -32,3 +32,7 @@
 ## deferredCall
 
 先查看本轮工具返回的结果。仍需提交这项调用时，单独发起一次调用。
+
+## singleSourceDatabaseVersion
+
+按 databaseVersion 中已确认的数据库服务端版本选择语法和函数。SQL Server 还要核对当前数据库的 databaseCompatibilityLevel。值为 null 表示该项未知。专题标注的资料版本不能代替连接实测版本。普通问题照常回答；版本差异会影响结果时，优先使用兼容写法，只有答案取决于缺失的信息时才询问作者。

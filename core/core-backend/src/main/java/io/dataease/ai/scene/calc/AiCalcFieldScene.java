@@ -86,9 +86,11 @@ public class AiCalcFieldScene implements AiConversationScene {
         var tableMeanings = semantics.tables();
         // This is the author-selected editor text, including unfinished input. Only tool candidates execute.
         String basis = Objects.toString(editor.sql(), "");
-        String instruction = INSTRUCTION + "\n" + AiToolProtocol.result(Map.of(
+        var context = new LinkedHashMap<String, Object>(Map.of(
                 "executionDialect", dialect.displayName(), "dialectReferenceAvailable", dialect.supported(), "fields", fields.projection,
                 "tables", tableMeanings, "currentExpression", basis));
+        String guidance = metadata.addEditorDatabaseVersion(context, resource, isCross);
+        String instruction = INSTRUCTION + guidance + "\n" + AiToolProtocol.result(context);
         String snapshot = CalcFieldCanvas.json(draft);
         // Bind every physical source revision. Discard the metadata caches after this open operation.
         var sources = canvas.sources.values().stream()

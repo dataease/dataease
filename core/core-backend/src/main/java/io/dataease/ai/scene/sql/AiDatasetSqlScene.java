@@ -106,10 +106,12 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         var dialect = dialects.resolve(source.type(), isCross);
         String connector = isCross || DatasourceConfiguration.usesDeEngine(source.type())
                 ? dialects.connectorName(source.type()) : dialect.displayName();
-        String instruction = INSTRUCTION + "\n" + JsonUtil.toJSONString(Map.of(
+        var context = new java.util.LinkedHashMap<String, Object>(Map.of(
                 "resourceName", Objects.toString(source.name(), ""), "sourceConnector", connector,
                 "executionDialect", dialect.displayName(), "dialectReferenceAvailable", dialect.supported(),
                 "sqlGenerationSupported", dialect.canGenerateDraft(), "sqlBasis", sql));
+        String guidance = metadata.addEditorDatabaseVersion(context, source, isCross);
+        String instruction = INSTRUCTION + guidance + "\n" + JsonUtil.toJSONString(context);
         String revision = variableDialect(source.type(), isCross) ? source.revision() + ":" + dialect.fingerprint() : source.revision();
         return new Context(source.id(), source.name(), revision, instruction, null, isCross);
     }

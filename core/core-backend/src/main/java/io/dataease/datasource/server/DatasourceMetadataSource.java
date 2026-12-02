@@ -3,6 +3,8 @@ package io.dataease.datasource.server;
 import io.dataease.constant.AuthEnum;
 import io.dataease.constant.SQLConstants;
 import io.dataease.datasource.provider.CalciteProvider;
+import io.dataease.datasource.provider.DatasourceExecutionVersion;
+import io.dataease.datasource.provider.EsProvider;
 import io.dataease.datasource.provider.PhysicalTableCatalog;
 import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
 import io.dataease.extensions.datasource.factory.ProviderFactory;
@@ -46,6 +48,23 @@ public class DatasourceMetadataSource {
         return nodes != null && nodes.stream().anyMatch(node ->
                 (!node.isOrgRoot() && Boolean.TRUE.equals(node.getLeaf()) && Objects.equals(node.getId(), datasourceId))
                         || contains(node.getChildren(), datasourceId));
+    }
+
+    public DatasourceExecutionVersion executionVersion(long id, String expectedType) {
+        var source = datasource(id);
+        String type = source.getType();
+        if (!type.equals(expectedType) || DatasourceConfiguration.usesDeEngine(type)) {
+            return DatasourceExecutionVersion.unknown();
+        }
+        if (ProviderFactory.isCalciteDatasource(type) && ProviderFactory.getProvider(type) instanceof CalciteProvider jdbc) {
+            return jdbc.executionVersion(id, type);
+        }
+        if ("es".equals(type) && ProviderFactory.getProvider(type) instanceof EsProvider elastic) {
+            var schema = new DatasourceSchemaDTO();
+            BeanUtils.copyBean(schema, source);
+            return elastic.executionVersion(schema);
+        }
+        return DatasourceExecutionVersion.unknown();
     }
 
     public PhysicalTableCatalog openCatalog(long id) {

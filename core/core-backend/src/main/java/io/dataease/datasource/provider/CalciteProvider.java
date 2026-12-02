@@ -156,6 +156,18 @@ public class CalciteProvider extends Provider {
         return sql.toString();
     }
 
+    public DatasourceExecutionVersion executionVersion(long id, String type) {
+        // Their JDBC metadata reports protocol compatibility. Avoid opening a connection solely for that.
+        if (Set.of("mongo", "kingbase", "gaussdb").contains(type)) {
+            return DatasourceExecutionVersion.unknown();
+        }
+        try (Connection connection = getConnectionFromPool(id)) {
+            return DatasourceExecutionVersion.readJdbc(connection, type);
+        } catch (SQLException | DEException unavailable) {
+            return DatasourceExecutionVersion.unknown();
+        }
+    }
+
     /**
      * 根据实际执行引擎和数据库版本判断是否可下推箱线图统计 SQL。
      * 跨数据源查询由内置 Calcite 执行，可直接使用窗口函数；单数据源查询读取 JDBC 版本后按保守白名单判断。
