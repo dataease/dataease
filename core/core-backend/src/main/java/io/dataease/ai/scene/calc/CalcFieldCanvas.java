@@ -22,12 +22,15 @@ final class CalcFieldCanvas {
     private final AiDatasourceTools metadata;
     boolean hasDraftSql;
     private final AiDatasourceTools.Scope scope;
+    private final boolean directElasticsearch;
     final Map<String, AiDatasourceTools.Scope> sources = new LinkedHashMap<>();
 
-    CalcFieldCanvas(AiDatasourceTools metadata, AiDatasourceTools.Scope scope, AiSqlStaticValidator sqlValidator, String dialect) {
+    CalcFieldCanvas(AiDatasourceTools metadata, AiDatasourceTools.Datasource resource, boolean isCross,
+                    AiSqlStaticValidator sqlValidator, String dialect) {
         this.metadata = metadata;
         this.sqlValidator = sqlValidator;
-        this.scope = scope;
+        this.scope = AiDatasourceTools.Scope.editor(resource.id(), resource.revision(), isCross);
+        this.directElasticsearch = !isCross && "es".equalsIgnoreCase(resource.type());
         this.dialect = dialect;
         sources.put(scope.resourceId(), scope);
     }
@@ -51,7 +54,10 @@ final class CalcFieldCanvas {
         var table = node.getCurrentDs();
         if (table == null) throw AiErrors.error("invalid");
         boolean sql = "sql".equalsIgnoreCase(table.getType());
-        if (!sql && !"db".equalsIgnoreCase(table.getType())) throw AiErrors.error("calc_canvas_manual");
+        // EsProvider lists physical indices as "es". Native ES SQL supports a single index pattern.
+        boolean index = directElasticsearch && "es".equalsIgnoreCase(table.getType())
+                && parent == null && (node.getChildrenDs() == null || node.getChildrenDs().isEmpty());
+        if (!sql && !index && !"db".equalsIgnoreCase(table.getType())) throw AiErrors.error("calc_canvas_manual");
         String id = String.valueOf(table.getDatasourceId());
         if ((parent == null || !scope.isCross()) && !scope.resourceId().equals(id)) throw AiErrors.error("scope_changed");
         var source = sources.computeIfAbsent(id, key -> {
