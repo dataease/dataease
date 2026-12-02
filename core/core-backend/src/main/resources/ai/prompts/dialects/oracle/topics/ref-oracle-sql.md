@@ -68,9 +68,11 @@
 
 `( ERROR | NULL ) ON ERROR`
 
-Oracle 19c 默认返回 VARCHAR2(4000)。需要更长的文本结果时可指定 `RETURNING CLOB`，返回二进制结果可指定 `RETURNING BLOB`。
+Oracle 19c 起支持此函数。默认返回 VARCHAR2(4000)。需要更长的文本结果时可指定 `RETURNING CLOB`，返回二进制结果可指定 `RETURNING BLOB`。
 
 ### JSON_SERIALIZE
+
+Oracle 19c 起支持此函数，用于将 JSON 序列化为文本或 UTF-8 编码的 BLOB。
 
 `JSON_SERIALIZE "(" ( expr ) [ JSON_returning_clause ] [ PRETTY ] [ ASCII ] [ TRUNCATE ] [ { NULL | ERROR | EMPTY { ARRAY | OBJECT} } ON ERROR ")"`
 

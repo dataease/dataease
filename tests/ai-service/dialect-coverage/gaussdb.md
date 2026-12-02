@@ -40,4 +40,4 @@ ORDER BY p.proname, p.oid
 
 通过正式的方言解析、目录和正文工具分 10 页读取全部 77 篇。按自然年月、DATE_TRUNC、DISTINCT ON、hll_add_agg、TIMESTAMPDIFF、数组下标、PREDICT BY、jsonb_exists_all、textlen、pg_collation_for 和 tstzrange 逐一检索并读取对应写法。切换到跨源时，GaussDB 专用的 HLL 聚合和 SELECT 子句专题均返回 Calcite 的 UNKNOWN_TOPIC。另查 11 个退役专题 ID，并检索 8 个运维或动态执行签名，业务目录均未返回对应正文。上述检查使用本地 Java 工具调用。
 
-待接入 GaussDB 集中式 8.x 的 PG 兼容模式实例。已用 openGauss 5.0.0 A 模式执行跨年月汇总、窗口与公式作为实测对照；此实例不计入 PG 模式验收。本表中的 SQL 和表达式结果按官方资料与合成样例标明预期，实际版本、部署和兼容模式、结果值、计算字段绑定后的数据库预览均待实测。H2 或 PostgreSQL 上执行相似语法无法核准这些差异。
+已用 openGauss 5.0.0 A 模式执行跨年月汇总、窗口和计算字段预览。告诉 SQL 助手当前连接为 A 模式后，真实模型读取 `connection` 专题，说明 DE 按 PostgreSQL 生成，给出的筛选 SQL 原样运行返回 2025-01-02 和金额 25。商业 GaussDB 集中式 8.x 仍需对应实例核对本表中的签名、样例结果和字段绑定后的预览，尤其是 PostgreSQL 兼容附表的待核项。
