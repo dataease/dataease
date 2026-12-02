@@ -3,7 +3,8 @@
 > 计算日期边界、日期差、时间桶、年周日、偏移量或构建时间戳。
 
 ```sql
-SELECT DATEDIFF(day, CAST('2024-12-31T23:59:59' AS datetime2), CAST('2025-01-01' AS datetime2)), EOMONTH(CAST('20240210' AS date))
+SELECT DATEDIFF(day, CAST('2024-12-31T23:59:59' AS datetime2), CAST('2025-01-01' AS datetime2)) AS day_boundaries,
+       EOMONTH(CAST('20240210' AS date)) AS month_end
 ```
 
 结果为 1 和 2024-02-29。DATEDIFF 数边界，未要求两个时间相隔完整一天。
@@ -160,4 +161,4 @@ SWITCHOFFSET 改变偏移同时保留同一瞬间。TODATETIMEOFFSET 给本地�
 
 ## AT TIME ZONE
 
-日期时间 AT TIME ZONE 时区名返回 datetimeoffset。无偏移输入按该区本地时间解释；含偏移输入转换到目标区。夏令时的跳过、重复区间按时区规则处理。示例 `SELECT CAST('20250101' AS datetime2) AT TIME ZONE 'UTC'` 得到零偏移。
+日期时间 AT TIME ZONE 时区名返回 datetimeoffset。无偏移输入按该区本地时间解释；含偏移输入转换到目标区。夏令时的跳过、重复区间按时区规则处理。示例 `SELECT CAST('20250101' AS datetime2) AT TIME ZONE 'UTC' AS utc_time` 得到零偏移。

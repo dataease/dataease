@@ -3,7 +3,9 @@
 > 转换失败返回空值、处理多分支、判断数值、挑最大/最小或替换空白。
 
 ```sql
-SELECT TRY_CONVERT(int,N'bad'), ISNULL(CAST(NULL AS varchar(2)), 'abcd'), GREATEST(3,NULL,5)
+SELECT TRY_CONVERT(int,N'bad') AS bad_integer,
+       ISNULL(CAST(NULL AS varchar(2)), 'abcd') AS truncated,
+       GREATEST(3,NULL,5) AS max_value
 ```
 
 应得 NULL、ab、5。ISNULL 替换值按首参数长度发生截断。

@@ -3,10 +3,12 @@
 > 用 GENERATE_SERIES 生成数值序列，解释图节点、图边、已配置行集或 XML 文档句柄时读。
 
 ```sql
-SELECT value FROM GENERATE_SERIES(2, 6, 2) ORDER BY value
+SELECT value
+FROM GENERATE_SERIES(2, 6, 2)
+ORDER BY value OFFSET 0 ROWS
 ```
 
-在 SQL Server 2022 起或支持此函数的 Azure SQL 上，以上查询返回 2、4、6。图对象 ID 只对已有图表有意义。OPENXML 要求同一会话预先存在文档句柄，普通 XML 字段直接用 nodes()。
+在 SQL Server 2022 起或支持此函数的 Azure SQL 上，以上查询返回 2、4、6。DE 数据集预览会在查询外再套一层 SELECT。在这里保留 OFFSET 0 ROWS，单写 ORDER BY 会使预览报错。图对象 ID 只对已有图表有意义。OPENXML 要求同一会话预先存在文档句柄，普通 XML 字段直接用 nodes()。
 
 ## EDGE_ID_FROM_PARTS
 

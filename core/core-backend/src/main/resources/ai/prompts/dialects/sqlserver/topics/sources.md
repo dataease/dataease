@@ -5,7 +5,9 @@
 当前库兼容级别未确认或低于 160 时，固定短序列可用 UNION ALL：
 
 ```sql
-SELECT 2 AS value UNION ALL SELECT 4 UNION ALL SELECT 6 ORDER BY value
+SELECT TOP 3 s.value
+FROM (SELECT 2 AS value UNION ALL SELECT 4 UNION ALL SELECT 6) AS s
+ORDER BY s.value
 ```
 
 返回 2、4、6。图对象 ID 只对支持图功能并已有相应图表的数据库有意义。OPENXML 要求同一会话预先存在文档句柄，普通 XML 字段直接用 nodes()。

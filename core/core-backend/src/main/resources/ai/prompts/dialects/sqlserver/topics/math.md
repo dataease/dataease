@@ -3,7 +3,9 @@
 > 计算绝对值、舍入截断、角度、指数、随机数或位标志。
 
 ```sql
-SELECT ROUND(12.55,1), ROUND(12.55,1,1), GET_BIT(6,1)
+SELECT ROUND(12.55,1) AS rounded,
+       ROUND(12.55,1,1) AS truncated,
+       GET_BIT(6,1) AS bit_value
 ```
 
 结果为 12.60、12.50 和 1。整数除法要先提升实参精度。

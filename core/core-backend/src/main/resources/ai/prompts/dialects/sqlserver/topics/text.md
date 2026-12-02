@@ -3,7 +3,9 @@
 > 字符长度、查找、模式匹配、编码、拼接、截断或拆分文本。
 
 ```sql
-SELECT LEN(N'abc '), DATALENGTH(N'abc '), CHARINDEX(N'b',N'abc')
+SELECT LEN(N'abc ') AS len_no_trailing,
+       DATALENGTH(N'abc ') AS byte_length,
+       CHARINDEX(N'b',N'abc') AS position_b
 ```
 
 结果为 3、8、2。字符位置从 1 开始，比较受排序规则影响。
