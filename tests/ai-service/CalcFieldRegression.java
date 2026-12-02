@@ -1168,6 +1168,37 @@ final class CalcFieldRegression {
         previewMode = "";
     }
 
+    void verifyElasticsearchIndex(MockMvc mvc, String opening) throws Exception {
+        String index = opening.replace("\"type\":\"db\"", "\"type\":\"es\"");
+        expectManualValidation(mvc, index, "calc_canvas_manual");
+        connector = "es";
+        try {
+            expectManualValidation(mvc, index.replace("\"isCross\":false", "\"isCross\":true"), "calc_canvas_manual");
+            var joined = (com.fasterxml.jackson.databind.node.ObjectNode) JSON.readTree(index);
+            var root = (com.fasterxml.jackson.databind.node.ObjectNode) joined.at("/calcField/dataset/union/0");
+            root.putArray("childrenDs").addObject();
+            expectManualValidation(mvc, joined.toString(), "calc_canvas_manual");
+            expectDenied(mvc, index.replace("\"originName\":\"ID\"", "\"originName\":\"UNKNOWN\""));
+            var savedIndex = (com.fasterxml.jackson.databind.node.ObjectNode) JSON.readTree(index);
+            var dataset = (com.fasterxml.jackson.databind.node.ObjectNode) savedIndex.at("/calcField/dataset");
+            dataset.put("id", "42");
+            savedDataset = JSON.treeToValue(dataset, DatasetGroupInfoDTO.class);
+            savedDataset.setNodeType("dataset");
+            for (String input : List.of(index, savedIndex.toString(), opening)) {
+                var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                        .content(input)).andReturn().getResponse().getContentAsByteArray());
+                if (!session.hasNonNull("sessionId")) throw new AssertionError("Elasticsearch index did not open: " + session);
+                mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            }
+            writable.set(false);
+            expectDenied(mvc, savedIndex.toString());
+        } finally {
+            writable.set(true);
+            savedDataset = null;
+            connector = "mysql";
+        }
+    }
+
     private void verifyDialects(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening) throws Exception {
         requests.clear();
         mode.set("unsupported-dialect");
@@ -1175,6 +1206,7 @@ final class CalcFieldRegression {
         mode.set("calc-mysql");
         expectManualValidation(mvc, opening.replace("\"resourceId\":\"11\"", "\"resourceId\":\"\""), "calc_canvas_manual");
         expectManualValidation(mvc, opening.replace("\"type\":\"db\"", "\"type\":\"Excel\""), "calc_canvas_manual");
+        verifyElasticsearchIndex(mvc, opening);
         var noTables = JSON.readValue(opening, com.fasterxml.jackson.databind.node.ObjectNode.class);
         ((com.fasterxml.jackson.databind.node.ObjectNode) noTables.at("/calcField/dataset")).putArray("union");
         expectManualValidation(mvc, noTables.toString(), "calc_canvas_manual");
