@@ -8,9 +8,12 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 import static io.dataease.ai.ToolConversationRegression.JSON;
 import static io.dataease.ai.ToolConversationRegression.start;
@@ -26,10 +29,13 @@ final class EditorDatabaseVersionRegression {
     private volatile Integer compatibilityLevel;
     private volatile Runnable duringRead = () -> { };
 
-    DatasourceExecutionVersion read(long id, String expectedType, String connector) {
+    DatasourceExecutionVersion read(long id, String expectedType, String connector, Consumer<DatasourceExecutionVersion> onPartial) {
         if (!verifying) return DatasourceExecutionVersion.unknown();
         if (id != 11 || !expectedType.equals(connector)) throw new AssertionError("Unexpected version probe target");
         probes.incrementAndGet();
+        if ("sqlServer".equals(connector) && version != null) {
+            onPartial.accept(new DatasourceExecutionVersion(version, null));
+        }
         duringRead.run();
         return new DatasourceExecutionVersion(version, compatibilityLevel);
     }
@@ -44,6 +50,8 @@ final class EditorDatabaseVersionRegression {
                 checkDirect(mvc, fixture, requests, revision, opening, "sqlServer", "16.0.5000.1", 120);
                 checkDirect(mvc, fixture, requests, revision, opening, "sqlServer", "16.0.5000.1", null);
                 checkDirect(mvc, fixture, requests, revision, opening, "sqlServer", null, 160);
+                checkCompatibilityTimeout(mvc, fixture, requests, revision, opening);
+                checkDirect(mvc, fixture, requests, revision, opening, "sqlServer", null, null);
                 checkDirect(mvc, fixture, requests, revision, opening, "oracle", "11.2.0.4", null);
                 checkDirect(mvc, fixture, requests, revision, opening, "oracle", "19.23.0.0", null);
                 checkDirect(mvc, fixture, requests, revision, opening, "ck", "23.3.1.1", null);
@@ -76,6 +84,26 @@ final class EditorDatabaseVersionRegression {
             fixture.connector = savedType;
             allowed.set(true);
             requests.clear();
+        }
+    }
+
+    private void checkCompatibilityTimeout(MockMvc mvc, CalcFieldRegression fixture, List<JsonNode> requests,
+                                           AtomicLong revision, String opening) throws Exception {
+        var cancelled = new CountDownLatch(1);
+        duringRead = () -> {
+            try {
+                new CountDownLatch(1).await(8, TimeUnit.SECONDS);
+                throw new AssertionError("SQL Server compatibility probe exceeded the editor deadline");
+            } catch (InterruptedException deadline) {
+                cancelled.countDown();
+                Thread.currentThread().interrupt();
+            }
+        };
+        try {
+            checkDirect(mvc, fixture, requests, revision, opening, "sqlServer", "16.0.5000.1", null);
+            if (!cancelled.await(2, TimeUnit.SECONDS)) throw new AssertionError("Timed-out compatibility probe was not cancelled");
+        } finally {
+            duringRead = () -> { };
         }
     }
 

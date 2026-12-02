@@ -509,8 +509,9 @@ public final class ToolConversationRegression {
                 }
             };
             var metadata = new AiDatasourceTools(datasource, beans.getBeanProvider(InteractiveAuthApi.class), dialogueAccess, new CorePermissionManage()) {
-                @Override protected DatasourceExecutionVersion readExecutionVersion(long id, String expectedType) {
-                    return databaseVersions.read(id, expectedType, calculated.connector);
+                @Override protected DatasourceExecutionVersion readExecutionVersion(long id, String expectedType,
+                        java.util.function.Consumer<DatasourceExecutionVersion> onPartial) {
+                    return databaseVersions.read(id, expectedType, calculated.connector, onPartial);
                 }
                 @Override protected io.dataease.datasource.provider.PhysicalTableCatalog openCatalog(long id) {
                     var request = new DatasetTableDTO(); request.setDatasourceId(id);
