@@ -1,12 +1,16 @@
 <script setup lang="ts">
-import { computed, h, onMounted, ref, watch, type ComponentPublicInstance, type VNode } from 'vue'
-import { useResizeObserver } from '@vueuse/core'
-import { ArrowDown, CaretBottom, Operation } from '@element-plus/icons-vue'
+import { computed, h, onMounted, ref, watch, type VNode } from 'vue'
+import { CaretBottom, Operation } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, ElScrollbar } from 'element-plus-secondary'
+import { Icon } from '@/components/icon-custom'
+import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
+import icon_syncPlayRound_outlined from '@/assets/svg/icon_sync-play-round_outlined.svg'
+import icon_more_outlined from '@/assets/svg/icon_more_outlined.svg'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import ModelEditor from './ModelEditor.vue'
 import UsageSettings from './UsageSettings.vue'
+import SettingPageHeader from '@/views/system/common/SettingPageHeader.vue'
 import {
   aiFailureKey,
   getAiSettings,
@@ -40,15 +44,6 @@ const busy = ref(false)
 const editor = ref(false)
 const editing = ref<AiModel>()
 const testing = ref(new Set<string>())
-const actionsRef = ref<HTMLElement>()
-const actionsWidth = ref<number>()
-const setActionsRef = (element: Element | ComponentPublicInstance | null) => {
-  actionsRef.value = element instanceof HTMLElement ? element : undefined
-}
-useResizeObserver(actionsRef, entries => {
-  const entry = entries[0]
-  if (entry) actionsWidth.value = Math.ceil(entry.contentRect.width + 48)
-})
 let queryGeneration = 0
 let optionsGeneration = 0
 const usable = computed(() => options.value.filter(model => model.enabled && model.validated))
@@ -115,16 +110,16 @@ const confirm = async (
       confirmButtonText: button,
       cancelButtonText: tr('cancel'),
       confirmButtonType: danger ? 'danger' : 'primary',
-      type: structured ? undefined : 'warning',
+      type: 'warning',
       dangerouslyUseHTMLString: false,
-      modalClass: structured ? 'ai-model-confirm-overlay' : undefined,
       customClass: structured
         ? `ai-impact-confirm ai-model-confirm ai-model-${kind}-confirm`
         : 'ai-impact-confirm'
     })
     return true
-  } catch {
-    return false
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return false
+    throw error
   }
 }
 const changeSettings = async (next: AiSettings, mode: 'default' | 'enabled') => {
@@ -285,8 +280,10 @@ const remove = async (model: AiModel) => {
           '\n' +
           tr('reference_hint'),
         tr('referenced_title'),
-        { confirmButtonText: tr('understood'), customClass: 'ai-impact-confirm' }
-      )
+        { type: 'warning', confirmButtonText: tr('understood'), customClass: 'ai-impact-confirm' }
+      ).catch(error => {
+        if (error !== 'cancel' && error !== 'close') throw error
+      })
       return
     }
     if (
@@ -339,18 +336,22 @@ onMounted(load)
 
 <template>
   <section class="ai-service-page">
-    <header class="ai-page-header">
-      <h1>{{ tr('title') }}</h1>
-      <div v-if="tab === 'models' && settings" class="ai-master-switch">
-        <span>{{ tr('service') }}</span
-        ><el-switch
-          :model-value="settings.enabled"
-          :disabled="busy"
-          :aria-label="tr('service')"
-          @change="toggleService"
-        />
-      </div>
-    </header>
+    <SettingPageHeader class="ai-page-header">
+      <template #title
+        ><h1>{{ tr('title') }}</h1></template
+      >
+      <template #actions>
+        <div v-if="tab === 'models' && settings" class="ai-master-switch">
+          <span>{{ tr('service') }}</span
+          ><el-switch
+            :model-value="settings.enabled"
+            :disabled="busy"
+            :aria-label="tr('service')"
+            @change="toggleService"
+          />
+        </div>
+      </template>
+    </SettingPageHeader>
     <el-tabs v-model="tab" class="ai-tabs"
       ><el-tab-pane :label="tr('models')" name="models" /><el-tab-pane
         :label="tr('usage')"
@@ -484,20 +485,35 @@ onMounted(load)
         >
         <el-table-column
           :label="tr('operations')"
-          :width="actionsWidth"
+          width="124"
           fixed="right"
           class-name="ai-operation-cell"
-          ><template #default="{ row, $index }"
-            ><div :ref="$index === 0 ? setActionsRef : undefined" class="ai-row-actions">
-              <el-button link type="primary" @click="edit(row)">{{ tr('edit_action') }}</el-button
-              ><el-button link type="primary" :disabled="testing.has(row.id)" @click="test(row)">{{
-                tr('test_action')
-              }}</el-button
-              ><el-dropdown trigger="click" @command="command => more(command, row)"
-                ><el-button link type="primary"
-                  >{{ tr('more')
-                  }}<el-icon class="ai-more-icon" aria-hidden="true"
-                    ><ArrowDown /></el-icon></el-button
+          ><template #default="{ row }"
+            ><div class="ai-row-actions">
+              <el-tooltip effect="dark" :content="tr('edit_action')" placement="top">
+                <el-button text :aria-label="tr('edit_action')" @click="edit(row)">
+                  <template #icon
+                    ><Icon><icon_edit_outlined class="svg-icon" /></Icon
+                  ></template>
+                </el-button>
+              </el-tooltip>
+              <el-tooltip effect="dark" :content="tr('test_action')" placement="top">
+                <el-button
+                  text
+                  :aria-label="tr('test_action')"
+                  :disabled="testing.has(row.id)"
+                  @click="test(row)"
+                >
+                  <template #icon
+                    ><Icon><icon_syncPlayRound_outlined class="svg-icon" /></Icon
+                  ></template>
+                </el-button>
+              </el-tooltip>
+              <el-dropdown trigger="click" @command="command => more(command, row)"
+                ><el-button text :aria-label="tr('more')">
+                  <template #icon
+                    ><Icon><icon_more_outlined class="svg-icon" /></Icon
+                  ></template> </el-button
                 ><template #dropdown
                   ><el-dropdown-menu
                     ><el-dropdown-item
@@ -532,25 +548,21 @@ onMounted(load)
 </template>
 
 <style scoped lang="less">
+@import '@/views/system/common/setting-layout.less';
+
 .ai-service-page {
   height: 100%;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 24px;
   background: var(--ed-bg-color-page, #f5f6f7);
   color: var(--ed-text-color-primary);
 }
 .ai-page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   min-height: 28px;
   margin-bottom: 12px;
   h1 {
-    font-size: 18px;
-    line-height: 28px;
-    font-weight: 600;
+    .setting-page-title();
     margin: 0;
   }
 }
@@ -576,11 +588,9 @@ onMounted(load)
   }
 }
 .ai-model-card {
+  .setting-card();
   flex: 1;
   min-height: 0;
-  padding: 24px;
-  background: var(--ed-bg-color);
-  border-radius: 12px;
   display: flex;
   flex-direction: column;
 }
@@ -625,10 +635,6 @@ onMounted(load)
 }
 .ai-model-table {
   flex: 1;
-  :deep(.ai-operation-cell .cell) {
-    padding-left: 24px;
-    padding-right: 24px;
-  }
   :deep(th.ed-table__cell) {
     background: var(--ed-fill-color-light);
     color: var(--ed-text-color-regular);
@@ -680,23 +686,13 @@ onMounted(load)
 }
 .ai-row-actions {
   display: inline-flex;
-  width: max-content;
-  gap: 16px;
   align-items: center;
   white-space: nowrap;
-  > * {
-    flex-shrink: 0;
-  }
+  gap: 4px;
+
   .ed-button + .ed-button {
     margin-left: 0;
   }
-  :deep(.ed-button.is-link) {
-    min-width: 0;
-    padding: 0;
-  }
-}
-.ai-more-icon {
-  margin-left: 4px;
 }
 .ed-pagination {
   justify-content: flex-end;
@@ -754,51 +750,14 @@ onMounted(load)
 }
 
 .ai-model-confirm {
-  width: 480px;
-  max-width: calc(100vw - 32px);
-  padding: 0;
-  border: none;
-  border-radius: 12px;
-  box-shadow: 0 6px 24px rgb(31 35 41 / 10%);
-
-  .ed-message-box__header {
-    padding: 16px 56px 16px 24px;
-    border-bottom: 1px solid var(--ed-border-color);
-  }
-
-  .ed-message-box__title {
-    font-size: 16px;
-    font-weight: 500;
-    line-height: 24px;
-    color: var(--ed-text-color-primary);
-    overflow-wrap: anywhere;
-  }
-
-  .ed-message-box__headerbtn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    top: 14px;
-    right: 18px;
-    font-size: var(--ed-message-close-size, 16px);
-  }
-
-  .ed-message-box__content {
-    padding: 20px 24px;
-  }
-
+  max-width: min(var(--ed-messagebox-width, 420px), calc(100vw - 32px));
   .ed-message-box__message {
     white-space: normal;
-    font-size: 14px;
-    font-weight: 400;
-    color: var(--ed-text-color-primary);
   }
 
   .ai-disable-content > p {
     margin: 0;
     line-height: 24px;
-    font-weight: 400;
-    color: #646a73;
   }
 
   .ai-disable-content > .ai-impact-heading {
@@ -813,38 +772,12 @@ onMounted(load)
     list-style: disc;
     line-height: 23px;
   }
-
-  .ed-message-box__btns {
-    display: flex;
-    justify-content: flex-end;
-    gap: 12px;
-    padding: 16px 24px;
-    border-top: 1px solid var(--ed-border-color);
-
-    .ed-button {
-      min-width: 0;
-      height: 32px;
-      margin: 0;
-      padding: 4px 14px;
-      border-radius: 6px;
-      font-weight: 400;
-      line-height: 22px;
-    }
-  }
-}
-
-.ai-model-confirm-overlay {
-  background-color: rgb(0 0 0 / 30%);
 }
 
 .ai-model-disable-confirm .ed-message-box__message {
   flex: 1;
   max-height: none;
   overflow: visible;
-}
-
-.dark .ai-model-confirm .ai-disable-content > p {
-  color: var(--ed-text-color-secondary);
 }
 
 .ai-model-default-confirm .ai-default-content > p + p {

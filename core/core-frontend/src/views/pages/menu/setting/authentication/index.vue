@@ -152,6 +152,8 @@ init(true)
 </script>
 
 <style lang="less" scoped>
+@import '@/views/system/common/setting-layout.less';
+
 .authentication-content {
   padding: 8px 0 24px 0;
   width: 100%;
@@ -164,12 +166,10 @@ init(true)
   gap: 16px;
 
   .authentication-card {
+    .setting-card();
     width: calc(25% - 12px);
     min-width: 230px;
     height: 116px;
-    padding: 24px;
-    border-radius: 12px;
-    background-color: #fff;
     .inner-card {
       position: relative;
       .inner-card-info {
@@ -179,10 +179,8 @@ init(true)
         .card-info-left {
           width: calc(100% - 40px);
           .card-span {
+            .setting-section-title();
             font-family: var(--de-custom_font, 'PingFang');
-            font-size: 16px;
-            font-weight: 500;
-            line-height: 24px;
             text-align: left;
           }
           .card-hidden-status {

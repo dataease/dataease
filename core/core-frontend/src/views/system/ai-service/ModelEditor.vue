@@ -24,7 +24,6 @@ const loading = ref(false)
 const saving = ref(false)
 const discovering = ref(false)
 const testing = ref(false)
-const showKey = ref(false)
 const manual = ref(false)
 const choices = ref<string[]>([])
 const discoveryError = ref('')
@@ -276,20 +275,22 @@ onBeforeUnmount(clear)
     </div>
     <el-form
       v-else
+      :model="candidate"
       label-position="top"
+      require-asterisk-position="right"
       :disabled="saving || !ready"
       class="ai-model-form"
       @submit.prevent="save"
     >
-      <el-form-item :label="tr('model_name')" required>
+      <el-form-item :label="tr('model_name')" prop="name" required>
         <el-input v-model="candidate.name" :maxlength="128" :placeholder="tr('name_placeholder')" />
       </el-form-item>
-      <el-form-item :label="tr('provider')" required>
+      <el-form-item :label="tr('provider')" prop="provider" required>
         <el-select v-model="candidate.provider" @change="invalidate(true)"
           ><el-option value="OPENAI_COMPATIBLE" :label="tr('openai')"
         /></el-select>
       </el-form-item>
-      <el-form-item :label="tr('address')" required>
+      <el-form-item :label="tr('address')" prop="baseUrl" required>
         <el-input
           v-model="candidate.baseUrl"
           :maxlength="2048"
@@ -297,25 +298,16 @@ onBeforeUnmount(clear)
           @input="invalidate(true, true)"
         />
       </el-form-item>
-      <el-form-item :label="tr('key')" :required="!editing">
+      <el-form-item :label="tr('key')" prop="apiKey" :required="!editing">
         <el-input
           v-model="candidate.apiKey"
-          :type="showKey ? 'text' : 'password'"
+          type="password"
+          show-password
           autocomplete="new-password"
           :maxlength="4096"
           :placeholder="tr(editing ? 'key_keep' : 'key_placeholder')"
           @input="invalidate(true)"
-        >
-          <template #suffix
-            ><el-button
-              link
-              type="primary"
-              :aria-label="tr(showKey ? 'hide' : 'show')"
-              @click="showKey = !showKey"
-              >{{ tr(showKey ? 'hide' : 'show') }}</el-button
-            ></template
-          >
-        </el-input>
+        />
       </el-form-item>
       <el-button
         class="ai-discover"
@@ -335,11 +327,16 @@ onBeforeUnmount(clear)
       >
         {{ discoveryError }}
       </p>
-      <el-form-item>
+      <el-form-item
+        class="ai-identifier-field"
+        :label="tr('identifier')"
+        prop="modelIdentifier"
+        required
+      >
         <template #label
           ><div class="ai-field-label">
-            <span>{{ tr('identifier') }} <span class="ai-required" aria-hidden="true">*</span></span
-            ><el-button link type="primary" @click="manual = !manual">{{
+            <span>{{ tr('identifier') }}</span
+            ><el-button class="ai-manual-toggle" link type="primary" @click="manual = !manual">{{
               tr(manual ? 'from_list' : 'manual')
             }}</el-button>
           </div></template
@@ -422,24 +419,25 @@ onBeforeUnmount(clear)
 <style scoped lang="less">
 .ai-model-form {
   .ed-form-item {
-    margin-bottom: 20px;
+    margin-bottom: 16px;
   }
   .ed-select {
     width: 100%;
   }
 }
 .ai-field-label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
+  display: inline;
+}
+.ai-identifier-field {
+  position: relative;
+}
+.ai-manual-toggle {
+  position: absolute;
+  top: 0;
+  right: 0;
 }
 :deep(.ed-form-item__label) {
   width: 100%;
-}
-.ai-required {
-  color: var(--ed-color-danger);
-  margin-left: 4px;
 }
 .ai-discover {
   margin-bottom: 20px;

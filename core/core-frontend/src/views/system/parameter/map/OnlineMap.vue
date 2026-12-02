@@ -338,6 +338,8 @@ onMounted(() => {
 </script>
 
 <style lang="less" scoped>
+@import '@/views/system/common/setting-layout.less';
+
 .de-map-container {
   height: 100%;
   width: 100%;
@@ -354,9 +356,7 @@ onMounted(() => {
       line-height: 24px;
       margin-bottom: 16px;
       span:first-child {
-        font-size: 16px;
-        font-weight: 500;
-        line-height: 24px;
+        .setting-section-title();
       }
     }
     .online-form-item {

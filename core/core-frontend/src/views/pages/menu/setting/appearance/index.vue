@@ -801,6 +801,8 @@ onUnmounted(() => {
 </script>
 
 <style lang="less" scoped>
+@import '@/views/system/common/setting-layout.less';
+
 .appearance-table__content {
   width: 100%;
   min-width: 840px;
@@ -819,15 +821,11 @@ onUnmounted(() => {
   .theme,
   .login,
   .setting {
-    background: var(--ContentBG, #ffffff);
-    padding: 24px;
+    .setting-card();
     width: 100%;
-    border-radius: 12px;
 
     & > :nth-child(1) {
-      font-size: 16px;
-      font-weight: 500;
-      line-height: 24px;
+      .setting-section-title();
     }
   }
 

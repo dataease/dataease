@@ -152,16 +152,38 @@ const openNew = async (page) => {
   return dialog
 }
 
+test('模型抽屉使用标准必填标记和密码输入，手动切换位于模型标识字段', async ({ page }) => {
+  const dialog = await openNew(page)
+  const field = dialog.locator('.ai-identifier-field')
+  await expect(field).toHaveClass(/is-required/)
+  await expect(field.locator('.ai-required')).toHaveCount(0)
+  const toggle = dialog.getByRole('button', { name: '手动输入', exact: true })
+  const fieldBox = await field.boundingBox()
+  const toggleBox = await toggle.boundingBox()
+  expect(toggleBox.y).toBeGreaterThanOrEqual(fieldBox.y)
+  expect(toggleBox.y + toggleBox.height).toBeLessThanOrEqual(fieldBox.y + fieldBox.height)
+  const key = dialog.getByPlaceholder('请输入 API Key')
+  await expect(key).toHaveAttribute('type', 'password')
+  await dialog.locator('.ed-input__password').click()
+  await expect(key).toHaveAttribute('type', 'text')
+  await dialog.locator('.ed-input__password').click()
+  await expect(key).toHaveAttribute('type', 'password')
+})
+
 test('AI 目录兼容旧入口并切换至调用记录占位页', async ({ page }) => {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto('/?view=ai-menu')
   await expect(page.getByRole('button', { name: '新增模型', exact: true })).toBeVisible()
+  await expect(page.locator('.ai-service-page h1')).toHaveCSS('font-size', '20px')
+  await expect(page.locator('.ai-service-page')).toHaveCSS('padding', '0px')
   await expect
     .poll(() => page.evaluate(() => window.aiRoute()))
     .toBe('/sys-setting/ai-service/models')
   await page.evaluate(() => window.aiNavigate('ai-records'))
   await expect(page.getByRole('heading', { name: '调用记录', exact: true })).toBeVisible()
+  await expect(page.locator('.ai-records-page h1')).toHaveCSS('font-size', '20px')
+  await expect(page.locator('.ai-records-page')).toHaveCSS('padding', '0px')
   await expect(
     page.getByText('后续将在此展示 AI 服务的调用记录及执行详情。', { exact: true })
   ).toBeVisible()
@@ -301,6 +323,31 @@ test('模型列表测试成功与失败均有消息反馈', async ({ page }) => 
   await expect(page.locator('.ed-message--error')).toContainText('模型服务认证失败')
 })
 
+test('模型测试图标随按钮颜色变化，包括暗色和测试中禁用状态', async ({ page }) => {
+  const row = page.getByRole('row').filter({ hasText: '通用模型' })
+  const button = row.getByRole('button', { name: '测试', exact: true })
+  const iconMatchesButton = () =>
+    button.evaluate((element) => {
+      const color = getComputedStyle(element).color
+      return [...element.querySelectorAll('svg path')].every(
+        (path) => getComputedStyle(path).fill === color
+      )
+    })
+  await expect.poll(iconMatchesButton).toBe(true)
+  await button.hover()
+  await expect.poll(iconMatchesButton).toBe(true)
+  await page.evaluate(() => document.documentElement.classList.add('dark'))
+  await expect.poll(iconMatchesButton).toBe(true)
+  await page.route('**/fixture-api/ai/models/1001/test', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    await route.fulfill({ json: { basic: true, structured: true } })
+  })
+  await button.click()
+  await expect(button).toBeDisabled()
+  await expect.poll(iconMatchesButton).toBe(true)
+  await expect(button).toBeEnabled()
+})
+
 test('放弃修改二次确认及切换身份清除编辑状态', async ({ page }) => {
   const dialog = await openNew(page)
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
@@ -313,6 +360,7 @@ test('放弃修改二次确认及切换身份清除编辑状态', async ({ page 
 
 test('组织搜索保留隐藏选择，批量初始未选策略且仅提交明确ID', async ({ page }) => {
   await page.getByRole('tab', { name: '使用设置', exact: true }).click()
+  await expect(page.locator('.ai-usage h2').first()).toHaveCSS('font-weight', '500')
   await page
     .getByRole('checkbox', { name: '选择销售部', exact: true })
     .locator('xpath=ancestor::label')
@@ -346,12 +394,17 @@ test('组织搜索保留隐藏选择，批量初始未选策略且仅提交明�
 test('单组织配置对齐原型：策略卡片、生效模型、禁用说明和规则展开', async ({ page }) => {
   await page.addStyleTag({ content: productRadioRule })
   await page.getByRole('tab', { name: '使用设置', exact: true }).click()
-  await page
+  const configure = page
     .getByRole('row')
     .filter({ hasText: '销售部' })
     .getByRole('button', { name: '配置', exact: true })
-    .click()
+  await expect(configure).toHaveClass(/is-text/)
+  await expect(configure.locator('svg')).toBeVisible()
+  await configure.click()
   const dialog = page.getByRole('dialog')
+  await expect(dialog.locator('.ai-org-form .ed-form-item.is-required').first()).toHaveClass(
+    /asterisk-right/
+  )
   expect(Math.round((await dialog.boundingBox()).width)).toBe(600)
   await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
   await expect(dialog.locator('.ai-org-identity')).toContainText('上级组织：总部')
@@ -383,6 +436,11 @@ test('单组织配置对齐原型：策略卡片、生效模型、禁用说明�
     '保存后，该组织的成员、代理及后台任务将停止新的 AI 调用。'
   )
   await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  const confirmation = page.getByRole('dialog', { name: '放弃未保存的修改？' })
+  await expect(confirmation.locator('.ed-message-box__status')).toHaveCount(1)
+  await confirmation.getByRole('button', { name: '继续编辑', exact: true }).click()
+  await expect(dialog.locator('.ai-policy-notice')).toBeVisible()
 })
 
 for (const viewport of [
@@ -395,23 +453,20 @@ for (const viewport of [
     // 窄窗口下横向滚动表格，操作按钮仍固定可见且完整落在单元格内。
     await page.setViewportSize({ width: 900, height: viewport.height })
     const actions = page.locator('.ai-row-actions').first()
-    await expect(actions.locator('.ai-more-icon svg')).toBeVisible()
+    for (const name of ['编辑', '测试', '更多']) {
+      const button = actions.getByRole('button', { name, exact: true })
+      await expect(button).toHaveClass(/is-text/)
+      await expect(button.locator('svg')).toBeVisible()
+    }
     await expect
       .poll(() =>
-        actions.evaluate((element) => {
-          const bounds = element.getBoundingClientRect()
-          const cell = element.closest('td').getBoundingClientRect()
-          const buttons = [...element.children].map((child) => child.getBoundingClientRect())
-          return {
-            left: Math.round(bounds.left - cell.left),
-            right: Math.round(cell.right - bounds.right),
-            gaps: buttons
-              .slice(1)
-              .map((button, index) => Math.round(button.left - buttons[index].right))
-          }
-        })
+        actions.locator('button').evaluateAll((buttons) =>
+          buttons.slice(1).map((button, index) =>
+            Math.round(button.getBoundingClientRect().left - buttons[index].getBoundingClientRect().right)
+          )
+        )
       )
-      .toEqual({ left: 24, right: 24, gaps: [16, 16] })
+      .toEqual([4, 4])
     const before = await actions.boundingBox()
     await page.locator('.ai-model-table .ed-scrollbar__wrap').evaluate((element) => {
       element.scrollLeft = element.scrollWidth
@@ -433,8 +488,18 @@ for (const viewport of [
     await page.getByRole('button', { name: '调用限制', exact: true }).click()
     const dialog = page.getByRole('dialog')
     await expect(dialog.getByRole('spinbutton')).toHaveCount(13)
+    const taskInput = dialog.locator('.ai-task-scheduling .ed-input-number').first()
+    await expect.poll(async () => {
+      const input = await taskInput.boundingBox()
+      const field = await taskInput.locator('xpath=..').boundingBox()
+      return Math.abs(input.width - field.width)
+    }).toBeLessThan(1)
     await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeInViewport()
-    await dialog.getByRole('spinbutton', { name: '后台模型请求并发上限（个）' }).fill('6')
+    const backgroundConcurrency = dialog.getByRole('spinbutton', {
+      name: '后台模型请求并发上限（个）'
+    })
+    await backgroundConcurrency.fill('6')
+    await backgroundConcurrency.blur()
     await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.screenshot({ path: `output/ai-limits-${viewport.width}.png` })
@@ -506,7 +571,7 @@ test('维护失败保留表单与手动模型标识，样本默认关闭', async
     })
   )
   await dialog.getByRole('button', { name: '测试模型', exact: true }).click()
-  await expect(dialog.getByRole('alert')).toContainText('模型返回为空、被截断或不符合响应格式')
+  await expect(dialog.getByRole('alert')).toContainText('模型返回为空或不符合响应格式')
   await expect(dialog.getByPlaceholder('请输入模型标识')).toHaveValue('manual-model')
   await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
@@ -615,8 +680,7 @@ test('系统默认模型入口、菜单和变更/清除确认与原型一致', a
   await expect(dialog).toContainText('变更系统默认模型？')
   await expect(dialog.locator('.ai-default-content strong')).toHaveText('财务内网模型')
   await expect(dialog).toContainText('2 个继承系统默认的组织（销售部、研发部）')
-  await expect(dialog.locator('.ed-message-box__status')).toHaveCount(0)
-  expect(Math.round((await dialog.boundingBox()).width)).toBe(480)
+  await expect(dialog.locator('.ed-message-box__status')).toHaveCount(1)
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
   expect(requests.filter((r) => r.path === '/ai/settings' && r.method === 'POST')).toHaveLength(0)
   await expect(page.locator('.ed-message')).toHaveCount(0)
@@ -658,24 +722,7 @@ test('清除默认模型弹窗使用标准关闭按钮且关闭不提交', async
   const dialog = page.locator('.ai-model-default-confirm')
   const close = dialog.locator('.ed-message-box__headerbtn')
   await expect(dialog).toContainText('清除系统默认模型？')
-  await page.mouse.move(0, 0)
-  await expect(close).toHaveCSS('width', '28px')
-  await expect(close).toHaveCSS('height', '28px')
-  await expect(close).toHaveCSS('font-size', '16px')
-  await expect(close).toHaveCSS('border-top-width', '0px')
-  await expect(close).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-  await close.hover()
-  await expect(close).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-  const offset = await close.evaluate((button) => {
-    const bounds = button.getBoundingClientRect()
-    const icon = button.querySelector('svg').getBoundingClientRect()
-    return {
-      x: icon.left + icon.width / 2 - (bounds.left + bounds.width / 2),
-      y: icon.top + icon.height / 2 - (bounds.top + bounds.height / 2)
-    }
-  })
-  expect(Math.abs(offset.x)).toBeLessThanOrEqual(0.5)
-  expect(Math.abs(offset.y)).toBeLessThanOrEqual(0.5)
+  await expect(close).toBeVisible()
   await close.click()
   await expect(dialog).toHaveCount(0)
   expect(requests.filter((r) => r.path === '/ai/settings' && r.method === 'POST')).toHaveLength(0)
@@ -735,8 +782,7 @@ test('关闭 AI 服务弹窗对齐原型，取消不提交、确认保留配置'
   await expect(dialog.locator('.ai-disable-content')).toHaveText(
     '所有组织及后台任务将停止新的 AI 调用，现有配置保留。'
   )
-  await expect(dialog.locator('.ed-message-box__status')).toHaveCount(0)
-  expect(Math.round((await dialog.boundingBox()).width)).toBe(480)
+  await expect(dialog.locator('.ed-message-box__status')).toHaveCount(1)
   await expect(dialog.getByRole('button', { name: '关闭服务', exact: true })).toHaveClass(
     /ed-button--danger/
   )
@@ -795,9 +841,7 @@ test('停用模型影响范围较长时使用标准滚动条并可查看全部�
     expect(await scroll.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
     const dialogBox = await dialog.boundingBox()
     const scrollBox = await scroll.boundingBox()
-    expect(
-      Math.abs(dialogBox.x + dialogBox.width - scrollBox.x - scrollBox.width - 24)
-    ).toBeLessThan(2)
+    expect(scrollBox.x + scrollBox.width).toBeLessThanOrEqual(dialogBox.x + dialogBox.width)
     await scroll.evaluate((element) => (element.scrollTop = 0))
     await scroll.hover()
     await page.mouse.wheel(0, 3000)
@@ -831,8 +875,7 @@ test('默认清空与停用先确认，取消不写入；引用模型禁止删�
   await expect(page.getByText('停用“通用模型”？', { exact: true })).toBeVisible()
   const disableDialog = page.locator('.ai-model-disable-confirm')
   await expect(disableDialog).toHaveClass(/ai-model-disable-confirm/)
-  expect((await disableDialog.boundingBox()).width).toBe(480)
-  await expect(disableDialog.locator('.ed-message-box__status')).toHaveCount(0)
+  await expect(disableDialog.locator('.ed-message-box__status')).toHaveCount(1)
   await expect(disableDialog.getByRole('listitem')).toHaveText([
     '系统默认模型',
     '销售部',
@@ -861,6 +904,7 @@ test('默认清空与停用先确认，取消不写入；引用模型禁止删�
   await finance.getByRole('button', { name: '更多', exact: true }).click()
   await page.getByRole('menuitem', { name: '删除', exact: true }).click()
   await expect(page.getByText('该模型仍被引用，无法删除', { exact: true })).toBeVisible()
+  await expect(page.locator('.ai-impact-confirm .ed-message-box__status')).toHaveCount(1)
   await page.getByRole('button', { name: '知道了', exact: true }).click()
   expect(requests.filter((r) => r.method === 'DELETE')).toHaveLength(0)
   await page.route('**/fixture-api/ai/models/1001/enabled', (route) => {

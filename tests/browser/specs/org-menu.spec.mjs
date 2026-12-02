@@ -1,5 +1,20 @@
 import { test, expect } from '@playwright/test'
 
+test('organization uses the shared split layout while retaining its sidebar and scroll area', async ({
+  page
+}) => {
+  await page.goto('/')
+  const layout = page.locator('.sys-org-container.setting-split-layout')
+  const sidebar = layout.locator('.org-tree-panel')
+  const content = layout.locator('.org-member-panel')
+  await expect(sidebar).toHaveCSS('width', '269px')
+  await expect(sidebar).toHaveCSS('flex-shrink', '0')
+  await expect(layout.locator('.org-tree-body .ed-scrollbar__wrap')).toBeVisible()
+  const sidebarBox = await sidebar.boundingBox()
+  const contentBox = await content.boundingBox()
+  expect(contentBox.x).toBeCloseTo(sidebarBox.x + sidebarBox.width, 0)
+})
+
 test('organization menu stays anchored while scrolling and hides when its node leaves the tree', async ({
   page
 }) => {

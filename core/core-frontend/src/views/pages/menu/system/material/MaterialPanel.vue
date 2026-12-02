@@ -25,6 +25,7 @@ import { authenticatedImageUrl } from '@/utils/resourceImages'
 import { useI18n } from '@/hooks/web/useI18n'
 import FileSaver from 'file-saver'
 import MaterialUploadDialog from '@/components/material/MaterialUploadDialog.vue'
+import SettingSplitLayout from '@/views/system/common/SettingSplitLayout.vue'
 
 withDefaults(defineProps<{ themes?: EditorTheme }>(), { themes: 'light' })
 
@@ -351,73 +352,75 @@ onBeforeUnmount(() => gridObserver?.disconnect())
 
 <template>
   <div class="material-library" :class="{ dark: themes === 'dark' }">
-    <div class="library-body">
-      <aside class="categories">
-        <div class="category-heading">
-          <strong>{{ t('material.categories') }}</strong>
-          <el-button
-            v-if="canEditCustomMaterials"
-            text
-            :aria-label="t('material.add_category')"
-            :title="t('material.add_category')"
-            @click="editCategory()"
-          >
-            <el-icon><newFolder /></el-icon>
-          </el-button>
-        </div>
-        <el-input
-          v-model="categoryKeyword"
-          clearable
-          class="category-search"
-          :placeholder="t('material.search_categories')"
-        />
-        <el-scrollbar class="category-list">
-          <div
-            v-for="category in filteredCategories"
-            :key="category.id || 'all'"
-            class="category-node"
-            :class="{
-              active: categoryId === category.id,
-              editable: canEditCategory(category),
-              'menu-open': openCategoryId !== null && openCategoryId === category.id
-            }"
-            @click="chooseCategory(category)"
-          >
-            <el-icon class="category-icon"><folder /></el-icon>
-            <span class="category-label">{{ label(category) }}</span>
-            <div class="category-actions">
-              <span class="category-count">{{ category.count }}</span>
-              <el-dropdown
-                v-if="canEditCategory(category)"
-                class="category-more"
-                trigger="click"
-                placement="bottom-end"
-                popper-class="material-category-dropdown"
-                @visible-change="visible => categoryMenuVisible(visible, category)"
-                @command="command => categoryCommand(command, category)"
-              >
-                <el-button
-                  text
-                  :aria-label="label(category) + ' ' + t('visualization.more')"
-                  @click.stop
-                >
-                  <el-icon><more /></el-icon>
-                </el-button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item command="rename" :icon="rename">{{
-                      t('visualization.rename')
-                    }}</el-dropdown-item>
-                    <el-dropdown-item command="delete" :icon="remove" class="category-delete">{{
-                      t('common.delete')
-                    }}</el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
-            </div>
+    <SettingSplitLayout class="library-body">
+      <template #sidebar>
+        <aside class="categories setting-split-sidebar">
+          <div class="category-heading">
+            <strong>{{ t('material.categories') }}</strong>
+            <el-button
+              v-if="canEditCustomMaterials"
+              text
+              :aria-label="t('material.add_category')"
+              :title="t('material.add_category')"
+              @click="editCategory()"
+            >
+              <el-icon><newFolder /></el-icon>
+            </el-button>
           </div>
-        </el-scrollbar>
-      </aside>
+          <el-input
+            v-model="categoryKeyword"
+            clearable
+            class="category-search"
+            :placeholder="t('material.search_categories')"
+          />
+          <el-scrollbar class="category-list">
+            <div
+              v-for="category in filteredCategories"
+              :key="category.id || 'all'"
+              class="category-node"
+              :class="{
+                active: categoryId === category.id,
+                editable: canEditCategory(category),
+                'menu-open': openCategoryId !== null && openCategoryId === category.id
+              }"
+              @click="chooseCategory(category)"
+            >
+              <el-icon class="category-icon"><folder /></el-icon>
+              <span class="category-label">{{ label(category) }}</span>
+              <div class="category-actions">
+                <span class="category-count">{{ category.count }}</span>
+                <el-dropdown
+                  v-if="canEditCategory(category)"
+                  class="category-more"
+                  trigger="click"
+                  placement="bottom-end"
+                  popper-class="material-category-dropdown"
+                  @visible-change="visible => categoryMenuVisible(visible, category)"
+                  @command="command => categoryCommand(command, category)"
+                >
+                  <el-button
+                    text
+                    :aria-label="label(category) + ' ' + t('visualization.more')"
+                    @click.stop
+                  >
+                    <el-icon><more /></el-icon>
+                  </el-button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item command="rename" :icon="rename">{{
+                        t('visualization.rename')
+                      }}</el-dropdown-item>
+                      <el-dropdown-item command="delete" :icon="remove" class="category-delete">{{
+                        t('common.delete')
+                      }}</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+              </div>
+            </div>
+          </el-scrollbar>
+        </aside>
+      </template>
       <main class="materials">
         <div class="source-bar">
           <el-tabs v-model="source" @tab-change="changeSource">
@@ -550,7 +553,7 @@ onBeforeUnmount(() => gridObserver?.disconnect())
           }}</span>
         </footer>
       </main>
-    </div>
+    </SettingSplitLayout>
     <el-dialog
       :model-value="Boolean(preview)"
       :title="previewName"
@@ -628,15 +631,12 @@ onBeforeUnmount(() => gridObserver?.disconnect())
   }
 }
 .library-body {
-  display: flex;
   flex: 1;
   min-height: 0;
 }
 .categories {
   display: flex;
   flex-direction: column;
-  flex-shrink: 0;
-  width: 269px;
   min-height: 0;
   padding: 16px 0;
   overflow: hidden;

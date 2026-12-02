@@ -1,18 +1,18 @@
 <template>
-  <div class="sys-setting-p" v-loading="loading">
-    <div class="container-sys-platform">
+  <SettingCardStack v-loading="loading">
+    <div class="container-sys-platform setting-stack-item">
       <lark-info />
     </div>
-    <div class="container-sys-platform not-first">
+    <div class="container-sys-platform setting-stack-item">
       <dingtalk-info ref="dingtalkEditor" />
     </div>
-    <div class="container-sys-platform not-first">
+    <div class="container-sys-platform setting-stack-item">
       <wecom-info />
     </div>
-    <div class="container-sys-platform not-first">
+    <div class="container-sys-platform setting-stack-item">
       <larksuite-info />
     </div>
-  </div>
+  </SettingCardStack>
 </template>
 
 <script lang="ts" setup>
@@ -20,10 +20,9 @@ import LarkInfo from '@/views/menu/setting/platform/lark/LarkInfo.vue'
 import DingtalkInfo from '@/views/menu/setting/platform/dingtalk/DingtalkInfo.vue'
 import WecomInfo from '@/views/menu/setting/platform/wecom/WecomInfo.vue'
 import LarksuiteInfo from '@/views/menu/setting/platform/larksuite/LarksuiteInfo.vue'
-import { useI18n } from '@/hooks/web/useI18n'
+import SettingCardStack from '@/views/system/common/SettingCardStack.vue'
 import router from '@/router'
 import { onMounted, ref } from 'vue'
-const { t } = useI18n()
 
 const editor = router.currentRoute.value.query.edit as string | null
 
@@ -43,20 +42,10 @@ onMounted(() => {
 })
 </script>
 <style lang="less" scoped>
-.sys-setting-p {
-  width: 100%;
-  overflow-y: auto;
-  height: calc(100vh - 108px);
-  box-sizing: border-box;
-  margin-top: 8px;
-}
+@import '@/views/system/common/setting-layout.less';
+
 .container-sys-platform {
-  padding: 24px;
+  .setting-card();
   overflow: hidden;
-  border-radius: 12px;
-  background: var(--ContentBG, #ffffff);
-}
-.not-first {
-  margin-top: 16px;
 }
 </style>
