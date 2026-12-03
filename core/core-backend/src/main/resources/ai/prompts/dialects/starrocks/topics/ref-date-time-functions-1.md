@@ -1,6 +1,6 @@
 # date time functions · add_months 至 microseconds_sub
 
-> 在 StarRocks 3.5 查询 date time functions 的参数、写法或返回值时读。
+> 在 StarRocks 3.5 做日期运算、截断到月初、转换时区或格式化时间戳时读。
 
 ### add_months
 

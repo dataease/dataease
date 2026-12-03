@@ -1,6 +1,6 @@
 # Date and Time Functions · TIMESTAMPADD 至 YEARWEEK
 
-> 在 MariaDB 13.0.2 查 Date and Time Functions 的参数、写法或返回结果时读。
+> 在 MariaDB 13.0.2 计算日期差、提取年或周、读取 UTC 时间或 Unix 时间戳时读。
 
 ### TIMESTAMPADD
 
@@ -54,7 +54,7 @@
 
 `UNIX_TIMESTAMP() UNIX_TIMESTAMP(date)`
 
-该示例返回 `1269711082`。
+无参时返回从 Unix 纪元到当前时刻的秒数。日期时间参数按会话时区解释。
 
 示例 `SELECT UNIX_TIMESTAMP()`
 
@@ -104,9 +104,9 @@
 
 `YEAR(date)`
 
-该示例返回 `2007-01-30 21:31:07`。
+返回年份整数。
 
-示例 `SELECT * FROM t1`
+示例 `SELECT YEAR('2007-01-30 21:31:07')` 得到 2007。
 
 ### YEARWEEK
 
