@@ -1,5 +1,36 @@
 import { deepCopy } from '@/utils/utils'
 
+// 报告保存筛选值，图表/字段及 SQL 参数关联始终使用当前画布配置。
+const LIVE_REPORT_RELATION_KEYS = [
+  'checkedFields',
+  'checkedFieldsMap',
+  'checkedFieldsMapArr',
+  'checkedFieldsMapStart',
+  'checkedFieldsMapEnd',
+  'checkedFieldsMapArrNum',
+  'checkedFieldsMapStartNum',
+  'checkedFieldsMapEndNum',
+  'treeCheckedList',
+  'parameters',
+  'parametersArr'
+] as const
+
+export function mergeReportFilterWithLive(
+  liveFilter: Record<string, unknown>,
+  filterInfo: string
+): Record<string, unknown> {
+  const merged = JSON.parse(filterInfo)
+  LIVE_REPORT_RELATION_KEYS.forEach(key => {
+    if (Object.prototype.hasOwnProperty.call(liveFilter, key)) {
+      merged[key] = deepCopy(liveFilter[key])
+    } else {
+      // 当前配置已移除的关联不能从旧报告快照中恢复。
+      delete merged[key]
+    }
+  })
+  return merged
+}
+
 export default function defaultConditionTrans(canvasInfo) {
   const { reportFilterInfo, componentData } = canvasInfo
   const componentDataArray = JSON.parse(componentData)
@@ -25,7 +56,11 @@ export default function defaultConditionTrans(canvasInfo) {
   if (reportFilterInfo) {
     allFilter.forEach((itemFilter, index) => {
       if (reportFilterInfo[itemFilter.id]) {
-        allDefaultFilter.splice(index, 1, JSON.parse(reportFilterInfo[itemFilter.id].filterInfo))
+        allDefaultFilter.splice(
+          index,
+          1,
+          mergeReportFilterWithLive(itemFilter, reportFilterInfo[itemFilter.id].filterInfo)
+        )
       }
     })
   }
