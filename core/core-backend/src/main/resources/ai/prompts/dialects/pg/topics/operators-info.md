@@ -1,6 +1,8 @@
 # 角色、可见性与系统目录的运算符重载
 
-> 按符号和左右操作数类型选择角色、可见性与系统目录操作符时读。
+> 比较复合记录的二进制表示、日志位置差或 ACL 权限项时读。
+
+复合记录的 `*=`、`*<>`、`*<`、`*<=`、`*>`、`*>=` 比较内部二进制表示。同一业务值可能有不同表示；业务上的相等或排序应选常规比较符并按字段类型比较。
 
 按当前连接角色解释可见性。对象参数优先显式转 regclass/regtype 等。获取源定义、统计或监控数据可能需要额外角色，记录也可能已被清除。
 
@@ -18,13 +20,13 @@
 
 ## *<>
 
-- `record *<> record → boolean`　两项标识不同。
+- `record *<> record → boolean`　二进制表示不同。
 
 例如 `SELECT a *<> a FROM pg_catalog.pg_class AS a LIMIT 1` 得到 `f`。
 
 ## *=
 
-- `record *= record → boolean`　两项标识相同。
+- `record *= record → boolean`　二进制表示相同。
 
 例如 `SELECT a *= a FROM pg_catalog.pg_class AS a LIMIT 1` 得到 `t`。
 

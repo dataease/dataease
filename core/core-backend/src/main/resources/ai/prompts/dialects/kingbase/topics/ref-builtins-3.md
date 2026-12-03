@@ -1,6 +1,6 @@
 # 内置函数 · GROUPING_ID 至 LOG
 
-> 在 KingbaseES V8 查 内置函数 的参数、写法或返回结果时读。
+> 在 KingbaseES V8 核对数据库连接权限、表列访问权限，或查询 GROUPING_ID 至 LOG 的内置函数时读。
 
 ### GROUPING_ID
 
@@ -30,7 +30,7 @@
 
 `has_database_privilege( [ user,] database, privilege)`
 
-示例 `SELECT has_database_privilege(current_database(), 'CONNECT')`
+示例 `SELECT has_database_privilege(current_database(), 'CONNECT')`。返回当前角色是否有该库的连接权限。会话权限检查使用原生 SQL；计算字段需按已绑定字段和公式函数校验。
 
 ### HAS_FOREIGN_DATA_WRAPPER_PRIVILEGE
 
