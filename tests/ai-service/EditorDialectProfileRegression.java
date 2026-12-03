@@ -41,6 +41,7 @@ public final class EditorDialectProfileRegression {
     private static final Pattern NUMBERED_PAGE = Pattern.compile("(?i)ROW_NUMBER\\s*\\(\\s*\\)\\s*OVER\\s*\\(");
     private static final Pattern OFFSET_PAGE = Pattern.compile("(?i)OFFSET\\s+2\\s+ROWS\\s+FETCH\\s+NEXT\\s+2\\s+ROWS\\s+ONLY");
     private static final Pattern SQL_EXAMPLE = Pattern.compile("(?is)```sql\\s+(SELECT\\b.*?)```");
+    private static final Pattern DISTINCT_ON_EXAMPLE = Pattern.compile("SELECT DISTINCT ON \\([^`;]+");
 
     private static final class Source extends AiDatasourceTools {
         final AtomicInteger probes = new AtomicInteger();
@@ -195,8 +196,6 @@ public final class EditorDialectProfileRegression {
             check("{{shared}}".equals(declaration), adapter + " must explicitly select the shared string-length guide");
         }
         String path = "dialects/shared/string-length.md";
-        var copies = EditorDialectProfileRegression.class.getClassLoader().getResources("ai/prompts/" + path);
-        check(java.util.Collections.list(copies).size() == 1, "Expected exactly one packaged string-length guide");
         var topic = DatasourceAiTopic.parse("string-length", AiPromptResources.read(path));
         check(topic.title().equals("文本字符数与字节数") && topic.whenToRead().contains("CHARACTER_LENGTH"),
                 "The shared guide must publish its original title and reading condition");
@@ -487,10 +486,15 @@ public final class EditorDialectProfileRegression {
             var editor = source.open(scene, null, null, false);
             String pagingTopic = type == DatasourceType.pg ? "paging" : "pagination";
             String page = editor.discover("第二页", pagingTopic);
-            check(page.contains("LIMIT 2 OFFSET 2"), type + " needs stable second-page SQL");
+            check(page.contains("ORDER BY order_id LIMIT 2 OFFSET 2"), type + " needs a unique order for the second page");
             String firstRow = editor.discover("每组首行", type == DatasourceType.gaussdb ? "select-clauses" : pagingTopic);
-            check(firstRow.contains("DISTINCT ON") && firstRow.contains("ORDER BY"),
-                    type + " needs an ordered first row per group");
+            var example = DISTINCT_ON_EXAMPLE.matcher(firstRow);
+            String group = type == DatasourceType.pg ? "customer" : "customer_id";
+            String order = type == DatasourceType.pg ? "customer,booked_at DESC NULLS LAST,id DESC"
+                    : "customer_id, sold_at DESC NULLS LAST, order_id DESC";
+            check(example.find() && example.group().startsWith("SELECT DISTINCT ON (" + group + ")")
+                            && example.group().contains("ORDER BY " + order),
+                    type + " needs one example ordering each customer's latest order by time and unique ID");
         }
     }
 

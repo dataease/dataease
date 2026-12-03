@@ -35,6 +35,7 @@ def main():
     parser.add_argument('--task-scheduling', action='store_true', help='public HTTP task scheduling across independent JVMs')
     parser.add_argument('--task-idle', action='store_true', help='actual idle SQL and wakeup across independent JVMs')
     parser.add_argument('--recovery-tools', action='store_true', help='public tool correction recovery loop')
+    parser.add_argument('--packaged-dialects', action='store_true', help='only verify shared dialect topics in the current CoreApplication.jar')
     parser.add_argument('--recovery', action='store_true', help='public foreground recovery loop')
     parser.add_argument('--identity-scope', action='store_true', help='trusted worker identity and original business license dispatch')
     parser.add_argument('--task-progress', action='store_true', help='isolated public task private-frame timing loop')
@@ -54,6 +55,22 @@ def main():
     root = Path(__file__).resolve().parents[2]
     repository = Path.home() / '.m2/repository'
     application = root / 'core/core-backend/target/CoreApplication.jar'
+    if args.packaged_dialects:
+        resources = root / 'core/core-backend/src/main/resources'
+        dialects = resources / 'ai/prompts/dialects'
+        shared = dialects / 'shared'
+        declarations = [file for file in dialects.rglob('*.md') if file.read_bytes().strip() == b'{{shared}}']
+        if not declarations:
+            parser.error('No product declarations for shared dialect topics')
+        bodies = {shared / declaration.name for declaration in declarations}
+        with ZipFile(application) as archive:
+            entries = archive.namelist()
+            for resource in [*declarations, *sorted(bodies)]:
+                entry = 'BOOT-INF/classes/' + resource.relative_to(resources).as_posix()
+                if entries.count(entry) != 1 or archive.read(entry) != resource.read_bytes():
+                    parser.error(f'Expected one current copy of {entry} in {application.name}')
+        print('PASS packaged shared dialect topics and product declarations')
+        return
     by_name = {file.name: file for file in repository.rglob('*.jar') if not file.name.endswith(('-sources.jar', '-javadoc.jar'))}
     with tempfile.TemporaryDirectory(prefix='de-ai-regression-') as temporary:
         work = Path(temporary)
@@ -61,6 +78,9 @@ def main():
         with ZipFile(application) as archive:
             names = [Path(name).name for name in archive.namelist() if name.startswith('BOOT-INF/lib/') and name.endswith('.jar')]
             for name in archive.namelist():
+                # These regressions load the current source prompts on the classpath.
+                if name.startswith('BOOT-INF/classes/ai/prompts/'):
+                    continue
                 if name.startswith('BOOT-INF/classes/') and not name.endswith('/'):
                     target = boot / name.removeprefix('BOOT-INF/classes/')
                     target.parent.mkdir(parents=True, exist_ok=True)

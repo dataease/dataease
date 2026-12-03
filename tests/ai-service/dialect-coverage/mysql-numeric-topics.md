@@ -16,7 +16,7 @@
 | MariaDB | `ref-control-flow-functions` | 补“空值补零”检索，保留 NVL 和三参 NVL2 的分支。 |
 | MariaDB | `ref-data-types` | 补“小数精度”检索，以有确定值和结果类型的示例说明 DECIMAL 与 DOUBLE。保留 MariaDB 的 JSON、UUID 及网络类型。 |
 | MariaDB | `ref-language-structure` | 补“字面量”检索，说明 13.0.2 默认、ORACLE 和 EMPTY_STRING_IS_NULL 对空字符串的处理。 |
-| MariaDB | `ref-logical-operators` | 补“三值逻辑”检索，修订 `||` 的会话条件和含 NULL 的逻辑或结果。 |
+| MariaDB | `ref-logical-operators` | 补“三值逻辑”检索，修订 `\|\|` 的会话条件和含 NULL 的逻辑或结果。 |
 | MariaDB | `ref-numeric-functions` | 补“绝对值”检索，修订 ABS、ROUND 和 CRC32 的签名或边界。CRC32C 仍是独立函数。 |
 | MariaDB | `ref-operators` | 补“运算优先级”检索，用纯常量示例说明 AND、OR 的运算顺序。 |
 | StarRocks | `ref-bit-functions` | 补“位运算”检索，修正两种右移对负数的补位、返回类型及 NULL 传播。固定版本官方页按正文标题、语法及示例定位。 |
