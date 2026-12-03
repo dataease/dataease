@@ -9,6 +9,6 @@ SELECT version() AS engine_version, gs_deployment() AS deployment,
        current_setting('sql_compatibility') AS compatibility
 ```
 
-模式未知时，常规筛选可直接按 PostgreSQL 起草。问题涉及模式限定函数时，先确认当前模式及版本，再选用该条件下有依据的写法。若表达式报错，核对参数类型和该版本的函数签名。
+模式未知时，常规筛选可直接按 PostgreSQL 起草。表达式报错时先核对参数、签名，并尝试等价的 PostgreSQL 写法。只有 PostgreSQL 写法无法解决当前问题时，再核实实际版本及模式，按该模式的函数条件起草。
 
 SQL 助手的窗口、CTE 和表函数示例需要整个 SELECT。计算字段使用计算字段工具给出的字段引用和支持的公式，先用实际字段校验。切到跨源画布时查询执行方言为 Apache Calcite。

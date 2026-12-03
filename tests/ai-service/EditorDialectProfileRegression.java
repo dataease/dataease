@@ -451,6 +451,10 @@ public final class EditorDialectProfileRegression {
         String rule = AiPromptResources.section("conversation.md", "postgresqlProviderDialect");
         check(rule.contains("PostgreSQL") && rule.contains("兼容模式不改变"),
                 "The provider rule must keep PostgreSQL syntax independently of the instance compatibility mode");
+        int pgAlternative = rule.indexOf("等价的 PostgreSQL 写法");
+        int modeFallback = rule.indexOf("兼容模式的专用写法");
+        check(pgAlternative >= 0 && modeFallback > pgAlternative && rule.contains("仍无法解决"),
+                "Both editors must exhaust suitable PostgreSQL syntax before trying a confirmed mode-specific expression");
         for (var connector : List.of(DatasourceType.kingbase, DatasourceType.gaussdb)) {
             source.connector = connector;
             String topic = connector == DatasourceType.kingbase ? "ref-oracle" : "connection";
