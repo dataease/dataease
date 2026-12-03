@@ -330,7 +330,7 @@ public class AiDatasourceTools {
         if (selected.isEmpty()) return physical;
         var names = physical.fields().stream().map(Field::name).collect(java.util.stream.Collectors.toSet());
         var confirmed = semantics.detail(Long.valueOf(scope.resourceId()), selected.get().id()).fields().stream()
-                .filter(value -> value.confirmed() && names.contains(value.fieldName())).toList();
+                .filter(value -> names.contains(value.fieldName())).toList();
         authorize(scope);
         return Map.of("structure", physical, "confirmedFieldSemantics", confirmed);
     }

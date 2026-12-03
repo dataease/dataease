@@ -16,8 +16,6 @@ import {
   removeDatasourceSemanticTable,
   saveDatasourceFieldSemantic,
   saveDatasourceTableSemantic,
-  setDatasourceTableSemanticConfirmed,
-  setDatasourceFieldSemanticConfirmed,
   type DatasourceSemantics,
   type FieldSemantic,
   type TableSemantic,
@@ -286,21 +284,6 @@ const openField = (semantic: TableSemanticDetails['fields'][number]) => {
 const saveField = (form: FieldSemantic) =>
   runSave(() => saveDatasourceFieldSemantic(props.datasourceId, form))
 
-const toggleTableConfirmation = (row: TableSemantic) =>
-  runSave(() =>
-    setDatasourceTableSemanticConfirmed(props.datasourceId, row.tableName, !row.confirmed)
-  )
-
-const toggleFieldConfirmation = (row: TableSemanticDetails['fields'][number]) =>
-  runSave(() =>
-    setDatasourceFieldSemanticConfirmed(
-      props.datasourceId,
-      row.tableName,
-      row.fieldName,
-      !row.confirmed
-    )
-  )
-
 const showRelations = () => emit('show-relations', selectedTable.value)
 
 const tableLabel = (table: TableSemantic) =>
@@ -417,12 +400,6 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
             }}</span>
             <div v-if="canManage" class="metadata-table-actions">
               <el-button :disabled="saving" @click="openTable">{{ tr('edit') }}</el-button>
-              <el-button
-                :disabled="saving || (!currentTable.available && !currentTable.confirmed)"
-                @click="toggleTableConfirmation(currentTable)"
-              >
-                {{ tr(currentTable.confirmed ? 'unconfirm' : 'confirm') }}
-              </el-button>
               <el-button :disabled="saving" @click="refreshTable(currentTable.tableName)">
                 {{ tr('refreshTable') }}
               </el-button>
@@ -444,8 +421,25 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
             {{ currentTable.description || tr('noDescription') }}
           </div>
           <div class="metadata-secondary metadata-section">
-            <el-tag :type="currentTable.confirmed ? 'success' : 'warning'" size="small">
-              {{ tr(currentTable.confirmed ? 'confirmed' : 'pending') }}
+            <el-tag
+              :type="
+                currentTable.confirmed
+                  ? 'success'
+                  : currentTable.description?.trim()
+                  ? 'warning'
+                  : 'info'
+              "
+              size="small"
+            >
+              {{
+                tr(
+                  currentTable.confirmed
+                    ? 'confirmed'
+                    : currentTable.description?.trim()
+                    ? 'pending'
+                    : 'incomplete'
+                )
+              }}
             </el-tag>
           </div>
           <div class="metadata-heading metadata-field-heading">
@@ -493,7 +487,6 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
                   </div>
                   <div v-else-if="column.key === 'description'" class="metadata-description">
                     <div v-if="row.description?.trim()">{{ row.description }}</div>
-                    <div v-else class="metadata-physical-comment">{{ row.physicalComment }}</div>
                     <div v-if="row.aliases" class="metadata-secondary">
                       {{ tr('aliases') }} · {{ row.aliases }}
                     </div>
@@ -516,7 +509,10 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
                     :type="
                       row.confirmed
                         ? 'success'
-                        : row.businessName || row.description || row.aliases
+                        : row.businessName?.trim() ||
+                          row.description?.trim() ||
+                          row.aliases?.trim() ||
+                          row.valueReferences?.length
                         ? 'warning'
                         : 'info'
                     "
@@ -525,7 +521,10 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
                       tr(
                         row.confirmed
                           ? 'confirmed'
-                          : row.businessName || row.description || row.aliases
+                          : row.businessName?.trim() ||
+                            row.description?.trim() ||
+                            row.aliases?.trim() ||
+                            row.valueReferences?.length
                           ? 'pending'
                           : 'incomplete'
                       )
@@ -539,17 +538,6 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
                       @click="openField(row)"
                     >
                       {{ tr('edit') }}
-                    </el-button>
-                    <el-button
-                      text
-                      type="primary"
-                      :disabled="
-                        saving ||
-                        (!row.confirmed && (!currentTable.available || !row.businessName?.trim()))
-                      "
-                      @click="toggleFieldConfirmation(row)"
-                    >
-                      {{ tr(row.confirmed ? 'unconfirm' : 'confirm') }}
                     </el-button>
                   </template>
                 </template>
@@ -681,7 +669,13 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
       >
         <p class="metadata-label">{{ tableForm.tableName }}</p>
         <el-form-item :label="tr('description')">
-          <el-input v-model="tableForm.description" type="textarea" :rows="5" maxlength="4000" />
+          <el-input
+            v-model="tableForm.description"
+            :placeholder="tr('fillIn', { label: tr('description') })"
+            type="textarea"
+            :rows="5"
+            maxlength="4000"
+          />
         </el-form-item>
       </el-form>
 
@@ -692,8 +686,12 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
         @submit.prevent
       >
         <p class="metadata-label">{{ fieldLabel(editingField) }}</p>
-        <el-form-item :label="tr('businessName')" required>
-          <el-input v-model="fieldForm.businessName" maxlength="255" />
+        <el-form-item :label="tr('businessName')">
+          <el-input
+            v-model="fieldForm.businessName"
+            :placeholder="tr('businessNamePlaceholder')"
+            maxlength="255"
+          />
         </el-form-item>
         <el-form-item :label="tr('description')">
           <el-input
@@ -701,7 +699,7 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
             type="textarea"
             :rows="5"
             maxlength="4000"
-            :placeholder="editingField.physicalComment ?? undefined"
+            :placeholder="tr('fillIn', { label: tr('description') })"
           />
         </el-form-item>
         <el-form-item :label="tr('aliases')">
@@ -767,19 +765,16 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
           :loading="saving"
           @click="saveTable(tableForm)"
         >
-          {{ tr('saveConfirmed') }}
+          {{ t('common.save') }}
         </el-button>
         <el-button
           v-else-if="drawer === 'field' && fieldForm"
           type="primary"
-          :disabled="
-            !fieldForm.businessName.trim() ||
-            fieldForm.valueReferences.some(item => !item.value.trim())
-          "
+          :disabled="fieldForm.valueReferences.some(item => !item.value.trim())"
           :loading="saving"
           @click="saveField(fieldForm)"
         >
-          {{ tr('saveConfirmed') }}
+          {{ t('common.save') }}
         </el-button>
       </template>
     </el-drawer>

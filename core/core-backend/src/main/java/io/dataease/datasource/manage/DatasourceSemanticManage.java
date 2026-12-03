@@ -8,7 +8,6 @@ import io.dataease.datasource.dao.auto.repository.CoreDatasourceTableSemanticRep
 import io.dataease.exception.DEException;
 import io.dataease.extensions.datasource.dto.TableField;
 import io.dataease.i18n.Translator;
-import org.springframework.util.StringUtils;
 import io.dataease.permission.util.V3UserUtil;
 import io.dataease.utils.IDUtils;
 import org.springframework.stereotype.Service;
@@ -169,25 +168,7 @@ public class DatasourceSemanticManage {
         row.setConfirmed(true);
     }
 
-    @Transactional
-    public void setTableConfirmed(Long datasourceId, String tableName, boolean confirmed) {
-        access.lock(datasourceId);
-        var row = activeTable(datasourceId, tableName);
-        if (confirmed && !row.isAvailable()) {
-            DEException.throwException(Translator.get("i18n_datasource_metadata_table_unavailable", tableName));
-        }
-        row.setConfirmed(confirmed);
-    }
 
-    @Transactional
-    public void setFieldConfirmed(Long datasourceId, String tableName, String fieldName, boolean confirmed) {
-        access.lock(datasourceId);
-        var row = requireField(datasourceId, tableName, fieldName, confirmed);
-        if (confirmed && !StringUtils.hasText(row.getBusinessName())) {
-            DEException.throwException(Translator.get("i18n_datasource_metadata_required"));
-        }
-        row.setConfirmed(confirmed);
-    }
 
     private CoreDatasourceFieldSemantic requireField(Long datasourceId, String tableName, String fieldName,
                                                      boolean requireAvailable) {

@@ -21,7 +21,7 @@ final class DatasetSqlRelations {
             var paths = new ArrayList<Path>();
             if (metadata.hasPhysicalTable(scope, from) && metadata.hasPhysicalTable(scope, to)) {
                 var registered = registry.list(Long.valueOf(scope.resourceId())).stream()
-                        .filter(r -> r.confirmed() && r.valid() && !r.conditions().isEmpty())
+                        .filter(r -> r.valid() && !r.conditions().isEmpty())
                         .filter(r -> (r.leftTable().equals(from) && r.rightTable().equals(to))
                                 || (r.leftTable().equals(to) && r.rightTable().equals(from))).toList();
                 if (!registered.isEmpty()) {
