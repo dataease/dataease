@@ -1,6 +1,6 @@
 # LineString Properties · ENDPOINT 至 ST_STARTPOINT
 
-> 在 MariaDB 13.0.2 查 LineString Properties 的参数、写法或返回结果时读。
+> 在 MariaDB 13.0.2 求折线长度、取首尾点、第几个顶点或统计顶点数时读。
 
 ### ENDPOINT
 
@@ -33,6 +33,8 @@
 ### ST_POINTN
 
 `ST_PointN(ls,N) PointN(ls,N)`
+
+序号从 1 起。对 `LineString(Point(0,0),Point(3,4))` 取第 2 点为 POINT(3 4)，第 4 点为 NULL，平面线长为 5。
 
 ### ST_STARTPOINT
 

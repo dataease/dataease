@@ -1,6 +1,6 @@
 # Polygon Properties · AREA 至 ST_NumInteriorRings
 
-> 在 MariaDB 13.0.2 查 Polygon Properties 的参数、写法或返回结果时读。
+> 在 MariaDB 13.0.2 求多边形面积、质心、外环或孔的数量时读。
 
 ### AREA
 
@@ -25,6 +25,8 @@
 ### ST_AREA
 
 `ST_Area(poly) Area(poly)`
+
+平面面积以坐标单位的平方表示，计算时扣除孔。例如边长为 4 的正方形内有一个边长为 1 的方孔，面积为 15。
 
 ### ST_CENTROID
 

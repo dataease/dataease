@@ -1,6 +1,6 @@
 # WKT · AsText 至 WKT Definition
 
-> 在 MariaDB 13.0.2 查 WKT 的参数、写法或返回结果时读。
+> 在 MariaDB 13.0.2 读取或输出 WKT 几何文本，以 POINT、LINESTRING 或 POLYGON 文本交换坐标时读。
 
 ### AsText
 
@@ -116,4 +116,4 @@
 
 ### WKT Definition
 
-`WKT Definition`
+WKT 用几何类型名和坐标表示形状。例如 `ST_AsText(ST_GeomFromText('POINT(2 4)'))` 返回 POINT(2 4)。

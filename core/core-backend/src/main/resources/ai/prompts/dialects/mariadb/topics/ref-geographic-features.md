@@ -1,6 +1,6 @@
 # Geographic Features · Geometry Types 至 SPATIAL INDEX
 
-> 在 MariaDB 13.0.2 查 Geographic Features 的参数、写法或返回结果时读。
+> 在 MariaDB 13.0.2 选择点线面类型、用空间索引缩小范围，或区分包围盒与真实形状时读。
 
 ### Geometry Types
 

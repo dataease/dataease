@@ -1,6 +1,6 @@
 # Point Properties · ST_X 至 Y
 
-> 在 MariaDB 13.0.2 查 Point Properties 的参数、写法或返回结果时读。
+> 在 MariaDB 13.0.2 读取点坐标、分别提取横坐标和纵坐标时读。
 
 ### ST_X
 
