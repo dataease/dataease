@@ -1,5 +1,17 @@
 package io.dataease.datasource.manage;
 
+import io.dataease.api.ds.vo.ExcelAppendBatchResult;
+import io.dataease.api.ds.vo.ExcelAppendConfirmRequest;
+import io.dataease.api.ds.vo.ExcelAppendError;
+import io.dataease.api.ds.vo.ExcelAppendNotification;
+import io.dataease.api.ds.vo.ExcelAppendRuleSaveRequest;
+import io.dataease.api.ds.vo.ExcelConfiguration;
+import io.dataease.api.ds.vo.ExcelFieldMapping;
+import io.dataease.api.ds.vo.ExcelFileData;
+import io.dataease.api.ds.vo.ExcelSheetAppendConfirm;
+import io.dataease.api.ds.vo.ExcelSheetAppendResult;
+import io.dataease.api.ds.vo.ExcelSheetData;
+import io.dataease.api.ds.vo.RemoteExcelRequest;
 import io.dataease.commons.constants.TaskStatus;
 import io.dataease.dao.auto.entity.CoreDatasource;
 import io.dataease.dataset.utils.TableUtils;
@@ -26,6 +38,7 @@ import io.dataease.job.schedule.ExtractDataJob;
 import io.dataease.job.schedule.ScheduleManager;
 import io.dataease.license.utils.LicenseUtil;
 import io.dataease.utils.BeanUtils;
+import io.dataease.utils.IDUtils;
 import io.dataease.utils.LogUtil;
 import io.dataease.utils.JsonUtil;
 import jakarta.annotation.Resource;
@@ -40,6 +53,7 @@ import org.springframework.stereotype.Component;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 import static io.dataease.datasource.server.DatasourceTaskServer.ScheduleType.CRON;
@@ -47,6 +61,43 @@ import static io.dataease.datasource.server.DatasourceTaskServer.ScheduleType.MA
 
 @Component
 public class DatasourceSyncManage {
+
+    private static final Map<Long, ExcelAppendBatchResult> APPEND_BATCH_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, ExcelAppendNotification> APPEND_NOTIFICATIONS = new ConcurrentHashMap<>();
+
+    public ExcelAppendBatchResult getAppendBatch(Long batchId) {
+        return APPEND_BATCH_CACHE.get(batchId);
+    }
+
+    public List<ExcelAppendNotification> appendNotifications(Long datasourceId) {
+        return APPEND_NOTIFICATIONS.values().stream()
+                .filter(n -> datasourceId.equals(n.getDatasourceId()))
+                .collect(Collectors.toList());
+    }
+
+    private void mergeAppendFailure(Long datasourceId, String tableName, ExcelSheetAppendResult result) {
+        if (result == null || result.getErrors() == null || result.getErrors().isEmpty()) return;
+        String message = result.getErrors().get(0).getMessage();
+        String fingerprint = datasourceId + ":" + tableName + ":" + message;
+        ExcelAppendNotification notification = APPEND_NOTIFICATIONS.computeIfAbsent(fingerprint, key -> {
+            ExcelAppendNotification created = new ExcelAppendNotification();
+            created.setDatasourceId(datasourceId);
+            created.setTableName(tableName);
+            created.setFingerprint(fingerprint);
+            created.setStatus("PENDING");
+            created.setFirstTime(System.currentTimeMillis());
+            created.setMessage(message);
+            return created;
+        });
+        notification.setCount(notification.getCount() + 1);
+        notification.setLastTime(System.currentTimeMillis());
+    }
+
+    private void resolveAppendNotifications(Long datasourceId, String tableName) {
+        APPEND_NOTIFICATIONS.values().stream()
+                .filter(n -> datasourceId.equals(n.getDatasourceId()) && tableName.equals(n.getTableName()))
+                .forEach(n -> n.setStatus("RESOLVED"));
+    }
 
     @Autowired
     private CoreDatasourceRepository coreDatasourceRepository;
@@ -109,6 +160,271 @@ public class DatasourceSyncManage {
     }
 
 
+    public ExcelAppendBatchResult appendUploadedExcel(CoreDatasource coreDatasource, ExcelFileData fileData,
+                                                      ExcelAppendConfirmRequest request) throws Exception {
+        if (coreDatasourceRepository.tryMarkUnderExecution(coreDatasource.getId()) != 1) {
+            throw new IllegalStateException("datasource is busy");
+        }
+        try {
+        ExcelAppendBatchResult batch = new ExcelAppendBatchResult();
+        batch.setBatchId(IDUtils.snowID());
+        batch.setFileFingerprint(request.getFileFingerprint());
+        List<ExcelSheetAppendResult> sheetResults = new ArrayList<>();
+
+        DatasourceRequest targetRequest = new DatasourceRequest();
+        targetRequest.setDatasource(transDTO(coreDatasource));
+        List<DatasetTableDTO> targetTables = ExcelUtils.getTables(targetRequest);
+
+        CoreDeEngine engine = engineConfigManage.info();
+        Provider provider = ProviderFactory.getProvider(engine.getType());
+        EngineProvider engineProvider = ProviderUtil.getEngineProvider(engine.getType());
+        DatasourceDTO engineDs = new DatasourceDTO();
+        BeanUtils.copyBean(engineDs, engine);
+        DatasourceRequest engineRequest = new DatasourceRequest();
+        engineRequest.setDatasource(engineDs);
+
+        List<String> dedupKeys = request.getDedupRule() == null ? List.of() : request.getDedupRule().getKeys();
+        int successSheets = 0;
+        for (ExcelSheetAppendConfirm confirm : request.getSheets()) {
+            ExcelSheetAppendResult result = new ExcelSheetAppendResult();
+            result.setSheetName(confirm.getSheetName());
+            try {
+                ExcelSheetData sourceSheet = fileData.getSheets().stream()
+                        .filter(s -> confirm.getSheetName().equals(s.getExcelLabel()))
+                        .findFirst().orElse(null);
+                DatasetTableDTO target = matchTargetTable(sourceSheet, targetTables, fileData.getSheets().size());
+                if (sourceSheet == null || target == null) {
+                    result.setStatus("FAILED");
+                    result.setErrors(List.of());
+                    sheetResults.add(result);
+                    continue;
+                }
+                targetRequest.setTable(target.getTableName());
+                List<TableField> targetFields = ExcelUtils.getTableFields(targetRequest);
+                Map<String, Integer> sourceIndex = new HashMap<>();
+                for (int i = 0; i < sourceSheet.getFields().size(); i++) {
+                    sourceIndex.put(sourceSheet.getFields().get(i).getName(), i);
+                }
+                Map<String, Integer> targetIndex = new HashMap<>();
+                for (int i = 0; i < targetFields.size(); i++) {
+                    targetIndex.put(targetFields.get(i).getName(), i);
+                }
+                Set<String> requiredFields = loadRequiredFields(provider, engineRequest, target.getTableName());
+                Map<String, String> mappingByTarget = new HashMap<>();
+                Set<String> mappedSources = new HashSet<>();
+                for (ExcelFieldMapping mapping : confirm.getMappings()) {
+                    if (mapping.getTargetField() == null || mapping.getSourceColumn() == null) {
+                        throw new IllegalArgumentException("mapping must contain targetField and sourceColumn");
+                    }
+                    if (!mappedSources.add(mapping.getSourceColumn())) {
+                        throw new IllegalArgumentException("duplicate source mapping: " + mapping.getSourceColumn());
+                    }
+                    mappingByTarget.put(mapping.getTargetField(), mapping.getSourceColumn());
+                }
+                for (TableField targetField : targetFields) {
+                    if (!mappingByTarget.containsKey(targetField.getName())) {
+                        throw new IllegalArgumentException("missing mapping for target field: " + targetField.getName());
+                    }
+                }
+                Set<String> existingKeys = dedupKeys.isEmpty() ? Set.of()
+                        : loadExistingKeys(provider, engineRequest, target.getTableName(), dedupKeys);
+                Set<String> seenKeys = new HashSet<>();
+                List<String[]> rows = new ArrayList<>();
+                List<ExcelAppendError> errors = new ArrayList<>();
+                int readRows = 0;
+                int skipped = 0;
+                int errorRows = 0;
+                for (int r = 0; r < sourceSheet.getData().size(); r++) {
+                    readRows++;
+                    try {
+                        String[] raw = sourceSheet.getData().get(r);
+                        if (raw.length < sourceSheet.getFields().size()) {
+                            raw = Arrays.copyOf(raw, sourceSheet.getFields().size());
+                        }
+                        String[] row = new String[targetFields.size()];
+                        StringJoiner keyJoiner = new StringJoiner("\u0000");
+                        for (int t = 0; t < targetFields.size(); t++) {
+                            String source = mappingByTarget.get(targetFields.get(t).getName());
+                            if (source != null && sourceIndex.containsKey(source)) {
+                                row[t] = raw[sourceIndex.get(source)];
+                            }
+                            validateAppendCell(targetFields.get(t), row[t], sourceSheet.getExcelLabel(), r + 2);
+                            if (dedupKeys.contains(targetFields.get(t).getName())) {
+                                keyJoiner.add(row[t] == null ? "" : row[t]);
+                            }
+                        }
+                        for (String requiredField : requiredFields) {
+                            Integer requiredIdx = targetIndex.get(requiredField);
+                            if (requiredIdx != null && StringUtils.isBlank(row[requiredIdx])) {
+                                throw new IllegalArgumentException("required field is empty: " + requiredField);
+                            }
+                        }
+                        if (!dedupKeys.isEmpty()) {
+                            for (String keyField : dedupKeys) {
+                                Integer keyIdx = targetIndex.get(keyField);
+                                if (keyIdx != null && StringUtils.isBlank(row[keyIdx])) {
+                                    throw new IllegalArgumentException("dedup key is empty: " + keyField);
+                                }
+                            }
+                            String key = keyJoiner.toString();
+                            if (existingKeys.contains(key) || !seenKeys.add(key)) {
+                                skipped++;
+                                continue;
+                            }
+                        }
+                        rows.add(row);
+                    } catch (IllegalArgumentException e) {
+                        errorRows++;
+                        ExcelAppendError error = new ExcelAppendError();
+                        error.setSheet(sourceSheet.getExcelLabel());
+                        error.setRowNumber(r + 2);
+                        error.setErrorType("VALIDATION");
+                        error.setMessage(e.getMessage());
+                        errors.add(error);
+                    }
+                }
+                result.setReadRows(readRows);
+                result.setSkippedRows(skipped);
+                result.setErrorRows(errorRows);
+                if (!errors.isEmpty()) {
+                    result.setStatus("FAILED");
+                    result.setErrors(errors);
+                    sheetResults.add(result);
+                    mergeAppendFailure(coreDatasource.getId(), result.getSheetName(), result);
+                    CoreDatasourceTaskLog log = datasourceTaskServer.initTaskLog(coreDatasource.getId(), null,
+                            result.getSheetName(), MANUAL.toString());
+                    log.setTaskStatus(TaskStatus.Error.toString());
+                    log.setInfo("append uploaded excel failed: " + errors.size() + " rows invalid");
+                    datasourceTaskServer.saveLog(log);
+                    continue;
+                }
+                int inserted = 0;
+                for (int from = 0; from < rows.size(); from += 1000) {
+                    List<String[]> batchRows = rows.subList(from, Math.min(rows.size(), from + 1000));
+                    engineRequest.setQuery(engineProvider.insertSql(DatasourceConfiguration.DatasourceType.Excel.name(),
+                            target.getTableName(), DatasourceServer.UpdateType.add_scope, batchRows, 1, batchRows.size(), targetFields, engine));
+                    provider.execDDL(engineRequest);
+                    inserted += batchRows.size();
+                }
+                result.setInsertedRows(inserted);
+                result.setStatus("SUCCESS");
+                successSheets++;
+                resolveAppendNotifications(coreDatasource.getId(), result.getSheetName());
+                CoreDatasourceTaskLog log = datasourceTaskServer.initTaskLog(coreDatasource.getId(), null,
+                        target.getTableName(), MANUAL.toString());
+                log.setTaskStatus(TaskStatus.Completed.toString());
+                log.setInfo("append uploaded excel: read=" + readRows + ", inserted=" + inserted + ", skipped=" + skipped);
+                datasourceTaskServer.saveLog(log);
+            } catch (Exception e) {
+                result.setStatus("FAILED");
+                ExcelAppendError error = new ExcelAppendError();
+                error.setSheet(result.getSheetName());
+                error.setErrorType("INTERNAL");
+                error.setMessage(e.getMessage());
+                result.setErrors(List.of(error));
+                mergeAppendFailure(coreDatasource.getId(), result.getSheetName(), result);
+                CoreDatasourceTaskLog log = datasourceTaskServer.initTaskLog(coreDatasource.getId(), null,
+                        result.getSheetName(), MANUAL.toString());
+                log.setTaskStatus(TaskStatus.Error.toString());
+                log.setInfo("append uploaded excel failed: " + e.getMessage());
+                datasourceTaskServer.saveLog(log);
+            }
+            sheetResults.add(result);
+        }
+        batch.setSheets(sheetResults);
+        batch.setStatus(successSheets == sheetResults.size() ? "SUCCESS"
+                : successSheets == 0 ? "FAILED" : "PARTIAL");
+        batch.setCreatedAt(System.currentTimeMillis());
+        APPEND_BATCH_CACHE.put(batch.getBatchId(), batch);
+        return batch;
+        } finally {
+            coreDatasourceRepository.updateTaskStatusByIds(List.of(coreDatasource.getId()),
+                    TaskStatus.WaitingForExecution.name());
+        }
+    }
+
+    private void validateAppendCell(TableField field, String value, String sheet, int rowNumber) {
+        if (value == null) return;
+        String type = StringUtils.defaultIfBlank(field.getFieldType(), field.getType());
+        if ("LONG".equalsIgnoreCase(type)) {
+            try {
+                Long.parseLong(value);
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException(sheet + " row " + rowNumber + " field " + field.getName() + " is not a valid integer");
+            }
+        } else if ("DOUBLE".equalsIgnoreCase(type)) {
+            try {
+                Double.parseDouble(value);
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException(sheet + " row " + rowNumber + " field " + field.getName() + " is not a valid number");
+            }
+        } else if ("TEXT".equalsIgnoreCase(type) && field.getSize() > 0 && value.length() > field.getSize()) {
+            throw new IllegalArgumentException(sheet + " row " + rowNumber + " field " + field.getName() + " exceeds max length " + field.getSize());
+        }
+    }
+
+    private Set<String> loadRequiredFields(Provider provider, DatasourceRequest engineRequest, String tableName) throws Exception {
+        Set<String> required = new HashSet<>();
+        try (ConnectionObj conn = provider.getConnection(engineRequest.getDatasource());
+             Connection connection = conn.getConnection()) {
+            try (java.sql.ResultSet rs = connection.getMetaData().getColumns(null, null, tableName, null)) {
+                while (rs.next()) {
+                    String column = rs.getString("COLUMN_NAME");
+                    int nullable = rs.getInt("NULLABLE");
+                    String autoIncrement = rs.getString("IS_AUTOINCREMENT");
+                    if (column != null && nullable == java.sql.DatabaseMetaData.columnNoNulls
+                            && !"YES".equalsIgnoreCase(autoIncrement)) {
+                        required.add(column);
+                    }
+                }
+            }
+        }
+        return required;
+    }
+
+    private Set<String> loadExistingKeys(Provider provider, DatasourceRequest engineRequest,
+                                         String tableName, List<String> keyFields) throws Exception {
+        if (keyFields == null || keyFields.isEmpty()) return Set.of();
+        try (ConnectionObj conn = provider.getConnection(engineRequest.getDatasource());
+             Connection connection = conn.getConnection()) {
+            String quote = connection.getMetaData().getIdentifierQuoteString();
+            if (StringUtils.isBlank(quote) || " ".equals(quote)) quote = "\"";
+            StringJoiner columns = new StringJoiner(",");
+            for (String field : keyFields) {
+                columns.add(quote + field.replace(quote, quote + quote) + quote);
+            }
+            String sql = "select " + columns + " from " + quote + tableName.replace(quote, quote + quote) + quote;
+            Set<String> keys = new HashSet<>();
+            try (Statement statement = connection.createStatement();
+                 java.sql.ResultSet rs = statement.executeQuery(sql)) {
+                while (rs.next()) {
+                    StringJoiner key = new StringJoiner("\u0000");
+                    for (int i = 1; i <= keyFields.size(); i++) {
+                        String value = rs.getString(i);
+                        key.add(value == null ? "" : value);
+                    }
+                    keys.add(key.toString());
+                }
+            }
+            return keys;
+        }
+    }
+
+    private DatasetTableDTO matchTargetTable(ExcelSheetData sourceSheet, List<DatasetTableDTO> targetTables, int sourceSheetCount) {
+        if (sourceSheet == null) return null;
+        for (DatasetTableDTO target : targetTables) {
+            boolean singleCsvTable = sourceSheetCount == 1 && targetTables.size() == 1
+                    && StringUtils.endsWithIgnoreCase(sourceSheet.getFileName(), ".csv");
+            if (singleCsvTable) return target;
+            String tableName = target.getTableName();
+            if (tableName.startsWith("excel_") && tableName.length() > 17) {
+                String original = StringUtils.substring(tableName, 6, tableName.length() - 11);
+                if (original.equals(sourceSheet.getTableName())) return target;
+            }
+        }
+        return null;
+    }
+
     public void extractData(Long datasourceId, Long taskId, JobExecutionContext context) {
         LicenseUtil.validate();
         CoreDatasource coreDatasource = coreDatasourceRepository.findById(datasourceId).orElse(null);
@@ -136,7 +452,12 @@ public class DatasourceSyncManage {
                 coreDatasourceRepository.updateQrtzInstanceById(exportNodeIdentity.currentInstanceId(), datasourceId);
             }
             if (coreDatasource.getType().equalsIgnoreCase("ExcelRemote")) {
-                extractedExcelData(taskId, coreDatasource, updateType, coreDatasourceTask.getSyncRate());
+                ExcelConfiguration config = JsonUtil.parseObject(coreDatasource.getConfiguration(), ExcelConfiguration.class);
+                if (config != null && StringUtils.isNotBlank(config.getExcelAppendRule())) {
+                    appendRemoteExcelScheduled(taskId, coreDatasource, config, coreDatasourceTask.getSyncRate());
+                } else {
+                    extractedExcelData(taskId, coreDatasource, updateType, coreDatasourceTask.getSyncRate());
+                }
             } else {
                 extractedData(taskId, coreDatasource, updateType, coreDatasourceTask.getSyncRate());
             }
@@ -146,6 +467,26 @@ public class DatasourceSyncManage {
             datasourceTaskServer.updateTaskStatus(coreDatasourceTask);
             coreDatasourceRepository.updateTaskStatusByIds(Arrays.asList(datasourceId), TaskStatus.WaitingForExecution.name());
         }
+    }
+
+    public void appendRemoteExcelScheduled(Long taskId, CoreDatasource coreDatasource,
+                                           ExcelConfiguration config, String scheduleType) throws Exception {
+        RemoteExcelRequest remoteExcelRequest = new RemoteExcelRequest();
+        remoteExcelRequest.setUrl(config.getUrl());
+        remoteExcelRequest.setUserName(config.getUserName());
+        remoteExcelRequest.setPasswd(config.getPasswd());
+        remoteExcelRequest.setMaxFileSizeMb(config.getMaxFileSizeMb());
+        remoteExcelRequest.setTransferTimeoutSeconds(config.getTransferTimeoutSeconds());
+        ExcelFileData fileData = new ExcelUtils().parseRemoteExcel(remoteExcelRequest);
+        ExcelAppendRuleSaveRequest rule = JsonUtil.parseObject(config.getExcelAppendRule(), ExcelAppendRuleSaveRequest.class);
+        if (rule == null) {
+            throw new IllegalStateException("append rule is empty");
+        }
+        ExcelAppendConfirmRequest confirmRequest = new ExcelAppendConfirmRequest();
+        confirmRequest.setDatasourceId(coreDatasource.getId());
+        confirmRequest.setDedupRule(rule.getDedupRule());
+        confirmRequest.setSheets(rule.getSheets());
+        appendUploadedExcel(coreDatasource, fileData, confirmRequest);
     }
 
     public void extractedData(Long taskId, CoreDatasource coreDatasource, DatasourceServer.UpdateType updateType, String scheduleType) {

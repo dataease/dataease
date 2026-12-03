@@ -499,6 +499,59 @@ public class ExcelUtils {
         return tableFields;
     }
 
+    public ExcelFileData parseSavedExcel(String filePath, String fileName) throws DEException {
+        try {
+            ExcelFileGuard.resolve(java.nio.file.Path.of(path), filePath);
+        } catch (IOException e) {
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
+        File file = new File(filePath);
+        if (!file.exists() || !file.isFile()) {
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
+        List<ExcelSheetData> parsed;
+        try (InputStream inputStream = new FileInputStream(file)) {
+            parsed = parseExcel(fileName, inputStream, false, fileName);
+        } catch (DEException e) {
+            throw e;
+        } catch (Exception e) {
+            throw io.dataease.exception.RemoteFileErrors.parse(e);
+        }
+        List<ExcelSheetData> sheets = parsed.stream()
+                .filter(excelSheetData -> !CollectionUtils.isEmpty(excelSheetData.getFields()))
+                .collect(Collectors.toList());
+        for (ExcelSheetData sheet : sheets) {
+            sheet.setFileName(fileName);
+            sheet.setPath(filePath);
+            sheet.setTableName(sheet.getExcelLabel());
+            sheet.setDeTableName("excel_" + sheet.getExcelLabel() + "_"
+                    + UUID.randomUUID().toString().replace("-", "").substring(0, 10));
+            for (TableField field : sheet.getFields()) {
+                if (field.getFieldType().equalsIgnoreCase("TEXT")) {
+                    field.setDeType(0);
+                    field.setDeExtractType(0);
+                }
+                if (field.getFieldType().equalsIgnoreCase("DATETIME")) {
+                    field.setDeType(1);
+                    field.setDeExtractType(1);
+                }
+                if (field.getFieldType().equalsIgnoreCase("LONG")) {
+                    field.setDeType(2);
+                    field.setDeExtractType(2);
+                }
+                if (field.getFieldType().equalsIgnoreCase("DOUBLE")) {
+                    field.setDeType(3);
+                    field.setDeExtractType(3);
+                }
+            }
+        }
+        ExcelFileData excelFileData = new ExcelFileData();
+        excelFileData.setExcelLabel(StringUtils.substringBeforeLast(fileName, "."));
+        excelFileData.setPath(filePath);
+        excelFileData.setSheets(sheets);
+        return excelFileData;
+    }
+
     public ExcelFileData excelSaveAndParse(MultipartFile file, String createBy) throws DEException {
         String filename = file.getOriginalFilename();
         FileUtils.validateUploadFilename(filename);
@@ -670,6 +723,26 @@ public class ExcelUtils {
     }
 
     private static Map<String, String> downLoadRemoteExcel(ExcelConfiguration remoteExcelRequest) throws DEException, FileNotFoundException {
+        long[] retryDelays = {30_000L, 120_000L};
+        for (int attempt = 0; attempt <= retryDelays.length; attempt++) {
+            try {
+                return downloadRemoteExcelOnce(remoteExcelRequest);
+            } catch (Exception e) {
+                if (attempt == retryDelays.length || !isTransientDownloadFailure(e)) {
+                    throw asDownloadException(e);
+                }
+                try {
+                    Thread.sleep(retryDelays[attempt]);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw asDownloadException(e);
+                }
+            }
+        }
+        throw new IllegalStateException("unreachable");
+    }
+
+    private static Map<String, String> downloadRemoteExcelOnce(ExcelConfiguration remoteExcelRequest) throws Exception {
         RemoteTransfer.sizeBytes(remoteExcelRequest.getMaxFileSizeMb(), 100, 1024);
         RemoteTransfer.timeoutMillis(remoteExcelRequest.getTransferTimeoutSeconds());
         Map<String, String> fileNames = new HashMap<>();
@@ -700,6 +773,19 @@ public class ExcelUtils {
             throw io.dataease.exception.RemoteFileErrors.parse(e);
         }
         return fileNames;
+    }
+
+    private static boolean isTransientDownloadFailure(Exception e) {
+        String msg = StringUtils.defaultString(e.getMessage()).toLowerCase();
+        return msg.contains("timeout") || msg.contains("timed out") || msg.contains("429")
+                || msg.contains("500") || msg.contains("502") || msg.contains("503") || msg.contains("504")
+                || msg.contains("connection reset") || msg.contains("broken pipe");
+    }
+
+    private static DEException asDownloadException(Exception e) {
+        if (e instanceof DEException de) return de;
+        if (e instanceof FileNotFoundException fnf) return DEException.of(io.dataease.exception.ErrorCategory.NOT_FOUND, fnf.getMessage());
+        return DEException.of(io.dataease.exception.ErrorCategory.INTERNAL, e.getMessage());
     }
 
     private static void validateRemoteWorkbook(java.nio.file.Path file) throws IOException {
@@ -1007,7 +1093,10 @@ public class ExcelUtils {
             for (Integer key : headerKey) {
                 ExcelCell cellData = dataMap.get(key);
                 String value = cellData == null ? null : cellData.getStringValue();
-                if (preview && cellData != null && cellData.isFormula()
+                if (cellData != null && cellData.getType() == ExcelCellType.ERROR) {
+                    DEException.throwException(Translator.get("i18n_excel_error_cell_value"));
+                }
+                if (cellData != null && cellData.isFormula()
                         && (StringUtils.isEmpty(value) || "null".equals(value) || value.startsWith("#"))) {
                     DEException.throwException(Translator.get("i18n_excel_formula_cache_missing"));
                 }
