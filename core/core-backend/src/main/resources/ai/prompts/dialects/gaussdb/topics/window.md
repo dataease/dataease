@@ -1,6 +1,8 @@
 # GaussDB 窗口分析
 
-> 组内排名、累计分布、取上期值、分组占比时读。
+> 查并列排名、组内序号、上下行、累计分布或分组占比时读。
+
+数据集原生 SQL 优先使用 PostgreSQL 的 RANK、DENSE_RANK、LAG 等带 OVER 的写法。计算字段助手不能提议含 OVER 的字段公式。IGNORE NULLS 等变体按目标版本和兼容条件核对。
 
 ### CUME_DIST
 

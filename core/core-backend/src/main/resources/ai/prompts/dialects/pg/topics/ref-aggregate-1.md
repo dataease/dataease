@@ -28,7 +28,7 @@
 - `array_agg(anyarray) → anyarray`
 - `array_agg(anynonarray) → anyarray`
 
-例如 `SELECT array_agg(v) FROM (VALUES (10),(20)) AS t(v)`。该样例得到 `{10,20}`。
+例如 `SELECT array_agg(v ORDER BY v) FROM (VALUES (10),(20)) AS t(v)`。该样例得到 `{10,20}`。
 
 ## avg
 

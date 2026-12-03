@@ -22,7 +22,7 @@ bool_and / every / bool_or，布尔聚合忽略 NULL，前两者检查所有非�
 
 - `GROUPING(group_by_expression(s)) → integer`
 
-例如 `SELECT grouping(v) FROM (VALUES (10),(20)) AS t(v) GROUP BY ROLLUP(v)`。该样例得到 `1、0、0`。
+例如 `SELECT grouping(v) FROM (VALUES (10),(20)) AS t(v) GROUP BY ROLLUP(v) ORDER BY grouping(v) DESC, v`。总计行返回 1，两个明细组分别返回 0。
 
 ## json_agg
 

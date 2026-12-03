@@ -1,6 +1,8 @@
 # 窗口与聚合 · ARRAY_AGG 至 VARIANCE
 
-> 在 KingbaseES V8 查 窗口与聚合 的参数、写法或返回结果时读。
+> 在 KingbaseES V8 查并列排名、上下行、分位数、按序拼接或样本标准差时读。
+
+以下为原生 SQL。排名只用决定并列的业务键，取上下行另用唯一排序键。含 OVER、WITHIN GROUP 的表达式不能直接作为计算字段助手的公式。
 
 ### ARRAY_AGG
 
@@ -12,13 +14,13 @@
 
 `dense_rank()`
 
-示例 `SELECT dense_rank(x) WITHIN GROUP (ORDER BY x) FROM (VALUES (1),(1),(2),(2),(3),(3)) v(x) GROUP BY (x) ORDER BY 1`
+逐行排名用 `DENSE_RANK() OVER (ORDER BY amount)`。假设一个数值 15 加入现有组后会排第几，用 `DENSE_RANK(15) WITHIN GROUP (ORDER BY amount)`，每组只返回一行。
 
 ### LAG
 
 `lag(value anyelement[, offset integer [,default anyelement ]])`
 
-示例 `SELECT id, lag(id, 1, 0) FROM test`
+例如 `LAG(id, 1, 0) OVER (ORDER BY id)`。分区第一行没有前一行，返回 0。如果前一行存在但取值为 NULL，结果仍为 NULL。
 
 ### LEAD
 
@@ -28,9 +30,7 @@
 
 ### LISTAGG
 
-`listagg (measure_expr[,’delimiter’]) WITHIN GROUP (order_by_clause) [OVER query_partition_clause]`
-
-示例 `SELECT *, listagg(user_name,',') within group (dr user_name) over (PARTITION BY phone_num) FROM account`
+按组拼接优先用 PostgreSQL 写法 `STRING_AGG(user_name, ',' ORDER BY user_name)`。V8 手册另列 `LISTAGG(measure_expr, delimiter) WITHIN GROUP (ORDER BY sort_expr)` 及其 OVER 变体，使用前按实例版本和模式核对。
 
 ### NTILE
 
@@ -40,11 +40,15 @@
 
 ### PERCENTILE_CONT
 
+分组聚合优先用 PostgreSQL 的 `PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY amount)`。对 10、20、NULL 求连续中位数，结果为 15。以下附加 OVER 的形式按实例兼容条件核对。
+
 `percentile_cont({fraction | fractions}) WITHIN GROUP (ORDER BY expr [ DESC | ASC | USING operator ] ) [ FILTER ( WHERE filter_clause ) ] OVER ( [ query_partition_clause ] )`
 
 `query_partition_clause: PARTITION BY expr [ , … ] 或PARTITION BY ( expr [ , … ] )`
 
 ### PERCENTILE_DISC
+
+分组聚合优先用 PostgreSQL 的 `PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY amount)`。同样的输入求离散中位数，返回已有输入 10。以下附加 OVER 的形式按实例兼容条件核对。
 
 `percentile_disc({fraction | fractions}) WITHIN GROUP (ORDER BY expr [ DESC | ASC | USING operator ] ) [ FILTER ( WHERE filter_clause ) ] OVER ( [ query_partition_clause ] )`
 
@@ -66,7 +70,7 @@
 
 `rank() OVER ([query_partition_clause] order_by_clause)`
 
-返回NUMBER。
+上面的两种调用分别返回假设行和实际行的名次。返回类型按版本、重载及模式核对。
 
 示例 `SELECT RANK(15500) WITHIN GROUP (ORDER BY salary DESC) "Rank of 15500" FROM employees`
 
@@ -90,7 +94,7 @@
 
 `string_agg(expr1, delimiter)`
 
-示例 `SELECT string_agg(a,',') FROM (VALUES('aaaa'),('bbbb'),('cccc')) g(a)`
+示例 `STRING_AGG(a, ',' ORDER BY a)`。用聚合内部的排序确定拼接顺序，NULL 输入不参与拼接。
 
 ### VARIANCE
 
