@@ -34,7 +34,8 @@
 
 `ST_PointN(ls,N) PointN(ls,N)`
 
-序号从 1 起。对 `LineString(Point(0,0),Point(3,4))` 取第 2 点为 POINT(3 4)，第 4 点为 NULL，平面线长为 5。
+序号从 1 起。对 `LineString(Point(0,0),Point(3,4))` 取第 2 点为 POINT(3 4)，
+第 4 点为 NULL，平面线长为 5。
 
 ### ST_STARTPOINT
 

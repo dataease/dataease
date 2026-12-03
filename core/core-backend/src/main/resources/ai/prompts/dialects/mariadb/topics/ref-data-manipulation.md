@@ -18,15 +18,25 @@
 
 ### GROUP BY
 
-`SELECT customer_id, COUNT(*) FROM orders GROUP BY customer_id` 对每个客户返回一行。WHERE 先筛订单，HAVING 再筛分组。COUNT(*) 统计行数，COUNT(amount) 只统计 amount 有值的行。
+`SELECT customer_id, COUNT(*) FROM orders GROUP BY customer_id` 对每个客户返回一行。
+WHERE 先筛订单，HAVING 再筛分组。COUNT(*) 统计行数，COUNT(amount) 只统计 amount 有值的行。
 
 ### INTERSECT
 
-交集返回两侧都有的行，默认去重。`SELECT 2 AS n INTERSECT SELECT 2` 返回一行 2。13.0.2 的 INTERSECT ALL 按两侧出现次数中的较小值保留重复行。
+交集返回两侧都有的行，默认去重。`SELECT 2 AS n INTERSECT SELECT 2` 返回一行 2。
+13.0.2 的 INTERSECT ALL 按两侧出现次数中的较小值保留重复行。
 
 ### JOIN Syntax
 
-`FROM customers c LEFT JOIN orders o ON o.customer_id = c.id AND o.status = 'paid'` 保留所有客户，无已付款订单时订单列补 NULL。在 WHERE 再限定右侧状态会滤掉补空行。右侧一个键对应多行时，一个客户也会输出多行。
+在连接条件中限定已付款订单：
+
+```sql
+FROM customers c LEFT JOIN orders o
+  ON o.customer_id = c.id AND o.status = 'paid'
+```
+
+这样保留所有客户，无已付款订单时订单列补 NULL。在 WHERE 再限定右侧状态会滤掉补空行。
+右侧一个键对应多行时，一个客户也会输出多行。
 
 ### LIMIT
 
@@ -34,7 +44,12 @@
 
 ### Non-Recursive Common Table Expressions Overview
 
-`WITH paid AS (SELECT customer_id FROM orders WHERE status = 'paid') SELECT DISTINCT customer_id FROM paid` 返回有已付款订单的客户。CTE 的名字只在当前语句内可用。
+以下查询返回有已付款订单的客户。CTE 的名字只在当前语句内可用。
+
+```sql
+WITH paid AS (SELECT customer_id FROM orders WHERE status = 'paid')
+SELECT DISTINCT customer_id FROM paid
+```
 
 ### ORDER BY
 
@@ -42,11 +57,19 @@
 
 ### Precedence Control in Table Operations
 
-默认模式下 INTERSECT 先于 UNION 和 EXCEPT。Oracle 模式下三者优先级相同。混用时按业务顺序加括号，作用于整个集合的 ORDER BY 和 LIMIT 写在末尾。
+默认模式下 INTERSECT 先于 UNION 和 EXCEPT。Oracle 模式下三者优先级相同。
+混用时按业务顺序加括号，作用于整个集合的 ORDER BY 和 LIMIT 写在末尾。
 
 ### Recursive Common Table Expressions Overview
 
-`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 3) SELECT n FROM seq ORDER BY n` 返回 1、2、3。锚点确定列的类型；递归拼接路径时，在锚点 CAST 到足够的宽度。
+以下查询返回 1、2、3。锚点确定列的类型；递归拼接路径时，在锚点 CAST 到足够的宽度。
+
+```sql
+WITH RECURSIVE seq(n) AS (
+  SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 3
+)
+SELECT n FROM seq ORDER BY n
+```
 
 ### Row Subqueries
 
@@ -54,15 +77,20 @@
 
 ### SELECT
 
-`SELECT amount AS paid_amount FROM orders WHERE amount > 0 ORDER BY paid_amount` 先按输入金额筛行，再按输出别名排序。
+`SELECT amount AS paid_amount FROM orders WHERE amount > 0 ORDER BY paid_amount`
+先按输入金额筛行，再按输出别名排序。
 
 ### SELECT ... OFFSET ... FETCH
 
-MariaDB 10.6 起支持标准分页。按唯一订单号取固定长度第二页用 `ORDER BY order_id OFFSET 2 ROWS FETCH NEXT 2 ROWS ONLY`。要保留末位金额的所有并列，使用 `ORDER BY amount DESC FETCH FIRST 2 ROWS WITH TIES`，可能返回两行以上。WITH TIES 必须有 ORDER BY。
+MariaDB 10.6 起支持标准分页。
+按唯一订单号取固定长度第二页用 `ORDER BY order_id OFFSET 2 ROWS FETCH NEXT 2 ROWS ONLY`。
+要保留末位金额的所有并列，使用 `ORDER BY amount DESC FETCH FIRST 2 ROWS WITH TIES`，可能返回两行以上。
+WITH TIES 必须有 ORDER BY。
 
 ### SELECT WITH ROLLUP
 
-`SELECT year, SUM(sales) FROM booksales GROUP BY year WITH ROLLUP` 依次计算各年合计和总计。合计行中被汇总的分组列显示为 NULL；明细本身也可能有 NULL。
+`SELECT year, SUM(sales) FROM booksales GROUP BY year WITH ROLLUP` 依次计算各年合计和总计。
+合计行中被汇总的分组列显示为 NULL；明细本身也可能有 NULL。
 
 ### Scalar Subqueries
 
@@ -70,11 +98,13 @@ MariaDB 10.6 起支持标准分页。按唯一订单号取固定长度第二页�
 
 ### Subqueries and ALL
 
-`SELECT 5 > ALL (SELECT 2 UNION ALL SELECT 3)` 返回 1。空集上的 ALL 为真；存在使比较为假的行时为假，其余比较中有未知值时结果为 NULL。
+`SELECT 5 > ALL (SELECT 2 UNION ALL SELECT 3)` 返回 1。
+空集上的 ALL 为真；存在使比较为假的行时为假，其余比较中有未知值时结果为 NULL。
 
 ### Subqueries and ANY
 
-`SELECT 2 = ANY (SELECT 2 UNION ALL SELECT 3)` 返回 1。SOME 是 ANY 的别名。空集上的 ANY 为假；无匹配且有未知比较结果时返回 NULL。
+`SELECT 2 = ANY (SELECT 2 UNION ALL SELECT 3)` 返回 1。
+SOME 是 ANY 的别名。空集上的 ANY 为假；无匹配且有未知比较结果时返回 NULL。
 
 ### Subqueries and EXISTS
 
@@ -90,7 +120,8 @@ MariaDB 10.6 起支持标准分页。按唯一订单号取固定长度第二页�
 
 ```sql
 SELECT AVG(t.total) AS avg_customer_total
-FROM (SELECT customer_id, SUM(amount) AS total FROM orders GROUP BY customer_id) AS t
+FROM (SELECT customer_id, SUM(amount) AS total
+      FROM orders GROUP BY customer_id) AS t
 ```
 
 ### Subquery Limitations
@@ -103,4 +134,5 @@ FROM (SELECT customer_id, SUM(amount) AS total FROM orders GROUP BY customer_id)
 
 ### WITH
 
-`WITH x AS (SELECT 2 AS n), y AS (SELECT n + 1 AS n FROM x) SELECT n FROM y` 返回 3。递归引用使用 WITH RECURSIVE 并限制终止条件。13.0.2 的 CYCLE 列表可配合 RESTRICT 在递归中检测环。
+`WITH x AS (SELECT 2 AS n), y AS (SELECT n + 1 AS n FROM x) SELECT n FROM y`
+返回 3。递归引用使用 WITH RECURSIVE 并限制终止条件。13.0.2 的 CYCLE 列表可配合 RESTRICT 在递归中检测环。

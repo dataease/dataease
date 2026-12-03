@@ -22,7 +22,8 @@
 
 `PERCENTILE_APPROX_WEIGHTED(expr, weight, p [, compression])`
 
-3.5.21 实例接受 WEIGHTED 拼写。使用正的 BIGINT 权重估算 p 分位数，p 为 0 至 1，返回 DOUBLE。需要精确分位数时按业务口径选择 PERCENTILE_CONT 或 PERCENTILE_DISC。
+3.5.21 实例接受 WEIGHTED 拼写。使用正的 BIGINT 权重估算 p 分位数，p 为 0 至 1，返回 DOUBLE。
+需要精确分位数时按业务口径选择 PERCENTILE_CONT 或 PERCENTILE_DISC。
 
 示例 `SELECT PERCENTILE_APPROX_WEIGHTED(amount, quantity, 0.95) FROM orders`
 

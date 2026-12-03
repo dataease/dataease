@@ -52,7 +52,8 @@
 
 路径存在返回 1，缺键返回 0，输入文档为 SQL NULL 返回 SQL NULL。对 `{"n":null}`，`JSON_EXISTS(doc,'$.n')` 为 1；对 `{}` 为 0。3.5.21 实测两者的 `JSON_QUERY(doc,'$.n') IS NULL` 均为真。要区分显式 JSON null 和缺键，请保留存在标记。
 
-计算字段需要数值时，在单源数据集 SQL 中用 `CAST(JSON_QUERY(doc,'$.qty') AS INT)` 输出数值列，再在公式中引用。JSON_EACH 属于生成多行的表函数。
+计算字段需要数值时，在单源数据集 SQL 中用 `CAST(JSON_QUERY(doc,'$.qty') AS INT)` 输出数值列，再在公式中引用。
+JSON_EACH 属于生成多行的表函数。
 
 ### json_keys
 

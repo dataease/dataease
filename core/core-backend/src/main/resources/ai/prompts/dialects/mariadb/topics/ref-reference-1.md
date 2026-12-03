@@ -34,7 +34,8 @@
 
 ### CASE
 
-按值匹配写 `CASE value WHEN candidate THEN result [ELSE fallback] END`，按条件匹配写 `CASE WHEN condition THEN result [ELSE fallback] END`。
+按值匹配写 `CASE value WHEN candidate THEN result [ELSE fallback] END`，
+按条件匹配写 `CASE WHEN condition THEN result [ELSE fallback] END`。
 
 示例 `SELECT CASE 1 WHEN 1 THEN 'one' WHEN 2 THEN 'two' ELSE 'more' END`
 
@@ -64,7 +65,8 @@ CHAR_LENGTH 的别名，返回字符数。
 
 ### LASTVAL
 
-`LASTVAL(sequence_name)` 或 `PREVIOUS VALUE FOR sequence_name` 读取本连接上次从该序列取得的值。需要序列已存在且有 SELECT 权限。当前会话尚未取值时返回 NULL。
+`LASTVAL(sequence_name)` 或 `PREVIOUS VALUE FOR sequence_name` 读取本连接上次从该序列取得的值。
+需要序列已存在且有 SELECT 权限。当前会话尚未取值时返回 NULL。
 
 ### LPAD_ORACLE
 
@@ -114,7 +116,8 @@ CHAR_LENGTH 的别名，返回字符数。
 
 ### SCHEMAS
 
-查当前默认数据库使用 `SCHEMA()` 或 `DATABASE()`，未选库时返回 NULL。注册表中的复数名 SCHEMAS 在 13.0.2 默认模式下直接写 SCHEMAS() 会报语法错误。
+查当前默认数据库使用 `SCHEMA()` 或 `DATABASE()`，未选库时返回 NULL。
+注册表中的复数名 SCHEMAS 在 13.0.2 默认模式下直接写 SCHEMAS() 会报语法错误。
 
 ### SHA
 

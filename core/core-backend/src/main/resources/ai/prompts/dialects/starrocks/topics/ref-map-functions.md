@@ -20,7 +20,8 @@
 
 `element_at(any_map, any_key)`
 
-返回键对应的值。缺键和值为 SQL NULL 的键都可能返回 SQL NULL。对非空 MAP，可用 `ARRAY_CONTAINS(MAP_KEYS(m),'qty')` 区分键是否存在。
+返回键对应的值。缺键和值为 SQL NULL 的键都可能返回 SQL NULL。
+对非空 MAP，可用 `ARRAY_CONTAINS(MAP_KEYS(m),'qty')` 区分键是否存在。
 
 示例 `select element_at(map{1:3,2:4},1)`
 

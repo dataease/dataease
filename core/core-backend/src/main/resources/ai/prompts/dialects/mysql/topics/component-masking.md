@@ -4,7 +4,12 @@
 
 Enterprise Edition 的旧插件始于 8.0.13，组件始于 8.0.33。下列函数须在目标实例已注册。同名插件/组件的可选参数、
 返回编码和错误处理不同。有权限读取注册表时，先用
-`SELECT UDF_NAME FROM performance_schema.user_defined_functions WHERE UDF_NAME = 'mask_inner'` 核对函数。
+可用以下查询核对函数。
+
+```sql
+SELECT UDF_NAME FROM performance_schema.user_defined_functions
+WHERE UDF_NAME = 'mask_inner'
+```
 查到后仍须按实例实现选择参数。该函数处理 SQL 结果中的文本；计算字段建议须通过抽屉的公式校验。样例用合成数据。
 
 - `mask_inner(s,left_keep,right_keep[,ch])` 掩盖中间，

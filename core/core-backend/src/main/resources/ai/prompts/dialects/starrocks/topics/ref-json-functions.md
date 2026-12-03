@@ -6,7 +6,8 @@
 
 `json_expr -> 'key'`
 
-按键提取 JSON 子值，结果仍是 JSON，可用 CAST 转成需要的 SQL 类型。判断缺键用 `JSON_EXISTS(doc,'$.qty')`。显式 JSON null 和缺键在转成 SQL 标量后都可能显示为 NULL。
+按键提取 JSON 子值，结果仍是 JSON，可用 CAST 转成需要的 SQL 类型。判断缺键用 `JSON_EXISTS(doc,'$.qty')`。
+显式 JSON null 和缺键在转成 SQL 标量后都可能显示为 NULL。
 
 示例 `SELECT PARSE_JSON('{"qty":3}') -> 'qty'`
 

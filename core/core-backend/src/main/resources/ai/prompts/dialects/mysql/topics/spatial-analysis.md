@@ -20,8 +20,11 @@ NULL、空几何、非法形状和 SRS 不匹配的处理依具体函数而定�
 | 包含边界的覆盖 / 被覆盖 | 按形状定义组合判断 | MBRCovers / MBRCoveredBy |
 
 - `ST_Distance(a,b[,unit])` 给出最短距离，`ST_Distance(Point(0,0),Point(3,4))` 为 5。
-  对 WGS 84 地理点，ST_Distance 按椭球计算。例如以 SRID 4326 和 `'axis-order=long-lat'` 构造 POINT(0 0) 和 POINT(0 1)，距离约 110573 米。
-  `ST_Distance_Sphere(a,b[,radius])` 按球体计算点/多点可用组合的最短距离，返回米，半径参数单位为米。用 SRID 0 的经纬度点 `ST_Distance_Sphere(Point(0,0),Point(0,1))` 得约 111195 米。
+  对 WGS 84 地理点，ST_Distance 按椭球计算。
+  例如以 SRID 4326 和 `'axis-order=long-lat'` 构造 POINT(0 0) 和 POINT(0 1)，
+  距离约 110573 米。
+  `ST_Distance_Sphere(a,b[,radius])` 按球体计算点/多点可用组合的最短距离，返回米，半径参数单位为米。
+  用 SRID 0 的经纬度点 `ST_Distance_Sphere(Point(0,0),Point(0,1))` 得约 111195 米。
   `ST_FrechetDistance(a,b[,unit])`、`ST_HausdorffDistance(a,b[,unit])` 自 8.0.23
   起返回离散 Fréchet（线串）/Hausdorff 距离，顶点采样影响结果。
 - `ST_Buffer(g,d[,strategy1[,strategy2[,strategy3]]])` 返回距几何 d 的缓冲形状。

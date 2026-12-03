@@ -108,4 +108,5 @@
 
 示例 `SELECT CURRENT_VERSION()`
 
-例如用 `SELECT VERSION(), CURRENT_VERSION(), @@version_comment` 同时查看兼容号、产品版本和版本说明。会话诊断属于原生 SQL。计算字段需要使用抽屉接受的公式。
+例如用 `SELECT VERSION(), CURRENT_VERSION(), @@version_comment` 同时查看兼容号、产品版本和版本说明。
+会话诊断属于原生 SQL。计算字段需要使用抽屉接受的公式。

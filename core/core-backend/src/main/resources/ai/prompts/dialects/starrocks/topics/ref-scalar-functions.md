@@ -18,6 +18,7 @@
 
 `HLL_HASH(column_name)`
 
-将输入值哈希为 HLL 状态。例如以 `HLL_HASH(CAST(user_id AS VARCHAR))` 逐行构造用户状态。3.5.21 上 `HLL_CARDINALITY(HLL_EMPTY())` 与 `HLL_CARDINALITY(HLL_HASH(NULL))` 均为 0。
+将输入值哈希为 HLL 状态。例如以 `HLL_HASH(CAST(user_id AS VARCHAR))` 逐行构造用户状态。3.5.21 上
+`HLL_CARDINALITY(HLL_EMPTY())` 与 `HLL_CARDINALITY(HLL_HASH(NULL))` 均为 0。
 
 示例 `SELECT HLL_CARDINALITY(HLL_HASH('a'))`

@@ -9,4 +9,6 @@ SELECT order_id, amount FROM orders
 ORDER BY order_id LIMIT 2 OFFSET 2
 ```
 
-`LIMIT n OFFSET k` 先写行数再写偏移量，逗号形式 `LIMIT k, n` 顺序相反。MariaDB 10.6 起，`ORDER BY order_id OFFSET 2 ROWS FETCH NEXT 2 ROWS ONLY` 也能取得此页。需要保留末位并列时才用 WITH TIES，并按决定并列的业务键排序。版本未知时使用 LIMIT。分页作用于整个结果集，在 SQL 编辑器中生成。
+`LIMIT n OFFSET k` 先写行数再写偏移量，逗号形式 `LIMIT k, n` 顺序相反。
+MariaDB 10.6 起，`ORDER BY order_id OFFSET 2 ROWS FETCH NEXT 2 ROWS ONLY` 也能取得此页。
+需要保留末位并列时才用 WITH TIES，并按决定并列的业务键排序。版本未知时使用 LIMIT。分页作用于整个结果集，在 SQL 编辑器中生成。

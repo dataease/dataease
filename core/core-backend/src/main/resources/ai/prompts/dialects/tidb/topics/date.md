@@ -7,7 +7,9 @@
 
 对有效日期，`MONTH(date_column)` 返回 1 至 12 的整数。不同年份的一月都返回 1。输入为 NULL 时，月份和年月文本均为 NULL。
 
-TiDB 8.5 对不完整日期提取各自的部件。`MONTH('2025-00-10')` 为 0，`MONTH('2025-01-00')` 为 1。用 `DATE_FORMAT('2025-00-10','%Y-%m')` 或 `DATE_FORMAT('2025-01-00','%Y-%m')` 分组均得到 NULL。按真实月份统计时，先按业务规则处理这类记录。
+TiDB 8.5 对不完整日期提取各自的部件。`MONTH('2025-00-10')` 为 0，`MONTH('2025-01-00')` 为 1。
+用 `DATE_FORMAT('2025-00-10','%Y-%m')` 或 `DATE_FORMAT('2025-01-00','%Y-%m')`
+分组均得到 NULL。按真实月份统计时，先按业务规则处理这类记录。
 
 Unix 时间戳转换为会话时区的 DATETIME 时，秒用 `FROM_UNIXTIME(timestamp_column)`，
 毫秒用 `FROM_UNIXTIME(timestamp_column / 1000)`。单位未知时先确认单位。靠近月界的同一时刻可能在不同时区归入不同月份。
