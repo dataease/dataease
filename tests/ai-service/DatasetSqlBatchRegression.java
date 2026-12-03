@@ -125,7 +125,7 @@ final class DatasetSqlBatchRegression {
                     var events = page.path("events");
                     var end = events.get(events.size() - 1);
                     String expectedError = switch (scenario) {
-                        case "read", "retry-exhausted" -> "step_limit";
+                        case "read", "retry-exhausted", "retry-candidate" -> "step_limit";
                         case "retry-disabled" -> "provider_unavailable";
                         default -> null;
                     };
@@ -134,9 +134,21 @@ final class DatasetSqlBatchRegression {
                             || end.path("maxModelRequests").asInt() != limit
                             || !(expectedError == null ? "COMPLETED" : "FAILED").equals(end.path("type").asText())
                             || !Objects.equals(expectedError, end.path("error").asText(null))
-                            || (scenario.equals("proposal") || scenario.equals("retry-candidate")) && !OFFER.value().equals(page.at("/result/sql").asText())
+                            || scenario.equals("proposal") && !OFFER.value().equals(page.at("/result/sql").asText())
                             || scenario.equals("read") && events.findParents("callId").stream().noneMatch(tool -> "SUCCEEDED".equals(tool.path("status").asText())))
                         throw new AssertionError("Incorrect terminal delivery or request count for " + scenario + ": " + page);
+                    if (scenario.equals("retry-candidate")) {
+                        var candidates = page.path("suggestions");
+                        if (page.hasNonNull("result") || candidates.size() != 1 || !candidates.get(0).hasNonNull("candidateId"))
+                            throw new AssertionError("The earlier SQL candidate must survive an interrupted last send: " + page);
+                        var checked = mvc.perform(post(path + "/check-application").contentType(MediaType.APPLICATION_JSON)
+                                .content(JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
+                                        "draftVersion", session.path("draftVersion").asText(),
+                                        "candidateId", candidates.get(0).path("candidateId").asText())))).andReturn().getResponse();
+                        if (checked.getStatus() != 200 || sent.size() != 2
+                                || !OFFER.value().equals(JSON.readTree(checked.getContentAsByteArray()).path("sql").asText()))
+                            throw new AssertionError("Earlier SQL candidate must remain applicable without another model send");
+                    }
                     if (scenario.equals("read")) {
                         saveLimit(config, 2, retries);
                         var replay = JSON.readTree(mvc.perform(post(executions).contentType(MediaType.APPLICATION_JSON)
@@ -160,7 +172,7 @@ final class DatasetSqlBatchRegression {
             saveLimit(config, settings.getMaxModelRequests(), originalRetries);
             sent.clear();
         }
-        System.out.println("PASS SQL N=1 final text, applicable candidate and retained read; 503 sends 1/1 or 2/2, disabled technical retry sends 1/2");
+        System.out.println("PASS SQL N=1 final text, applicable candidate and retained read; 503 sends 1/1 or 2/2, last failed send preserves earlier candidate, disabled technical retry sends 1/2");
     }
 
     private static void saveLimit(AiConfigurationManage config, int limit, Recovery retries) {
