@@ -16,7 +16,8 @@
 
 ## pg_available_extensions
 
-零参函数返回服务器可安装的扩展。业务核对优先查询同名系统视图 `pg_catalog.pg_available_extensions`，其中 `installed_version` 为当前库已安装的版本，NULL 表示可安装但尚未安装。目录查询使用原生 SQL；计算字段引用已绑定字段。
+零参函数返回服务器可安装的扩展。业务核对优先查询同名系统视图 `pg_catalog.pg_available_extensions`，
+其中 `installed_version` 为当前库已安装的版本，NULL 表示可安装但尚未安装。目录查询使用原生 SQL；计算字段引用已绑定字段。
 
 目录重载（参数 → 返回）
 

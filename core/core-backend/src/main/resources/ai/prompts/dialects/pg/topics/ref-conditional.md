@@ -44,7 +44,8 @@ CASE WHEN 或 CASE expr WHEN 的各结果分支须能归并为同一类型，缺
 
 ## nullif
 
-两值相等时返回 NULL，否则取第一个值在等号比较中解析到的类型。例如 `NULLIF(1,2.2)` 得 numeric 类型的 1。PostgreSQL 区分空字符串和 SQL NULL；先用 `NULLIF(city,'')` 再用 COALESCE 填入缺省城市，才会同时处理两者。
+两值相等时返回 NULL，否则取第一个值在等号比较中解析到的类型。例如 `NULLIF(1,2.2)` 得 numeric 类型的 1。
+PostgreSQL 区分空字符串和 SQL NULL；先用 `NULLIF(city,'')` 再用 COALESCE 填入缺省城市，才会同时处理两者。
 
 - `NULLIF(value1, value2)`
 

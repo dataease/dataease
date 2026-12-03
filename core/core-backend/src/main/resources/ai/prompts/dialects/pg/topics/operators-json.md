@@ -4,7 +4,11 @@
 
 SQL NULL、JSON null 和缺失字段有不同含义。数组按零起始。-> 保持 JSON，->> 变成 text。JSONPath 使用 $ 指根，@ 指过滤项。例如 `jsonb_path_query_array('[2,8,10]', '$[*] ? (@ > 5)')` 得 [8,10]。SQL/JSON 的 ON EMPTY、ON ERROR、包装数组及引号选项按各函数选择。
 
-缺键时，有类型的提取也返回 SQL NULL。键存在且值为 JSON null 时，`jsonb_typeof(j -> 'nil')` 返回文本 `null`，`j ->> 'nil'` 为 SQL NULL。JSON 数组从 0 开始。取首个颜色可用 `jsonb_extract_path_text('{"items":["blue"]}'::jsonb,'items','0')`，返回文本 blue。DataEase SQL 编辑器若在解析路径符号时失败，改用该 PostgreSQL 函数。计算字段仅接受公式目录支持的函数；需要原生 JSON 提取时，可在数据集 SQL 中生成标量列，再绑定该列。
+缺键时，有类型的提取也返回 SQL NULL。键存在且值为 JSON null 时，
+`jsonb_typeof(j -> 'nil')` 返回文本 `null`，`j ->> 'nil'` 为 SQL NULL。JSON 数组从 0 开始。
+取首个颜色可用 `jsonb_extract_path_text('{"items":["blue"]}'::jsonb,'items','0')`，
+返回文本 blue。DataEase SQL 编辑器若在解析路径符号时失败，改用该 PostgreSQL 函数。
+计算字段仅接受公式目录支持的函数；需要原生 JSON 提取时，可在数据集 SQL 中生成标量列，再绑定该列。
 
 ## #-
 

@@ -2,7 +2,9 @@
 
 > 查数组下标、上下界、维数、空数组的长度、元素位置或总数时读。
 
-空数组用 ARRAY[]::integer[] 明确元素类型。普通数组构造器从 1 开始；显式下界可以是 0。例如 `array_lower('[0:1]={7,9}'::int[],1)` 为 0，下标 0 取 7，越界下标 2 得 SQL NULL。空数组的 `array_length(ARRAY[]::int[],1)` 为 NULL，`cardinality(ARRAY[]::int[])` 为 0。
+空数组用 ARRAY[]::integer[] 明确元素类型。普通数组构造器从 1 开始；显式下界可以是 0。
+例如 `array_lower('[0:1]={7,9}'::int[],1)` 为 0，下标 0 取 7，越界下标 2 得 SQL NULL。
+空数组的 `array_length(ARRAY[]::int[],1)` 为 NULL，`cardinality(ARRAY[]::int[])` 为 0。
 
 ## array_append
 

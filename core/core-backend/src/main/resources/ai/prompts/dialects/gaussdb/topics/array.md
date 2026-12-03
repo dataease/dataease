@@ -4,7 +4,8 @@
 
 ### _pg_keysequal
 
-- `information_schema._pg_keysequal(smallint[], smallint[])` → boolean。比较两个 smallint 数组。
+- `information_schema._pg_keysequal(smallint[], smallint[])` → boolean。
+  比较两个 smallint 数组。
 
 ### array_append
 
@@ -105,7 +106,17 @@
 
 ### cardinality
 
-- `cardinality(anyarray)` → integer。统计数组所有维度的元素总数。集中式 V2.0-8.x 手册给出空数组结果 0。openGauss 5.0.0 A 模式缺少该重载，可用 `CASE WHEN a IS NULL THEN NULL ELSE CAST((SELECT COUNT(*) FROM unnest(a)) AS integer) END`。该实例上，NULL 数组得到 SQL NULL，空数组得到 0，含元素 7 和 NULL 的数组得到 2，返回类型均为 integer。空整型数组的 array_length(a,1) 在该实例为 0；产品版本未知时请核对空维度的结果。
+- `cardinality(anyarray)` → integer。统计数组所有维度的元素总数。
+  集中式 V2.0-8.x 手册给出空数组结果 0。openGauss 5.0.0 A 模式缺少该重载，可用以下表达式。
+
+  ```sql
+  CASE WHEN a IS NULL THEN NULL
+       ELSE CAST((SELECT COUNT(*) FROM unnest(a)) AS integer)
+  END
+  ```
+
+  该实例上，NULL 数组得到 SQL NULL，空数组得到 0，含元素 7 和 NULL 的数组得到 2，返回类型均为 integer。
+  空整型数组的 array_length(a,1) 在该实例为 0；产品版本未知时请核对空维度的结果。
 
 ### string_to_array
 

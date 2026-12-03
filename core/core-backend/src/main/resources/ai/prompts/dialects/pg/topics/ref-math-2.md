@@ -169,7 +169,8 @@ gcd / lcm，分别求最大公因数、最小公倍数。
 
 ## random
 
-无参数取 [0,1) 均匀随机数。PostgreSQL 17 起支持用 integer、bigint 或 numeric 两端点在闭区间内抽样。版本未知时先核对重载；普通的无参 random() 返回 double precision。
+无参数取 [0,1) 均匀随机数。PostgreSQL 17 起支持用 integer、bigint 或 numeric 两端点在闭区间内抽样。
+版本未知时先核对重载；普通的无参 random() 返回 double precision。
 
 - `random() → double precision`
 - `random(min integer, max integer) → integer`

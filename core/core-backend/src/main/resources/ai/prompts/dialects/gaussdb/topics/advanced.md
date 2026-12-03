@@ -18,4 +18,6 @@ CONNECT_BY_ISLEAF 标记叶节点，与 NOCYCLE 一起使用 CONNECT_BY_ISCYCLE 
 
 固定渠道的行转列优先使用 PostgreSQL 条件聚合，例如 `SELECT shop, SUM(CASE WHEN channel='web' THEN amount END) AS web, SUM(CASE WHEN channel='store' THEN amount END) AS store FROM sales GROUP BY shop`。固定列转行用 `SELECT shop, 'web' AS channel, web AS amount FROM by_shop UNION ALL SELECT shop, 'store', store FROM by_shop`。两个渠道都会保留，需要排除空值时在外层筛选 `amount IS NOT NULL`。
 
-若 PostgreSQL 写法仍无法满足需求，再确认版本和兼容模式是否支持原生行列转换。集中式版本收录 `PIVOT (SUM(amount) FOR channel IN ('web','store'))` 和 `UNPIVOT (amount FOR channel IN (web,store))`。使用 crosstab 还需实例已启用相应扩展。
+若 PostgreSQL 写法仍无法满足需求，再确认版本和兼容模式是否支持原生行列转换。
+集中式版本收录 `PIVOT (SUM(amount) FOR channel IN ('web','store'))`
+和 `UNPIVOT (amount FOR channel IN (web,store))`。使用 crosstab 还需实例已启用相应扩展。

@@ -2,7 +2,10 @@
 
 > 空值补零、混合空值求最大最小值，或核对 COALESCE、NULLIF、NVL、IFNULL 的模式和结果类型时读。
 
-DataEase 直连默认优先 PostgreSQL 写法，已知或未知实例模式均从 COALESCE、NULLIF、CASE 起草。若 PostgreSQL 写法及其等价表达式都无法满足要求，再按已确认的实例模式尝试专用语法。例如用 `CAST(sales AS numeric) / NULLIF(units, 0)` 计算比率，3 除以 2 得 1.5，零分母得 SQL NULL。处理空字符串还要核对当前实例如何解释空串。计算字段只使用编辑器列出的函数并绑定数据集字段。
+DataEase 直连默认优先 PostgreSQL 写法，已知或未知实例模式均从 COALESCE、NULLIF、CASE 起草。
+若 PostgreSQL 写法及其等价表达式都无法满足要求，再按已确认的实例模式尝试专用语法。
+例如用 `CAST(sales AS numeric) / NULLIF(units, 0)` 计算比率，3 除以 2 得 1.5，零分母得 SQL NULL。
+处理空字符串还要核对当前实例如何解释空串。计算字段只使用编辑器列出的函数并绑定数据集字段。
 
 ### coalesce
 
@@ -22,7 +25,9 @@ DataEase 直连默认优先 PostgreSQL 写法，已知或未知实例模式均�
 
 ### greatest
 
-- `greatest(expr1 [, ...])` 取最大值。a_format_version=10c 且 a_format_dev_version=s1 时，任一参数为 NULL 就返回 NULL。该组合下首参为数值时其余参数转 numeric，否则按首参类型比较。其他设置需核对实例，再选择混合空值的处理方式。
+- `greatest(expr1 [, ...])` 取最大值。
+  a_format_version=10c 且 a_format_dev_version=s1 时，任一参数为 NULL 就返回 NULL。
+  该组合下首参为数值时其余参数转 numeric，否则按首参类型比较。其他设置需核对实例，再选择混合空值的处理方式。
 
 ### if
 
@@ -38,11 +43,15 @@ DataEase 直连默认优先 PostgreSQL 写法，已知或未知实例模式均�
 
 ### least
 
-- `least(expr1 [, ...])` 取最小值。a_format_version=10c 且 a_format_dev_version=s1 时，任一参数为 NULL 就返回 NULL。该组合下首参为数值时其余参数转 numeric，否则按首参类型比较。其他设置需核对实例，再选择混合空值的处理方式。
+- `least(expr1 [, ...])` 取最小值。
+  a_format_version=10c 且 a_format_dev_version=s1 时，任一参数为 NULL 就返回 NULL。
+  该组合下首参为数值时其余参数转 numeric，否则按首参类型比较。其他设置需核对实例，再选择混合空值的处理方式。
 
 ### lnnvl
 
-- `lnnvl(condition)` → Boolean。要求 a_format_version=10c 且 a_format_dev_version=s2。简单条件为假或未知时返回真，不接受 AND、OR、BETWEEN 复合条件。
+- `lnnvl(condition)` → Boolean。
+  要求 a_format_version=10c 且 a_format_dev_version=s2。
+  简单条件为假或未知时返回真，不接受 AND、OR、BETWEEN 复合条件。
 
 ### nullif
 
@@ -54,4 +63,5 @@ DataEase 直连默认优先 PostgreSQL 写法，已知或未知实例模式均�
 
 ### nvl2
 
-- `nvl2( expr1, expr2，expr3 )` 要求 a_format_version=10c 且 a_format_dev_version=s1。第一项非空取第二项，否则取第三项。 例如 `NVL2(paid_at, '已付', '待付')`。
+- `nvl2( expr1, expr2，expr3 )` 要求 a_format_version=10c
+  且 a_format_dev_version=s1。第一项非空取第二项，否则取第三项。 例如 `NVL2(paid_at, '已付', '待付')`。

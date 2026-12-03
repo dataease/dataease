@@ -2,7 +2,8 @@
 
 > 目标库启用了 pg_visibility，需要可见性映射时读。
 
-需要在本数据库启用 pg_visibility 1.2，并可解析扩展所在模式。检查表页的 all-visible/all-frozen 位和不一致记录。默认由超级用户或具有 `pg_stat_scan_tables` 权限的角色读取和检查映射。截断映射会改变状态。
+需要在本数据库启用 pg_visibility 1.2，并可解析扩展所在模式。检查表页的 all-visible/all-frozen 位和不一致记录。
+默认由超级用户或具有 `pg_stat_scan_tables` 权限的角色读取和检查映射。截断映射会改变状态。
 
 例如 `SELECT * FROM pg_visibility_map_summary('pg_catalog.pg_class')`。结果为返回可见与冻结的页计数。
 

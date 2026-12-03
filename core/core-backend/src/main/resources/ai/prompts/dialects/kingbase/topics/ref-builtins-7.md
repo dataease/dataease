@@ -88,7 +88,9 @@
 
 `trunc(text [, int])`
 
-日期重载按格式截断并返回 date。数值重载向零截断到指定小数位，V8 手册区分无位数参数时的输入数值类型与带位数时的 NUMBER。文本重载先解析标准数字，返回 numeric，非法数字文本报错。V9 PG 模式下 TRUNC(CAST(-12.39 AS numeric),1) 得 numeric 的 -12.3。
+日期重载按格式截断并返回 date。数值重载向零截断到指定小数位，V8 手册区分无位数参数时的输入数值类型与带位数时的 NUMBER。
+文本重载先解析标准数字，返回 numeric，非法数字文本报错。
+V9 PG 模式下 TRUNC(CAST(-12.39 AS numeric),1) 得 numeric 的 -12.3。
 
 下列 UNNEST 涉及数组展开，VAR_POP、VAR_SAMP、WM_CONCAT 涉及聚合。计算字段需另查编辑器支持的函数和聚合粒度。
 

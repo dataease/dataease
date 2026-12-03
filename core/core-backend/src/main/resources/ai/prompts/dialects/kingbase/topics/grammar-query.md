@@ -24,9 +24,24 @@ FROM sales GROUP BY shop
 
 ### UNPIVOT列转行
 
-固定渠道的列转行首先使用 `SELECT shop, 'web' AS channel, web AS amount FROM by_shop UNION ALL SELECT shop, 'store', store FROM by_shop`。网店销售额 8、门店销售额 NULL 的一行输入会输出 web、8 和 store、NULL。需要排除空值时，在外层加 `WHERE amount IS NOT NULL`。
+固定渠道的列转行首先使用以下查询。
 
-若 PostgreSQL 写法仍无法满足需求，且已确认版本和模式支持，可使用 V8 的 `UNPIVOT INCLUDE NULLS (amount FOR channel IN (web AS 'web', store AS 'store'))`。省略 INCLUDE NULLS 时只输出 web、8。V009R001C010 的 PG 模式实测拒绝 UNPIVOT。
+```sql
+SELECT shop, 'web' AS channel, web AS amount FROM by_shop
+UNION ALL
+SELECT shop, 'store', store FROM by_shop
+```
+
+网店销售额 8、门店销售额 NULL 的一行输入会输出 web、8 和 store、NULL。
+需要排除空值时，在外层加 `WHERE amount IS NOT NULL`。
+
+若 PostgreSQL 写法仍无法满足需求，且已确认版本和模式支持，可使用 V8 的行列转换子句。
+
+```sql
+UNPIVOT INCLUDE NULLS (amount FOR channel IN (web AS 'web', store AS 'store'))
+```
+
+省略 INCLUDE NULLS 时只输出 web、8。V009R001C010 的 PG 模式实测拒绝 UNPIVOT。
 
 ### 使用子查询
 

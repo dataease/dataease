@@ -30,7 +30,8 @@
 
 `has_database_privilege( [ user,] database, privilege)`
 
-示例 `SELECT has_database_privilege(current_database(), 'CONNECT')`。返回当前角色是否有该库的连接权限。会话权限检查使用原生 SQL；计算字段需按已绑定字段和公式函数校验。
+示例 `SELECT has_database_privilege(current_database(), 'CONNECT')`。
+返回当前角色是否有该库的连接权限。会话权限检查使用原生 SQL；计算字段需按已绑定字段和公式函数校验。
 
 ### HAS_FOREIGN_DATA_WRAPPER_PRIVILEGE
 

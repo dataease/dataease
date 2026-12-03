@@ -2,7 +2,9 @@
 
 > 按字符查找位置、正则提取首个或全部匹配、计数或替换时读。
 
-POSITION 按字符从 1 起计。正则函数需区分标量与集合结果；涉及大小写的匹配还需核对表达式所用的排序规则。REGEXP_COUNT、REGEXP_INSTR、REGEXP_LIKE 和 REGEXP_SUBSTR 从 PostgreSQL 15 起提供；版本未知时先核对目标库支持的签名。
+POSITION 按字符从 1 起计。正则函数需区分标量与集合结果；涉及大小写的匹配还需核对表达式所用的排序规则。
+REGEXP_COUNT、REGEXP_INSTR、REGEXP_LIKE 和 REGEXP_SUBSTR 从 PostgreSQL 15 起提供；
+版本未知时先核对目标库支持的签名。
 
 ## position
 
