@@ -1,6 +1,6 @@
 # String Functions · STRCMP 至 WEIGHT_STRING
 
-> 在 MariaDB 13.0.2 查 String Functions 的参数、写法或返回结果时读。
+> 在 MariaDB 13.0.2 截取子串、比较字符串、解码十六进制、处理填充或排序权重时读。
 
 ### STRCMP
 
@@ -12,7 +12,7 @@
 
 ### SUBSTR
 
-与 `SUBSTRING` 等价。参数写法 `SUBSTR(str,pos), `。
+与下节的 `SUBSTRING` 同义，接受相同的参数形式。例如 `SUBSTR('Knowledgebase',5)` 返回 'ledgebase'。
 
 ### SUBSTRING
 

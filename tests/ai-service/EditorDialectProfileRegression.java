@@ -207,9 +207,11 @@ public final class EditorDialectProfileRegression {
             String version = type == DatasourceType.mysql ? "8.0.46" : "8.5.3";
             var known = source.open(scene, version, null, false);
             var unknown = source.open(scene, null, null, false);
-            String body = known.discover("字符数", "string-length");
-            check(unknown.discover("OCTET_LENGTH", "string-length").equals(body),
-                    type + " must retain the same length guide when the server version is unknown");
+            String body = known.discover("字符长度", "string-length");
+            for (String query : List.of("字符长度", "字符数", "CHARACTER_LENGTH", "OCTET_LENGTH")) {
+                check(known.discover(query, "string-length").equals(body) && unknown.discover(query, "string-length").equals(body),
+                        type + " returned a different length guide for " + query);
+            }
             check(body.contains("CHAR_LENGTH('订单'), LENGTH('订单')` 返回 2 和 6")
                             && body.contains("BIT_LENGTH('月')` 为 24") && body.contains("NULL"),
                     type + " lost its utf8mb4 examples or NULL behavior");
@@ -218,7 +220,14 @@ public final class EditorDialectProfileRegression {
                     cross.call("read_dialect_guide", Map.of("topic", "string-length")).path("status").asText()),
                     "Cross-source Calcite exposed " + type + "'s length guide");
         }
-        System.out.println("PASS " + scene.code() + " MySQL/TiDB string-length discovery, known/unknown versions and Calcite isolation");
+        for (var type : List.of(DatasourceType.mariadb, DatasourceType.StarRocks, DatasourceType.mongo)) {
+            source.connector = type;
+            var editor = source.open(scene, null, null, false);
+            String id = type == DatasourceType.mongo ? "ref-string-functions" : "ref-string-functions-1";
+            check(editor.discover("字符长度", id).equals(editor.discover("CHARACTER_LENGTH", id)),
+                    type + " returned different articles for the business term and the function name");
+        }
+        System.out.println("PASS " + scene.code() + " five product-specific length searches, MySQL/TiDB aliases and Calcite isolation");
     }
 
     private static void imports(Source source, AiConversationScene scene) throws Exception {
