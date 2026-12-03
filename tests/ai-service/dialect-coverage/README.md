@@ -72,6 +72,8 @@ MySQL、MongoDB BI、StarRocks、TiDB 和 MariaDB 共 154 个产品与专题 ID 
 
 同名专题、相同模板或相同 SQL 示例都可以用于发现候选。共享正文还需核对返回含义。例如 [Elasticsearch SQL](es-guide.md) 和 [MongoDB BI](mongo-guide.md) 的 `COUNT(DISTINCT ...)` 示例相同，Elasticsearch 的专题写明其结果为近似基数。
 
+构建后端后，在仓库根目录运行 `uv run python tests/ai-service/run.py --packaged-dialects`。它直接检查 `CoreApplication.jar`，逐份核对共享正文和产品声明的内容及副本数。
+
 仅调整相同正文的存放方式时，在 SQL 编辑器和计算字段抽屉分别核对受影响数据库的目录、搜索、按 ID 读取以及已知和未知版本的选择，读回内容一致即可沿用已有实库结果。新增或改变写法时，在对应产品、版本或兼容级别核对 SQL 的手动运行结果及适用公式的生成、绑定、校验、应用和明细。仅适用于原生 SQL 的语法在 SQL 入口运行，计算字段入口核对专题说明及公式限制。验收记录分别写明资料基线、实际数据库版本和已验证入口。[助手方言专题验收](../../../docs/development/validation.md#助手方言专题验收)
 
 数据集 SQL 可以使用数据源的原生查询语法。计算字段草稿另经字段绑定和公式校验，手动预览再交给实际查询引擎。[双编辑器方言回归](../DatasetSqlDialectRegression.java) 验证当前引擎的检索、正文读回和受支持公式的字段绑定。[计算字段预览回归](../CalcFieldPreviewRegression.java) 检查支持与拒绝路径、SQL 编译和预览结果。
