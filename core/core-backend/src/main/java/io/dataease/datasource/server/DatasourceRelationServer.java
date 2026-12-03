@@ -56,10 +56,6 @@ public class DatasourceRelationServer implements DatasourceRelationApi {
         metadata.saveRelation(datasourceId, relation);
     }
 
-    @Override
-    public void setConfirmed(Long datasourceId, Long id, Confirmation confirmation) {
-        metadata.setConfirmed(datasourceId, id, confirmation.confirmed());
-    }
 
     @Override
     public void removeRelation(Long datasourceId, Long id) {

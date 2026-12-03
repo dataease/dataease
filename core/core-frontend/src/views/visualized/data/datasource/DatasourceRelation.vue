@@ -14,7 +14,6 @@ import {
   listDatasourceRelations,
   removeDatasourceRelation,
   saveDatasourceRelation,
-  setDatasourceRelationConfirmed,
   type Relation
 } from '@/api/datasourceRelation'
 
@@ -186,12 +185,6 @@ const changeRelationTable = (side: 'left' | 'right') => {
 const saveRelation = (row: Relation) =>
   runSave(() => saveDatasourceRelation(props.datasourceId, row))
 
-const toggleConfirmation = (row: Relation) => {
-  const id = row.id
-  if (!id) return
-  return runSave(() => setDatasourceRelationConfirmed(props.datasourceId, id, !row.confirmed))
-}
-
 const removeRelation = async (row: Relation) => {
   if (!row.id) return
   const id = row.id
@@ -307,16 +300,8 @@ const fieldLabel = (field: PhysicalField) =>
               type="primary"
               :disabled="saving || loadingTables"
               @click="openRelation(row)"
-              >{{ tr('edit') }}</el-button
             >
-            <el-button
-              v-if="row.valid || row.confirmed"
-              text
-              type="primary"
-              :disabled="saving"
-              @click="toggleConfirmation(row)"
-            >
-              {{ tr(row.confirmed ? 'unconfirm' : 'confirm') }}
+              {{ tr('edit') }}
             </el-button>
             <el-button text type="primary" :disabled="saving" @click="removeRelation(row)">{{
               tr('remove')
@@ -341,7 +326,11 @@ const fieldLabel = (field: PhysicalField) =>
     >
       <el-form label-position="top" :disabled="saving" @submit.prevent>
         <el-form-item :label="tr('relationName')" required>
-          <el-input v-model="relation.name" maxlength="255" />
+          <el-input
+            v-model="relation.name"
+            :placeholder="tr('fillIn', { label: tr('relationName') })"
+            maxlength="255"
+          />
         </el-form-item>
         <div class="metadata-columns">
           <el-form-item :label="tr('leftTable')" required>
@@ -436,7 +425,13 @@ const fieldLabel = (field: PhysicalField) =>
           </el-form-item>
         </div>
         <el-form-item :label="tr('description')">
-          <el-input v-model="relation.description" type="textarea" :rows="3" maxlength="4000" />
+          <el-input
+            v-model="relation.description"
+            :placeholder="tr('fillIn', { label: tr('description') })"
+            type="textarea"
+            :rows="3"
+            maxlength="4000"
+          />
         </el-form-item>
       </el-form>
 
@@ -450,7 +445,7 @@ const fieldLabel = (field: PhysicalField) =>
           :loading="saving"
           @click="saveRelation(relation)"
         >
-          {{ tr('saveConfirmed') }}
+          {{ t('common.save') }}
         </el-button>
       </template>
     </el-drawer>

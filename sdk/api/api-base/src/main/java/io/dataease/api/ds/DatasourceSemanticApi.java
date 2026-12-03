@@ -50,24 +50,12 @@ public interface DatasourceSemanticApi {
 
     @DePermit({"#p0+':manage'"})
     @PostMapping("/{datasourceId}/field")
-    @Operation(summary = "保存并确认字段语义")
+    @Operation(summary = "保存字段语义")
     void saveField(@PathVariable("datasourceId") Long datasourceId, @RequestBody FieldSemantic field);
 
-    @DePermit({"#p0+':manage'"})
-    @PostMapping("/{datasourceId}/table/confirmation")
-    @Operation(summary = "更新表语义确认状态")
-    void setTableConfirmed(@PathVariable("datasourceId") Long datasourceId,
-                           @RequestBody TableConfirmation confirmation);
 
-    @DePermit({"#p0+':manage'"})
-    @PostMapping("/{datasourceId}/field/confirmation")
-    @Operation(summary = "更新字段语义确认状态")
-    void setFieldConfirmed(@PathVariable("datasourceId") Long datasourceId,
-                           @RequestBody FieldConfirmation confirmation);
 
-    record TableConfirmation(String tableName, boolean confirmed) {}
 
-    record FieldConfirmation(String tableName, String fieldName, boolean confirmed) {}
 
     @Schema(description = "数据源语义管理数据")
     record Semantics(

@@ -9,7 +9,7 @@ import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 
 import java.util.*;
 
-/** Build semantic context for visible references in one editor opening. Table and field confirmations are independent. */
+/** Build semantic context for visible references in one editor opening. AI suggestions and manually saved meanings are both usable. */
 final class CalcFieldSemantics {
     private record PhysicalTable(long source, String table) { }
     private final Map<PhysicalTable, TableEvidence> inspected = new HashMap<>();
@@ -24,13 +24,11 @@ final class CalcFieldSemantics {
 
     void describe(DatasetTableFieldDTO field, CalcFieldAccess.Column column, Map<String, Object> item) {
         var meaning = new LinkedHashMap<String, Object>();
-        if (Boolean.TRUE.equals(field.getSemanticConfirmed())) {
-            text(meaning, "businessName", field.getSemanticBusinessName());
-            text(meaning, "description", field.getSemanticDescription());
-            text(meaning, "aliases", field.getSemanticAliases());
-            var values = valueMeanings(field.getSemanticValueReferences());
-            if (!values.isEmpty()) meaning.put("values", values);
-        }
+        text(meaning, "businessName", field.getSemanticBusinessName());
+        text(meaning, "description", field.getSemanticDescription());
+        text(meaning, "aliases", field.getSemanticAliases());
+        var values = valueMeanings(field.getSemanticValueReferences());
+        if (!values.isEmpty()) meaning.put("values", values);
         if (column != null) {
             var node = canvas.tables.get(column.node());
             var tableMeaning = tableMeanings.computeIfAbsent(column.node(), ignored -> tableMeaning(node));
@@ -50,10 +48,8 @@ final class CalcFieldSemantics {
 
     private Map<String, Object> tableMeaning(DatasetTableDTO node) {
         var meaning = new LinkedHashMap<String, Object>();
-        if (Boolean.TRUE.equals(node.getSemanticConfirmed())) {
-            text(meaning, "description", node.getSemanticDescription());
-            text(meaning, "grain", node.getSemanticGrain());
-        }
+        text(meaning, "description", node.getSemanticDescription());
+        text(meaning, "grain", node.getSemanticGrain());
         if (meaning.isEmpty() && "db".equalsIgnoreCase(node.getType())) {
             var source = inspect(node);
             text(meaning, "description", source.description());
