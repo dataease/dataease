@@ -1,6 +1,9 @@
 # String Functions · ASCII() 至 UPPER()
 
-> 在 MongoDB Connector for BI 2.x 查 String Functions 的参数、写法或返回结果时读。
+> 通过 MongoDB Connector for BI 2.x 的 mongosqld 查询字符长度、字节数、子串、拼接或匹配文本时读。
+
+本篇采用 Connector for BI 2.2 的 SQL 支持清单。BSON 字符串使用 UTF-8，按字符计数用 CHAR_LENGTH 或
+CHARACTER_LENGTH，按字节计数用 LENGTH。版本未知时先确认 mongosqld 的版本及字段到 SQL 文本类型的映射。
 
 ### ASCII()
 

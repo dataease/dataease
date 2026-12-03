@@ -1,6 +1,6 @@
 # string functions · append_trailing_char_if_absent 至 starts_with
 
-> 在 StarRocks 3.5 查询 string functions 的参数、写法或返回值时读。
+> 在 StarRocks 3.5 比较 UTF-8 文本的字符长度与字节数，或查字符串拼接、拆分及前缀时读。
 
 ### append_trailing_char_if_absent
 

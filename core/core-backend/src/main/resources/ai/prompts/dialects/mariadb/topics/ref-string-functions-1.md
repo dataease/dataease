@@ -1,6 +1,6 @@
 # String Functions · ASCII 至 SPACE
 
-> 在 MariaDB 13.0.2 查 String Functions 的参数、写法或返回结果时读。
+> 在 MariaDB 13.0.2 比较字符长度、字节数和位数，或按模式匹配、替换与拼接文本时读。
 
 ### ASCII
 
@@ -48,7 +48,7 @@
 
 ### CHAR_LENGTH
 
-`CHAR_LENGTH(str) CHARACTER_LENGTH(str)`
+`CHAR_LENGTH(str)` 与 `CHARACTER_LENGTH(str)` 都按字符计数，输入 NULL 时返回 NULL。
 
 该示例返回 `7`。
 
@@ -172,15 +172,13 @@
 
 `LENGTH(str)`
 
-该示例返回 `7`。
-
-示例 `SELECT LENGTH('MariaDB')`
+默认模式按字节计数，Oracle 模式按字符计数。两种模式都可用 `OCTET_LENGTH(str)` 明确取字节数。
 
 ### LENGTHB
 
 `LENGTHB(str)`
 
-示例 `SELECT CHAR_LENGTH('π'), LENGTH('π'), LENGTHB('π'), OCTET_LENGTH('π')`
+`LENGTHB` 和 `OCTET_LENGTH` 始终返回字节数，输入 NULL 时都返回 NULL。
 
 ### LIKE
 
@@ -262,7 +260,8 @@
 
 `OCTET_LENGTH(str)`
 
-示例 `SELECT CHAR_LENGTH('π'), LENGTH('π'), LENGTHB('π'), OCTET_LENGTH('π')`
+utf8mb4 下，`SELECT CHAR_LENGTH('订单'), LENGTH('订单'), OCTET_LENGTH('订单'), BIT_LENGTH('月')`
+在默认模式返回 2、6、6、24，Oracle 模式返回 2、2、6、24。
 
 ### ORD
 
