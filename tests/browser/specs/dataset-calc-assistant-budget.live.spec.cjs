@@ -110,7 +110,7 @@ for (const [scene, probe] of [
         if (scene !== "dataset-sql") {
           await panel.locator(".tool-step > summary").first().click();
           await expect(panel.locator(".tool-detail").first()).toContainText(
-            "计算字段助手暂不支持函数 DATE_FORMAT。"
+            "invalid_formula"
           );
         }
       } else expect(toolCalls).toHaveLength(0);

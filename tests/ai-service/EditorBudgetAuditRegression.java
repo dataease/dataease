@@ -19,7 +19,7 @@ final class EditorBudgetAuditRegression {
         boolean first = !"tool".equals(messages.get(messages.size() - 1).path("role").asText());
         if (first && request.path("tools").findValuesAsText("name").contains("propose_calc_field"))
             return call("candidate", "propose_calc_field", JSON.writeValueAsString(Map.of(
-                    "expression", "DATE_FORMAT([Price], '%Y')", "name", "Result", "deType", "0", "groupType", "d")));
+                    "expression", "DATE_FORMAT([Missing field], '%Y')", "name", "Result", "deType", "0", "groupType", "d")));
         return call(first ? "first-topic" : "next-topic", "list_dialect_topics", JSON.writeValueAsString(Map.of(
                 "query", first ? "ABS" : "MONTH", "offset", "0")));
     }
@@ -52,8 +52,8 @@ final class EditorBudgetAuditRegression {
                     if (calc && !auth) {
                         var messages = sends.get(1).path("messages");
                         var correction = JSON.readTree(messages.get(messages.size() - 1).path("content").asText());
-                        if (!"DATE_FORMAT".equals(correction.path("function").asText()) || !events.toString().contains("unsupported_formula_function"))
-                            throw new AssertionError("The completed validation and next model request must retain the rejected function");
+                        if (!"invalid_formula".equals(correction.path("code").asText()) || !events.toString().contains("invalid_formula"))
+                            throw new AssertionError("The invalid reference must appear in the validation step and next model request");
                     }
                     audit(mvc, execution, sends.size(), auth ? 0 : 2, reason);
                 } finally {

@@ -131,10 +131,12 @@ final class CalcFieldInputs {
         path.remove(id);
     }
 
-    String candidate(String expression, int deType, boolean preserveType) {
+    record Candidate(String display, boolean needsManualValidation) {}
+
+    Candidate candidate(String expression, int deType, boolean preserveType) {
         var expanded = new int[]{0};
         var displayNames = new HashMap<String, String>();
-        String binding = CalcFieldExpression.bind(expression, dialect, label -> {
+        var binding = CalcFieldExpression.bindCandidate(expression, dialect, label -> {
             var id = labels.get(label);
             if (id == null && choices.getOrDefault(label, List.of()).size() > 1) throw new Ambiguous(choices.get(label));
             if (id == null) throw CalcFieldExpression.invalid();
@@ -142,15 +144,16 @@ final class CalcFieldInputs {
             displayNames.put(id, label);
             return id;
         });
-        target.setOriginName(binding);
+        target.setOriginName(binding.sql());
         if (!preserveType) {
             target.setDeType(deType);
             target.setDeExtractType(deType);
         }
         target.setChecked(true);
         // Render the editor expression from the very same parse used by the Provider.
-        return BOUND_REFERENCE.matcher(binding)
+        String display = BOUND_REFERENCE.matcher(binding.sql())
                 .replaceAll(match -> java.util.regex.Matcher.quoteReplacement("[" + displayNames.get(match.group(1)) + "]"));
+        return new Candidate(display, binding.needsManualValidation());
     }
 
     /** Do not claim success if a sibling was dropped, or execute unchecked sibling SQL. */
