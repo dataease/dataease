@@ -122,7 +122,8 @@
 
 `JSON_OBJECTAGG(key, value)`
 
-示例 `SELECT JSON_OBJECTAGG(k,v) FROM (SELECT 'qty' AS k,2 AS v) AS items`，结果为含 `"qty":2` 的对象。
+示例 `SELECT JSON_OBJECTAGG(k,v) FROM (SELECT 'qty' AS k,2 AS v) AS items`，
+结果为含 `"qty":2` 的对象。
 
 ### JSON_OBJECT_FILTER_KEYS
 

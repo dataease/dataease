@@ -14,11 +14,16 @@
 
 ### COUNT(DISTINCT)
 
-`COUNT(DISTINCT customer_id)` 计算组内不同的非空客户 ID。合成样例用 UNION ALL 构造金额 10、10、25 和 CAST(NULL AS SIGNED) 四行，COUNT(*)、COUNT(amount)、COUNT(DISTINCT amount) 分别为 4、3、2。mongosqld 2.14.28 只接受一个 COUNT(DISTINCT ...) 表达式，多列写法会报参数错误。需要计数不同组合时，可以先筛除含 NULL 的组合，再分组计数。
+`COUNT(DISTINCT customer_id)` 计算组内不同的非空客户 ID。
+合成样例用 UNION ALL 构造金额 10、10、25 和 CAST(NULL AS SIGNED) 四行，
+COUNT(*)、COUNT(amount)、COUNT(DISTINCT amount) 分别为 4、3、2。
+mongosqld 2.14.28 只接受一个 COUNT(DISTINCT ...) 表达式，多列写法会报参数错误。
+需要计数不同组合时，可以先筛除含 NULL 的组合，再分组计数。
 
 ```sql
 SELECT COUNT(*) AS pair_count
-FROM (SELECT a, b FROM orders WHERE a IS NOT NULL AND b IS NOT NULL GROUP BY a, b) pairs
+FROM (SELECT a, b FROM orders
+      WHERE a IS NOT NULL AND b IS NOT NULL GROUP BY a, b) pairs
 ```
 
 ### GROUP_CONCAT()

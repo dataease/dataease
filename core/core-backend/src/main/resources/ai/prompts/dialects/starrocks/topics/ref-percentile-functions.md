@@ -6,7 +6,9 @@
 
 `DOUBLE PERCENTILE_APPROX_RAW(state, p)`
 
-从 PERCENTILE 状态读取近似分位数，p 为 0 至 1 的比例。对于原始数值列，可直接用分组聚合 `PERCENTILE_APPROX(value, p)`。需要精确结果时，按业务口径选择连续插值 PERCENTILE_CONT 或取样本值的 PERCENTILE_DISC。
+从 PERCENTILE 状态读取近似分位数，p 为 0 至 1 的比例。
+对于原始数值列，可直接用分组聚合 `PERCENTILE_APPROX(value, p)`。
+需要精确结果时，按业务口径选择连续插值 PERCENTILE_CONT 或取样本值的 PERCENTILE_DISC。
 计算字段需要该结果时，可先在数据集原生 SQL 中按目标粒度合并状态并计算分位数，再绑定结果列。
 
 ### percentile_empty

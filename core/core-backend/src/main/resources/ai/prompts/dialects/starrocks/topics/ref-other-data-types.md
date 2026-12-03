@@ -6,7 +6,8 @@
 
 `BITMAP`
 
-存放位图状态，使用 BITMAP_COUNT 读取基数，BITMAP_UNION_COUNT 聚合多个状态后计数。对一一映射到位图元素的非负整数 ID，可得到精确的不同 ID 数；如果先将业务值哈希到整数，碰撞可能使计数偏小。
+存放位图状态，使用 BITMAP_COUNT 读取基数，BITMAP_UNION_COUNT 聚合多个状态后计数。
+对一一映射到位图元素的非负整数 ID，可得到精确的不同 ID 数；如果先将业务值哈希到整数，碰撞可能使计数偏小。
 
 示例 `SELECT BITMAP_COUNT(TO_BITMAP(7))`
 

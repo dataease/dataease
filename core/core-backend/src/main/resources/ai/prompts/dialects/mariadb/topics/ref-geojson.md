@@ -14,4 +14,6 @@
 
 `ST_GeomFromGeoJSON(g[, option])`
 
-读取 GeoJSON 几何。例如 `ST_AsText(ST_GeomFromGeoJSON('{"type":"Point","coordinates":[2,4]}'))` 返回 POINT(2 4)。
+读取 GeoJSON 几何。
+例如 `ST_AsText(ST_GeomFromGeoJSON('{"type":"Point","coordinates":[2,4]}'))`
+返回 POINT(2 4)。

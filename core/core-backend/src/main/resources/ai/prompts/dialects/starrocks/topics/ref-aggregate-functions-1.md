@@ -42,7 +42,8 @@
 
 ### count
 
-COUNT(*) 计所有行，COUNT(expr) 计非空值，COUNT(DISTINCT expr) 精确计不同的非空值。COUNT(DISTINCT x,y) 跳过任一项为 NULL 的组合。
+COUNT(*) 计所有行，COUNT(expr) 计非空值，COUNT(DISTINCT expr) 精确计不同的非空值。
+COUNT(DISTINCT x,y) 跳过任一项为 NULL 的组合。
 
 金额 10、10、25、NULL 的总行数、非空金额数、不同金额数依次为 4、3、2。
 

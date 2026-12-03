@@ -12,7 +12,8 @@
 
 `GEOMETRY ST_Circle(DOUBLE center_lng, DOUBLE center_lat, DOUBLE radius)`
 
-用圆心的经度、纬度和以米计的半径构造球面上的圆。例如 `ST_Contains(ST_Circle(0,0,1000), ST_Point(0.005,0))` 为 1；把点的经度改为 0.02 时为 0。
+用圆心的经度、纬度和以米计的半径构造球面上的圆。
+例如 `ST_Contains(ST_Circle(0,0,1000), ST_Point(0.005,0))` 为 1；把点的经度改为 0.02 时为 0。
 
 ### ST_Contains
 
@@ -24,7 +25,8 @@
 
 `DOUBLE ST_Distance_Sphere(DOUBLE lon1, DOUBLE lat1, DOUBLE lon2, DOUBLE lat2)`
 
-按顺序提供两点各自的经度和纬度，坐标以度为单位，球面距离以米返回。`ST_Distance_Sphere(0,0,0,1)` 约为 111195 米。这些是原生 SQL 函数；计算字段需要距离时可先在 SQL 数据集中生成数值列，再绑定该列。
+按顺序提供两点各自的经度和纬度，坐标以度为单位，球面距离以米返回。`ST_Distance_Sphere(0,0,0,1)` 约为 111195 米。
+这些是原生 SQL 函数；计算字段需要距离时可先在 SQL 数据集中生成数值列，再绑定该列。
 
 ### ST_GeometryFromText,ST_GeomFromText
 

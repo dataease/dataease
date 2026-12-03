@@ -24,7 +24,8 @@
 
 ### EXPLAIN
 
-连接器清单将本项列作 EXPLAIN()。在数据库客户端诊断已授权的查询时使用 EXPLAIN 语句，例如 `EXPLAIN SELECT amount FROM orders`。
+连接器清单将本项列作 EXPLAIN()。在数据库客户端诊断已授权的查询时使用 EXPLAIN 语句，
+例如 `EXPLAIN SELECT amount FROM orders`。
 
 ### SCHEMA()
 

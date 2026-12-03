@@ -6,7 +6,8 @@
 
 `STRUCT named_struct({STRING name1, ANY val1} [, ...] )`
 
-按给定名称和值创建有类型的字段。若 `NAMED_STRUCT('qty',2)` 的结果列名为 s，外层 `s.qty` 得到整数 2。字段名按 STRUCT 的已知结构解析。
+按给定名称和值创建有类型的字段。若 `NAMED_STRUCT('qty',2)` 的结果列名为 s，外层 `s.qty` 得到整数 2。
+字段名按 STRUCT 的已知结构解析。
 
 示例 `SELECT named_struct('a', 1, 'b', 2, 'c', 3)`
 

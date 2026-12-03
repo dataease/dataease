@@ -74,7 +74,8 @@ BINARY 的别名。定长二进制串按字节比较。
 
 `DECIMAL[(M[,D])] [SIGNED | UNSIGNED | ZEROFILL]`
 
-M 为总位数，D 为小数位。转换金额时指定目标精度，例如 `CAST('12.345' AS DECIMAL(6,2))` 得 12.35；相同转换遇 SQL NULL 仍返回 NULL。
+M 为总位数，D 为小数位。转换金额时指定目标精度，例如 `CAST('12.345' AS DECIMAL(6,2))` 得 12.35；
+相同转换遇 SQL NULL 仍返回 NULL。
 
 ### DOUBLE
 

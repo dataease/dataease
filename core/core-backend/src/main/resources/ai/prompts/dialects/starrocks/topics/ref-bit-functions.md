@@ -18,7 +18,8 @@
 
 `bit_shift_right_logical(value, shift)`
 
-逻辑右移，高位补零。`bit_shift_right_logical(CAST(-2 AS INT), 1)` 得 2147483647。两个函数均返回第一个参数的整数类型，任一参数为 NULL 时返回 NULL。这两种移位函数用于数据集 SQL。
+逻辑右移，高位补零。`bit_shift_right_logical(CAST(-2 AS INT), 1)` 得 2147483647。
+两个函数均返回第一个参数的整数类型，任一参数为 NULL 时返回 NULL。这两种移位函数用于数据集 SQL。
 
 ### bitand
 

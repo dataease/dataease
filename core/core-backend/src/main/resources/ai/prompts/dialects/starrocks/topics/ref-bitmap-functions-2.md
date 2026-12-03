@@ -20,4 +20,5 @@
 
 `unnest_bitmap(bitmap)`
 
-UNNEST_BITMAP 是在单源 SQL 的 FROM 中使用的表函数。例如位图中的成员为 2 和 7，展开后得到两行，要稳定排序需显式 ORDER BY。计算字段按原行求值，若需要逐成员计算，先在数据集 SQL 展开。
+UNNEST_BITMAP 是在单源 SQL 的 FROM 中使用的表函数。例如位图中的成员为 2 和 7，展开后得到两行，要稳定排序需显式 ORDER BY。
+计算字段按原行求值，若需要逐成员计算，先在数据集 SQL 展开。
