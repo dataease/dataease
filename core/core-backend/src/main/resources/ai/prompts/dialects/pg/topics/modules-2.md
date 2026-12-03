@@ -1,8 +1,10 @@
 # 随发行版的可选模块 · pg_freespacemap 至 xml2
 
-> 区分核心函数、已安装扩展、可选索引、诊断与服务器模块时读。
+> 核对扩展可用性、已安装版本，或区分可选索引、诊断与服务器模块时读。
 
-使用扩展前先读取 `SELECT extname,extversion FROM pg_catalog.pg_extension ORDER BY extname`，并确认 extension schema、search_path、角色权限和启动设置。建扩展属于管理员变更。
+PostgreSQL 17 可用 `SELECT name, default_version, installed_version FROM pg_catalog.pg_available_extensions ORDER BY name` 核对当前服务器可安装的扩展。返回行中的 `installed_version` 为 NULL 表示当前数据库尚未安装。当前库已安装的名称和版本见 `pg_catalog.pg_extension`。仅靠库中的扩展清单无法判断服务器预加载模块的状态。
+
+按实际扩展版本、对象所在模式、搜索路径和执行权限选择函数。安装扩展和调整预加载配置属于管理员操作。上述目录查询用于 SQL 编辑器；计算字段按已绑定字段和公式编辑器支持的函数校验。
 
 ## pg_freespacemap
 

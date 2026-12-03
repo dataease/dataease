@@ -1,6 +1,6 @@
 # map functions · cardinality 至 transform_values
 
-> 在 StarRocks 3.5 查询 map functions 的参数、写法或返回值时读。
+> 在 StarRocks 3.5 按键读取 MAP 的值、判断缺键、列出键或合并映射时读。
 
 ### cardinality
 
@@ -20,7 +20,8 @@
 
 `element_at(any_map, any_key)`
 
-获取 Map 中指定键 (Key) 对应的值 (Value)。如果输入值为 NULL 或指定的 Key 不存在，则返回 NULL。
+返回键对应的值。缺键和值为 SQL NULL 的键都可能返回 SQL NULL。
+对非空 MAP，可用 `ARRAY_CONTAINS(MAP_KEYS(m),'qty')` 区分键是否存在。
 
 示例 `select element_at(map{1:3,2:4},1)`
 

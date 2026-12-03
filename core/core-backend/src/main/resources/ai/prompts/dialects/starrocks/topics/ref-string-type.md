@@ -1,6 +1,6 @@
 # string type · BINARY / VARBINARY 至 VARCHAR
 
-> 在 StarRocks 3.5 查询 string type 的参数、写法或返回值时读。
+> 在 StarRocks 3.5 选择字符串类型，核对 CHAR、VARCHAR 或 VARBINARY 的字节上限时读。
 
 ### BINARY / VARBINARY
 

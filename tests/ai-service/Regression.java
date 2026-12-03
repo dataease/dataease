@@ -56,7 +56,7 @@ public class Regression {
         if (Boolean.getBoolean("ai.test.modelSaveOnly")) { persistence(); return; }
         if (Boolean.getBoolean("ai.test.identityScopeOnly")) { ModeRegression.run(); return; }
         if (Boolean.getBoolean("ai.test.auditRecoveryOnly")) { TaskClusterRegression.run(); return; }
-        if (Boolean.getBoolean("ai.test.modelLimitsOnly") || Boolean.getBoolean("ai.test.conversationOnly") || Boolean.getBoolean("ai.test.runtimeOnly") || Boolean.getBoolean("ai.test.retentionOnly") || Boolean.getBoolean("ai.test.auditOnly") || Boolean.getBoolean("ai.test.recoveryOnly") || Boolean.getBoolean("ai.test.recoveryToolsOnly")) { persistence(); return; }
+        if (Boolean.getBoolean("ai.test.communityOnly") || Boolean.getBoolean("ai.test.modelLimitsOnly") || Boolean.getBoolean("ai.test.conversationOnly") || Boolean.getBoolean("ai.test.runtimeOnly") || Boolean.getBoolean("ai.test.retentionOnly") || Boolean.getBoolean("ai.test.auditOnly") || Boolean.getBoolean("ai.test.recoveryOnly") || Boolean.getBoolean("ai.test.recoveryToolsOnly")) { persistence(); return; }
         SqlStaticValidationRegression.run(); ModeRegression.run(); ConversationPermissionRegression.run(); ApiRoutingRegression.run(); crypto(); prompt(); TaskSchemaRegression.run(); persistence(); if (!Boolean.getBoolean("ai.test.taskContractsOnly")) { TaskProgressRegression.main(new String[0]); TaskStructureNodeRegression.main(new String[0]); TaskClusterRegression.run(); } if (!Boolean.getBoolean("ai.test.onlyTasks")) KeyringRegression.run();
         System.out.println("PASS AI regression " + checks + " assertions (in-memory H2, no application or provider)");
     }
@@ -285,6 +285,18 @@ public class Regression {
             CoreAiSetting runtimeSetting=manage.setting();
             String runtimeImpact=manage.impact("SETTINGS",next.id()+":true").token();
             manage.saveSettings(new SettingsChange(runtimeSetting.getRowVersion(),true,next.id(),false,60,30000,4096,5,2,runtimeImpact));
+            if (Boolean.getBoolean("ai.test.communityOnly")) {
+                var historicDraft = manage.draft();
+                var historicCandidate = new Candidate();
+                historicCandidate.setId(historicDraft.id()); historicCandidate.setDraftHandle(historicDraft.draftHandle());
+                historicCandidate.setName("Historical enterprise model"); historicCandidate.setProvider("OPENAI_COMPATIBLE");
+                historicCandidate.setBaseUrl("https://mock.invalid/v1"); historicCandidate.setModelIdentifier("historical-chat");
+                historicCandidate.setApiKey("synthetic-key");
+                historicCandidate.setTestProof(manage.testProof(manage.candidate(historicCandidate, true)));
+                manage.save(historicCandidate, true);
+                CommunityRuntimeRegression.run(manage, models, policies, keys, limiter, em, manager, access);
+                return;
+            }
             if (Boolean.getBoolean("ai.test.modelLimitsOnly")) { ModelLimitsRegression.run(manage, limiter, permitted); return; }
             if (Boolean.getBoolean("ai.test.conversationOnly")) { ConversationRegression.run(manage, policies, keys, limiter, access); return; }
             if (Boolean.getBoolean("ai.test.runtimeOnly")) { RuntimeRegression.run(manage, policies, keys, limiter, access); return; }

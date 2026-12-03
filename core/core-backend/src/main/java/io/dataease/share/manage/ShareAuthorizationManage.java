@@ -7,6 +7,9 @@ import io.dataease.constant.BusiResourceEnum;
 import io.dataease.dao.auto.repo.PerBusiResourceRepository;
 import io.dataease.exception.DEException;
 import io.dataease.i18n.Translator;
+import io.dataease.license.utils.LicenseUtil;
+import io.dataease.license.manage.F2CLicManage;
+import io.dataease.license.utils.CommunityIdentityPolicy;
 import io.dataease.permission.template.V3AuthTemplate;
 import io.dataease.permission.util.V3UserUtil;
 import io.dataease.result.ResultCode;
@@ -37,6 +40,7 @@ public class ShareAuthorizationManage {
 
     private Long checkManage(Long resourceId) {
         if (V3UserUtil.getLink() != null || V3UserUtil.getUid() == null) deny();
+        if (!LicenseUtil.licenseValid() && V3UserUtil.getProxy().isProxy()) deny();
         ShareResource resource = resource(resourceId);
         Long oid = checkSubject(resource, V3UserUtil.getUid());
         // Management must additionally respect an administrator's active proxy scope.
@@ -50,7 +54,17 @@ public class ShareAuthorizationManage {
 
     /** Recheck the stored creator, without changing the caller's authentication context. */
     public Long requireValidShare(XpackShare share) {
-        return permissionRead.consistent(() -> checkShare(share));
+        if (LicenseUtil.get() != null) return permissionRead.consistent(() -> checkShare(share));
+        // Link tokens are verified before LicenseFilter; resolve only their authorization scope.
+        F2CLicManage source = CommonBeanFactory.getBean(F2CLicManage.class);
+        if (source == null) return permissionRead.consistent(() -> checkShare(share));
+        try {
+            LicenseUtil.set(source.validate());
+            CommunityIdentityPolicy.requireKnownLicense(LicenseUtil.get());
+            return permissionRead.consistent(() -> checkShare(share));
+        } finally {
+            LicenseUtil.set(null);
+        }
     }
 
     private Long checkShare(XpackShare share) {
@@ -75,27 +89,30 @@ public class ShareAuthorizationManage {
 
     private Long checkSubject(ShareResource resource, Long uid) {
         var registration = resources.shareRegistration(resource.getId()).orElse(null);
+        boolean licensed = LicenseUtil.licenseValid();
+        // Community sharing belongs only to the built-in admin and unregistered resources.
+        // Enterprise links must stop working when their license is no longer valid.
+        if (!licensed && (!Objects.equals(uid, 1L) || registration != null)) deny();
         BusiPerCheckDTO request = request(resource);
         if (registration != null && (!Objects.equals(registration.getRtId(), request.getBusiEnum().getFlag())
                 || !Boolean.TRUE.equals(registration.getLeaf()))) deny();
-        InteractiveAuthApi auth = CommonBeanFactory.getBean(InteractiveAuthApi.class);
         // getUser(uid) applies the caller's link/proxy organization to the returned user object.
         // Query the provider directly so an anonymous/other user's request cannot mutate owner context.
         V3AuthTemplate users = io.dataease.license.utils.CommonBeanFactory.getBean(V3AuthTemplate.class);
         if (users != null) {
             var user = users.getUserInfo(uid);
             if (user == null || !Boolean.TRUE.equals(user.getEnable())) deny();
-        } else if (auth != null) {
-            deny();
-        }
-        if (auth != null) {
-            auth.checkShareAuth(uid, request);
         } else {
             // Only the actual single-user substitute mode may omit an enterprise permission service.
-            if (!Objects.equals(uid, 1L) || registration != null
+            if (licensed || !Objects.equals(uid, 1L) || registration != null
                     || CommonBeanFactory.getBean("substituleLoginServer") == null
-                    || CommonBeanFactory.getBean("loginServer") != null) deny();
+                    || CommonBeanFactory.getBean("loginServer") != null
+                    || CommonBeanFactory.getBean(InteractiveAuthApi.class) != null) deny();
         }
+        if (!licensed) return resource.getOrgId();
+        InteractiveAuthApi auth = CommonBeanFactory.getBean(InteractiveAuthApi.class);
+        if (auth == null) deny();
+        auth.checkShareAuth(uid, request);
         return registration == null ? resource.getOrgId() : registration.getOrgId();
     }
 

@@ -1,8 +1,12 @@
 # JSON、JSONB 与 JSONPath的运算符重载
 
-> 按符号和左右操作数类型选择JSON、JSONB 与 JSONPath操作符时读。
+> 按键或路径从 JSON 提取值，区分缺键、JSON null、SQL NULL、文本和结构结果时读。
 
-SQL NULL、JSON null 和缺失字段有不同含义。数组按零起始。-> 保持 JSON，->> 变成 text。JSONPath 使用 $ 指根，@ 指过滤项。例如 `jsonb_path_query_array('[2,8,10]', '$[*] ? (@ > 5)')` 得 [8,10]。SQL/JSON 的 ON EMPTY、ON ERROR、包装数组及引号选项按各函数选择。
+{{shared:pg/json-operators}}
+
+{{shared:pg/json-path}}
+
+JSONPath 使用 $ 指根，@ 指过滤项。例如 `jsonb_path_query_array('[2,8,10]', '$[*] ? (@ > 5)')` 得 [8,10]。SQL/JSON 的 ON EMPTY、ON ERROR、包装数组及引号选项按各函数选择。
 
 ## #-
 

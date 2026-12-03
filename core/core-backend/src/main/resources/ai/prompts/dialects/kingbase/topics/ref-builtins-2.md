@@ -1,6 +1,6 @@
 # 内置函数 · CONVERT 至 GROUPING
 
-> 在 KingbaseES V8 查 内置函数 的参数、写法或返回结果时读。
+> 在 KingbaseES V8 查相关系数、协方差、空值计数、累计分布、编码、日期或会话函数时读。
 
 ### CONVERT
 
@@ -22,7 +22,7 @@
 
 ### CORR
 
-`corr(y,x)`
+`corr(y,x)` 以两个数值都非 NULL 的观测对计算相关系数。线性拟合的斜率与截距见 regression-and-mid。
 
 示例 `SELECT corr(b, a) FROM aggtest`
 
@@ -46,7 +46,7 @@
 
 ### COUNT
 
-`count(expr)`
+{{shared:pg/counts}}
 
 示例 `SELECT count(*) "Total" FROM students`
 
@@ -123,6 +123,8 @@
 `currval(regclass)`
 
 ### DATE_PART
+
+{{shared:pg/date-part}}
 
 `date_part(text,{timestamp | interval} )`
 
@@ -282,11 +284,15 @@
 
 ### GENERATE_SERIES
 
+{{shared:pg/series}}
+
 `generate_series(start, stop) generate_series(start, stop, step) generate_series(start, stop, step, interval)`
 
 示例 `SELECT * FROM generate_series(2,4)`
 
 ### GENERATE_SUBSCRIPTS
+
+{{shared:pg/subscripts}}
 
 `generate_subscripts(array anyarray, dim int [, reverse boolean] )`
 

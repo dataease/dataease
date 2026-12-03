@@ -1,8 +1,10 @@
 # 条件表达式
 
-> 按条件分支或筛选空值时读。
+> 按条件分支、空值补零、比较含 NULL 的最大最小值或处理零分母时读。
 
 CASE WHEN 或 CASE expr WHEN 的各结果分支须能归并为同一类型，缺省 ELSE 为 NULL。例如 `CASE WHEN qty IS NULL THEN '未知' WHEN qty=0 THEN '零' ELSE '有货' END`。
+
+{{shared:pg/nulls-ratio}}
 
 ## case
 
@@ -20,7 +22,7 @@ CASE WHEN 或 CASE expr WHEN 的各结果分支须能归并为同一类型，缺
 
 ## coalesce
 
-按从左到右取首个非 NULL 值，所有输入须能归并为同一类型。
+所有输入须能归并为同一类型。
 
 - `COALESCE(value [, ...])`
 
@@ -44,7 +46,8 @@ CASE WHEN 或 CASE expr WHEN 的各结果分支须能归并为同一类型，缺
 
 ## nullif
 
-两值相等时返回 NULL，否则返回第一个值。
+两值相等时返回 NULL，否则取第一个值在等号比较中解析到的类型。例如 `NULLIF(1,2.2)` 得 numeric 类型的 1。
+PostgreSQL 区分空字符串和 SQL NULL；先用 `NULLIF(city,'')` 再用 COALESCE 填入缺省城市，才会同时处理两者。
 
 - `NULLIF(value1, value2)`
 

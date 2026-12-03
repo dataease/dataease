@@ -64,6 +64,14 @@ public class PluginJarDialectRegression {
             if (dialect == null || !dialect.valid() || !"pg".equals(dialect.baseDialect())
                     || !oldDate.equals(dialect.date()) || dialect.identifiers() != null)
                 throw new AssertionError("Expected the registered plugin's date override and its declared base");
+            var resolver = new AiQueryDialect(null, PLUGINS);
+            var inherited = resolver.resolve("orders-plugin", false).topics();
+            var base = resolver.resolve("pg", false).topics();
+            if (!inherited.keySet().equals(base.keySet()) || !inherited.get("identifiers").equals(base.get("identifiers"))
+                    || !inherited.get("identifiers").body().contains("\"sales\".\"Orders\"")
+                    || !inherited.get("identifiers").body().contains("search_path")
+                    || !oldDate.equals(inherited.get("date").body()))
+                throw new AssertionError("Plugins inherit assembled topics and can still replace an entire topic");
             if (JsonUtil.toJSONString(PLUGINS.queryPluginDs()).toString().contains("Order calendar"))
                 throw new AssertionError("The public datasource list contains the guide");
             PluginManageApi restricted = List::of;

@@ -1,7 +1,12 @@
 # GaussDB 自然年月、月份数字与时间边界
 
-> 按年月汇总、比较跨年一月或提取月份数字时读。
+> 按年月汇总、比较跨年一月、提取月份数字或按业务时区确定月界时读。
 
-按报表月份分组，在 SELECT 与 GROUP BY 使用同一表达式 `{{month_bucket}}`。结果是四位年和两位月组成的文本，2024 年 1 月和 2025 年 1 月分别得到 2024-01 和 2025-01。
+{{shared:pg/postgresql-first}}
 
-只提取月份数字用 `EXTRACT(MONTH FROM date_column)`，范围 1 至 12，两条一月记录都会得到 1。需要时间类型的排序键时用 `DATE_TRUNC('month', created_at)` 返回月初。若输入含时区，先确定业务时区，月末深夜的订单在相邻时区可能归入不同月份。
+{{shared:pg/month}}
+
+{{shared:pg/month-timezone}}
+
+openGauss 5.0.0 A 模式实测，带时区列可用 `TO_CHAR(created_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM')`。
+商业 GaussDB 集中式 8.x 请按目标实例核对适用写法。

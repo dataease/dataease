@@ -92,7 +92,7 @@ age / mxid_age，分别估算距离当前事务分配计数的 XID 年龄或 Mul
 
 ## current_role
 
-返回当前有效角色、会话发起角色或认证身份。CURRENT_ROLE 和 USER 同 CURRENT_USER。SYSTEM_USER 可因认证方式返回 NULL。
+返回当前有效角色，与 CURRENT_USER 等价。
 
 - `current_role → name`
 
@@ -125,7 +125,7 @@ age / mxid_age，分别估算距离当前事务分配计数的 XID 年龄或 Mul
 
 ## current_user
 
-返回当前有效角色、会话发起角色或认证身份。CURRENT_ROLE 和 USER 同 CURRENT_USER。SYSTEM_USER 可因认证方式返回 NULL。
+返回承担当前权限检查的角色。切换有效角色后可能与 SESSION_USER 不同。
 
 - `current_user → name`
 

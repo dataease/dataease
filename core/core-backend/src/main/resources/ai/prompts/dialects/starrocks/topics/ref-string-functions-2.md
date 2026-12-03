@@ -1,6 +1,6 @@
 # string functions · str_to_map 至 url_extract_parameter
 
-> 在 StarRocks 3.5 查询 string functions 的参数、写法或返回值时读。
+> 在 StarRocks 3.5 截取子串、按分隔符拆为 MAP 或从 URL 提取参数时读。
 
 ### str_to_map
 

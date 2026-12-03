@@ -1,6 +1,10 @@
 # Oracle模式 · ADD_MONTHS（Oracle模式） 至 YEAR（Oracle模式）
 
-> 在 KingbaseES V8 查 Oracle模式 的参数、写法或返回结果时读。
+> 查询 KingbaseES V8 的 Oracle 兼容模式函数，包括月份偏移、文本拼接及 JSON 函数时读。
+
+以下签名适用于 KingbaseES V8 的 Oracle 兼容模式。
+
+{{shared:pg/postgresql-first}}
 
 ### ADD_MONTHS（Oracle模式）
 
@@ -13,6 +17,8 @@
 ### CONCAT（Oracle模式）
 
 `concat( text , text )`
+
+拼接两个文本参数。其中一个参数为 NULL 时返回另一个参数。以下示例返回 `abcdekingbase`。
 
 示例 `SELECT concat('abcde','kingbase')`
 

@@ -1,6 +1,6 @@
 # Language Structure · Binary Literals 至 Table Value Constructors
 
-> 在 MariaDB 13.0.2 查 Language Structure 的参数、写法或返回结果时读。
+> 辨别数字、日期、字符串或十六进制字面量，或核对 Oracle 模式对空串的解释时读。
 
 ### Binary Literals
 
@@ -44,9 +44,7 @@ DATE '2025-01-04' 表示一个日历日期；TIMESTAMP '2025-01-04 12:10:00' 表
 
 ### SQL_MODE=ORACLE
 
-`SQL_MODE=ORACLE`
-
-示例 `SELECT '' IS NULL`
+13.0.2 中，默认模式或只指定 ORACLE 时，`'' IS NULL` 得 0。显式开启 EMPTY_STRING_IS_NULL 后，同一表达式得 1。
 
 ### String Literals
 

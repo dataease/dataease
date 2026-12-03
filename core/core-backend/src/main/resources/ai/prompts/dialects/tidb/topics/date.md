@@ -1,11 +1,16 @@
 # 自然年月与月份数字
 
-> 分组自然年月、提取月份数字、转换秒或毫秒时间戳时读。
+> 按自然年月分组、提取月份数字、遇到零月或零日、按会话时区转换秒或毫秒时间戳时读。
 
-按自然年月汇总日期或日期时间列时，用 `{{month_bucket}}` 返回包含年份的月份文本，例如 2024-01、2025-01。按此值分组时，
-不同年份的一月各自成组。
+{{shared:mysql/month}}
 
-取月份数字时，用 `MONTH(date_column)`，返回 1 至 12。不同年份的一月都返回 1。
+{{shared:mysql/month-text}}
 
-Unix 时间戳转换为日期时间时，秒用 `FROM_UNIXTIME(timestamp_column)`，
-毫秒用 `FROM_UNIXTIME(timestamp_column / 1000)`。单位未知时先确认单位。
+{{shared:mysql/incomplete-dates}}
+
+TiDB 8.5 用 `DATE_FORMAT('2025-00-10','%Y-%m')` 或 `DATE_FORMAT('2025-01-00','%Y-%m')`
+分组均得到 NULL。
+
+{{shared:mysql/unix-time}}
+
+TiDB 8.5.8 的 `FROM_UNIXTIME` 接受 0 至 32536771199.999999 秒，负数或超过该上限的整数秒返回 NULL。版本未知时先核对实例的有效范围。

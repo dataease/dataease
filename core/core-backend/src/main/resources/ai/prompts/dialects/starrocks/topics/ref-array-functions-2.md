@@ -1,6 +1,6 @@
 # array functions · cardinality 至 unnest
 
-> 在 StarRocks 3.5 查询 array functions 的参数、写法或返回值时读。
+> 在 StarRocks 3.5 按数组下标取值、计算长度或把数组展开为行时读。
 
 ### cardinality
 
@@ -14,7 +14,8 @@
 
 `element_at(any_array, position)`
 
-获取 Array 数组中指定位置的元素。如果输入值为 NULL 或指定的位置不存在，则返回 NULL。
+SQL ARRAY 的首项下标为 1，JSON 路径中首项下标为 0。
+`ELEMENT_AT([10,20],1)` 得到 10，位置 0 或 3 得到 SQL NULL。输入数组为 NULL 时也返回 SQL NULL。
 
 示例 `select element_at([2,3,11],3)`
 

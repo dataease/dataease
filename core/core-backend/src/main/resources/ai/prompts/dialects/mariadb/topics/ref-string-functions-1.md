@@ -1,6 +1,6 @@
 # String Functions · ASCII 至 SPACE
 
-> 在 MariaDB 13.0.2 查 String Functions 的参数、写法或返回结果时读。
+> 在 MariaDB 13.0.2 比较字符长度、字节数和位数，或按模式匹配、替换与拼接文本时读。
 
 ### ASCII
 
@@ -46,13 +46,13 @@
 
 示例 `SELECT CHARSET(CHAR(0x65)), CHARSET(CHAR(0x65 USING utf8))`
 
-### CHAR_LENGTH
+### CHAR_LENGTH 与 LENGTH
 
-`CHAR_LENGTH(str) CHARACTER_LENGTH(str)`
+MariaDB 的 LENGTH 取决于会话模式。Oracle 模式按字符计数，`LENGTH('订单')` 为 2。两种模式都可用 OCTET_LENGTH 明确取字节数。CHAR_LENGTH、CHARACTER_LENGTH 和 LENGTH 输入 NULL 时均返回 NULL。
 
-该示例返回 `7`。
+**以下示例适用于默认模式。**
 
-示例 `SELECT CHAR_LENGTH('MariaDB')`
+{{shared:mysql/string-length}}
 
 ### CHR
 
@@ -168,19 +168,11 @@
 
 示例 `SELECT LEFT('MariaDB', 5)`
 
-### LENGTH
-
-`LENGTH(str)`
-
-该示例返回 `7`。
-
-示例 `SELECT LENGTH('MariaDB')`
-
 ### LENGTHB
 
 `LENGTHB(str)`
 
-示例 `SELECT CHAR_LENGTH('π'), LENGTH('π'), LENGTHB('π'), OCTET_LENGTH('π')`
+`LENGTHB` 和 `OCTET_LENGTH` 始终返回字节数，输入 NULL 时都返回 NULL。
 
 ### LIKE
 
@@ -262,7 +254,8 @@
 
 `OCTET_LENGTH(str)`
 
-示例 `SELECT CHAR_LENGTH('π'), LENGTH('π'), LENGTHB('π'), OCTET_LENGTH('π')`
+utf8mb4 下，`SELECT CHAR_LENGTH('订单'), LENGTH('订单'), OCTET_LENGTH('订单'), BIT_LENGTH('月')`
+在默认模式返回 2、6、6、24，Oracle 模式返回 2、2、6、24。
 
 ### ORD
 

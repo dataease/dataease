@@ -8,6 +8,18 @@ KingbaseES 单源关系查询。核对日期为 2026-12-01，依据为[KingbaseE
 
 两个助手共享检索与正文读取。计算字段的草稿应用仍通过 DataEase 的字段引用和公式校验。原生 SQL 函数的存在不能单独授予计算字段执行能力。
 
+## 兼容模式专题的归属
+
+三篇均独立维护，按同一版本的模式划分适用条件。每篇说明宿主的 PostgreSQL 生成规则、模式未知时的处理和计算字段的公式限制。三篇均未引用年月模板。
+
+| 专题 | 独立维护的依据 |
+| --- | --- |
+| `ref-mysql-1` | V8 MySQL 模式的 CONCAT 支持多个参数，任一为 NULL 即返回 NULL，含二进制输入时返回 varbinary。Oracle 模式的参数数量和 NULL 结果不同。[MySQL 模式 CONCAT](https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#concat-mysql) |
+| `ref-mysql-2` | V8 MySQL 模式的 WEEK 可以用第二个参数控制周编号，默认规则下 2022-01-02 返回 1。UNIX_TIMESTAMP 的各个重载按独立调用读取。两者的版本和模式条件属于 KingbaseES 专稿。[WEEK](https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#week-mysql) · [UNIX_TIMESTAMP](https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#unix-timestamp-mysql) |
+| `ref-oracle` | V8 Oracle 模式的 CONCAT 接受两个文本参数，其中一个为 NULL 时返回另一个；同篇还收录该模式的 ADD_MONTHS、JSON 和日期表达式。[Oracle 模式 CONCAT](https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#concat-oracle) · [ADD_MONTHS](https://help.kingbase.com.cn/v8/development/sql-plsql/sql/Function.html#add-months-oracle) |
+
+上述函数的依据为 V8 手册。下方同一 V9 版本的 PG 与 SQL Server 模式实测用于核对宿主生成规则，V8 的 MySQL、Oracle 模式专用示例仍待对应实例复核。
+
 ## 相同数据库版本的两种兼容模式
 
 DataEase 的 KingbaseES Provider 默认按 PostgreSQL（PG）方言生成 SQL。单源 SQL 助手与计算字段助手采用相同的默认写法。Provider 和助手均不会根据实例的 `database_mode` 自动改用另一种方言，其他模式的连接也可以使用两个编辑器。

@@ -166,7 +166,7 @@ public interface DataFillingApi {
 
     @Operation(summary = "查询用户待填报任务条数")
     @PostMapping("/user-task/todo/count")
-    long countUserTodoList() throws Exception;
+    Long countUserTodoList() throws Exception;
 
     @Operation(summary = "根据ID查询用户填报任务列表")
     @GetMapping("/user-task/list/{id}")

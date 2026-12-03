@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import socket
 import time
+from collections import Counter
 from contextlib import ExitStack
 from zipfile import ZipFile
 import xml.etree.ElementTree as ET
@@ -19,6 +20,7 @@ def main():
     parser.add_argument('--model-limits', action='store_true', help='model defaults and optional per-request length limits')
     parser.add_argument('--conversation-socket', action='store_true', help='real authenticated HTTP and platform STOMP with a paced model')
     parser.add_argument('--conversation', action='store_true', help='complete public conversation protocol regression')
+    parser.add_argument('--community', action='store_true', help='community admin model access and frozen enterprise policies')
     parser.add_argument('--runtime', action='store_true', help='native Java model policy and off/on epoch boundary')
     parser.add_argument('--retention', action='store_true', help='public settings and production retention cleanup on isolated H2')
     parser.add_argument('--task-policy', action='store_true', help='dynamic shutdown and authorization across independent JVMs')
@@ -35,6 +37,7 @@ def main():
     parser.add_argument('--task-scheduling', action='store_true', help='public HTTP task scheduling across independent JVMs')
     parser.add_argument('--task-idle', action='store_true', help='actual idle SQL and wakeup across independent JVMs')
     parser.add_argument('--recovery-tools', action='store_true', help='public tool correction recovery loop')
+    parser.add_argument('--packaged-dialects', action='store_true', help='only verify dialect topics and SQL templates in the current CoreApplication.jar')
     parser.add_argument('--recovery', action='store_true', help='public foreground recovery loop')
     parser.add_argument('--identity-scope', action='store_true', help='trusted worker identity and original business license dispatch')
     parser.add_argument('--task-progress', action='store_true', help='isolated public task private-frame timing loop')
@@ -46,6 +49,7 @@ def main():
     parser.add_argument('--task-contracts', action='store_true', help='fast public task contract loop, excluding cross-JVM tests')
     parser.add_argument('--only-tasks', action='store_true', help='run focused persistent task regressions')
     parser.add_argument('--xpack', action='store_true', help='also compile the two changed private extension sources')
+    parser.add_argument('--license-source', type=Path, default=None, help='matching license SDK source checkout for shared identity policy')
     parser.add_argument('--ai-classpath', default=os.environ.get('AI_SERVICE_DEPENDENCY_CP_FILE'), help='Maven-resolved Spring AI dependency classpath file')
     parser.add_argument('--redis-server', help='existing local Redis binary; start only an owned temporary loopback instance')
     args = parser.parse_args()
@@ -54,6 +58,25 @@ def main():
     root = Path(__file__).resolve().parents[2]
     repository = Path.home() / '.m2/repository'
     application = root / 'core/core-backend/target/CoreApplication.jar'
+    if args.packaged_dialects:
+        dialects = root / 'core/core-backend/src/main/resources/ai/prompts/dialects'
+        prefix = 'BOOT-INF/classes/ai/prompts/dialects/'
+        # Compare raw resources. The editor regressions use the host to expand references.
+        resources = {prefix + file.relative_to(dialects).as_posix(): file
+                     for file in dialects.rglob('*') if file.suffix in ('.md', '.sql')}
+        if not resources:
+            parser.error('No dialect resources found')
+        with ZipFile(application) as archive:
+            entries = Counter(name for name in archive.namelist()
+                              if name.startswith(prefix) and name.endswith(('.md', '.sql')))
+            for entry, resource in resources.items():
+                if entries[entry] != 1 or archive.read(entry) != resource.read_bytes():
+                    parser.error(f'Expected one current copy of {entry} in {application.name}')
+            unexpected = entries.keys() - resources.keys()
+            if unexpected:
+                parser.error(f'Unexpected dialect resources in {application.name}: {sorted(unexpected)}')
+        print('PASS packaged dialect topics, shared fragments and SQL templates')
+        return
     by_name = {file.name: file for file in repository.rglob('*.jar') if not file.name.endswith(('-sources.jar', '-javadoc.jar'))}
     with tempfile.TemporaryDirectory(prefix='de-ai-regression-') as temporary:
         work = Path(temporary)
@@ -61,6 +84,9 @@ def main():
         with ZipFile(application) as archive:
             names = [Path(name).name for name in archive.namelist() if name.startswith('BOOT-INF/lib/') and name.endswith('.jar')]
             for name in archive.namelist():
+                # These regressions load the current source prompts on the classpath.
+                if name.startswith('BOOT-INF/classes/ai/prompts/'):
+                    continue
                 if name.startswith('BOOT-INF/classes/') and not name.endswith('/'):
                     target = boot / name.removeprefix('BOOT-INF/classes/')
                     target.parent.mkdir(parents=True, exist_ok=True)
@@ -105,6 +131,8 @@ def main():
         sources = [file for file in (root/'core/core-backend/src/main/java/io/dataease/ai').rglob('*.java')
                    if file.name not in product_only]
         sources.extend((root/'sdk/api/api-base/src/main/java/io/dataease/api/ai').rglob('*.java'))
+        license_source = args.license_source or root.parent / 'dataease-license-sdk'
+        sources.append(license_source / 'src/main/java/io/dataease/license/utils/CommunityIdentityPolicy.java')
         sources.extend(root/path for path in [
             'core/core-backend/src/main/java/io/dataease/websocket/config/WsConfig.java',
             'core/core-backend/src/main/java/io/dataease/websocket/handler/DeHandshakeInterceptor.java'])
@@ -182,6 +210,7 @@ def main():
             'core/core-backend/src/main/java/io/dataease/menu/manage/MenuManage.java',
             'core/core-backend/src/main/java/io/dataease/config/ConfigurationTransport.java'])
         if args.xpack:
+            sources.append(license_source / 'src/main/java/io/dataease/license/config/AopXpackHandler.java')
             sources.extend(root/path for path in [
                 'de-xpack/xpack-permissions/src/main/java/io/dataease/xpack/permissions/auth/server/InteractiveAuthServer.java',
                 'de-xpack/xpack-permissions/src/main/java/io/dataease/xpack/permissions/auth/manage/V3AuthTemplateImp.java',
@@ -202,6 +231,8 @@ def main():
         if args.xpack and private_audit is not None:
             sources.append(private_audit)
         sources.extend((root/'tests/ai-service').glob('*.java'))
+        if args.recovery_tools:
+            sources.append(root/'tests/datasource-semantic-refresh/SemanticRefreshRegression.java')
         sources.extend((root/'core/core-backend/src/main/java/io/dataease/datasource/dao/auto/entity').glob('CoreDatasource*Semantic.java'))
         sources.extend((root/'core/core-backend/src/main/java/io/dataease/datasource/dao/auto/entity').glob('CoreDatasourceRelation*.java'))
         sources.extend(root/path for path in [
@@ -229,6 +260,8 @@ def main():
             java.append('-Dai.test.conversationSocket=true')
         if args.conversation or args.conversation_socket:
             java.append('-Dai.test.conversationOnly=true')
+        if args.community:
+            java.append('-Dai.test.communityOnly=true')
         if args.runtime:
             java.append('-Dai.test.runtimeOnly=true')
         if args.retention:
@@ -270,6 +303,11 @@ def main():
         if args.metadata_tasks:
             commands[1] = [*java, '-cp', classpath, 'io.dataease.ai.TaskProgressRegression', 'metadata']
         if args.recovery_tools:
+            fixtures = work / 'dialect-fixtures'
+            fixtures.mkdir()
+            commands.append([*java, '-cp', classpath, 'io.dataease.datasource.manage.SemanticRefreshRegression'])
+            commands.append([*java, '-cp', str(fixtures) + os.pathsep + classpath,
+                             'io.dataease.ai.dialect.DialectReferenceRegression', str(fixtures)])
             commands.append([*java, '-cp', classpath, 'io.dataease.datasource.provider.DatasourceExecutionVersionRegression'])
             commands.append([*java, '-cp', classpath, 'io.dataease.ai.EditorDialectProfileRegression'])
             commands.append([*java, '-cp', classpath, 'io.dataease.ai.CalcFieldPreviewRegression'])

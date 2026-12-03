@@ -1,6 +1,6 @@
 # Date and Time Functions · ADDDATE() 至 TIMESTAMPADD()
 
-> 在 MongoDB Connector for BI 2.x 查 Date and Time Functions 的参数、写法或返回结果时读。
+> 在 MongoDB Connector for BI 的 SQL 接口做日期运算、格式化日期或提取月份时读。函数范围以 2.2 支持清单为基线。
 
 ### ADDDATE()
 
@@ -55,8 +55,6 @@
 ### DATE_ADD()
 
 `DATE_ADD(date,INTERVAL expr unit)`
-
-`DATE_SUB(date,INTERVAL expr unit)`
 
 把给定间隔加到日期上。
 
@@ -176,7 +174,7 @@
 
 `MONTH(date)`
 
-返回月份序号 1 到 12。
+返回有效日期的月份序号 1 到 12。
 
 示例 `MONTH('2025-01-04 12:30:45')`
 

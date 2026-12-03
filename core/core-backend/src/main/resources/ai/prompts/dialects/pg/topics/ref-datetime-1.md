@@ -2,7 +2,7 @@
 
 > 处理自然日、业务时区、日历字段或时间桶时读。
 
-timestamp 不含时区，timestamptz 按会话时区显示。AT TIME ZONE 对无时区时间附加来源时区，对带时区时间提取目标本地钟面。AT LOCAL 使用当前时区。日历桶 date_trunc 与固定步长 date_bin 不同。例如 `date_trunc('month', timestamp '2025-05-19 08:30')` 为 2025-05-01 00:00。
+timestamp 不含时区，timestamptz 按会话时区显示。AT TIME ZONE 对无时区时间附加来源时区，对带时区时间提取目标本地钟面。PostgreSQL 17 起可用 AT LOCAL 指定会话时区。date_trunc 按日历单位截断，PostgreSQL 14 起可用 date_bin 对齐固定步长。例如 `date_trunc('month', timestamp '2025-05-19 08:30')` 为 2025-05-01 00:00。
 
 ## age
 
@@ -78,7 +78,7 @@ timestamp 不含时区，timestamptz 按会话时区显示。AT TIME ZONE 对无
 
 ## date_add
 
-在日历和指定或会话时区内给 timestamptz 增减 interval，跨夏令时的 1 天与 24 小时可不同。
+PostgreSQL 16 起可按指定时区或会话时区对 timestamptz 增减 interval。跨夏令时边界时，日历上的一天可能相差 23 或 25 小时。
 
 - `date_add(timestamp with time zone, interval [, text ]) → timestamp with time zone`
 
@@ -105,7 +105,10 @@ timestamp 不含时区，timestamptz 按会话时区显示。AT TIME ZONE 对无
 
 ## date_part
 
-提取字段。EXTRACT 返回 numeric，date_part 返回 double precision。
+{{shared:pg/date-part}}
+
+提取字段。PostgreSQL 14 起 EXTRACT 返回 numeric，早期版本返回 double precision。
+date_part 返回 double precision。
 
 - `date_part(text, timestamp) → double precision`
 - `date_part(text, interval) → double precision`
@@ -124,7 +127,7 @@ timestamp 不含时区，timestamptz 按会话时区显示。AT TIME ZONE 对无
 
 ## date_subtract
 
-在日历和指定或会话时区内给 timestamptz 增减 interval，跨夏令时的 1 天与 24 小时可不同。
+PostgreSQL 16 起可按指定时区或会话时区对 timestamptz 增减 interval。跨夏令时边界时，日历上的一天可能相差 23 或 25 小时。
 
 - `date_subtract(timestamp with time zone, interval [, text ]) → timestamp with time zone`
 
@@ -137,7 +140,7 @@ timestamp 不含时区，timestamptz 按会话时区显示。AT TIME ZONE 对无
 
 ## date_trunc
 
-按单位截断 timestamp、timestamptz 或 interval。指定第三个时区实参可固定带时区时间戳的分桶界线。
+按单位截断 timestamp、timestamptz 或 interval。PostgreSQL 12 起可指定第三个时区实参，固定带时区时间戳的分桶界线。
 
 - `date_trunc(text, timestamp) → timestamp`
 - `date_trunc(text, timestamp with time zone, text) → timestamp with time zone`
@@ -155,7 +158,8 @@ timestamp 不含时区，timestamptz 按会话时区显示。AT TIME ZONE 对无
 
 ## extract
 
-提取字段。EXTRACT 返回 numeric，date_part 返回 double precision。
+提取字段。PostgreSQL 14 起 EXTRACT 返回 numeric，早期版本返回 double precision。
+date_part 返回 double precision。
 
 - `extract(field from timestamp) → numeric`
 - `extract(field from interval) → numeric`

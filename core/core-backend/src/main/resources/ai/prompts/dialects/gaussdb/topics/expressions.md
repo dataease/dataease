@@ -2,7 +2,9 @@
 
 > 排查 NULL 筛选、隐式转换、字符序、行比较和间隔字面量时读。
 
-SQL 中 TRUE、FALSE、NULL 分别表示真、假、未知。WHERE 仅保留真。优先级为 NOT、AND、OR；组合业务条件时可用括号显式分组。列是否为空用 IS NULL。CASE 的各值分支需要能解析到兼容的结果类型，数值与文本混合时显式 CAST。UNION 对各列独立解析共同类型。
+{{shared:pg/logic}}
+
+CASE 的各值分支需要能解析到兼容的结果类型，数值与文本混合时显式 CAST。UNION 对各列独立解析共同类型。
 
 ```sql
 SELECT (FALSE AND NULL) AS rejected, (TRUE OR NULL) AS accepted,

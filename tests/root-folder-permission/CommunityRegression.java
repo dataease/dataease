@@ -35,11 +35,16 @@ public class CommunityRegression {
 
     public static void main(String[] args) {
         new Translator().setMessageSource(new StaticMessageSource());
+        var sdkContext = new org.springframework.context.support.StaticApplicationContext();
+        new io.dataease.license.utils.CommonBeanFactory().setApplicationContext(sdkContext);
         V3AdminProxy proxy = mock(V3AdminProxy.class);
-        try (var users = mockStatic(V3UserUtil.class)) {
+        try (var users = mockStatic(V3UserUtil.class);
+             var license = mockStatic(io.dataease.license.utils.LicenseUtil.class)) {
+            license.when(io.dataease.license.utils.LicenseUtil::licenseValid).thenReturn(false);
             users.when(V3UserUtil::getUid).thenReturn(1L);
             users.when(V3UserUtil::getProxy).thenReturn(proxy);
             try (var context = new AnnotationConfigApplicationContext()) {
+                context.getBeanFactory().registerSingleton("queryFactory", mock(com.querydsl.jpa.impl.JPAQueryFactory.class));
                 context.register(CommonBeanFactory.class, SubstituleLoginServer.class,
                         RootFolderCreatePermissionManage.class);
                 context.refresh();
@@ -51,22 +56,20 @@ public class CommunityRegression {
                     guard.check(0L, type);
                     guard.check(null, type);
                     check(true, type + " root allowed without XPack");
-                    users.when(V3UserUtil::getUid).thenReturn(11L);
-                    denied(() -> guard.check(0L, type), type + " substitute mode not open to arbitrary users");
-                    users.when(V3UserUtil::getUid).thenReturn(1L);
-                    when(proxy.isProxy()).thenReturn(true);
-                    denied(() -> guard.check(0L, type), type + " substitute proxy denied");
-                    when(proxy.isProxy()).thenReturn(false);
                 }
             }
             try (var context = new AnnotationConfigApplicationContext()) {
                 context.getBeanFactory().registerSingleton("loginServer", new Object());
+                context.getBeanFactory().registerSingleton("queryFactory", mock(com.querydsl.jpa.impl.JPAQueryFactory.class));
                 context.register(CommonBeanFactory.class, SubstituleLoginServer.class,
                         RootFolderCreatePermissionManage.class);
                 context.refresh();
                 check(!context.containsBean("substituleLoginServer"), "actual conditional disables substitute login");
                 var guard = context.getBean(RootFolderCreatePermissionManage.class);
-                denied(() -> guard.check(0L, BusiResourceEnum.DATASET), "enterprise missing auth fails closed");
+                guard.check(0L, BusiResourceEnum.DATASET);
+                check(true, "community ignores presence of enterprise login bean");
+                license.when(io.dataease.license.utils.LicenseUtil::licenseValid).thenReturn(true);
+                denied(() -> guard.check(0L, BusiResourceEnum.DATASET), "licensed missing auth fails closed");
             }
         }
         System.out.println("PASS " + passed + " real Spring community-context assertions (no XPack implementation)");

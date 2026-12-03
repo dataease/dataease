@@ -1,9 +1,16 @@
 # 可加载函数、审计、加密与管理边界
 
-> 遇到 Enterprise Encryption、审计、查询属性、版本令牌或仅在插件中存在的函数时读。
+> 需要确认可选组件是否可用，或查询企业版加密摘要、审计、查询属性及版本令牌时读。
 
 可加载函数需管理员已安装相应组件、插件或 UDF，并具备其权限。第三方 UDF
-和各库自定义存储函数的输入/副作用以部署定义为准。
+和各库自定义存储函数的输入/副作用以部署定义为准。实例提供 Performance Schema 且账号能读注册表时，可用
+以下查询核对函数的注册名。无权查看时，函数是否存在仍待核实。
+计算字段抽屉只接受当前公式目录支持的表达式。
+
+```sql
+SELECT UDF_NAME FROM performance_schema.user_defined_functions
+WHERE UDF_NAME = 'create_digest'
+```
 
 - Enterprise Encryption 从 8.0.30 使用组件。`create_digest(digest_type,s)` 返回二进制摘要。例
   `HEX(create_digest('SHA256','sample'))` 给十六进制文本。

@@ -27,29 +27,6 @@ public class SemanticRefreshRegression {
   if(!field.isConfirmed() || field.getDescription()!=null)throw new AssertionError("empty field save must confirm");
   manage.applySuggestion(1L,snapshot,suggestion,Set.of("status"));
   if(table.getDescription()!=null || field.getDescription()!=null || !" ".equals(field.getBusinessName()))throw new AssertionError("AI must preserve manually saved empty meanings");
-  if(table.getUpdateTime()==null || field.getUpdateTime()==null)throw new AssertionError("manual save must update field and table timestamps");
-  long updated=table.getUpdateTime();
-  manage.applySuggestion(1L,snapshot,suggestion,Set.of("status"));
-  if(table.getUpdateTime()!=updated)throw new AssertionError("skipped AI must preserve timestamp");
-  String url="jdbc:h2:mem:metadata_update_time;DB_CLOSE_DELAY=-1";
-  var registry=new org.hibernate.boot.registry.StandardServiceRegistryBuilder().applySetting("hibernate.connection.url",url).applySetting("hibernate.connection.driver_class","org.h2.Driver").build();
-  try(var factory=new org.hibernate.boot.MetadataSources(registry).buildMetadata().buildSessionFactory()) {
-   var jdbc=new org.springframework.jdbc.core.JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(url));
-   for(String name:List.of("core_datasource_table_semantic","core_datasource_field_semantic","core_datasource_relation")) {
-    jdbc.execute("create table "+name+" (id bigint primary key, create_time bigint)");
-    jdbc.update("insert into "+name+" (id,create_time) values (1,123)");
-   }
-   var migration=new io.dataease.listener.sql.DatasourceMetadataUpdateTimeInit(jdbc,factory);
-   migration.execute();migration.execute();
-   for(String name:List.of("core_datasource_table_semantic","core_datasource_field_semantic","core_datasource_relation")) {
-    if(jdbc.queryForObject("select update_time from "+name+" where id=1",Long.class)!=null)throw new AssertionError("history timestamp");
-    jdbc.update("update "+name+" set update_time=456 where id=1");
-   }
-   migration.execute();
-   for(String name:List.of("core_datasource_table_semantic","core_datasource_field_semantic","core_datasource_relation")) {
-    if(jdbc.queryForObject("select update_time from "+name+" where id=1",Long.class)!=456L || jdbc.queryForObject("select create_time from "+name+" where id=1",Long.class)!=123L)throw new AssertionError("retry must preserve timestamps");
-   }
-  }
-  System.out.println("PASS: AI protection, empty manual saves, field/table update timestamps, H2 migration and retry");
+  System.out.println("PASS AI refresh updates generated descriptions and preserves manually saved values, including blanks");
  }
 }

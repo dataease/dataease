@@ -11,4 +11,12 @@ SELECT COUNT(*) FROM orders AS OF TIMESTAMP
   TIDB_BOUNDED_STALENESS(NOW()-INTERVAL 30 SECOND,NOW()-INTERVAL 5 SECOND)
 ~~~
 
-返回选定快照中的订单数。TIDB_CURRENT_TSO() 返回当前事务的整型时间戳。TIDB_PARSE_TSO(tso) 提取物理时间，TIDB_PARSE_TSO_LOGICAL(tso) 提取逻辑计数；可用 `SELECT TIDB_PARSE_TSO(TIDB_CURRENT_TSO())` 查看本事务的物理时间。逻辑计数与 Unix 毫秒不是同一量。历史时间点查询是 SQL 语法，计算字段只取当前记录允许的表达式。
+返回选定快照中的订单数。TIDB_CURRENT_TSO() 读取当前事务的整型时间戳。自动提交的单条查询可能得到 0，此时 TIDB_PARSE_TSO(0) 返回 NULL。对于已有的有效 TSO，TIDB_PARSE_TSO(tso) 提取物理时间，TIDB_PARSE_TSO_LOGICAL(tso) 提取逻辑计数。
+
+以下查询对合成值返回物理时刻的 Unix 秒数 1、逻辑计数 7。
+历史时间点查询是 SQL 语法，计算字段只取当前记录允许的表达式。
+
+~~~sql
+SELECT UNIX_TIMESTAMP(TIDB_PARSE_TSO(262144007)),
+       TIDB_PARSE_TSO_LOGICAL(262144007)
+~~~

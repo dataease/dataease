@@ -1,6 +1,6 @@
 # 统计视图与诊断 · pg_available_extension_versions 至 pg_prepared_statement
 
-> 核对统计计数、后端会话或系统视图的数据来源时读。
+> 查看可安装扩展、已安装版本、后端会话或系统视图的数据来源时读。
 
 统计读数受统计快照、进程类型、权限和统计重置时间影响。函数名中的 db、xact、backend 分别指库、当前事务、后端。优先选择对应系统视图的公开列。
 
@@ -16,7 +16,8 @@
 
 ## pg_available_extensions
 
-返回 available extensions 的服务器目录信息。结果列见签名，依赖可见性、连接与服务器配置。
+零参函数返回服务器可安装的扩展。业务核对优先查询同名系统视图 `pg_catalog.pg_available_extensions`，
+其中 `installed_version` 为当前库已安装的版本，NULL 表示可安装但尚未安装。目录查询使用原生 SQL；计算字段引用已绑定字段。
 
 目录重载（参数 → 返回）
 

@@ -1,6 +1,10 @@
 # GaussDB 聚集函数（array_agg 至 stddev）
 
-> 求和、去重计数、拼接分组、分位数或样本方差时读。
+> 查按组聚合、精确去重计数、中位数、相关系数或线性预测的斜率和截距时读。
+
+{{shared:pg/regression}}
+
+若需求是调用库中已有的训练模型，按 `predict` 专题核对模型和特征列。模型预测放在数据集原生 SQL，计算字段助手不支持模型预测子句。
 
 ### array_agg
 
@@ -36,8 +40,10 @@
 
 ### count
 
-- `count(expression)` → BIGINT。星号统计所有行；列实参只统计非空值。 例如 `COUNT(DISTINCT customer_id)` 统计有编号的不同客户数。
-- `count(*)` → BIGINT。星号统计所有行；列实参只统计非空值。 例如 `COUNT(DISTINCT customer_id)` 统计有编号的不同客户数。
+- `count(expression)` → BIGINT。
+- `count(*)` → BIGINT。
+
+{{shared:pg/counts}}
 
 ### covar_pop
 

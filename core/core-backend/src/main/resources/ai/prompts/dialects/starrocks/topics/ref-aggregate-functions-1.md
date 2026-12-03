@@ -1,6 +1,6 @@
 # aggregate functions · any_value 至 stddev,stddev_pop,std
 
-> 在 StarRocks 3.5 查询 aggregate functions 的参数、写法或返回值时读。
+> 在 StarRocks 3.5 需要每组一行、精确或近似去重、HLL_UNION_AGG、方差或百分位时读。
 
 ### any_value
 
@@ -12,7 +12,7 @@
 
 `APPROX_COUNT_DISTINCT(expr)`
 
-返回类似于 `COUNT(DISTINCT col)` 结果的近似值。
+估算非空值的不同个数；精确的业务人数用 COUNT(DISTINCT col)。
 
 ### approx_top_k
 
@@ -42,11 +42,9 @@
 
 ### count
 
-`COUNT(expr)`
+{{shared:mysql/counts}}
 
-`` COUNT(DISTINCT expr [,expr,...])` ``
-
-计算总行数。
+COUNT(DISTINCT x,y) 跳过任一项为 NULL 的组合。
 
 ### count_if
 
@@ -76,7 +74,7 @@
 
 `GROUPING(col_expr)`
 
-判断一个列是否为聚合列，如果是聚合列则返回 0，否则返回 1。
+维度列参与当前分组层级时返回 0，小计或总计把该列折叠时返回 1。可区分实际数据中的 NULL 和汇总占位。
 
 ### grouping_id
 
@@ -100,7 +98,7 @@
 
 `HLL_UNION_AGG(hll)`
 
-该函数将多个 HLL 类型数据合并成一个 HLL。
+对 HLL 状态求并集后返回估算基数。需要继续合并的 HLL 状态时使用 HLL_UNION 或 HLL_RAW_AGG。
 
 ### mann_whitney_u_test
 

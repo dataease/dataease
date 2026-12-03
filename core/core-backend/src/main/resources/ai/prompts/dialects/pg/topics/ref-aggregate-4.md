@@ -1,6 +1,8 @@
 # 聚合与有序集合 · regr_avgy 至 var_pop
 
-> 汇总分组、统计分布或计算假设排名时读。
+> 查线性预测、斜率、截距、非空配对数、标准差、总和或按序拼接时读。
+
+{{shared:pg/regression}}
 
 常规聚合在每组计算一次。FILTER 决定参与行，聚合内 ORDER BY 决定输入顺序。WITHIN GROUP 包含排序表达式。聚合可用的列与整组行有关。
 
@@ -153,7 +155,7 @@ regr_slope / regr_intercept / regr_r2，最小二乘拟合 Y 对 X 的直线，�
 
 ## string_agg
 
-把非空输入按分隔符连接，聚合内 ORDER BY 决定顺序。
+{{shared:pg/string-agg}}
 
 - `string_agg(value text, delimiter text) → text`
 - `string_agg(value bytea, delimiter bytea ORDER BY input_sort_columns) → bytea`

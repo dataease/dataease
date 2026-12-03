@@ -1,6 +1,6 @@
 # 聚合与有序集合 · max 至 regr_avgx
 
-> 汇总分组、统计分布或计算假设排名时读。
+> 查最大最小值、众数、中位数、连续和离散分位数、范围合并或假设排名时读。
 
 常规聚合在每组计算一次。FILTER 决定参与行，聚合内 ORDER BY 决定输入顺序。WITHIN GROUP 包含排序表达式。聚合可用的列与整组行有关。
 
@@ -92,7 +92,9 @@ WITHIN GROUP 把指定假设行放入已排序的组，算其排名、紧密排�
 
 ## percentile_cont
 
-连续百分位可插值，离散百分位选满足比例的输入值。比例范围 0 至 1，数组参数返回多个分位。
+{{shared:pg/percentiles}}
+
+比例范围 0 至 1，数组参数返回多个分位。
 
 - `percentile_cont(fraction double precision) WITHIN GROUP(ORDER BY double precision) → double precision`
 - `percentile_cont(fraction double precision) WITHIN GROUP(ORDER BY interval) → interval`
@@ -110,7 +112,7 @@ WITHIN GROUP 把指定假设行放入已排序的组，算其排名、紧密排�
 
 ## percentile_disc
 
-连续百分位可插值，离散百分位选满足比例的输入值。比例范围 0 至 1，数组参数返回多个分位。
+离散百分位也支持数组参数。
 
 - `percentile_disc(fraction double precision) WITHIN GROUP(ORDER BY anyelement) → anyelement`
 - `percentile_disc(fractions double precision[]) WITHIN GROUP(ORDER BY anyelement) → anyarray`
