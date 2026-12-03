@@ -19,7 +19,10 @@ const props = defineProps<{
 const emit = defineEmits<{ refresh: [] }>()
 const { t: tr } = useI18n('datasourceMetadata')
 const open = ref(false)
-const busy = ref(false)
+const taskLoading = ref(false)
+const tablesLoading = ref(false)
+const submitting = ref(false)
+const busy = computed(() => taskLoading.value || tablesLoading.value || submitting.value)
 const failed = ref(false)
 const task = ref<MetadataAiTask | null>(null)
 const selected = ref<string[]>([])
@@ -55,8 +58,13 @@ const finish = (data: MetadataAiTask | null) => {
       ? tr('aiNoResults')
       : tr(props.kind === 'RELATION' ? 'aiRelationResult' : 'aiSemanticResult', { ...data }))
   ElMessage({
-    message,
-    type: data.status === 'FAILED' ? 'error' : data.status === 'PARTIAL' ? 'warning' : 'success',
+    message: data.errorMessage ? `${message} · ${data.errorMessage} (${data.errorCode})` : message,
+    type:
+      data.status === 'FAILED'
+        ? 'error'
+        : ['PARTIAL', 'CANCELLED'].includes(data.status)
+        ? 'warning'
+        : 'success',
     duration: 6000
   })
 }
@@ -83,7 +91,8 @@ watch(
       ++generation
       clearTimeout(timer)
     })
-    busy.value = true
+    submitting.value = false
+    taskLoading.value = true
     failed.value = false
     task.value = null
     try {
@@ -94,7 +103,7 @@ watch(
     } catch {
       if (key === generation) failed.value = true
     } finally {
-      if (key === generation) busy.value = false
+      if (key === generation) taskLoading.value = false
     }
   },
   { immediate: true }
@@ -104,11 +113,12 @@ watch([open, refreshKey], async ([visible], _, onCleanup) => {
   let cancelled = false
   onCleanup(() => {
     cancelled = true
+    tablesLoading.value = false
   })
   if (!visible) return
   selected.value = []
   options.value = []
-  busy.value = true
+  tablesLoading.value = true
   failed.value = false
   try {
     if (props.kind === 'RELATION') {
@@ -118,7 +128,7 @@ watch([open, refreshKey], async ([visible], _, onCleanup) => {
   } catch {
     if (!cancelled) failed.value = true
   } finally {
-    if (!cancelled) busy.value = false
+    if (!cancelled) tablesLoading.value = false
   }
 })
 
@@ -131,7 +141,7 @@ const submit = async () => {
   )
     return
   const key = generation
-  busy.value = true
+  submitting.value = true
   try {
     const { data } = await submitMetadataAiTask(props.datasourceId, props.kind, selected.value)
     if (key !== generation) return
@@ -142,7 +152,7 @@ const submit = async () => {
   } catch {
     // The shared interceptor displays request errors.
   } finally {
-    if (key === generation) busy.value = false
+    if (key === generation) submitting.value = false
   }
 }
 </script>
@@ -171,6 +181,18 @@ const submit = async () => {
       </div>
     </template>
     <div v-loading="busy" class="metadata-ai-content">
+      <el-alert
+        v-if="task?.errorMessage && !running"
+        :title="tr('aiStatus' + task.status)"
+        :description="`${task.errorMessage} (${task.errorCode})`"
+        type="warning"
+        :closable="false"
+        show-icon
+      />
+      <details v-if="task?.stackTrace && !running" class="metadata-ai-error-trace">
+        <summary>{{ tr('aiStackTrace') }}</summary>
+        <pre>{{ task.stackTrace }}</pre>
+      </details>
       <template v-if="failed">
         <p>{{ tr('loadFailed') }}</p>
         <el-button @click="refreshKey++">{{ tr('retry') }}</el-button>
@@ -242,6 +264,18 @@ const submit = async () => {
 </template>
 
 <style scoped>
+.metadata-ai-error-trace {
+  flex-shrink: 0;
+  margin: 12px 0;
+}
+
+.metadata-ai-error-trace pre {
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .metadata-ai-trigger {
   display: inline-flex;
 }

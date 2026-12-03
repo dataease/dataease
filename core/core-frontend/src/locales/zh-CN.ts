@@ -1694,6 +1694,8 @@ export default {
     inner_role_tips: '系统内置角色，权限无法编辑'
   },
   datasourceMetadata: {
+    aiStackTrace: '异常堆栈',
+    aiStatusCANCELLED: '任务已取消',
     aiTaskRunning: '{name}任务执行中',
     updateTime: '更新时间',
     completion: '补全度',

@@ -1806,6 +1806,8 @@ export default {
     inner_role_tips: 'System built-in role, permissions cannot be edited'
   },
   datasourceMetadata: {
+    aiStackTrace: 'Exception stack trace',
+    aiStatusCANCELLED: 'Task cancelled',
     aiTaskRunning: '{name} task is running',
     updateTime: 'Updated at',
     completion: 'Completion',

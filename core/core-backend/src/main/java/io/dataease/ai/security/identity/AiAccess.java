@@ -76,8 +76,15 @@ public class AiAccess {
         if (accepted) return;
         InteractiveAuthApi api = authorization.getIfAvailable();
         if (api != null) {
-            try { if (!Boolean.TRUE.equals(api.checkAiAllowed(identity.actor(), identity.organization(), identity.proxy(), configuration))) throw AiErrors.error("forbidden"); }
-            catch (RuntimeException e) { throw AiErrors.error("forbidden"); }
+            final boolean allowed;
+            try {
+                allowed = Boolean.TRUE.equals(api.checkAiAllowed(identity.actor(), identity.organization(), identity.proxy(), configuration));
+            } catch (RuntimeException cause) {
+                var denied = AiErrors.error("forbidden");
+                denied.initCause(cause);
+                throw denied;
+            }
+            if (!allowed) throw AiErrors.error("forbidden");
             return;
         }
         throw AiErrors.error("forbidden");

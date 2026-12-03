@@ -6,6 +6,7 @@ import io.dataease.ai.dao.entity.*;
 import io.dataease.ai.dao.repository.CoreAiOrgPolicyRepository;
 import io.dataease.ai.security.credential.AiSecrets;
 import io.dataease.ai.security.identity.AiAccess;
+import io.dataease.ai.security.identity.AiIdentityScope;
 import io.dataease.ai.security.identity.AiDeploymentMode;
 import io.dataease.ai.support.AiErrors;
 
@@ -109,7 +110,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                 var connection = new AiConfigurationManage.Connection(model.getId(), model.getConfigRevision(), model.getProvider(),
                         model.getBaseUrl(), secrets.decrypt(model.getKeyEnvelope(), model.getId()), model.getModelIdentifier());
                 CoreAiSetting admissionSettings = json.convertValue(s, CoreAiSetting.class);
-                Runnable recheck = () -> {
+                Runnable verifyPolicy = () -> {
                     inspect(context, finalPrompt);
                     if (context.snapshot() != null) { resolve(context, s); return; }
                     CoreAiSetting latest = settings(context);
@@ -119,6 +120,13 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                             || !Objects.equals(current.getCredentialRevision(), model.getCredentialRevision())) throw AiErrors.error("conflict");
                     updateAdmission(admissionSettings, latest);
                 };
+                // Transport runs policy rechecks on its own HTTP worker; install the trusted task identity there.
+                Runnable recheck = !context.background() ? verifyPolicy : () ->
+                        new AiIdentityScope(access).call(new AiAccess.Identity(context.actorId(), context.organizationId(),
+                                context.proxyOrganizationId(), context.deployment()), () -> {
+                            verifyPolicy.run();
+                            return null;
+                        });
                 var capture = audit == null ? null : auditSession(context, new ModelSnapshot(model.getId(), model.getConfigRevision(), model.getCredentialRevision(), model.getModelIdentifier()), s.getRevision(), null, s.getAuditRetentionDays());
                 try {
                     ChatResponse response = context.snapshot() != null

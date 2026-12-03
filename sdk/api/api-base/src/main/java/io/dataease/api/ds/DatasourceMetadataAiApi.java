@@ -23,6 +23,6 @@ public interface DatasourceMetadataAiApi {
     record StatusRequest(String taskId) {}
 
     enum Kind { RELATION, SEMANTIC }
-    enum Status { QUEUED, RUNNING, SUCCESS, PARTIAL, FAILED }
-    record Task(String id, Status status, int written, int skipped, int failed) {}
+    enum Status { QUEUED, RUNNING, SUCCESS, PARTIAL, FAILED, CANCELLED }
+    record Task(String id, Status status, int written, int skipped, int failed, String errorCode, String errorMessage, String stackTrace) {}
 }
