@@ -2,7 +2,9 @@
 
 > 按 KingbaseES V8 手册判断 JSONB 缺键、提取嵌套属性、展开对象或数组，或查 KingbaseES 的 XML 构造函数时读。
 
-SQL 编辑器和计算字段助手均先选 PostgreSQL 写法，包括已知为其他兼容模式的实例。若符号形式报错，先试同义 PostgreSQL 函数。确实无法表达需求时，再核实当前产品版本和模式支持的专用写法。计算字段只接受公式目录允许的表达式；需要展开对象、读取 JSON 路径时，可在数据集 SQL 中先产生明细列。
+SQL 编辑器和计算字段助手均先选 PostgreSQL 写法，包括已知为其他兼容模式的实例。
+若符号形式报错，先试同义 PostgreSQL 函数。确实无法表达需求时，再核实当前产品版本和模式支持的专用写法。
+计算字段只接受公式目录允许的表达式；需要展开对象、读取 JSON 路径时，可在数据集 SQL 中先产生明细列。
 
 ### APPENDCHILDXML
 
@@ -112,7 +114,9 @@ SQL 编辑器和计算字段助手均先选 PostgreSQL 写法，包括已知为�
 
 `jsonb_extract_path_text(from_json jsonb, VARIADIC path_elems text[])`
 
-缺键返回 SQL NULL。`jsonb_extract_path_text(j,'nil')` 遇到 JSON null 也返回 SQL NULL；要区别二者，用 `jsonb_typeof(jsonb_extract_path(j,'nil'))`，分别得到 SQL NULL 和文本 null。嵌套数组从 0 计数。
+缺键返回 SQL NULL。`jsonb_extract_path_text(j,'nil')` 遇到 JSON null 也返回 SQL NULL；
+要区别二者，用 `jsonb_typeof(jsonb_extract_path(j,'nil'))`，
+分别得到 SQL NULL 和文本 null。嵌套数组从 0 计数。
 
 示例 `SELECT jsonb_extract_path_text('{"f2":{"f3":1},"f4":{"f5":99,"f6":"foo"}}','f4', 'f6')`
 

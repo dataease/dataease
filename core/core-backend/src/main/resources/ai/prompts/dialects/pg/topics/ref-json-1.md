@@ -122,7 +122,8 @@ array_to_json / row_to_json，分别将 SQL 数组、复合行转换为 JSON 数
 
 ## json_exists
 
-PostgreSQL 17 支持 SQL/JSON 查询表达式 JSON_EXISTS、JSON_QUERY、JSON_VALUE。版本未知时先核对；用旧版本的键存在谓词时要保留 JSON null 与缺键的差别。
+PostgreSQL 17 支持 SQL/JSON 查询表达式 JSON_EXISTS、JSON_QUERY、JSON_VALUE。
+版本未知时先核对；用旧版本的键存在谓词时要保留 JSON null 与缺键的差别。
 
 json_exists / json_value / json_query，SQL/JSON 路径查询。分别测试路径存在、取单个标量、返回 JSON 片段。按 ON EMPTY、ON ERROR 处理缺项或错误。
 

@@ -13,4 +13,6 @@ SELECT AVG(shop_total) FROM (
 
 集中式支持一次嵌套，要求在含 GROUP BY 的 SELECT 列表中使用支持的聚集函数，其他输出项应为嵌套聚集或常量。若还要展示每个门店一行，在外层使用 AVG(shop_total) OVER ()；此时每行仍代表一家门店。
 
-原始金额为 2、2、NULL 时，COUNT(*) 得 3，COUNT(amount) 得 2，COUNT(DISTINCT amount) 得 1。如果 WHERE 筛掉全部输入且没有 GROUP BY，COUNT(*) 返回 0，SUM(amount) 返回 NULL。有 GROUP BY 且没有任何分组时，结果是零行。两个查询层次写在原生 SQL 中。
+原始金额为 2、2、NULL 时，COUNT(*) 得 3，COUNT(amount) 得 2，COUNT(DISTINCT amount) 得 1。
+如果 WHERE 筛掉全部输入且没有 GROUP BY，COUNT(*) 返回 0，SUM(amount) 返回 NULL。
+有 GROUP BY 且没有任何分组时，结果是零行。两个查询层次写在原生 SQL 中。

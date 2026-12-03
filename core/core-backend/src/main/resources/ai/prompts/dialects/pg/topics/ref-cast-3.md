@@ -2,7 +2,8 @@
 
 > 将文本解析成 XML 文档或 XML 内容片段时读。
 
-服务器需带 libxml。显式指定输入边界可避免依赖 xmloption：`XMLPARSE(DOCUMENT '<item/>')` 为完整文档，`XMLPARSE(CONTENT 'Q2')` 为合法内容片段，后者的 IS DOCUMENT 为假。
+服务器需带 libxml。显式指定输入边界可避免依赖 xmloption：`XMLPARSE(DOCUMENT '<item/>')` 为完整文档，
+`XMLPARSE(CONTENT 'Q2')` 为合法内容片段，后者的 IS DOCUMENT 为假。
 
 ## xml
 

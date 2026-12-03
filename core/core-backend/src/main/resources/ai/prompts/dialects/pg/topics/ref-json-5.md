@@ -44,7 +44,8 @@ SQL NULL、JSON null 和缺失字段有不同含义。数组按零起始。-> �
 - `string . timestamp(precision) → timestamp without time zone`
 - `string . timestamp_tz() → timestamp with time zone`
 - `string . timestamp_tz(precision) → timestamp with time zone`
-- `object . keyvalue()` 产生对象序列，每个成员对应一个带 key、value 和 id 的对象。`jsonb_path_query_array` 可把该序列收为 JSON 数组。
+- `object . keyvalue()` 产生对象序列，每个成员对应一个带 key、value 和 id 的对象。
+  `jsonb_path_query_array` 可把该序列收为 JSON 数组。
 
 例如 `jsonb_path_query_array('[8,12]','$[*] ? (@ >= 10)')`。该样例得到 `[12]`。
 

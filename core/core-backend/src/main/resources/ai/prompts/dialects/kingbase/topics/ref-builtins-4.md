@@ -192,7 +192,8 @@
 
 `octet_length(string)`
 
-UTF-8 下，`SELECT CHAR_LENGTH('沪A'), OCTET_LENGTH('沪A')` 分别得 2 个字符和 4 个字节。两个函数的 NULL 文本输入均返回 NULL。
+UTF-8 下，`SELECT CHAR_LENGTH('沪A'), OCTET_LENGTH('沪A')` 分别得 2 个字符和 4 个字节。
+两个函数的 NULL 文本输入均返回 NULL。
 
 ### ORA_HASH
 

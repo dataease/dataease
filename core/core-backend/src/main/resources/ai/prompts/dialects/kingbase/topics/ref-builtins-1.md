@@ -68,7 +68,9 @@
 
 ### ARRAY_LOWER
 
-取指定维度的真实下界。示例数组 `[0:1]={7,9}` 从 0 开始。需要所有元素时可用 `unnest(CAST('[0:1]={7,9}' AS pg_catalog._int4))` 展开成 7、9。V009R001C010 的 PG、SQL Server 两个模式都接受该 PostgreSQL 写法；空数组产生零行。
+取指定维度的真实下界。示例数组 `[0:1]={7,9}` 从 0 开始。
+需要所有元素时可用 `unnest(CAST('[0:1]={7,9}' AS pg_catalog._int4))` 展开成 7、9。
+V009R001C010 的 PG、SQL Server 两个模式都接受该 PostgreSQL 写法；空数组产生零行。
 
 `array_lower(anyarray, int)`
 

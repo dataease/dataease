@@ -66,13 +66,17 @@
 
 ### xmlserialize
 
-- `XMLSERIALIZE({ DOCUMENT | CONTENT } value AS type)` 按 AS 指定的目标字符类型序列化。集中式手册的返回类型栏标作 xml，但描述为字符串。openGauss 5.0.0 A 模式的 `pg_typeof(XMLSERIALIZE(CONTENT XMLPARSE(DOCUMENT '<r/>') AS text))` 返回 text；商业集中式实例需实测结果类型。
+- `XMLSERIALIZE({ DOCUMENT | CONTENT } value AS type)` 按 AS 指定的目标字符类型序列化。
+  集中式手册的返回类型栏标作 xml，但描述为字符串。openGauss 5.0.0 A 模式的
+  `pg_typeof(XMLSERIALIZE(CONTENT XMLPARSE(DOCUMENT '<r/>') AS text))` 返回 text；
+  商业集中式实例需实测结果类型。
 
 ### xpath
 
 - `xpath(xpath, xml [, nsarray])`。厂商描述和示例返回 XML 数组，但返回类型一栏写 xml。绑定结果时在目标库核对 `pg_typeof(xpath(...))`。
 
-如需把匹配的文本节点拆行，可在 FROM 中使用 PostgreSQL 的 `unnest(xpath('/r/v/text()', x))`，再用 XMLSERIALIZE 转为文本。该写法也适用于已核验的 openGauss 5.0.0 A 模式。
+如需把匹配的文本节点拆行，可在 FROM 中使用 PostgreSQL 的 `unnest(xpath('/r/v/text()', x))`，
+再用 XMLSERIALIZE 转为文本。该写法也适用于已核验的 openGauss 5.0.0 A 模式。
 
 ### xpath_exists
 

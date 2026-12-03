@@ -6,7 +6,8 @@
 
 `regexp_matches( source, pattern [,match_param])`
 
-g 标志返回所有匹配。例如 `SELECT * FROM regexp_matches('a1a2','a[0-9]', 'g')` 返回两行文本数组，无匹配时为零行。集合函数放在数据集 SQL 中展开。
+g 标志返回所有匹配。例如 `SELECT * FROM regexp_matches('a1a2','a[0-9]', 'g')` 返回两行文本数组，
+无匹配时为零行。集合函数放在数据集 SQL 中展开。
 
 ### REGEXP_REPLACE
 
@@ -242,7 +243,8 @@ g 标志返回所有匹配。例如 `SELECT * FROM regexp_matches('a1a2','a[0-9]
 
 `substring(string [from int] [for int])`
 
-按字符截取优先用 PostgreSQL 写法。`SUBSTRING('沪A' FROM 2 FOR 1)` 返回 A；计算字段可用 `SUBSTRING([工单代码], 1, 2)` 绑定文本字段。
+按字符截取优先用 PostgreSQL 写法。`SUBSTRING('沪A' FROM 2 FOR 1)` 返回 A；
+计算字段可用 `SUBSTRING([工单代码], 1, 2)` 绑定文本字段。
 
 ### SUM
 

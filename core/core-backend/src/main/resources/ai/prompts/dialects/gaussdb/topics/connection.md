@@ -2,7 +2,9 @@
 
 > 查询兼容模式、sql_compatibility 或部署版本，或排查同一表达式在不同模式下结果不同时读。
 
-GaussDB 单源通过华为 JDBC 驱动连接。DataEase 的 Provider、SQL 助手和计算字段助手均按 PostgreSQL 方言生成数据库表达式。已知实例为 A、B 等兼容模式时仍按这条规则起草。具体函数能否执行及其返回类型取决于 GaussDB 版本、兼容模式和参数。下面的诊断查询用于核对集中式实例。
+GaussDB 单源通过华为 JDBC 驱动连接。
+DataEase 的 Provider、SQL 助手和计算字段助手均按 PostgreSQL 方言生成数据库表达式。
+已知实例为 A、B 等兼容模式时仍按这条规则起草。具体函数能否执行及其返回类型取决于 GaussDB 版本、兼容模式和参数。下面的诊断查询用于核对集中式实例。
 
 ```sql
 SELECT version() AS engine_version, gs_deployment() AS deployment,

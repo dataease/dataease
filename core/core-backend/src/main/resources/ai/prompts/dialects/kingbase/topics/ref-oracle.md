@@ -2,7 +2,9 @@
 
 > 查询 KingbaseES V8 的 Oracle 兼容模式函数，包括月份偏移、文本拼接及 JSON 函数时读。
 
-以下签名适用于 KingbaseES V8 的 Oracle 兼容模式。DataEase 单源默认按 PostgreSQL 生成。已知是 Oracle 模式也优先使用 PostgreSQL 写法。PG 写法无法解决当前问题时，再核实版本与模式，考虑本篇的 Oracle 兼容函数。计算字段在编辑器的公式清单中选择并用实际字段校验。
+以下签名适用于 KingbaseES V8 的 Oracle 兼容模式。
+DataEase 单源默认按 PostgreSQL 生成。已知是 Oracle 模式也优先使用 PostgreSQL 写法。
+PG 写法无法解决当前问题时，再核实版本与模式，考虑本篇的 Oracle 兼容函数。计算字段在编辑器的公式清单中选择并用实际字段校验。
 
 ### ADD_MONTHS（Oracle模式）
 

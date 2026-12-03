@@ -104,7 +104,8 @@
 
 ### new_time
 
-- `new_time(date, timezone1, timezone2)` → timestamp。将来源时区的当地时间换算成目标时区的当地时间。要求 A 模式、`a_format_version=10c`、`a_format_dev_version=s2`。
+- `new_time(date, timezone1, timezone2)` → timestamp。将来源时区的当地时间换算成目标时区的当地时间。
+  要求 A 模式、`a_format_version=10c`、`a_format_dev_version=s2`。
 
 ### next_day
 

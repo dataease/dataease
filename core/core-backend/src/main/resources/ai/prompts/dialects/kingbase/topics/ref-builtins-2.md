@@ -46,7 +46,8 @@
 
 ### COUNT
 
-`COUNT(*)` 统计行，`COUNT(expr)` 统计非 NULL 值，`COUNT(DISTINCT expr)` 精确统计不同的非 NULL 值。空输入时均为 0。
+`COUNT(*)` 统计行，`COUNT(expr)` 统计非 NULL 值，
+`COUNT(DISTINCT expr)` 精确统计不同的非 NULL 值。空输入时均为 0。
 
 示例 `SELECT count(*) "Total" FROM students`
 

@@ -2,7 +2,9 @@
 
 > 生成标识或读取 UUID 元信息时读。
 
-gen_random_uuid 为核心。uuid-ossp 提供额外算法，需要在该数据库启用。PostgreSQL 17.12 的 uuid_extract_timestamp 只提取版本 1 的时间。即使 UUID 版本 7 编码了时间，在本版也得到 SQL NULL。版本未知时核对本库的 UUID 函数。
+gen_random_uuid 为核心。uuid-ossp 提供额外算法，需要在该数据库启用。
+PostgreSQL 17.12 的 uuid_extract_timestamp 只提取版本 1 的时间。
+即使 UUID 版本 7 编码了时间，在本版也得到 SQL NULL。版本未知时核对本库的 UUID 函数。
 
 ## gen_random_uuid
 

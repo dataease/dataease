@@ -2,7 +2,9 @@
 
 > 查询 KingbaseES V8 的 MySQL 兼容模式函数，或判断 CONCAT 遇到 NULL 时的结果时读。
 
-这些签名来自 KingbaseES V8 的 MySQL 兼容模式。DataEase 单源默认按 PostgreSQL 生成。即使已知是 MySQL 模式，仍优先选 PostgreSQL 写法。PG 写法无法解决当前问题时，再核实版本与模式，考虑本篇函数。计算字段需从编辑器的公式清单选函数并绑定实际字段。
+这些签名来自 KingbaseES V8 的 MySQL 兼容模式。
+DataEase 单源默认按 PostgreSQL 生成。即使已知是 MySQL 模式，仍优先选 PostgreSQL 写法。
+PG 写法无法解决当前问题时，再核实版本与模式，考虑本篇函数。计算字段需从编辑器的公式清单选函数并绑定实际字段。
 
 ### ADDDATE（MySQL模式）
 

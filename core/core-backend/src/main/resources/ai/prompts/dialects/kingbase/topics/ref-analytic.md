@@ -14,7 +14,8 @@
 
 `dense_rank()`
 
-逐行排名用 `DENSE_RANK() OVER (ORDER BY amount)`。假设一个数值 15 加入现有组后会排第几，用 `DENSE_RANK(15) WITHIN GROUP (ORDER BY amount)`，每组只返回一行。
+逐行排名用 `DENSE_RANK() OVER (ORDER BY amount)`。
+假设一个数值 15 加入现有组后会排第几，用 `DENSE_RANK(15) WITHIN GROUP (ORDER BY amount)`，每组只返回一行。
 
 ### LAG
 
@@ -40,7 +41,8 @@
 
 ### PERCENTILE_CONT
 
-分组聚合优先用 PostgreSQL 的 `PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY amount)`。对 10、20、NULL 求连续中位数，结果为 15。以下附加 OVER 的形式按实例兼容条件核对。
+分组聚合优先用 PostgreSQL 的 `PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY amount)`。
+对 10、20、NULL 求连续中位数，结果为 15。以下附加 OVER 的形式按实例兼容条件核对。
 
 `percentile_cont({fraction | fractions}) WITHIN GROUP (ORDER BY expr [ DESC | ASC | USING operator ] ) [ FILTER ( WHERE filter_clause ) ] OVER ( [ query_partition_clause ] )`
 
@@ -48,7 +50,8 @@
 
 ### PERCENTILE_DISC
 
-分组聚合优先用 PostgreSQL 的 `PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY amount)`。同样的输入求离散中位数，返回已有输入 10。以下附加 OVER 的形式按实例兼容条件核对。
+分组聚合优先用 PostgreSQL 的 `PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY amount)`。
+同样的输入求离散中位数，返回已有输入 10。以下附加 OVER 的形式按实例兼容条件核对。
 
 `percentile_disc({fraction | fractions}) WITHIN GROUP (ORDER BY expr [ DESC | ASC | USING operator ] ) [ FILTER ( WHERE filter_clause ) ] OVER ( [ query_partition_clause ] )`
 
