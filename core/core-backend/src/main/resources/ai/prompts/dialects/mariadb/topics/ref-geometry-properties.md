@@ -1,6 +1,6 @@
 # Geometry Properties · BOUNDARY 至 ST_SRID
 
-> 在 MariaDB 13.0.2 查 Geometry Properties 的参数、写法或返回结果时读。
+> 在 MariaDB 13.0.2 读取坐标系标识 SRID、几何类型、维数、边界或集合中的一个几何时读。
 
 ### BOUNDARY
 
@@ -109,6 +109,8 @@
 ### ST_SRID
 
 `ST_SRID(g) SRID(g)`
+
+读取几何携带的整数标识。MariaDB 13.0.2 的 ST_Distance 在平面上计算，即使标记 SRID 4326，结果仍以坐标单位表示。
 
 该示例返回 `101`。
 

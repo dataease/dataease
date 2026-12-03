@@ -1,9 +1,10 @@
 # 空间关系、距离、缓冲与叠加
 
-> 判断是否包含或相交、找附近位置、插值、合并几何，或区分真实形状与外包框时读。
+> 判断是否包含或相交、按球面距离找附近位置、插值、合并几何，或区分真实形状与外包框时读。
 
 两个几何参数应有相同且已定义的 SRS。笛卡尔和地理 SRS 对形状、算法及版本支持不同。有明确计量单位时使用匹配 SRS，SRID 0 没有可转换单位。
 NULL、空几何、非法形状和 SRS 不匹配的处理依具体函数而定。
+计算字段需要两点距离时，可在原生数据集 SQL 中计算距离，再在抽屉中绑定该数值列。
 
 下表各函数都以 `(a,b)` 为参数，返回 1/0（或 NULL）。示例取
 `a=ST_GeomFromText('POLYGON((0 0,3 0,3 3,0 0))')`、`b=Point(2,1)`，可用
@@ -19,7 +20,8 @@ NULL、空几何、非法形状和 SRS 不匹配的处理依具体函数而定�
 | 包含边界的覆盖 / 被覆盖 | 按形状定义组合判断 | MBRCovers / MBRCoveredBy |
 
 - `ST_Distance(a,b[,unit])` 给出最短距离，`ST_Distance(Point(0,0),Point(3,4))` 为 5。
-  `ST_Distance_Sphere(a,b[,radius])` 按球体计算点/多点可用组合的最短距离，返回米，半径参数单位为米。
+  对 WGS 84 地理点，ST_Distance 按椭球计算。例如以 SRID 4326 和 `'axis-order=long-lat'` 构造 POINT(0 0) 和 POINT(0 1)，距离约 110573 米。
+  `ST_Distance_Sphere(a,b[,radius])` 按球体计算点/多点可用组合的最短距离，返回米，半径参数单位为米。用 SRID 0 的经纬度点 `ST_Distance_Sphere(Point(0,0),Point(0,1))` 得约 111195 米。
   `ST_FrechetDistance(a,b[,unit])`、`ST_HausdorffDistance(a,b[,unit])` 自 8.0.23
   起返回离散 Fréchet（线串）/Hausdorff 距离，顶点采样影响结果。
 - `ST_Buffer(g,d[,strategy1[,strategy2[,strategy3]]])` 返回距几何 d 的缓冲形状。
