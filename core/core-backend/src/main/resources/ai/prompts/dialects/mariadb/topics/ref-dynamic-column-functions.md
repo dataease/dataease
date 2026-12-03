@@ -1,6 +1,8 @@
 # Dynamic Column Functions · COLUMN_ADD 至 COLUMN_LIST
 
-> 在 MariaDB 13.0.2 查 Dynamic Column Functions 的参数、写法或返回结果时读。
+> 从 MariaDB 动态列 BLOB 按键读取值、指定返回类型或判断键存在时读。
+
+动态列使用二进制编码。`COLUMN_GET` 要求显式指定 SQL 返回类型，缺键返回 SQL NULL。`COLUMN_CREATE` 的值为 SQL NULL 时不保存该键。例如 `COLUMN_GET(COLUMN_CREATE('qty',2),'qty' AS UNSIGNED)` 返回 2，`COLUMN_EXISTS(COLUMN_CREATE('qty',2,'n',NULL),'n')` 返回 0。
 
 ### COLUMN_ADD
 

@@ -1,6 +1,6 @@
 # array functions · all_match 至 arrays_overlap
 
-> 在 StarRocks 3.5 查询 array functions 的参数、写法或返回值时读。
+> 在 StarRocks 3.5 求数组交集、去重、过滤或检查元素位置时读。
 
 ### all_match
 

@@ -1,6 +1,6 @@
 # JSON 路径、成员、键值、校验与存储空间
 
-> 取 JSON 字段、判断数组成员、查找路径、区分空值或校验文档结构时读。
+> 取 JSON 字段、判断数组成员、查找路径、区分缺键与 JSON null 或校验文档结构时读。
 
 路径从 $ 起，$.field 取键，$[0] 取首项，带特殊字符的键用双引号。通配符 .*、[*] 可返回多个命中；修改路径或要求唯一位置的函数按其参数限制使用。SQL NULL、路径未命中与 JSON null 有不同语义。
 
@@ -17,6 +17,6 @@ SELECT CAST(j->>'$.qty' AS UNSIGNED)+1, JSON_LENGTH(j,'$.tags'),
        JSON_EXTRACT(j,'$.missing') IS NULL FROM x
 ~~~
 
-应得到 3、2、1、文本 'NULL'、1。
+应得到 3、2、1、文本 'NULL'、1。JSON_TYPE 对 JSON null 返回文本 `'NULL'`，对 SQL NULL 返回 SQL NULL。若要区分输入文档为 SQL NULL 和文档缺键，先判断 `j IS NULL`。计算字段需要这个标量时，可在单源数据集 SQL 中提取并命名，在公式中引用该字段。
 
 无效的 schema 会使 JSON_SCHEMA_VALID 报错。简单的结构约束可用 `SELECT JSON_SCHEMA_VALID('{"type":"array","minItems":2}', '[1]')`，结果为 0。
