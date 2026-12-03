@@ -1,6 +1,6 @@
 # Control Flow Functions and Operators · CASE 至 NULLIF()
 
-> 在 MongoDB Connector for BI 2.x 查 Control Flow Functions and Operators 的参数、写法或返回结果时读。
+> 按条件分支或设置空值默认值，需要查 CASE、IF、IFNULL 或 NULLIF 时读。
 
 ### CASE
 

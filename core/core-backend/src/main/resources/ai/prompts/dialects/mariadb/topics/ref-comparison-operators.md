@@ -1,6 +1,6 @@
 # Comparison Operators · < 至 Not Equal Operator
 
-> 在 MariaDB 13.0.2 查 Comparison Operators 的参数、写法或返回结果时读。
+> 做空值比较、判断区间或成员关系，或在多个候选值中寻找非空值时读。
 
 ### <
 
