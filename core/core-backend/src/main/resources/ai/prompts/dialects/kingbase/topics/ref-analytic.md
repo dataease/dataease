@@ -31,7 +31,9 @@
 
 ### LISTAGG
 
-按组拼接优先用 PostgreSQL 写法 `STRING_AGG(user_name, ',' ORDER BY user_name)`。V8 手册另列 `LISTAGG(measure_expr, delimiter) WITHIN GROUP (ORDER BY sort_expr)` 及其 OVER 变体，使用前按实例版本和模式核对。
+按组拼接优先用 PostgreSQL 写法 `STRING_AGG(user_name, ',' ORDER BY user_name)`。
+V8 手册另列 `LISTAGG(measure_expr, delimiter) WITHIN GROUP (ORDER BY sort_expr)`
+及其 OVER 变体，使用前按实例版本和模式核对。
 
 ### NTILE
 
