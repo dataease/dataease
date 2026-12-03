@@ -28,6 +28,11 @@ public interface CoreDatasourceRepository extends JpaRepository<CoreDatasource, 
 
     @Modifying
     @Transactional
+    @Query("update CoreDatasource d set d.taskStatus = 'UnderExecution' where d.id = :id and (d.taskStatus is null or d.taskStatus <> 'UnderExecution')")
+    int tryMarkUnderExecution(@Param("id") Long id);
+
+    @Modifying
+    @Transactional
     @Query("update CoreDatasource d set d.status = :status where d.id = :id")
     void updateStatusById(@Param("status") String status, @Param("id") Long id);
 

@@ -85,6 +85,7 @@ import io.dataease.system.dao.auto.entity.CoreSysSetting;
 import io.dataease.system.manage.CoreUserManage;
 import io.dataease.utils.*;
 import jakarta.annotation.Resource;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.persistence.criteria.Predicate;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
@@ -1095,6 +1096,209 @@ public class DatasourceServer implements DatasourceApi {
             }
         }
         return excelFileData;
+    }
+
+
+    public ExcelAppendPreviewVO previewAppend(ExcelAppendPreviewRequest request) throws DEException {
+        if (request == null || request.getDatasourceId() == null || StringUtils.isBlank(request.getFileKey())) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
+        CoreDatasource ds = dataSourceManage.getCoreDatasource(request.getDatasourceId());
+        if (ds == null || (!DatasourceConfiguration.DatasourceType.Excel.name().equals(ds.getType())
+                && !DatasourceConfiguration.DatasourceType.ExcelRemote.name().equals(ds.getType()))) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
+        String fileKey = request.getFileKey();
+        String fileName = StringUtils.substringAfterLast(fileKey.replace('\\', '/'), '/');
+        ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName);
+        DatasourceRequest targetRequest = new DatasourceRequest();
+        targetRequest.setDatasource(transDTO(ds));
+        List<DatasetTableDTO> targetTables = ExcelUtils.getTables(targetRequest);
+        List<ExcelSheetAppendPreview> sheets = new ArrayList<>();
+        for (ExcelSheetData sourceSheet : fileData.getSheets()) {
+            sheets.add(buildSheetAppendPreview(sourceSheet, targetTables, targetRequest, fileData, request.getConfirmedMappings()));
+        }
+        ExcelAppendPreviewVO preview = new ExcelAppendPreviewVO();
+        preview.setSheets(sheets);
+        preview.setFileFingerprint(request.getFileFingerprint());
+        return preview;
+    }
+
+    private ExcelSheetAppendPreview buildSheetAppendPreview(ExcelSheetData sourceSheet,
+                                                            List<DatasetTableDTO> targetTables,
+                                                            DatasourceRequest targetRequest,
+                                                            ExcelFileData fileData,
+                                                            List<ExcelFieldMapping> confirmedMappings) {
+        ExcelSheetAppendPreview preview = new ExcelSheetAppendPreview();
+        preview.setSheetName(sourceSheet.getExcelLabel());
+        List<String> sourceColumns = sourceSheet.getFields().stream()
+                .map(TableField::getName).collect(Collectors.toList());
+        preview.setSourceColumns(sourceColumns);
+        List<String> duplicateColumns = sourceColumns.stream()
+                .collect(Collectors.groupingBy(this::normalizeExcelField, Collectors.counting()))
+                .entrySet().stream().filter(e -> e.getValue() > 1)
+                .map(Map.Entry::getKey).collect(Collectors.toList());
+        preview.setDuplicateColumns(duplicateColumns);
+        preview.setEstimatedRows(sourceSheet.getData() == null ? 0 : sourceSheet.getData().size());
+        DatasetTableDTO matched = null;
+        for (DatasetTableDTO target : targetTables) {
+            boolean singleCsvTable = fileData.getSheets().size() == 1
+                    && targetTables.size() == 1 && isCsv(sourceSheet.getFileName());
+            if (singleCsvTable || excelDataTableName(target.getTableName()).equals(sourceSheet.getTableName())) {
+                matched = target;
+                break;
+            }
+        }
+        if (matched == null) {
+            preview.setStatus("MISSING_SHEET");
+            preview.setMissingFields(new ArrayList<>());
+            preview.setNewColumns(new ArrayList<>(sourceColumns));
+            preview.setMappings(new ArrayList<>());
+            return preview;
+        }
+        if (!duplicateColumns.isEmpty()) {
+            preview.setStatus("DUPLICATE_COLUMN");
+            preview.setMissingFields(new ArrayList<>());
+            preview.setNewColumns(new ArrayList<>());
+            preview.setMappings(new ArrayList<>());
+            return preview;
+        }
+        targetRequest.setTable(matched.getTableName());
+        List<String> targetFields = ExcelUtils.getTableFields(targetRequest).stream()
+                .map(TableField::getName).collect(Collectors.toList());
+        preview.setTargetFields(targetFields);
+        List<String> missingFields = new ArrayList<>();
+        List<String> newColumns = new ArrayList<>();
+        List<ExcelFieldMapping> mappings = new ArrayList<>();
+        Map<String, String> confirmedByTarget = new HashMap<>();
+        if (confirmedMappings != null) {
+            for (ExcelFieldMapping mapping : confirmedMappings) {
+                if (mapping.getTargetField() != null) {
+                    confirmedByTarget.put(mapping.getTargetField(), mapping.getSourceColumn());
+                }
+            }
+        }
+        for (String target : targetFields) {
+            String source = sourceColumns.stream()
+                    .filter(s -> normalizeExcelField(s).equals(normalizeExcelField(target)))
+                    .findFirst().orElse(null);
+            if (source == null) {
+                source = confirmedByTarget.get(target);
+            }
+            if (source == null) {
+                missingFields.add(target);
+            } else {
+                ExcelFieldMapping mapping = new ExcelFieldMapping();
+                mapping.setSourceColumn(source);
+                mapping.setTargetField(target);
+                mappings.add(mapping);
+            }
+        }
+        for (String source : sourceColumns) {
+            boolean known = targetFields.stream()
+                    .anyMatch(t -> normalizeExcelField(t).equals(normalizeExcelField(source)))
+                    || mappings.stream().anyMatch(m -> normalizeExcelField(m.getSourceColumn()).equals(normalizeExcelField(source)));
+            if (!known) {
+                newColumns.add(source);
+            }
+        }
+        preview.setStatus(missingFields.isEmpty() ? "MATCHED" : "FIELD_MISSING");
+        preview.setMissingFields(missingFields);
+        preview.setNewColumns(newColumns);
+        preview.setMappings(mappings);
+        return preview;
+    }
+
+    private String normalizeExcelField(String name) {
+        if (name == null) return "";
+        return name.replace("\uFEFF", "");
+    }
+
+    public ExcelAppendBatchResult confirmAppend(ExcelAppendConfirmRequest request) throws DEException {
+        if (request == null || request.getDatasourceId() == null || StringUtils.isBlank(request.getFileKey())) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
+        CoreDatasource ds = dataSourceManage.getCoreDatasource(request.getDatasourceId());
+        if (ds == null || (!DatasourceConfiguration.DatasourceType.Excel.name().equals(ds.getType())
+                && !DatasourceConfiguration.DatasourceType.ExcelRemote.name().equals(ds.getType()))) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
+        String fileKey = request.getFileKey();
+        String fileName = StringUtils.substringAfterLast(fileKey.replace('\\', '/'), '/');
+        ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName);
+        try {
+            return datasourceSyncManage.appendUploadedExcel(ds, fileData, request);
+        } catch (IllegalStateException e) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT, e.getMessage());
+        } catch (Exception e) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.INTERNAL, e.getMessage());
+        }
+    }
+
+    public void exportAppendErrors(Long batchId, HttpServletResponse response) throws Exception {
+        ExcelAppendBatchResult batch = datasourceSyncManage.getAppendBatch(batchId);
+        if (batch == null) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.NOT_FOUND, "i18n_error_batch_not_found");
+        }
+        response.setContentType("text/csv;charset=UTF-8");
+        response.setHeader("Content-Disposition", "attachment; filename=excel_append_errors_" + batchId + ".csv");
+        try (java.io.PrintWriter writer = response.getWriter()) {
+            writer.println("\uFEFFsheet,rowNumber,field,errorType,message");
+            for (ExcelSheetAppendResult sheet : batch.getSheets()) {
+                if (sheet.getErrors() == null) continue;
+                for (ExcelAppendError error : sheet.getErrors()) {
+                    writer.println(csvCell(sheet.getSheetName()) + "," + error.getRowNumber() + ","
+                            + csvCell(error.getField()) + "," + csvCell(error.getErrorType()) + "," + csvCell(error.getMessage()));
+                }
+            }
+        }
+    }
+
+    private String csvCell(String value) {
+        if (value == null) return "";
+        return "\"" + value.replace("\"", "\"\"") + "\"";
+    }
+
+    public ExcelAppendRuleSaveRequest saveAppendRule(ExcelAppendRuleSaveRequest request) throws DEException {
+        if (request == null || request.getDatasourceId() == null) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
+        CoreDatasource ds = dataSourceManage.getCoreDatasource(request.getDatasourceId());
+        if (ds == null || !DatasourceConfiguration.DatasourceType.ExcelRemote.name().equals(ds.getType())) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
+        ExcelConfiguration config = JsonUtil.parseObject(ds.getConfiguration(), ExcelConfiguration.class);
+        if (config == null) {
+            config = new ExcelConfiguration();
+        }
+        config.setExcelAppendRule(JsonUtil.toJSONString(request).toString());
+        ds.setConfiguration(JsonUtil.toJSONString(config).toString());
+        coreDatasourceRepository.saveAndFlush(ds);
+        CoreDatasourceTask task = datasourceTaskServer.selectByDSId(ds.getId());
+        if (task != null) {
+            task.setUpdateType(UpdateType.add_scope.name());
+            datasourceTaskServer.update(task);
+        }
+        return request;
+    }
+
+    public ExcelAppendRuleSaveRequest getAppendRule(Long datasourceId) throws DEException {
+        CoreDatasource ds = dataSourceManage.getCoreDatasource(datasourceId);
+        if (ds == null || !DatasourceConfiguration.DatasourceType.ExcelRemote.name().equals(ds.getType())) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
+        ExcelConfiguration config = JsonUtil.parseObject(ds.getConfiguration(), ExcelConfiguration.class);
+        if (config == null || StringUtils.isBlank(config.getExcelAppendRule())) {
+            return null;
+        }
+        return JsonUtil.parseObject(config.getExcelAppendRule(), ExcelAppendRuleSaveRequest.class);
+    }
+
+    public List<ExcelAppendNotification> appendNotifications(Long datasourceId) throws DEException {
+        if (datasourceId == null) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
+        return datasourceSyncManage.appendNotifications(datasourceId);
     }
 
 
