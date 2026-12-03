@@ -15,10 +15,10 @@ import { guid } from './util'
 import DatasetNodeMenu from './DatasetNodeMenu.vue'
 import { propTypes } from '@/utils/propTypes'
 import { type Node, type Field, num } from './util'
-import { getTableField } from '@/api/dataset'
+import { getSqlOutputFields, getTableField } from '@/api/dataset'
 import type { SqlNode } from './AddSql.vue'
 import { cloneDeep } from 'lodash-es'
-import type { Table } from '@/api/dataset'
+import type { SqlOutputEvidence, Table } from '@/api/dataset'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
 const appearanceStore = useAppearanceStoreWithOut()
 const state = reactive({
@@ -50,6 +50,11 @@ const { t } = useI18n()
 const editSqlField = ref(false)
 
 const currentNode = ref<Node>()
+const sqlOutputEvidence = new Map<string, SqlOutputEvidence>()
+const rememberSqlOutputFields = (nodeId: string, evidence?: SqlOutputEvidence | null) => {
+  if (evidence) sqlOutputEvidence.set(nodeId, evidence)
+  else sqlOutputEvidence.delete(nodeId)
+}
 
 const sqlNode = ref<SqlNode>()
 
@@ -222,7 +227,7 @@ const snapshotNodeFields = (nodeId: string) => {
 const detectNodeFieldTypes = (node, saved) => {
   const request = (fieldTypeDetectVersions.get(node.id) || 0) + 1
   fieldTypeDetectVersions.set(node.id, request)
-  getTableField({
+  getSqlOutputFields({
     datasourceId: node.datasourceId,
     id: node.id,
     info: node.info,
@@ -231,21 +236,25 @@ const detectNodeFieldTypes = (node, saved) => {
     isCross: isCross.value,
     sqlVariableDetails: node.sqlVariableDetails
   })
-    .then(res => {
+    .then(({ fields, evidence }) => {
       if (fieldTypeDetectVersions.get(node.id) !== request) return
-      emitFieldTypeDetection(node.id, res as unknown as Field[], saved)
+      rememberSqlOutputFields(node.id, evidence)
+      emitFieldTypeDetection(node.id, fields, saved)
     })
     .catch(() => null) // The shared request interceptor reports field lookup failures.
 }
 const saveSqlNode = (val: SqlNode, cb) => {
   const { tableName, id, sql, datasourceId, sqlVariableDetails = null, changeFlag = false } = val
   if (changeFlag) {
+    rememberSqlOutputFields(id)
     changedNodeId.value = changedNodeId.value.filter(itx => itx.from !== id && id !== itx.to)
     !changeSqlId.value.includes(id) && changeSqlId.value.push(id)
   }
   if (state.visualNode) {
-    Object.assign(state.visualNode, {
-      info: JSON.stringify({ table: tableName, sql }),
+    const visualNode = state.visualNode
+    const info = JSON.stringify({ table: tableName, sql })
+    Object.assign(visualNode, {
+      info,
       sqlVariableDetails,
       unionType: 'left',
       type: 'sql',
@@ -254,43 +263,35 @@ const saveSqlNode = (val: SqlNode, cb) => {
       unionFields: [],
       currentDsFields: []
     })
-    if (!state.nodeList.length) {
-      state.visualNode.tableName = tableName
-      getTableField({
-        datasourceId,
-        id: id,
-        info: state.visualNode.info,
-        tableName,
-        type: 'sql',
-        isCross: isCross.value,
-        sqlVariableDetails
-      }).then(res => {
-        state.visualNode.confirm = true
-        state.nodeList.push(state.visualNode)
-        currentNode.value = state.nodeList[0]
-        const fields = res as unknown as Field[]
-        fields.forEach(ele => {
-          ele.checked = true
+    const cross = isCross.value
+    getSqlOutputFields({
+      datasourceId,
+      id,
+      info,
+      tableName,
+      type: 'sql',
+      isCross: cross,
+      sqlVariableDetails
+    }).then(({ fields, evidence }) => {
+      if (state.visualNode !== visualNode || visualNode.info !== info || isCross.value !== cross)
+        return
+      rememberSqlOutputFields(id, evidence)
+      visualNode.confirm = true
+      if (!state.nodeList.length) {
+        visualNode.tableName = tableName
+        fields.forEach(field => {
+          field.checked = true
         })
-        state.nodeList[0].currentDsFields = cloneDeep(res)
+        visualNode.currentDsFields = cloneDeep(fields)
+        state.nodeList.push(visualNode)
+        currentNode.value = state.nodeList[0]
         cb?.()
         confirmEditUnion()
         confirm()
-      })
-    } else {
-      getTableField({
-        datasourceId,
-        id: id,
-        info: state.visualNode.info,
-        tableName,
-        type: 'sql',
-        isCross: isCross.value,
-        sqlVariableDetails
-      }).then(() => {
-        state.visualNode.confirm = true
+      } else {
         cb?.()
-      })
-    }
+      }
+    })
     return
   }
   const obj = {
@@ -325,7 +326,7 @@ const closeSqlNode = () => {
     const pendingEditVersion = fieldEditVersions.get(pendingNode.id)
     const pendingFields = pendingNode.currentDsFields
     const { datasourceId, id, info, tableName, sqlVariableDetails } = pendingNode
-    getTableField({
+    getSqlOutputFields({
       datasourceId,
       id,
       info,
@@ -350,7 +351,8 @@ const closeSqlNode = () => {
           pre[`${next.datasetTableId}${next.originName}`] = next.id
           return pre
         }, {})
-        const fields = res as unknown as Field[]
+        const { fields, evidence } = res
+        rememberSqlOutputFields(id, evidence)
         fields.forEach(ele => {
           ele.id = idOriginNameMap[`${id}${ele.originName}`]
           ele.checked = true
@@ -1096,6 +1098,8 @@ const getNodeList = () => {
 defineExpose({
   nodeNameList,
   getNodeList,
+  rememberSqlOutputFields,
+  getSqlOutputEvidence: (nodeId: string) => sqlOutputEvidence.get(nodeId),
   updateSemantic,
   setStateBack,
   notConfirm,

@@ -6,6 +6,7 @@ import io.dataease.ai.scene.calc.AiCalcFieldScene;
 import io.dataease.ai.engine.conversation.AiConversationManage;
 import io.dataease.ai.scene.calc.CalcFieldAccess;
 import io.dataease.ai.tool.datasource.DatasetSqlSemanticTools;
+import io.dataease.ai.tool.datasource.SqlOutputFieldProof;
 import io.dataease.api.ds.DatasourceSemanticApi.*;
 import io.dataease.datasource.manage.DatasourceSemanticManage;
 import io.dataease.ai.support.AiErrors;
@@ -99,11 +100,11 @@ final class CalcFieldRegression {
         };
     }
 
-    AiCalcFieldScene scene(AiDatasourceTools metadata) {
-        return scene(metadata, null);
+    AiCalcFieldScene scene(AiDatasourceTools metadata, AiQueryDialect registeredDialects) {
+        return scene(metadata, registeredDialects, null);
     }
 
-    AiCalcFieldScene scene(AiDatasourceTools metadata, AiQueryDialect registeredDialects) {
+    AiCalcFieldScene scene(AiDatasourceTools metadata, AiQueryDialect registeredDialects, SqlOutputFieldProof sqlOutputProof) {
         var identity = new AiAccess(null, null) {
             @Override public Identity capture() {
                 return new Identity(1L, null, null, new AiDeploymentMode.State(licensed ? AiDeploymentMode.Mode.LICENSED : AiDeploymentMode.Mode.COMMUNITY, "fixture"));
@@ -319,7 +320,7 @@ final class CalcFieldRegression {
             }
         };
         return new AiCalcFieldScene(metadata, access, preview, new DatasetSqlSemanticTools(metadata, registry),
-                registeredDialects == null ? new AiQueryDialect(engine(), dialectRegistry) : registeredDialects);
+                registeredDialects == null ? new AiQueryDialect(engine(), dialectRegistry) : registeredDialects, sqlOutputProof);
     }
 
     String respond(String mode, int step) throws Exception {
@@ -394,6 +395,7 @@ final class CalcFieldRegression {
                     : step == 1 ? "MONTH([Missing date])" : "EXTRACT(MONTH FROM [Order date])";
             case "calc-calcite" -> step == 1 ? "MONTH([Missing date])" : "EXTRACT(MONTH FROM [Order date])";
             case "calc-manual-function" -> MANUAL_FORMULA;
+            case "calc-draft-output" -> "[id] * 2";
             case "calc-invalid" -> "[Unknown] * 2";
             case "calc-exhaust" -> "[Missing" + step + "] + 1";
             case "calc-repair" -> step == 1 ? "[Missing] + 1" : formula;
@@ -417,6 +419,118 @@ final class CalcFieldRegression {
                   "allFields":[{"id":"102","datasetTableId":"1","datasourceId":"11","name":"Price","originName":"ID","deType":2,"extField":0,"checked":true,
                   "description":"private-context-value"},{"id":"301","name":"","extField":2,"deType":2,"originName":"","checked":true}]}}}
                 """;
+    }
+
+    void verifyDraftOutput(MockMvc mvc, MockMvc fieldsMvc, AtomicReference<String> mode, List<JsonNode> requests,
+                           AtomicInteger fieldLookups, AtomicLong sourceRevision, AtomicBoolean allowedSource,
+                           AtomicReference<Long> workspace) throws Exception {
+        mode.set("calc-draft-output");
+        String originalDialect = ordersPlugin.getAiSqlBaseDialect();
+        ordersPlugin.setAiSqlBaseDialect(null);
+        try {
+            for (String connection : List.of("orders-plugin", "oracle")) {
+                connector = connection;
+                var editor = (com.fasterxml.jackson.databind.node.ObjectNode) JSON.readTree(opening());
+                var dataset = editor.withObject("/calcField/dataset");
+                var node = dataset.withObject("/union/0");
+                var table = node.withObject("/currentDs");
+                String encoded = Base64.getEncoder().encodeToString("SELECT id FROM orders".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                table.put("type", "sql").put("tableName", "Draft orders").put("sqlVariableDetails", "[]")
+                        .put("info", JSON.writeValueAsString(Map.of("sql", encoded, "table", "Draft orders")));
+                node.withObject("/currentDsFields/0").put("originName", "id").put("name", "id");
+                dataset.withObject("/allFields/0").put("originName", "id").put("name", "id");
+                int beforeLookup = fieldLookups.get();
+                int beforePreview = previews.get();
+                var fields = fieldsMvc.perform(post("/datasetData/sqlOutputFields").contentType(MediaType.APPLICATION_JSON)
+                        .content(table.deepCopy().put("isCross", false).toString())).andReturn().getResponse();
+                if (fields.getStatus() != 200) throw new AssertionError("Normal SQL-node field lookup must return output evidence: " + fields.getStatus());
+                var response = JSON.readTree(fields.getContentAsByteArray());
+                if (!"id".equals(response.at("/fields/0/originName").asText())
+                        || !"BIGINT".equals(response.at("/evidence/columns/0/type").asText())
+                        || response.at("/evidence/token").asText().isBlank() || fieldLookups.get() != beforeLookup + 1)
+                    throw new AssertionError("Field lookup did not produce trusted output: " + response);
+                node.set("sqlOutputEvidence", response.path("evidence"));
+                requests.clear();
+                var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                        .content(editor.toString())).andReturn().getResponse().getContentAsByteArray());
+                String run = start(mvc, session, "Double the order id");
+                var candidate = terminal(mvc, run).at("/result/calcField");
+                if (!"MANUAL_VALIDATION_REQUIRED".equals(candidate.path("validation").asText())
+                        || !"[id] * 2".equals(candidate.path("expression").asText())
+                        || !"[102] * 2".equals(candidate.path("boundExpression").asText())
+                        || !requests.getFirst().toString().contains("Draft orders")
+                        || requests.getFirst().toString().contains(response.at("/evidence/token").asText()))
+                    throw new AssertionError("Expected a bound, manual-validation-only draft from existing fields: " + candidate);
+                var check = JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
+                        "draftVersion", session.path("draftVersion").asText()));
+                var applied = JSON.readTree(mvc.perform(post(run + "/check-application").contentType(MediaType.APPLICATION_JSON)
+                        .content(check)).andReturn().getResponse().getContentAsByteArray());
+                if (!applied.path("calcField").equals(candidate) || fieldLookups.get() != beforeLookup + 1 || previews.get() != beforePreview)
+                    throw new AssertionError("Opening, generation and application must not execute custom SQL or preview the formula");
+                allowedSource.set(false);
+                expectDenied(mvc, editor.toString());
+                try {
+                    mvc.perform(post(run + "/check-application").contentType(MediaType.APPLICATION_JSON).content(check));
+                    throw new AssertionError("Revoked data source remained eligible for application");
+                } catch (jakarta.servlet.ServletException rejected) {
+                    if (!(rejected.getCause() instanceof AiErrors.Failure failure) || !"forbidden".equals(failure.safeCode())) throw rejected;
+                } finally {
+                    allowedSource.set(true);
+                }
+                mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+
+                int modelCalls = requests.size();
+                node.remove("sqlOutputEvidence");
+                expectDenied(mvc, editor.toString());
+                node.set("sqlOutputEvidence", response.path("evidence").deepCopy());
+                node.withObject("/sqlOutputEvidence/columns/0").put("type", "VARCHAR");
+                expectDenied(mvc, editor.toString());
+                node.set("sqlOutputEvidence", response.path("evidence"));
+
+                node.withObject("/currentDsFields/0").put("originName", "unverified");
+                dataset.withObject("/allFields/0").put("originName", "unverified");
+                expectDenied(mvc, editor.toString());
+                node.withObject("/currentDsFields/0").put("originName", "id");
+                dataset.withObject("/allFields/0").put("originName", "id");
+
+                table.put("sqlVariableDetails", "[{}]");
+                expectDenied(mvc, editor.toString());
+                table.put("sqlVariableDetails", "[]");
+                String originalInfo = table.path("info").asText();
+                String modifiedSql = Base64.getEncoder().encodeToString("SELECT id FROM orders WHERE id > 0"
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                table.put("info", JSON.writeValueAsString(Map.of("sql", modifiedSql, "table", "Draft orders")));
+                expectDenied(mvc, editor.toString());
+                table.put("info", originalInfo);
+
+                table.put("id", "99");
+                expectDenied(mvc, editor.toString());
+                table.put("id", "1");
+                editor.put("resourceId", "12");
+                table.put("datasourceId", "12");
+                expectDenied(mvc, editor.toString());
+                editor.put("resourceId", "11");
+                table.put("datasourceId", "11");
+                sourceRevision.incrementAndGet();
+                expectDenied(mvc, editor.toString());
+                sourceRevision.decrementAndGet();
+                workspace.set(42L);
+                try {
+                    expectDenied(mvc, editor.toString());
+                } finally {
+                    workspace.set(null);
+                }
+                if (requests.size() != modelCalls || fieldLookups.get() != beforeLookup + 1 || previews.get() != beforePreview)
+                    throw new AssertionError("Stale, tampered and revoked outputs must not enter the model or query the provider");
+            }
+            System.out.println("PASS unsaved SQL formula draft through normal field lookup, controlled model and checked application");
+            System.out.println("PASS unsaved SQL output rejects missing proof, tampering, changes to node, SQL, parameters, source, revision and workspace, and revoked source access");
+        } finally {
+            connector = "mysql";
+            ordersPlugin.setAiSqlBaseDialect(originalDialect);
+            mode.set("general");
+            requests.clear();
+        }
     }
 
     void verify(AiConversationManage manage, MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, AtomicBoolean secondResourceAllowed) throws Exception {

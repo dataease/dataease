@@ -81,7 +81,7 @@ import {
   saveDatasetTree,
   barInfoApi
 } from '@/api/dataset'
-import type { Table } from '@/api/dataset'
+import type { SqlOutputEvidence, Table } from '@/api/dataset'
 import DatasetSemanticEditor from '@/views/visualized/data/dataset/form/DatasetSemanticEditor.vue'
 import DatasetUnion from '@/views/visualized/data/dataset/form/DatasetUnion.vue'
 import DatasetTableDetails from '@/views/visualized/data/dataset/form/DatasetTableDetails.vue'
@@ -135,7 +135,7 @@ const calcEditorMinimum = 300 + 2 * (214 + 12)
 const readCalcDraft = (): AiCalcFieldDraft => {
   const field = calcEdit.value!.draftField()
   const union = []
-  dfsNodeList(union, canvasNodes.value)
+  dfsNodeList(union, canvasNodes.value, true)
   const fields = allfields.value.filter(item => item.id !== field.id)
   const pid = appStore.getIsDataEaseBi ? embeddedStore.datasetPid : route.query.pid || nodeInfo.pid
   return cloneDeep({
@@ -164,6 +164,8 @@ const nodeDetails = ref<InstanceType<typeof DatasetNodeDetails>>()
 const canvasNodes = computed<DatasetNode[]>(() => datasetDrag.value?.getNodeList() || [])
 const applyNodeFields = (node: DatasetNode, fields: DatasetField[]) =>
   datasetDrag.value.applyNodeFields(node, fields)
+const rememberSqlOutputFields = (nodeId: string, evidence?: SqlOutputEvidence | null) =>
+  datasetDrag.value.rememberSqlOutputFields(nodeId, evidence)
 const selectCanvasNode = (id: string) => nodeDetails.value?.selectNode(id)
 const activateCanvasNode = (id: string) => datasetDrag.value?.setActiveNode(id)
 const handleNodeCommand = (node: DatasetNode, command: string) =>
@@ -1790,11 +1792,11 @@ const datasetPreview = () => {
     })
 }
 
-const dfsNodeList = (arr, list) => {
+const dfsNodeList = (arr, list, includeSqlOutputEvidence = false) => {
   list.forEach(ele => {
     const childrenDs = []
     if (ele.children?.length) {
-      dfsNodeList(childrenDs, ele.children)
+      dfsNodeList(childrenDs, ele.children, includeSqlOutputEvidence)
     }
     const {
       tableName,
@@ -1808,6 +1810,9 @@ const dfsNodeList = (arr, list) => {
       sqlVariableDetails
     } = ele
     arr.push({
+      sqlOutputEvidence: includeSqlOutputEvidence
+        ? datasetDrag.value.getSqlOutputEvidence(id)
+        : undefined,
       currentDs: {
         semanticDescription: ele.semanticDescription,
         semanticGrain: ele.semanticGrain,
@@ -2342,6 +2347,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
           <span v-show="!expandedPanel" class="drag" @mousedown="mousedownDragH" />
           <dataset-node-details
             @semantic-change="updateNodeSemantic"
+            @sql-output-fields="rememberSqlOutputFields"
             ref="nodeDetails"
             :nodes="canvasNodes"
             :is-cross="isCross"

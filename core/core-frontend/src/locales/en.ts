@@ -70,7 +70,7 @@ export default {
     calc_manual_validation_required:
       'Formula not validated. Apply it to the draft, then run validation in the editor.',
     calc_sql_manual:
-      'Save the custom SQL node and its parameters first, or use manual validation in the calculated-field editor.',
+      'Retrieve the custom SQL output fields again or save the node before using the calculated-field assistant.',
     no_preview_rows: 'The preview returned no rows to validate the detail formula.',
     empty_preview:
       'The preview query succeeded and returned no rows. Check the formula result when data is available.',

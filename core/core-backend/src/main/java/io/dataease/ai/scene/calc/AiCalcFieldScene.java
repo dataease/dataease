@@ -9,6 +9,7 @@ import io.dataease.ai.support.AiErrors;
 import io.dataease.ai.support.AiPromptResources;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.ai.tool.datasource.DatasetSqlSemanticTools;
+import io.dataease.ai.tool.datasource.SqlOutputFieldProof;
 import io.dataease.api.ai.conversation.AiConversationDtos.*;
 import io.dataease.api.ai.runtime.AiPromptFingerprint;
 import io.dataease.dataset.manage.DatasetDataManage;
@@ -27,7 +28,7 @@ public class AiCalcFieldScene implements AiConversationScene {
     private static final String MANUAL_VALIDATION_REQUIRED = "MANUAL_VALIDATION_REQUIRED";
     private static final AiToolProtocol.Definition TOOL = AiTool.readOnly("tools/editor.md", PROPOSE, "expression", "name", "groupType", "deType");
     private record Draft(long target, String dataset, List<ResourceRevision> sources, Map<Long, CalcFieldAccess.Column> columns,
-                         CalcFieldAccess.Grant grant, AiQueryDialect.Dialect dialect, String executionFingerprint, boolean preserveType, String currentExpression) implements SceneState { }
+                         CalcFieldAccess.Grant grant, AiQueryDialect.Dialect dialect, String executionFingerprint, boolean preserveType, String currentExpression, boolean requiresManualValidation) implements SceneState { }
 
     private final io.dataease.ai.tool.sql.AiSqlStaticValidator sqlValidator = new io.dataease.ai.tool.sql.AiSqlStaticValidator();
 
@@ -39,14 +40,16 @@ public class AiCalcFieldScene implements AiConversationScene {
     private final DatasetSqlSemanticTools semanticTools;
     private final CalcFieldAccess access;
     private final DatasetDataManage preview;
+    private final SqlOutputFieldProof sqlOutputProof;
 
     public AiCalcFieldScene(AiDatasourceTools metadata, CalcFieldAccess access, DatasetDataManage preview,
-                            DatasetSqlSemanticTools semanticTools, AiQueryDialect dialects) {
+                            DatasetSqlSemanticTools semanticTools, AiQueryDialect dialects, SqlOutputFieldProof sqlOutputProof) {
         this.metadata = metadata;
         this.dialects = dialects;
         this.semanticTools = semanticTools;
         this.access = access;
         this.preview = preview;
+        this.sqlOutputProof = sqlOutputProof;
     }
 
     @Override public String code() { return "dataset-calc-field"; }
@@ -74,7 +77,7 @@ public class AiCalcFieldScene implements AiConversationScene {
         var baseDialect = execution.base();
         if (!baseDialect.canGenerateDraft()) throw AiErrors.error("calc_dialect_manual");
         var draft = CalcFieldCanvas.copy(CalcFieldCanvas.json(input.dataset()));
-        var canvas = new CalcFieldCanvas(metadata, resource, isCross, sqlValidator, baseDialect.adapter());
+        var canvas = new CalcFieldCanvas(metadata, resource, isCross, sqlValidator, baseDialect.adapter(), sqlOutputProof);
         var saved = access.authorizedDataset(draft);
         canvas.rebuild(draft, saved);
         if (draft.getAllFields() == null || draft.getAllFields().size() > 256
@@ -82,6 +85,7 @@ public class AiCalcFieldScene implements AiConversationScene {
         var grant = access.grant(draft, canvas.columns, input.fieldId(), saved);
         if (canvas.hasDraftSql && (!grant.hidden().isEmpty() || grant.rowRestricted())) throw AiErrors.error("calc_sql_manual");
         CalcFieldInputs.checkNodes(draft.getUnion().getFirst(), grant);
+        draft.getAllFields().forEach(canvas::restoreOutputType);
         var semantics = new CalcFieldSemantics(canvas, semanticTools);
         var fields = new CalcFieldInputs(draft, input.fieldId(), grant, canvas.columns, baseDialect, semantics);
         var tableMeanings = semantics.tables();
@@ -100,10 +104,10 @@ public class AiCalcFieldScene implements AiConversationScene {
                 .map(s -> new ResourceRevision(s.resourceId(), s.revision(), isCross)).toList();
         String executionFingerprint = execution.fingerprint(dialect);
         String revision = AiPromptFingerprint.of(new Prompt(snapshot + CalcFieldCanvas.json(fields.projection) + CalcFieldCanvas.json(tableMeanings)
-                + CalcFieldCanvas.json(sources) + executionFingerprint + grant.savedVersion() + input.fieldId()));
+                + CalcFieldCanvas.json(sources) + executionFingerprint + grant.savedVersion() + input.fieldId() + canvas.requiresManualValidation));
         return new Context(resource.id(), resource.name(), revision, instruction, null, isCross, null,
                 new Draft(input.fieldId(), snapshot, sources, Map.copyOf(canvas.columns), grant, dialect, executionFingerprint, Boolean.TRUE.equals(input.preserveType()),
-                        Objects.toString(input.currentExpression(), basis)), version);
+                        Objects.toString(input.currentExpression(), basis), canvas.requiresManualValidation), version);
     }
 
     @Override public void authorize(Context context) {
@@ -149,7 +153,7 @@ public class AiCalcFieldScene implements AiConversationScene {
             } catch (IllegalArgumentException invalid) { return invalid(); }
             String display = candidate.display();
             String bound = fields.target.getOriginName();
-            if (candidate.needsManualValidation()) {
+            if (scope.requiresManualValidation() || candidate.needsManualValidation()) {
                 return AiToolProtocol.result(Map.of("status", MANUAL_VALIDATION_REQUIRED, "code", "", "expression", display, "boundExpression", bound));
             }
             if (!fields.includePreviewFields(draft))

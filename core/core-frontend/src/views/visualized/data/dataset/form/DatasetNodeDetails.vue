@@ -6,7 +6,8 @@ import icon_sql_outlined_1 from '@/assets/svg/icon_sql_outlined_1.svg'
 import icon_searchOutline_outlined from '@/assets/svg/icon_search-outline_outlined.svg'
 import nothingTree from '@/assets/img/nothing-tree.png'
 import { cloneDeep } from 'lodash-es'
-import { getPreviewData, getTableField } from '@/api/dataset'
+import { getPreviewData, getSqlOutputFields, getTableField } from '@/api/dataset'
+import type { SqlOutputEvidence } from '@/api/dataset'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 const fieldsQuery = useLatestQuery('node-fields')
 const previewQuery = useLatestQuery('node-preview')
@@ -40,6 +41,7 @@ const emit = defineEmits<{
   fieldName: [id: string, value: string]
   fieldType: [id: string, value: FieldTypePath, confirmDrift?: boolean]
   keepFieldType: [id: string]
+  sqlOutputFields: [nodeId: string, evidence?: SqlOutputEvidence | null]
   semanticChange: [nodeId: string, value: Partial<Node & Field>, fieldId?: string]
 }>()
 const { t } = useI18n()
@@ -237,20 +239,22 @@ const loadFields = async () => {
   loading.value = true
   const query = fieldsQuery.start()
   try {
-    const result = await getTableField(
-      {
-        datasourceId: node.datasourceId,
-        id: node.id,
-        info: node.info,
-        tableName: node.tableName,
-        type: node.type,
-        sqlVariableDetails: node.sqlVariableDetails,
-        isCross: props.isCross
-      },
-      query
-    )
+    const params = {
+      datasourceId: node.datasourceId,
+      id: node.id,
+      info: node.info,
+      tableName: node.tableName,
+      type: node.type,
+      sqlVariableDetails: node.sqlVariableDetails,
+      isCross: props.isCross
+    }
+    const result =
+      node.type === 'sql'
+        ? await getSqlOutputFields({ ...params, type: 'sql' }, query)
+        : { fields: (await getTableField(params, query)) as unknown as Field[] }
     if (request !== fieldRequest || !query.isCurrent()) return
-    fields.value = (result as unknown as Field[]).map(field => {
+    if ('evidence' in result) emit('sqlOutputFields', node.id, result.evidence)
+    fields.value = result.fields.map(field => {
       const saved = selectedNode.value?.currentDsFields.find(
         item => item.originName === field.originName
       )
