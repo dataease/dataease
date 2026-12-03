@@ -59,9 +59,23 @@ MySQL、MongoDB BI、StarRocks、TiDB 和 MariaDB 共 154 个产品与专题 ID 
 
 ## 跨数据库复用专题
 
-各数据库在自己的目录中逐篇选用共享正文。核对双方资料基线下的签名、输入条件、返回值和示例，包括正文引用的模板。某个版本或兼容级别存在差异时，沿用原专题 ID，为受影响的数据库和版本保留专用正文。厂商依据保存在本维护索引和各库的逐项对照表中，供助手读取的专题随包离线提供。
+各库保留自己的专题 ID、检索条件和产品差异。在上面的逐篇对照表中，“独立”指该库保留自己的专题入口。多个入口可以在同一份规则或示例后分别补充差异。即便专题 ID 不同，也可以选用同一段。两个助手检索和读取的都是展开后的当前产品专题。
 
-在 `6ff1f8e3bb76` 的宿主基线上，17 种数据库与跨源 Calcite 共包含 921 篇基础专题、11 份版本或兼容级别正文及 18 份年月模板。下表列出已选用的共享稿，以及从初次盘点追踪至今的日期反例。
+| 哪些产品共用 | 改一处会一起生效的内容举例 |
+| --- | --- |
+| [MySQL 组](../../../core/core-backend/src/main/resources/ai/prompts/dialects/shared/mysql) 五库 | 物理名称引用、稳定分页、有效日期的自然月分组、计数、条件表达式和字符长度的共同写法。MongoDB BI 另说明带点的映射列名和展开后的行粒度。 |
+| MySQL、TiDB、MariaDB、MongoDB BI | [年月文本表达式](../../../core/core-backend/src/main/resources/ai/prompts/dialects/shared/mysql/month-bucket.sql)。StarRocks 在自己的模板中返回月初日期。 |
+| MySQL、TiDB、MariaDB、StarRocks | 左连接、窗口排名、集合运算中的共同写法。MongoDB BI 另按连接器可用语法和行映射说明。 |
+| MySQL、TiDB、MariaDB | 游标翻页、别名引用、递归查询和子查询中的共同写法。 |
+| MySQL、TiDB | 日期运算、数值、文本、窗口和 JSON 等专题中的共同部分。零月结果、函数版本和返回类型等差异留在各库。 |
+| [PostgreSQL 组](../../../core/core-backend/src/main/resources/ai/prompts/dialects/shared/pg) 三库 | 双引号引用、分页、每组首行、联表、年月及时区、空值处理、聚合窗口、JSON 路径和 XPath 等写法。 |
+| KingbaseES、GaussDB | 行列转换的条件聚合与拆列示例。[优先 PostgreSQL 的规则](../../../core/core-backend/src/main/resources/ai/prompts/dialects/shared/pg/postgresql-first.md)同时用于两个助手的首轮提示和引用它的专题。 |
+
+整篇内容相同时，各库用 `{{shared}}` 选用[同 ID 的完整专题](../../../core/core-backend/src/main/resources/ai/prompts/dialects/shared)。整篇也能引用组内片段。产品或版本特有的内容写在对应专题或版本正文里。
+
+修改一段之前，在方言目录搜索它的完整引用标记。例如搜索 `{{shared:pg/month-bucket}}` 可定位使用该年月表达式的产品。如果引用来自整篇共享稿，还要查看选用该篇的产品。逐项核对签名、输入条件、返回值和例子。厂商依据留在本维护索引和各库的逐项对照表中。[编写与展开规则](../../../docs/ai/conversation.md)
+
+在 `6ff1f8e3bb76` 的宿主基线上，17 种数据库与跨源 Calcite 共包含 921 篇基础专题、11 份版本或兼容级别正文及 18 份年月模板。下表记录整篇复用和日期差异的依据。
 
 | 产品和专题 ID | 核对结果与维护范围 |
 | --- | --- |
@@ -72,7 +86,7 @@ MySQL、MongoDB BI、StarRocks、TiDB 和 MariaDB 共 154 个产品与专题 ID 
 
 同名专题、相同模板或相同 SQL 示例都可以用于发现候选。共享正文还需核对返回含义。例如 [Elasticsearch SQL](es-guide.md) 和 [MongoDB BI](mongo-guide.md) 的 `COUNT(DISTINCT ...)` 示例相同，Elasticsearch 的专题写明其结果为近似基数。
 
-构建后端后，在仓库根目录运行 `uv run python tests/ai-service/run.py --packaged-dialects`。它直接检查 `CoreApplication.jar`，逐份核对共享正文和产品声明的内容及副本数。
+构建后端后，在仓库根目录运行 `uv run python tests/ai-service/run.py --packaged-dialects`。它直接检查 `CoreApplication.jar`，逐份核对方言专题、共享片段和 SQL 模板的内容及副本数。
 
 仅调整相同正文的存放方式时，在 SQL 编辑器和计算字段抽屉分别核对受影响数据库的目录、搜索、按 ID 读取以及已知和未知版本的选择，读回内容一致即可沿用已有实库结果。新增或改变写法时，在对应产品、版本或兼容级别核对 SQL 的手动运行结果及适用公式的生成、绑定、校验、应用和明细。仅适用于原生 SQL 的语法在 SQL 入口运行，计算字段入口核对专题说明及公式限制。验收记录分别写明资料基线、实际数据库版本和已验证入口。[助手方言专题验收](../../../docs/development/validation.md#助手方言专题验收)
 

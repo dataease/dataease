@@ -132,7 +132,7 @@ public class AiDatasourceTools {
         String guidance = "\n" + AiPromptResources.section("conversation.md", "singleSourceDatabaseVersion");
         // Provider.getDialect renders both connectors with PostgresqlSqlDialect.DEFAULT, regardless of the instance mode.
         if ("kingbase".equals(executionType) || "gaussdb".equals(executionType)) {
-            guidance += "\n" + AiPromptResources.section("conversation.md", "postgresqlProviderDialect");
+            guidance += "\n" + AiPromptResources.read("dialects/shared/pg/postgresql-first.md");
         }
         return guidance;
     }

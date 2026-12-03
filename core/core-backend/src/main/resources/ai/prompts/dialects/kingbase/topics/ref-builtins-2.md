@@ -46,8 +46,7 @@
 
 ### COUNT
 
-`COUNT(*)` 统计行，`COUNT(expr)` 统计非 NULL 值，
-`COUNT(DISTINCT expr)` 精确统计不同的非 NULL 值。空输入时均为 0。
+{{shared:pg/counts}}
 
 示例 `SELECT count(*) "Total" FROM students`
 
@@ -124,6 +123,8 @@
 `currval(regclass)`
 
 ### DATE_PART
+
+{{shared:pg/date-part}}
 
 `date_part(text,{timestamp | interval} )`
 
@@ -283,11 +284,15 @@
 
 ### GENERATE_SERIES
 
+{{shared:pg/series}}
+
 `generate_series(start, stop) generate_series(start, stop, step) generate_series(start, stop, step, interval)`
 
 示例 `SELECT * FROM generate_series(2,4)`
 
 ### GENERATE_SUBSCRIPTS
+
+{{shared:pg/subscripts}}
 
 `generate_subscripts(array anyarray, dim int [, reverse boolean] )`
 

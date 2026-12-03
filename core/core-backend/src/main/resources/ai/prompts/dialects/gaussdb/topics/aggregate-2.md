@@ -12,7 +12,9 @@
 
 ### string_agg
 
-- `string_agg(expression, delimiter)` → 同输入类型。把一组非空字符串连接为文本。 例如 `STRING_AGG(item, ',' ORDER BY item)`。
+- `string_agg(expression, delimiter)` → 同输入类型。
+
+{{shared:pg/string-agg}}
 
 ### sum
 

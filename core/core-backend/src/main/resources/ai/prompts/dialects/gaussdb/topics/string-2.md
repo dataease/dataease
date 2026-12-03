@@ -91,8 +91,10 @@
 ### regexp_matches
 
 - `regexp_matches(string text, pattern text [, flags text])` → setof text[]。
-  每行是一个匹配数组，g 标志取所有匹配，无匹配时返回零行。
-  A 模式会把空标志串当作 NULL；不需要标志时省略该参数。计算字段需要标量，使用集合结果请在数据集 SQL 中展开。
+
+{{shared:pg/regexp-matches}}
+
+A 模式会把空标志串当作 NULL。无需标志时省略该参数。
 
 ### regexp_replace
 

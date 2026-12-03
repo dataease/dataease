@@ -2,7 +2,9 @@
 
 > 在 KingbaseES V8 查并列排名、上下行、分位数、按序拼接或样本标准差时读。
 
-以下为原生 SQL。排名只用决定并列的业务键，取上下行另用唯一排序键。含 OVER、WITHIN GROUP 的表达式不能直接作为计算字段助手的公式。
+以下为原生 SQL。含 OVER、WITHIN GROUP 的表达式不能直接作为计算字段助手的公式。
+
+{{shared:pg/ranking}}
 
 ### ARRAY_AGG
 
@@ -21,7 +23,7 @@
 
 `lag(value anyelement[, offset integer [,default anyelement ]])`
 
-例如 `LAG(id, 1, 0) OVER (ORDER BY id)`。分区第一行没有前一行，返回 0。如果前一行存在但取值为 NULL，结果仍为 NULL。
+{{shared:pg/lag-lead}}
 
 ### LEAD
 
@@ -43,8 +45,9 @@ V8 手册另列 `LISTAGG(measure_expr, delimiter) WITHIN GROUP (ORDER BY sort_ex
 
 ### PERCENTILE_CONT
 
-分组聚合优先用 PostgreSQL 的 `PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY amount)`。
-对 10、20、NULL 求连续中位数，结果为 15。以下附加 OVER 的形式按实例兼容条件核对。
+{{shared:pg/percentiles}}
+
+以下附加 OVER 的形式按实例兼容条件核对。
 
 `percentile_cont({fraction | fractions}) WITHIN GROUP (ORDER BY expr [ DESC | ASC | USING operator ] ) [ FILTER ( WHERE filter_clause ) ] OVER ( [ query_partition_clause ] )`
 
@@ -52,8 +55,7 @@ V8 手册另列 `LISTAGG(measure_expr, delimiter) WITHIN GROUP (ORDER BY sort_ex
 
 ### PERCENTILE_DISC
 
-分组聚合优先用 PostgreSQL 的 `PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY amount)`。
-同样的输入求离散中位数，返回已有输入 10。以下附加 OVER 的形式按实例兼容条件核对。
+离散中位数见上面的分组示例。以下附加 OVER 的形式按实例兼容条件核对。
 
 `percentile_disc({fraction | fractions}) WITHIN GROUP (ORDER BY expr [ DESC | ASC | USING operator ] ) [ FILTER ( WHERE filter_clause ) ] OVER ( [ query_partition_clause ] )`
 
@@ -99,7 +101,7 @@ V8 手册另列 `LISTAGG(measure_expr, delimiter) WITHIN GROUP (ORDER BY sort_ex
 
 `string_agg(expr1, delimiter)`
 
-示例 `STRING_AGG(a, ',' ORDER BY a)`。用聚合内部的排序确定拼接顺序，NULL 输入不参与拼接。
+{{shared:pg/string-agg}}
 
 ### VARIANCE
 

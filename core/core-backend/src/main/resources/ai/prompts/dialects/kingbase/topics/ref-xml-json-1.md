@@ -114,9 +114,7 @@ SQL 编辑器和计算字段助手均先选 PostgreSQL 写法，包括已知为�
 
 `jsonb_extract_path_text(from_json jsonb, VARIADIC path_elems text[])`
 
-缺键返回 SQL NULL。`jsonb_extract_path_text(j,'nil')` 遇到 JSON null 也返回 SQL NULL；
-要区别二者，用 `jsonb_typeof(jsonb_extract_path(j,'nil'))`，
-分别得到 SQL NULL 和文本 null。嵌套数组从 0 计数。
+{{shared:pg/json-path}}
 
 示例 `SELECT jsonb_extract_path_text('{"f2":{"f3":1},"f4":{"f5":99,"f6":"foo"}}','f4', 'f6')`
 

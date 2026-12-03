@@ -14,7 +14,7 @@
 | MongoDB Connector for BI | `DATE_FORMAT(date_column, '%Y-%m')` | 经 mongosqld 2.14.28 的 SQL 预览分别得到两种年月文本。另一次提问的两行分别是 2024-01、1 和 2025-01、1。 |
 | StarRocks | `DATE_TRUNC('month', date_column)` | 返回 DATE 或 DATETIME 的月初值。3.5.21 的 Provider 预览分别得到 2024-01-01 和 2025-01-01。 |
 
-五份模板均保留在对应产品目录。模板展开相同的四款产品仍需按各自输入类型、不完整日期、时间戳范围及版本条件决定正文。
+MySQL、TiDB、MariaDB 和 MongoDB BI 的产品模板都选用[同一份年月表达式](../../../core/core-backend/src/main/resources/ai/prompts/dialects/shared/mysql/month-bucket.sql)。StarRocks 使用[自己的月初表达式](../../../core/core-backend/src/main/resources/ai/prompts/dialects/starrocks/month-bucket.sql)。各库的专题补充输入类型、不完整日期、时间戳范围及版本条件。
 
 ## 专题选用
 

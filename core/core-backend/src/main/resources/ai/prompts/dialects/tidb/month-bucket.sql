@@ -1,1 +1,1 @@
-DATE_FORMAT(date_column, '%Y-%m')
+{{shared:mysql/month-bucket}}

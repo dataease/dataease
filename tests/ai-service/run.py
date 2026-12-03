@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import socket
 import time
+from collections import Counter
 from contextlib import ExitStack
 from zipfile import ZipFile
 import xml.etree.ElementTree as ET
@@ -35,7 +36,7 @@ def main():
     parser.add_argument('--task-scheduling', action='store_true', help='public HTTP task scheduling across independent JVMs')
     parser.add_argument('--task-idle', action='store_true', help='actual idle SQL and wakeup across independent JVMs')
     parser.add_argument('--recovery-tools', action='store_true', help='public tool correction recovery loop')
-    parser.add_argument('--packaged-dialects', action='store_true', help='only verify shared dialect topics in the current CoreApplication.jar')
+    parser.add_argument('--packaged-dialects', action='store_true', help='only verify dialect topics and SQL templates in the current CoreApplication.jar')
     parser.add_argument('--recovery', action='store_true', help='public foreground recovery loop')
     parser.add_argument('--identity-scope', action='store_true', help='trusted worker identity and original business license dispatch')
     parser.add_argument('--task-progress', action='store_true', help='isolated public task private-frame timing loop')
@@ -56,20 +57,23 @@ def main():
     repository = Path.home() / '.m2/repository'
     application = root / 'core/core-backend/target/CoreApplication.jar'
     if args.packaged_dialects:
-        resources = root / 'core/core-backend/src/main/resources'
-        dialects = resources / 'ai/prompts/dialects'
-        shared = dialects / 'shared'
-        declarations = [file for file in dialects.rglob('*.md') if file.read_bytes().strip() == b'{{shared}}']
-        if not declarations:
-            parser.error('No product declarations for shared dialect topics')
-        bodies = {shared / declaration.name for declaration in declarations}
+        dialects = root / 'core/core-backend/src/main/resources/ai/prompts/dialects'
+        prefix = 'BOOT-INF/classes/ai/prompts/dialects/'
+        # Compare raw resources. The editor regressions use the host to expand references.
+        resources = {prefix + file.relative_to(dialects).as_posix(): file
+                     for file in dialects.rglob('*') if file.suffix in ('.md', '.sql')}
+        if not resources:
+            parser.error('No dialect resources found')
         with ZipFile(application) as archive:
-            entries = archive.namelist()
-            for resource in [*declarations, *sorted(bodies)]:
-                entry = 'BOOT-INF/classes/' + resource.relative_to(resources).as_posix()
-                if entries.count(entry) != 1 or archive.read(entry) != resource.read_bytes():
+            entries = Counter(name for name in archive.namelist()
+                              if name.startswith(prefix) and name.endswith(('.md', '.sql')))
+            for entry, resource in resources.items():
+                if entries[entry] != 1 or archive.read(entry) != resource.read_bytes():
                     parser.error(f'Expected one current copy of {entry} in {application.name}')
-        print('PASS packaged shared dialect topics and product declarations')
+            unexpected = entries.keys() - resources.keys()
+            if unexpected:
+                parser.error(f'Unexpected dialect resources in {application.name}: {sorted(unexpected)}')
+        print('PASS packaged dialect topics, shared fragments and SQL templates')
         return
     by_name = {file.name: file for file in repository.rglob('*.jar') if not file.name.endswith(('-sources.jar', '-javadoc.jar'))}
     with tempfile.TemporaryDirectory(prefix='de-ai-regression-') as temporary:
@@ -290,6 +294,10 @@ def main():
         if args.metadata_tasks:
             commands[1] = [*java, '-cp', classpath, 'io.dataease.ai.TaskProgressRegression', 'metadata']
         if args.recovery_tools:
+            fixtures = work / 'dialect-fixtures'
+            fixtures.mkdir()
+            commands.append([*java, '-cp', str(fixtures) + os.pathsep + classpath,
+                             'io.dataease.ai.dialect.DialectReferenceRegression', str(fixtures)])
             commands.append([*java, '-cp', classpath, 'io.dataease.datasource.provider.DatasourceExecutionVersionRegression'])
             commands.append([*java, '-cp', classpath, 'io.dataease.ai.EditorDialectProfileRegression'])
             commands.append([*java, '-cp', classpath, 'io.dataease.ai.CalcFieldPreviewRegression'])

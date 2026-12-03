@@ -8,16 +8,14 @@
 
 `AVG([DISTINCT] amount)` 按组求非空数值的平均值。DISTINCT 使每个不同值只参与一次。
 
-### COUNT()
+### COUNT() 与 COUNT(DISTINCT)
 
-`COUNT(*)` 计算行数，`COUNT(amount)` 计算有金额的行数。
-
-### COUNT(DISTINCT)
-
-`COUNT(DISTINCT customer_id)` 计算组内不同的非空客户 ID。
-合成样例用 UNION ALL 构造金额 10、10、25 和 CAST(NULL AS SIGNED) 四行，
-COUNT(*)、COUNT(amount)、COUNT(DISTINCT amount) 分别为 4、3、2。
 mongosqld 2.14.28 只接受一个 COUNT(DISTINCT ...) 表达式，多列写法会报参数错误。
+
+{{shared:mysql/counts}}
+
+用 UNION ALL 构造上例时，空值一行写成 `SELECT CAST(NULL AS SIGNED) AS amount`，明确类型。
+
 需要计数不同组合时，可以先筛除含 NULL 的组合，再分组计数。
 
 ```sql

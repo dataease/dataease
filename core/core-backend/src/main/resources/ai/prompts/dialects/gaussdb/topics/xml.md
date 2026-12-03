@@ -2,7 +2,7 @@
 
 > 构造 XML、检查格式、运行 XPath 或读取 XML 内容时读。
 
-例如 `xpath('/sales/item', XMLPARSE(DOCUMENT '<sales><item>8</item></sales>'))` 返回命中节点组成的数组。
+{{shared:pg/xpath}}
 
 ### getclobval
 
@@ -73,7 +73,7 @@
 
 ### xpath
 
-- `xpath(xpath, xml [, nsarray])`。厂商描述和示例返回 XML 数组，但返回类型一栏写 xml。绑定结果时在目标库核对 `pg_typeof(xpath(...))`。
+厂商描述和示例返回 XML 数组，但返回类型一栏写 xml。绑定结果时在目标库核对 `pg_typeof(xpath(...))`。
 
 如需把匹配的文本节点拆行，可在 FROM 中使用 PostgreSQL 的 `unnest(xpath('/r/v/text()', x))`，
 再用 XMLSERIALIZE 转为文本。该写法也适用于已核验的 openGauss 5.0.0 A 模式。

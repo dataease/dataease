@@ -2,16 +2,11 @@
 
 > 按年月汇总、比较跨年一月、提取月份数字或按业务时区确定月界时读。
 
-DataEase 的两个助手在所有实例兼容模式下都优先使用 PostgreSQL 写法。
-遇到实例报错时，核对字段类型和函数参数，先尝试语义等价且该实例可执行的其他 PG 写法。若仍无法完成，确认实际兼容模式及其设置后，再试相应的模式专用写法。
+{{shared:pg/postgresql-first}}
 
-按报表月份分组，在 SELECT 与 GROUP BY 使用同一表达式 `{{month_bucket}}`。结果是四位年和两位月组成的文本，2024 年 1 月和 2025 年 1 月分别得到 2024-01 和 2025-01。
+{{shared:pg/month}}
 
-只提取月份数字用 `EXTRACT(MONTH FROM date_column)`，范围 1 至 12，两条一月记录都会得到 1。
-需要时间类型的排序键时用 `DATE_TRUNC('month', created_at)` 返回月初。
-无时区时间戳截断后仍是当地时间；带时区的时间点先换算到业务时区，再取年月。
-例如 `2024-12-31 16:30+00` 在 UTC 属于 2024-12，在上海属于 2025-01。openGauss 5.0.0 A 模式实测，
-带时区列可用 `TO_CHAR(created_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM')`。
+{{shared:pg/month-timezone}}
+
+openGauss 5.0.0 A 模式实测，带时区列可用 `TO_CHAR(created_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM')`。
 商业 GaussDB 集中式 8.x 请按目标实例核对适用写法。
-
-计算字段需按抽屉支持的函数生成表达式，绑定日期字段并校验明细。

@@ -46,13 +46,13 @@
 
 示例 `SELECT CHARSET(CHAR(0x65)), CHARSET(CHAR(0x65 USING utf8))`
 
-### CHAR_LENGTH
+### CHAR_LENGTH 与 LENGTH
 
-`CHAR_LENGTH(str)` 与 `CHARACTER_LENGTH(str)` 都按字符计数，输入 NULL 时返回 NULL。
+MariaDB 的 LENGTH 取决于会话模式。Oracle 模式按字符计数，`LENGTH('订单')` 为 2。两种模式都可用 OCTET_LENGTH 明确取字节数。CHAR_LENGTH、CHARACTER_LENGTH 和 LENGTH 输入 NULL 时均返回 NULL。
 
-该示例返回 `7`。
+**以下示例适用于默认模式。**
 
-示例 `SELECT CHAR_LENGTH('MariaDB')`
+{{shared:mysql/string-length}}
 
 ### CHR
 
@@ -167,12 +167,6 @@
 该示例返回 `Maria`。
 
 示例 `SELECT LEFT('MariaDB', 5)`
-
-### LENGTH
-
-`LENGTH(str)`
-
-默认模式按字节计数，Oracle 模式按字符计数。两种模式都可用 `OCTET_LENGTH(str)` 明确取字节数。
 
 ### LENGTHB
 

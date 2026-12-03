@@ -2,22 +2,13 @@
 
 > 在 MariaDB 13.0.2 做并列排名、逐笔累计、环比、分位数或过滤窗口结果时读。
 
-明细订单 1、2、3 的金额依次为 10、10、25。按金额升序排名时只用金额决定并列；逐笔累计另加唯一订单号，并显式指定 ROWS 帧。
+### ColumnStore Window Functions
 
-```sql
-SELECT id,
-       RANK() OVER (ORDER BY amt) AS place,
-       DENSE_RANK() OVER (ORDER BY amt) AS dense_place,
-       SUM(amt) OVER (ORDER BY amt,id
-                      ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
-           AS running
-FROM (SELECT 1 AS id,10 AS amt UNION ALL SELECT 2,10 UNION ALL SELECT 3,25) o
-ORDER BY id
-```
+使用 ColumnStore 引擎时，窗口能力还取决于 ColumnStore 版本。
 
-三笔的名次为 1、1、3，连续名次为 1、1、2，累计额为 10、20、45。
-只按金额排序且省略帧时，默认 RANGE 将相同金额一并纳入，累计额为 20、20、45。
-要按名次筛选，在外层 SELECT 使用 WHERE。以上窗口表达式写在 SQL 编辑器；计算字段的行级公式不能包含 OVER。
+### 并列排名与逐笔累计
+
+{{shared:mysql/ranking}}
 
 ### Aggregate Functions as Window Functions
 
@@ -26,10 +17,6 @@ ORDER BY id
 ### CUME_DIST
 
 `CUME_DIST() OVER ( [ PARTITION BY partition_expression ] [ ORDER BY order_list ] )`
-
-### ColumnStore Window Functions
-
-使用 ColumnStore 引擎时，窗口能力还取决于 ColumnStore 版本。
 
 ### DENSE_RANK
 

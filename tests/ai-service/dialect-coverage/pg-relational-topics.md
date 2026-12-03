@@ -1,6 +1,6 @@
 # PostgreSQL、KingbaseES、GaussDB 的名称、行来源与分页
 
-按作者要解决的问题对照 20 个产品专题。三库的名称引用 ID 都是 `identifiers`，但 PostgreSQL 规定未引用名称折叠为小写并使用搜索路径，KingbaseES 需要检查兼容模式与大小写配置，GaussDB 还区分标识符与列值的字符序。三篇分别维护，均使用双引号。分组取首行在 PostgreSQL、KingbaseES 的分页专题和 GaussDB 的 SELECT 子句专题中。以下各篇均独立维护，均无自然月模板依赖。
+按作者要解决的问题对照 20 个产品专题。三库的名称引用 ID 都是 `identifiers`，但 PostgreSQL 规定未引用名称折叠为小写并使用搜索路径，KingbaseES 需要检查兼容模式与大小写配置，GaussDB 还区分标识符与列值的字符序。三篇共用双引号引用规则，分别说明各库的名称解析条件。分组取首行在 PostgreSQL、KingbaseES 的分页专题和 GaussDB 的 SELECT 子句专题中。各产品保留自己的专题入口，复用适用的查询示例。
 
 ## PostgreSQL 17.12
 

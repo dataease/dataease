@@ -2,11 +2,13 @@
 
 > 生成时间序列、数列及数组下标时读。
 
-在 FROM 中取多行。起止方向与步长相符才产出结果。WITH ORDINALITY 在返回列之外附加 1 基序号。
+{{shared:pg/series}}
+
+WITH ORDINALITY 在返回列之外附加 1 基序号。
 
 ## generate_series
 
-从起点按步长推进，恰好到达终点时包含终点。方向不符或任一参数为 NULL 时返回零行，步长为零会报错。PostgreSQL 16 起，timestamptz 重载可用第四个参数指定日历时区。版本未知时用三个参数，日历步进采用会话时区。
+PostgreSQL 16 起，timestamptz 重载可用第四个参数指定日历时区。版本未知时用三个参数，日历步进采用会话时区。
 
 - `generate_series(start integer, stop integer [, step integer ]) → setof integer`
 - `generate_series(start bigint, stop bigint [, step bigint ]) → setof bigint`
@@ -30,7 +32,7 @@
 
 ## generate_subscripts
 
-列出数组指定维度的真实下标，可倒序，空数组返回零行。
+{{shared:pg/subscripts}}
 
 - `generate_subscripts(array anyarray, dim integer) → setof integer`
 - `generate_subscripts(array anyarray, dim integer, reverse boolean) → setof integer`
@@ -39,5 +41,3 @@
 
 - `generate_subscripts(anyarray, integer) → SETOF integer`
 - `generate_subscripts(anyarray, integer, boolean) → SETOF integer`
-
-例如 `SELECT * FROM generate_subscripts(ARRAY[5,8],1,true)`。该样例得到 `2、1`。

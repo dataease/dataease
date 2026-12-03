@@ -11,7 +11,6 @@ import io.dataease.ai.support.AiPromptResources;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.dao.auto.entity.CoreDatasource;
 import io.dataease.datasource.manage.EngineManage;
-import io.dataease.extensions.datasource.vo.DatasourceAiTopic;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.ai.tool.datasource.DatasetSqlSemanticTools;
@@ -145,9 +144,12 @@ public final class EditorDialectProfileRegression {
             var key = "date".equals(id) ? "date" : "body";
             String body = guide.path(key).asText();
             check(id.equals(guide.path("topic").asText()) && !body.isBlank(), "Missing article: " + guide);
+            check(!body.contains("{{shared") && !body.contains("{{month_bucket}}"),
+                    dialect + "/" + id + " exposed an unexpanded reference");
             if ("dataset-sql".equals(scene.code())) {
                 var legacy = call("read_sql_guide", args);
-                check(body.equals(legacy.path(key).asText()), "Legacy SQL guide selected a different " + id + " article");
+                String legacyKey = "identifiers".equals(id) ? id : key;
+                check(body.equals(legacy.path(legacyKey).asText()), "Legacy SQL guide selected a different " + id + " article");
                 if ("date".equals(id)) {
                     var monthly = call("read_sql_guide", Map.of("topic", "monthly"));
                     check(body.equals(monthly.path("date").asText()) && monthly.path("example").asText().contains("GROUP BY"),
@@ -161,16 +163,20 @@ public final class EditorDialectProfileRegression {
             check(topics(query).contains(id), scene.code() + " could not find " + id + " for " + query + " in " + dialect);
             return article(id);
         }
+
+        void expectExample(String id, String example) throws Exception {
+            check(discover(example, id).contains(example), dialect + "/" + id + " lost the example " + example);
+        }
     }
 
     public static void main(String[] args) throws Exception {
-        sharedStringLengthResources();
         new Translator().setMessageSource(new StaticMessageSource());
         var source = new Source();
         var engine = new EngineManage() {
             @Override public CoreDatasource deEngine() { return source.engineConfigured ? source.engine : null; }
         };
         var dialects = new AiQueryDialect(engine, null);
+        sharedStringLengthResources(dialects);
         var sql = new AiDatasetSqlScene(source, dialects, new DatasetSqlSemanticTools(source, null), null);
         var calc = new CalcFieldRegression().scene(source, dialects);
         try {
@@ -181,6 +187,7 @@ public final class EditorDialectProfileRegression {
                 sqlServer(source, scene);
                 clickHouse(source, scene);
                 mongo(source, scene);
+                mysqlQueryTopics(source, scene);
                 postgresqlProvider(source, scene);
                 postgresqlQueryTopics(source, scene);
             }
@@ -190,15 +197,16 @@ public final class EditorDialectProfileRegression {
         }
     }
 
-    private static void sharedStringLengthResources() throws Exception {
-        for (String adapter : List.of("mysql", "tidb")) {
+    private static void sharedStringLengthResources(AiQueryDialect dialects) {
+        for (var type : List.of(DatasourceType.mysql, DatasourceType.TiDB)) {
+            var dialect = dialects.resolve(type.getType(), false);
+            String adapter = dialect.adapter();
             String declaration = AiPromptResources.read("dialects/" + adapter + "/topics/string-length.md");
             check("{{shared}}".equals(declaration), adapter + " must explicitly select the shared string-length guide");
+            var topic = dialect.topics().get("string-length");
+            check(topic != null && topic.title().equals("文本字符数与字节数") && topic.whenToRead().contains("CHARACTER_LENGTH"),
+                    adapter + " must publish the shared guide's original title and reading condition");
         }
-        String path = "dialects/shared/string-length.md";
-        var topic = DatasourceAiTopic.parse("string-length", AiPromptResources.read(path));
-        check(topic.title().equals("文本字符数与字节数") && topic.whenToRead().contains("CHARACTER_LENGTH"),
-                "The shared guide must publish its original title and reading condition");
     }
 
     private static void stringLength(Source source, AiConversationScene scene) throws Exception {
@@ -447,7 +455,7 @@ public final class EditorDialectProfileRegression {
     }
 
     private static void postgresqlProvider(Source source, AiConversationScene scene) throws Exception {
-        String rule = AiPromptResources.section("conversation.md", "postgresqlProviderDialect");
+        String rule = AiPromptResources.read("dialects/shared/pg/postgresql-first.md");
         check(rule.contains("PostgreSQL") && rule.contains("兼容模式不改变"),
                 "The provider rule must keep PostgreSQL syntax independently of the instance compatibility mode");
         int pgAlternative = rule.indexOf("等价的 PostgreSQL 写法");
@@ -482,20 +490,48 @@ public final class EditorDialectProfileRegression {
         System.out.println("PASS " + scene.code() + " native Kingbase/GaussDB PostgreSQL guidance and dedicated catalogs, isolated from Calcite and SQL Server");
     }
 
+    private static void mysqlQueryTopics(Source source, AiConversationScene scene) throws Exception {
+        for (var type : List.of(DatasourceType.mysql, DatasourceType.mariadb, DatasourceType.TiDB,
+                DatasourceType.StarRocks, DatasourceType.mongo)) {
+            source.connector = type;
+            var editor = source.open(scene, null, null, false);
+            editor.expectExample("identifiers", "`sales`.`order lines`.`order`");
+            editor.expectExample(type == DatasourceType.TiDB ? "select-pages" : "pagination", "ORDER BY order_id LIMIT 2 OFFSET 2");
+            editor.expectExample("date", type == DatasourceType.StarRocks
+                    ? "DATE_TRUNC('month', date_column)" : "DATE_FORMAT(date_column, '%Y-%m')");
+            switch (type) {
+                case mysql, TiDB -> {
+                    String date = editor.discover("2025-00-10", "date");
+                    check(date.contains("'2025-00'") == (type == DatasourceType.mysql)
+                                    && date.contains("均得到 NULL") == (type == DatasourceType.TiDB),
+                            type + " lost its zero-month result or inherited the other product's result");
+                }
+                case mariadb -> editor.expectExample("ref-string-functions-1", "Oracle 模式按字符计数");
+                case mongo -> editor.expectExample("identifiers", "o.`address.city`");
+                case StarRocks -> editor.expectExample("identifiers", "`default_catalog`.`sales`.`orders`");
+            }
+        }
+    }
+
     private static void postgresqlQueryTopics(Source source, AiConversationScene scene) throws Exception {
         for (var type : List.of(DatasourceType.pg, DatasourceType.kingbase, DatasourceType.gaussdb)) {
             source.connector = type;
             var editor = source.open(scene, null, null, false);
+            editor.expectExample("identifiers", "\"sales\".\"Orders\"");
+            editor.expectExample("date", "TO_CHAR(date_column, 'YYYY-MM')");
+            String date = editor.article("date");
+            check(date.contains("SQL Server 兼容模式") == (type == DatasourceType.kingbase)
+                            && date.contains("openGauss 5.0.0 A") == (type == DatasourceType.gaussdb),
+                    type + " must keep its own date restrictions alongside the PostgreSQL example");
             String pagingTopic = type == DatasourceType.pg ? "paging" : "pagination";
             String page = editor.discover("第二页", pagingTopic);
             check(page.contains("ORDER BY order_id LIMIT 2 OFFSET 2"), type + " needs a unique order for the second page");
+            if (type == DatasourceType.pg)
+                check(page.contains("PostgreSQL 13") && page.contains("WITH TIES"), "Keep the PostgreSQL version boundary");
             String firstRow = editor.discover("每组首行", type == DatasourceType.gaussdb ? "select-clauses" : pagingTopic);
             var example = DISTINCT_ON_EXAMPLE.matcher(firstRow);
-            String group = type == DatasourceType.pg ? "customer" : "customer_id";
-            String order = type == DatasourceType.pg ? "customer,booked_at DESC NULLS LAST,id DESC"
-                    : "customer_id, sold_at DESC NULLS LAST, order_id DESC";
-            check(example.find() && example.group().startsWith("SELECT DISTINCT ON (" + group + ")")
-                            && example.group().contains("ORDER BY " + order),
+            check(example.find() && example.group().startsWith("SELECT DISTINCT ON (customer_id)")
+                            && example.group().contains("ORDER BY customer_id, sold_at DESC NULLS LAST, order_id DESC"),
                     type + " needs one example ordering each customer's latest order by time and unique ID");
         }
     }
@@ -509,6 +545,7 @@ public final class EditorDialectProfileRegression {
     private static void mongo(Source source, AiConversationScene scene) throws Exception {
         source.connector = DatasourceType.mongo;
         var editor = source.open(scene, null, null, false);
+        editor.expectExample("identifiers", "o.`address.city`");
         String topic = "ref-information-functions";
         for (String query : List.of("BI Connector 产品版本", "协议兼容号")) {
             var page = editor.call("list_dialect_topics", Map.of("query", query, "offset", "0"));

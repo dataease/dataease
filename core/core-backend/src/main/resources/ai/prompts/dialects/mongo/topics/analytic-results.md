@@ -2,8 +2,10 @@
 
 > 需要每组一行、去重人数、并列排名、累计金额或稳定的明细顺序时读。
 
-用 `GROUP BY amount` 汇总映射后的关系行。金额 10、10、25 按金额分组后，
-`COUNT(*)` 为 2、1，`SUM(amount)` 为 20、25。求去重人数可按组使用 `COUNT(DISTINCT customer_id)`。
+按映射后的关系行分组，先核对数组展开后的行粒度。
+
+{{shared:mysql/counts}}
+
 总体标准差用 STDDEV_POP 或 STD，样本标准差用 STDDEV_SAMP。
 
 若只需按金额展示每笔明细，

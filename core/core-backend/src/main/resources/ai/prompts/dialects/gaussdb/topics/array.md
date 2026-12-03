@@ -58,6 +58,8 @@
 
 ### array_lower
 
+{{shared:pg/array-bounds}}
+
 - `array_lower(anyarray, int)` → int。返回指定维度的下界。示例 `array_lower(ARRAY[3,5],1)`。
 
 ### array_ndims

@@ -5,6 +5,8 @@
 数据集原生 SQL 优先使用 PostgreSQL 的 RANK、DENSE_RANK、LAG 等带 OVER 的写法。
 计算字段助手不能提议含 OVER 的字段公式。IGNORE NULLS 等变体按目标版本和兼容条件核对。
 
+{{shared:pg/ranking}}
+
 ### CUME_DIST
 
 - `CUME_DIST()` → DOUBLE PRECISION。计算相对排名或累计分布，按分区分别计算。示例 `CUME_DIST() OVER (PARTITION BY shop_id ORDER BY amount DESC)`。
@@ -15,7 +17,7 @@
 
 ### DENSE_RANK
 
-- `DENSE_RANK()` → BIGINT。同值并列后紧接下一名。金额为 15、15、9，降序名次为 1、1、2。示例 `DENSE_RANK() OVER (PARTITION BY shop_id ORDER BY amount DESC)`。
+- `DENSE_RANK()` → BIGINT。金额为 15、15、9，降序名次为 1、1、2。示例 `DENSE_RANK() OVER (PARTITION BY shop_id ORDER BY amount DESC)`。
 
 ### FIRST_VALUE
 
@@ -27,7 +29,9 @@
 
 ### LAG
 
-- `LAG(value any [, offset integer [, default any ]]) / LAG(value any ignore|respect nulls [, offset integer [, default any ]]) / LAG(value any [, offset integer [, default any ]]) ignore|respect nulls` → 同输入类型。向前偏移，越过分区边界取缺省值。 例如 `LAG(amount, 1, 0) OVER (ORDER BY order_id)`。
+- `LAG(value any [, offset integer [, default any ]]) / LAG(value any ignore|respect nulls [, offset integer [, default any ]]) / LAG(value any [, offset integer [, default any ]]) ignore|respect nulls` → 同输入类型。
+
+{{shared:pg/lag-lead}}
 
 ### LAST_VALUE
 
@@ -35,7 +39,7 @@
 
 ### LEAD
 
-- `LEAD(value any [, offset integer [, default any ]]) / LEAD(value any ignore|respect nulls [, offset integer [, default any ]]) / LEAD(value any [, offset integer [, default any ]]) ignore|respect nulls` → 同输入类型。向后偏移，越过分区边界取缺省值。 例如 `LEAD(amount) OVER (ORDER BY order_id)`。
+- `LEAD(value any [, offset integer [, default any ]]) / LEAD(value any ignore|respect nulls [, offset integer [, default any ]]) / LEAD(value any [, offset integer [, default any ]]) ignore|respect nulls` → 同输入类型。例如 `LEAD(amount) OVER (ORDER BY order_id)`。
 
 ### NTH_VALUE
 
@@ -51,7 +55,7 @@
 
 ### RANK
 
-- `RANK()` → BIGINT。同值并列后跳号。金额为 15、15、9，降序名次为 1、1、3。示例 `RANK() OVER (PARTITION BY shop_id ORDER BY amount DESC)`。
+- `RANK()` → BIGINT。金额为 15、15、9，降序名次为 1、1、3。示例 `RANK() OVER (PARTITION BY shop_id ORDER BY amount DESC)`。
 
 ### RATIO_TO_REPORT
 
@@ -59,4 +63,4 @@
 
 ### ROW_NUMBER
 
-- `ROW_NUMBER()` → BIGINT。为每个分区逐行编号。若只留最新一笔，在日期之后再用唯一订单号打破平局。示例 `ROW_NUMBER() OVER (PARTITION BY shop_id ORDER BY amount DESC)`。
+- `ROW_NUMBER()` → BIGINT。示例 `ROW_NUMBER() OVER (PARTITION BY shop_id ORDER BY amount DESC)`。

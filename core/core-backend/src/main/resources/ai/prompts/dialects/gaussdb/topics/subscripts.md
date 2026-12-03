@@ -2,9 +2,9 @@
 
 > 按指定维度返回有效下标时读。
 
-例如 `SELECT * FROM generate_subscripts(ARRAY[3,6],1)` 返回 1、2。
+{{shared:pg/subscripts}}
 
 ### generate_subscripts
 
-- `generate_subscripts(array anyarray, dim int)` → setof int。列出指定维度的真实下标，适用于下界不为 1 的数组。
-- `generate_subscripts(array anyarray, dim int, reverse boolean)` → setof int。列出指定维度的真实下标，适用于下界不为 1 的数组。
+- `generate_subscripts(array anyarray, dim int)` → setof int。
+- `generate_subscripts(array anyarray, dim int, reverse boolean)` → setof int。

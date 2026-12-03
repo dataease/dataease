@@ -16,15 +16,8 @@ SELECT period, total,
 FROM monthly ORDER BY period
 ```
 
-有并列值时，`RANK` 会跳号，`DENSE_RANK` 连续排名。每组只选一条用 `ROW_NUMBER() OVER (PARTITION BY shop_id ORDER BY sold DESC, order_id DESC)`，然后在外层筛选等于 1。窗口 ORDER BY 写字段名，单写数字会被当作常量。时间戳带时区时先确定报表时区，再确定自然月边界。
+窗口 ORDER BY 写字段名，单写数字会被当作常量。时间戳带时区时先确定报表时区，再确定自然月边界。
 
-按同一金额排序并逐行累计时，用以下窗口表达式。
+{{shared:pg/ranking}}
 
-```sql
-SUM(amount) OVER (ORDER BY amount, order_id
-                  ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
-```
-
-order_id 需能确定并列行的先后。对 10、10、25 三笔，逐行累计为 10、20、45。
-只写 ORDER BY amount 的默认帧得到 20、20、45。
-窗口放在数据集原生 SQL，计算字段助手的普通 SUM 指标按图表粒度聚合。
+{{shared:pg/running-total}}

@@ -105,6 +105,8 @@ PostgreSQL 16 起可按指定时区或会话时区对 timestamptz 增减 interva
 
 ## date_part
 
+{{shared:pg/date-part}}
+
 提取字段。PostgreSQL 14 起 EXTRACT 返回 numeric，早期版本返回 double precision。
 date_part 返回 double precision。
 

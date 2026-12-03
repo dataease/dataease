@@ -2,14 +2,17 @@
 
 > 空值补零、混合空值求最大最小值，或核对 COALESCE、NULLIF、NVL、IFNULL 的模式和结果类型时读。
 
-DataEase 直连默认优先 PostgreSQL 写法，已知或未知实例模式均从 COALESCE、NULLIF、CASE 起草。
-若 PostgreSQL 写法及其等价表达式都无法满足要求，再按已确认的实例模式尝试专用语法。
-例如用 `CAST(sales AS numeric) / NULLIF(units, 0)` 计算比率，3 除以 2 得 1.5，零分母得 SQL NULL。
-处理空字符串还要核对当前实例如何解释空串。计算字段只使用编辑器列出的函数并绑定数据集字段。
+{{shared:pg/postgresql-first}}
+
+{{shared:pg/nulls-ratio}}
+
+{{shared:pg/amount}}
+
+按条件分支先用 CASE。分子已具有所需的小数精度时，可直接用 `sales / NULLIF(units, 0)`。处理空字符串还要核对当前实例如何解释空串。例如 openGauss 5.0.0 A 模式实测，空 varchar 视作 SQL NULL。
 
 ### coalesce
 
-- `coalesce(expr1, expr2, ..., exprn)` 从左到右取第一个非 NULL 值。 例如 `COALESCE(discount, 0)`。
+- `coalesce(expr1, expr2, ..., exprn)`
 
 ### decode
 
@@ -55,7 +58,7 @@ DataEase 直连默认优先 PostgreSQL 写法，已知或未知实例模式均�
 
 ### nullif
 
-- `nullif(expr1, expr2)` 相等时返回 NULL。 例如 `sales / NULLIF(units, 0)` 处理零分母。
+- `nullif(expr1, expr2)`
 
 ### nvl
 

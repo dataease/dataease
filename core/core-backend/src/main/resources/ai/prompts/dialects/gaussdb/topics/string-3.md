@@ -2,8 +2,9 @@
 
 > 做字符串截取、按分隔符拆列、比较字符位置与字节位置时读。
 
-直连优先使用 PostgreSQL 表达式，按字符截取可用 `SUBSTRING('沪A' FROM 2 FOR 1)` 得 A。
-需要字节偏移时再区分输入编码和 SUBSTRB 的模式条件。计算字段可用 `SUBSTRING([工单代码], 1, 2)` 绑定文本字段。
+{{shared:pg/substring}}
+
+需要字节偏移时再区分输入编码和 SUBSTRB 的模式条件。
 
 ### right
 

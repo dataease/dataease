@@ -163,7 +163,13 @@ sequenceDiagram
 
 在 [内置方言目录](../../core/core-backend/src/main/resources/ai/prompts/dialects) 的 `<执行引擎类型小写>/topics/<id>.md` 新增 UTF-8 文件即可发布一个专题。ID 以小写字母开头，可含小写字母、数字和短横线，最长 96 字符。首个非空行写 `# 标题`（最多 128 字符），下一非空行写 `> 何时读`（单行，最多 384 字符），随后写正文。每篇最多 8 KiB，函数的别名也可通过正文检索。已有按月 SQL 模板使用同方言目录的 `month-bucket.sql` 表达式，日期正文以 `{{month_bucket}}` 引用。
 
-多个产品选用同一篇时，把完整 Markdown 放在 `shared/<id>.md`，选用它的产品在各自的 `topics/<id>.md` 中只写一行 `{{shared}}`。共享正文按当前产品的模板展开。产品已有的 `variants/<版本或兼容级别目录>/<id>.md` 继续覆盖同 ID 的基础专题。未命中版本条件时沿用该产品的基础专题。[字符长度共享正文](../../core/core-backend/src/main/resources/ai/prompts/dialects/shared/string-length.md) · [选用产品和资料基线](../../tests/ai-service/dialect-coverage/README.md#跨数据库复用专题) · [方言回归](../../tests/ai-service/EditorDialectProfileRegression.java)
+多个产品选用同一篇时，把完整 Markdown 放在 `shared/<id>.md`，选用它的产品在各自的 `topics/<id>.md` 中只写一行 `{{shared}}`。
+
+有产品差异时，把共同规则或示例放在 `shared/mysql/<名称>.md` 或 `shared/pg/<名称>.md`。各库保留自己的专题 ID、标题和读取条件，在正文中用独占一行的 `{{shared:组名/名称}}` 引入对应片段，紧接着写本库的限制或补充。不同 ID 的专题可以引用同一段。片段只写可直接阅读的内容，按一层展开。选用范围由各篇的引用决定。修改前搜索引用位置，核对所有使用它的产品。
+
+例如 MySQL、MariaDB、TiDB 和 MongoDB BI 的 `month-bucket.sql` 均写 `{{shared:mysql/month-bucket}}`，共用同一份 SQL 表达式。StarRocks 自己提供月初日期表达式。宿主先组装专题，再按当前产品展开 `{{month_bucket}}`，因此共享段落也能使用各库的年月表达式。
+
+版本或兼容级别命中 `variants/<条件>/<id>.md` 时，使用该版本的同 ID 专题，里面也可引用片段。未命中时沿用产品的基础专题。组装后的完整专题遵守 8 KiB 限制。两个编辑器检索和读取的都是展开结果。插件声明基础方言后也能取得完整专题，仍可用自带专题按 ID 覆盖。[字符长度共享正文](../../core/core-backend/src/main/resources/ai/prompts/dialects/shared/string-length.md) · [选用产品和资料基线](../../tests/ai-service/dialect-coverage/README.md#跨数据库复用专题) · [方言回归](../../tests/ai-service/EditorDialectProfileRegression.java)
 
 专题按离线阅读编写。把函数签名、版本条件和示例结果直接写在正文中。厂商手册链接及核对日期放在运行时资源目录之外的[资料对照表](../../tests/ai-service/dialect-coverage/README.md)。
 

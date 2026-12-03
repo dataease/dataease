@@ -2,7 +2,9 @@
 
 > 判断范围包含、区间重叠或相邻，合并多段范围时读。
 
-无界、空范围和 SQL NULL 各有独立含义。range 并/差要求结果连续。需保留多个区段时先转为 multirange。
+{{shared:pg/range-bounds}}
+
+range 并/差要求结果连续。需保留多个区段时先转为 multirange。
 
 ## &&
 

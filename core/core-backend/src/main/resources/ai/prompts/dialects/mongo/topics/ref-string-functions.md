@@ -2,8 +2,7 @@
 
 > 通过 MongoDB Connector for BI 2.x 的 mongosqld 查询字符长度、字节数、子串、拼接或匹配文本时读。
 
-本篇采用 Connector for BI 2.2 的 SQL 支持清单。BSON 字符串使用 UTF-8，按字符计数用 CHAR_LENGTH 或
-CHARACTER_LENGTH，按字节计数用 LENGTH。版本未知时先确认 mongosqld 的版本及字段到 SQL 文本类型的映射。
+本篇采用 Connector for BI 2.2 的 SQL 支持清单。BSON 字符串使用 UTF-8，版本未知时先确认 mongosqld 的版本及字段到 SQL 文本类型的映射。
 
 ### ASCII()
 
@@ -13,21 +12,9 @@ CHARACTER_LENGTH，按字节计数用 LENGTH。版本未知时先确认 mongosql
 
 示例 `ASCII('Ab')`
 
-### CHARACTER_LENGTH()
+### CHAR_LENGTH()、CHARACTER_LENGTH() 与 LENGTH()
 
-`CHARACTER_LENGTH(str)`
-
-按字符计数，包含多字节字符时可能小于 LENGTH。
-
-示例 `CHARACTER_LENGTH('Ab')`
-
-### CHAR_LENGTH()
-
-`CHAR_LENGTH(str)`
-
-按字符计数，包含多字节字符时可能小于 LENGTH。
-
-示例 `CHAR_LENGTH('Ab')`
+{{shared:mysql/string-length}}
 
 ### CONCAT()
 
@@ -84,14 +71,6 @@ CHARACTER_LENGTH，按字节计数用 LENGTH。版本未知时先确认 mongosql
 返回文本。
 
 示例 `LEFT('abc',2)`
-
-### LENGTH()
-
-`LENGTH(str)`
-
-返回字节数。
-
-示例 `LENGTH('Ab')`
 
 ### LOCATE()
 
