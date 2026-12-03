@@ -6,7 +6,7 @@
 
 ## session_user
 
-返回当前有效角色、会话发起角色或认证身份。CURRENT_ROLE 和 USER 同 CURRENT_USER。SYSTEM_USER 可因认证方式返回 NULL。
+返回会话用户，通常是建立连接的角色。当前执行权限所用的角色见 CURRENT_USER。
 
 - `session_user → name`
 
@@ -30,7 +30,7 @@
 
 ## system_user
 
-返回当前有效角色、会话发起角色或认证身份。CURRENT_ROLE 和 USER 同 CURRENT_USER。SYSTEM_USER 可因认证方式返回 NULL。
+返回认证方法及提交的身份，未进行身份认证时可能为 NULL。
 
 - `system_user → text`
 

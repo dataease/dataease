@@ -2,7 +2,7 @@
 
 > 目标库启用了 pg_freespacemap，需要关系空闲空间估计时读。
 
-需要在本数据库启用 pg_freespacemap 1.2，并可解析扩展所在模式。需要统计权限。空闲空间映射中的值为估计，不实时保证可以插入的字节数。
+需要在本数据库启用 pg_freespacemap 1.2，并可解析扩展所在模式。默认由超级用户或具有 `pg_stat_scan_tables` 权限的角色读取空闲空间映射。空闲空间映射中的值为估计，不实时保证可以插入的字节数。
 
 例如 `SELECT pg_freespace('pg_catalog.pg_class',0)`。结果为第 0 块登记的空闲字节。
 

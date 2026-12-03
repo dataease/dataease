@@ -1,6 +1,6 @@
 # 角色、可见性与系统目录 · txid_visible_in_snapshot 至 运算符与谓词
 
-> 查询数据库对象、权限、会话或服务器状态时读。
+> 核对数据库版本、服务器构建说明、内置 Unicode 版本或事务快照时读。
 
 按当前连接角色解释可见性。对象参数优先显式转 regclass/regtype 等。获取源定义、统计或监控数据可能需要额外角色，记录也可能已被清除。
 
@@ -18,7 +18,7 @@
 
 ## unicode_version
 
-返回内置 Unicode 或 ICU 提供的 Unicode 版本。后者要求构建时带 ICU。
+返回 PostgreSQL 内置的 Unicode 版本。`icu_unicode_version()` 单独报告 ICU 使用的版本。
 
 - `unicode_version() → text`
 
@@ -30,7 +30,7 @@
 
 ## user
 
-返回当前有效角色、会话发起角色或认证身份。CURRENT_ROLE 和 USER 同 CURRENT_USER。SYSTEM_USER 可因认证方式返回 NULL。
+返回有效角色，与 CURRENT_USER 相同。
 
 - `user → name`
 
@@ -38,7 +38,7 @@
 
 ## version
 
-服务器构建版本的文字说明。
+返回服务器构建版本的文字说明。需按数字比较版本时，读取 `current_setting('server_version_num')::integer`。
 
 - `version() → text`
 

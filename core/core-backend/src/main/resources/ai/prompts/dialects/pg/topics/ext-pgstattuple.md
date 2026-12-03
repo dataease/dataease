@@ -2,7 +2,7 @@
 
 > 目标库启用了 pgstattuple，需要表膨胀和索引统计时读。
 
-需要在本数据库启用 pgstattuple 1.5，并可解析扩展所在模式。需要相应权限。精确版扫描关系，近似版可跳过部分页。GIN、HASH 等入口须匹配索引种类。
+需要在本数据库启用 pgstattuple 1.5，并可解析扩展所在模式。默认由超级用户或具有 `pg_stat_scan_tables` 权限的角色执行。精确版扫描关系，近似版可跳过部分页。GIN、HASH 等入口须匹配索引种类。
 
 例如 `SELECT tuple_count FROM pgstattuple('pg_catalog.pg_class'::regclass)`。结果为扫描时发现的活元组数量。
 
