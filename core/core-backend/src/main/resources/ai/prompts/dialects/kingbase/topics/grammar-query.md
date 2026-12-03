@@ -1,6 +1,6 @@
-# query · DUAL表查询 至 递归查询求值
+# KingbaseES V8 子查询、层次查询与行列转换
 
-> 在 KingbaseES V8 查 query 的参数、写法或返回结果时读。
+> 使用 DUAL、子查询、递归查询、PIVOT 行转列或 UNPIVOT 列转行时读。
 
 ### DUAL表查询
 
@@ -8,7 +8,13 @@
 
 ### PIVOT行转列
 
-示例 `SELECT select_list FROM table_expression [ PIVOT aggfunction FOR column... IN (('column_const','column_const'...) [AS alais], ....) ]`
+在支持 V8 手册所列 PIVOT 的模式下，`PIVOT (SUM(amount) FOR channel IN ('web' AS web, 'store' AS store))` 按输入中未参与转换的列分组；若只剩 shop，就按店合计两个渠道。KingbaseES V009R001C010 的 PG 模式实测拒绝该写法。该模式或模式未知时用条件聚合：
+
+```sql
+SELECT shop, SUM(CASE WHEN channel = 'web' THEN amount END) AS web,
+       SUM(CASE WHEN channel = 'store' THEN amount END) AS store
+FROM sales GROUP BY shop
+```
 
 ### SELECT子句（MySQL模式）
 
@@ -16,7 +22,9 @@
 
 ### UNPIVOT列转行
 
-示例 `SELECT select_list FROM table_expression [ UNPIVOT new_column... FOR new_column... IN ((column,...) [AS alais], ....) ]`
+V8 手册中的 `UNPIVOT INCLUDE NULLS (amount FOR channel IN (web AS 'web', store AS 'store'))` 对网店销售额 8、门店销售额 NULL 的输入行输出 web、8 和 store、NULL。默认排除 NULL，仅输出 web、8。
+
+V009R001C010 的 PG 模式实测拒绝 UNPIVOT。该模式或模式未知时可用 `SELECT shop, 'web' AS channel, web AS amount FROM by_shop UNION ALL SELECT shop, 'store', store FROM by_shop` 保留两行。如需排除空值，在外层加 `WHERE amount IS NOT NULL`。
 
 ### 使用子查询
 

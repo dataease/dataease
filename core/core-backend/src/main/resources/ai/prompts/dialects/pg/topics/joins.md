@@ -1,10 +1,10 @@
 # 连接、行来源与抽样
 
-> 组合多表、补齐缺失行、LATERAL、ROWS FROM、WITH ORDINALITY 或 TABLESAMPLE 时读。
+> 组合多表、联表保留缺失行，或使用 LATERAL、ROWS FROM、WITH ORDINALITY、TABLESAMPLE 时读。
 
 FROM 可读取表、视图、只读 CTE、子查询、VALUES 和返回集合的函数。关系别名隐藏原表名。给派生列命名以便引用。普通表含继承子表，`ONLY parent` 限制为父表。TABLE name 是读取所有列的简写。
 
-`a [INNER] JOIN b ON predicate` 保留匹配对。LEFT / RIGHT / FULL [OUTER] JOIN 对缺失一侧补 NULL。过滤右侧可选行的条件放在 LEFT JOIN 的 ON 内，可保留左侧所有行。USING (key) 合并同名键。PG 支持为 USING 的合并列取别名。NATURAL 使用两边所有同名列。显式键能避免新增同名字段改变业务含义。CROSS JOIN 得到笛卡尔积。
+`a [INNER] JOIN b ON predicate` 保留匹配对。LEFT / RIGHT / FULL [OUTER] JOIN 对缺失一侧补 NULL。过滤右侧可选行的条件放在 LEFT JOIN 的 ON 内，可保留左侧所有行。USING (key) 合并同名键。PostgreSQL 14 起可以用 `USING (key) AS k` 限定合并列，如 `k.key`；版本未知时写普通 USING。NATURAL 使用两边所有同名列。显式键能避免新增同名字段改变业务含义。CROSS JOIN 得到笛卡尔积。
 
 ```sql
 SELECT o.id, d.code, d.pos
