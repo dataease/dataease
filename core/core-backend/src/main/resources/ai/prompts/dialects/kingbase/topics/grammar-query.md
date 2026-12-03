@@ -8,7 +8,7 @@
 
 ### PIVOT行转列
 
-在支持 V8 手册所列 PIVOT 的模式下，`PIVOT (SUM(amount) FOR channel IN ('web' AS web, 'store' AS store))` 按输入中未参与转换的列分组；若只剩 shop，就按店合计两个渠道。KingbaseES V009R001C010 的 PG 模式实测拒绝该写法。该模式或模式未知时用条件聚合：
+在所有兼容模式下，固定渠道的行转列首先使用 PostgreSQL 条件聚合，按店合计两个渠道的金额。某店没有对应渠道时，该列为 SQL NULL。
 
 ```sql
 SELECT shop, SUM(CASE WHEN channel = 'web' THEN amount END) AS web,
@@ -16,15 +16,17 @@ SELECT shop, SUM(CASE WHEN channel = 'web' THEN amount END) AS web,
 FROM sales GROUP BY shop
 ```
 
+仅当 PostgreSQL 写法无法满足需求、且确认版本和模式支持时，可尝试 `PIVOT (SUM(amount) FOR channel IN ('web' AS web, 'store' AS store))`。它按输入中未参与转换的列分组。V009R001C010 的 PG 模式实测拒绝此语法。
+
 ### SELECT子句（MySQL模式）
 
 示例 `SELECT 字段值/列名 [as] 'alias'`
 
 ### UNPIVOT列转行
 
-V8 手册中的 `UNPIVOT INCLUDE NULLS (amount FOR channel IN (web AS 'web', store AS 'store'))` 对网店销售额 8、门店销售额 NULL 的输入行输出 web、8 和 store、NULL。默认排除 NULL，仅输出 web、8。
+固定渠道的列转行首先使用 `SELECT shop, 'web' AS channel, web AS amount FROM by_shop UNION ALL SELECT shop, 'store', store FROM by_shop`。网店销售额 8、门店销售额 NULL 的一行输入会输出 web、8 和 store、NULL。需要排除空值时，在外层加 `WHERE amount IS NOT NULL`。
 
-V009R001C010 的 PG 模式实测拒绝 UNPIVOT。该模式或模式未知时可用 `SELECT shop, 'web' AS channel, web AS amount FROM by_shop UNION ALL SELECT shop, 'store', store FROM by_shop` 保留两行。如需排除空值，在外层加 `WHERE amount IS NOT NULL`。
+若 PostgreSQL 写法仍无法满足需求，且已确认版本和模式支持，可使用 V8 的 `UNPIVOT INCLUDE NULLS (amount FOR channel IN (web AS 'web', store AS 'store'))`。省略 INCLUDE NULLS 时只输出 web、8。V009R001C010 的 PG 模式实测拒绝 UNPIVOT。
 
 ### 使用子查询
 

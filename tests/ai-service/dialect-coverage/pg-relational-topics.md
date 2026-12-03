@@ -23,7 +23,7 @@
 | `identifiers` | 补“物理字段”检索，按元数据逐段引用名称。未引用名称的解析取决于实例兼容设置。[KingbaseES 资料基线](kingbase-guide.md) |
 | `grouping-and-joins` | 补“联表”检索。PG 兼容模式的集合运算按可合并类型组合结果，LEFT JOIN 后用 WHERE 要求右侧非空会丢掉未匹配行。[查询与子查询](https://help.kingbase.com.cn/v8/development/sql-plsql/sql/SQL_Queries_and_Subqueries.html) |
 | `pagination` | 补 DISTINCT ON 的组内顺序、FETCH ONLY 和保留前 N 行并列的 RANK 筛选。ROWNUM 在取行时赋值，需单独核对目标模式。[V8 SELECT](https://help.kingbase.com.cn/v8/development/sql-plsql/sql/SQL_Statements_10.html) · [ROWNUM](https://help.kingbase.com.cn/v8/development/sql-plsql/sql/pseudocolumns.html) |
-| `grammar-query` | 区分 V8 手册中的 PIVOT 隐式分组、UNPIVOT 默认排除空值，与 V009R001C010 PG 模式实际可用的条件聚合、UNION ALL。还收录 DUAL、层次递归、查询排序和 MySQL 模式的列别名。[查询与行列转换](https://help.kingbase.com.cn/v8/development/sql-plsql/sql/SQL_Queries_and_Subqueries.html#pivot) |
+| `grammar-query` | 所有模式优先用条件聚合和 UNION ALL。V8 专用 PIVOT 隐式分组，UNPIVOT 默认排除空值，V009R001C010 PG 模式实测拒绝两者。还收录 DUAL、层次递归、查询排序和 MySQL 模式的列别名。[查询与行列转换](https://help.kingbase.com.cn/v8/development/sql-plsql/sql/SQL_Queries_and_Subqueries.html#pivot) |
 
 ## GaussDB 集中式 V2.0-8.x
 
@@ -33,7 +33,7 @@
 | `select` | 补“联表”检索。左表的未匹配行影响 COUNT(*) 和 COUNT(右表键) 的结果；集合差可写 EXCEPT 或 MINUS。[连接查询](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-1704.html) · [复合查询](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-1707.html) |
 | `pagination` | 补边界并列时的 RANK 和 ROWNUM 的下界限制。集中式手册列出的 FETCH 结尾是 ONLY。ROWNUM > 2 不能用于跳过前两行。[SELECT 综合语法](https://support.huaweicloud.com/intl/zh-cn/centralized-devg-v8-gaussdb/gaussdb-42-0681.html) · [ROWNUM](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0425.html) |
 | `select-clauses` | 补“每组首行”检索。DISTINCT ON 的排序最左项匹配分组键，另加时间和唯一号确定组内首选。分组集合、CTE、窗口和采样各自保留集中式 SELECT 的适用条件。[SELECT 综合语法](https://support.huaweicloud.com/intl/zh-cn/centralized-devg-v8-gaussdb/gaussdb-42-0681.html) |
-| `advanced` | 保留。树的兄弟排序、已知物理分区名、PIVOT / UNPIVOT 固定列与表函数的调用条件不同。[SELECT 综合语法](https://support.huaweicloud.com/intl/zh-cn/centralized-devg-v8-gaussdb/gaussdb-42-0681.html) |
+| `advanced` | 修订。树查询优先 WITH RECURSIVE，固定渠道的行列转换优先条件聚合和 UNION ALL。另说明兄弟排序、按名查询物理分区与专用行列转换的适用条件。[SELECT 综合语法](https://support.huaweicloud.com/intl/zh-cn/centralized-devg-v8-gaussdb/gaussdb-42-0681.html) |
 | `hierarchy` | 保留。CONNECT_BY_ROOT 读取根节点值，SYS_CONNECT_BY_PATH 返回沿路拼接的文本，均依赖层次查询。[层次递归函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0406.html) |
 | `series` | 修正三个 generate_series 重载的参数与结果。interval 步长按起止时间的类型保留时区，NULL 输入产生零行。另含按名称返回函数 OID 的产品专有函数。[序列号生成函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2048.html) |
 
@@ -48,3 +48,5 @@
 | 集合返回函数 | PG 17.12 和 openGauss 5.0.0 A 模式，09:00 到 10:00 以 30 分钟为步长返回三行。两个环境的带时区重载都返回 timestamp with time zone，NULL 起点与步长方向相反分别得到零行。PG 第四参指定 America/New_York，以一天步长跨越夏令时结束时，对应 UTC 时刻依次为 16:00、17:00、17:00。 |
 
 正式 SQL 与计算字段场景均能按本库 ID 检索并读取专题。排序、分页、联表和表函数的 SQL 示范作用于整个查询，计算字段通过自身的公式清单绑定字段。PostgreSQL 的三个扩展示例沿用 17.12 扩展库验收。KingbaseES 资料版本为 V8，实测版本为 V9；商业 GaussDB 集中式 8.x 的实库结果仍待补录。[PG 17.12 实测范围](pg-17.12.md) · [KingbaseES 模式对照](kingbase-guide.md) · [GaussDB 资料与验证边界](gaussdb.md)
+
+KingbaseES V009R001C010 的 PG、SQL Server 两种模式和 openGauss 5.0.0 A 模式均通过了相同的固定渠道样例。条件聚合得到 web 合计 12、store 合计 3。用 UNION ALL 拆列得到 web 为 8、store 为 SQL NULL，加外层空值筛选后只剩 web 一行。
