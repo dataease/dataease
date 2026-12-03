@@ -16,7 +16,7 @@ SELECT COUNT(*) FROM orders AS OF TIMESTAMP
 以下查询对合成值返回物理时刻的 Unix 秒数 1、逻辑计数 7。
 历史时间点查询是 SQL 语法，计算字段只取当前记录允许的表达式。
 
-```sql
+~~~sql
 SELECT UNIX_TIMESTAMP(TIDB_PARSE_TSO(262144007)),
        TIDB_PARSE_TSO_LOGICAL(262144007)
-```
+~~~
