@@ -1,6 +1,8 @@
 # GaussDB 字符处理（right 至 vsize）
 
-> 查找和截取文本、分隔符拆列、按字符或字节计长、正则匹配时读。
+> 做字符串截取、按分隔符拆列、比较字符位置与字节位置时读。
+
+直连优先使用 PostgreSQL 表达式，按字符截取可用 `SUBSTRING('沪A' FROM 2 FOR 1)` 得 A。需要字节偏移时再区分输入编码和 SUBSTRB 的模式条件。计算字段可用 `SUBSTRING([工单代码], 1, 2)` 绑定文本字段。
 
 ### right
 
@@ -46,7 +48,7 @@
 
 ### strpos
 
-- `strpos(string, substring)` → int。在文本中定位匹配串，核对起始位置、出现次数以及返回 0 的未命中情况。
+- `strpos(string, substring)` → int。返回首次出现的字符位置，从 1 起计，未命中返回 0。
 
 ### substr
 

@@ -1,6 +1,6 @@
 # 全文检索与相关度的运算符重载
 
-> 按符号和左右操作数类型选择全文检索与相关度操作符时读。
+> 用全文检索操作符匹配词元、组合 tsquery 或要求两个词相邻时读。
 
 显式指定文本搜索配置可固定分词行为。例如 `to_tsvector('simple','red pen') @@ plainto_tsquery('simple','pen')` 为 true。
 

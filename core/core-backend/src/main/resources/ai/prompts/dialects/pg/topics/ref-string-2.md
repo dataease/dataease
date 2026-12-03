@@ -1,8 +1,8 @@
 # 文本与正则函数 · position 至 repeat
 
-> 查找、拼接、规范化、替换或拆分文本时读。
+> 按字符查找位置、正则提取首个或全部匹配、计数或替换时读。
 
-字符位置从 1 起计。长度、编码字节与显示宽度各自不同。默认排序规则 en_US.utf8，实际库的编码、排序规则决定大小写与比较。
+POSITION 按字符从 1 起计。正则函数需区分标量与集合结果；涉及大小写的匹配还需核对表达式所用的排序规则。REGEXP_COUNT、REGEXP_INSTR、REGEXP_LIKE 和 REGEXP_SUBSTR 从 PostgreSQL 15 起提供；版本未知时先核对目标库支持的签名。
 
 ## position
 
@@ -102,7 +102,7 @@
 
 ## regexp_match
 
-取匹配的捕获组 text[]。前者取首个，后者返回集合并支持 g 标志。
+只取第一处匹配的文本数组，有捕获组时返回各组，无匹配时返回 SQL NULL。
 
 - `regexp_match(string text, pattern text [, flags text ]) → text[]`
 
@@ -115,7 +115,7 @@
 
 ## regexp_matches
 
-取匹配的捕获组 text[]。前者取首个，后者返回集合并支持 g 标志。
+返回匹配数组的集合，g 标志返回所有匹配，无匹配时为零行。比如 a1a2 用模式 a[0-9] 加 g 得两行。需要保持原行数的标量公式不能直接使用这个集合函数。
 
 - `regexp_matches(string text, pattern text [, flags text ]) → setof text[]`
 

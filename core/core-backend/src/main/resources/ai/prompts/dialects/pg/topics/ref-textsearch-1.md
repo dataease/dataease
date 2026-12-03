@@ -1,8 +1,8 @@
 # 全文检索与相关度 · array_to_tsvector 至 ts_delete
 
-> 分词、检索、权重、短语或匹配评分时读。
+> 做全文分词、选择词典配置、构造查询和词元向量或设置权重时读。
 
-显式指定文本搜索配置可固定分词行为。例如 `to_tsvector('simple','red pen') @@ plainto_tsquery('simple','pen')` 为 true。
+显式指定文本搜索配置可固定分词行为。例如 `to_tsvector('simple','red pen') @@ plainto_tsquery('simple','pen red')` 为 true，查询 blue 为 false。NULL 文档的向量为 NULL，WHERE 会滤掉这行。
 
 ## array_to_tsvector
 
