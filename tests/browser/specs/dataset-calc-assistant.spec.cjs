@@ -308,7 +308,7 @@ test("an unsaved SQL node supplies its output fields for a formula draft", async
   const drawer = page.locator(".calc-field-drawer");
   await drawer.getByRole("button", { name: "计算字段助手" }).click();
   await ask(drawer.getByRole("complementary"), "订单 id 加一");
-  const draft = state.opens[0].calcField.dataset;
+  const { dataset: draft, sqlOutputEvidence } = state.opens[0].calcField;
   expect(draft.id).toBeNull();
   const [node] = draft.union;
   expect(node.currentDs.type).toBe("sql");
@@ -316,9 +316,12 @@ test("an unsaved SQL node supplies its output fields for a formula draft", async
     Buffer.from(JSON.parse(node.currentDs.info).sql, "base64").toString()
   ).toBe(query);
   expect(node.currentDsFields.map((field) => field.originName)).toEqual(["id"]);
-  expect(node.sqlOutputEvidence).toEqual({
-    columns: [{ name: "id", type: "BIGINT", extractedType: 2 }],
-    token: "fixture-sql-output",
+  expect(node.sqlOutputEvidence).toBeUndefined();
+  expect(sqlOutputEvidence).toEqual({
+    [node.currentDs.id]: {
+      columns: [{ name: "id", type: "BIGINT", extractedType: 2 }],
+      token: "fixture-sql-output",
+    },
   });
   await expect(drawer.locator(".suggestion-heading")).toContainText(
     "公式尚未校验。应用到草稿后，请点击「校验」。"
@@ -339,6 +342,7 @@ test("an unsaved SQL node supplies its output fields for a formula draft", async
     previews: baseline.previews + 1,
   });
   const preview = await page.evaluate(() => window.previewRequests.at(-1));
+  expect(preview.sqlOutputEvidence).toBeUndefined();
   expect(preview.union[0].sqlOutputEvidence).toBeUndefined();
   expect(
     preview.allFields.find((field) => field.id === preview.previewFieldId)

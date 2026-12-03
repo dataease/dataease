@@ -579,7 +579,9 @@ public final class ToolConversationRegression {
             var fieldServer = new io.dataease.dataset.server.DatasetDataServer();
             org.springframework.test.util.ReflectionTestUtils.setField(fieldServer, "datasetDataManage", fieldLookup);
             org.springframework.test.util.ReflectionTestUtils.setField(fieldServer, "sqlOutputProof", sqlOutputProof);
-            calculated.verifyDraftOutput(mvc, MockMvcBuilders.standaloneSetup(fieldServer).build(), mode, sent, fieldLookups,
+            var fieldMvc = MockMvcBuilders.standaloneSetup(fieldServer)
+                    .setControllerAdvice(new io.dataease.exception.GlobalExceptionHandler()).build();
+            calculated.verifyDraftOutput(mvc, fieldMvc, mode, sent, fieldLookups,
                     sourceRevision, firstResourceAllowed, outputWorkspace);
             databaseVersions.verify(mvc, calculated, sent, sourceRevision, firstResourceAllowed);
             DatasetSqlBatchRegression.verify(mvc, mode, sent, reads, toolEntered, toolRelease);

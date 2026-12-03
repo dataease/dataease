@@ -954,7 +954,9 @@ const openSingleSqlRefresh = async (page, suffix = "") => {
   await page.getByRole("button", { name: "保存合成 SQL", exact: true }).click();
   await expect
     .poll(() => page.evaluate(() => window.pendingFields?.length))
-    .toBe(2);
+    .toBe(3);
+  // Type detection starts on save, before the close refresh and detail watcher.
+  await page.evaluate(() => window.pendingFields.shift()());
 };
 
 const releaseFields = async (page, index) => {
@@ -987,6 +989,35 @@ test("SQL refresh cannot overwrite a newer inline field selection", async ({
     )
   ).toEqual(["orders_name"]);
   expect(errors).toEqual([]);
+});
+
+test("SQL refresh cannot apply output from the previous query mode", async ({
+  page,
+}) => {
+  await openSingleSqlRefresh(page);
+  await page.locator(".table-list .ed-switch").click();
+  await expect
+    .poll(() => page.evaluate(() => window.pendingFields.length))
+    .toBe(3);
+  expect(
+    await page.evaluate(() =>
+      window.fieldRequestDetails.slice(-3).map(({ isCross }) => isCross)
+    )
+  ).toEqual([false, false, true]);
+  await releaseFields(page, 2);
+  const extra = page.locator(".node-fields .ed-table__body tr").last();
+  await expect(extra).toContainText("orders_extra");
+  await expect(extra.getByRole("checkbox")).not.toBeChecked();
+
+  await releaseFields(page, 0);
+  await releaseFields(page, 1);
+  await page.getByRole("button", { name: "下一步，数据处理" }).click();
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.saved?.allFields.map((field) => field.originName))
+    )
+    .toEqual(["orders_id", "orders_name"]);
 });
 
 test("SQL refresh ignores a node deleted before the response returns", async ({

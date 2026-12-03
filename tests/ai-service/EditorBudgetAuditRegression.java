@@ -24,7 +24,14 @@ final class EditorBudgetAuditRegression {
         boolean first = !"tool".equals(last.path("role").asText());
         if (last.path("content").asText().contains("previousAttemptDiagnostics"))
             return frame(Map.of("content", "This is the new answer."), "stop");
-        if (messages.toString().contains("probe-saved-candidate") || messages.toString().contains("probe-keep-two")) {
+        boolean followupLookup = messages.toString().contains("probe-candidate-then-lookup");
+        boolean malformedProposal = messages.toString().contains("probe-candidate-then-malformed");
+        if (!first && followupLookup)
+            return call("followup-lookup", "list_dialect_topics", JSON.writeValueAsString(Map.of("query", "ABS", "offset", "0")));
+        if (!first && malformedProposal)
+            return call("malformed-proposal", request.path("tools").findValuesAsText("name").contains("propose_calc_field")
+                    ? "propose_calc_field" : "propose_sql", "{}");
+        if (followupLookup || malformedProposal || messages.toString().contains("probe-saved-candidate") || messages.toString().contains("probe-keep-two")) {
             boolean calc = request.path("tools").findValuesAsText("name").contains("propose_calc_field");
             boolean invalid = !first && messages.toString().contains("probe-saved-candidate");
             String identity = first ? "candidate-a" : "candidate-b";
@@ -80,20 +87,21 @@ final class EditorBudgetAuditRegression {
                     mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
                 }
             }
-            for (boolean calc : List.of(false, true)) {
+            for (boolean calc : List.of(false, true)) for (String probe : List.of(
+                    "probe-saved-candidate", "probe-candidate-then-lookup", "probe-candidate-then-malformed")) {
                 String opening = calc ? CalcFieldRegression.opening() : JSON.writeValueAsString(Map.of(
                         "scene", "dataset-sql", "resourceId", "11", "editorId", "sql-saved", "sql", "SELECT 1"));
                 var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType("application/json").content(opening))
                         .andReturn().getResponse().getContentAsByteArray());
                 try {
                     sends.clear();
-                    var run = start(mvc, session, "probe-saved-candidate");
+                    var run = start(mvc, session, probe);
                     var page = terminal(mvc, run);
                     var events = page.path("events");
                     var last = events.get(events.size() - 1);
                     if (!"FAILED".equals(page.path("status").asText()) || !"step_limit".equals(last.path("error").asText())
                             || sends.size() != 2 || last.path("modelRequests").asInt() != 2)
-                        throw new AssertionError("Expected a real quota failure after two model sends: " + page);
+                        throw new AssertionError(probe + " expected a quota failure after two model sends: " + page);
                     var candidates = page.path("suggestions");
                     if (candidates.size() != 1 || !candidates.get(0).hasNonNull("candidateId"))
                         throw new AssertionError("The earlier applicable candidate must survive the quota failure: " + page);
@@ -105,7 +113,7 @@ final class EditorBudgetAuditRegression {
                             : !"SELECT ID FROM AI_PROBE".equals(result.path("sql").asText()) || !"AI_PROBE".equals(result.at("/evidence/0/table").asText())))
                         throw new AssertionError("Application must return the preserved candidate: " + result);
                     System.out.println("PASS " + (calc ? "calc-field" : "dataset-sql")
-                            + " valid suggestion then invalid rewrite: candidate applied after step_limit, actual requests=2");
+                            + " " + probe + ": candidate applied after step_limit, actual requests=2");
                 } finally {
                     mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
                 }

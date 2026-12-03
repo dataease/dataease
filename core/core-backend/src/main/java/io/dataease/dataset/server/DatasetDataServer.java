@@ -40,7 +40,7 @@ public class DatasetDataServer implements DatasetDataApi {
 
     @Override
     public SqlOutputFields sqlOutputFields(DatasetTableDTO table) throws Exception {
-        if (!"sql".equalsIgnoreCase(table.getType())) {
+        if (table == null || !"sql".equalsIgnoreCase(table.getType()) || table.getIsCross() == null) {
             throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
         var scope = sqlOutputProof.capture(table);

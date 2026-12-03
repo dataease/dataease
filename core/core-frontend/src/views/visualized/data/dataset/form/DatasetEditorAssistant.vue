@@ -330,6 +330,10 @@ const turnSuggestions = (turn: Turn) => {
   }
   return suggestions
 }
+const singleSqlSuggestion = (turn: Turn) => {
+  const suggestions = turnSuggestions(turn)
+  if (suggestions.length === 1 && suggestions[0].sql) return suggestions[0]
+}
 const primarySuggestion = (turn?: Turn) =>
   turn && (suggestionText(turn.result) ? turn.result : turn.suggestions?.at(-1))
 const suggestionSource = (
@@ -452,10 +456,17 @@ const chooseBasis = (inputText: string, selection?: BasisSource) => {
     (requested !== undefined ||
       (turn.session?.resourceId === props.resourceId && turn.draftRevision === revision))
   ) {
+    const source = suggestionSource(turn, index, result)
     return {
       label: suggestionLabel(turn, index, result),
       sql,
-      prior: { turn, result }
+      prior: {
+        turn,
+        result,
+        source,
+        number,
+        candidateNumber: typeof source === 'string' ? alternate : undefined
+      }
     }
   }
   const draft = props.readDraft()
@@ -473,11 +484,15 @@ const referenceHint = computed(() => {
 })
 const referenceOrigin = computed(() => {
   const basis = currentBasis.value
-  const index = basis?.prior
-    ? turns.value.indexOf(basis.prior.turn)
-    : (basis?.frozenBasis?.number ?? 0) - 1
-  const turn = turns.value[index]
-  const source = basis?.prior ? suggestionSource(turn, index, basis.prior.result) : index + 1
+  if (basis?.prior)
+    return {
+      numberLabel: suggestionNumber(basis.prior.source),
+      questionId: basis.prior.turn.questionId
+    }
+  const { number, candidateNumber } = basis?.frozenBasis ?? {}
+  if (!number) return
+  const turn = turns.value[number - 1]
+  const source = candidateNumber ? (`${number}.${candidateNumber}` as const) : number
   return turn && { numberLabel: suggestionNumber(source), questionId: turn.questionId }
 })
 const suggestionOptions = computed(() =>
@@ -517,18 +532,15 @@ watch(
 const calcScope = (draft?: AiCalcFieldDraft) => {
   if (!draft) return undefined
   const { allFields, ...dataset } = draft.dataset
-  return JSON.stringify(
-    [
-      draft.fieldId,
-      dataset,
-      allFields.map(field =>
-        field.id === draft.fieldId
-          ? { id: field.id, params: field.params, type: draft.preserveType ? field.deType : null }
-          : field
-      )
-    ],
-    (key, value) => (key === 'sqlOutputEvidence' ? undefined : value)
-  )
+  return JSON.stringify([
+    draft.fieldId,
+    dataset,
+    allFields.map(field =>
+      field.id === draft.fieldId
+        ? { id: field.id, params: field.params, type: draft.preserveType ? field.deType : null }
+        : field
+    )
+  ])
 }
 const checkedSuggestion = async (
   turn: Turn,
@@ -747,7 +759,8 @@ const send = async () => {
       : basis.sql
       ? 'DRAFT'
       : 'NONE',
-    number: basis.prior ? turns.value.indexOf(basis.prior.turn) + 1 : undefined,
+    number: basis.prior?.number,
+    candidateNumber: basis.prior?.candidateNumber,
     matchesDraft: draft === basis.sql
   }
   const token = version
@@ -1165,7 +1178,10 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           {{ tr('technical_retries') }} {{ turn.recovery.technicalRetries }} ·
           {{ tr('corrections') }} {{ turn.recovery.corrections }}
         </p>
-        <div v-if="turn.baseSql.trim() || turn.process.entries.length" class="answer-details">
+        <div
+          v-if="turn.baseSql.trim() || turn.process.entries.length || singleSqlSuggestion(turn)"
+          class="answer-details"
+        >
           <details v-if="turn.baseSql.trim()" class="generation-basis">
             <summary :title="turn.basis">{{ tr('generated_from') }} · {{ turn.basis }}</summary>
             <div class="basis-snapshot">
@@ -1192,6 +1208,10 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
             @update:open="turn.process.open = $event"
             @detail-error="error => accessLost(error) && fail(error)"
           />
+          <AssistantSqlEvidence
+            v-if="singleSqlSuggestion(turn)"
+            :tables="singleSqlSuggestion(turn)?.evidence"
+          />
         </div>
         <AssistantAnswer
           v-if="turn.answer"
@@ -1217,6 +1237,10 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           :key="result.candidateId ?? 'final'"
           class="suggestion"
         >
+          <AssistantSqlEvidence
+            v-if="result.sql && turnSuggestions(turn).length > 1"
+            :tables="result.evidence"
+          />
           <div class="suggestion-code">
             <div class="suggestion-heading">
               <strong class="suggestion-title">{{ suggestionLabel(turn, index, result) }}</strong>
@@ -1231,7 +1255,6 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
               :class="{ 'formula-preview': result.calcField }"
             ><code>{{ suggestionText(result) }}</code></pre>
           </div>
-          <AssistantSqlEvidence v-if="result.sql" :tables="result.evidence" />
           <div class="suggestion-actions">
             <el-button
               type="primary"

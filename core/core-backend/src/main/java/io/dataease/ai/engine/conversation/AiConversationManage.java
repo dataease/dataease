@@ -98,6 +98,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     private static final int INLINE_TOOL_RESULT_BYTES = 2048;
     private static final long LEASE_MILLIS = 15000;
     private static final long EDITOR_GRACE_MILLIS = 30000;
+    private record ConfirmedSuggestion(String id, int modelRequest) {}
     private static final class Run {
         final State state;
         final Task task;
@@ -114,7 +115,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         AiConversationScene.ToolExecution tools;
         // Only successful calls contribute to the formal recommendation; raw bindings stay server-side.
         final List<Tool> resultTools = new ArrayList<>();
-        final Map<Result, String> suggestions = new LinkedHashMap<>();
+        final Map<Result, ConfirmedSuggestion> suggestions = new LinkedHashMap<>();
         final Map<Long, Tool> deferredTools = new HashMap<>();
         final Map<String, AiConversationScene.HistoricalStep> steps = new LinkedHashMap<>();
         int toolSteps;
@@ -671,7 +672,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 run.events.stream().filter(event -> event.sequence() > after).toList(), run.result, run.task.id, run.attemptId, run.attemptNumber,
                 run.sourceAttemptId, retryEligible(run), recoveryProgress(run), run.metering,
                 "RUNNING".equals(run.status) ? List.of() : run.suggestions.entrySet().stream()
-                        .map(entry -> visibleSuggestion(entry.getKey(), entry.getValue())).toList());
+                        .map(entry -> visibleSuggestion(entry.getKey(), entry.getValue().id())).toList());
     }
     private Result visibleSuggestion(Result result, String candidateId) {
         var field = result.calcField();
@@ -698,9 +699,9 @@ public class AiConversationManage implements AiToolConversationFeature {
             } else {
                 if ("RUNNING".equals(run.status)) throw AiErrors.error("invalid");
                 result = run.suggestions.entrySet().stream()
-                        .filter(entry -> entry.getValue().equals(request.candidateId()))
+                        .filter(entry -> entry.getValue().id().equals(request.candidateId()))
                         .findFirst()
-                        .map(entry -> entry.getKey().asCandidate(entry.getValue(), ""))
+                        .map(entry -> entry.getKey().asCandidate(entry.getValue().id(), ""))
                         .orElseThrow(() -> AiErrors.error("invalid"));
             }
             if (request.targetResourceId() != null && !request.targetResourceId().equals(state.context.resourceId())) {
@@ -741,7 +742,9 @@ public class AiConversationManage implements AiToolConversationFeature {
                 var scene = scene(target.scene());
                 String answer = finalText != null && scene.editorConversation() ? finalText : run.text.toString();
                 var result = scene.result(run.state.context, answer, run.resultTools, target.editorId(), target.draftVersion());
-                if (source == AnswerSource.REQUEST_LIMIT && !scene.applicable(result)) {
+                var confirmed = run.suggestions.get(result.asCandidate(null, ""));
+                if (source == AnswerSource.REQUEST_LIMIT && (!scene.applicable(result) || scene.editorConversation()
+                        && (confirmed == null || confirmed.modelRequest() != run.stream.recovery().usage().modelRequests()))) {
                     terminate(run, "FAILED", "step_limit");
                     return;
                 }
@@ -778,8 +781,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                     run.task.historyVersion = ++run.state.historyVersion;
                 }
                 run.state.turns++;
-                String candidateId = run.suggestions.get(result.asCandidate(null, ""));
-                run.result = candidateId == null ? result : result.asCandidate(candidateId, answer);
+                run.result = confirmed == null ? result : result.asCandidate(confirmed.id(), answer);
                 terminate(run, "COMPLETED", null);
             } catch (RuntimeException failure) { fail(run, failure); }
         }
@@ -845,6 +847,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         if (basis == null || basis.kind() != BasisKind.SUGGESTION) return state.selectedSuggestion;
         var selected = new LinkedHashMap<String, Object>();
         selected.put("number", basis.number());
+        if (basis.candidateNumber() != null) selected.put("candidateNumber", basis.candidateNumber());
         selected.put("resourceId", state.context.resourceId());
         String text = Objects.toString(state.opening.sql(), "");
         // Very large suggestions remain selectable in full as the current basis.
@@ -862,6 +865,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                 if (basis.kind() == null || (basis.kind() == BasisKind.SUGGESTION
                         ? basis.number() == null || basis.number() < 1 || basis.number() > MAX_TURNS : basis.number() != null))
                     throw AiErrors.error("invalid");
+                if (basis.candidateNumber() != null && (basis.kind() != BasisKind.SUGGESTION
+                        || basis.candidateNumber() < 1)) throw AiErrors.error("invalid");
                 envelope.put("generationBasis", basis);
             }
             if (!state.selectedSuggestion.isEmpty() && (basis == null || basis.kind() != BasisKind.NONE))
@@ -1099,7 +1104,9 @@ public class AiConversationManage implements AiToolConversationFeature {
                     toolsAtProposal.add(new Tool(call.id(), call.name(), "SUCCEEDED", arguments, result));
                     var candidate = scene.result(run.state.context, "", toolsAtProposal, target.editorId(), target.draftVersion());
                     if (scene.applicable(candidate)) {
-                        run.suggestions.computeIfAbsent(candidate, ignored -> UUID.randomUUID().toString());
+                        int modelRequest = stream.recovery().usage().modelRequests();
+                        run.suggestions.compute(candidate, (ignored, previous) -> new ConfirmedSuggestion(
+                                previous == null ? UUID.randomUUID().toString() : previous.id(), modelRequest));
                         recorded = true;
                         toolEvent(run, call, "SUCCEEDED", arguments, result, null);
                     }

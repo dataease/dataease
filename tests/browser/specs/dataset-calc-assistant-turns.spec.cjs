@@ -63,9 +63,19 @@ async function serveTurns(page, lifetime = 300000) {
       editorId: opening.editorId,
       draftVersion: "d" + n,
     };
+    const alternateResult =
+      n === 1 && state.initialAlternate
+        ? {
+            ...result,
+            candidateId: "alternate",
+            calcField: { ...result.calcField, expression: state.initialAlternate },
+          }
+        : undefined;
     if (path.endsWith("/check-application")) {
       state.checks.push(sessionId);
-      return reply(result);
+      return reply(
+        request.postDataJSON().candidateId === "alternate" ? alternateResult : result
+      );
     }
     if (path.endsWith("/events")) {
       if (state.beforeResult) await state.beforeResult(n);
@@ -76,7 +86,8 @@ async function serveTurns(page, lifetime = 300000) {
         status: "COMPLETED",
         cursor: 1,
         events: [],
-        result,
+        result: alternateResult ? { ...result, candidateId: "primary" } : result,
+        suggestions: alternateResult ? [alternateResult] : undefined,
       });
       state.replied.push(sessionId);
       return;
@@ -1292,10 +1303,11 @@ test("a definite retry rejection has its own copyable public reason and request 
   expect(denied).not.toContain("执行编号");
 });
 
-test("a clarification after retry keeps the selected suggestion as its basis", async ({
+test("a clarification after retry keeps the selected alternate suggestion as its basis", async ({
   page,
 }) => {
-  await serveTurns(page);
+  const state = await serveTurns(page);
+  state.initialAlternate = manual;
   await page.route("**/e2/events?*", (route) =>
     route.fulfill({
       json: {
@@ -1340,11 +1352,17 @@ test("a clarification after retry keeps the selected suggestion as its basis", a
   await page.goto("/");
   const drawer = await openDrawer(page);
   await ask(drawer, "生成公式");
-  const initial = await completed(drawer, 1);
-  await drawer.locator(".cm-content").fill(manual);
+  const initial = drawer
+    .getByRole("article")
+    .first()
+    .locator(".suggestion")
+    .filter({ hasText: "#1.1" });
+  await drawer.locator(".cm-content").fill(second);
   await button(initial, "基于此建议追问").click();
   await ask(drawer, "计算增长率");
   await button(drawer.getByRole("article").last(), "重试").click();
+  await button(drawer.locator(".assistant-reference"), "查看公式").click();
+  await expect(button(drawer, "定位到建议 #1.1的原提问")).toBeVisible();
   const submission = page.waitForRequest((request) =>
     new URL(request.url()).pathname.endsWith("/s3/executions")
   );
@@ -1352,6 +1370,8 @@ test("a clarification after retry keeps the selected suggestion as its basis", a
   expect((await submission).postDataJSON().generationBasis).toEqual({
     kind: "SUGGESTION",
     number: 1,
+    candidateNumber: 1,
     matchesDraft: false,
   });
+  expect(state.opens[2].sql).toBe(manual);
 });

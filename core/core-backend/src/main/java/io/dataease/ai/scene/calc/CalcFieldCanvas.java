@@ -56,17 +56,17 @@ final class CalcFieldCanvas {
         if (node.getChildrenDs() != null) node.getChildrenDs().forEach(this::indexSaved);
     }
 
-    void rebuild(DatasetGroupInfoDTO draft, DatasetGroupInfoDTO saved) {
+    void rebuild(DatasetGroupInfoDTO draft, DatasetGroupInfoDTO saved, Map<Long, SqlOutputFields.Evidence> sqlOutputEvidence) {
         if (saved != null) saved.getUnion().forEach(this::indexSaved);
         if (draft.getUnion() == null || draft.getUnion().size() != 1) throw AiErrors.error("calc_canvas_manual");
-        node(draft.getUnion().getFirst(), null, 0);
+        node(draft.getUnion().getFirst(), null, 0, sqlOutputEvidence == null ? Collections.emptyMap() : sqlOutputEvidence);
         draft.setSortFields(null);
     }
 
-    private void node(UnionDTO node, Map<Long, DatasetTableFieldDTO> parent, int depth) {
+    private void node(UnionDTO node, Map<Long, DatasetTableFieldDTO> parent, int depth, Map<Long, SqlOutputFields.Evidence> sqlOutputEvidence) {
         if (node == null || depth > 8 || tables.size() >= 16) throw AiErrors.error("input_limit");
         var table = node.getCurrentDs();
-        if (table == null) throw AiErrors.error("invalid");
+        if (table == null || table.getId() == null) throw AiErrors.error("invalid");
         boolean sql = "sql".equalsIgnoreCase(table.getType());
         boolean db = "db".equalsIgnoreCase(table.getType());
         // EsProvider lists physical indices as "es". Native ES SQL supports a single index pattern.
@@ -110,7 +110,7 @@ final class CalcFieldCanvas {
                                     : null, System.currentTimeMillis() + 10_000);
                     if (projection == null) {
                         verifiedOutput = sqlOutputProof.verify(table, scope.isCross(), metadata.authorize(source),
-                                node.getSqlOutputEvidence());
+                                sqlOutputEvidence.get(table.getId()));
                         allowed.addAll(verifiedOutput.keySet());
                         requiresManualValidation = true;
                     } else {
@@ -134,18 +134,18 @@ final class CalcFieldCanvas {
             physicalTables.put(table.getId(), structure);
             for (var field : structure.fields()) allowed.add(field.name());
         }
-        node.setSqlOutputEvidence(null);
-        if (table.getId() == null || name == null || tables.putIfAbsent(table.getId(), table) != null) throw AiErrors.error("invalid");
+        if (name == null || tables.putIfAbsent(table.getId(), table) != null) throw AiErrors.error("invalid");
         var local = new LinkedHashMap<Long, DatasetTableFieldDTO>();
         var fields = node.getCurrentDsFields();
         if (fields == null || fields.isEmpty() || fields.size() > 256) throw AiErrors.error("invalid");
         for (var f : fields) {
             if (f == null || f.getId() == null || !Objects.equals(f.getExtField(), 0)
-                    || !(allowed.contains(f.getOriginName()) || Objects.equals(savedColumns.get(f.getId()), f.getOriginName()))
                     || !nodeIdentifier(f.getOriginName(), index, imported)
                     || !Objects.equals(table.getId(), f.getDatasetTableId())
                     || (f.getDatasourceId() != null && !Objects.equals(table.getDatasourceId(), f.getDatasourceId()))
                     || f.getChecked() == null || physical.putIfAbsent(f.getId(), f) != null) throw AiErrors.error("invalid");
+            if (!allowed.contains(f.getOriginName()) && !Objects.equals(savedColumns.get(f.getId()), f.getOriginName()))
+                throw AiErrors.error(verifiedOutput.isEmpty() ? "invalid" : "calc_sql_manual");
             // Saved output columns may inherit the datasource from their canvas node.
             f.setDatasourceId(table.getDatasourceId());
             columns.put(f.getId(), new CalcFieldAccess.Column(table.getDatasourceId(), name, table.getId(), f.getOriginName()));
@@ -170,7 +170,7 @@ final class CalcFieldCanvas {
             }
         }
         if (node.getChildrenDs() == null) node.setChildrenDs(List.of());
-        for (var child : node.getChildrenDs()) node(child, local, depth + 1);
+        for (var child : node.getChildrenDs()) node(child, local, depth + 1, sqlOutputEvidence);
     }
 
     void restoreOutputType(DatasetTableFieldDTO field) {

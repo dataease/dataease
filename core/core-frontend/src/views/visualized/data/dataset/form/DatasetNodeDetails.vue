@@ -20,6 +20,7 @@ import DatasetPanelFullscreen from './DatasetPanelFullscreen.vue'
 import FieldTypeDriftTip from './FieldTypeDriftTip.vue'
 import icon_warning_colorful from '@/assets/svg/icon_warning_colorful.svg'
 import type { Field, Node } from './util'
+import { matchesNodeFieldLookup, nodeFieldLookup } from './nodeFieldLookup'
 
 type FieldTypePath = (number | string)[]
 type DatasetField = Field & { dateFormatType?: string; deTypeArr?: FieldTypePath }
@@ -239,21 +240,18 @@ const loadFields = async () => {
   loading.value = true
   const query = fieldsQuery.start()
   try {
-    const params = {
-      datasourceId: node.datasourceId,
-      id: node.id,
-      info: node.info,
-      tableName: node.tableName,
-      type: node.type,
-      sqlVariableDetails: node.sqlVariableDetails,
-      isCross: props.isCross
-    }
+    const lookup = nodeFieldLookup(node, props.isCross)
     const result =
-      node.type === 'sql'
-        ? await getSqlOutputFields({ ...params, type: 'sql' }, query)
-        : { fields: (await getTableField(params, query)) as unknown as Field[] }
-    if (request !== fieldRequest || !query.isCurrent()) return
-    if ('evidence' in result) emit('sqlOutputFields', node.id, result.evidence)
+      lookup.type === 'sql'
+        ? await getSqlOutputFields({ ...lookup, type: 'sql' }, query)
+        : { fields: (await getTableField(lookup, query)) as unknown as Field[] }
+    if (
+      request !== fieldRequest ||
+      !query.isCurrent() ||
+      !matchesNodeFieldLookup(lookup, selectedNode.value, props.isCross)
+    )
+      return
+    if ('evidence' in result) emit('sqlOutputFields', lookup.id, result.evidence)
     fields.value = result.fields.map(field => {
       const saved = selectedNode.value?.currentDsFields.find(
         item => item.originName === field.originName
@@ -390,17 +388,7 @@ const preview = async () => {
 // Drag previews replace the cloned node tree without changing the field query inputs.
 const fieldSourceKey = computed(() => {
   const node = selectedNode.value
-  return node
-    ? JSON.stringify([
-        node.id,
-        node.datasourceId,
-        node.tableName,
-        node.type,
-        node.info,
-        node.sqlVariableDetails,
-        props.isCross
-      ])
-    : ''
+  return node ? JSON.stringify(nodeFieldLookup(node, props.isCross)) : ''
 })
 watch(fieldSourceKey, () => {
   void loadFields()

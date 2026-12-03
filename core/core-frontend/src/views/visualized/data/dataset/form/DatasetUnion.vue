@@ -20,6 +20,7 @@ import type { SqlNode } from './AddSql.vue'
 import { cloneDeep } from 'lodash-es'
 import type { SqlOutputEvidence, Table } from '@/api/dataset'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
+import { matchesNodeFieldLookup, nodeFieldLookup } from './nodeFieldLookup'
 const appearanceStore = useAppearanceStoreWithOut()
 const state = reactive({
   nodeList: [],
@@ -224,25 +225,29 @@ const snapshotNodeFields = (nodeId: string) => {
   walk(state.nodeList)
   return snapshot
 }
-const detectNodeFieldTypes = (node, saved) => {
-  const request = (fieldTypeDetectVersions.get(node.id) || 0) + 1
-  fieldTypeDetectVersions.set(node.id, request)
-  getSqlOutputFields({
-    datasourceId: node.datasourceId,
-    id: node.id,
-    info: node.info,
-    tableName: node.tableName,
-    type: 'sql',
-    isCross: isCross.value,
-    sqlVariableDetails: node.sqlVariableDetails
-  })
+const getCanvasNode = (id: string) => {
+  const nodes: Node[] = []
+  dfsPath(nodes, [id], state.nodeList)
+  return nodes[0]
+}
+const detectNodeFieldTypes = (node: Node, saved: ReturnType<typeof snapshotNodeFields>) => {
+  const lookup = nodeFieldLookup(node, isCross.value)
+  const request = (fieldTypeDetectVersions.get(lookup.id) || 0) + 1
+  fieldTypeDetectVersions.set(lookup.id, request)
+  getSqlOutputFields({ ...lookup, type: 'sql' })
     .then(({ fields, evidence }) => {
-      if (fieldTypeDetectVersions.get(node.id) !== request) return
-      rememberSqlOutputFields(node.id, evidence)
-      emitFieldTypeDetection(node.id, fields, saved)
+      if (
+        fieldTypeDetectVersions.get(lookup.id) !== request ||
+        getCanvasNode(lookup.id) !== node ||
+        !matchesNodeFieldLookup(lookup, node, isCross.value)
+      )
+        return
+      rememberSqlOutputFields(lookup.id, evidence)
+      emitFieldTypeDetection(lookup.id, fields, saved)
     })
     .catch(() => null) // The shared request interceptor reports field lookup failures.
 }
+let saveSqlFieldRequest = 0
 const saveSqlNode = (val: SqlNode, cb) => {
   const { tableName, id, sql, datasourceId, sqlVariableDetails = null, changeFlag = false } = val
   if (changeFlag) {
@@ -252,33 +257,30 @@ const saveSqlNode = (val: SqlNode, cb) => {
   }
   if (state.visualNode) {
     const visualNode = state.visualNode
-    const info = JSON.stringify({ table: tableName, sql })
     Object.assign(visualNode, {
-      info,
+      info: JSON.stringify({ table: tableName, sql }),
+      tableName,
       sqlVariableDetails,
       unionType: 'left',
       type: 'sql',
       id,
       datasourceId,
+      confirm: false,
       unionFields: [],
       currentDsFields: []
     })
-    const cross = isCross.value
-    getSqlOutputFields({
-      datasourceId,
-      id,
-      info,
-      tableName,
-      type: 'sql',
-      isCross: cross,
-      sqlVariableDetails
-    }).then(({ fields, evidence }) => {
-      if (state.visualNode !== visualNode || visualNode.info !== info || isCross.value !== cross)
+    const lookup = nodeFieldLookup(visualNode, isCross.value)
+    const request = ++saveSqlFieldRequest
+    getSqlOutputFields({ ...lookup, type: 'sql' }).then(({ fields, evidence }) => {
+      if (
+        request !== saveSqlFieldRequest ||
+        state.visualNode !== visualNode ||
+        !matchesNodeFieldLookup(lookup, visualNode, isCross.value)
+      )
         return
       rememberSqlOutputFields(id, evidence)
       visualNode.confirm = true
       if (!state.nodeList.length) {
-        visualNode.tableName = tableName
         fields.forEach(field => {
           field.checked = true
         })
@@ -302,8 +304,11 @@ const saveSqlNode = (val: SqlNode, cb) => {
     sqlVariableDetails
   }
   const savedFields = snapshotNodeFields(id)
-  dfsNodeBack([obj], [id], state.nodeList)
-  detectNodeFieldTypes(obj, savedFields)
+  const node = getCanvasNode(id)
+  if (node) {
+    Object.assign(node, obj)
+    detectNodeFieldTypes(node, savedFields)
+  }
   cb?.()
   emits('reGetName')
 }
@@ -325,16 +330,9 @@ const closeSqlNode = () => {
     const pendingNode = state.nodeList[0]
     const pendingEditVersion = fieldEditVersions.get(pendingNode.id)
     const pendingFields = pendingNode.currentDsFields
-    const { datasourceId, id, info, tableName, sqlVariableDetails } = pendingNode
-    getSqlOutputFields({
-      datasourceId,
-      id,
-      info,
-      tableName,
-      type: 'sql',
-      isCross: isCross.value,
-      sqlVariableDetails: sqlVariableDetails
-    })
+    const lookup = nodeFieldLookup(pendingNode, isCross.value)
+    const { id } = lookup
+    getSqlOutputFields({ ...lookup, type: 'sql' })
       .catch(() => null) // The shared request interceptor reports field lookup failures.
       .then(res => {
         if (
@@ -342,8 +340,8 @@ const closeSqlNode = () => {
           request !== sqlFieldRequest ||
           fieldEditVersions.get(id) !== pendingEditVersion ||
           state.nodeList[0] !== pendingNode ||
-          pendingNode.info !== info ||
-          pendingNode.sqlVariableDetails !== sqlVariableDetails ||
+          pendingNode.children?.length ||
+          !matchesNodeFieldLookup(lookup, pendingNode, isCross.value) ||
           pendingNode.currentDsFields !== pendingFields
         )
           return

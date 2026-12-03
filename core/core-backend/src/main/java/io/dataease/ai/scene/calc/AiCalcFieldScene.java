@@ -79,7 +79,7 @@ public class AiCalcFieldScene implements AiConversationScene {
         var draft = CalcFieldCanvas.copy(CalcFieldCanvas.json(input.dataset()));
         var canvas = new CalcFieldCanvas(metadata, resource, isCross, sqlValidator, baseDialect.adapter(), sqlOutputProof);
         var saved = access.authorizedDataset(draft);
-        canvas.rebuild(draft, saved);
+        canvas.rebuild(draft, saved, input.sqlOutputEvidence());
         if (draft.getAllFields() == null || draft.getAllFields().size() > 256
                 || draft.getAllFields().stream().anyMatch(Objects::isNull)) throw AiErrors.error("invalid");
         var grant = access.grant(draft, canvas.columns, input.fieldId(), saved);
