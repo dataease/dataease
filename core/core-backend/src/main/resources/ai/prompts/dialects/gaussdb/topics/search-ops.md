@@ -2,7 +2,7 @@
 
 > 匹配、组合全文词条和查询条件时读。
 
-例如 `to_tsvector('simple','green blue') @@ to_tsquery('simple','blue')` 为真。
+{{shared:pg/text-search}}
 
 - `!!` 对 tsquery 条件取反。
 

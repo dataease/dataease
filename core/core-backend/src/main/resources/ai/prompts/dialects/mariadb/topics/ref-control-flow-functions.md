@@ -2,37 +2,9 @@
 
 > 按条件分档、空值补零、将指定值变成 NULL，或核对 IFNULL 和 NVL 别名时读。
 
-### CASE OPERATOR
+### CASE OPERATOR、IF Function、IFNULL 与 NULLIF
 
-`CASE value WHEN [compare_value] THEN result [WHEN [compare_value] THEN result ...] [ELSE result] END`
-
-该示例返回 `one`。
-
-示例 `SELECT CASE 1 WHEN 1 THEN 'one' WHEN 2 THEN 'two' ELSE 'more' END`
-
-### IF Function
-
-`IF(expr1,expr2,expr3)`
-
-该示例返回 `3`。
-
-示例 `SELECT IF(1>2,2,3)`
-
-### IFNULL
-
-`IFNULL(expr1,expr2) NVL(expr1,expr2)`
-
-该示例返回 `1`。
-
-示例 `SELECT IFNULL(1,0)`
-
-### NULLIF
-
-`NULLIF(expr1,expr2)`
-
-该示例返回 `NULL`。
-
-示例 `SELECT NULLIF(1,1)`
+{{shared:mysql/conditions}}
 
 ### NVL
 

@@ -2,7 +2,7 @@
 
 > 用全文检索操作符匹配词元、组合 tsquery 或要求两个词相邻时读。
 
-显式指定文本搜索配置可固定分词行为。例如 `to_tsvector('simple','red pen') @@ plainto_tsquery('simple','pen')` 为 true。
+{{shared:pg/text-search}}
 
 ## !!
 

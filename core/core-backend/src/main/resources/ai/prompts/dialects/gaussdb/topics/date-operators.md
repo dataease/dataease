@@ -2,8 +2,8 @@
 
 > 做时间相减、按天偏移日期或对时间间隔乘除时读。
 
-操作数类型决定结果。两个时间戳相减得到间隔，对时间戳加间隔仍得到时间戳。DATE 与天数或另一个 DATE 运算时要结合兼容模式核对类型。
+{{shared:pg/interval}}
 
-例如 `TIMESTAMP '2025-03-02 07:00' - TIMESTAMP '2025-03-01 06:00'` 相差 25 小时。`INTERVAL '2 hours' / 2::double precision` 得 1 小时。
+DATE 与天数或另一个 DATE 运算时要结合兼容模式核对类型。
 
 手册列出的组合包括 `date + integer`、`date + interval`、`date + time`、`interval + interval`、`timestamp + interval`、`time + interval`、`date - date`、`date - integer`、`date - interval`、`time - time`、`time - interval`、`timestamp - interval`、`interval - interval`、`timestamp - timestamp`、`integer * interval`、`double precision * interval`、`interval / double precision`。

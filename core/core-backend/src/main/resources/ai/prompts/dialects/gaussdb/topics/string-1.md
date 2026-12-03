@@ -2,7 +2,7 @@
 
 > 查找和截取文本、分隔符拆列、按字符或字节计长、正则匹配时读。
 
-对多字节的字段值可同时用 CHAR_LENGTH 和 OCTET_LENGTH。UTF-8 下，文本“沪A”有 2 个字符、4 个字节。
+{{shared:pg/text-length}}
 
 ### ascii
 

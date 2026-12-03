@@ -28,19 +28,13 @@ WHERE 先筛订单，HAVING 再筛分组。COUNT(*) 统计行数，COUNT(amount)
 
 ### JOIN Syntax
 
-在连接条件中限定已付款订单：
-
-```sql
-FROM customers c LEFT JOIN orders o
-  ON o.customer_id = c.id AND o.status = 'paid'
-```
-
-这样保留所有客户，无已付款订单时订单列补 NULL。在 WHERE 再限定右侧状态会滤掉补空行。
-右侧一个键对应多行时，一个客户也会输出多行。
+{{shared:mysql/left-join}}
 
 ### LIMIT
 
-`ORDER BY order_id LIMIT 2 OFFSET 2` 跳过两行并最多取两行，等价于 `ORDER BY order_id LIMIT 2, 2`。四行按唯一订单号 1 至 4 排序时结果为 3、4。
+{{shared:mysql/pagination}}
+
+上例的排序与分页子句等价于 `ORDER BY order_id LIMIT 2, 2`。
 
 ### Non-Recursive Common Table Expressions Overview
 
@@ -62,14 +56,7 @@ SELECT DISTINCT customer_id FROM paid
 
 ### Recursive Common Table Expressions Overview
 
-以下查询返回 1、2、3。锚点确定列的类型；递归拼接路径时，在锚点 CAST 到足够的宽度。
-
-```sql
-WITH RECURSIVE seq(n) AS (
-  SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 3
-)
-SELECT n FROM seq ORDER BY n
-```
+{{shared:mysql/recursive-cte}}
 
 ### Row Subqueries
 
@@ -92,27 +79,7 @@ WITH TIES 必须有 ORDER BY。
 `SELECT year, SUM(sales) FROM booksales GROUP BY year WITH ROLLUP` 依次计算各年合计和总计。
 合计行中被汇总的分组列显示为 NULL；明细本身也可能有 NULL。
 
-### Scalar Subqueries
-
-标量子查询要求一列、至多一行。`SELECT (SELECT 3 WHERE 1 = 0) AS value` 返回一行 NULL，子查询产生多行时报错。
-
-### Subqueries and ALL
-
-`SELECT 5 > ALL (SELECT 2 UNION ALL SELECT 3)` 返回 1。
-空集上的 ALL 为真；存在使比较为假的行时为假，其余比较中有未知值时结果为 NULL。
-
-### Subqueries and ANY
-
-`SELECT 2 = ANY (SELECT 2 UNION ALL SELECT 3)` 返回 1。
-SOME 是 ANY 的别名。空集上的 ANY 为假；无匹配且有未知比较结果时返回 NULL。
-
-### Subqueries and EXISTS
-
-`WHERE EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id)` 仅判断匹配行是否存在，保留有订单的外层客户。
-
-### Subqueries and JOINs
-
-客户有多笔订单时，上述 EXISTS 仍只保留每个匹配的外层客户行一次。改为 INNER JOIN 会为每笔匹配订单输出一行；按客户计数前先确认粒度。
+{{shared:mysql/subqueries}}
 
 ### Subqueries in a FROM Clause
 
@@ -130,7 +97,7 @@ FROM (SELECT customer_id, SUM(amount) AS total
 
 ### UNION
 
-各分支列数相同，按列的位置组合，输出列名取第一支。`SELECT 1 AS n UNION ALL SELECT 1` 返回两行 1；改用 UNION 后只有一行。
+{{shared:mysql/sets}}
 
 ### WITH
 

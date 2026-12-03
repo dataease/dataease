@@ -2,10 +2,13 @@
 
 > 需要把金额文本转成数字、处理空字符串、显式 CAST、具名参数、数组切片、行值或 COLLATE 时读。
 
-金额文本可能是空字符串时，先用 `CAST(NULLIF(amount_text, '') AS numeric(8,2))`。
-空串和 SQL NULL 都产生 NULL，'12.345' 产生 12.35，其他非法数字文本仍会触发转换错误。
+{{shared:pg/amount}}
 
-无引号标识符折叠为小写。双引号保留大小写，内嵌双引号写成两个。字符串用单引号，内部单引号写成两个。standard_conforming_strings 为 on 时，普通字符串保留反斜杠；需要反斜杠转义用 E'...'。美元引用 `$q$...$q$` 可避免重复转义。十六进制二进制用 bytea 或 decode，位串用 B'0101'。小数、指数、带进制前缀的整数与类型化日期常量在解析时推导类型。
+PostgreSQL 对非空的非法数字文本会报转换错误。
+
+{{shared:pg/identifiers}}
+
+无引号标识符折叠为小写。字符串内部单引号写成两个。standard_conforming_strings 为 on 时，普通字符串保留反斜杠；需要反斜杠转义用 E'...'。美元引用 `$q$...$q$` 可避免重复转义。十六进制二进制用 bytea 或 decode，位串用 B'0101'。小数、指数、带进制前缀的整数与类型化日期常量在解析时推导类型。
 
 `CAST(value AS type)` 与 `value::type` 显式指定类型。解析重载时给 NULL、字符串及空数组加类型。函数接收位置参数或 `argname => expr`（也支持 :=），位置参数在前。默认参数可省略。VARIADIC 可展开最后的数组实参。优先级不明时加括号。`OPERATOR(pg_catalog.+)` 可限定操作符。列与表达式可以用 COLLATE 指定可用排序规则，比较与排序受排序规则和 locale 影响。
 

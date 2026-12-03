@@ -2,7 +2,7 @@
 
 > 处理真假与未知值时读。
 
-三值逻辑。false AND NULL 为 false，true OR NULL 为 true，NOT NULL 仍为 NULL。WHERE 只留下真值。
+{{shared:pg/logic}}
 
 ## and / or / not
 

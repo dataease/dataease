@@ -1,6 +1,6 @@
 # MySQL 组的 JSON 路径与集合取值
 
-以单源数据集为范围。选择专题时先确定输入是 JSON、SQL 复杂类型、MariaDB 动态列 BLOB，还是 mongosqld 已映射的关系列。以下 18 个产品专题均保留独立正文。最接近的两对是 MySQL 和 TiDB 的构造与路径专题。构造共享部分为 JSON_ARRAY、JSON_OBJECT 和修改函数，两篇还分别涉及 Schema 报告、存储或 TiDB 注册别名。路径专题的 JSON_VALUE、JSON_TABLE 和存储行为也不同。其余候选的类型、函数集或所需对象差异更大。各篇均不依赖正文模板。
+以单源数据集为范围。选择专题时先确定输入是 JSON、SQL 复杂类型、MariaDB 动态列 BLOB，还是 mongosqld 已映射的关系列。以下 18 个产品专题保留各自入口。MySQL 与 TiDB 可分别选用 JSON 构造、提取和校验的共同说明。最接近的两对是 MySQL 和 TiDB 的构造与路径专题。构造共享部分为 JSON_ARRAY、JSON_OBJECT 和修改函数，两篇还分别涉及 Schema 报告、存储或 TiDB 注册别名。路径专题的 JSON_VALUE、JSON_TABLE 和存储行为也不同。其余候选的类型、函数集或所需对象差异更大。
 
 | 产品 | 现有 ID | 结论与核对依据 |
 | --- | --- | --- |

@@ -2,9 +2,11 @@
 
 > 在 MariaDB 13.0.2 需要每组一行、去重人数、合计、方差或 GROUP_CONCAT 时读。
 
-按金额分组时，10、10、25 产生两行。金额 10 的 COUNT(*) 为 2、SUM 为 20，
-金额 25 的 COUNT(*) 为 1、SUM 为 25。需要为每笔明细保留行时查窗口函数专题。
-原生 GROUP BY 写在 SQL 编辑器；计算字段里的聚合公式按图表粒度验证。
+### COUNT
+
+{{shared:mysql/counts}}
+
+需要保留每笔明细时查窗口函数专题。
 
 ### AVG
 
@@ -32,19 +34,9 @@
 
 示例 `SELECT BIT_AND(x), BIT_OR(x), BIT_XOR(x) FROM vals`
 
-### COUNT
-
-`COUNT(expr)`
-
-COUNT(*) 统计所有行，COUNT(expr) 只统计非空值。
-
 ### COUNT DISTINCT
 
-`COUNT(DISTINCT expr,[expr...])`
-
-精确统计不同的非空值。传多个表达式时，省略含 NULL 的组合。
-
-示例 `SELECT COUNT(DISTINCT customer_id) FROM orders`
+`COUNT(DISTINCT expr[,expr...])` 传多个表达式时，省略含 NULL 的组合。
 
 ### GROUP_CONCAT
 

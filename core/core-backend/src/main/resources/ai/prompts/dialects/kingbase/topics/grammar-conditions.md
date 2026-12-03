@@ -24,7 +24,7 @@
 
 `{ expr [, expr ]... | [(] [expr [, expr ]] ...[)] }`
 
-`2 NOT IN (1, NULL)` 得未知，WHERE 会滤掉这一行。用 IS NULL 检查空值；排除已有匹配项时可按关联键使用 NOT EXISTS。
+{{shared:pg/subqueries}}
 
 示例 `SELECT * FROM employees WHERE job_id IN ('PU_CLERK','SH_CLERK') ORDER BY employee_id; SELECT * FROM employees WHERE salary IN (SELECT salary FROM employees WHERE department_id = 30) ORDER BY employee_id;`
 
@@ -49,6 +49,8 @@
 `{ (condition) | NOT condition | condition { AND | OR } condition }`
 
 ### 模式匹配条件
+
+{{shared:pg/like}}
 
 `char1 [NOT] LIKE char2 ESCAPE esc_char`
 
@@ -81,5 +83,7 @@
 示例 `SELECT last_name FROM employees WHERE commission_pct IS NULL ORDER BY last_name;`
 
 ### 逻辑条件
+
+{{shared:pg/logic}}
 
 示例 `SELECT * FROM employees WHERE NOT (job_id is NULL) ORDER BY employee_id; SELECT * from employees WHERE NOT (salary BETWEEN 1000 AND 2000) ORDER BY employee_id;`

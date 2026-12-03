@@ -117,7 +117,7 @@ REGEXP_COUNT、REGEXP_INSTR、REGEXP_LIKE 和 REGEXP_SUBSTR 从 PostgreSQL 15 �
 
 ## regexp_matches
 
-返回匹配数组的集合，g 标志返回所有匹配，无匹配时为零行。比如 a1a2 用模式 a[0-9] 加 g 得两行。需要保持原行数的标量公式不能直接使用这个集合函数。
+{{shared:pg/regexp-matches}}
 
 - `regexp_matches(string text, pattern text [, flags text ]) → setof text[]`
 

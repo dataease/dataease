@@ -2,9 +2,15 @@
 
 > 做 UNION / INTERSECT / EXCEPT 集合运算、用 EXISTS 筛选或用 WITH RECURSIVE、SEARCH、CYCLE 遍历时读。
 
-UNION 合并并去重、INTERSECT 取交、EXCEPT 取差。ALL 保留相应的重复次数。各查询按列位置对齐，列数一致、类型可归并。INTERSECT 优先于 UNION 与 EXCEPT。括号指定集合分支自己的 ORDER BY / LIMIT。全局排序使用集合输出列名或位置。
+{{shared:pg/sets}}
 
-WHERE EXISTS 检查子查询是否有行。NOT EXISTS 适合反连接。IN / ANY / SOME、ALL 与比较运算符结合可检查子查询一列或同宽行值。空集合上 ANY 为 false、ALL 为 true。NOT IN 遇到右侧 NULL 且无匹配可得 NULL。标量子查询取一列，零行为 NULL，超过一行报错。
+ALL 保留相应的重复次数。INTERSECT 优先于 UNION 与 EXCEPT。括号指定集合分支自己的 ORDER BY / LIMIT。全局排序使用集合输出列名或位置。
+
+{{shared:pg/subqueries}}
+
+IN / ANY / SOME、ALL 与比较运算符结合可检查子查询一列或同宽行值。空集合上 ANY 为 false、ALL 为 true。
+
+{{shared:pg/recursive}}
 
 ```sql
 WITH RECURSIVE week(n) AS (

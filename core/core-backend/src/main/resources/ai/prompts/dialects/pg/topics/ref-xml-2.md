@@ -98,7 +98,7 @@ xpath / xpath_exists / xmlexists，对 XML 文档执行 XPath 1.0。分别返回
 
 ## xmltable
 
-在 FROM 中按 XPath 生成多行，并以列定义提取或转换节点。
+{{shared:pg/xmltable}}
 
 - `XMLTABLE(
   [ XMLNAMESPACES(namespace_uri AS namespace_name [, ...]), ]
@@ -124,7 +124,7 @@ xmltext / xmlcomment，分别生成已转义文本节点与 XML 注释。注释�
 
 ## xpath
 
-xpath / xpath_exists / xmlexists，对 XML 文档执行 XPath 1.0。分别返回 xml[] 或是否有匹配。名称空间可显式绑定。
+{{shared:pg/xpath}}
 
 - `xpath(xpath text, xml xml [, nsarray text[] ]) → xml[]`
 

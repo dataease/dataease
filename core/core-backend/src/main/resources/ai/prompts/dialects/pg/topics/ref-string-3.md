@@ -2,7 +2,7 @@
 
 > 做字符串截取、查找子串、按分隔符拆列、替换或去除首尾字符时读。
 
-从 1 按字符取位置。`SUBSTRING('沪A' FROM 2 FOR 1)` 得 A。计算字段可用 `SUBSTRING([工单代码], 1, 2)` 绑定文本字段并预览截取结果。
+{{shared:pg/substring}}
 
 ## replace
 

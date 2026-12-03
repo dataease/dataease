@@ -4,6 +4,8 @@
 
 timestamp 不含时区，timestamptz 按会话时区显示。AT TIME ZONE 对无时区时间附加来源时区，对带时区时间提取目标本地钟面。PostgreSQL 17 起可用 AT LOCAL 指定会话时区。date_trunc 按日历单位截断，PostgreSQL 14 起可用 date_bin 对齐固定步长。例如 `date_trunc('month', timestamp '2025-05-19 08:30')` 为 2025-05-01 00:00。
 
+{{shared:pg/interval}}
+
 ## *
 
 - `interval * float8 → interval`　相乘。

@@ -1,6 +1,6 @@
 # PostgreSQL、KingbaseES 与 GaussDB 的年月与时区专题
 
-三种产品的 `month-bucket.sql` 都提供 `TO_CHAR(date_column, 'YYYY-MM')`。各自的 `date` 专题引用本产品模板，在数据集 SQL 和计算字段助手中按原 ID 展开。三份模板独立维护。决定能否共用整篇的还有输入类型、返回值、时区、版本和兼容模式。
+三种产品的 `month-bucket.sql` 都选用[同一份年月表达式](../../../core/core-backend/src/main/resources/ai/prompts/dialects/shared/pg/month-bucket.sql) `TO_CHAR(date_column, 'YYYY-MM')`。各自的 `date` 专题补充输入类型、返回值、时区、版本和兼容模式条件。两个助手按原 ID 读取展开后的完整专题。
 
 ## 按专题维护
 
@@ -25,7 +25,7 @@
 | GaussDB `extract` | EXTRACT、月份数字 | 独立修订。常规结果为 double precision；B 模式同时使用 b_format_version=5.7 与 b_format_dev_version=s1 时返回 bigint。[EXTRACT](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2018.html) · [B 模式说明](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2016.html) |
 | GaussDB `timestampdiff` | TIMESTAMPDIFF | 独立修订。默认以 PG 语法求时间间隔；等价 PG 写法仍不可用且已确认 B 模式时，可按指定单位计算结束减起始。手册按 5.7/s1 设置区分内部注册名。[TIMESTAMPDIFF](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2017.html) |
 
-## 三份模板的实库对照
+## 三种产品的实库对照
 
 | 来源与模板 | 数据与结果 | 输入类型和执行条件 |
 | --- | --- | --- |

@@ -4,6 +4,8 @@
 
 CASE WHEN 或 CASE expr WHEN 的各结果分支须能归并为同一类型，缺省 ELSE 为 NULL。例如 `CASE WHEN qty IS NULL THEN '未知' WHEN qty=0 THEN '零' ELSE '有货' END`。
 
+{{shared:pg/nulls-ratio}}
+
 ## case
 
 - `CASE WHEN condition THEN result
@@ -20,7 +22,7 @@ CASE WHEN 或 CASE expr WHEN 的各结果分支须能归并为同一类型，缺
 
 ## coalesce
 
-按从左到右取首个非 NULL 值，所有输入须能归并为同一类型。
+所有输入须能归并为同一类型。
 
 - `COALESCE(value [, ...])`
 

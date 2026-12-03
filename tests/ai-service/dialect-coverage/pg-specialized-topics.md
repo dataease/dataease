@@ -1,6 +1,6 @@
 # PostgreSQL、GaussDB 与 KingbaseES 的 JSON/XML、集合和专用类型
 
-本表核对 PostgreSQL 43 篇、GaussDB 22 篇和 KingbaseES 5 篇。各篇保留本地正文。虽然三者都可用 PostgreSQL 写法处理嵌套属性、范围端点或二维点，整篇还包括不同的重载、版本条件及扩展。没有专题依赖年月模板。
+本表核对 PostgreSQL 43 篇、GaussDB 22 篇和 KingbaseES 5 篇。各库按支持范围引用 JSON 路径、范围端点等片段，分别补充函数重载、版本条件和扩展要求。没有专题依赖年月模板。
 
 例如，PostgreSQL 17.12、KingbaseES V009R001C010 的 PG 与 SQL Server 模式、openGauss 5.0.0 A 模式都能用 `jsonb_extract_path_text(j,'items','0')` 取得文本 blue，但 PostgreSQL 17 的运算符页还包括 JSONPath 匹配，GaussDB 运算符页覆盖厂商列出的输入类型，KingbaseES 同篇又包含行集与 XML 函数。PG 的范围页含 multirange，GaussDB 的范围页仅收录该产品有独立依据的单范围重载。共享任一现有整篇都会改变其他产品已经核对的范围。
 

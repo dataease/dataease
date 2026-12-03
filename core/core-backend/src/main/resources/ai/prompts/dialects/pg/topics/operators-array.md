@@ -4,6 +4,8 @@
 
 空数组用 ARRAY[]::integer[] 明确元素类型。查询从 array_lower 取得真实下界再选择下标。
 
+{{shared:pg/array-operators}}
+
 ## &&
 
 - `anyarray && anyarray → boolean`　检查重叠。

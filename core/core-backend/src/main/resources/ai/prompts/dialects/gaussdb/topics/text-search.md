@@ -2,7 +2,7 @@
 
 > 做全文分词、按命中相关度排序、设置词条权重或生成摘要时读。
 
-例如 `to_tsvector('simple','green blue')` 生成带位置信息的词条向量，可与同一配置的查询词配对。
+{{shared:pg/text-search}}
 
 ### get_current_ts_config
 

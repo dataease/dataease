@@ -2,8 +2,9 @@
 
 > 查询并列排名、前后行、窗口帧或组内序号时读。
 
-原生 SQL 中，RANK 和 DENSE_RANK 只按决定并列的业务键排序。若把唯一订单号也放进排名的排序键，各行就会独占名次。
-需要稳定的逐行序号时才给 ROW_NUMBER 增加唯一键。计算字段助手不能把带 OVER 的窗口写成字段公式。
+{{shared:pg/ranking}}
+
+带 OVER 的窗口放在数据集原生 SQL 中，计算字段助手不能把它写成字段公式。
 
 使用 OVER ([PARTITION BY ...] ORDER BY ...)。取值函数依赖窗口帧。例如 `row_number() OVER (ORDER BY sale_id)` 从 1 起编号，唯一键使并列行顺序稳定。
 
@@ -45,7 +46,7 @@ percent_rank / cume_dist，分别给出 (rank-1)/(行数-1) 和截至本同伴�
 
 ## lag
 
-向前或后取偏移行的值，默认 1 行。越界使用第三参数，默认 NULL。
+{{shared:pg/lag-lead}}
 
 - `lag(value anycompatible [, offset integer [, default anycompatible ]]) → anycompatible`
 
@@ -70,8 +71,6 @@ percent_rank / cume_dist，分别给出 (rank-1)/(行数-1) 和截至本同伴�
 例如 `SELECT last_value(v) OVER (ORDER BY v) FROM (VALUES (10),(10),(20)) AS t(v)`。该样例得到 `10、10、20`。
 
 ## lead
-
-向前或后取偏移行的值，默认 1 行。越界使用第三参数，默认 NULL。
 
 - `lead(value anycompatible [, offset integer [, default anycompatible ]]) → anycompatible`
 

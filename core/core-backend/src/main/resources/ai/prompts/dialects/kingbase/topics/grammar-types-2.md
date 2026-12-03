@@ -36,8 +36,7 @@
 
 ### 范围输入/输出
 
-`int4range(2,5) @> 5` 为假，`int4range(2,5,'[]') @> 5` 为真。
-相等的两个端点在默认左闭右开构造下得到空范围；上界传 SQL NULL 则表示无上界。
+{{shared:pg/range-bounds}}
 
 `(lower-bound,upper-bound) (lower-bound,upper-bound] [lower-bound,upper-bound) [lower-bound,upper-bound] empty`
 
