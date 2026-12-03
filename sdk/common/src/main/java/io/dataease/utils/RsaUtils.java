@@ -185,6 +185,14 @@ public class RsaUtils {
         if (time == null) {
             throw new IllegalArgumentException("Task token time is required");
         }
+        return deriveTaskTokenSecret("dataease:report-task:v1:" + time);
+    }
+
+    public static String spreadsheetQueryTokenSecret() {
+        return deriveTaskTokenSecret("dataease:spreadsheet-export-query:v1");
+    }
+
+    private static String deriveTaskTokenSecret(String purpose) {
         String deploymentSecret = privateKey();
         if (StringUtils.isBlank(deploymentSecret)) {
             throw new IllegalStateException("Deployment signing key is unavailable");
@@ -192,7 +200,7 @@ public class RsaUtils {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(deploymentSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
-            byte[] context = ("dataease:report-task:v1:" + time).getBytes(StandardCharsets.UTF_8);
+            byte[] context = purpose.getBytes(StandardCharsets.UTF_8);
             return Base64.getEncoder().encodeToString(mac.doFinal(context));
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("Cannot derive task signing key", e);
