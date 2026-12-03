@@ -7,6 +7,7 @@ import io.dataease.ai.engine.runtime.AiOutboundPolicy;
 import io.dataease.ai.engine.task.AiTaskManage;
 import io.dataease.ai.security.credential.AiSecrets;
 import io.dataease.ai.security.identity.AiAccess;
+import io.dataease.ai.security.identity.AiIdentityScope;
 import io.dataease.ai.support.AiErrors;
 
 import io.dataease.api.ai.config.AiConfigDtos.*;
@@ -215,8 +216,8 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
     public Runnable maintenanceCheck(Connection c, Candidate candidate, AiAccess.Identity identity) {
         String handle = candidate.getDraftHandle();
         Long expected = candidate.getExpectedVersion();
-        return () -> {
-            access.verify(identity, true);
+        AiIdentityScope scope = new AiIdentityScope(access);
+        return () -> scope.runConfiguration(identity, () -> {
             if (handle != null) {
                 var proof = secrets.verify(handle, "draft");
                 if (!Objects.equals(proof.get("actor"), AiAccess.binding(identity))
@@ -225,7 +226,7 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 CoreAiModel current = live(c.id());
                 if (!Objects.equals(current.getRowVersion(), expected) || current.getConfigRevision() != c.baseline()) throw AiErrors.error("conflict");
             }
-        };
+        });
     }
     public String testProof(Connection c) { return testProof(c, "MAX_TOKENS"); }
     public String testProof(Connection c, String parameter) { return testProof(c, parameter, access.configurationIdentity()); }
