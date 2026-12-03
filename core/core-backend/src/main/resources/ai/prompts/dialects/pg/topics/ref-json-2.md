@@ -102,6 +102,8 @@ FROM 中按行路径产生关系，COLUMNS 用 PATH、EXISTS、FOR ORDINALITY �
 
 ## json_value
 
+PostgreSQL 17 的 `JSON_VALUE('{}','$.a' RETURNING int DEFAULT 7 ON EMPTY)` 在缺键时返回整数 7。路径命中 JSON null 时返回 SQL NULL，不能用替换缺项的默认值覆盖它。版本未知时核实 SQL/JSON 查询表达式是否可用。
+
 json_exists / json_value / json_query，SQL/JSON 路径查询。分别测试路径存在、取单个标量、返回 JSON 片段。按 ON EMPTY、ON ERROR 处理缺项或错误。
 
 - `JSON_VALUE(context_item, path_expression [ PASSING { value AS varname } [, ...]] [ RETURNING data_type ] [ { ERROR | NULL | DEFAULT expression } ON EMPTY ] [ { ERROR | NULL | DEFAULT expression } ON ERROR ]) text`
