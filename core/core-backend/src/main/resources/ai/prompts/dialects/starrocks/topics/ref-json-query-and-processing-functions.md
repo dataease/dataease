@@ -1,6 +1,6 @@
 # json query and processing functions · Arrow function 至 to_json
 
-> 在 StarRocks 3.5 查询 json query and processing functions 的参数、写法或返回值时读。
+> 在 StarRocks 3.5 按 JSON 路径找值、区分缺键与 JSON null、提取标量或把对象展开为行时读。
 
 ### Arrow function
 
@@ -38,7 +38,7 @@
 
 `VARCHAR get_json_string(VARCHAR json_str, VARCHAR json_path)`
 
-分析并从JSON字符串中指定路径 (`json_path`) 获取字符串。如果 `json_string` 或 `json_path` 的格式错误，或者没有找到匹配的值，该函数将返回 NULL。
+从 JSON 字符串的指定路径获取 SQL 字符串。如果没有找到匹配的值，该函数返回 NULL。无效输入能否返回 NULL 取决于版本和异常处理设置。
 
 ### json_each
 
@@ -50,7 +50,9 @@
 
 `json_exists(json_object_expr, json_path)`
 
-检查一个 JSON 对象是否包含可以通过 `json_path` 表达式定位的元素。如果元素存在，JSON_EXISTS 函数返回 `1`。否则，JSON_EXISTS 函数返回 `0`。
+路径存在返回 1，缺键返回 0，输入文档为 SQL NULL 返回 SQL NULL。对 `{"n":null}`，`JSON_EXISTS(doc,'$.n')` 为 1；对 `{}` 为 0。3.5.21 实测两者的 `JSON_QUERY(doc,'$.n') IS NULL` 均为真。要区分显式 JSON null 和缺键，请保留存在标记。
+
+计算字段需要数值时，在单源数据集 SQL 中用 `CAST(JSON_QUERY(doc,'$.qty') AS INT)` 输出数值列，再在公式中引用。JSON_EACH 属于生成多行的表函数。
 
 ### json_keys
 

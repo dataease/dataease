@@ -5,7 +5,7 @@
 以下修改函数在 SELECT 中返回新的 JSON 值。以 `d='{"a":[2],"b":"x"}'` 为文档示例，可用该字面量直接替换 d。普通 SQL
 字符串作为值保留其字符串类型，需插入对象时用 JSON_OBJECT 或 CAST(... AS JSON)。多组路径按从左到右的顺序作用于中间结果。
 
-- `JSON_ARRAY([v,...])` 返回数组，`JSON_OBJECT([key,v,...])` 返回对象，键不能为空且键值成对。
+- `JSON_ARRAY([v,...])` 返回数组，SQL NULL 元素成为 JSON null。`JSON_OBJECT([key,v,...])` 接受成对的键和值，键不能为 SQL NULL，允许空字符串键。
   `JSON_OBJECT('a',JSON_ARRAY(2,4))` 得 {"a":[2,4]}。`JSON_QUOTE(text)` 把文本转为带
   JSON 引号和转义的文本。`JSON_UNQUOTE(j)` 解开 JSON 字符串引号。
 - `JSON_SET(d,path,v[,path,v...])` 可覆盖或新增。`JSON_INSERT` 同一签名仅创建缺失项。`JSON_REPLACE`
