@@ -209,7 +209,7 @@ public final class EditorDialectProfileRegression {
             var known = source.open(scene, version, null, false);
             var unknown = source.open(scene, null, null, false);
             String body = known.discover("字符长度", "string-length");
-            for (String query : List.of("字符长度", "字符数", "CHARACTER_LENGTH", "OCTET_LENGTH")) {
+            for (String query : List.of("字符长度", "字符串字节长度", "字符数", "CHARACTER_LENGTH", "OCTET_LENGTH")) {
                 check(known.discover(query, "string-length").equals(body) && unknown.discover(query, "string-length").equals(body),
                         type + " returned a different length guide for " + query);
             }

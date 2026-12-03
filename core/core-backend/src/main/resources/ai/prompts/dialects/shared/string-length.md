@@ -1,6 +1,6 @@
 # 文本字符数与字节数
 
-> 比较字符长度（字符数）、字节数与位数，或查 CHAR_LENGTH、CHARACTER_LENGTH、LENGTH、OCTET_LENGTH、BIT_LENGTH 时读。
+> 比较字符长度（字符数）、字符串字节长度（字节数）与位数，或查 CHAR_LENGTH、CHARACTER_LENGTH、LENGTH、OCTET_LENGTH、BIT_LENGTH 时读。
 
 `CHAR_LENGTH(str)` 按字符编码的码点计数，别名为 `CHARACTER_LENGTH(str)`。
 `LENGTH(str)` 按字节计数，别名为 `OCTET_LENGTH(str)`。输入为 NULL 时都返回 NULL。
