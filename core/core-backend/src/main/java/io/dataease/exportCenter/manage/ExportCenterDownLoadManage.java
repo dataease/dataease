@@ -299,6 +299,7 @@ public class ExportCenterDownLoadManage {
             // 执行器也要记为失败；原始异常可能带查询或连接内容，仅在任务上记录已筛选的消息。
             throw new IllegalStateException("Spreadsheet export failed: " + id + " (" + e.getClass().getSimpleName() + ")");
         } finally {
+            LicenseUtil.set(null);
             // 已取消任务由导出中心根据 cancelFlag 清理，过期的执行线程只清自己的临时文件。
             LocaleContextHolder.resetLocaleContext();
             IPUtils.remove();
@@ -313,6 +314,7 @@ public class ExportCenterDownLoadManage {
                 ticket.machine(), ticket.accepted()).orElseThrow(SpreadsheetQueryTicket::denied);
         var previousRequest = RequestContextHolder.getRequestAttributes();
         var previousLocale = LocaleContextHolder.getLocaleContext();
+        var previousLicense = LicenseUtil.get();
         // 取数期间与后台线程相同，只允许访问发起人上下文，不能读取容器的地址和请求头。
         RequestContextHolder.resetRequestAttributes();
         try {
@@ -331,12 +333,17 @@ public class ExportCenterDownLoadManage {
         } finally {
             V3UserUtil.clear();
             IPUtils.remove();
+            LicenseUtil.set(previousLicense);
             LocaleContextHolder.setLocaleContext(previousLocale);
             RequestContextHolder.setRequestAttributes(previousRequest);
         }
     }
 
     private SpreadsheetExportRequest restoreSpreadsheetContext(CoreExportTask task) throws IOException {
+        LicenseUtil.set(null);
+        if (!LicenseUtil.validate() || !LicenseUtil.licenseValid()) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+        }
         var params = objectMapper.readValue(task.getParams(), SpreadsheetTaskParameters.class);
         V3UserUtil.clear();
         V3UserUtil.setUid(task.getUserId());
