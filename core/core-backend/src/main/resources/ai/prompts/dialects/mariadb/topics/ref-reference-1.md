@@ -1,52 +1,40 @@
 # 版本扩展与别名 · != 至 ST_MULTIPOINTFROMWKB
 
-> 在 MariaDB 13.0.2 查 版本扩展与别名 的参数、写法或返回结果时读。
+> 在 MariaDB 查算术和模式别名、SHA 散列摘要、几何构造或版本扩展的实际写法时读。
 
 ### !=
 
-`<>, !=`
+`a != b` 或 `a <> b` 比较两值是否不等；含 NULL 的普通比较得到 NULL。
 
-示例 `SELECT (t1.a, t1.b) != (t2.x, t2.y) FROM t1 INNER JOIN t2`
+示例 `SELECT 1 != 2` 返回 1。
 
 ### %
 
-`<>, !=`
-
-示例 `SELECT (t1.a, t1.b) != (t2.x, t2.y) FROM t1 INNER JOIN t2`
+`a % b` 求余数。示例 `SELECT 7 % 3` 返回 1。
 
 ### *
 
-`<>, !=`
-
-示例 `SELECT (t1.a, t1.b) != (t2.x, t2.y) FROM t1 INNER JOIN t2`
+`a * b` 求积。示例 `SELECT 7 * 3` 返回 21。
 
 ### +
 
-`<>, !=`
-
-示例 `SELECT (t1.a, t1.b) != (t2.x, t2.y) FROM t1 INNER JOIN t2`
+`a + b` 求和。示例 `SELECT 7 + 3` 返回 10。
 
 ### -
 
-`<>, !=`
-
-示例 `SELECT (t1.a, t1.b) != (t2.x, t2.y) FROM t1 INNER JOIN t2`
+`a - b` 求差。示例 `SELECT 7 - 3` 返回 4。
 
 ### /
 
-`<>, !=`
-
-示例 `SELECT (t1.a, t1.b) != (t2.x, t2.y) FROM t1 INNER JOIN t2`
+`a / b` 做除法。示例 `SELECT 7 / 2` 返回 3.5。整数商另用 DIV。
 
 ### :=
 
-`<>, !=`
-
-示例 `SELECT (t1.a, t1.b) != (t2.x, t2.y) FROM t1 INNER JOIN t2`
+`@variable := expression` 给会话变量赋值，会改变会话状态。分析查询可直接返回表达式并用 AS 指定列名。
 
 ### CASE
 
-`CASE value WHEN [compare_value] THEN result [WHEN [compare_value] THEN result ...] [ELSE result] END CASE WHEN [condition] THEN result [WHEN [condition] THEN result ...] [ELSE result] END`
+按值匹配写 `CASE value WHEN candidate THEN result [ELSE fallback] END`，按条件匹配写 `CASE WHEN condition THEN result [ELSE fallback] END`。
 
 示例 `SELECT CASE 1 WHEN 1 THEN 'one' WHEN 2 THEN 'two' ELSE 'more' END`
 
@@ -58,15 +46,13 @@ CHAR_LENGTH 的别名，返回字符数。
 
 ### CONCAT_OPERATOR_ORACLE
 
-`CONCAT_OPERATOR_ORACLE（CONCAT 的别名）`
+`CONCAT_OPERATOR_ORACLE(s1,s2)` 使用 Oracle 兼容拼接，`CONCAT_OPERATOR_ORACLE(NULL,'b')` 返回 b。
 
 ### FORMAT_BYTES
 
-`FORMAT_BYTES(count)`
+把字节数转换为带单位的文本。
 
-把字节数转换为人类可读的大小文本，如 FORMAT_BYTES(1024) 返回 1.00 KiB。
-
-示例 `SELECT FORMAT_BYTES(1000)FORMAT_BYTES(1024)`
+示例 `SELECT FORMAT_BYTES(1000), FORMAT_BYTES(1024)` 分别返回 1000 bytes 和 1.00 KiB。
 
 ### JSON_KEY_VALUE
 
@@ -78,17 +64,15 @@ CHAR_LENGTH 的别名，返回字符数。
 
 ### LASTVAL
 
-`PREVIOUS VALUE FOR sequence_name`
-
-示例 `SELECT PREVIOUS VALUE FOR s`
+`LASTVAL(sequence_name)` 或 `PREVIOUS VALUE FOR sequence_name` 读取本连接上次从该序列取得的值。需要序列已存在且有 SELECT 权限。当前会话尚未取值时返回 NULL。
 
 ### LPAD_ORACLE
 
-`LPAD_ORACLE（LPAD 的别名）`
+`LPAD_ORACLE(s,len,pad)` 从左边补齐字符。示例 `LPAD_ORACLE('X',3,'.')` 返回 ..X。
 
 ### LTRIM_ORACLE
 
-`LTRIM_ORACLE（LTRIM 的别名）`
+`LTRIM_ORACLE(s)` 删除左侧空格。示例 `LTRIM_ORACLE('  X')` 返回 X。
 
 ### MBRCOVEREDBY
 
@@ -114,9 +98,7 @@ CHAR_LENGTH 的别名，返回字符数。
 
 ### REPLACE_ORACLE
 
-`REPLACE [LOW_PRIORITY | DELAYED]`
-
-Oracle 兼容语义，特别留意空字符串与 NULL。
+`REPLACE_ORACLE(s,from_str,to_str)` 替换文本。示例 `REPLACE_ORACLE('abc','b','x')` 返回 axc。
 
 ### RLIKE
 
@@ -124,25 +106,21 @@ Oracle 兼容语义，特别留意空字符串与 NULL。
 
 ### RPAD_ORACLE
 
-`RPAD_ORACLE（RPAD 的别名）`
+`RPAD_ORACLE(s,len,pad)` 从右边补齐字符。示例 `RPAD_ORACLE('X',3,'.')` 返回 X..。
 
 ### RTRIM_ORACLE
 
-`RTRIM_ORACLE（RTRIM 的别名）`
+`RTRIM_ORACLE(s)` 删除右侧空格。示例 `RTRIM_ORACLE('X  ')` 返回 X。
 
 ### SCHEMAS
 
-`SCHEMAS()`
-
-DATABASE() 的别名，返回当前默认数据库名；未选择数据库时返回 NULL。
+查当前默认数据库使用 `SCHEMA()` 或 `DATABASE()`，未选库时返回 NULL。注册表中的复数名 SCHEMAS 在 13.0.2 默认模式下直接写 SCHEMAS() 会报语法错误。
 
 ### SHA
 
-`SHA(str)`
+`SHA(str)` 是 SHA1 的别名，返回 40 位十六进制摘要文本；输入 SQL NULL 时返回 NULL。
 
-SHA1 的别名，返回摘要的十六进制文本。
-
-示例 `SELECT SHA1('some boring text')`
+示例 `SELECT SHA('abc')` 返回 a9993e364706816aba3e25717850c26c9cd0d89d。
 
 ### ST_COLLECT
 
@@ -178,40 +156,40 @@ SHA1 的别名，返回摘要的十六进制文本。
 
 ### ST_MLINEFROMTEXT
 
-`ST_GeomFromText(wkt[,srid]) ST_GeometryFromText(wkt[,srid]) GeomFromText(wkt[,srid]) GeometryFromText(wkt[,srid]) ST_MultiLineStringFromText(wkt[,srid]) ST_MLineFromText(wkt[,srid]) ST_MPointFromText(wkt[,srid]) ST_MultiPointFromText(wkt[,srid])`
+`ST_MLineFromText(wkt[,srid])`
 
 ### ST_MLINEFROMWKB
 
-`ST_GeomFromWKB(wkb[,srid]) ST_GeometryFromWKB(wkb[,srid]) GeomFromWKB(wkb[,srid]) GeometryFromWKB(wkb[,srid])`
+`ST_MLineFromWKB(wkb[,srid])`
 
 ### ST_MPOINTFROMTEXT
 
-`ST_GeomFromText(wkt[,srid]) ST_GeometryFromText(wkt[,srid]) GeomFromText(wkt[,srid]) GeometryFromText(wkt[,srid]) ST_MultiLineStringFromText(wkt[,srid]) ST_MLineFromText(wkt[,srid]) ST_MPointFromText(wkt[,srid]) ST_MultiPointFromText(wkt[,srid])`
+`ST_MPointFromText(wkt[,srid])`
 
 ### ST_MPOINTFROMWKB
 
-`ST_GeomFromWKB(wkb[,srid]) ST_GeometryFromWKB(wkb[,srid]) GeomFromWKB(wkb[,srid]) GeometryFromWKB(wkb[,srid])`
+`ST_MPointFromWKB(wkb[,srid])`
 
 ### ST_MPOLYFROMTEXT
 
-`ST_GeomFromText(wkt[,srid]) ST_GeometryFromText(wkt[,srid]) GeomFromText(wkt[,srid]) GeometryFromText(wkt[,srid]) ST_MultiLineStringFromText(wkt[,srid]) ST_MLineFromText(wkt[,srid]) ST_MPointFromText(wkt[,srid]) ST_MultiPointFromText(wkt[,srid])`
+`ST_MPolyFromText(wkt[,srid])`
 
 ### ST_MPOLYFROMWKB
 
-`ST_GeomFromWKB(wkb[,srid]) ST_GeometryFromWKB(wkb[,srid]) GeomFromWKB(wkb[,srid]) GeometryFromWKB(wkb[,srid])`
+`ST_MPolyFromWKB(wkb[,srid])`
 
 ### ST_MULTILINESTRINGFROMTEXT
 
-`ST_GeomFromText(wkt[,srid]) ST_GeometryFromText(wkt[,srid]) GeomFromText(wkt[,srid]) GeometryFromText(wkt[,srid]) ST_MultiLineStringFromText(wkt[,srid]) ST_MLineFromText(wkt[,srid]) ST_MPointFromText(wkt[,srid]) ST_MultiPointFromText(wkt[,srid])`
+`ST_MultiLineStringFromText(wkt[,srid])`
 
 ### ST_MULTILINESTRINGFROMWKB
 
-`ST_GeomFromWKB(wkb[,srid]) ST_GeometryFromWKB(wkb[,srid]) GeomFromWKB(wkb[,srid]) GeometryFromWKB(wkb[,srid])`
+`ST_MultiLineStringFromWKB(wkb[,srid])`
 
 ### ST_MULTIPOINTFROMTEXT
 
-`ST_GeomFromText(wkt[,srid]) ST_GeometryFromText(wkt[,srid]) GeomFromText(wkt[,srid]) GeometryFromText(wkt[,srid]) ST_MultiLineStringFromText(wkt[,srid]) ST_MLineFromText(wkt[,srid]) ST_MPointFromText(wkt[,srid]) ST_MultiPointFromText(wkt[,srid])`
+`ST_MultiPointFromText(wkt[,srid])`
 
 ### ST_MULTIPOINTFROMWKB
 
-`ST_GeomFromWKB(wkb[,srid]) ST_GeometryFromWKB(wkb[,srid]) GeomFromWKB(wkb[,srid]) GeometryFromWKB(wkb[,srid])`
+`ST_MultiPointFromWKB(wkb[,srid])`
