@@ -309,7 +309,7 @@ public final class ToolConversationRegression {
                             yield call("paid-proposal", "propose_sql", JSON.writeValueAsString(Map.of("sql",
                                     "SELECT actual_amt FROM orders WHERE pay_code = 'P'")));
                         }
-                        default -> frame(Map.of("content", "使用已确认的支付状态和实付字段。"), "stop");
+                        default -> frame(Map.of("content", "使用已登记的支付状态和实付字段。"), "stop");
                     };
                 } else if (mode.get().equals("preview-revoke") && sent.size() == 1) {
                     content = call("preview-fields", "get_table_fields", "{\"table\":\"AI_PROBE\"}");
@@ -985,7 +985,7 @@ public final class ToolConversationRegression {
                     throw new AssertionError("local search must not enumerate physical tables before inspecting the selected table: " + reads);
                 if (meaning.equals("paid") && (!result.path("sql").asText().equals("SELECT actual_amt FROM orders WHERE pay_code = 'P'")
                         || !result.path("evidence").toString().contains("已支付") || result.path("evidence").toString().contains("due_amt")))
-                    throw new AssertionError("editor proposal lacks its confirmed field/value evidence: " + result);
+                    throw new AssertionError("editor proposal lacks its registered field/value evidence: " + result);
                 if (meaning.equals("ambiguous") && (!"EXPLANATION".equals(result.path("type").asText()) || !result.path("text").asText().contains("实付还是应收")))
                     throw new AssertionError("ambiguous amount must ask only for the missing metric: " + result);
                 mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));

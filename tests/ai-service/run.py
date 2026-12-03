@@ -231,6 +231,8 @@ def main():
         if args.xpack and private_audit is not None:
             sources.append(private_audit)
         sources.extend((root/'tests/ai-service').glob('*.java'))
+        if args.recovery_tools:
+            sources.append(root/'tests/datasource-semantic-refresh/SemanticRefreshRegression.java')
         sources.extend((root/'core/core-backend/src/main/java/io/dataease/datasource/dao/auto/entity').glob('CoreDatasource*Semantic.java'))
         sources.extend((root/'core/core-backend/src/main/java/io/dataease/datasource/dao/auto/entity').glob('CoreDatasourceRelation*.java'))
         sources.extend(root/path for path in [
@@ -303,6 +305,7 @@ def main():
         if args.recovery_tools:
             fixtures = work / 'dialect-fixtures'
             fixtures.mkdir()
+            commands.append([*java, '-cp', classpath, 'io.dataease.datasource.manage.SemanticRefreshRegression'])
             commands.append([*java, '-cp', str(fixtures) + os.pathsep + classpath,
                              'io.dataease.ai.dialect.DialectReferenceRegression', str(fixtures)])
             commands.append([*java, '-cp', classpath, 'io.dataease.datasource.provider.DatasourceExecutionVersionRegression'])
