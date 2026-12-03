@@ -465,12 +465,14 @@ public final class EditorDialectProfileRegression {
             check(!cross.context().instruction().contains(rule) && cross.article("pagination").contains("Calcite"),
                     scene.code() + " inherited the native provider rule in cross-source " + connector);
             known.article(topic);
-            String reshape = known.article(connector == DatasourceType.kingbase ? "grammar-query" : "advanced");
+            String reshape = known.article(connector == DatasourceType.kingbase ? "grammar-query" : "advanced")
+                    .replaceAll("\\s+", " ");
             int conditionalSum = reshape.indexOf("SUM(CASE WHEN");
             int nativePivot = reshape.indexOf("PIVOT (");
             int unionAll = reshape.indexOf("UNION ALL SELECT shop");
-            int nativeUnpivot = reshape.indexOf("UNPIVOT ", Math.max(unionAll, 0));
-            check(conditionalSum >= 0 && nativePivot > conditionalSum && unionAll >= 0 && nativeUnpivot > unionAll,
+            var nativeUnpivot = Pattern.compile("\\bUNPIVOT (?:INCLUDE NULLS )?\\(").matcher(reshape);
+            check(conditionalSum >= 0 && nativePivot > conditionalSum && unionAll >= 0
+                            && nativeUnpivot.find() && nativeUnpivot.start() > unionAll,
                     connector + " should offer conditional aggregation and UNION ALL before mode-specific row transforms");
             check(!cross.topics("*").contains(topic), "Cross-source editor exposed the " + connector + " topic " + topic);
         }
