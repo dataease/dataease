@@ -177,6 +177,8 @@ interface Field extends SemanticSnapshot {
   type: string
   originName: string
   id: string
+  datasetTableId?: string
+  datasourceId?: string
 }
 
 interface DataSource {
