@@ -104,20 +104,26 @@ AI 生成和人工保存的表说明、字段说明都可以参与检索。助�
 flowchart TD
     Open["打开自定义 SQL 编辑器，展开 SQL 助手"] --> Ask["针对当前草稿、已有建议或手动预览提问"]
     Ask --> Bound{"本轮是否绑定数据源？"}
-    Bound -->|否| General["回答通用问题；生成具体 SQL 时请作者选择数据源"]
+    Bound -->|否| General["回答通用问题，或请作者选择数据源"]
     General --> Ask
-    Bound -->|是| Check["后端核对数据源权限，助手按需读取表、字段和关系"]
+    Bound -->|是| Check["核对数据源权限并确定执行方言<br/>按需读取表与字段说明、登记关联和方言资料"]
     Check --> Intent{"本轮需要什么？"}
     Intent -->|解释已有 SQL| Explain["展示解释"]
     Intent -->|表或业务口径不明确| Clarify["请作者选择候选表或确认口径"]
     Clarify --> Ask
-    Intent -->|生成或修改 SQL| Suggest["展示完整 SQL 建议和可核对的依据"]
+    Intent -->|生成或修改 SQL| Propose["模型通过 propose_sql 提交整条 SQL"]
+    Propose --> Ready{"支持生成建议？"}
+    Ready -->|否| Unsupported["返回 UNSUPPORTED_DIALECT"]
+    Ready -->|是| ReadOnly{"通过单条只读查询规则？"}
+    ReadOnly -->|否| Invalid["返回 INVALID，模型可按反馈修正"]
+    Invalid --> Propose
+    ReadOnly -->|是| Suggest["返回 NOT_RUN<br/>展示 SQL 建议和可提取的依据"]
     Suggest -->|继续修改建议| Ask
     Suggest -->|作者点击应用| Apply["如需覆盖草稿或跨数据源复制，先请作者确认"]
     Apply --> Verify["后端复核权限，前端核对草稿版本"]
     Verify -->|通过| Draft["将建议写入编辑器草稿"]
-    Draft -->|点击运行| Preview["预览当前 SQL"]
-    Draft -->|点击保存| Save["写回数据集节点"]
+    Draft -->|点击运行| Preview["实际执行当前 SQL 的数据预览"]
+    Draft -->|点击保存| Save["读取输出字段并更新画布中的 SQL 节点"]
     Preview -->|追问结果或修复错误| Ask
 ```
 
@@ -146,14 +152,19 @@ sequenceDiagram
         C-->>E: EXPLANATION
     else 生成 SQL 建议
         M->>C: 调用 propose_sql，参数为完整 SQL
-        C->>S: 复核权限，调用 SqlUtil.isSingleReadQuery
-        alt 未通过单条只读查询规则
+        C->>S: 复核权限并检查执行方言是否支持生成
+        alt 方言未适配
+            S-->>C: UNSUPPORTED_DIALECT
+            C->>M: 返回方言限制
+        else 未通过 SqlUtil.isSingleReadQuery
             S-->>C: INVALID
             C->>M: 返回原因，模型可修改后重新提交
-        else 通过规则
-            S-->>C: NOT_RUN，附能解析到的表、字段和 JOIN 引用
-            C->>M: 回传工具结果
-            M-->>C: 解释本次建议，完成回复
+        else 通过单条只读查询规则
+            S-->>C: NOT_RUN，附可提取的表、字段和 JOIN 引用
+            opt 本轮继续请求模型
+                C->>M: 回传工具结果
+                M-->>C: 解释本次建议
+            end
             C-->>E: SQL_SUGGESTION，SQL 取自获接受的工具参数
         end
     end
@@ -179,7 +190,7 @@ sequenceDiagram
 
 新增内置方言或插件专题时，开发验收分别核对检索命中、参照专题后的实库结果，以及真实模型面对自然提问时的查阅行为。[助手方言专题验收](../development/validation.md#助手方言专题验收)
 
-图中的 `propose_sql` 属于正式编辑器的 `dataset-sql` 场景。`NOT_RUN` 表示候选 SQL 已通过单条只读规则，可供作者应用；实际数据库执行由作者点击“运行”触发。通用 `sql` 场景注册了另一个同名工具，使用静态校验器的 `PASS` 作为可应用条件。[建议结果组装](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/AbstractSqlConversationScene.java) · [通用 SQL 工具定义](../../core/core-backend/src/main/java/io/dataease/ai/tool/sql/AiSqlTools.java)
+图中的 `propose_sql` 属于正式编辑器的 `dataset-sql` 场景。`NOT_RUN` 表示候选 SQL 已通过单条只读规则，可供作者应用。提取表、字段和 JOIN 引用失败时也会返回 `NOT_RUN`，用表依据为空。实际数据预览由作者点击「运行」触发。通用 `sql` 场景注册了另一个同名工具，使用静态校验器的 `PASS` 作为可应用条件。[建议结果组装](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/AbstractSqlConversationScene.java) · [依据提取](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlEvidence.java) · [通用 SQL 工具定义](../../core/core-backend/src/main/java/io/dataease/ai/tool/sql/AiSqlTools.java)
 
 ## 数据集计算字段助手
 
@@ -189,11 +200,40 @@ sequenceDiagram
 
 助手把候选公式中的字段和本字段参数绑定到实际 ID。可自动执行的候选在草稿副本上执行最多一行的预览，复用手动按钮的后端查询逻辑。已注册插件缺少方言资料时，也走这套预览。候选已绑定但包含超出自动执行范围的调用时，工具返回 `MANUAL_VALIDATION_REQUIRED`，作者可将公式回填至草稿并点击“校验”。明细查询成功时建议可以应用，包括字段值为 `NULL`、空文本或查询返回零行。零行时界面会提示没有样本可核对。聚合公式在数据集预览中使用占位值，实际结果需在图表的分组粒度下验证。模型收到校验状态和原因，预览行留在业务服务中。字段和参数引用、支持的公式语法及文本常量限制见[计算字段场景指令](../../core/core-backend/src/main/resources/ai/prompts/editor-calc-field.md)和[公式解析器](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/CalcFieldExpression.java)。
 
-点击“应用”会回填抽屉中的公式草稿。新字段还可采用建议的名称、维度或度量分组及数据类型，作者手动设置过的属性优先。编辑已有字段时保留其属性。点击“确认”将字段更新到数据集草稿，保存数据集后生效。PostgreSQL 的函数或运算类型错误会在同一画布上用常量公式复检。复检成功时，助手可以纠正候选并重新预览。数据库拒绝读取或连接失败时，抽屉会提示对应原因。仅要求复核时，助手校验发问时编辑器里的公式并报告结果。追问历史校验时，助手读取当时的记录。[计算字段编辑器](../../core/core-frontend/src/views/visualized/data/dataset/form/CalcFieldEdit.vue) · [场景与预览校验](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/AiCalcFieldScene.java)
+点击“应用”会回填抽屉中的公式草稿。新字段还可采用建议的名称、维度或度量分组及数据类型，作者手动设置过的属性优先。编辑已有字段时保留其属性。点击“确认”将字段更新到数据集草稿，保存数据集后生效。预览错误疑似由公式导致时，助手会在同一画布上用常量 `1` 复检。复检成功后，助手可按公式错误纠正候选并重新预览。数据库拒绝读取或连接失败时，抽屉会提示对应原因。仅要求复核时，助手校验发问时编辑器里的公式并报告结果。追问历史校验时，助手读取当时的记录。[计算字段编辑器](../../core/core-frontend/src/views/visualized/data/dataset/form/CalcFieldEdit.vue) · [场景与预览校验](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/AiCalcFieldScene.java)
 
 同一次模型回复可以检索或读取多个方言专题。助手按顺序执行读取，将每份结果按调用 ID 返回给模型。如果回复中同时提交了候选公式，助手先返回资料，等模型参考资料后重新提交公式。重验编辑器当前公式的 `revalidate_current_formula` 需要单独调用。
 
 同一次回复中的调用全是 `propose_calc_field` 时，助手按顺序校验候选，返回第一条可应用公式。只有当前公式无效时才尝试下一条。遇到字段歧义时先请作者选择，数据集预览失败时保留失败原因。整批候选来自一次模型请求，分别按场景规则校验。[对话执行](../../core/core-backend/src/main/java/io/dataease/ai/engine/conversation/AiConversationManage.java)
+
+### 从提问到校验和应用公式
+
+```mermaid
+flowchart TD
+    Ask["作者要求生成或改写计算字段"] --> Scope["核对数据集和数据源权限<br/>准备当前画布、授权字段和计算参数"]
+    Scope --> Propose["模型按需读取方言资料<br/>通过 propose_calc_field 提交候选"]
+    Propose --> Bind{"公式结构和字段绑定有效？"}
+    Bind -->|字段有歧义| Clarify["请作者选择字段"]
+    Bind -->|结构或引用无效| Repair["返回 INVALID<br/>允许模型纠错或尝试下一候选"]
+    Repair --> Propose
+    Bind -->|通过| Automatic{"公式调用在自动执行范围内？"}
+    Automatic -->|否| Manual["保留候选，返回 MANUAL_VALIDATION_REQUIRED"]
+    Automatic -->|是| DraftCheck{"其他预览字段及权限检查通过？"}
+    DraftCheck -->|否| Failed["报告预览失败或访问错误"]
+    DraftCheck -->|是| Preview["在草稿副本上执行共用预览，最多返回一行"]
+    Preview -->|成功| Success["建议可应用<br/>区分明细成功、零行和聚合占位"]
+    Preview -->|疑似公式错误| Probe{"同一画布换用常量 1 能否预览？"}
+    Probe -->|能| Repair
+    Probe -->|不能| Failed
+    Preview -->|连接、权限等错误| Failed
+    Manual -->|点击应用| Apply["复核权限和草稿版本<br/>回填公式草稿"]
+    Success -->|点击应用| Apply
+    Apply -->|点击校验| Verify["手动执行共用预览，最多返回 100 行"]
+    Apply -->|点击确认| Canvas["更新数据集草稿"]
+    Canvas -->|保存数据集| Saved["持久化计算字段"]
+```
+
+复核当前公式时，`revalidate_current_formula` 从发问时固定的草稿进入公式绑定和预览流程，返回校验结论。
 
 ## 目录与扩展位置
 
