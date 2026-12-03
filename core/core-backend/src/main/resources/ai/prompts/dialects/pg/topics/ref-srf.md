@@ -6,7 +6,7 @@
 
 ## generate_series
 
-从起点按步长推进至含终点的序列，方向不符返回零行。步长不能为零。timestamptz 形式可指定日历时区。
+从起点按步长推进，恰好到达终点时包含终点。方向不符或任一参数为 NULL 时返回零行，步长为零会报错。PostgreSQL 16 起，timestamptz 重载可用第四个参数指定日历时区。版本未知时用三个参数，日历步进采用会话时区。
 
 - `generate_series(start integer, stop integer [, step integer ]) → setof integer`
 - `generate_series(start bigint, stop bigint [, step bigint ]) → setof bigint`

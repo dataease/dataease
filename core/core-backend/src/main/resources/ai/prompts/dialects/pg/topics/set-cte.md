@@ -1,6 +1,6 @@
 # 集合、子查询与递归 CTE
 
-> 需要 UNION / INTERSECT / EXCEPT、EXISTS、WITH RECURSIVE、SEARCH 或 CYCLE 时读。
+> 做 UNION / INTERSECT / EXCEPT 集合运算、用 EXISTS 筛选或用 WITH RECURSIVE、SEARCH、CYCLE 遍历时读。
 
 UNION 合并并去重、INTERSECT 取交、EXCEPT 取差。ALL 保留相应的重复次数。各查询按列位置对齐，列数一致、类型可归并。INTERSECT 优先于 UNION 与 EXCEPT。括号指定集合分支自己的 ORDER BY / LIMIT。全局排序使用集合输出列名或位置。
 
@@ -15,6 +15,6 @@ WITH RECURSIVE week(n) AS (
 SELECT array_agg(n ORDER BY n) FROM week
 ```
 
-结果为 `{1,2,3}`。锚点与递归项之间用 UNION [ALL]。遍历树时，`SEARCH BREADTH FIRST BY id SET ord` 或 `SEARCH DEPTH FIRST BY id SET ord` 生成排序列，最后 ORDER BY ord。`CYCLE id SET cyclic USING path` 追踪同一路径访问过的键并停止循环分支。
+结果为 `{1,2,3}`。锚点与递归项之间用 UNION [ALL]。PostgreSQL 14 起，遍历树时可用 `SEARCH BREADTH FIRST BY id SET ord` 或 `SEARCH DEPTH FIRST BY id SET ord` 生成排序列，最后 ORDER BY ord。`CYCLE id SET cyclic USING path` 追踪同一路径访问过的键并停止循环分支。版本未知时使用有明确终止条件的普通递归 CTE。
 
-WITH name(cols) AS (...) 把只读中间结果命名。对无副作用的非递归 CTE，MATERIALIZED 强制单独求值，NOT MATERIALIZED 允许与外层合并，重复引用时可能重复计算。数据集只用只读 CTE。WITH 内的写操作、SELECT INTO 与 FOR UPDATE / SHARE 系列会写入或锁定资源。
+WITH name(cols) AS (...) 把只读中间结果命名。PostgreSQL 12 起，对无副作用的非递归 CTE，MATERIALIZED 强制单独求值，NOT MATERIALIZED 允许与外层合并，重复引用时可能重复计算。数据集只用只读 CTE。WITH 内的写操作、SELECT INTO 与 FOR UPDATE / SHARE 系列会写入或锁定资源。

@@ -181,6 +181,7 @@ public final class EditorDialectProfileRegression {
                 clickHouse(source, scene);
                 mongo(source, scene);
                 postgresqlProvider(source, scene);
+                postgresqlQueryTopics(source, scene);
             }
         } finally {
             calc.close();
@@ -467,6 +468,19 @@ public final class EditorDialectProfileRegression {
         check(!source.open(scene, "16.0", 160, false).context().instruction().contains(rule),
                 scene.code() + " inherited the PostgreSQL provider rule in SQL Server");
         System.out.println("PASS " + scene.code() + " native Kingbase/GaussDB PostgreSQL guidance and dedicated catalogs, isolated from Calcite and SQL Server");
+    }
+
+    private static void postgresqlQueryTopics(Source source, AiConversationScene scene) throws Exception {
+        for (var type : List.of(DatasourceType.pg, DatasourceType.kingbase, DatasourceType.gaussdb)) {
+            source.connector = type;
+            var editor = source.open(scene, null, null, false);
+            String pagingTopic = type == DatasourceType.pg ? "paging" : "pagination";
+            String page = editor.discover("第二页", pagingTopic);
+            check(page.contains("LIMIT 2 OFFSET 2"), type + " needs stable second-page SQL");
+            String firstRow = editor.discover("每组首行", type == DatasourceType.gaussdb ? "select-clauses" : pagingTopic);
+            check(firstRow.contains("DISTINCT ON") && firstRow.contains("ORDER BY"),
+                    type + " needs an ordered first row per group");
+        }
     }
 
     private static String firstExample(String body) {
