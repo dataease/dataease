@@ -6,7 +6,7 @@
 
 ## any_value
 
-从非 NULL 输入中取任意一个。不承诺稳定选择。
+PostgreSQL 16 起提供。从非 NULL 输入中取任意一个，空集或全 NULL 返回 SQL NULL。版本较早或未知、输入支持 MIN 且业务接受最小值作为代表时，可用 `MIN(v)`。需要返回某笔特定订单时，应按业务顺序和唯一键选定该行。
 
 - `any_value(anyelement) → same as input type`
 
@@ -92,7 +92,7 @@ bit_and / bit_or / bit_xor，对非空输入分别按位与、或、异或。
 
 ## bit_xor
 
-bit_and / bit_or / bit_xor，对非空输入分别按位与、或、异或。
+PostgreSQL 14 起提供，聚合非空输入的按位异或。版本未知时先核对支持情况。
 
 - `bit_xor(smallint) → smallint`
 - `bit_xor(integer) → integer`
