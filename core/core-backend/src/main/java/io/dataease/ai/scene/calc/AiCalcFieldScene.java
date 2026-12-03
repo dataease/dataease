@@ -139,23 +139,21 @@ public class AiCalcFieldScene implements AiConversationScene {
             String type = args.get("deType");
             if (!current && (fieldName == null || fieldName.isBlank() || fieldName.length() > 128 || !("q".equals(group) || "d".equals(group))
                     || type == null || !type.matches("[012357]"))) return invalid();
-            String display;
+            CalcFieldInputs.Candidate candidate;
             try {
-                display = fields.candidate(expression, current ? 0 : Integer.parseInt(type), current || scope.preserveType());
+                candidate = fields.candidate(expression, current ? 0 : Integer.parseInt(type), current || scope.preserveType());
             } catch (CalcFieldInputs.Ambiguous ambiguity) {
                 String question = AiToolProtocol.result(Map.of("status", "CLARIFY_FIELD", "choices", ambiguity.options));
                 clarification.set(question);
                 return question;
-            } catch (CalcFieldExpression.UnsupportedFunction rejected) {
-                return AiToolProtocol.result(Map.of("status", "INVALID", "code", "unsupported_formula_function", "function", rejected.function));
             } catch (IllegalArgumentException invalid) { return invalid(); }
-            if (!fields.includePreviewFields(draft))
-                return verdict("PREVIEW_FAILED", "dataset_preview_failed", display);
+            String display = candidate.display();
             String bound = fields.target.getOriginName();
-            if (scope.dialect().modelOnly()) {
-                // References are bound, but the plugin has no dialect contract for an automatic preview.
+            if (candidate.needsManualValidation()) {
                 return AiToolProtocol.result(Map.of("status", MANUAL_VALIDATION_REQUIRED, "code", "", "expression", display, "boundExpression", bound));
             }
+            if (!fields.includePreviewFields(draft))
+                return verdict("PREVIEW_FAILED", "dataset_preview_failed", display);
             // Keep the diagnostic baseline independent of aliases/SQL expansion mutated by a failed preview.
             String snapshot = CalcFieldCanvas.json(draft);
             Runnable guard = () -> {
@@ -208,14 +206,12 @@ public class AiCalcFieldScene implements AiConversationScene {
             if ("calcite".equals(dialect) && e instanceof org.apache.calcite.sql.validate.SqlValidatorException) return expression;
             if (!(e instanceof java.sql.SQLException sql) || sql.getSQLState() == null) continue;
             String state = sql.getSQLState();
-            if (state.startsWith("22")) return expression;
-            // SQLSTATE class 42 also includes database authorization and missing tables.
-            if ("pg".equals(dialect)) {
-                if (state.startsWith("28")) return "preview_authentication_failed";
-                if ("42501".equals(state)) return "preview_permission_denied";
-                if (state.startsWith("08")) return "preview_connection_failed";
-                if (Set.of("42883", "42804", "42846").contains(state)) return expression;
-            } else if (state.startsWith("42") && Set.of(1054, 1064, 1305, 1582).contains(sql.getErrorCode())) {
+            if (state.startsWith("28")) return "preview_authentication_failed";
+            if ("42501".equals(state)) return "preview_permission_denied";
+            if (state.startsWith("08")) return "preview_connection_failed";
+            // A plugin can report a specific SQLSTATE without providing an AI dialect reference.
+            if (state.startsWith("22") || Set.of("42601", "42883", "42804", "42846").contains(state)) return expression;
+            if (!"pg".equals(dialect) && state.startsWith("42") && Set.of(1054, 1064, 1305, 1582).contains(sql.getErrorCode())) {
                 return expression;
             }
         }

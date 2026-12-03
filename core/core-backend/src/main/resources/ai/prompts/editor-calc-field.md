@@ -40,6 +40,8 @@
   SUM、AVG、MIN、MAX、COUNT。
 - 选择编辑器支持的表达式。引用 `read_dialect_guide` 的函数示例时，用方括号包住对应的 `fields[].reference` 替换示例列，例如 `[订单日期]`。
   月份数字选整数（`deType=2`），日期时间选日期（`deType=1`）。
+  PostgreSQL 和跨源 Calcite 的日期格式化可提交 `TO_CHAR(日期, 格式)`，日期和时间转换可提交 `CAST(表达式 AS DATE)` 或 `CAST(表达式 AS TIME)`，以预览结果为准。
+- 方言资料是可选参考。没有可读专题时，仍可根据当前执行引擎和字段信息构造公式，交给工具校验。
 - 文本可用 CONCAT、LEFT、RIGHT、SUBSTRING、TRIM、UPPER、LOWER、CHAR_LENGTH。
   文本常量用单引号包住，内部单引号写成两个单引号。常量内容不能含半角方括号或圆括号、美元符、反斜杠、控制字符，以及保留标记
   `DE_CALC_FIELD_PLACEHOLDER_`、`-DENS-`。指定格式需要这些字面字符时，说明该限制，保留作者的格式要求。

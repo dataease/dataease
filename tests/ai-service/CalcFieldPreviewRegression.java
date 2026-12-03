@@ -196,12 +196,38 @@ public final class CalcFieldPreviewRegression {
             verifyEpochTimestamps(data, schema);
             verifyPhoneMask(data, schema);
             verifyTextPreviews(data, schema);
+            verifyTemporalFormatting(data, schema);
             System.out.println("PASS " + (mysql ? "MySQL" : "H2 MySQL mode") + " and Calcite return months 2 and 11");
             System.out.println("PASS manual and assistant previews convert Unix seconds and milliseconds on the single-source MySQL path");
             System.out.println("PASS " + (mysql ? "MySQL" : "H2 MySQL mode") + " and Calcite preview the expected masked phone");
             System.out.println("PASS JDBC and Calcite distinguish NULL, empty text, zero rows and query errors in both preview paths");
             System.out.println("PASS JDBC preview distinguishes direct/indirect aggregates, ordinary dash and failed query");
         }
+    }
+
+    private static void verifyTemporalFormatting(DatasetDataManage data, DatasourceSchemaDTO schema) throws Exception {
+        var source = field(101, 0, "created_at");
+        source.setDataeaseName("created_at");
+        source.setDeType(1);
+        source.setDeExtractType(1);
+        ReflectionTestUtils.setField(data, "datasetSQLManage", new DatasetSQLManage() {
+            @Override public Map<String, Object> getUnionSQLForEdit(DatasetGroupInfoDTO dto, ChartExtRequest request) {
+                return Map.of("sql", "SELECT TIMESTAMP '2026-02-22 14:30:59' AS created_at",
+                        "field", List.of(source), "dsMap", Map.of(11L, schema), "isFullJoin", false);
+            }
+        });
+        var target = field(202, 2, "");
+        target.setDeType(0);
+        var draft = new DatasetGroupInfoDTO();
+        draft.setIsCross(true);
+        draft.setPreviewFieldId(target.getId());
+        draft.setAllFields(List.of(source, target));
+        for (String formula : List.of("TO_CHAR([created_at], 'YYYY-MM-DD HH24:MI:SS')",
+                "CONCAT(CAST([created_at] AS DATE), ' ', CAST([created_at] AS TIME))")) {
+            target.setOriginName(CalcFieldExpression.bind(formula, "calcite", name -> "created_at".equals(name) ? "101" : null));
+            verifyPreviewRows(data, draft, target, "DETAIL_PASS", List.of("2026-02-22 14:30:59"));
+        }
+        System.out.println("PASS Calcite TO_CHAR and nested temporal CAST in manual and assistant previews");
     }
 
     private static void verifyTextPreviews(DatasetDataManage data, DatasourceSchemaDTO schema) throws Exception {

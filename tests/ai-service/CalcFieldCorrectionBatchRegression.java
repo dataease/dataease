@@ -150,9 +150,9 @@ final class CalcFieldCorrectionBatchRegression {
                             || !(duplicate ? List.of("rejected", "first") : List.of("rejected", "first", "second")).equals(checked))
                         throw new AssertionError("Failed alternatives must return their validation: " + page);
                 } else if ("outage".equals(scenario)) {
-                    if (!"PREVIEW_FAILED".equals(result.path("validation").asText()) || !"preview_unavailable".equals(result.path("reason").asText())
+                    if (!"PREVIEW_FAILED".equals(result.path("validation").asText()) || !"preview_connection_failed".equals(result.path("reason").asText())
                             || !List.of("rejected", "first").equals(checked))
-                        throw new AssertionError("A preview failure must stop further proposals: " + page);
+                        throw new AssertionError("A connection failure must stop further proposals: " + page);
                 } else if ("clarify".equals(scenario)) {
                     if (!"COMPLETED".equals(page.path("status").asText()) || !"EXPLANATION".equals(page.at("/result/type").asText())
                             || !page.at("/result/text").asText().contains("Which Price") || sent.size() != 3
