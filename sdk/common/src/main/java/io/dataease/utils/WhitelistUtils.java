@@ -52,6 +52,8 @@ public class WhitelistUtils {
             "/login/modifyInvalidPwd",
             "/perSetting/hmac/info",
             "/perSetting/hmac/exchange",
+            // 仅此 POST 端点自行验证导出任务凭据，不接受用户身份或通用登录令牌。
+            AuthConstant.SPREADSHEET_EXPORT_QUERY_PATH,
             "/share/proxyInfo",
             "/share/validate",
             "/typeface/defaultFont",

@@ -167,13 +167,6 @@
                         </exclusion>
                     </exclusions>
                 </dependency>
-                <!-- 运行时加载的电子表格扩展使用远端 Chromium。 -->
-                <dependency>
-                    <groupId>com.microsoft.playwright</groupId>
-                    <artifactId>playwright</artifactId>
-                    <version>${playwright-java.version}</version>
-                    <scope>runtime</scope>
-                </dependency>
                 <dependency>
                     <groupId>com.github.librepdf</groupId>
                     <artifactId>openpdf</artifactId>
@@ -293,12 +286,6 @@
             </properties>
             <dependencies>
                 <!-- 分布式版(企业版) 引入分布式组件 -->
-                <dependency>
-                    <groupId>com.microsoft.playwright</groupId>
-                    <artifactId>playwright</artifactId>
-                    <version>${playwright-java.version}</version>
-                    <scope>runtime</scope>
-                </dependency>
                 <dependency>
                     <groupId>io.dataease</groupId>
                     <artifactId>distributed</artifactId>
@@ -422,13 +409,6 @@
                 <configuration>
                     <finalName>CoreApplication</finalName>
                     <layout>ZIP</layout>
-                    <!-- 驱动通过 NIO 打开自身 jar 并释放本机驱动，不能把它保留为嵌套 jar。 -->
-                    <requiresUnpack>
-                        <dependency>
-                            <groupId>com.microsoft.playwright</groupId>
-                            <artifactId>driver-bundle</artifactId>
-                        </dependency>
-                    </requiresUnpack>
                 </configuration>
                 <executions>
                     <execution>

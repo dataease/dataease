@@ -10,6 +10,8 @@ import org.apache.http.HttpEntity;
 import org.apache.http.HttpResponse;
 import org.apache.http.HttpStatus;
 import org.apache.http.NameValuePair;
+import org.apache.http.client.ResponseHandler;
+import org.apache.http.client.config.RequestConfig;
 import org.apache.http.client.entity.EntityBuilder;
 import org.apache.http.client.entity.UrlEncodedFormEntity;
 import org.apache.http.client.methods.*;
@@ -906,6 +908,18 @@ public class HttpClientUtil {
             } catch (Exception e) {
                 logger.error("HttpClient关闭连接失败", e);
             }
+        }
+    }
+
+    /** 二进制响应在连接关闭前交给调用方流式处理，沿用文件大小限制和整次传输截止时间。 */
+    public static <T> T postForFile(String url, HttpEntity body, int timeoutMs, ResponseHandler<T> handler) throws IOException {
+        HttpPost post = new HttpPost(url);
+        post.setEntity(body);
+        post.setConfig(RequestConfig.custom().setRedirectsEnabled(false).setConnectTimeout(timeoutMs)
+                .setConnectionRequestTimeout(timeoutMs).setSocketTimeout(timeoutMs).build());
+        try (CloseableHttpClient client = buildHttpClient(url);
+             CloseableHttpResponse response = executeBounded(client, post, RemoteTransfer.FILE_BYTES, timeoutMs)) {
+            return handler.handleResponse(response);
         }
     }
 
