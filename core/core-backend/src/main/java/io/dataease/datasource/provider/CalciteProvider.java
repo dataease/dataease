@@ -2406,7 +2406,40 @@ public class CalciteProvider extends Provider {
         return connection;
     }
 
-    /** Pin the configured pool so subsequent create/import/cleanup cannot switch engines with this alias. */
+    /** Repair a missing or stale engine pool only from the current persisted creation snapshot. */
+    public javax.sql.DataSource captureCreationEngineDataSource(DatasourceDTO expected) throws Exception {
+        String alias = String.format(SQLConstants.SCHEMA, expected.getId());
+        try (var access = new SchemaAccess()) {
+            access.acquire(sourceLock(alias).asWriteLock());
+            var configured = engineConfigManage.info();
+            if (!Objects.equals(expected.getId(), configured.getId())
+                    || !Objects.equals(expected.getType(), configured.getType())
+                    || !Objects.equals(expected.getConfiguration(), configured.getConfiguration())) {
+                throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT, "i18n_error_conflict");
+            }
+            var root = take().unwrap(CalciteConnection.class).getRootSchema();
+            var source = registeredSchema(root, alias);
+            if (source != null && source.unwrap(JdbcSchema.class).getDataSource() instanceof RegisteredPool pool
+                    && pool.matches(expected)) {
+                return pool;
+            }
+            var ds = new DatasourceSchemaDTO();
+            BeanUtils.copyBean(ds, expected);
+            ds.setSchemaAlias(alias);
+            // A previous tunnel belongs to the old pool configuration as well.
+            releaseCreatedTunnel(expected.getId(), Provider.getSessions().get(expected.getId()),
+                    Provider.getLPorts().get(expected.getId()));
+            try {
+                return replaceSchema(ds, root).getDataSource();
+            } catch (Exception | Error failure) {
+                releaseCreatedTunnel(expected.getId(), Provider.getSessions().get(expected.getId()),
+                        Provider.getLPorts().get(expected.getId()));
+                throw failure;
+            }
+        }
+    }
+
+    /** Pin the exact registered pool; callers holding an old snapshot must not silently switch engines. */
     public javax.sql.DataSource captureEngineDataSource(DatasourceDTO expected) throws SQLException {
         String alias = String.format(SQLConstants.SCHEMA, expected.getId());
         try (var access = new SchemaAccess()) {

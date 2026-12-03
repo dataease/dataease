@@ -84,7 +84,7 @@ class DatasourceOwnedEffectsTest {
         when(engines.info()).thenReturn(engine);
         var provider = mock(io.dataease.datasource.provider.CalciteProvider.class);
         var pool = mock(javax.sql.DataSource.class);
-        when(provider.captureEngineDataSource(any())).thenReturn(pool);
+        when(provider.captureCreationEngineDataSource(any())).thenReturn(pool);
         var statements = new ArrayList<java.sql.Statement>();
         when(pool.getConnection()).thenAnswer(call -> {
             var conn = spy(DriverManager.getConnection(url(3L)));
@@ -134,7 +134,7 @@ class DatasourceOwnedEffectsTest {
             check(!db.getMetaData().getTables(null, "SELECTED", "book", null).next());
             check(statements.size() == 3);
             for (var statement : statements) verify(statement).setQueryTimeout(7);
-            verify(provider).captureEngineDataSource(any()); verify(provider, never()).getConnection(any());
+            verify(provider).captureCreationEngineDataSource(any()); verify(provider, never()).getConnection(any());
             var tooWide = mock(java.sql.Statement.class);
             var connection = mock(java.sql.Connection.class);
             doReturn(connection).when(pool).getConnection();
