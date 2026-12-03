@@ -1,6 +1,6 @@
 # 内置函数 · ABBREV 至 CONTAINS
 
-> 在 KingbaseES V8 查 内置函数 的参数、写法或返回结果时读。
+> 按 KingbaseES V8 手册查数组下标、维度和元素定位，或 ABBREV 至 CONTAINS 的数值、几何、文本函数时读。
 
 ### ABBREV
 
@@ -67,6 +67,8 @@
 示例 `SELECT array_length( array[1,2,3,4], 1)`
 
 ### ARRAY_LOWER
+
+取指定维度的真实下界。示例数组 `[0:1]={7,9}` 从 0 开始。需要所有元素时可用 `unnest(CAST('[0:1]={7,9}' AS pg_catalog._int4))` 展开成 7、9。V009R001C010 的 PG、SQL Server 两个模式都接受该 PostgreSQL 写法；空数组产生零行。
 
 `array_lower(anyarray, int)`
 
@@ -268,7 +270,7 @@
 
 `character_length(string)`
 
-返回字符串。
+返回字符数。
 
 示例 `SELECT character_length('hello')`
 
@@ -288,7 +290,7 @@
 
 `char_length(string)`
 
-返回字符串。
+返回字符数。
 
 示例 `SELECT char_length('hello')`
 

@@ -2,7 +2,7 @@
 
 > 目标库启用了 earthdistance，需要经纬度球面距离时读。
 
-需要在本数据库启用 earthdistance 1.2，并可解析扩展所在模式。依赖 cube。ll_to_earth 接受纬度、经度（度），earth_distance 按 earth() 的半径计算大圆弧长，默认米。基于 point 的 <@> 以英里返回，两种表示的坐标顺序不同。
+需要在本数据库启用 earthdistance 1.2，并可解析扩展所在模式。依赖 cube。ll_to_earth 接受纬度、经度（度），earth_distance 按 earth() 的半径计算大圆弧长，默认米。另一种接口用 point(经度,纬度) 表示地表点，<@> 返回法定英里。数据库核心 point <-> point 只算二维平面距离。
 
 例如 `SELECT earth_distance(ll_to_earth(31,121),ll_to_earth(31,121))`。结果为0 米。
 

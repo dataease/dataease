@@ -4,7 +4,7 @@
 
 ### _pg_keysequal
 
-- `_pg_keysequal` → boolean。
+- `information_schema._pg_keysequal(smallint[], smallint[])` → boolean。比较两个 smallint 数组。
 
 ### array_append
 
@@ -57,7 +57,7 @@
 
 ### array_lower
 
-- `array_lower(anyarray, int)` → int。返回指定维度的下界或上界。示例 `array_lower(ARRAY[3,5],1)`。
+- `array_lower(anyarray, int)` → int。返回指定维度的下界。示例 `array_lower(ARRAY[3,5],1)`。
 
 ### array_ndims
 
@@ -101,11 +101,11 @@
 
 ### array_upper
 
-- `array_upper(anyarray, int)` → int。返回指定维度的下界或上界。示例 `array_upper(ARRAY[3,5],1)`。
+- `array_upper(anyarray, int)` → int。返回指定维度的上界。示例 `array_upper(ARRAY[3,5],1)`。
 
 ### cardinality
 
-- `cardinality(anyarray)` → integer。统计数组所有维度的元素总数。示例 `cardinality(ARRAY[3,5])`。
+- `cardinality(anyarray)` → integer。统计数组所有维度的元素总数。集中式 V2.0-8.x 手册给出空数组结果 0。openGauss 5.0.0 A 模式未提供该重载；需要元素总数时可对 unnest 的输出做 count(*)。在该实例，空整型数组的 array_length(a,1) 为 0；产品版本未知时请核对空维度的结果。
 
 ### string_to_array
 

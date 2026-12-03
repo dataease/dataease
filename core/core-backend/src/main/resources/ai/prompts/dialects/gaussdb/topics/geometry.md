@@ -14,11 +14,11 @@
 
 ### diameter
 
-- `diameter(circle)` → double precision。计算圆的直径或半径。
+- `diameter(circle)` → double precision。计算圆的直径。
 
 ### height
 
-- `height(box)` → double precision。读取几何对象沿相应坐标轴的跨度。
+- `height(box)` → double precision。沿纵轴取矩形的高度。
 
 ### isclosed
 
@@ -47,8 +47,8 @@
 
 ### radius
 
-- `radius(circle)` → double precision。计算圆的直径或半径。
+- `radius(circle)` → double precision。计算圆的半径。
 
 ### width
 
-- `width(box)` → double precision。读取几何对象沿相应坐标轴的跨度。
+- `width(box)` → double precision。沿横轴取矩形的宽度。
