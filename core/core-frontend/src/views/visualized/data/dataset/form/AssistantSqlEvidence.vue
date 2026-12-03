@@ -30,7 +30,7 @@ const sources = computed(() =>
         <p v-if="source.grain">{{ source.grain }}</p>
       </header>
       <div v-for="relation in source.relations" :key="JSON.stringify(relation)" class="relation">
-        <p>{{ tr('confirmed_join') }} · {{ relation.name }} · {{ relation.cardinality }}</p>
+        <p>{{ tr('registered_join') }} · {{ relation.name }} · {{ relation.cardinality }}</p>
         <code>{{ relation.leftTable }} {{ relation.joinType }} JOIN {{ relation.rightTable }}</code>
         <p v-if="relation.actual">
           {{ tr('actual_join') }} ·
@@ -56,7 +56,9 @@ const sources = computed(() =>
             <tr>
               <th scope="col">{{ t('datasource.column_name') }}</th>
               <th scope="col">{{ t('datasource.field_type') }}</th>
-              <th v-if="source.hasMeanings" scope="col">{{ tr('confirmed_meaning') }}</th>
+              <th v-if="source.hasMeanings" scope="col">
+                {{ t('datasourceMetadata.fieldSemantics') }}
+              </th>
             </tr>
           </thead>
           <tbody>

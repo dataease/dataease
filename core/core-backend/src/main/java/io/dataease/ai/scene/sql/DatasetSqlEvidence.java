@@ -25,7 +25,7 @@ final class DatasetSqlEvidence {
 
     private static final Map<String, Set<String>> HISTORICAL_OUTCOMES = Map.of(
             "propose_sql", Set.of("INVALID", "NOT_RUN", "UNSUPPORTED_DIALECT"),
-            "read_relations", Set.of("CONFIRMED", "NO_CONFIRMED_PATH", "CLARIFY_ROLE"),
+            "read_relations", Set.of("REGISTERED", "NO_REGISTERED_PATH", "CLARIFY_ROLE"),
             "search_physical_tables", Set.of("MATCHED", "NO_MATCH", "EMPTY_CATALOG"));
 
     static Map<String, Object> historicalOutcome(String tool, String result) {
@@ -33,6 +33,14 @@ final class DatasetSqlEvidence {
         if (allowed == null || result == null) return Map.of();
         try {
             String status = JSON.readTree(result).path("status").asText("");
+            // Old tool results used confirmation labels even when AI-generated paths were eligible.
+            if ("read_relations".equals(tool)) {
+                status = switch (status) {
+                    case "CONFIRMED" -> "REGISTERED";
+                    case "NO_CONFIRMED_PATH" -> "NO_REGISTERED_PATH";
+                    default -> status;
+                };
+            }
             return allowed.contains(status) ? Map.of("status", status) : Map.of();
         } catch (java.io.IOException invalid) {
             return Map.of();

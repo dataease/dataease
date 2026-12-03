@@ -27,6 +27,6 @@ public class SemanticRefreshRegression {
   if(!field.isConfirmed() || field.getDescription()!=null)throw new AssertionError("empty field save must confirm");
   manage.applySuggestion(1L,snapshot,suggestion,Set.of("status"));
   if(table.getDescription()!=null || field.getDescription()!=null || !" ".equals(field.getBusinessName()))throw new AssertionError("AI must preserve manually saved empty meanings");
-  System.out.println("PASS: unconfirmed overwrite, confirmed empty protection, pending state preserved");
+  System.out.println("PASS AI refresh updates generated descriptions and preserves manually saved values, including blanks");
  }
 }

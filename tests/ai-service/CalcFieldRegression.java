@@ -271,11 +271,11 @@ final class CalcFieldRegression {
         var registry = new DatasourceSemanticManage(null, null, null, null) {
             @Override public Semantics list(Long source) {
                 return new Semantics(source == 11L ? List.of(new TableSemantic(7L, "AI_PROBE", "source table", "one row per payment",
-                        true, "", true, true, 1, 1)) : List.of());
+                        true, "", true, false, 1, 0)) : List.of());
             }
             @Override public TableDetails detail(Long source, Long tableId) {
                 return new TableDetails(List.of(new FieldSemantic("AI_PROBE", "ID", "warehouse cents", "amount in minor units",
-                        "", true, "BIGINT", "", List.of(new ValueReference("P", "source paid")))), 0);
+                        "", false, "BIGINT", "", List.of(new ValueReference("P", "source paid")))), 0);
             }
         };
         ordersPlugin.setType("orders-plugin");
@@ -413,7 +413,7 @@ final class CalcFieldRegression {
                 || requests.toString().contains("sample-secret")) throw new AssertionError("bounded detail projection: " + result);
         String inherited = requests.getFirst().at("/messages/0/content").asText();
         if (!inherited.contains("warehouse cents") || !inherited.contains("source paid") || !inherited.contains("one row per payment"))
-            throw new AssertionError("Missing confirmed datasource meanings for a physical field without dataset semantics");
+            throw new AssertionError("Missing AI-generated datasource meanings for a physical field without dataset semantics");
         assertPrivateBindingAbsent(requests);
         var application = JSON.writeValueAsBytes(Map.of("contextVersion",session.path("contextVersion").asText(),
                 "draftVersion",session.path("draftVersion").asText()));
@@ -800,7 +800,7 @@ final class CalcFieldRegression {
                 .put("id", "params_9210000000000000003").put("name", "Rate").put("value", "0.8");
         var converted = fields.addObject().put("id", "302").put("name", "Amount").put("extField", 2)
                 .put("deType", 3).put("checked", true).put("originName", "[102] / [params_88]")
-                .put("semanticConfirmed", false).put("semanticDescription", "unconfirmed-private-value");
+                .put("semanticConfirmed", false).put("semanticDescription", "Amount converted to yuan");
         fields.addObject().put("id", "303").put("name", "Amount #102").put("extField", 2)
                 .put("deType", 3).put("checked", true).put("originName", "[102] + 1");
         converted.putArray("params").addObject().put("id", "params_88").put("name", "Scale").put("value", "100");
@@ -826,11 +826,11 @@ final class CalcFieldRegression {
             String context = requests.getFirst().path("messages").get(0).path("content").asText();
             if (!context.contains("one row per invoice") || !context.contains("posted amount") || !context.contains("settled locally")
                     || context.contains("warehouse cents") || context.contains("one row per payment"))
-                throw new AssertionError("Confirmed dataset field and table semantics take precedence");
+                throw new AssertionError("Dataset field and table semantics take precedence");
             if (!context.contains("Invoiced total") || !context.contains("Minor currency units")
                     || !context.contains("Amount #102 #102") || !context.contains("Amount #302")
-                    || !context.contains("Rate") || context.contains("unconfirmed-private-value") || context.contains("private-context-value"))
-                throw new AssertionError("Missing draft references/confirmed meaning or leaked unconfirmed metadata");
+                    || !context.contains("Rate") || !context.contains("Amount converted to yuan") || context.contains("private-context-value"))
+                throw new AssertionError("Missing visible draft references or meanings, or exposed private context");
             if (unit.equals("ask")) {
                 if (!"EXPLANATION".equals(result.path("type").asText()) || !requests.toString().contains("CLARIFY_FIELD"))
                     throw new AssertionError("Expected clarification for the bare duplicate name: " + result);
@@ -845,18 +845,29 @@ final class CalcFieldRegression {
         previewMode = "";
         mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
         mode.set("calc-unit-ask");
-        for (boolean localField : List.of(true, false)) {
-            raw.put("semanticConfirmed", localField);
-            table.put("semanticConfirmed", !localField);
-            requests.clear();
-            var mixed = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                    .content(JSON.writeValueAsBytes(editor))).andReturn().getResponse().getContentAsByteArray());
-            terminal(mvc, start(mvc, mixed, "Calculate the amount"));
-            var prompt = requests.getFirst().at("/messages/0/content").asText();
-            if (prompt.contains("settled locally") != localField || prompt.contains("source paid") == localField
-                    || prompt.contains("one row per invoice") == localField || prompt.contains("one row per payment") != localField)
-                throw new AssertionError("Table and field semantic confirmations must resolve independently");
-            mvc.perform(delete("/ai/conversations/" + mixed.path("sessionId").asText()));
+        for (boolean localTable : List.of(true, false)) {
+            for (boolean localField : List.of(true, false)) {
+                var draft = editor.deepCopy();
+                var draftTable = (com.fasterxml.jackson.databind.node.ObjectNode) draft.at("/calcField/dataset/union/0/currentDs");
+                var draftField = (com.fasterxml.jackson.databind.node.ObjectNode) draft.at("/calcField/dataset/allFields/0");
+                draftTable.put("semanticConfirmed", false);
+                draftField.put("semanticConfirmed", false);
+                if (!localTable) draftTable.remove("semanticGrain");
+                if (!localField) draftField.remove(List.of("semanticBusinessName", "semanticDescription",
+                        "semanticAliases", "semanticValueReferences"));
+                requests.clear();
+                var mixed = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                        .content(JSON.writeValueAsBytes(draft))).andReturn().getResponse().getContentAsByteArray());
+                terminal(mvc, start(mvc, mixed, "Calculate the amount"));
+                var prompt = requests.getFirst().at("/messages/0/content").asText();
+                if (prompt.contains("Invoiced total") != localField || prompt.contains("warehouse cents") == localField
+                        || prompt.contains("settled locally") != localField || prompt.contains("source paid") == localField)
+                    throw new AssertionError("Incorrect field meaning for localTable=" + localTable + ", localField=" + localField);
+                if (prompt.contains("one row per invoice") != localTable || prompt.contains("one row per payment") == localTable
+                        || prompt.contains("source table") == localTable)
+                    throw new AssertionError("Incorrect table meaning for localTable=" + localTable + ", localField=" + localField);
+                mvc.perform(delete("/ai/conversations/" + mixed.path("sessionId").asText()));
+            }
         }
         System.out.println("PASS calculated-field clarification, dataset semantic priority, independent source fallback, parameters and units");
     }

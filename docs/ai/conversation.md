@@ -87,8 +87,10 @@ SQL 追问选取相关字段。计算字段追问返回原步骤提交的公式�
 每条建议标明本轮采用的 SQL 版本。作者可沿用尚未应用的上一版、改写手动编辑后的草稿，或选回指定的建议。点击「应用」时，后端复核原建议的交付权限。草稿已有不同内容，或建议源与当前数据源不同时，编辑器会提示确认。应用只替换 CodeMirror 中的整段 SQL。作者手动点击「运行」才会预览，点击「保存」才会写回节点。
 
 正式入口的场景码为 `dataset-sql`。作者点名表或改写已有 SQL 时沿用相应引用。按业务问题找表时，助手先查询已登记的表与字段说明，匹配不足时用业务词和可能的物理命名搜索目录，一次最多返回五个物理候选。
-助手读取最可能候选的实时字段，根据表的用途和数据粒度生成建议。多个业务口径同样符合问题范围时请作者确认。
-每条 SQL 建议先显示可展开的「用表与字段依据」，下方显示建议编号、SQL 和操作按钮。
+AI 生成和人工保存的表说明、字段说明都可以参与检索。助手读取候选表的实时字段，核对访问权限、登记状态和可用性。整表读取和按名读取都只附加名称、物理类型仍匹配的字段说明。业务名称、说明和明确的取值含义可用于判断口径，别名和样例只用于寻找候选。口径仍有歧义时请作者澄清。
+每条 SQL 建议的「用表与字段依据」只展示本条建议实际用到的依据。字段说明可能来自 AI 或人工，界面统一标为「字段说明」。
+
+同源 JOIN 可以使用有效的登记关联，包括 AI 生成的关联。工具核对两端表和每一对物理键。只有一条可用路径时返回 `REGISTERED`，存在多种角色时返回 `CLARIFY_ROLE` 并请作者选择。没有可用路径时返回 `NO_REGISTERED_PATH`，需要推断连接键时先请作者确认。追问历史步骤时，服务端将旧结果 `CONFIRMED`、`NO_CONFIRMED_PATH` 分别映射到对应的新名称，保留原始记录。状态只描述当时的读取结果。
 单源模式使用实际执行引擎的方言，跨源模式使用 Calcite；一个 SQL 节点始终绑定一个选中数据源。
 跨库关联由作者在数据集画布上配置。
 
@@ -183,6 +185,8 @@ sequenceDiagram
 
 作者新建或编辑数据集计算字段时，计算字段抽屉与 SQL 编辑器均按 `/ai/availability` 的结果显示助手入口。提问时服务端检查数据源读取权限、已有数据集的管理权限或新建数据集的目标目录权限。自动校验按实际执行方言选择公式语法，画布须由物理表或自定义 SQL 节点组成一棵关联树。取月份和转换 Unix 时间戳时，计算字段场景通过 `read_dialect_guide` 读取与 SQL 编辑器共用的日期专题。方言未适配或画布未就绪时，助手提示原因，作者可以继续编辑并使用“校验”按钮。
 
+助手只使用当前可见且允许引用的字段。表说明和字段说明分别优先采用数据集草稿中的内容，AI 生成和人工保存的说明都可以使用。只有对应说明整体为空且能核实物理表来源时，才回退到该数据源的登记说明。例如，草稿里已有字段取值含义但缺少表说明时，沿用草稿中的字段定义，只从数据源补充表说明。自定义 SQL 输出和计算字段使用数据集自身定义。读取过程不会写回说明。
+
 助手把候选公式中的字段和本字段参数绑定到实际 ID。使用未提供方言资料的已注册旧插件时，工具返回 `MANUAL_VALIDATION_REQUIRED`，作者可将公式回填至草稿并点击“校验”。支持自动校验的方言在草稿副本上执行最多一行的预览。明细查询成功时建议可以应用，包括字段值为 `NULL`、空文本或查询返回零行。零行时界面会提示没有样本可核对。聚合公式在数据集预览中使用占位值，实际结果需在图表的分组粒度下验证。模型收到校验状态和原因，预览行留在业务服务中。字段和参数引用、支持的公式语法及文本常量限制见[计算字段场景指令](../../core/core-backend/src/main/resources/ai/prompts/editor-calc-field.md)和[公式解析器](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/CalcFieldExpression.java)。
 
 点击“应用”会回填抽屉中的公式草稿。新字段还可采用建议的名称、维度或度量分组及数据类型，作者手动设置过的属性优先。编辑已有字段时保留其属性。点击“确认”将字段更新到数据集草稿，保存数据集后生效。PostgreSQL 的函数或运算类型错误会在同一画布上用常量公式复检。复检成功时，助手可以纠正候选并重新预览。数据库拒绝读取或连接失败时，抽屉会提示对应原因。仅要求复核时，助手校验发问时编辑器里的公式并报告结果。追问历史校验时，助手读取当时的记录。[计算字段编辑器](../../core/core-frontend/src/views/visualized/data/dataset/form/CalcFieldEdit.vue) · [场景与预览校验](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/AiCalcFieldScene.java)
@@ -244,22 +248,24 @@ SDK 的 `AiOwnerContext` 统一位于 `sdk/common/src/main/java/io/dataease/ai/s
 
 ## 数据源表关联与语义后台任务
 
-在数据源详情页，拥有该数据源管理权限的用户可以从「表关联」或「语义管理」发起生成。数据表入口面向具有类型的非文件夹数据源，包括 Excel 和 API。模型输入使用所选表的表名、字段名、类型和备注，语义补全还标明待填属性。两个场景都不读取样本行。
+在数据源详情页，拥有该数据源管理权限的用户可以从「表关联」或「表与字段说明」发起生成。数据表入口面向具有类型的非文件夹数据源，包括 Excel 和 API。模型输入使用所选表的表名、字段名、类型和备注，语义补全还标明待填属性。两个场景都不读取样本行。
 
 | 页面操作 | 选择范围 | 生成与确认 |
 | --- | --- | --- |
-| 表关联 → AI 发现关联 | 同一数据源的 2–50 张物理表 | 一次提交所选表的结构，推断等值关联、基数和连接类型。写入前重新读取表结构，核对两端表和字段，按表对及连接条件去重，调换左右表也视为同一关联。通过校验的新记录写入表关联列表，等待人工确认。 |
-| 语义管理 → AI 补全语义 | 已加入语义管理且当前可用的 1–50 张表 | 逐表补全表描述、数据粒度，以及字段的业务名称、描述和别名。写入前复核物理结构和语义记录，只填未确认记录的空白属性，保留已有内容和确认状态。字段取值参考由人工维护。 |
+| 表关联 → AI 发现关联 | 同一数据源的 2–50 张物理表 | 一次提交所选表的结构，推断等值关联、基数和连接类型。写入前重新读取表结构，核对两端表和字段，按表对及连接条件去重，调换左右表也视为同一关联。通过校验的新关联标记为「AI 生成」，有效时即可供查询使用。 |
+| 表与字段说明 → AI 补全说明 | 已登记且当前可用的 1–50 张表 | 逐表补全表描述及字段的业务名称、描述和别名。有效建议可以更新已有 AI 内容，缺少建议时保留原值。字段取值参考由人工维护。 |
+
+表和各字段分别记录人工保存状态。用户手动保存后，即使清空内容，AI 也会在写入时跳过该记录。人工保存不影响其他表或字段继续补全。
 
 两个场景由 `AiDatasourceMetadataScenes` 注册为 `AiBusinessTaskScene`，场景码分别为 `datasource-relations` 和 `datasource-semantics`。前端共用 `DatasourceMetadataAi.vue` 抽屉。业务接口为 `/datasource/metadata/{datasourceId}/ai/{kind}`，`kind` 取 `RELATION` 或 `SEMANTIC`。用 POST 提交表名数组，用 GET 查询状态。两种操作都校验数据源管理权限。
 
 任务按数据源和生成类型互斥。同一类型已有任务排队或运行时，即使改选了表，再次提交也会返回现有任务。两种类型可分别受理，共享后台调度容量。关闭抽屉后任务继续执行。再次打开时，不带 `taskId` 的 GET 可找回当前活动任务。有管理权限的其他用户也能查看其状态。抽屉拿到 ID 后按 ID 轮询至终态并刷新业务列表。
 
-模型调用通过任务引擎的 `Execution.call` 发起，`Execution.write` 在同一事务内写入业务元数据和累计摘要。关联发现按批写入，摘要按新增和跳过的关联条数统计。语义补全按表提交，`written` 统计有更新的表记录和字段记录，`skipped`、`failed` 按表计数。部分表失败时，已提交的建议仍可在语义管理页核对。抽屉终态为 `SUCCESS`、`PARTIAL` 或 `FAILED`。
+模型调用通过任务引擎的 `Execution.call` 发起，`Execution.write` 在同一事务内写入业务元数据和累计摘要。关联发现按批写入，摘要按新增和跳过的关联条数统计。语义补全按表提交，`written` 统计有更新的表记录和字段记录，`skipped`、`failed` 按表计数。部分表失败时，已提交的建议仍可在「表与字段说明」页核对。抽屉终态为 `SUCCESS`、`PARTIAL` 或 `FAILED`。
 
 ## 编辑器与数据源入口
 
-数据集作者从自定义 SQL 编辑器或计算字段抽屉打开助手。数据源维护者从数据源详情的「表关联」或「语义管理」提交后台任务。
+数据集作者从自定义 SQL 编辑器或计算字段抽屉打开助手。数据源维护者从数据源详情的「表关联」或「表与字段说明」提交后台任务。
 
 ## HTTP 契约与事件
 
@@ -324,7 +330,7 @@ Sessions are process-local, fixed at 30 minutes, at most 200 per process and fou
 
 The core-only typed conversation capability is opt-in; no Spring AI automatic tool callbacks, native WebClient or arbitrary provider extensions are enabled. A scene registers strict string-argument definitions and executes only within the server-owned context. `list_tables` takes `{}`; `get_table_fields` takes only `{ "table": "exact returned table name" }`. These metadata tools accept neither identity, workspace, datasource, SQL, URL nor credentials. The shared datasource tool module freshly checks the original current datasource tree and READ operation, invokes `DatasourceApi.getTables` using only trusted datasourceId, and invokes constrained `getTableField(DatasetTableFieldRequest)` only after exact table membership.
 
-`list_tables` 返回表名和备注。在支持语义管理的数据源上，如果目标表已加入语义管理且可用，`get_table_fields` 返回 `structure` 和 `confirmedFieldSemantics`。后者只包含已确认且仍能匹配物理字段名的字段语义，可包含人工维护的取值参考（`valueReferences`）。尚待确认的 AI 建议不会进入该集合。未加入或不可用的语义表沿用物理字段结构。字段取值参考存储在 `value_references` 列。
+通用 `sql` 场景的 `list_tables` 返回表名和备注。目标表已登记且可用时，`get_table_fields` 返回物理结构 `structure` 和按当前字段名匹配的说明 `fieldSemantics`。每条说明保留人工保存标记 `confirmed` 和取值参考 `valueReferences`。历史结果中的集合名为 `confirmedFieldSemantics`，不能据此判定整组说明都经过人工确认。未登记或不可用时只返回物理结构。正式 SQL 编辑器的同名工具按上文的实时字段匹配规则返回建议依据。
 
 Existing metadata operations may open a datasource connection and perform their existing zero-row metadata statements; model candidate SQL, preview/sample paths and direct Providers are never called. Current metadata is capped at 256 tables/fields, names 256 characters, comments 512 and field types 128; oversized structures fail explicitly rather than silently truncate.
 
