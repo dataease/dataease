@@ -392,20 +392,20 @@ const closeEditUnion = () => {
   }
 }
 
-const setGuid = (arr, id, datasourceId) => {
-  arr.forEach(ele => {
-    if (!ele.id) {
-      ele.id = `${++num.value}`
-      ele.datasetTableId = id
-      ele.datasourceId = datasourceId
+const bindNodeFields = (fields: Field[], node: Node) => {
+  fields.forEach(field => {
+    if (!field.id) {
+      field.id = `${++num.value}`
     }
+    field.datasetTableId = node.id
+    field.datasourceId = node.datasourceId
   })
 }
 
 const delUpdateDsFields = (id, arr: Node[]) => {
   arr.some(ele => {
     if (id === ele.id) {
-      setGuid(currentNode.value.currentDsFields, ele.id, ele.datasourceId)
+      bindNodeFields(currentNode.value.currentDsFields, ele)
       ele.currentDsFields = currentNode.value.currentDsFields
       return true
     }

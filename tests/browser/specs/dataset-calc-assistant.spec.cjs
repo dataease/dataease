@@ -288,20 +288,33 @@ test("an unsaved SQL node supplies its output fields for a formula draft", async
   });
   await sqlDrawer.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page.getByText("保存成功", { exact: true })).toBeVisible();
-  await sqlDrawer.locator(".save-or-cancel > .hover-icon").click();
-  await expect(sqlDrawer).toBeHidden();
   await expect(page.locator(".node-fields .ed-table__body tr")).toContainText(
     "id"
-  );
-  await page.getByRole("button", { name: "下一步，数据处理" }).click();
-  await expect(page.locator(".sql-result .preview-data")).toContainText(
-    "order_sql:id"
   );
   const activity = () =>
     page.evaluate(() => ({
       fields: window.fieldRequestDetails?.length ?? 0,
       previews: window.previewRequests?.length ?? 0,
     }));
+  const beforeClose = await activity();
+  await page.evaluate(() => {
+    const [field] = window.fixturePhysicalTables.order_sql;
+    window.fixturePhysicalTables.order_sql = [
+      { ...field, description: "刷新后的订单字段" },
+    ];
+  });
+  await sqlDrawer.locator(".save-or-cancel > .hover-icon").click();
+  await expect(sqlDrawer).toBeHidden();
+  await expect
+    .poll(async () => (await activity()).fields)
+    .toBe(beforeClose.fields + 1);
+  await expect(page.locator(".node-fields .field-remark")).toHaveText(
+    "刷新后的订单字段"
+  );
+  await page.getByRole("button", { name: "下一步，数据处理" }).click();
+  await expect(page.locator(".sql-result .preview-data")).toContainText(
+    "order_sql:id"
+  );
   const baseline = await activity();
 
   await page.getByRole("button", { name: "新建计算字段", exact: true }).click();
@@ -315,7 +328,13 @@ test("an unsaved SQL node supplies its output fields for a formula draft", async
   expect(
     Buffer.from(JSON.parse(node.currentDs.info).sql, "base64").toString()
   ).toBe(query);
-  expect(node.currentDsFields.map((field) => field.originName)).toEqual(["id"]);
+  expect(node.currentDsFields).toMatchObject([
+    {
+      originName: "id",
+      datasetTableId: node.currentDs.id,
+      datasourceId: node.currentDs.datasourceId,
+    },
+  ]);
   expect(node.sqlOutputEvidence).toBeUndefined();
   expect(sqlOutputEvidence).toEqual({
     [node.currentDs.id]: {
