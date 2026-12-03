@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, h, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus-secondary'
+import { timestampFormatDate } from '@/views/visualized/data/dataset/form/util'
 import GridTable from '@/components/grid-table/src/GridTable.vue'
 import DatasourceMetadataAi from './DatasourceMetadataAi.vue'
 import { useI18n } from '@/hooks/web/useI18n'
@@ -240,75 +241,84 @@ const fieldLabel = (field: PhysicalField) =>
           />
         </div>
       </div>
-      <grid-table
-        :pagination="pagination"
-        :table-data="pagedRelations"
-        :empty-desc="tr('noRelations')"
-        :is-search="!!(query.trim() || tableFilter || statusFilter)"
-        @current-change="currentPage = $event"
-        @size-change="pageSize = $event"
-      >
-        <el-table-column :label="tr('relationName')" min-width="150">
-          <template #default="{ row }">
-            <strong>{{ row.name }}</strong>
-            <div class="metadata-secondary">{{ row.description }}</div>
-          </template>
-        </el-table-column>
-        <el-table-column :label="tr('tables')" min-width="135">
-          <template #default="{ row }">
-            <div>{{ row.leftTable }}</div>
-            <div class="metadata-secondary">{{ row.rightTable }}</div>
-          </template>
-        </el-table-column>
-        <el-table-column :label="tr('conditions')" min-width="160">
-          <template #default="{ row }">
-            {{ row.conditions.map(item => item.leftField + ' = ' + item.rightField).join(' AND ') }}
-          </template>
-        </el-table-column>
-        <el-table-column :label="tr('cardinalityAndJoin')" min-width="140">
-          <template #default="{ row }">
-            <div>{{ tr(row.cardinality) }}</div>
-            <div class="metadata-secondary">{{ tr(row.joinType) }}</div>
-          </template>
-        </el-table-column>
-        <el-table-column :label="tr('status')" min-width="100">
-          <template #default="{ row }">
-            <el-tag :type="row.confirmed ? 'success' : 'warning'">
-              {{ tr(row.confirmed ? 'confirmed' : 'pending') }}
-            </el-tag>
-            <div v-if="!row.valid">
-              <el-tag type="danger">{{ tr('invalidRelation') }}</el-tag>
-              <div
-                v-for="missing in row.missingReferences"
-                :key="JSON.stringify(missing)"
-                class="metadata-secondary"
-              >
-                {{
-                  tr(missing.fieldName ? 'missingField' : 'missingTable', {
-                    table: missing.tableName,
-                    field: missing.fieldName || ''
-                  })
-                }}
+      <div class="metadata-list-table">
+        <grid-table
+          :pagination="pagination"
+          :table-data="pagedRelations"
+          :empty-desc="tr('noRelations')"
+          :is-search="!!(query.trim() || tableFilter || statusFilter)"
+          @current-change="currentPage = $event"
+          @size-change="pageSize = $event"
+        >
+          <el-table-column :label="tr('relationName')" min-width="150">
+            <template #default="{ row }">
+              <strong>{{ row.name }}</strong>
+              <div class="metadata-secondary">{{ row.description }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column :label="tr('tables')" min-width="135">
+            <template #default="{ row }">
+              <div>{{ row.leftTable }}</div>
+              <div class="metadata-secondary">{{ row.rightTable }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column :label="tr('conditions')" min-width="160">
+            <template #default="{ row }">
+              {{
+                row.conditions.map(item => item.leftField + ' = ' + item.rightField).join(' AND ')
+              }}
+            </template>
+          </el-table-column>
+          <el-table-column :label="tr('cardinalityAndJoin')" min-width="140">
+            <template #default="{ row }">
+              <div>{{ tr(row.cardinality) }}</div>
+              <div class="metadata-secondary">{{ tr(row.joinType) }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column :label="tr('status')" min-width="100">
+            <template #default="{ row }">
+              <el-tag :type="row.confirmed ? 'success' : 'warning'">
+                {{ tr(row.confirmed ? 'confirmed' : 'pending') }}
+              </el-tag>
+              <div v-if="!row.valid">
+                <el-tag type="danger">{{ tr('invalidRelation') }}</el-tag>
+                <div
+                  v-for="missing in row.missingReferences"
+                  :key="JSON.stringify(missing)"
+                  class="metadata-secondary"
+                >
+                  {{
+                    tr(missing.fieldName ? 'missingField' : 'missingTable', {
+                      table: missing.tableName,
+                      field: missing.fieldName || ''
+                    })
+                  }}
+                </div>
               </div>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column v-if="canManage" :label="tr('actions')" min-width="180">
-          <template #default="{ row }">
-            <el-button
-              text
-              type="primary"
-              :disabled="saving || loadingTables"
-              @click="openRelation(row)"
-            >
-              {{ tr('edit') }}
-            </el-button>
-            <el-button text type="primary" :disabled="saving" @click="removeRelation(row)">{{
-              tr('remove')
-            }}</el-button>
-          </template>
-        </el-table-column>
-      </grid-table>
+            </template>
+          </el-table-column>
+          <el-table-column :label="tr('updateTime')" min-width="170">
+            <template #default="{ row }">{{
+              row.updateTime ? timestampFormatDate(row.updateTime) : '-'
+            }}</template>
+          </el-table-column>
+          <el-table-column v-if="canManage" :label="tr('actions')" min-width="180">
+            <template #default="{ row }">
+              <el-button
+                text
+                type="primary"
+                :disabled="saving || loadingTables"
+                @click="openRelation(row)"
+              >
+                {{ tr('edit') }}
+              </el-button>
+              <el-button text type="primary" :disabled="saving" @click="removeRelation(row)">{{
+                tr('remove')
+              }}</el-button>
+            </template>
+          </el-table-column>
+        </grid-table>
+      </div>
     </template>
 
     <el-drawer

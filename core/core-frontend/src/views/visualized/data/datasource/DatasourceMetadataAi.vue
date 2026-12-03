@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus-secondary'
 import { listDatasourceTables } from '@/api/datasource'
 import {
   getMetadataAiTask,
@@ -44,56 +45,90 @@ const refreshKey = ref(0)
 let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 
+const finish = (data: MetadataAiTask | null) => {
+  emit('refresh')
+  if (!data) return
+  const message =
+    tr('aiStatus' + data.status) +
+    '：' +
+    (data.status === 'SUCCESS' && data.written === 0 && data.skipped === 0
+      ? tr('aiNoResults')
+      : tr(props.kind === 'RELATION' ? 'aiRelationResult' : 'aiSemanticResult', { ...data }))
+  ElMessage({
+    message,
+    type: data.status === 'FAILED' ? 'error' : data.status === 'PARTIAL' ? 'warning' : 'success',
+    duration: 6000
+  })
+}
 const poll = (key: number) => {
+  clearTimeout(timer)
   timer = setTimeout(async () => {
-    const id = task.value?.id
     try {
-      const { data } = await getMetadataAiTask(props.datasourceId, props.kind, id)
+      const { data } = await getMetadataAiTask(props.datasourceId, props.kind, task.value?.id)
       if (key !== generation) return
       task.value = data
       if (running.value) poll(key)
-      else {
-        emit('refresh')
-        if (!data) refreshKey.value++
-      }
+      else finish(data)
     } catch {
-      if (key === generation) failed.value = true
+      if (key === generation) poll(key)
     }
   }, 1800)
 }
 
-watch([open, () => props.datasourceId, refreshKey], async ([visible], _, onCleanup) => {
-  const key = ++generation
+watch(
+  [() => props.datasourceId, () => props.kind, refreshKey],
+  async (_, __, onCleanup) => {
+    const key = ++generation
+    onCleanup(() => {
+      ++generation
+      clearTimeout(timer)
+    })
+    busy.value = true
+    failed.value = false
+    task.value = null
+    try {
+      const { data } = await getMetadataAiTask(props.datasourceId, props.kind)
+      if (key !== generation) return
+      task.value = data
+      if (running.value) poll(key)
+    } catch {
+      if (key === generation) failed.value = true
+    } finally {
+      if (key === generation) busy.value = false
+    }
+  },
+  { immediate: true }
+)
+
+watch([open, refreshKey], async ([visible], _, onCleanup) => {
+  let cancelled = false
   onCleanup(() => {
-    ++generation
-    clearTimeout(timer)
+    cancelled = true
   })
   if (!visible) return
-  const previous = task.value
-  task.value = null
   selected.value = []
   options.value = []
-  failed.value = false
   busy.value = true
+  failed.value = false
   try {
-    const { data } = await getMetadataAiTask(props.datasourceId, props.kind)
-    if (key !== generation) return
-    task.value = data
-    if (data) poll(key)
-    else if (props.kind === 'RELATION') {
-      const { data: tables } = await listDatasourceTables({ datasourceId: props.datasourceId })
-      if (key === generation) options.value = tables
+    if (props.kind === 'RELATION') {
+      const { data } = await listDatasourceTables({ datasourceId: props.datasourceId })
+      if (!cancelled) options.value = data
     } else options.value = props.semanticTables ?? []
-    if (!data && previous && key === generation) emit('refresh')
   } catch {
-    if (key === generation) failed.value = true
+    if (!cancelled) failed.value = true
   } finally {
-    if (key === generation) busy.value = false
+    if (!cancelled) busy.value = false
   }
 })
 
 const submit = async () => {
-  if (busy.value || selected.value.length < min.value || selected.value.length > selectionLimit)
+  if (
+    busy.value ||
+    running.value ||
+    selected.value.length < min.value ||
+    selected.value.length > selectionLimit
+  )
     return
   const key = generation
   busy.value = true
@@ -101,7 +136,9 @@ const submit = async () => {
     const { data } = await submitMetadataAiTask(props.datasourceId, props.kind, selected.value)
     if (key !== generation) return
     task.value = data
+    open.value = false
     if (running.value) poll(key)
+    else finish(data)
   } catch {
     // The shared interceptor displays request errors.
   } finally {
@@ -111,7 +148,13 @@ const submit = async () => {
 </script>
 
 <template>
-  <el-button type="primary" @click="open = true">{{ title }}</el-button>
+  <el-tooltip :content="tr('aiTaskRunning', { name: title })" :disabled="!running">
+    <span class="metadata-ai-trigger"
+      ><el-button type="primary" :disabled="busy || running" @click="open = true">{{
+        title
+      }}</el-button></span
+    >
+  </el-tooltip>
   <el-drawer
     v-model="open"
     :title="title"
@@ -131,17 +174,6 @@ const submit = async () => {
       <template v-if="failed">
         <p>{{ tr('loadFailed') }}</p>
         <el-button @click="refreshKey++">{{ tr('retry') }}</el-button>
-      </template>
-      <template v-else-if="task">
-        <p>{{ tr('aiStatus' + task.status) }}</p>
-        <p v-if="!running">
-          {{
-            task.status === 'SUCCESS' && task.written === 0 && task.skipped === 0
-              ? tr('aiNoResults')
-              : tr(kind === 'RELATION' ? 'aiRelationResult' : 'aiSemanticResult', { ...task })
-          }}
-        </p>
-        <el-button v-if="!running" @click="open = false">{{ tr('aiBackToList') }}</el-button>
       </template>
       <section v-else-if="!busy" class="metadata-ai-selection">
         <h3 class="metadata-ai-heading">{{ tr('aiSelectTables') }}</h3>
@@ -195,9 +227,9 @@ const submit = async () => {
       </section>
     </div>
     <template #footer>
-      <el-button v-if="!task" @click="open = false">{{ tr('aiClose') }}</el-button>
+      <el-button @click="open = false">{{ tr('aiClose') }}</el-button>
       <el-button
-        v-if="!task && !failed"
+        v-if="!failed"
         type="primary"
         :loading="busy"
         :disabled="selected.length < min"
@@ -210,6 +242,10 @@ const submit = async () => {
 </template>
 
 <style scoped>
+.metadata-ai-trigger {
+  display: inline-flex;
+}
+
 .metadata-ai-content,
 .metadata-ai-selection {
   height: 100%;

@@ -88,8 +88,14 @@ public interface DatasourceSemanticApi {
             @Schema(description = "最近一次同步时物理表是否存在") boolean available,
             boolean confirmed,
             @Schema(description = "字段总数") long fieldCount,
-            @Schema(description = "已确认字段数") long confirmedFieldCount
-    ) {}
+            @Schema(description = "已确认字段数") long confirmedFieldCount,
+            @Schema(description = "最近更新时间，Unix 毫秒时间戳") Long updateTime
+    ) {
+        public TableSemantic(Long id, String tableName, String description, String grain, boolean active,
+                             String physicalLabel, boolean available, boolean confirmed, long fieldCount, long confirmedFieldCount) {
+            this(id, tableName, description, grain, active, physicalLabel, available, confirmed, fieldCount, confirmedFieldCount, null);
+        }
+    }
 
     record ValueReference(String value, String meaning) {}
 

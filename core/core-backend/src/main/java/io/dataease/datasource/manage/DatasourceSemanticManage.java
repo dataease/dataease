@@ -44,7 +44,7 @@ public class DatasourceSemanticManage {
                 .map(t -> new TableSemantic(t.getId(), t.getTableName(), t.getDescription(), t.getGrain(), t.isActive(),
                         t.getPhysicalLabel(), t.isAvailable(), t.isConfirmed(),
                         counts.containsKey(t.getId()) ? counts.get(t.getId()).getFieldCount() : 0,
-                        counts.containsKey(t.getId()) ? counts.get(t.getId()).getConfirmedFieldCount() : 0)).toList();
+                        counts.containsKey(t.getId()) ? counts.get(t.getId()).getConfirmedFieldCount() : 0, t.getUpdateTime())).toList();
         return new Semantics(tables);
     }
 
@@ -78,6 +78,7 @@ public class DatasourceSemanticManage {
         var row = activeTable(datasourceId, table.tableName());
         row.setDescription(table.description());
         row.setConfirmed(true);
+        row.setUpdateTime(System.currentTimeMillis());
     }
 
     @Transactional
@@ -166,9 +167,9 @@ public class DatasourceSemanticManage {
             row.setValueReferences((String) io.dataease.utils.JsonUtil.toJSONString(field.valueReferences()));
         }
         row.setConfirmed(true);
+        row.setUpdateTime(System.currentTimeMillis());
+        row.getTableSemantic().setUpdateTime(row.getUpdateTime());
     }
-
-
 
     private CoreDatasourceFieldSemantic requireField(Long datasourceId, String tableName, String fieldName,
                                                      boolean requireAvailable) {
@@ -204,6 +205,7 @@ public class DatasourceSemanticManage {
             String description = fill(table.getDescription(), suggestion.description(), 4000);
             if (!Objects.equals(description, table.getDescription())) {
                 table.setDescription(description);
+                table.setUpdateTime(System.currentTimeMillis());
                 count++;
             }
         }
@@ -226,6 +228,8 @@ public class DatasourceSemanticManage {
                 field.setBusinessName(name);
                 field.setDescription(description);
                 field.setAliases(aliases);
+                field.setUpdateTime(System.currentTimeMillis());
+                table.setUpdateTime(field.getUpdateTime());
                 count++;
             }
         }
