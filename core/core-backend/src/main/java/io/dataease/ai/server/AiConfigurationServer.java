@@ -6,6 +6,9 @@ import io.dataease.ai.support.AiErrors;
 
 import io.dataease.api.ai.config.AiConfigurationApi;
 import io.dataease.auth.ConfigurationSecurity;
+import io.dataease.constant.LogOT;
+import io.dataease.constant.LogST;
+import io.dataease.log.DeLog;
 import io.dataease.api.ai.config.AiConfigDtos.*;
 import org.springframework.web.bind.annotation.*;
 import java.util.*;
@@ -17,6 +20,7 @@ public class AiConfigurationServer implements AiConfigurationApi {
     private final AiModelTestManage tests;
     public AiConfigurationServer(AiConfigurationManage manage, AiModelTestManage tests) { this.manage = manage; this.tests = tests; }
     public Settings settings() { return manage.querySettings(); }
+    @DeLog(ot = LogOT.MODIFY, st = LogST.AI_SETTINGS)
     public Settings saveSettings(SettingsChange change) { return manage.saveSettings(change); }
     public Impact settingsImpact(Long defaultModelId, boolean enabled) { return manage.impact("SETTINGS", "" + defaultModelId + ":" + enabled); }
     public Page<Model> models(String search, int page, int size) { return manage.list(search, page, size); }
@@ -33,16 +37,21 @@ public class AiConfigurationServer implements AiConfigurationApi {
         return tests.test(c, true);
     }
     @ConfigurationSecurity(encryptedRequest = true)
+    @DeLog(id = "#p0.id", ot = LogOT.CREATE, st = LogST.AI_MODEL)
     public Model create(Candidate c) { return manage.save(c, true); }
     @ConfigurationSecurity(encryptedRequest = true)
+    @DeLog(id = "#p0", ot = LogOT.MODIFY, st = LogST.AI_MODEL)
     public Model edit(Long id, Candidate c) { if (!Objects.equals(id, c.getId())) throw AiErrors.error("invalid"); return manage.save(c, false); }
     public Impact impact(Long id, String action) {
         if (!Set.of("DELETE", "DISABLE").contains(action)) throw AiErrors.error("invalid");
         return manage.impact(action, "" + id);
     }
+    @DeLog(id = "#p0", ot = LogOT.MODIFY, st = LogST.AI_MODEL)
     public void enabled(Long id, ModelAction action) { manage.action(id, action, false); }
+    @DeLog(id = "#p0", ot = LogOT.DELETE, st = LogST.AI_MODEL)
     public void delete(Long id, ModelAction action) { manage.action(id, action, true); }
     public OrgPage organizations(String search) { return manage.organizations(search); }
     public List<Org> selection(String search) { return manage.organizations(search).items(); }
+    @DeLog(ot = LogOT.MODIFY, st = LogST.AI_SETTINGS)
     public void batch(OrgBatch batch) { manage.batch(batch); }
 }
