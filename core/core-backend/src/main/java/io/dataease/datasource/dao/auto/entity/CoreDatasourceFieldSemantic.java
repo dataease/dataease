@@ -72,4 +72,8 @@ public class CoreDatasourceFieldSemantic {
     @Comment("创建时间，Unix 毫秒时间戳")
     @Column(name = "create_time", updatable = false)
     private Long createTime;
+
+    @Comment("最近一次 AI 写入或人工保存时间，Unix 毫秒时间戳")
+    @Column(name = "update_time")
+    private Long updateTime;
 }

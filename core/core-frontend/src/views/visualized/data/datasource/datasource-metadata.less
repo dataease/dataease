@@ -1,9 +1,12 @@
 .metadata-panel {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  height: calc(100vh - 200px);
   min-height: 0;
   margin: 24px;
   padding: 24px;
-  overflow: auto;
+  overflow: hidden;
   background: var(--ed-color-white);
   border-radius: 6px;
 }
@@ -20,4 +23,18 @@
 .metadata-description {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.metadata-list-table {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+
+  :deep(.flex-table) {
+    min-height: 0;
+  }
+
+  :deep(.pagination-cont) {
+    flex-shrink: 0;
+  }
 }

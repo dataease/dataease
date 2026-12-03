@@ -2,12 +2,13 @@
 import { computed, h, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import FixedSizeList from 'element-plus-secondary/es/components/virtual-list/src/components/fixed-size-list.mjs'
-import icon_close_outlined from '@/assets/svg/icon_close_outlined.svg'
-import referenceTable from '@/assets/svg/reference-table.svg'
+import { timestampFormatDate } from '@/views/visualized/data/dataset/form/util'
+import GridTable from '@/components/grid-table/src/GridTable.vue'
 import icon_searchOutline_outlined from '@/assets/svg/icon_search-outline_outlined.svg'
 import DatasourceMetadataAi from './DatasourceMetadataAi.vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { listDatasourceTables, type PhysicalTable } from '@/api/datasource'
+import { listDatasourceRelations } from '@/api/datasourceRelation'
 import {
   addDatasourceSemanticTables,
   getDatasourceSemantics,
@@ -29,6 +30,7 @@ const { t: tr } = useI18n('datasourceMetadata')
 
 const semantics = ref<DatasourceSemantics>({ tables: [] })
 const tables = ref<PhysicalTable[]>([])
+const relationCounts = ref(new Map<string, number>())
 const loading = ref(false)
 const loadFailed = ref(false)
 const saving = ref(false)
@@ -142,10 +144,29 @@ const loadDetail = async () => {
 watch(currentTable, loadDetail)
 
 const fields = computed(() => detail.value?.fields ?? [])
-const confirmedCount = computed(() => fields.value.filter(field => field.confirmed).length)
-const relationCount = computed(() => detail.value?.relationCount ?? 0)
+const completedCount = computed(
+  () =>
+    fields.value.filter(
+      field =>
+        field.confirmed ||
+        field.businessName?.trim() ||
+        field.description?.trim() ||
+        field.aliases?.trim() ||
+        field.valueReferences?.length
+    ).length
+)
 const refreshSemantics = async () => {
-  const { data } = await getDatasourceSemantics(props.datasourceId)
+  const [{ data }, { data: relations }] = await Promise.all([
+    getDatasourceSemantics(props.datasourceId),
+    listDatasourceRelations(props.datasourceId)
+  ])
+  const counts = new Map<string, number>()
+  for (const relation of relations) {
+    for (const table of new Set([relation.leftTable, relation.rightTable])) {
+      counts.set(table, (counts.get(table) ?? 0) + 1)
+    }
+  }
+  relationCounts.value = counts
   semantics.value = data
   if (!currentTable.value) selectedTable.value = activeTables.value[0]?.tableName ?? ''
 }
@@ -284,7 +305,7 @@ const openField = (semantic: TableSemanticDetails['fields'][number]) => {
 const saveField = (form: FieldSemantic) =>
   runSave(() => saveDatasourceFieldSemantic(props.datasourceId, form))
 
-const showRelations = () => emit('show-relations', selectedTable.value)
+const showRelations = (row: TableSemantic) => emit('show-relations', row.tableName)
 
 const tableLabel = (table: TableSemantic) =>
   table.physicalLabel !== table.tableName ? table.physicalLabel?.trim() : ''
@@ -296,15 +317,42 @@ const fieldColumns = computed(() => [
   { key: 'status', title: tr('status'), width: 100 },
   ...(props.canManage ? [{ key: 'actions', title: tr('actions'), width: 180 }] : [])
 ])
-const tableList = ref<{ scrollToItem: (index: number) => void }>()
-watch(
-  activeTables,
-  tables => {
-    const index = tables.findIndex(table => table.tableName === selectedTable.value)
-    if (index >= 0) tableList.value?.scrollToItem(index)
-  },
-  { flush: 'post' }
+const fieldsVisible = ref(false)
+const currentPage = ref(1)
+const pageSize = ref(10)
+const tableSearch = ref('')
+const filteredTables = computed(() => {
+  const keyword = tableSearch.value.trim().toLowerCase()
+  return activeTables.value.filter(table => table.tableName.toLowerCase().includes(keyword))
+})
+watch(tableSearch, () => {
+  currentPage.value = 1
+})
+const pagination = computed(() => ({
+  currentPage: currentPage.value,
+  pageSize: pageSize.value,
+  total: filteredTables.value.length
+}))
+const pagedTables = computed(() =>
+  filteredTables.value.slice(
+    (currentPage.value - 1) * pageSize.value,
+    currentPage.value * pageSize.value
+  )
 )
+watch([() => filteredTables.value.length, pageSize], () => {
+  currentPage.value = Math.min(
+    currentPage.value,
+    Math.max(1, Math.ceil(filteredTables.value.length / pageSize.value))
+  )
+})
+const showFields = (row: TableSemantic) => {
+  selectedTable.value = row.tableName
+  fieldsVisible.value = true
+}
+const editTable = (row: TableSemantic) => {
+  selectedTable.value = row.tableName
+  openTable()
+}
 
 const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
   [`${field.tableName}.${field.fieldName}`, field.physicalType].filter(Boolean).join('·')
@@ -315,106 +363,131 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
     <el-empty v-if="loadFailed" :description="tr('loadFailed')">
       <el-button @click="load">{{ tr('retry') }}</el-button>
     </el-empty>
-    <div v-else class="metadata-semantics">
-      <aside class="metadata-sidebar">
-        <div class="metadata-heading">
-          <span>{{ tr('semanticTables') }}</span
-          ><span>{{ activeTables.length }}</span>
+    <template v-else>
+      <div class="metadata-list-toolbar">
+        <el-input
+          v-model="tableSearch"
+          clearable
+          :placeholder="tr('searchPhysicalTableName')"
+          class="metadata-table-search"
+        >
+          <template #prefix
+            ><el-icon><icon_searchOutline_outlined class="svg-icon" /></el-icon
+          ></template>
+        </el-input>
+        <div v-if="canManage" class="metadata-table-actions">
+          <el-button :disabled="saving || loadingTables" @click="openMembership">{{
+            tr('addTables')
+          }}</el-button>
+          <DatasourceMetadataAi
+            :datasource-id="datasourceId"
+            :datasource-name="datasourceName"
+            kind="SEMANTIC"
+            :semantic-tables="
+              activeTables
+                .filter(table => table.available)
+                .map(table => ({ tableName: table.tableName, name: table.physicalLabel }))
+            "
+            @refresh="load"
+          />
         </div>
-        <el-button v-if="canManage" :disabled="saving || loadingTables" @click="openMembership">{{
-          tr('addTables')
-        }}</el-button>
-        <div class="metadata-virtual-list">
-          <el-auto-resizer>
-            <template #default="{ height, width }">
-              <FixedSizeList
-                v-if="height > 0 && width > 0 && activeTables.length"
-                ref="tableList"
-                :total="activeTables.length"
-                :item-size="52"
-                :height="height"
-                :width="width"
+      </div>
+      <div class="metadata-list-table">
+        <grid-table
+          :pagination="pagination"
+          :table-data="pagedTables"
+          :is-search="!!tableSearch.trim()"
+          :empty-desc="tr('noSemanticTables')"
+          @current-change="currentPage = $event"
+          @size-change="pageSize = $event"
+        >
+          <el-table-column prop="tableName" :label="tr('physicalTable')" min-width="180">
+            <template #default="{ row }"
+              ><strong>{{ row.tableName }}</strong>
+              <div class="metadata-secondary">{{ tableLabel(row) }}</div>
+              <el-tag v-if="!row.available" type="danger">{{
+                tr('tableUnavailable')
+              }}</el-tag></template
+            >
+          </el-table-column>
+          <el-table-column prop="description" :label="tr('description')" min-width="240" />
+          <el-table-column :label="tr('status')" min-width="110"
+            ><template #default="{ row }"
+              ><el-tag
+                :type="row.confirmed ? 'success' : row.description?.trim() ? 'warning' : 'info'"
+                >{{
+                  tr(
+                    row.confirmed ? 'confirmed' : row.description?.trim() ? 'pending' : 'incomplete'
+                  )
+                }}</el-tag
+              ></template
+            ></el-table-column
+          >
+          <el-table-column :label="tr('completion')" min-width="160"
+            ><template #default="{ row }">{{
+              row.confirmedFieldCount + ' / ' + row.fieldCount
+            }}</template></el-table-column
+          >
+          <el-table-column :label="tr('relationCount')" min-width="110">
+            <template #default="{ row }">
+              <el-button
+                v-if="relationCounts.get(row.tableName)"
+                text
+                type="primary"
+                @click="showRelations(row)"
               >
-                <template #default="{ index, style }">
-                  <div class="metadata-table-row" :style="style">
-                    <button
-                      type="button"
-                      class="metadata-table-button"
-                      :class="{ selected: activeTables[index].tableName === selectedTable }"
-                      :aria-pressed="activeTables[index].tableName === selectedTable"
-                      @click="selectedTable = activeTables[index].tableName"
-                    >
-                      <span class="metadata-table-icon" aria-hidden="true">
-                        <referenceTable class="svg-icon" />
-                      </span>
-                      <strong class="metadata-label" :title="activeTables[index].tableName">{{
-                        activeTables[index].tableName
-                      }}</strong>
-                      <div class="metadata-table-summary metadata-secondary">
-                        <span
-                          class="metadata-table-comment"
-                          :title="tableLabel(activeTables[index]) || undefined"
-                        >
-                          {{ tableLabel(activeTables[index]) || '-' }}
-                        </span>
-                        <span
-                          class="metadata-table-field-count"
-                          :title="
-                            tr('progress', {
-                              confirmed: activeTables[index].confirmedFieldCount,
-                              total: activeTables[index].fieldCount
-                            })
-                          "
-                        >
-                          {{ activeTables[index].confirmedFieldCount }} /
-                          {{ activeTables[index].fieldCount }}
-                        </span>
-                      </div>
-                    </button>
-                    <button
-                      v-if="canManage"
-                      class="metadata-remove-table"
-                      type="button"
-                      :aria-label="tr('removeNamedTable', { table: activeTables[index].tableName })"
-                      :title="tr('remove')"
-                      :disabled="saving"
-                      @click="removeTable(activeTables[index].tableName)"
-                    >
-                      <Icon name="icon_close_outlined"
-                        ><icon_close_outlined class="svg-icon" aria-hidden="true"
-                      /></Icon>
-                    </button>
-                  </div>
-                </template>
-              </FixedSizeList>
+                {{ relationCounts.get(row.tableName) }}
+              </el-button>
+              <span v-else>0</span>
             </template>
-          </el-auto-resizer>
-        </div>
-      </aside>
-      <div v-if="currentTable" class="metadata-detail metadata-field-pane">
+          </el-table-column>
+          <el-table-column :label="tr('updateTime')" min-width="170">
+            <template #default="{ row }">{{
+              row.updateTime ? timestampFormatDate(row.updateTime) : '-'
+            }}</template>
+          </el-table-column>
+          <el-table-column :label="tr('actions')" min-width="300"
+            ><template #default="{ row }">
+              <el-button text type="primary" @click="showFields(row)">{{
+                tr('fieldSemantics')
+              }}</el-button>
+              <template v-if="canManage">
+                <el-button text type="primary" :disabled="saving" @click="editTable(row)">{{
+                  tr('edit')
+                }}</el-button>
+                <el-button
+                  text
+                  type="primary"
+                  :disabled="saving"
+                  @click="refreshTable(row.tableName)"
+                  >{{ tr('refreshTable') }}</el-button
+                >
+                <el-button
+                  text
+                  type="primary"
+                  :disabled="saving"
+                  @click="removeTable(row.tableName)"
+                  >{{ tr('remove') }}</el-button
+                >
+              </template>
+            </template></el-table-column
+          >
+        </grid-table>
+      </div>
+    </template>
+    <el-drawer
+      v-model="fieldsVisible"
+      :title="tr('fieldSemantics')"
+      size="min(1100px, 100%)"
+      append-to-body
+    >
+      <div v-if="currentTable" class="metadata-field-pane">
         <div class="metadata-overview">
           <div class="metadata-heading metadata-detail-header">
             <strong>{{ currentTable.tableName }}</strong>
             <span v-if="tableLabel(currentTable)" class="metadata-secondary">{{
               tableLabel(currentTable)
             }}</span>
-            <div v-if="canManage" class="metadata-table-actions">
-              <el-button :disabled="saving" @click="openTable">{{ tr('edit') }}</el-button>
-              <el-button :disabled="saving" @click="refreshTable(currentTable.tableName)">
-                {{ tr('refreshTable') }}
-              </el-button>
-              <DatasourceMetadataAi
-                :datasource-id="datasourceId"
-                :datasource-name="datasourceName"
-                kind="SEMANTIC"
-                :semantic-tables="
-                  activeTables
-                    .filter(table => table.available)
-                    .map(table => ({ tableName: table.tableName, name: table.physicalLabel }))
-                "
-                @refresh="load"
-              />
-            </div>
           </div>
           <div class="metadata-secondary metadata-section">{{ tr('description') }}</div>
           <div class="metadata-label metadata-description">
@@ -446,9 +519,6 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
             <strong class="metadata-label"
               >{{ tr('fieldSemantics') }} {{ detail ? fields.length : '' }}</strong
             >
-            <el-button class="metadata-actions" link type="primary" @click="showRelations"
-              >{{ tr('showRelations') }} {{ detail ? relationCount : '' }}</el-button
-            >
           </div>
           <el-alert
             v-if="!currentTable.available"
@@ -457,7 +527,7 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
             :closable="false"
           />
           <div v-if="detail" class="metadata-secondary metadata-section">
-            {{ tr('progress', { confirmed: confirmedCount, total: fields.length }) }}
+            {{ tr('progress', { confirmed: completedCount, total: fields.length }) }}
           </div>
         </div>
         <div v-loading="detailLoading" class="metadata-virtual-list">
@@ -549,8 +619,7 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
           </el-auto-resizer>
         </div>
       </div>
-      <el-empty v-else class="metadata-detail" :description="tr('noSemanticTables')" />
-    </div>
+    </el-drawer>
 
     <el-drawer
       :model-value="!!drawer"
@@ -807,12 +876,25 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
   overflow: hidden;
 }
 
+.metadata-table-search {
+  width: 280px;
+}
+
+.metadata-list-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
 .metadata-semantics {
   display: flex;
   height: 100%;
 }
 
 .metadata-field-pane {
+  height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }

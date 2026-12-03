@@ -4,6 +4,7 @@ export type Cardinality = 'ONE_TO_ONE' | 'ONE_TO_MANY' | 'MANY_TO_ONE' | 'MANY_T
 export type JoinType = 'LEFT' | 'INNER' | 'RIGHT' | 'FULL'
 
 export interface Relation {
+  updateTime?: number | null
   id?: string
   name: string
   leftTable: string

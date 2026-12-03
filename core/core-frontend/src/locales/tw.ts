@@ -1680,6 +1680,11 @@ export default {
     inner_role_tips: '系統內建角色，權限無法編輯'
   },
   datasourceMetadata: {
+    aiTaskRunning: '{name}任務執行中',
+    updateTime: '更新時間',
+    completion: '補全度',
+    searchPhysicalTableName: '請輸入實體表名',
+    relationCount: '表關聯數',
     fillIn: '請輸入{label}',
     aiSelectTables: '選擇資料表',
     aiSelectedCount: '已選 {count} / {limit}',
@@ -1761,7 +1766,7 @@ export default {
     fieldSemantics: '欄位說明',
     showRelations: '查看表關聯',
     tableUnavailable: '實體表已無法使用',
-    progress: '人工確認 {confirmed} / {total} 個欄位',
+    progress: '補全度：{confirmed} / {total}',
     fieldAndType: '欄位 / 類型',
     businessName: '業務名稱',
     businessNamePlaceholder: '請輸入業務名稱',

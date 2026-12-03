@@ -1695,6 +1695,11 @@ export default {
     inner_role_tips: '系统内置角色，权限无法编辑'
   },
   datasourceMetadata: {
+    aiTaskRunning: '{name}任务执行中',
+    updateTime: '更新时间',
+    completion: '补全度',
+    searchPhysicalTableName: '请输入物理表名',
+    relationCount: '表关联数',
     fillIn: '请输入{label}',
     aiSelectTables: '选择数据表',
     aiSelectedCount: '已选 {count} / {limit}',
@@ -1776,7 +1781,7 @@ export default {
     fieldSemantics: '字段说明',
     showRelations: '查看表关联',
     tableUnavailable: '物理表已不可用',
-    progress: '人工确认 {confirmed} / {total} 个字段',
+    progress: '补全度：{confirmed} / {total}',
     fieldAndType: '字段 / 类型',
     businessName: '业务名称',
     businessNamePlaceholder: '请输入业务名称',

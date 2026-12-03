@@ -1807,6 +1807,11 @@ export default {
     inner_role_tips: 'System built-in role, permissions cannot be edited'
   },
   datasourceMetadata: {
+    aiTaskRunning: '{name} task is running',
+    updateTime: 'Updated at',
+    completion: 'Completion',
+    searchPhysicalTableName: 'Enter a physical table name',
+    relationCount: 'Relationship count',
     fillIn: 'Please enter {label}',
     aiSelectTables: 'Select tables',
     aiSelectedCount: 'Selected {count} / {limit}',
@@ -1890,7 +1895,7 @@ export default {
     fieldSemantics: 'Field descriptions',
     showRelations: 'View relationships',
     tableUnavailable: 'Physical table unavailable',
-    progress: '{confirmed} of {total} fields confirmed',
+    progress: 'Completion: {confirmed} / {total}',
     fieldAndType: 'Field / type',
     businessName: 'Business name',
     businessNamePlaceholder: 'Enter a business name',

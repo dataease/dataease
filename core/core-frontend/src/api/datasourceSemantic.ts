@@ -1,6 +1,7 @@
 import request from '@/config/axios'
 
 export interface TableSemantic {
+  updateTime?: number | null
   id: string
   tableName: string
   description: string | null
