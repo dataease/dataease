@@ -1,7 +1,7 @@
 # Subquery Constructors · ROW()
 
-> 在 MongoDB Connector for BI 2.x 查 Subquery Constructors 的参数、写法或返回结果时读。
+> 用 ROW() 行构造器按位置比较两个字段、核对复合键是否匹配时读。
 
 ### ROW()
 
-`(x,y) = ROW(1,2)`
+`(x,y) = ROW(1,2)` 按位置比较同样数量的字段。x 为 1 且 y 为 2 时结果为真。同一文档的多个字段可以按连接器实际映射列组成一行。ROW() 的支持记录只覆盖 SQL 行值构造，嵌套子查询的每种写法仍需核对连接器支持范围。
