@@ -2,7 +2,7 @@
 
 > 处理自然日、业务时区、日历字段或时间桶时读。
 
-timestamp 不含时区，timestamptz 按会话时区显示。AT TIME ZONE 对无时区时间附加来源时区，对带时区时间提取目标本地钟面。AT LOCAL 使用当前时区。日历桶 date_trunc 与固定步长 date_bin 不同。例如 `date_trunc('month', timestamp '2025-05-19 08:30')` 为 2025-05-01 00:00。
+timestamp 不含时区，timestamptz 按会话时区显示。AT TIME ZONE 对无时区时间附加来源时区，对带时区时间提取目标本地钟面。PostgreSQL 17 起可用 AT LOCAL 指定会话时区。date_trunc 按日历单位截断，PostgreSQL 14 起可用 date_bin 对齐固定步长。例如 `date_trunc('month', timestamp '2025-05-19 08:30')` 为 2025-05-01 00:00。
 
 ## justify_hours
 

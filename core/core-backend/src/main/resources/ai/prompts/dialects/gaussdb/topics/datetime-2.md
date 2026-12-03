@@ -20,11 +20,11 @@
 
 ### dbtimezone
 
-- `dbtimezone` → text。关联设置 a_format_dev_version, a_format_version。读取数据库或当前会话的时区；报表跨时区前先核实作用域。
+- `dbtimezone` → text。读取数据库时区。手册要求 `a_format_version=10c` 且 `a_format_dev_version=s2`。
 
 ### extract
 
-- `extract(unit FROM date)` → bigint。关联设置 b_format_dev_version, b_format_version, sql_compatibility。保留字段分量。 例如 `EXTRACT(MONTH FROM TIMESTAMP '2025-02-24')` 得到 2。
+- `extract(unit FROM date)` 在 B 模式且 `b_format_version=5.7`、`b_format_dev_version=s1` 时返回 bigint；常规 `EXTRACT(field FROM source)` 返回 double precision。 例如 `EXTRACT(MONTH FROM TIMESTAMP '2025-02-24')` 得到 2。
 
 ### from_days
 
@@ -104,7 +104,7 @@
 
 ### new_time
 
-- `new_time(date, timezone1,timezone2)` → timestamp。关联设置 a_format_dev_version, a_format_version。
+- `new_time(date, timezone1, timezone2)` → timestamp。将来源时区的当地时间换算成目标时区的当地时间。要求 A 模式、`a_format_version=10c`、`a_format_dev_version=s2`。
 
 ### next_day
 
