@@ -1679,6 +1679,8 @@ export default {
     inner_role_tips: '系統內建角色，權限無法編輯'
   },
   datasourceMetadata: {
+    aiStackTrace: '例外堆疊',
+    aiStatusCANCELLED: '任務已取消',
     aiTaskRunning: '{name}任務執行中',
     updateTime: '更新時間',
     completion: '補全度',
