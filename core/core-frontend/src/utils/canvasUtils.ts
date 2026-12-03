@@ -44,6 +44,7 @@ import {
 } from '@/views/chart/components/editor/util/chart'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import { deepCopy, nameTrim } from '@/utils/utils'
+import { mergeReportFilterWithLive } from '@/utils/CanvasInfoTransUtils'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { guid } from '@/views/visualized/data/dataset/form/util'
 import { ShorthandMode } from '@/components/visualization/component-background/Types'
@@ -361,7 +362,7 @@ export function historyItemAdaptor(
   if (componentItem.component === 'VQuery') {
     componentItem['freeze'] = componentItem['freeze'] || false // 冻结字段适配
   }
-  // 定时报告过滤组件适配 如果当前是定时报告默认切有设置对应的过滤组件默认值，则替换过滤组件
+  // 定时报告沿用任务筛选值，图表/字段关联以当前画布为准。
   if (
     componentItem.component === 'VQuery' &&
     attachInfo?.source === 'report' &&
@@ -370,7 +371,10 @@ export function historyItemAdaptor(
   ) {
     componentItem.propValue?.forEach((filterItem, index) => {
       if (reportFilterInfo[filterItem.id]) {
-        componentItem.propValue[index] = JSON.parse(reportFilterInfo[filterItem.id].filterInfo)
+        componentItem.propValue[index] = mergeReportFilterWithLive(
+          filterItem,
+          reportFilterInfo[filterItem.id].filterInfo
+        )
       }
     })
   }
