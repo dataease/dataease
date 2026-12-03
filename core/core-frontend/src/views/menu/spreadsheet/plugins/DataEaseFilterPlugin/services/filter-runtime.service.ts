@@ -92,20 +92,6 @@ export class SpreadsheetFilterRuntimeService {
     )
   }
 
-  applyQueryFilterToConfig<
-    T extends { id: string; data?: { queryFilter?: SpreadsheetQueryFilterItem[] } }
-  >(unitId: string, config: T): T {
-    const queryFilter = this.buildQueryFilter(unitId, config.id)
-
-    return {
-      ...config,
-      data: {
-        ...config.data,
-        queryFilter
-      }
-    } as T
-  }
-
   private _buildConditionItems(
     condition: SpreadsheetFilterCondition,
     pluginId: string,

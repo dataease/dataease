@@ -36,7 +36,6 @@ const basic = ref(false)
 const structured = ref(false)
 const baseline = ref('')
 const connectionBaseline = ref('')
-const qualifiedBaseline = ref(false)
 const candidate = reactive<AiCandidate>({
   id: '',
   name: '',
@@ -49,7 +48,6 @@ const candidate = reactive<AiCandidate>({
 })
 let generation = 0
 let controller: AbortController | undefined
-let proofExpires = 0
 let proofTimer: ReturnType<typeof setTimeout> | undefined
 const serialize = () => JSON.stringify(candidate)
 const connection = () =>
@@ -66,17 +64,46 @@ const canConnect = computed(
     /^https?:\/\//.test(candidate.baseUrl) &&
     (Boolean(candidate.apiKey) || keyConfigured.value)
 )
-const qualified = computed(
-  () =>
-    (qualifiedBaseline.value && connection() === connectionBaseline.value) ||
-    Boolean(candidate.testProof && proofExpires > Date.now())
-)
+const validAddress = computed(() => {
+  try {
+    const url = new URL(candidate.baseUrl.trim())
+    return (
+      ['http:', 'https:'].includes(url.protocol) &&
+      /^https?:\/\//i.test(candidate.baseUrl.trim()) &&
+      !/[\s\\]/.test(candidate.baseUrl.trim()) &&
+      Boolean(url.hostname) &&
+      !url.username &&
+      !url.password &&
+      !candidate.baseUrl.includes('@') &&
+      !candidate.baseUrl.includes('?') &&
+      !candidate.baseUrl.includes('#') &&
+      !candidate.baseUrl.trim().split('/')[2]?.endsWith(':') &&
+      url.port !== '0' &&
+      candidate.baseUrl.length <= 2048
+    )
+  } catch {
+    return false
+  }
+})
 const canSave = computed(
   () =>
     ready.value &&
     Boolean(candidate.name.trim()) &&
+    candidate.name.length <= 128 &&
+    candidate.provider === 'OPENAI_COMPATIBLE' &&
+    validAddress.value &&
+    (candidate.apiKey
+      ? /^[\x21-\x7e]{1,4096}$/.test(candidate.apiKey)
+      : Boolean(editing.value && keyConfigured.value)) &&
     Boolean(candidate.modelIdentifier.trim()) &&
-    qualified.value
+    candidate.modelIdentifier.length <= 256
+)
+const requiresRetest = computed(
+  () =>
+    editing.value &&
+    props.model?.validated &&
+    connection() !== connectionBaseline.value &&
+    !candidate.testProof
 )
 const dirty = computed(
   () => ready.value && (serialize() !== baseline.value || testState.value === 'PASSED')
@@ -92,8 +119,6 @@ const invalidate = (clearIdentifier: boolean, address = false) => {
   cancelWork()
   candidate.testProof = undefined
   clearTimeout(proofTimer)
-  proofExpires = 0
-  qualifiedBaseline.value = false
   testState.value = ''
   testError.value = ''
   basic.value = false
@@ -150,12 +175,10 @@ const test = async () => {
     structured.value = result.structured
     if (result.basic && result.structured && result.testProof) {
       candidate.testProof = result.testProof
-      proofExpires = Date.now() + 9 * 60 * 1000
       clearTimeout(proofTimer)
       proofTimer = setTimeout(() => {
         candidate.testProof = undefined
         testState.value = ''
-        proofExpires = 0
       }, 9 * 60 * 1000)
       testState.value = 'PASSED'
     } else {
@@ -242,7 +265,6 @@ const initialize = async () => {
         processingNote: m.processingNote ?? ''
       })
       choices.value = [m.modelIdentifier]
-      qualifiedBaseline.value = m.validated
       connectionBaseline.value = connection()
     } else {
       const draft = await createAiDraft()
@@ -430,6 +452,12 @@ onBeforeUnmount(clear)
           :maxlength="512"
           :placeholder="tr('note_placeholder')"
       /></el-form-item>
+      <el-alert
+        v-if="requiresRetest"
+        type="warning"
+        :closable="false"
+        :title="tr('save_requires_retest')"
+      />
       <el-alert
         v-if="testState === 'FAILED'"
         type="error"

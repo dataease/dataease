@@ -1,11 +1,22 @@
 package io.dataease.ai;
 
 import io.dataease.ai.scene.calc.CalcFieldExpression;
+import io.dataease.api.chart.dto.DeSortField;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
+import io.dataease.api.permissions.dataset.dto.DataSetRowPermissionsTreeDTO;
 import io.dataease.dataset.manage.DatasetDataManage;
 import io.dataease.dataset.manage.DatasetSQLManage;
 import io.dataease.dataset.manage.DatasetTableFieldManage;
 import io.dataease.datasource.provider.CalciteProvider;
+import io.dataease.datasource.provider.EsProvider;
+import io.dataease.engine.sql.SQLProvider;
+import io.dataease.engine.trans.Field2SQLObj;
+import io.dataease.engine.trans.Table2SQLObj;
+import io.dataease.engine.trans.Order2SQLObj;
+import io.dataease.engine.trans.WhereTree2Str;
+import io.dataease.extensions.view.dto.DatasetRowPermissionsTreeItem;
+import io.dataease.extensions.view.dto.DatasetRowPermissionsTreeObj;
+import io.dataease.extensions.datasource.model.SQLMeta;
 import io.dataease.exception.DEException;
 import io.dataease.i18n.Translator;
 import io.dataease.extensions.datasource.dto.ConnectionObj;
@@ -41,14 +52,10 @@ public final class CalcFieldPreviewRegression {
             if (!bound.equals(formula.replace("[Order date]", "[102]")))
                 throw new AssertionError("Independent plugin month syntax lost its field binding: " + bound);
         }
-        for (String formula : List.of("VENDOR_MONTH([Order date])", "MONTH([Order date], 1)", "FROM_UNIXTIME([Order date])")) {
-            try {
-                CalcFieldExpression.bind(formula, "plugin", name -> "102");
-                throw new AssertionError("Unsupported plugin syntax was accepted: " + formula);
-            } catch (IllegalArgumentException expected) {
-                if (!"invalid_formula".equals(expected.getMessage())) throw expected;
-            }
-        }
+        assertRejectedFormula("VENDOR_MONTH([Order date])", "plugin", "unsupported_formula_function");
+        assertRejectedFormula("MONTH([Order date], 1)", "plugin", "invalid_formula");
+        assertRejectedFormula("FROM_UNIXTIME([Order date])", "plugin", "unsupported_formula_function");
+        verifyEsPreviewProjection();
         boolean mysql = List.of(args).contains("--mysql");
         var data = new DatasetDataManage();
         var schema = new DatasourceSchemaDTO();
@@ -229,7 +236,7 @@ public final class CalcFieldPreviewRegression {
             for (String invalid : List.of("'['", "']'", "'\\'", "'$'", "'('", "')'", "'\n'",
                     "'DE_CALC_FIELD_PLACEHOLDER_101'", "'-DENS-'", "'unfinished",
                     "LEFT([标签])", "RIGHT([标签], 3, 4)")) {
-                assertInvalidFormula(invalid, cross);
+                assertRejectedFormula(invalid, dialect(cross), "invalid_formula");
             }
             emptyDataset.set(true);
             verifyPreviewRows(data, draft, target, "NO_PREVIEW_ROWS", List.of());
@@ -321,19 +328,19 @@ public final class CalcFieldPreviewRegression {
                 throw new AssertionError("Wrong timestamp conversion for " + formula + ": " + value);
             datetime = value.substring(0, 19); // Fractional precision varies between integer and decimal arguments in MySQL.
         }
-        assertInvalidFormula("FROM_UNIXTIME()", false);
-        assertInvalidFormula("FROM_UNIXTIME([秒], '%Y')", false);
-        assertInvalidFormula("FROM_UNIXTIME([秒])", true);
+        assertRejectedFormula("FROM_UNIXTIME()", "mysql", "invalid_formula");
+        assertRejectedFormula("FROM_UNIXTIME([秒], '%Y')", "mysql", "invalid_formula");
+        assertRejectedFormula("FROM_UNIXTIME([秒])", "calcite", "unsupported_formula_function");
     }
 
     private static String dialect(boolean cross) { return cross ? "calcite" : "mysql"; }
 
-    private static void assertInvalidFormula(String formula, boolean cross) {
+    private static void assertRejectedFormula(String formula, String adapter, String expectedCode) {
         try {
-            CalcFieldExpression.bind(formula, dialect(cross), name -> "101");
-            throw new AssertionError("Invalid formula passed binding for cross=" + cross + ": " + formula);
+            CalcFieldExpression.bind(formula, adapter, name -> "101");
+            throw new AssertionError("Invalid formula passed binding for " + adapter + ": " + formula);
         } catch (IllegalArgumentException expected) {
-            if (!"invalid_formula".equals(expected.getMessage())) throw expected;
+            if (!expectedCode.equals(expected.getMessage())) throw expected;
         }
     }
 
@@ -367,6 +374,63 @@ public final class CalcFieldPreviewRegression {
                                       long fieldId, String expected) throws Exception {
         String verdict = data.previewCalcField(draft, fieldId, System.currentTimeMillis() + 10000);
         if (!expected.equals(verdict)) throw new AssertionError("field " + fieldId + ": " + verdict);
+    }
+
+    private static void verifyEsPreviewProjection() {
+        var source = new DatasourceSchemaDTO();
+        source.setType("es");
+        var sources = Map.of(11L, source);
+        var amount = field(101, 0, "amount");
+        amount.setType("LONG");
+        amount.setDataeaseName("f_amount");
+        var absolute = field(102, 2, "ABS([101])");
+        absolute.setDeType(3);
+        var asInteger = field(103, 2, "ABS([101])");
+        var converted = field(104, 0, "text_amount");
+        converted.setDeExtractType(0);
+        converted.setDeType(3);
+        converted.setDataeaseName("f_text_amount");
+        var fields = List.of(amount, absolute, asInteger, converted);
+        var sort = new DeSortField();
+        org.springframework.beans.BeanUtils.copyProperties(converted, sort);
+        sort.setOrderDirection("asc");
+        var item = new DatasetRowPermissionsTreeItem();
+        item.setType("item");
+        item.setField(amount);
+        item.setFilterType("logic");
+        item.setTerm("eq");
+        item.setValue("9007199254740993");
+        var tree = new DatasetRowPermissionsTreeObj();
+        tree.setItems(List.of(item));
+        tree.setLogic("and");
+        var permission = new DataSetRowPermissionsTreeDTO();
+        permission.setTree(tree);
+        for (boolean cross : List.of(false, true)) {
+            var meta = new SQLMeta();
+            Table2SQLObj.table2sqlobj(meta, null, "(SELECT amount, text_amount FROM orders)", cross);
+            Field2SQLObj.field2sqlObj(meta, fields, fields, cross, sources, null, null, null, false);
+            Order2SQLObj.getOrders(meta, List.of(sort), fields, cross, sources, null, null, null);
+            WhereTree2Str.transFilterTrees(meta, List.of(permission), fields, cross, sources, null, null, null);
+            String query = SQLProvider.createQuerySQLWithLimit(meta, false, false, false, 0, 4);
+            query = new EsProvider().rebuildSQL(query, meta, cross, sources);
+            if (cross) {
+                if (!query.contains("DECIMAL(31,8)") || !query.contains("DECIMAL(31,0)") || !query.contains("t_a_0.`f_amount`")) {
+                    throw new AssertionError("Cross-source projection lost its Calcite field binding or precision: " + query);
+                }
+            } else if (!query.startsWith("SELECT \"t_a_0\".\"amount\" AS") || query.contains("DECIMAL") || query.contains("f_amount") || !query.contains("ABS(\"t_a_0\".\"amount\")")
+                    || !query.contains("ORDER BY CAST(t_a_0.text_amount AS DOUBLE)") || !query.contains("WHERE \"t_a_0\".\"amount\" = '9007199254740993'")
+                    || !query.contains(" AS DOUBLE)") || !query.contains(" AS BIGINT)")) {
+                throw new AssertionError("ES preview cannot execute the projected numeric fields: " + query);
+            }
+        }
+        // A text field shown as a number must not acquire an approximate floating-point row permission comparison.
+        item.setField(converted);
+        var restricted = new SQLMeta();
+        Table2SQLObj.table2sqlobj(restricted, null, "(SELECT text_amount FROM orders)", false);
+        WhereTree2Str.transFilterTrees(restricted, List.of(permission), fields, false, sources, null, null, null);
+        if (!restricted.getWhereTrees().contains("DECIMAL(31,8)") || !restricted.getWhereTrees().contains("9007199254740993")) {
+            throw new AssertionError("ES row permission changed or omitted the exact comparison: " + restricted.getWhereTrees());
+        }
     }
 
     private static DatasetTableFieldDTO field(long id, int extField, String expression) {

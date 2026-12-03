@@ -32,3 +32,11 @@
 ## deferredCall
 
 先查看本轮工具返回的结果。仍需提交这项调用时，单独发起一次调用。
+
+## singleSourceDatabaseVersion
+
+按 databaseVersion 中已确认的数据库服务端版本选择语法和函数。SQL Server 还要核对当前数据库的 databaseCompatibilityLevel。值为 null 表示该项未知。专题标注的资料版本不能代替连接实测版本。普通问题照常回答；版本差异会影响结果时，优先使用兼容写法，只有答案取决于缺失的信息时才询问作者。
+
+## postgresqlProviderDialect
+
+DataEase 对这个单源连接按 PostgreSQL 方言生成 SQL 和计算字段中的数据库表达式。实例的兼容模式不改变此规则。遇到函数或参数兼容问题时，查当前产品的专题，结合实际报错选取该实例也接受的 PostgreSQL 写法。常规查询可直接起草，无需先询问兼容模式。

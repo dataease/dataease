@@ -1,0 +1,300 @@
+类别	条目	专题或边界	官方依据
+aggs	AVG	ref-aggs	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-aggs.html#sql-functions-aggs-avg
+aggs	COUNT	ref-aggs	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-aggs.html#sql-functions-aggs-count
+aggs	COUNT(ALL)	ref-aggs	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-aggs.html#sql-functions-aggs-count-all
+aggs	COUNT(DISTINCT)	ref-aggs	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-aggs.html#sql-functions-aggs-count-distinct
+aggs	FIRST/FIRST_VALUE	ref-aggs	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-aggs.html#sql-functions-aggs-first
+aggs	KURTOSIS	ref-aggs	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-aggs.html#sql-functions-aggs-kurtosis
+aggs	LAST/LAST_VALUE	ref-aggs	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-aggs.html#sql-functions-aggs-last
+aggs	MAD	ref-aggs	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-aggs.html#sql-functions-aggs-mad
+aggs	MAX	ref-aggs	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-aggs.html#sql-functions-aggs-max
+aggs	MIN	ref-aggs	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-aggs.html#sql-functions-aggs-min
+aggs	PERCENTILE	ref-aggs	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-aggs.html#sql-functions-aggs-percentile
+aggs	PERCENTILE_RANK	ref-aggs	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-aggs.html#sql-functions-aggs-percentile-rank
+aggs	SKEWNESS	ref-aggs	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-aggs.html#sql-functions-aggs-skewness
+aggs	STDDEV_POP	ref-aggs	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-aggs.html#sql-functions-aggs-stddev-pop
+aggs	STDDEV_SAMP	ref-aggs	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-aggs.html#sql-functions-aggs-stddev-samp
+aggs	SUM	ref-aggs	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-aggs.html#sql-functions-aggs-sum
+aggs	SUM_OF_SQUARES	ref-aggs	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-aggs.html#sql-functions-aggs-sum-squares
+aggs	VAR_POP	ref-aggs	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-aggs.html#sql-functions-aggs-var-pop
+aggs	VAR_SAMP	ref-aggs	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-aggs.html#sql-functions-aggs-var-samp
+conditional	CASE	ref-conditional	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-conditional.html#sql-functions-conditional-case
+conditional	COALESCE	ref-conditional	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-conditional.html#sql-functions-conditional-coalesce
+conditional	GREATEST	ref-conditional	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-conditional.html#sql-functions-conditional-greatest
+conditional	IFNULL	ref-conditional	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-conditional.html#sql-functions-conditional-ifnull
+conditional	IIF	ref-conditional	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-conditional.html#sql-functions-conditional-iif
+conditional	ISNULL	ref-conditional	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-conditional.html#sql-functions-conditional-isnull
+conditional	LEAST	ref-conditional	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-conditional.html#sql-functions-conditional-least
+conditional	NULLIF	ref-conditional	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-conditional.html#sql-functions-conditional-nullif
+conditional	NVL	ref-conditional	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-conditional.html#sql-functions-conditional-nvl
+date-time	CURRENT_DATE/CURDATE	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-current-date
+date-time	CURRENT_TIME/CURTIME	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-current-time
+date-time	CURRENT_TIMESTAMP	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-current-timestamp
+date-time	DATETIME_FORMAT	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-datetimeformat
+date-time	DATETIME_PARSE	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-datetimeparse
+date-time	DATE_ADD/DATEADD/TIMESTAMP_ADD/TIMESTAMPADD	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-add
+date-time	DATE_DIFF/DATEDIFF/TIMESTAMP_DIFF/TIMESTAMPDIFF	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-diff
+date-time	DATE_FORMAT	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-dateformat
+date-time	DATE_PARSE	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-dateparse
+date-time	DATE_PART/DATEPART	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-part
+date-time	DATE_TRUNC/DATETRUNC	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-trunc
+date-time	DAY_NAME/DAYNAME	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-dayname
+date-time	DAY_OF_MONTH/DOM/DAY	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-day
+date-time	DAY_OF_WEEK/DAYOFWEEK/DOW	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-dow
+date-time	DAY_OF_YEAR/DOY	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-doy
+date-time	EXTRACT	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-extract
+date-time	FORMAT	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-format
+date-time	HOUR_OF_DAY/HOUR	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-hour
+date-time	ISO_DAY_OF_WEEK/ISODAYOFWEEK/ISODOW/IDOW	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-isodow
+date-time	ISO_WEEK_OF_YEAR/ISOWEEKOFYEAR/ISOWEEK/IWOY/IW	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-isoweek
+date-time	MINUTE_OF_DAY	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-minuteofday
+date-time	MINUTE_OF_HOUR/MINUTE	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-minute
+date-time	MONTH_NAME/MONTHNAME	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-monthname
+date-time	MONTH_OF_YEAR/MONTH	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-month
+date-time	NOW	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-now
+date-time	QUARTER	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-quarter
+date-time	SECOND_OF_MINUTE/SECOND	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-second
+date-time	TIME_PARSE	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-timeparse
+date-time	TODAY	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-today
+date-time	TO_CHAR	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-to_char
+date-time	WEEK_OF_YEAR/WEEK	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-week
+date-time	YEAR	ref-date-time	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-date-time.html#sql-functions-datetime-year
+geo	ST_AsWKT	ref-geo	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-geo.html#sql-functions-geo-st-as-wkt
+geo	ST_Distance	ref-geo	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-geo.html#sql-functions-geo-st-distance
+geo	ST_GeometryType	ref-geo	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-geo.html#sql-functions-geo-st-geometrytype
+geo	ST_WKTToSQL	ref-geo	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-geo.html#sql-functions-geo-st-wkt-to-sql
+geo	ST_X	ref-geo	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-geo.html#sql-functions-geo-st-x
+geo	ST_Y	ref-geo	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-geo.html#sql-functions-geo-st-y
+geo	ST_Z	ref-geo	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-geo.html#sql-functions-geo-st-z
+grouping	HISTOGRAM	ref-grouping	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-grouping.html#sql-functions-grouping-histogram
+like-rlike	LIKE	ref-like-rlike	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-like-rlike.html#sql-like-operator
+like-rlike	RLIKE	ref-like-rlike	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-like-rlike.html#sql-rlike-operator
+math	ABS	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-abs
+math	ACOS	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-acos
+math	ASIN	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-asin
+math	ATAN	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-atan
+math	ATAN2	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-atan2
+math	CBRT	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-cbrt
+math	CEIL/CEILING	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-ceil
+math	COS	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-cos
+math	COSH	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-cosh
+math	COT	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-cot
+math	DEGREES	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-degrees
+math	E	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-e
+math	EXP	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-exp
+math	EXPM1	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-expm1
+math	FLOOR	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-floor
+math	LOG	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-log
+math	LOG10	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-log10
+math	PI	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-pi
+math	POWER	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-power
+math	RADIANS	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-radians
+math	RANDOM/RAND	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-random
+math	ROUND	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-round
+math	SIGN/SIGNUM	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-sign
+math	SIN	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-sin
+math	SINH	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-sinh
+math	SQRT	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-sqrt
+math	TAN	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-tan
+math	TRUNCATE/TRUNC	ref-math	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-math.html#sql-functions-math-truncate
+search	MATCH	ref-search	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-search.html#sql-functions-search-match
+search	QUERY	ref-search	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-search.html#sql-functions-search-query
+search	SCORE	ref-search	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-search.html#sql-functions-search-score
+string	ASCII	ref-string	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-string.html#sql-functions-string-ascii
+string	BIT_LENGTH	ref-string	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-string.html#sql-functions-string-bit-length
+string	CHAR	ref-string	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-string.html#sql-functions-string-char
+string	CHAR_LENGTH	ref-string	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-string.html#sql-functions-string-char-length
+string	CONCAT	ref-string	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-string.html#sql-functions-string-concat
+string	INSERT	ref-string	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-string.html#sql-functions-string-insert
+string	LCASE	ref-string	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-string.html#sql-functions-string-lcase
+string	LEFT	ref-string	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-string.html#sql-functions-string-left
+string	LENGTH	ref-string	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-string.html#sql-functions-string-length
+string	LOCATE	ref-string	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-string.html#sql-functions-string-locate
+string	LTRIM	ref-string	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-string.html#sql-functions-string-ltrim
+string	OCTET_LENGTH	ref-string	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-string.html#sql-functions-string-octet-length
+string	POSITION	ref-string	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-string.html#sql-functions-string-position
+string	REPEAT	ref-string	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-string.html#sql-functions-string-repeat
+string	REPLACE	ref-string	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-string.html#sql-functions-string-replace
+string	RIGHT	ref-string	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-string.html#sql-functions-string-right
+string	RTRIM	ref-string	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-string.html#sql-functions-string-rtrim
+string	SPACE	ref-string	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-string.html#sql-functions-string-space
+string	STARTS_WITH	ref-string	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-string.html#sql-functions-string-startswith
+string	SUBSTRING	ref-string	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-string.html#sql-functions-string-substring
+string	TRIM	ref-string	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-string.html#sql-functions-string-trim
+string	UCASE	ref-string	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-string.html#sql-functions-string-ucase
+system	DATABASE	ref-system	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-system.html#sql-functions-system-database
+system	USER	ref-system	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-system.html#sql-functions-system-user
+type-conversion	CAST	ref-type-conversion	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-type-conversion.html#sql-functions-type-conversion-cast
+type-conversion	CONVERT	ref-type-conversion	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-functions-type-conversion.html#sql-functions-type-conversion-convert
+8.17.0 注册表	AVG	ref-aggs	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	COUNT	ref-aggs	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	FIRST	ref-aggs	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	FIRST_VALUE	ref-aggs	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	LAST	ref-aggs	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	LAST_VALUE	ref-aggs	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	MAX	ref-aggs	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	MIN	ref-aggs	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	SUM	ref-aggs	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	KURTOSIS	ref-aggs	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	MAD	ref-aggs	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	PERCENTILE	ref-aggs	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	PERCENTILE_RANK	ref-aggs	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	SKEWNESS	ref-aggs	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	STDDEV_POP	ref-aggs	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	STDDEV_SAMP	ref-aggs	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	SUM_OF_SQUARES	ref-aggs	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	VAR_POP	ref-aggs	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	VAR_SAMP	ref-aggs	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	HISTOGRAM	ref-grouping	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	CASE	ref-conditional	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	COALESCE	ref-conditional	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	IIF	ref-conditional	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	NULLIF	ref-conditional	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	GREATEST	ref-conditional	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	LEAST	ref-conditional	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	CURRENT_DATE	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	CURDATE	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	TODAY	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	CURRENT_TIME	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	CURTIME	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	CURRENT_TIMESTAMP	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	NOW	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DAY_NAME	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DAYNAME	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DAY_OF_MONTH	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DAYOFMONTH	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DAY	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DOM	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DAY_OF_WEEK	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DAYOFWEEK	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DOW	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DAY_OF_YEAR	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DAYOFYEAR	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DOY	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DATEADD	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DATE_ADD	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	TIMESTAMPADD	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	TIMESTAMP_ADD	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DATEDIFF	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DATE_DIFF	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	TIMESTAMPDIFF	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	TIMESTAMP_DIFF	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DATE_PARSE	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DATEPART	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DATE_PART	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DATE_FORMAT	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DATETIME_FORMAT	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DATETIME_PARSE	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DATETRUNC	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DATE_TRUNC	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	FORMAT	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	TO_CHAR	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	HOUR_OF_DAY	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	HOUR	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	ISO_DAY_OF_WEEK	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	ISODAYOFWEEK	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	ISODOW	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	IDOW	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	ISO_WEEK_OF_YEAR	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	ISOWEEKOFYEAR	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	ISOWEEK	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	IWOY	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	IW	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	MINUTE_OF_DAY	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	MINUTE_OF_HOUR	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	MINUTE	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	MONTH_NAME	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	MONTHNAME	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	MONTH_OF_YEAR	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	MONTH	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	SECOND_OF_MINUTE	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	SECOND	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	TIME_PARSE	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	QUARTER	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	YEAR	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	WEEK_OF_YEAR	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	WEEK	ref-date-time	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	ABS	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	ACOS	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	ASIN	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	ATAN	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	ATAN2	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	CBRT	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	CEIL	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	CEILING	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	COS	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	COSH	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	COT	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DEGREES	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	E	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	EXP	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	EXPM1	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	FLOOR	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	LOG	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	LOG10	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	MOD	operator-mod	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	PI	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	POWER	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	RADIANS	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	RANDOM	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	RAND	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	ROUND	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	SIGN	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	SIGNUM	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	SIN	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	SINH	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	SQRT	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	TAN	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	TRUNCATE	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	TRUNC	ref-math	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	ASCII	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	BIT_LENGTH	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	CHAR	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	CHAR_LENGTH	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	CHARACTER_LENGTH	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	CONCAT	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	INSERT	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	LCASE	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	LEFT	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	LENGTH	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	LOCATE	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	LTRIM	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	OCTET_LENGTH	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	POSITION	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	REPEAT	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	REPLACE	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	RIGHT	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	RTRIM	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	SPACE	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	STARTS_WITH	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	SUBSTRING	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	TRIM	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	UCASE	ref-string	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	CAST	ref-type-conversion	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	CONVERT	ref-type-conversion	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	DATABASE	ref-system	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	USER	ref-system	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	ST_ASWKT	ref-geo	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	ST_ASTEXT	ref-geo	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	ST_DISTANCE	ref-geo	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	ST_WKTTOSQL	ref-geo	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	ST_GEOMFROMTEXT	ref-geo	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	ST_GEOMETRYTYPE	ref-geo	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	ST_X	ref-geo	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	ST_Y	ref-geo	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	ST_Z	ref-geo	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+8.17.0 注册表	SCORE	ref-search	https://github.com/elastic/elasticsearch/blob/v8.17.0/x-pack/plugin/sql/src/main/java/org/elasticsearch/xpack/sql/expression/function/SqlFunctionRegistry.java
+SELECT 子句	SELECT	select-clauses	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-syntax-select.html#sql-syntax-select-list
+SELECT 子句	*	select-clauses	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-syntax-select.html#sql-syntax-select-wildcard
+SELECT 子句	TOP	select-clauses	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-syntax-select.html#sql-syntax-top
+SELECT 子句	FROM	select-clauses	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-syntax-select.html#sql-syntax-from
+SELECT 子句	WHERE	select-clauses	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-syntax-select.html#sql-syntax-where
+SELECT 子句	GROUP BY	select-clauses	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-syntax-select.html#sql-syntax-group-by
+SELECT 子句	隐式分组	select-clauses	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-syntax-select.html#sql-syntax-group-by-implicit
+SELECT 子句	HAVING	select-clauses	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-syntax-select.html#sql-syntax-having
+SELECT 子句	无分组键 HAVING	select-clauses	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-syntax-select.html#sql-syntax-having-group-by-implicit
+SELECT 子句	ORDER BY	select-clauses	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-syntax-select.html#sql-syntax-order-by
+SELECT 子句	聚合排序	select-clauses	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-syntax-select.html#sql-syntax-order-by-grouping
+SELECT 子句	SCORE	select-clauses	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-syntax-select.html#sql-syntax-order-by-score
+SELECT 子句	LIMIT	select-clauses	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-syntax-select.html#sql-syntax-limit
+SELECT 子句	PIVOT	select-clauses	https://www.elastic.co/guide/en/elasticsearch/reference/8.17/sql-syntax-select.html#sql-syntax-pivot

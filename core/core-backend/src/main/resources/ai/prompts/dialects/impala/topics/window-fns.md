@@ -1,0 +1,83 @@
+# Impala 分析函数与排名
+
+> 在 Apache Impala 4.5.0 给每行排名、比较前后行、取首末值或分桶时读。
+
+## RANK
+
+并列占用后续名次，例如 1、1、3。
+
+`()` → `BIGINT`
+
+示例 `RANK() OVER (PARTITION BY region ORDER BY order_id)`
+
+## DENSE_RANK
+
+并列不跳号，例如 1、1、2。
+
+`()` → `BIGINT`
+
+示例 `DENSE_RANK() OVER (PARTITION BY region ORDER BY order_id)`
+
+## ROW_NUMBER
+
+从 1 连续编号。按唯一键打破并列以保证顺序确定。
+
+`()` → `BIGINT`
+
+示例 `ROW_NUMBER() OVER (PARTITION BY region ORDER BY order_id)`
+
+## CUME_DIST
+
+有序分区内不大于当前顺序位置（含并列项）的行占比。
+
+`()` → `DOUBLE`
+
+示例 `CUME_DIST() OVER (PARTITION BY region ORDER BY order_id)`
+
+## PERCENT_RANK
+
+按 (rank−1)/(行数−1) 算相对名次，单行分区为 0。
+
+`()` → `DOUBLE`
+
+示例 `PERCENT_RANK() OVER (PARTITION BY region ORDER BY order_id)`
+
+## NTILE
+
+将有序分区行尽可能均匀分为 N 桶，返回从 1 开始的桶号。
+
+`(BIGINT)` → `BIGINT`
+
+示例 `NTILE(4) OVER (PARTITION BY region ORDER BY order_id)`
+
+## FIRST_VALUE
+
+窗口中首行的值，可写 FIRST_VALUE(amount IGNORE NULLS) 跳过空值。
+
+`(BOOLEAN)` → `BOOLEAN`。`(TINYINT)` → `TINYINT`。`(SMALLINT)` → `SMALLINT`。`(INT)` → `INT`。`(BIGINT)` → `BIGINT`。`(FLOAT)` → `FLOAT`。`(DOUBLE)` → `DOUBLE`。`(STRING)` → `STRING`。`(TIMESTAMP)` → `TIMESTAMP`。`(DECIMAL)` → `DECIMAL`。`(DATE)` → `DATE`
+
+示例 `FIRST_VALUE(amount) OVER (PARTITION BY region ORDER BY order_id)`
+
+## LAST_VALUE
+
+窗口中末行的值。取整分区最后一行需显式把窗口终点设为 UNBOUNDED FOLLOWING。支持 IGNORE NULLS。
+
+`(BOOLEAN)` → `BOOLEAN`。`(TINYINT)` → `TINYINT`。`(SMALLINT)` → `SMALLINT`。`(INT)` → `INT`。`(BIGINT)` → `BIGINT`。`(FLOAT)` → `FLOAT`。`(DOUBLE)` → `DOUBLE`。`(STRING)` → `STRING`。`(TIMESTAMP)` → `TIMESTAMP`。`(DECIMAL)` → `DECIMAL`。`(DATE)` → `DATE`
+
+示例 `LAST_VALUE(amount) OVER (PARTITION BY region ORDER BY order_id)`
+
+## LAG
+
+同分区排序后向前取第 N 行。越界用给定默认值，缺省为 NULL。
+
+`(BOOLEAN, BIGINT, BOOLEAN)` / `(BOOLEAN)` / `(BOOLEAN, BIGINT)` → `BOOLEAN`。`(TINYINT, BIGINT, TINYINT)` / `(TINYINT)` / `(TINYINT, BIGINT)` → `TINYINT`。`(SMALLINT, BIGINT, SMALLINT)` / `(SMALLINT)` / `(SMALLINT, BIGINT)` → `SMALLINT`。`(INT, BIGINT, INT)` / `(INT)` / `(INT, BIGINT)` → `INT`。`(BIGINT, BIGINT, BIGINT)` / `(BIGINT)` / `(BIGINT, BIGINT)` → `BIGINT`。`(FLOAT, BIGINT, FLOAT)` / `(FLOAT)` / `(FLOAT, BIGINT)` → `FLOAT`。`(DOUBLE, BIGINT, DOUBLE)` / `(DOUBLE)` / `(DOUBLE, BIGINT)` → `DOUBLE`。`(STRING, BIGINT, STRING)` / `(STRING)` / `(STRING, BIGINT)` → `STRING`。`(TIMESTAMP, BIGINT, TIMESTAMP)` / `(TIMESTAMP)` / `(TIMESTAMP, BIGINT)` → `TIMESTAMP`。`(DECIMAL, BIGINT, DECIMAL)` / `(DECIMAL)` / `(DECIMAL, BIGINT)` → `DECIMAL`。`(DATE, BIGINT, DATE)` / `(DATE)` / `(DATE, BIGINT)` → `DATE`
+
+示例 `LAG(amount, 1, 0) OVER (PARTITION BY region ORDER BY order_id)`
+
+## LEAD
+
+同分区排序后向后取第 N 行。越界用给定默认值，缺省为 NULL。
+
+`(BOOLEAN, BIGINT, BOOLEAN)` / `(BOOLEAN)` / `(BOOLEAN, BIGINT)` → `BOOLEAN`。`(TINYINT, BIGINT, TINYINT)` / `(TINYINT)` / `(TINYINT, BIGINT)` → `TINYINT`。`(SMALLINT, BIGINT, SMALLINT)` / `(SMALLINT)` / `(SMALLINT, BIGINT)` → `SMALLINT`。`(INT, BIGINT, INT)` / `(INT)` / `(INT, BIGINT)` → `INT`。`(BIGINT, BIGINT, BIGINT)` / `(BIGINT)` / `(BIGINT, BIGINT)` → `BIGINT`。`(FLOAT, BIGINT, FLOAT)` / `(FLOAT)` / `(FLOAT, BIGINT)` → `FLOAT`。`(DOUBLE, BIGINT, DOUBLE)` / `(DOUBLE)` / `(DOUBLE, BIGINT)` → `DOUBLE`。`(STRING, BIGINT, STRING)` / `(STRING)` / `(STRING, BIGINT)` → `STRING`。`(TIMESTAMP, BIGINT, TIMESTAMP)` / `(TIMESTAMP)` / `(TIMESTAMP, BIGINT)` → `TIMESTAMP`。`(DECIMAL, BIGINT, DECIMAL)` / `(DECIMAL)` / `(DECIMAL, BIGINT)` → `DECIMAL`。`(DATE, BIGINT, DATE)` / `(DATE)` / `(DATE, BIGINT)` → `DATE`
+
+示例 `LEAD(amount, 1, 0) OVER (PARTITION BY region ORDER BY order_id)`

@@ -1,3 +1,4 @@
+import { DateSystem } from '@univerjs/core'
 import {
   findConfiguredField,
   getFieldDisplayScale,
@@ -53,6 +54,8 @@ interface AxisEntry {
 }
 
 export class PivotTableLayoutService {
+  constructor(private readonly dateSystem: DateSystem = DateSystem.Date1900) {}
+
   build(
     config: PivotTableConfig,
     result: PivotTableQueryResult
@@ -431,7 +434,7 @@ export class PivotTableLayoutService {
           continue
         }
         const rawValue = record[quota.dataeaseName || '']
-        const nativeValue = toNativeCellValue(rawValue, configuredQuota)
+        const nativeValue = toNativeCellValue(rawValue, configuredQuota, this.dateSystem)
         const numberFormat = getFieldNumberFormat(configuredQuota, nativeValue)
         displayScales[topRows + targetRow][leftColumns + targetColumn] =
           getFieldDisplayScale(configuredQuota)
@@ -576,7 +579,7 @@ export class PivotTableLayoutService {
     }
 
     // 轴定位与合并继续使用原始值，仅在写入单元格时转换日期等展示值。
-    const nativeValue = toNativeCellValue(value, field)
+    const nativeValue = toNativeCellValue(value, field, this.dateSystem)
     const numberFormat = getFieldNumberFormat(field, nativeValue)
     if (!numberFormat || nativeValue === '') {
       return nativeValue

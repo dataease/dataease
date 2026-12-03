@@ -27,7 +27,6 @@ const emit = defineEmits<{
   (e: 'back'): void
   (e: 'save'): void
   (e: 'import-excel'): void
-  (e: 'export'): void
   (e: 'preview'): void
   (e: 'fullscreen-preview'): void
   (e: 'publish'): void
@@ -80,10 +79,6 @@ const handleBack = () => {
 
 const handleSave = () => {
   emit('save')
-}
-
-const handleExport = () => {
-  emit('export')
 }
 
 const handlePreview = () => {
@@ -176,17 +171,7 @@ const handleOuterParams = () => {
           {{ t('spreadsheet.import_excel') }}
         </el-button>
 
-        <!-- Export button -->
-        <!-- <el-tooltip effect="dark" :content="t('chart.export')" placement="bottom">
-          <el-button class="custom-normal-button" @click="handleExport">
-            <el-icon style="margin-right: 4px">
-              <Icon name="icon_download_outlined">
-                <icon_download_outlined class="svg-icon" />
-              </Icon>
-            </el-icon>
-            {{ t('chart.export') }}
-          </el-button>
-        </el-tooltip> -->
+        <slot name="export" />
 
         <!-- Preview dropdown -->
         <el-dropdown trigger="hover">
@@ -409,7 +394,7 @@ const handleOuterParams = () => {
   }
 }
 
-.preview-button {
+.right-area :deep(.preview-button) {
   border-color: rgba(255, 255, 255, 0.3);
   color: #ffffff;
   background-color: #050e21;

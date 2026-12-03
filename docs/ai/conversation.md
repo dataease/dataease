@@ -163,6 +163,8 @@ sequenceDiagram
 
 在 [内置方言目录](../../core/core-backend/src/main/resources/ai/prompts/dialects) 的 `<执行引擎类型小写>/topics/<id>.md` 新增 UTF-8 文件即可发布一个专题。ID 以小写字母开头，可含小写字母、数字和短横线，最长 96 字符。首个非空行写 `# 标题`（最多 128 字符），下一非空行写 `> 何时读`（单行，最多 384 字符），随后写正文。每篇最多 8 KiB，函数的别名也可通过正文检索。已有按月 SQL 模板使用同方言目录的 `month-bucket.sql` 表达式，日期正文以 `{{month_bucket}}` 引用。 [MySQL 字符长度示例](../../core/core-backend/src/main/resources/ai/prompts/dialects/mysql/topics/string-length.md) · [方言回归](../../tests/ai-service/DatasetSqlDialectRegression.java)
 
+专题按离线阅读编写。把函数签名、版本条件和示例结果直接写在正文中。厂商手册链接及核对日期放在运行时资源目录之外的[资料对照表](../../tests/ai-service/dialect-coverage/README.md)。
+
 数据源插件作者可随 JAR 交付独立方言、复用已有方言或替换特定专题。SQL 编辑器和计算字段抽屉使用同一份注册资料。[插件方言接入示例](plugin-dialect.md)
 
 新增内置方言或插件专题时，开发验收分别核对检索命中、参照专题后的实库结果，以及真实模型面对自然提问时的查阅行为。[助手方言专题验收](../development/validation.md#助手方言专题验收)

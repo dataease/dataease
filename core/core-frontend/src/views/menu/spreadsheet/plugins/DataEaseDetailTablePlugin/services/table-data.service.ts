@@ -1,6 +1,5 @@
-import { queryData } from '../../../api/data'
-import type { SpreadsheetQueryFilterItem } from '../../../types/plugin'
-import type { SpreadsheetLinkageFilter } from '../../../types/link-jump'
+import type { SpreadsheetTableQueryService } from '../../../services/table-query.service'
+import type { SpreadsheetTableFilters } from '../../../excel-export/types'
 import type {
   DetailTableConfig,
   DetailTableQueryConfig,
@@ -14,10 +13,11 @@ import {
 } from '../../../utils/field-format'
 
 export class TableDataService {
+  constructor(private readonly tableQueryService: SpreadsheetTableQueryService) {}
+
   async queryData(
     config: DetailTableConfig,
-    outerParamsFilter: SpreadsheetQueryFilterItem[] = [],
-    linkageFilters: SpreadsheetLinkageFilter[] = []
+    filters: SpreadsheetTableFilters
   ): Promise<TableDataResult> {
     const fields = config.data?.zones?.fields || []
 
@@ -30,8 +30,7 @@ export class TableDataService {
       data: {
         ...config.data,
         // 空数组也覆盖旧值，避免复用临时查询配置时残留外部条件。
-        outerParamsFilter,
-        linkageFilters,
+        ...filters,
         zones: {
           ...config.data.zones,
           fields: fields.map(field => {
@@ -76,8 +75,6 @@ export class TableDataService {
       ...normalizedConfig,
       queryConfig: detailQueryConfig
     }
-    const response = await queryData(queryRequest)
-
-    return response?.data
+    return this.tableQueryService.query(queryRequest)
   }
 }

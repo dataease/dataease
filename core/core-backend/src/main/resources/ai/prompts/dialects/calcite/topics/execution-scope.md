@@ -17,7 +17,7 @@ VALUES 查询。
 
 空间库是单独扩展。上游的 POINT、LINESTRING、POLYGON、GEOMETRYCOLLECTION 等可用 WKT/WKB 表示，
 ST_GeomFromText 解析 WKT，ST_AsText 输出 WKT，ST_Intersects 判断相交，ST_Area 计算面积。
-实际宿主没有注册这些 ST 函数，默认一致性级别拒绝 GEOMETRY。仅在确认另一个执行环境显式启用扩展后使用其空间文档。
+实际宿主没有注册这些 ST 函数，默认一致性级别拒绝 GEOMETRY。切换执行环境后，先确认该环境已启用空间扩展并注册了所需函数。
 
 用户函数、用户聚合和表函数需由该 schema 提供。已声明具名与可选参数时可写 `f(a => 3, c => 2)`；只对声明为可选的位置使用
 DEFAULT。提示可以跟在 SELECT 或表引用之后，如 `SELECT /*+ hint_name */ ...`；语法被解析后，只有注册了该提示的规

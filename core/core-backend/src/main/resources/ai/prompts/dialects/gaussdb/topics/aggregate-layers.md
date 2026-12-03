@@ -1,0 +1,14 @@
+# GaussDB 两层聚合与 NULL 计数
+
+> 求各门店汇总后的均值、筛选分组或区分零行时读。
+
+明确写成两个查询层次可看清中间结果。金额 7、5 同属门店 A，门店 B 的金额是 18。先按门店分组得到 12、18，再求平均得到 15。
+
+```sql
+WITH sales(shop, amount) AS (VALUES ('A',7), ('A',5), ('B',18))
+SELECT AVG(shop_total) FROM (
+  SELECT shop, SUM(amount) AS shop_total FROM sales GROUP BY shop
+) grouped
+```
+
+集中式支持一次嵌套，要求在含 GROUP BY 的 SELECT 列表中使用支持的聚集函数，其他输出项应为嵌套聚集或常量。若还要展示每个门店一行，在外层使用 AVG(shop_total) OVER ()；此时每行仍代表一家门店。

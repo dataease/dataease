@@ -1,0 +1,1 @@
+HISTOGRAM(date_column, INTERVAL '1' MONTH)

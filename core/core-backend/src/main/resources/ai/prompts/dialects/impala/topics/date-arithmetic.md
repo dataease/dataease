@@ -1,0 +1,163 @@
+# Impala 日期与间隔加减
+
+> 在 Apache Impala 4.5.0 按年、月、周、日、时、分、秒或亚秒平移日期时读。
+
+## YEARS_ADD
+
+将输入按年后推指定的整数个单位。
+
+`(TIMESTAMP, INT)` / `(TIMESTAMP, BIGINT)` → `TIMESTAMP`。`(DATE, INT)` / `(DATE, BIGINT)` → `DATE`
+
+示例 `YEARS_ADD(DATE '2024-01-31', 1)`
+
+## YEARS_SUB
+
+将输入按年前推指定的整数个单位。
+
+`(TIMESTAMP, INT)` / `(TIMESTAMP, BIGINT)` → `TIMESTAMP`。`(DATE, INT)` / `(DATE, BIGINT)` → `DATE`
+
+示例 `YEARS_SUB(DATE '2024-01-31', 1)`
+
+## MONTHS_ADD / ADD_MONTHS
+
+将输入按月后推指定的整数个单位。目标月份没有对应日期时取月末。
+
+`(TIMESTAMP, INT)` / `(TIMESTAMP, BIGINT)` → `TIMESTAMP`。`(DATE, INT)` / `(DATE, BIGINT)` → `DATE`
+
+示例 `MONTHS_ADD(DATE '2024-01-31', 1)`
+
+## MONTHS_SUB
+
+将输入按月前推指定的整数个单位。目标月份没有对应日期时取月末。
+
+`(TIMESTAMP, INT)` / `(TIMESTAMP, BIGINT)` → `TIMESTAMP`。`(DATE, INT)` / `(DATE, BIGINT)` → `DATE`
+
+示例 `MONTHS_SUB(DATE '2024-01-31', 1)`
+
+## WEEKS_ADD
+
+将输入按周后推指定的整数个单位。
+
+`(TIMESTAMP, INT)` / `(TIMESTAMP, BIGINT)` → `TIMESTAMP`。`(DATE, INT)` / `(DATE, BIGINT)` → `DATE`
+
+示例 `WEEKS_ADD(DATE '2024-01-31', 1)`
+
+## WEEKS_SUB
+
+将输入按周前推指定的整数个单位。
+
+`(TIMESTAMP, INT)` / `(TIMESTAMP, BIGINT)` → `TIMESTAMP`。`(DATE, INT)` / `(DATE, BIGINT)` → `DATE`
+
+示例 `WEEKS_SUB(DATE '2024-01-31', 1)`
+
+## DAYS_ADD / DATE_ADD / ADDDATE
+
+将输入按日后推指定的整数个单位。
+
+`(TIMESTAMP, INT)` / `(TIMESTAMP, BIGINT)` → `TIMESTAMP`。`(DATE, INT)` / `(DATE, BIGINT)` → `DATE`
+
+示例 `DAYS_ADD(DATE '2024-01-31', 1)`
+
+## DAYS_SUB / DATE_SUB / SUBDATE
+
+将输入按日前推指定的整数个单位。
+
+`(TIMESTAMP, INT)` / `(TIMESTAMP, BIGINT)` → `TIMESTAMP`。`(DATE, INT)` / `(DATE, BIGINT)` → `DATE`
+
+示例 `DAYS_SUB(DATE '2024-01-31', 1)`
+
+## HOURS_ADD
+
+将输入按小时后推指定的整数个单位。
+
+`(TIMESTAMP, INT)` / `(TIMESTAMP, BIGINT)` → `TIMESTAMP`
+
+示例 `HOURS_ADD(CAST('2024-01-31' AS TIMESTAMP), 1)`
+
+## HOURS_SUB
+
+将输入按小时前推指定的整数个单位。
+
+`(TIMESTAMP, INT)` / `(TIMESTAMP, BIGINT)` → `TIMESTAMP`
+
+示例 `HOURS_SUB(CAST('2024-01-31' AS TIMESTAMP), 1)`
+
+## MINUTES_ADD
+
+将输入按分钟后推指定的整数个单位。
+
+`(TIMESTAMP, INT)` / `(TIMESTAMP, BIGINT)` → `TIMESTAMP`
+
+示例 `MINUTES_ADD(CAST('2024-01-31' AS TIMESTAMP), 1)`
+
+## MINUTES_SUB
+
+将输入按分钟前推指定的整数个单位。
+
+`(TIMESTAMP, INT)` / `(TIMESTAMP, BIGINT)` → `TIMESTAMP`
+
+示例 `MINUTES_SUB(CAST('2024-01-31' AS TIMESTAMP), 1)`
+
+## SECONDS_ADD
+
+将输入按秒后推指定的整数个单位。
+
+`(TIMESTAMP, INT)` / `(TIMESTAMP, BIGINT)` → `TIMESTAMP`
+
+示例 `SECONDS_ADD(CAST('2024-01-31' AS TIMESTAMP), 1)`
+
+## SECONDS_SUB
+
+将输入按秒前推指定的整数个单位。
+
+`(TIMESTAMP, INT)` / `(TIMESTAMP, BIGINT)` → `TIMESTAMP`
+
+示例 `SECONDS_SUB(CAST('2024-01-31' AS TIMESTAMP), 1)`
+
+## MILLISECONDS_ADD
+
+将输入按毫秒后推指定的整数个单位。
+
+`(TIMESTAMP, INT)` / `(TIMESTAMP, BIGINT)` → `TIMESTAMP`
+
+示例 `MILLISECONDS_ADD(CAST('2024-01-31' AS TIMESTAMP), 1)`
+
+## MILLISECONDS_SUB
+
+将输入按毫秒前推指定的整数个单位。
+
+`(TIMESTAMP, INT)` / `(TIMESTAMP, BIGINT)` → `TIMESTAMP`
+
+示例 `MILLISECONDS_SUB(CAST('2024-01-31' AS TIMESTAMP), 1)`
+
+## MICROSECONDS_ADD
+
+将输入按微秒后推指定的整数个单位。
+
+`(TIMESTAMP, INT)` / `(TIMESTAMP, BIGINT)` → `TIMESTAMP`
+
+示例 `MICROSECONDS_ADD(CAST('2024-01-31' AS TIMESTAMP), 1)`
+
+## MICROSECONDS_SUB
+
+将输入按微秒前推指定的整数个单位。
+
+`(TIMESTAMP, INT)` / `(TIMESTAMP, BIGINT)` → `TIMESTAMP`
+
+示例 `MICROSECONDS_SUB(CAST('2024-01-31' AS TIMESTAMP), 1)`
+
+## NANOSECONDS_ADD
+
+将输入按纳秒后推指定的整数个单位。
+
+`(TIMESTAMP, INT)` / `(TIMESTAMP, BIGINT)` → `TIMESTAMP`
+
+示例 `NANOSECONDS_ADD(CAST('2024-01-31' AS TIMESTAMP), 1)`
+
+## NANOSECONDS_SUB
+
+将输入按纳秒前推指定的整数个单位。
+
+`(TIMESTAMP, INT)` / `(TIMESTAMP, BIGINT)` → `TIMESTAMP`
+
+示例 `NANOSECONDS_SUB(CAST('2024-01-31' AS TIMESTAMP), 1)`

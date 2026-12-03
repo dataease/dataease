@@ -52,6 +52,7 @@ import java.util.*;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.StampedLock;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -154,6 +155,34 @@ public class CalciteProvider extends Provider {
             DEException.throwException("SQL bind parameter mismatch");
         }
         return sql.toString();
+    }
+
+    public DatasourceExecutionVersion engineExecutionVersion(DatasourceDTO engine, Consumer<DatasourceExecutionVersion> onProgress) {
+        return executionVersion(engine.getId(), engine.getType(), engine, onProgress);
+    }
+
+    public DatasourceExecutionVersion executionVersion(long id, String type) {
+        return executionVersion(id, type, snapshot -> {});
+    }
+
+    public DatasourceExecutionVersion executionVersion(long id, String type, Consumer<DatasourceExecutionVersion> onProgress) {
+        return executionVersion(id, type, null, onProgress);
+    }
+
+    private DatasourceExecutionVersion executionVersion(long id, String type, DatasourceDTO expectedEngine,
+                                                        Consumer<DatasourceExecutionVersion> onProgress) {
+        // Their JDBC metadata reports protocol compatibility. Avoid opening a connection solely for that.
+        if (Set.of("mongo", "kingbase", "gaussdb").contains(type)) {
+            return DatasourceExecutionVersion.unknown();
+        }
+        var observed = DatasourceExecutionVersion.unknown();
+        try (Connection connection = expectedEngine == null ? getConnectionFromPool(id)
+                : captureEngineDataSource(expectedEngine).getConnection()) {
+            observed = DatasourceExecutionVersion.readJdbc(connection, type, onProgress);
+        } catch (SQLException | DEException unavailable) {
+            // Preserve metadata obtained before a pool return failure.
+        }
+        return observed;
     }
 
     /**

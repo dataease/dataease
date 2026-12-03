@@ -22,10 +22,13 @@ public abstract class EngineProvider {
     private static final Pattern NUMERIC_LENGTH_PATTERN = Pattern.compile("\\d+");
     private static final int MAX_FIELD_LENGTH = 65535;
 
+    public static boolean isValidIdentifier(String value) {
+        return StringUtils.isNotBlank(value) && value.length() <= MAX_IDENTIFIER_LENGTH
+                && !ILLEGAL_IDENTIFIER_CHAR.matcher(value).find();
+    }
+
     protected static void validateIdentifier(String raw) {
-        String value = StringUtils.defaultString(raw);
-        if (StringUtils.isBlank(value) || value.length() > MAX_IDENTIFIER_LENGTH
-                || ILLEGAL_IDENTIFIER_CHAR.matcher(value).find()) {
+        if (!isValidIdentifier(raw)) {
             DEException.throwException("Illegal identifier: " + raw);
         }
     }

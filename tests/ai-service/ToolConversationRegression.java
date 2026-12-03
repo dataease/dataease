@@ -43,6 +43,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
+import io.dataease.datasource.provider.DatasourceExecutionVersion;
 import io.dataease.constant.AuthEnum;
 import io.dataease.constant.BusiResourceEnum;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -146,6 +147,7 @@ public final class ToolConversationRegression {
         var toolRelease = new AtomicReference<CountDownLatch>(new CountDownLatch(1));
         var transientMetadata = new AtomicInteger();
         var calculated = new CalcFieldRegression();
+        var databaseVersions = new EditorDatabaseVersionRegression();
         var fieldHistory = new DatasetSqlHistoryRegression();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         var providerWorkers = Executors.newFixedThreadPool(4); server.setExecutor(providerWorkers);
@@ -379,6 +381,12 @@ public final class ToolConversationRegression {
                     if (Set.of("slow", "validate-stop", "slow-editor", "batch-stop").contains(mode.get())) { toolEntered.get().countDown(); boolean done = false; while (!done) try { done = toolRelease.get().await(5, TimeUnit.SECONDS); } catch (InterruptedException ignored) { } }
                     if (Set.of("revoke", "validate-revoke").contains(mode.get())) operationAllowed.set(false);
                     var tables = new ArrayList<DatasetTableDTO>();
+                    if ("calc-es-index".equals(mode.get())) {
+                        var index = new DatasetTableDTO();
+                        index.setType("es");
+                        index.setTableName("logs-2025.01");
+                        tables.add(index);
+                    }
                     if (mode.get().startsWith("batch-")) {
                         var users = new DatasetTableDTO(); users.setTableName("per_user"); users.setName("平台用户");
                         yield List.of(users);
@@ -410,6 +418,12 @@ public final class ToolConversationRegression {
                     yield tables; }
                 case "getTableField" -> {
                     var request = (DatasetTableFieldRequest) args[0];
+                    if ("calc-es-index".equals(mode.get()) && "logs-2025.01".equals(request.getTableName())) {
+                        var timestamp = new TableField();
+                        timestamp.setOriginName("@timestamp");
+                        timestamp.setFieldType("DATETIME");
+                        yield List.of(timestamp);
+                    }
                     if (mode.get().startsWith("batch-") && request.getDatasourceId() == 11L && "per_user".equals(request.getTableName())) {
                         reads.add("per_user");
                         var field = new TableField(); field.setOriginName("id"); field.setFieldType("BIGINT"); yield List.of(field);
@@ -495,6 +509,14 @@ public final class ToolConversationRegression {
                 }
             };
             var metadata = new AiDatasourceTools(datasource, beans.getBeanProvider(InteractiveAuthApi.class), dialogueAccess, new CorePermissionManage()) {
+                @Override protected DatasourceExecutionVersion readExecutionVersion(long id, String expectedType,
+                        java.util.function.Consumer<DatasourceExecutionVersion> onPartial) {
+                    return databaseVersions.read(id, expectedType, 11L, calculated.connector, onPartial);
+                }
+                @Override protected DatasourceExecutionVersion readEngineVersion(long id, String type,
+                        java.util.function.Consumer<DatasourceExecutionVersion> onPartial) {
+                    return databaseVersions.read(id, type, 91L, calculated.engineType, onPartial);
+                }
                 @Override protected io.dataease.datasource.provider.PhysicalTableCatalog openCatalog(long id) {
                     var request = new DatasetTableDTO(); request.setDatasourceId(id);
                     return new io.dataease.datasource.provider.PhysicalTableCatalog(datasource.getTables(request),
@@ -506,7 +528,7 @@ public final class ToolConversationRegression {
             beans.addBean("scene", scene);
             beans.addBean("calcField", calculated.scene(metadata));
             var joinPaths = new ArrayList<>(List.of(DatasetSqlRelationRegression.buyer()));
-            beans.addBean("datasetSql", new io.dataease.ai.scene.sql.AiDatasetSqlScene(metadata, new AiQueryDialect(new io.dataease.datasource.manage.EngineManage(), null), new io.dataease.ai.tool.datasource.DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), DatasetSqlRelationRegression.registry(joinPaths)) {
+            beans.addBean("datasetSql", new io.dataease.ai.scene.sql.AiDatasetSqlScene(metadata, new AiQueryDialect(calculated.engine(), null), new io.dataease.ai.tool.datasource.DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), DatasetSqlRelationRegression.registry(joinPaths)) {
                 @Override public Map<String, Object> historicalEvidence(Context context, HistoricalStep step, HistoricalFields fields) {
                     if ("sql-field-history".equals(mode.get())) fieldHistory.selectedSnapshots.incrementAndGet();
                     return super.historicalEvidence(context, step, fields);
@@ -526,6 +548,7 @@ public final class ToolConversationRegression {
             }
             beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), config, policies, keys, transport, JSON, dialogueAccess));
             var mvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(manage)).build();
+            databaseVersions.verify(mvc, calculated, sent, sourceRevision, firstResourceAllowed);
             DatasetSqlBatchRegression.verify(mvc, mode, sent, reads, toolEntered, toolRelease);
             DatasetSqlBatchRegression.verifyBudget(mvc, config, mode, sent);
             mode.set("sql-field-history");

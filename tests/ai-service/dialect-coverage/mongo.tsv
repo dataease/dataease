@@ -1,0 +1,167 @@
+类别	条目	专题或边界	官方依据
+Cast Functions and Operators	CAST()	ref-cast-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Cast Functions and Operators	CONVERT()	ref-cast-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Comparison Functions and Operators	!= / <>	ref-comparison-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Comparison Functions and Operators	<	ref-comparison-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Comparison Functions and Operators	<=	ref-comparison-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Comparison Functions and Operators	<=>	ref-comparison-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Comparison Functions and Operators	=	ref-comparison-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Comparison Functions and Operators	>	ref-comparison-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Comparison Functions and Operators	>=	ref-comparison-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Comparison Functions and Operators	BETWEEN ... AND ...	ref-comparison-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Comparison Functions and Operators	COALESCE()	ref-comparison-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Comparison Functions and Operators	EXISTS()	ref-comparison-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Comparison Functions and Operators	GREATEST()	ref-comparison-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Comparison Functions and Operators	IN()	ref-comparison-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Comparison Functions and Operators	INTERVAL(N,N1,N2,...)	ref-comparison-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Comparison Functions and Operators	IS	ref-comparison-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Comparison Functions and Operators	IS NOT	ref-comparison-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Comparison Functions and Operators	IS NOT NULL	ref-comparison-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Comparison Functions and Operators	IS NULL	ref-comparison-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Comparison Functions and Operators	ISNULL()	ref-comparison-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Comparison Functions and Operators	LEAST()	ref-comparison-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Comparison Functions and Operators	LIKE	ref-comparison-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Comparison Functions and Operators	NOT BETWEEN ... AND ...	ref-comparison-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Comparison Functions and Operators	NOT IN()	ref-comparison-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Control Flow Functions and Operators	CASE	ref-control-flow-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Control Flow Functions and Operators	IF()	ref-control-flow-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Control Flow Functions and Operators	IFNULL()	ref-control-flow-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Control Flow Functions and Operators	NULLIF()	ref-control-flow-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	ADDDATE()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	CURDATE()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	CURRENT_DATE(), CURRENT_DATE	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	DATE()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	DATEDIFF()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	DATE_ADD()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	DATE_FORMAT()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	DATE_SUB()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	DAY()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	DAYNAME()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	DAYOFMONTH()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	DAYOFWEEK()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	DAYOFYEAR()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	EXTRACT()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	FROM_DAYS()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	HOUR()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	LAST_DAY	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	MAKEDATE()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	MICROSECOND()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	MINUTE()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	MONTH()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	MONTHNAME()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	NOW()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	QUARTER()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	SECOND()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	STR_TO_DATE()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	SUBDATE()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	TIMEDIFF()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	TIMESTAMP()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	TIMESTAMPADD()	ref-date-and-time-functions-1	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	TIMESTAMPDIFF()	ref-date-and-time-functions-2	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	TIME_TO_SEC()	ref-date-and-time-functions-2	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	TO_DAYS()	ref-date-and-time-functions-2	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	UTC_TIMESTAMP()	ref-date-and-time-functions-2	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	WEEK()	ref-date-and-time-functions-2	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	WEEKDAY()	ref-date-and-time-functions-2	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	WEEKOFYEAR()	ref-date-and-time-functions-2	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	YEAR()	ref-date-and-time-functions-2	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Date and Time Functions	YEARWEEK()	ref-date-and-time-functions-2	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+GROUP BY (Aggregate) Functions	AVG()	ref-group-by-aggregate-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+GROUP BY (Aggregate) Functions	COUNT()	ref-group-by-aggregate-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+GROUP BY (Aggregate) Functions	COUNT(DISTINCT)	ref-group-by-aggregate-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+GROUP BY (Aggregate) Functions	GROUP_CONCAT()	ref-group-by-aggregate-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+GROUP BY (Aggregate) Functions	MAX()	ref-group-by-aggregate-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+GROUP BY (Aggregate) Functions	MIN()	ref-group-by-aggregate-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+GROUP BY (Aggregate) Functions	STD()	ref-group-by-aggregate-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+GROUP BY (Aggregate) Functions	STDDEV()	ref-group-by-aggregate-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+GROUP BY (Aggregate) Functions	STDDEV_POP()	ref-group-by-aggregate-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+GROUP BY (Aggregate) Functions	STDDEV_SAMP()	ref-group-by-aggregate-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+GROUP BY (Aggregate) Functions	SUM()	ref-group-by-aggregate-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Information Functions	CONNECTION_ID()	ref-information-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Information Functions	CURRENT_USER(), CURRENT_USER	ref-information-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Information Functions	DATABASE()	ref-information-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Information Functions	EXPLAIN()	ref-information-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Information Functions	SCHEMA()	ref-information-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Information Functions	SESSION_USER()	ref-information-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Information Functions	SYSTEM_USER()	ref-information-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Information Functions	USER()	ref-information-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Information Functions	VERSION()	ref-information-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+JOIN Expressions	INNER JOIN	ref-join-expressions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+JOIN Expressions	JOIN	ref-join-expressions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+JOIN Expressions	LEFT JOIN	ref-join-expressions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+JOIN Expressions	NATURAL JOIN	ref-join-expressions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+JOIN Expressions	RIGHT JOIN	ref-join-expressions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+JOIN Expressions	USING	ref-join-expressions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Logical Operators	AND / &&	ref-logical-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Logical Operators	NOT / !	ref-logical-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Logical Operators	XOR	ref-logical-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Logical Operators	|| / OR	ref-logical-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	%, MOD	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	*	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	+	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	-	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	-	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	/	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	ABS()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	ACOS()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	ASIN()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	ATAN()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	ATAN2(), ATAN()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	CEIL()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	CEILING()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	COS()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	COT()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	DEGREES()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	DIV	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	EXP()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	FLOOR()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	LN()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	LOG()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	LOG10()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	LOG2()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	MOD()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	PI()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	POW()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	POWER()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	RADIANS()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	ROUND()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	SIGN()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	SIN()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	SQRT()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	TAN()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Numeric Functions and Operators	TRUNCATE()	ref-numeric-functions-and-operators	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	ASCII()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	CHARACTER_LENGTH()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	CHAR_LENGTH()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	CONCAT()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	CONCAT_WS()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	ELT()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	INSERT()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	INSTR()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	LCASE()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	LEFT()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	LENGTH()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	LOCATE()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	LOWER()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	LTRIM()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	MID()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	NOT LIKE	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	NOT REGEXP	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	REGEXP	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	REPLACE()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	RIGHT()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	RTRIM()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	SPACE()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	SUBSTR()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	SUBSTRING()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	SUBSTRING_INDEX()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	TRIM()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	UCASE()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+String Functions	UPPER()	ref-string-functions	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+Subquery Constructors	ROW()	ref-subquery-constructors	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+范围外	USE <databaseName>	切换会话、描述/管理服务或修改对象	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+范围外	SHOW CREATE TABLE <tableName>	切换会话、描述/管理服务或修改对象	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+范围外	SHOW [GLOBAL | SESSION] STATUS [LIKE 'pattern' | WHERE expr]	切换会话、描述/管理服务或修改对象	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+范围外	ALTER TABLE <tableName> [alter_specification [, alter_specification] ...]	切换会话、描述/管理服务或修改对象	https://www.mongodb.com/docs/bi-connector/current/supported-operations/
+范围外	RENAME TABLE <tableName> TO <newTableName> [, <tableName2> TO <newTableName2> ] ...	切换会话、描述/管理服务或修改对象	https://www.mongodb.com/docs/bi-connector/current/supported-operations/

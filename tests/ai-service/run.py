@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--model-save', action='store_true', help='optional model testing and persisted validation state on isolated H2')
     parser.add_argument('--model-limits', action='store_true', help='model defaults and optional per-request length limits')
     parser.add_argument('--conversation-socket', action='store_true', help='real authenticated HTTP and platform STOMP with a paced model')
     parser.add_argument('--conversation', action='store_true', help='complete public conversation protocol regression')
@@ -112,7 +113,11 @@ def main():
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/dto/DatasourceRequest.java',
             'sdk/api/api-base/src/main/java/io/dataease/api/dataset/union/DatasetGroupInfoDTO.java',
             'core/core-backend/src/main/java/io/dataease/dataset/manage/DatasetDataManage.java',
+            'core/core-backend/src/main/java/io/dataease/engine/trans/EsNumericField.java',
             'core/core-backend/src/main/java/io/dataease/engine/trans/Field2SQLObj.java',
+            'core/core-backend/src/main/java/io/dataease/engine/trans/Order2SQLObj.java',
+            'core/core-backend/src/main/java/io/dataease/engine/trans/WhereTree2Str.java',
+            'core/core-backend/src/main/java/io/dataease/engine/utils/Utils.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/vo/DatasourceConfiguration.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/vo/XpackPluginsDatasourceVO.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/vo/DatasourceAiDialect.java',
@@ -149,6 +154,9 @@ def main():
             'core/core-backend/src/main/java/io/dataease/datasource/server/DatasourceMetadataSource.java',
             'core/core-backend/src/main/java/io/dataease/datasource/server/DatasourceServer.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/PhysicalTableCatalog.java',
+            'core/core-backend/src/main/java/io/dataease/datasource/provider/EngineProvider.java',
+            'core/core-backend/src/main/java/io/dataease/datasource/provider/DatasourceExecutionVersion.java',
+            'core/core-backend/src/main/java/io/dataease/datasource/provider/EsProvider.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/CalciteProvider.java',
             'core/core-backend/src/main/java/io/dataease/datasource/manage/DatasourceSemanticManage.java',
             'core/core-backend/src/main/java/io/dataease/datasource/dao/auto/repository/CoreDatasourceFieldSemanticRepository.java',
@@ -202,6 +210,8 @@ def main():
             'core/core-backend/src/main/java/io/dataease/listener/sql/DatasourceValueReferencesInit.java',
             'core/core-backend/src/main/java/io/dataease/listener/sql/DatasetSemanticsInit.java'])
         java = ['java']
+        if args.model_save:
+            java.append('-Dai.test.modelSaveOnly=true')
         if args.identity_scope:
             java.append('-Dai.test.identityScopeOnly=true')
         if args.disabled_errors:
@@ -260,7 +270,10 @@ def main():
         if args.metadata_tasks:
             commands[1] = [*java, '-cp', classpath, 'io.dataease.ai.TaskProgressRegression', 'metadata']
         if args.recovery_tools:
+            commands.append([*java, '-cp', classpath, 'io.dataease.datasource.provider.DatasourceExecutionVersionRegression'])
+            commands.append([*java, '-cp', classpath, 'io.dataease.ai.EditorDialectProfileRegression'])
             commands.append([*java, '-cp', classpath, 'io.dataease.ai.CalcFieldPreviewRegression'])
+            commands.append([*java, '-cp', classpath, 'io.dataease.ai.H2DialectRegression'])
             commands.append([*java, '-cp', classpath, 'io.dataease.ai.PluginJarDialectRegression'])
         if args.task_structure:
             commands.append([*java, '-cp', classpath, 'io.dataease.ai.TaskStructureNodeRegression'])

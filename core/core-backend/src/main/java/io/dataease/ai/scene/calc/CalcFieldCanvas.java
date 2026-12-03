@@ -3,7 +3,9 @@ package io.dataease.ai.scene.calc;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.ai.tool.sql.AiSqlStaticValidator;
+import io.dataease.datasource.provider.EngineProvider;
 import io.dataease.extensions.datasource.utils.SqlUtil;
+import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import java.nio.charset.StandardCharsets;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.api.dataset.union.*;
@@ -22,14 +24,23 @@ final class CalcFieldCanvas {
     private final AiDatasourceTools metadata;
     boolean hasDraftSql;
     private final AiDatasourceTools.Scope scope;
+    private final boolean directElasticsearch;
     final Map<String, AiDatasourceTools.Scope> sources = new LinkedHashMap<>();
+    private final Set<String> importedSources = new HashSet<>();
 
-    CalcFieldCanvas(AiDatasourceTools metadata, AiDatasourceTools.Scope scope, AiSqlStaticValidator sqlValidator, String dialect) {
+    CalcFieldCanvas(AiDatasourceTools metadata, AiDatasourceTools.Datasource resource, boolean isCross,
+                    AiSqlStaticValidator sqlValidator, String dialect) {
         this.metadata = metadata;
         this.sqlValidator = sqlValidator;
-        this.scope = scope;
+        this.scope = registerSource(resource, isCross);
+        this.directElasticsearch = !isCross && "es".equalsIgnoreCase(resource.type());
         this.dialect = dialect;
         sources.put(scope.resourceId(), scope);
+    }
+
+    private AiDatasourceTools.Scope registerSource(AiDatasourceTools.Datasource resource, boolean isCross) {
+        if (DatasourceConfiguration.usesDeEngine(resource.type())) importedSources.add(resource.id());
+        return AiDatasourceTools.Scope.editor(resource.id(), resource.revision(), isCross);
     }
 
     private final Map<Long, UnionDTO> savedSql = new HashMap<>();
@@ -51,13 +62,17 @@ final class CalcFieldCanvas {
         var table = node.getCurrentDs();
         if (table == null) throw AiErrors.error("invalid");
         boolean sql = "sql".equalsIgnoreCase(table.getType());
-        if (!sql && !"db".equalsIgnoreCase(table.getType())) throw AiErrors.error("calc_canvas_manual");
+        boolean db = "db".equalsIgnoreCase(table.getType());
+        // EsProvider lists physical indices as "es". Native ES SQL supports a single index pattern.
+        boolean index = directElasticsearch && (db || "es".equalsIgnoreCase(table.getType()))
+                && parent == null && (node.getChildrenDs() == null || node.getChildrenDs().isEmpty());
         String id = String.valueOf(table.getDatasourceId());
         if ((parent == null || !scope.isCross()) && !scope.resourceId().equals(id)) throw AiErrors.error("scope_changed");
-        var source = sources.computeIfAbsent(id, key -> {
-            var resource = metadata.resolve(key);
-            return AiDatasourceTools.Scope.editor(resource.id(), resource.revision(), true);
-        });
+        var source = sources.computeIfAbsent(id, key -> registerSource(metadata.resolve(key), true));
+        // API and file listings omit the node type, including in saved canvases.
+        // Preserve that type for the preview compiler's imported-table ownership check.
+        boolean imported = (table.getType() == null || db) && importedSources.contains(id);
+        if (!sql && !index && !db && !imported) throw AiErrors.error("calc_canvas_manual");
         String name = table.getTableName();
         Set<String> allowed = new HashSet<>();
         Map<Long,String> savedColumns = new HashMap<>();
@@ -91,9 +106,11 @@ final class CalcFieldCanvas {
                 }
             } catch (java.io.IOException | IllegalArgumentException invalid) { throw AiErrors.error("calc_sql_manual"); }
         } else {
-            if (!identifier(name)) throw AiErrors.error("invalid");
+            if (!nodeIdentifier(name, index, imported)) throw AiErrors.error("invalid");
             try {
-                if (!name.equals(JSON.readTree(table.getInfo()).path("table").asText())) throw AiErrors.error("invalid");
+                var info = JSON.readTree(table.getInfo());
+                if (info == null || !name.equals(info.path("table").asText())
+                        || imported && !info.path("sql").asText("").isEmpty()) throw AiErrors.error("invalid");
                 table.setInfo(JSON.writeValueAsString(Map.of("table", name)));
             } catch (java.io.IOException failure) { throw AiErrors.error("invalid"); }
             table.setSqlVariableDetails(null);
@@ -107,7 +124,8 @@ final class CalcFieldCanvas {
         if (fields == null || fields.isEmpty() || fields.size() > 256) throw AiErrors.error("invalid");
         for (var f : fields) {
             if (f == null || f.getId() == null || !Objects.equals(f.getExtField(), 0)
-                    || !(allowed.contains(f.getOriginName()) || Objects.equals(savedColumns.get(f.getId()), f.getOriginName())) || !identifier(f.getOriginName())
+                    || !(allowed.contains(f.getOriginName()) || Objects.equals(savedColumns.get(f.getId()), f.getOriginName()))
+                    || !nodeIdentifier(f.getOriginName(), index, imported)
                     || !Objects.equals(table.getId(), f.getDatasetTableId())
                     || (f.getDatasourceId() != null && !Objects.equals(table.getDatasourceId(), f.getDatasourceId()))
                     || f.getChecked() == null || physical.putIfAbsent(f.getId(), f) != null) throw AiErrors.error("invalid");
@@ -144,6 +162,11 @@ final class CalcFieldCanvas {
 
     static boolean identifier(String value) {
         return value != null && value.matches("[\\p{L}\\p{N}_ $-]{1,128}");
+    }
+
+    private static boolean nodeIdentifier(String value, boolean esIndex, boolean imported) {
+        if (imported) return EngineProvider.isValidIdentifier(value);
+        return esIndex ? value != null && value.matches("[\\p{L}\\p{N}_ $.@-]{1,128}") : identifier(value);
     }
 
     static String json(Object value) {

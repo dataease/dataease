@@ -5,6 +5,7 @@ import type {
   FieldItemData
 } from '../types/plugin'
 import Decimal from 'decimal.js'
+import { DateSystem, EXCEL_1904_OFFSET } from '@univerjs/core'
 import { getLocale } from '@/utils/utils'
 
 const EXCEL_EPOCH_UTC = Date.UTC(1899, 11, 30)
@@ -145,27 +146,6 @@ const parseDateParts = (value: unknown): number[] | undefined => {
   }
 
   const text = String(value).trim()
-  const timeMatch = text.match(
-    /^(\d{1,2}):(\d{1,2})(?::(\d{1,2})(?:\.(\d{1,3}))?)?$/
-  )
-  if (timeMatch) {
-    const hour = Number(timeMatch[1])
-    const minute = Number(timeMatch[2])
-    const second = Number(timeMatch[3] ?? 0)
-    if (hour > 23 || minute > 59 || second > 59) {
-      return undefined
-    }
-    return [
-      1899,
-      12,
-      30,
-      hour,
-      minute,
-      second,
-      Number((timeMatch[4] ?? '0').padEnd(3, '0'))
-    ]
-  }
-
   const match = text.match(
     /^(\d{4})(?:[-/](\d{1,2})(?:[-/](\d{1,2}))?)?(?:[ T](\d{1,2})(?::(\d{1,2})(?::(\d{1,2})(?:\.(\d{1,3}))?)?)?)?$/
   )
@@ -197,16 +177,27 @@ const parseDateParts = (value: unknown): number[] | undefined => {
   return parts
 }
 
-const toDateSerial = (value: unknown): number | undefined => {
+const toDateSerial = (value: unknown, dateSystem: DateSystem): number | undefined => {
+  // 纯时间表示一天内的比例，在 1900 和 1904 两种日期系统中数值相同。
+  const text = String(value).trim()
+  const time = text.match(/^(\d{1,2}):(\d{1,2})(?::(\d{1,2})(?:\.(\d{1,3}))?)?$/)
+  if (time) {
+    const hour = Number(time[1])
+    const minute = Number(time[2])
+    const second = Number(time[3] ?? 0)
+    if (hour > 23 || minute > 59 || second > 59) return undefined
+    const millisecond = Number((time[4] ?? '0').padEnd(3, '0'))
+    const seconds = hour * 3600 + minute * 60 + second
+    return (seconds * 1000 + millisecond) / DAY_IN_MS
+  }
   const parts = parseDateParts(value)
   if (!parts) {
     return undefined
   }
   const [year, month, day, hour, minute, second, millisecond] = parts
-  return (
-    (Date.UTC(year, month - 1, day, hour, minute, second, millisecond) - EXCEL_EPOCH_UTC) /
-    DAY_IN_MS
-  )
+  const instant = Date.UTC(year, month - 1, day, hour, minute, second, millisecond)
+  const serial = (instant - EXCEL_EPOCH_UTC) / DAY_IN_MS
+  return dateSystem === DateSystem.Date1904 ? serial - EXCEL_1904_OFFSET : serial
 }
 
 const toNumber = (value: unknown): number | undefined => {
@@ -221,7 +212,11 @@ const toNumber = (value: unknown): number | undefined => {
   return Number.isFinite(result) ? result : undefined
 }
 
-export const toNativeCellValue = (value: unknown, field?: FieldItemData): unknown => {
+export const toNativeCellValue = (
+  value: unknown,
+  field?: FieldItemData,
+  dateSystem: DateSystem = DateSystem.Date1900
+): unknown => {
   if (value === null || value === undefined) {
     return ''
   }
@@ -231,7 +226,7 @@ export const toNativeCellValue = (value: unknown, field?: FieldItemData): unknow
   }
 
   if (field?.deType === 1 && getDateFormatPattern(field.dateStyle, field.datePattern)) {
-    return toDateSerial(value) ?? value
+    return toDateSerial(value, dateSystem) ?? value
   }
 
   return value

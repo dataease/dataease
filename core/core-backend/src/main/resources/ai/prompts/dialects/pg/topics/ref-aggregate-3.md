@@ -6,9 +6,7 @@
 
 ## max
 
-取可排序非空值的最大、最小值。
-
-- `max(see text) → same as input type`
+`max(value)` 返回该组最大非空值，结果类型与输入相同。
 
 目录重载（参数 → 返回）
 
@@ -39,9 +37,7 @@
 
 ## min
 
-取可排序非空值的最大、最小值。
-
-- `min(see text) → same as input type`
+`min(value)` 返回该组最小非空值，结果类型与输入相同。
 
 目录重载（参数 → 返回）
 

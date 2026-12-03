@@ -24,6 +24,8 @@ const task = ref<MetadataAiTask | null>(null)
 const selected = ref<string[]>([])
 const options = ref<{ tableName: string; name?: string | null }[]>([])
 const title = computed(() => tr(props.kind === 'RELATION' ? 'discover' : 'complete'))
+const tableComment = (table: { tableName: string; name?: string | null }) =>
+  table.name?.trim() && table.name !== table.tableName ? table.name : '-'
 const selectionLimit = 50
 const selectionTarget = computed(() => Math.min(selectionLimit, options.value.length))
 const selectionFull = computed(() => selected.value.length === selectionTarget.value)
@@ -182,12 +184,8 @@ const submit = async () => {
                 <span class="metadata-ai-table-name" :title="table.tableName">
                   {{ table.tableName }}
                 </span>
-                <span
-                  v-if="table.name && table.name !== table.tableName"
-                  class="metadata-ai-table-comment"
-                  :title="table.name"
-                >
-                  {{ table.name }}
+                <span class="metadata-ai-table-comment" :title="tableComment(table)">
+                  {{ tableComment(table) }}
                 </span>
               </span>
             </label>
@@ -275,7 +273,7 @@ const submit = async () => {
 
 .metadata-ai-table {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
   min-height: 52px;
   padding: 8px 10px;
@@ -293,7 +291,7 @@ const submit = async () => {
 
   input {
     flex: none;
-    margin: 3px 0 0;
+    margin: 0;
     accent-color: var(--ed-color-primary);
   }
 }

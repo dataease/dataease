@@ -7,6 +7,8 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -21,7 +23,25 @@ final class DialectTopics {
 
     static Map<String, DatasourceAiTopic> builtIn(String adapter) {
         if (!adapter.matches("[a-z][a-z0-9-]*")) return Map.of();
-        return CATALOGS.computeIfAbsent(adapter, DialectTopics::load);
+        return CATALOGS.computeIfAbsent(adapter, key -> load(key, "topics"));
+    }
+
+    static Map<String, DatasourceAiTopic> builtIn(String adapter, List<String> profiles) {
+        var base = builtIn(adapter);
+        if (profiles.isEmpty()) return base;
+        var effective = new TreeMap<>(base);
+        var replaced = new HashSet<String>();
+        for (String profile : profiles) {
+            var replacements = load(adapter, "variants/" + profile);
+            if (replacements.isEmpty()) throw new IllegalStateException("Missing dialect profile: " + adapter + "/" + profile);
+            for (var topic : replacements.values()) {
+                String id = topic.id();
+                if (!base.containsKey(id) || !replaced.add(id))
+                    throw new IllegalStateException("Missing or multiply overridden base topic: " + adapter + "/" + profile + "/" + id);
+                effective.put(id, topic);
+            }
+        }
+        return Collections.unmodifiableSortedMap(effective);
     }
 
     static String monthBucket(String adapter) {
@@ -33,10 +53,10 @@ final class DialectTopics {
         }
     }
 
-    private static Map<String, DatasourceAiTopic> load(String adapter) {
+    private static Map<String, DatasourceAiTopic> load(String adapter, String directory) {
         var topics = new TreeMap<String, DatasourceAiTopic>();
         try {
-            for (var resource : RESOURCES.getResources("classpath*:ai/prompts/dialects/" + adapter + "/topics/*.md")) {
+            for (var resource : RESOURCES.getResources("classpath*:ai/prompts/dialects/" + adapter + "/" + directory + "/*.md")) {
                 String file = resource.getFilename();
                 String id = file.substring(0, file.length() - ".md".length());
                 String markdown = resource.getContentAsString(StandardCharsets.UTF_8);
@@ -46,10 +66,10 @@ final class DialectTopics {
                     markdown = markdown.replace("{{month_bucket}}", bucket);
                 }
                 if (topics.putIfAbsent(id, DatasourceAiTopic.parse(id, markdown)) != null)
-                    throw new IllegalStateException("Duplicate dialect topic: " + adapter + "/" + id);
+                    throw new IllegalStateException("Duplicate dialect topic: " + adapter + "/" + directory + "/" + id);
             }
         } catch (IOException failure) {
-            throw new IllegalStateException("Cannot read dialect topics for " + adapter, failure);
+            throw new IllegalStateException("Cannot read dialect topics for " + adapter + "/" + directory, failure);
         }
         return Collections.unmodifiableSortedMap(topics);
     }

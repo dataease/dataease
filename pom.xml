@@ -60,7 +60,7 @@
         <commons-lang3.version>3.20.0</commons-lang3.version>
         <commons-net.version>3.9.0</commons-net.version>
         <selenium-java.version>4.19.1</selenium-java.version>
-        <playwright-java.version>1.55.0</playwright-java.version>
+        <playwright-java.version>1.65.1</playwright-java.version>
         <angus-mail.version>2.0.4</angus-mail.version>
         <openpdf.version>2.0.4</openpdf.version>
         <flexmark.version>0.62.2</flexmark.version>
