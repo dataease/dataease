@@ -27,7 +27,7 @@ MongoDB Connector for BI 的补充入口为 `types-and-nulls`。表、列、类�
 
 ## 样本与复核
 
-- MySQL 8.0.46、MariaDB 13.0.2、TiDB 8.5.8 用 `JSON_OBJECT('qty',2,'tags',JSON_ARRAY('A',NULL))` 构造文档。三库首元素解引号后均为 A，qty 类型为 INTEGER，第二项类型等于文本 'NULL'，对该项执行 IS NULL 得 0。缺键的存在标记为 0，对其提取值和 SQL NULL 输入的提取值执行 IS NULL 均为 1。MySQL 空字符串键成功取回 2。MariaDB 动态列取回无符号整数 2，空值列和缺列的 COLUMN_EXISTS 都为 0。
+- MySQL 8.0.46、MariaDB 13.0.2、TiDB 8.5.3 用 `JSON_OBJECT('qty',2,'tags',JSON_ARRAY('A',NULL))` 构造文档。三库首元素解引号后均为 A，qty 类型为 INTEGER，第二项类型等于文本 'NULL'，对该项执行 IS NULL 得 0。缺键的存在标记为 0，对其提取值和 SQL NULL 输入的提取值执行 IS NULL 均为 1。MySQL 空字符串键成功取回 2。MariaDB 动态列取回无符号整数 2，空值列和缺列的 COLUMN_EXISTS 都为 0。
 - StarRocks 3.5.21 用显式 null、缺键和 SQL NULL 文档分别查询同一路径。JSON_EXISTS 依次返回 1、0、SQL NULL，JSON_QUERY 结果上的 IS NULL 均为真。用 JSON_STRING 序列化后，只有第一行得到四字符文本 `null`。SQL ARRAY 下标 1 返回 10，0 和越界下标返回 SQL NULL。Map 的空值键和缺键均取出 SQL NULL，MAP_KEYS 保留空值键。具名结构体读出 2，位图 `2,2,7` 展开为 2 和 7。字典对象不存在已测，已有字典表和对象的取值条件依据 3.5 固定版手册。
 - mongosqld 2.14.28 经 DataEase 单源 SQL 预览，合成的两个关系列返回 A/2 与 B/NULL，IS NULL 分别为 0、1。这个样本核对 SQL 投影；实际 BSON 字段缺失与显式 null 的映射取决于部署的 schema。
 - 两个助手按业务词与函数名检索，再读取产品正文。计算字段提议拒绝 MySQL/TiDB/MongoDB BI 的 JSON_EXTRACT、MariaDB 的 JSON_VALUE、StarRocks 的 JSON_QUERY。原生 SQL 可先生成有名称的标量列，再在计算字段引用该列。计算字段工具的受控字段绑定与直接数据库查询分别验证。
