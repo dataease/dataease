@@ -1,6 +1,6 @@
 # Control Flow Functions · CASE OPERATOR 至 NVL2
 
-> 在 MariaDB 13.0.2 查 Control Flow Functions 的参数、写法或返回结果时读。
+> 按条件分档、空值补零、将指定值变成 NULL，或核对 IFNULL 和 NVL 别名时读。
 
 ### CASE OPERATOR
 

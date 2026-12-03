@@ -1,6 +1,6 @@
 # Logical Operators · AND / && 至 || / OR
 
-> 在 MongoDB Connector for BI 2.x 查 Logical Operators 的参数、写法或返回结果时读。
+> 组合映射列上的多个过滤条件，区分三值逻辑中的 AND、OR、XOR 和 NOT 时读。
 
 ### AND / &&
 

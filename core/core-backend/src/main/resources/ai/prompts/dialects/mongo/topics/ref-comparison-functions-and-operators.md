@@ -1,6 +1,6 @@
 # Comparison Functions and Operators · != / <> 至 NOT IN()
 
-> 在 MongoDB Connector for BI 2.x 查 Comparison Functions and Operators 的参数、写法或返回结果时读。
+> 做空值比较、判断区间或成员关系，或使用 COALESCE 选择首个非空值时读。
 
 ### != / <>
 

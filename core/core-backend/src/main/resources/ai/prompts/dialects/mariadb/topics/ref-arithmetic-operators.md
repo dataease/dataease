@@ -1,6 +1,6 @@
 # Arithmetic Operators · Addition Operator (+) 至 Subtraction Operator (-)
 
-> 在 MariaDB 13.0.2 查 Arithmetic Operators 的参数、写法或返回结果时读。
+> 计算加减乘除、比较除法与取余的数值结果时读。
 
 ### Addition Operator (+)
 

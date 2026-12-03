@@ -1,6 +1,6 @@
 # condition functions · case 至 nullif
 
-> 在 StarRocks 3.5 查询 condition functions 的参数、写法或返回值时读。
+> 按条件分支、空值补零、在候选值中取首个非空值或处理零分母时读。
 
 ### case
 
