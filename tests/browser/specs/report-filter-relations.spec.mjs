@@ -290,3 +290,67 @@ test('default options, dynamic time rules and falsy task values are preserved', 
     })
   }
 })
+
+for (const auto of [false, undefined, true]) {
+  test(`mount uses current auto=${String(auto)} instead of saved automatic mode`, async ({
+    page
+  }) => {
+    const result = await page.evaluate(async auto => {
+      const f = window.reportFixture
+      const live = window.condition({
+        dataset: { id: 'dataset' },
+        field: { id: 'field' },
+        optionValueSource: 1,
+        checkedFields: ['keep'],
+        checkedFieldsMap: { keep: 'field' }
+      })
+      if (auto !== undefined) live.auto = auto
+      const saved = {
+        ...live,
+        auto: true,
+        defaultValue: 'report',
+        checkedFields: ['keep', 'unbound'],
+        checkedFieldsMap: { keep: 'field', unbound: 'field' }
+      }
+      const snapshots = window.snapshot(saved)
+      const charts = [
+        { id: 'keep', tableId: 'dataset' },
+        { id: 'unbound', tableId: 'dataset' },
+        { id: 'new', tableId: 'dataset' },
+        { id: 'other', tableId: 'other-dataset' }
+      ]
+      const execution = await f.mount(f.adapt([f.component(live)], snapshots)[0], charts)
+      const edited = f.edit([f.component(live)], snapshots).defaultFilter[0]
+      const reopened = await f.mount(
+        f.adapt([f.component(live)], window.snapshot(edited))[0],
+        charts
+      )
+      return {
+        filter: execution.propValue[0],
+        edited,
+        reopened: reopened.propValue[0],
+        unbound: f.filters(execution, 'unbound'),
+        added: f.filters(execution, 'new'),
+        other: f.filters(execution, 'other')
+      }
+    }, auto)
+    expect(result.filter.defaultValue).toBe('report')
+    expect(result.edited.defaultValue).toBe('report')
+    expect(result.filter.checkedFields).toEqual(auto ? ['keep', 'unbound', 'new'] : ['keep'])
+    expect(result.reopened).toEqual(result.filter)
+    expect(result.other).toEqual([])
+    if (auto) {
+      expect(result.added[0]).toMatchObject({ fieldId: 'field', value: ['report'] })
+    } else {
+      expect(result.unbound).toEqual([])
+      expect(result.added).toEqual([])
+    }
+    if (auto === undefined) {
+      expect(result.filter).not.toHaveProperty('auto')
+      expect(result.edited).not.toHaveProperty('auto')
+    } else {
+      expect(result.filter.auto).toBe(auto)
+      expect(result.edited.auto).toBe(auto)
+    }
+  })
+}

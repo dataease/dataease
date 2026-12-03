@@ -13,7 +13,14 @@ const compile = source =>
 const extract = (source, name) => {
   const ast = ts.createSourceFile('fixture.ts', source, ts.ScriptTarget.Latest, true)
   return ast.statements
-    .find(node => ts.isFunctionDeclaration(node) && node.name?.text === name)
+    .find(
+      node =>
+        (ts.isFunctionDeclaration(node) && node.name?.text === name) ||
+        (ts.isVariableStatement(node) &&
+          node.declarationList.declarations.some(
+            declaration => declaration.name.getText(ast) === name
+          ))
+    )
     .getText(ast)
 }
 const withoutImports = source => {
@@ -33,6 +40,13 @@ const canvasSource = process.env.REPORT_CANVAS_BASELINE
 // Run production conversion, canvas adaptation and filter generation in a browser.
 // Store/API boundaries are isolated; no product server or delivery channel is used.
 export const browserScript = `
+${readFileSync(
+  new URL(
+    '../../../../core/core-frontend/node_modules/vue/dist/vue.global.prod.js',
+    import.meta.url
+  ),
+  'utf8'
+)};
 ${readFileSync(
   new URL('../../../../core/core-frontend/node_modules/dayjs/dayjs.min.js', import.meta.url),
   'utf8'
@@ -76,6 +90,34 @@ ${readFileSync(
       const result = deepCopy(items);
       result.forEach(item => historyItemAdaptor(item, snapshots, {source}, 3, {type: 'dashboard'}));
       return result;
+    },
+    async mount(item, charts) {
+      const host = document.createElement('div');
+      document.body.append(host);
+      const app = Vue.createApp({setup() {
+        const element = Vue.ref(item);
+        const datasetFieldList = {value: charts};
+        const dvMainStore = {mobileInPc: false};
+        const isMobile = () => false;
+        ${compile(
+          extract(
+            read('custom-component/v-query/Component.vue').match(
+              /<script[^>]*>([\s\S]*?)<\/script>/
+            )[1],
+            'updateQueryCriteria'
+          )
+        )}
+        Vue.onMounted(updateQueryCriteria);
+        return () => null;
+      }});
+      try {
+        app.mount(host);
+        await Vue.nextTick();
+        return item;
+      } finally {
+        app.unmount();
+        host.remove();
+      }
     },
     filters(item, chart) {
       const result = [];

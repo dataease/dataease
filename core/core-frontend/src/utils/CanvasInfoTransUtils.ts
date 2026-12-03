@@ -2,6 +2,7 @@ import { deepCopy } from '@/utils/utils'
 
 // 报告保存筛选值，图表/字段及 SQL 参数关联始终使用当前画布配置。
 const LIVE_REPORT_RELATION_KEYS = [
+  'auto',
   'checkedFields',
   'checkedFieldsMap',
   'checkedFieldsMapArr',
