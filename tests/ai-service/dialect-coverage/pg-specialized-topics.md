@@ -62,7 +62,7 @@
 
 | 专题 ID | 检索示例 | 结论 | 整篇归属与核对依据 |
 | --- | --- | --- | --- |
-| `array` | array_append | 修订、独立 | 补足 information_schema 数组辅助函数的参数；区分空数组计数与维长以及 openGauss 的签名差异。 |
+| `array` | array_append、cardinality | 修订、独立 | 补足 information_schema 数组辅助函数的参数。openGauss 5.0.0 A 缺少 cardinality(integer[])；在该实例先判断数组是否为 SQL NULL，再展开计数并转 integer。NULL、空数组和含 7、NULL 两个元素的数组分别得到 SQL NULL、0、2。 |
 | `array-ops` | 数组包含 | 修订、独立 | 按元素检查包含、重叠或拼接；手册列出的重载范围与 PG 17 数组运算目录不同。 |
 | `binary` | get_byte | 独立保留 | get_byte 对 bytea 从零计数，get_bit 取位，不与字符串位置混用。 |
 | `binary-ops` | octet_length | 独立保留 | octet_length、overlay、substring 按二进制串选返回类型。 |
