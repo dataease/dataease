@@ -1,6 +1,6 @@
 # aggregate functions · ds_hll_count_distinct 至 window_funnel
 
-> 在 StarRocks 3.5 查询 aggregate functions 的参数、写法或返回值时读。
+> 在 StarRocks 3.5 估算去重人数、求加权分位数 PERCENTILE_APPROX_WEIGHTED、求和、方差或分析漏斗时读。
 
 ### ds_hll_count_distinct
 
@@ -20,11 +20,11 @@
 
 ### percentile_approx_weight
 
-`PERCENTILE_APPROX_WEIGHT(expr, weight, p [, compression])`
+`PERCENTILE_APPROX_WEIGHTED(expr, weight, p [, compression])`
 
-以 BIGINT 权重估算 p 分位数，p 为 0 至 1，返回 DOUBLE。
+3.5.21 实例接受 WEIGHTED 拼写。使用正的 BIGINT 权重估算 p 分位数，p 为 0 至 1，返回 DOUBLE。需要精确分位数时按业务口径选择 PERCENTILE_CONT 或 PERCENTILE_DISC。
 
-示例 `SELECT PERCENTILE_APPROX_WEIGHT(amount, quantity, 0.95) FROM orders`
+示例 `SELECT PERCENTILE_APPROX_WEIGHTED(amount, quantity, 0.95) FROM orders`
 
 ### stddev_samp
 

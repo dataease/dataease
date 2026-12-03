@@ -1,16 +1,16 @@
 # StarRocks 3.5 窗口函数、排名和 QUALIFY
 
-> 在 StarRocks 3.5 查询 窗口帧、分区排名或过滤窗口结果时读。
+> 在 StarRocks 3.5 查询窗口帧、并列排名、RANK、ROW_NUMBER 或用 QUALIFY 过滤窗口结果时读。
 
 ### ARRAY_AGG()
 
-将当前窗口的值收集为数组。
+3.5.21 实例拒绝 ARRAY_AGG 加 OVER，包括空窗口和默认帧。在该版本中，需要每组一个有序数组时用普通分组聚合。
 
-示例 `SELECT ARRAY_AGG(amount) OVER (PARTITION BY customer_id ORDER BY order_id) AS result FROM orders`
+示例 `SELECT customer_id, ARRAY_AGG(amount ORDER BY order_id) AS amounts FROM orders GROUP BY customer_id`
 
 ### AVG()
 
-求窗口内非 NULL 金额的算术平均值。DISTINCT 先去重。
+求窗口内非 NULL 金额的算术平均值。3.5.21 的窗口 AVG 不接受 DISTINCT；需要去重平均时先确认分组粒度。
 
 示例 `SELECT AVG(amount) OVER (PARTITION BY customer_id ORDER BY order_id) AS result FROM orders`
 
