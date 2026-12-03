@@ -1,6 +1,6 @@
 # 分组聚合、统计、连接文本与 JSON 汇总
 
-> 统计笔数、去重计数、方差、按序拼接或聚合为 JSON 时读。
+> 统计笔数、去重人数、每组一行的合计、方差、按序拼接或聚合为 JSON 时读。
 
 聚合返回每组一行，无 GROUP BY 时整体为一组。以下 `x` 可用
 `WITH t AS (SELECT 2 x UNION ALL SELECT 4 UNION ALL SELECT NULL)
@@ -28,4 +28,4 @@ SELECT ... FROM t`
   8.0.14 作为窗口使用。`ST_Collect([DISTINCT] geom)` 为 8.0.24+ 的空间聚合，返回点/线/面多对象或集合。
 - 除GROUP_CONCAT 和 COUNT(DISTINCT ...) 等不适用形式，以上常用数值/位/JSON 聚合可加 `OVER (...)`，
   在窗口模式省略 DISTINCT。`SUM(x) OVER (ORDER BY id ROWS UNBOUNDED PRECEDING)`
-  保留明细并给出累计额。聚合函数遇空集与用户画布的聚合预览占位应分别理解。
+  保留明细并给出累计额。聚合计算字段须按编辑器支持的公式绑定字段。数据集明细中的聚合预览占位表示结果需按图表分组粒度验证。

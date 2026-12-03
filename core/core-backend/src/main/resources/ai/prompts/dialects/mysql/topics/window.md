@@ -1,6 +1,6 @@
 # 窗口排名、累计、分位与前后行
 
-> 求 ROW_NUMBER、并列排名、移动合计、首尾或上一行，或区分分组与窗口时读。
+> 求 ROW_NUMBER、并列排名、逐笔累计、移动合计、首尾或上一行，或区分分组与窗口时读。
 
 MySQL 8.0 的
 `function(...) OVER ([PARTITION BY ...] [ORDER BY ...] [ROWS|RANGE ...])` 保留每行。

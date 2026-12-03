@@ -1,6 +1,6 @@
 # 排名、环比、分桶、移动窗口与累计额
 
-> 保留明细行后排名、比较相邻行、累计金额，或计算分组中首末值时读。
+> 保留明细行后做并列排名、逐笔累计金额、比较相邻行或计算分组中首末值时读。
 
 TiDB 8.5 的窗口需要 tidb_enable_window_function 开启。使用 `fn(...) OVER ([PARTITION BY ...] [ORDER BY ...] [frame])`，或从 `WINDOW w AS (...)` 引用 `OVER w`。窗口结果需外层 SELECT 过滤，输出行顺序仍由最外层 ORDER BY 指定。
 
