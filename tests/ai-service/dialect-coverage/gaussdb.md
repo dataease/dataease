@@ -4,7 +4,7 @@ DataEase 的直接连接类型是 `gaussdb`。连接配置使用华为驱动 `co
 
 ## 资料和范围
 
-2026-12-01 核对华为云中文《开发指南（集中式_V2.0-8.x）》的查询语法、类型、表达式、运算符和函数。由产品索引读取 161 篇 Markdown 叶章节，另核对 SELECT 的综合语法页。厂商另列分布式开发指南和 M-Compatibility 开发指南。本对照以集中式主开发指南为基线。手册中的 A、B 等模式限定项留作厂商资料对照，处于这些模式的连接不在 DE 支持范围内。[产品索引](https://support.huaweicloud.com/gaussdb/llms.txt) · [SELECT 综合语法](https://support.huaweicloud.com/intl/zh-cn/centralized-devg-v8-gaussdb/gaussdb-42-0681.html)
+2026-12-01 核对华为云中文《开发指南（集中式_V2.0-8.x）》的查询语法、类型、表达式、运算符和函数。由产品索引读取 161 篇 Markdown 叶章节，另核对 SELECT 的综合语法页。厂商另列分布式开发指南和 M-Compatibility 开发指南。本对照以集中式主开发指南为基线。A、B 等兼容模式的连接沿用相同的 PostgreSQL 生成规则；各函数按厂商针对实际版本和模式列出的签名、参数及结果条件选用。[产品索引](https://support.huaweicloud.com/gaussdb/llms.txt) · [SELECT 综合语法](https://support.huaweicloud.com/intl/zh-cn/centralized-devg-v8-gaussdb/gaussdb-42-0681.html)
 
 产品索引原始字节的 SHA-256 为 `339ab55a8716150b5b07048629f4c9cb2a8cc51fe188548116bb9678e003140b`。逐项索引的四列为章节、厂商条目、专题 ID 或处理状态、厂商章节 URL。同名函数、不同运算对象、显式重载或别名可能对应多行。各行共享本页的版本和检索日期。[逐项索引](gaussdb.tsv)
 
@@ -37,6 +37,8 @@ ORDER BY p.proname, p.oid
 手册个别章节标题只写空括号，具体实参见表格或示例。例如日期分量函数在 B 5.7/s1 下可接受日期时间表达式，窗口函数需要结合参数语法和 OVER 子句。VARIANCE 的标题有排版错误，正文和 SQL 示例均支持单个表达式。HLL 的一元基数运算符页标注整型，类型页示例中出现小数估值，绑定结果类型前需用目标实例确认。[时间函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2016.html) · [窗口函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2046.html) · [聚集函数](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2044.html) · [HLL 运算符](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2039.html) · [HLL 类型](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-0344.html)
 
 ## 验证边界
+
+`connection` 修订后继续独立维护。正文把 GaussDB 的部署形态和 `sql_compatibility` 与两助手的生成规则放在一起，覆盖已知及未知模式。PostgreSQL 的 `postgresql-baseline` 核对已启用扩展，KingbaseES 的模式取自 `database_mode`。三者诊断对象不同。这篇没有引用年月模板。商业集中式 V2.0-8.x 的查询结果仍待对应实例验证。[Provider 方言选择](../../../sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/provider/Provider.java) · [GaussDB 时间函数的模式条件](https://support.huaweicloud.com/centralized-devg-v8-gaussdb/gaussdb-42-2016.html)
 
 通过正式的方言解析、目录和正文工具分 10 页读取全部 77 篇。按自然年月、DATE_TRUNC、DISTINCT ON、hll_add_agg、TIMESTAMPDIFF、数组下标、PREDICT BY、jsonb_exists_all、textlen、pg_collation_for 和 tstzrange 逐一检索并读取对应写法。切换到跨源时，GaussDB 专用的 HLL 聚合和 SELECT 子句专题均返回 Calcite 的 UNKNOWN_TOPIC。另查 11 个退役专题 ID，并检索 8 个运维或动态执行签名，业务目录均未返回对应正文。上述检查使用本地 Java 工具调用。
 
