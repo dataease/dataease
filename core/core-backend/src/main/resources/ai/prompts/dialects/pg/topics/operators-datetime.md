@@ -1,8 +1,8 @@
 # 日期、时间、时区与间隔的运算符重载
 
-> 按符号和左右操作数类型选择日期、时间、时区与间隔操作符时读。
+> 做时间相减、按天偏移日期，或按左右操作数类型选择间隔运算符时读。
 
-timestamp 不含时区，timestamptz 按会话时区显示。AT TIME ZONE 对无时区时间附加来源时区，对带时区时间提取目标本地钟面。AT LOCAL 使用当前时区。日历桶 date_trunc 与固定步长 date_bin 不同。例如 `date_trunc('month', timestamp '2025-05-19 08:30')` 为 2025-05-01 00:00。
+timestamp 不含时区，timestamptz 按会话时区显示。AT TIME ZONE 对无时区时间附加来源时区，对带时区时间提取目标本地钟面。PostgreSQL 17 起可用 AT LOCAL 指定会话时区。date_trunc 按日历单位截断，PostgreSQL 14 起可用 date_bin 对齐固定步长。例如 `date_trunc('month', timestamp '2025-05-19 08:30')` 为 2025-05-01 00:00。
 
 ## *
 
