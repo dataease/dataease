@@ -599,6 +599,9 @@ h2 {
     padding: 16px 0;
   }
   strong {
+    display: block;
+    min-height: 22px;
+    line-height: 22px;
     font-weight: 500;
   }
 }

@@ -617,6 +617,57 @@ test('组织搜索保留隐藏选择，批量初始未选策略且仅提交明�
   expect(batch.body.modelId).toBeNull()
 })
 
+test('空名称子组织保留名称行，父组织名与正常子组织对齐且配置保持独立 ID', async ({ page }) => {
+  state.orgs = [
+    { ...state.orgs[0], id: '31', name: '', parentName: 'BBChiCken' },
+    { ...state.orgs[1], id: '32', name: 'ChiCkenmMachine', parentName: 'BBChiCken' },
+    { ...state.orgs[0], id: '33', name: 'BBChiCken', parentName: '' },
+    { ...state.orgs[0], id: '34', name: 'ChiCkenmMachine', parentName: '另一父组织' }
+  ]
+  await page.getByRole('tab', { name: '使用设置', exact: true }).click()
+  const rows = page.locator('.ai-org-table .ed-table__body-wrapper tbody tr')
+  await expect(rows).toHaveCount(4)
+  const checkLayout = async () => {
+    const cells = rows.locator('td:nth-child(2)')
+    const offsets = await cells.evaluateAll(elements =>
+      elements.slice(0, 2).map(cell => {
+        const parent = cell.querySelector('.ai-secondary').getBoundingClientRect()
+        const name = cell.querySelector('strong').getBoundingClientRect()
+        return {
+          nameHeight: name.height,
+          parentOffset: parent.top - cell.getBoundingClientRect().top
+        }
+      })
+    )
+    expect(offsets[0].nameHeight).toBeGreaterThanOrEqual(22)
+    expect(offsets[0].parentOffset).toBeCloseTo(offsets[1].parentOffset, 0)
+  }
+  await checkLayout()
+  await expect(rows.nth(0)).toContainText('继承系统默认')
+  await expect(rows.nth(1)).toContainText('指定模型')
+  const search = page.getByRole('textbox', { name: '搜索组织名称', exact: true })
+  await search.fill('ChiCkenmMachine')
+  await expect(rows).toHaveCount(2)
+  await expect(rows.nth(0)).toContainText('BBChiCken')
+  await expect(rows.nth(1)).toContainText('另一父组织')
+  await search.fill('')
+  await expect(rows).toHaveCount(4)
+  await checkLayout()
+  await rows.nth(0).getByRole('button', { name: '配置', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog
+    .getByRole('radio', { name: '禁用 AI 服务', exact: true })
+    .locator('xpath=ancestor::label')
+    .click()
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(dialog).not.toBeVisible()
+  expect(requests.find(r => r.path === '/ai/org-policies/batch').body.organizations).toEqual([
+    { id: '31', expectedVersion: null }
+  ])
+  await expect(rows).toHaveCount(4)
+  await checkLayout()
+})
+
 test('单组织配置对齐原型：策略卡片、生效模型、禁用说明和规则展开', async ({ page }) => {
   await page.addStyleTag({ content: productRadioRule })
   await page.getByRole('tab', { name: '使用设置', exact: true }).click()
