@@ -1,6 +1,6 @@
 # StarRocks 3.5 SELECT 查询子句、谓词与连接
 
-> 在 StarRocks 3.5 查询 连接、分组、排序或分页子句时读。
+> 在 StarRocks 3.5 查询联表、半连接、反连接、集合运算、排序和分页的 SELECT 子句时读。
 
 ### Alias
 
@@ -154,7 +154,7 @@
 
 ### Regular Expression Operator
 
-按正则表达式匹配字符串前缀。
+REGEXP 按正则模式匹配字符串。模式以 ^ 锚定开头时，才限定从字符串开头匹配。
 
 示例 `SELECT name FROM customers WHERE name REGEXP '^Li'`
 
