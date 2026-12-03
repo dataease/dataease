@@ -1,6 +1,8 @@
 # MySQL模式 · ADDDATE（MySQL模式） 至 MAKE_SET（MySQL模式）
 
-> 在 KingbaseES V8 查 MySQL模式 的参数、写法或返回结果时读。
+> 查询 KingbaseES V8 的 MySQL 兼容模式函数，或判断 CONCAT 遇到 NULL 时的结果时读。
+
+这些签名来自 KingbaseES V8 的 MySQL 兼容模式。DataEase 单源默认按 PostgreSQL 生成。模式未知时，常规查询沿用这一规则。使用本篇的模式专用函数前，先确认当前实例的版本和模式。计算字段需从编辑器的公式清单选函数并绑定实际字段。
 
 ### ADDDATE（MySQL模式）
 
@@ -26,9 +28,9 @@
 
 ### CONCAT（MySQL模式）
 
-`concat(str ”any” [, str ”any” [, ...] ])`
+`concat(str [, str ...])`
 
-返回text。
+任一参数为 NULL 时返回 NULL。参数含 binary、varbinary 或 bytea 时，结果类型为 varbinary，其他情况为 text。
 
 示例 `SELECT concat('abcde',2, NULL, 22)`
 
