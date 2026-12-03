@@ -31,5 +31,18 @@ ParenthesedExpressionList = "ParenthesedExpressionList"
 ParenthesedFromItem = "ParenthesedFromItem"
 ParenthesedSelect = "ParenthesedSelect"
 
+# 两份方言索引分别引用已有的 StarRocks 专题 ID 和 PostgreSQL 索引类型。
+[type.starrocks-topic-index]
+extend-glob = ["mysql-text-topics.md"]
+
+[type.starrocks-topic-index.extend-words]
+crytographic = "crytographic"
+
+[type.postgres-system-topic-index]
+extend-glob = ["pg-system-topics.md"]
+
+[type.postgres-system-topic-index.extend-identifiers]
+BRIN = "BRIN"
+
 [files]
 extend-exclude = ["mapFiles/**", "docs"]
