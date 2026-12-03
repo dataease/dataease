@@ -1,6 +1,6 @@
 # 时间间隔、日期加减与当前时刻
 
-> 计算两日差、月末偏移、时间段、UTC 当前时间或构造日期时间时读。
+> 日期运算涉及两日差、月末偏移、时间段、UTC 当前时间或构造日期时间时读。
 
 - `DATE_ADD(d,INTERVAL n unit)`、`DATE_SUB(d,INTERVAL n unit)` 返回加减后的日期/时间。
   `d + INTERVAL n unit`、`d - INTERVAL n unit` 和 `INTERVAL n unit + d` 是表达式形式。
