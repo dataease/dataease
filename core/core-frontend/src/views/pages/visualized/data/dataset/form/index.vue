@@ -135,12 +135,14 @@ const calcEditorMinimum = 300 + 2 * (214 + 12)
 const readCalcDraft = (): AiCalcFieldDraft => {
   const field = calcEdit.value!.draftField()
   const union = []
-  dfsNodeList(union, canvasNodes.value, true)
+  const sqlOutputEvidence: Record<string, SqlOutputEvidence> = {}
+  dfsNodeList(union, canvasNodes.value, sqlOutputEvidence)
   const fields = allfields.value.filter(item => item.id !== field.id)
   const pid = appStore.getIsDataEaseBi ? embeddedStore.datasetPid : route.query.pid || nodeInfo.pid
   return cloneDeep({
     fieldId: String(field.id),
     preserveType: calcEdit.value.preserveType,
+    sqlOutputEvidence: Object.keys(sqlOutputEvidence).length ? sqlOutputEvidence : undefined,
     dataset: {
       id: nodeInfo.id || null,
       pid: String(pid || '0'),
@@ -1792,11 +1794,11 @@ const datasetPreview = () => {
     })
 }
 
-const dfsNodeList = (arr, list, includeSqlOutputEvidence = false) => {
+const dfsNodeList = (arr, list, sqlOutputEvidence?: Record<string, SqlOutputEvidence>) => {
   list.forEach(ele => {
     const childrenDs = []
     if (ele.children?.length) {
-      dfsNodeList(childrenDs, ele.children, includeSqlOutputEvidence)
+      dfsNodeList(childrenDs, ele.children, sqlOutputEvidence)
     }
     const {
       tableName,
@@ -1809,10 +1811,11 @@ const dfsNodeList = (arr, list, includeSqlOutputEvidence = false) => {
       currentDsFields,
       sqlVariableDetails
     } = ele
+    if (sqlOutputEvidence && type === 'sql') {
+      const evidence = datasetDrag.value.getSqlOutputEvidence(id)
+      if (evidence) sqlOutputEvidence[id] = evidence
+    }
     arr.push({
-      sqlOutputEvidence: includeSqlOutputEvidence
-        ? datasetDrag.value.getSqlOutputEvidence(id)
-        : undefined,
       currentDs: {
         semanticDescription: ele.semanticDescription,
         semanticGrain: ele.semanticGrain,

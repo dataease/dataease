@@ -32,7 +32,7 @@
 
 对较早对话的摘录 earlierDialogue，按原顺序沿用作者确认的口径和选中的澄清选项。摘录中的语言要求从原提问起计算有效范围，一次性要求已结束。
 
-本轮 SQL 或公式的来源见 generationBasis：DRAFT 为发问时的草稿，SUGGESTION 为指定编号的建议，MANUAL_PREVIEW 为手动预览版本，NONE 为空。matchesDraft 表明这份依据当时是否与编辑器内容一致。selectedSuggestion 记录先前选用的建议；仅在作者问到它或本轮以它为依据时使用。若 textOmitted 为真且需要全文，请作者选回该建议。
+本轮 SQL 或公式的来源见 generationBasis：DRAFT 为发问时的草稿，SUGGESTION 为指定编号的建议，MANUAL_PREVIEW 为手动预览版本，NONE 为空。建议编号为 #number，提供 candidateNumber 时为 #number.candidateNumber。matchesDraft 表明这份依据当时是否与编辑器内容一致。selectedSuggestion 按相同方式记录先前选用的建议；仅在作者问到它或本轮以它为依据时使用。若 textOmitted 为真且需要全文，请作者选回该建议。
 
 ## 方言参考
 

@@ -431,6 +431,7 @@ final class CalcFieldRegression {
             for (String connection : List.of("orders-plugin", "oracle")) {
                 connector = connection;
                 var editor = (com.fasterxml.jackson.databind.node.ObjectNode) JSON.readTree(opening());
+                var evidence = editor.withObject("/calcField/sqlOutputEvidence");
                 var dataset = editor.withObject("/calcField/dataset");
                 var node = dataset.withObject("/union/0");
                 var table = node.withObject("/currentDs");
@@ -441,6 +442,12 @@ final class CalcFieldRegression {
                 dataset.withObject("/allFields/0").put("originName", "id").put("name", "id");
                 int beforeLookup = fieldLookups.get();
                 int beforePreview = previews.get();
+                var missingMode = fieldsMvc.perform(post("/datasetData/sqlOutputFields").contentType(MediaType.APPLICATION_JSON)
+                        .header("X-DE-Error-Contract", "2").content(table.toString())).andReturn().getResponse();
+                var validation = JSON.readTree(missingMode.getContentAsByteArray());
+                if (missingMode.getStatus() != 400 || !"VALIDATION".equals(validation.path("category").asText())
+                        || !"i18n_error_invalid_parameter".equals(validation.path("messageKey").asText()) || fieldLookups.get() != beforeLookup)
+                    throw new AssertionError("Missing SQL execution mode must be rejected before field lookup: " + validation);
                 var fields = fieldsMvc.perform(post("/datasetData/sqlOutputFields").contentType(MediaType.APPLICATION_JSON)
                         .content(table.deepCopy().put("isCross", false).toString())).andReturn().getResponse();
                 if (fields.getStatus() != 200) throw new AssertionError("Normal SQL-node field lookup must return output evidence: " + fields.getStatus());
@@ -449,7 +456,7 @@ final class CalcFieldRegression {
                         || !"BIGINT".equals(response.at("/evidence/columns/0/type").asText())
                         || response.at("/evidence/token").asText().isBlank() || fieldLookups.get() != beforeLookup + 1)
                     throw new AssertionError("Field lookup did not produce trusted output: " + response);
-                node.set("sqlOutputEvidence", response.path("evidence"));
+                evidence.set("1", response.path("evidence"));
                 requests.clear();
                 var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                         .content(editor.toString())).andReturn().getResponse().getContentAsByteArray());
@@ -480,16 +487,19 @@ final class CalcFieldRegression {
                 mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
 
                 int modelCalls = requests.size();
-                node.remove("sqlOutputEvidence");
-                expectDenied(mvc, editor.toString());
-                node.set("sqlOutputEvidence", response.path("evidence").deepCopy());
-                node.withObject("/sqlOutputEvidence/columns/0").put("type", "VARCHAR");
-                expectDenied(mvc, editor.toString());
-                node.set("sqlOutputEvidence", response.path("evidence"));
+                evidence.set("99", evidence.remove("1"));
+                expectManualValidation(mvc, editor.toString(), "calc_sql_manual");
+                evidence.set("1", evidence.remove("99").deepCopy());
+                evidence.withObject("/1/columns/0").put("type", "VARCHAR");
+                expectManualValidation(mvc, editor.toString(), "calc_sql_manual");
+                evidence.set("1", response.path("evidence"));
 
                 node.withObject("/currentDsFields/0").put("originName", "unverified");
                 dataset.withObject("/allFields/0").put("originName", "unverified");
-                expectDenied(mvc, editor.toString());
+                expectManualValidation(mvc, editor.toString(), "calc_sql_manual");
+                node.withObject("/currentDsFields/0").remove("checked");
+                expectDenied(mvc, editor.toString(), "invalid");
+                node.withObject("/currentDsFields/0").put("checked", true);
                 node.withObject("/currentDsFields/0").put("originName", "id");
                 dataset.withObject("/allFields/0").put("originName", "id");
 
@@ -1603,11 +1613,15 @@ final class CalcFieldRegression {
     }
 
     private static void expectDenied(MockMvc mvc, String opening) throws Exception {
+        expectDenied(mvc, opening, null);
+    }
+
+    private static void expectDenied(MockMvc mvc, String opening, String code) throws Exception {
         try {
             if (mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(opening))
-                    .andReturn().getResponse().getStatus() < 400) throw new AssertionError("unwritable dataset accepted");
+                    .andReturn().getResponse().getStatus() < 400 || code != null) throw new AssertionError("Expected rejection: " + code);
         } catch (jakarta.servlet.ServletException rejected) {
-            if (!(rejected.getCause() instanceof AiErrors.Failure)) throw rejected;
+            if (!(rejected.getCause() instanceof AiErrors.Failure failure) || code != null && !code.equals(failure.safeCode())) throw rejected;
         }
     }
 }

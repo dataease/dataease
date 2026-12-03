@@ -1,4 +1,5 @@
 import request from '@/config/axios'
+import type { SqlOutputEvidence } from '@/api/dataset'
 
 export interface AiConversationResource {
   id: string
@@ -22,6 +23,7 @@ export interface AiCalcFieldDraft {
   currentExpression?: string
   preserveType?: boolean
   fieldId: string
+  sqlOutputEvidence?: Record<string, SqlOutputEvidence>
   dataset: {
     id: string | null
     pid: string
@@ -218,6 +220,7 @@ export interface AiConversationEvents {
 export interface AiGenerationBasis {
   kind: 'DRAFT' | 'SUGGESTION' | 'MANUAL_PREVIEW' | 'NONE'
   number?: number
+  candidateNumber?: number
   matchesDraft: boolean
 }
 export const startConversationExecution = (

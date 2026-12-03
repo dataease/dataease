@@ -121,6 +121,7 @@ async function backend(page, options = {}) {
         ? "SELECT 2"
         : state.query || proposal,
       evidence: state.evidence,
+      candidateId: state.alternate ? "primary" : undefined,
     };
     if (path.endsWith("/executions")) {
       state.starts = (state.starts ?? 0) + 1;
@@ -195,6 +196,9 @@ async function backend(page, options = {}) {
         events,
         metering: state.metering,
         result,
+        suggestions: state.alternate
+          ? [{ ...result, ...state.alternate, candidateId: "alternate" }, result]
+          : undefined,
       });
     }
     throw Error("Unexpected API: " + path);
@@ -832,6 +836,36 @@ test("each suggestion expands its own table and field evidence", async ({
       "建议 SQL（未运行）",
       sql,
     ]);
+  }
+  await assertUnrun(page, state);
+});
+
+test("multiple SQL candidates in one answer keep evidence next to their own SQL", async ({
+  page,
+}) => {
+  const state = await backend(page, {
+    evidence: [{ table: "orders", inspected: false, fields: [] }],
+    alternate: {
+      sql: "SELECT COUNT(*) FROM items",
+      evidence: [{ table: "items", inspected: false, fields: [] }],
+    },
+  });
+  await enter(page);
+  await expand(page);
+  await ask(page);
+  const answer = control(page, "panel").locator("article");
+  const cards = answer.locator(".suggestion");
+  await expect(cards).toHaveCount(2);
+  await expect(answer.locator(".sql-evidence")).toHaveCount(2);
+  for (const [i, { table, sql }] of [
+    { table: "items", sql: state.alternate.sql },
+    { table: "orders", sql: proposal },
+  ].entries()) {
+    const card = cards.nth(i);
+    const evidence = card.locator(".sql-evidence");
+    await evidence.locator("summary").click();
+    await expect(evidence.locator(".table-title code")).toHaveText([table]);
+    await expect(card.locator(".suggestion-code pre")).toHaveText(sql);
   }
   await assertUnrun(page, state);
 });
