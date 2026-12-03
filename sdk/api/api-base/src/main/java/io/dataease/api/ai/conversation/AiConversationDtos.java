@@ -124,7 +124,15 @@ public final class AiConversationDtos {
         }
     }
     public record Result(String type, String text, String sql, String resourceId, String resourceName,
-                         String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence, CalcFieldSuggestion calcField) {
+                         String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence, CalcFieldSuggestion calcField,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) String candidateId) {
+        public Result(String type, String text, String sql, String resourceId, String resourceName,
+                      String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence, CalcFieldSuggestion calcField) {
+            this(type, text, sql, resourceId, resourceName, resourceVersion, editorId, draftVersion, evidence, calcField, null);
+        }
+        public Result asCandidate(String id, String answer) {
+            return new Result(type, answer, sql, resourceId, resourceName, resourceVersion, editorId, draftVersion, evidence, calcField, id);
+        }
         public Result(String type, String text, String sql, String resourceId, String resourceName,
                       String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence) {
             this(type, text, sql, resourceId, resourceName, resourceVersion, editorId, draftVersion, evidence, null);
@@ -135,12 +143,20 @@ public final class AiConversationDtos {
         }
     }
     public record Application(@NotBlank String contextVersion, @NotBlank String draftVersion,
-                              @Pattern(regexp = "[0-9]{1,20}") String targetResourceId) {
+                              @Pattern(regexp = "[0-9]{1,20}") String targetResourceId, @Size(max = 100) String candidateId) {
+        public Application(String contextVersion, String draftVersion, String targetResourceId) {
+            this(contextVersion, draftVersion, targetResourceId, null);
+        }
         public Application(String contextVersion, String draftVersion) { this(contextVersion, draftVersion, null); }
     }
     public record Metering(long elapsedMillis, Long inputTokens, Long outputTokens, String usageStatus) { }
     public record Events(String sessionId, String executionId, String contextVersion, String status, long cursor, java.util.List<Event> events, Result result,
-                         String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery, Metering metering) {
+                         String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery, Metering metering,
+                         @JsonInclude(JsonInclude.Include.NON_EMPTY) java.util.List<Result> suggestions) {
+        public Events(String sessionId, String executionId, String contextVersion, String status, long cursor, java.util.List<Event> events, Result result,
+                      String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery, Metering metering) {
+            this(sessionId, executionId, contextVersion, status, cursor, events, result, taskId, attemptId, attemptNumber, sourceAttemptId, retryEligible, recovery, metering, java.util.List.of());
+        }
         public Events(String sessionId, String executionId, String contextVersion, String status, long cursor, java.util.List<Event> events, Result result,
                       String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery) {
             this(sessionId, executionId, contextVersion, status, cursor, events, result, taskId, attemptId, attemptNumber, sourceAttemptId, retryEligible, recovery, null);
