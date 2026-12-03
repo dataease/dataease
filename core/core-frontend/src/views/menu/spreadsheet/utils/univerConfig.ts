@@ -322,17 +322,19 @@ export function createUniverInstance(
   univer.registerPlugin(UniverVue3AdapterPlugin)
   univer.registerPlugin(DataEasePreviewModePlugin, { mode })
   // 共享运行时服务必须先于具体业务插件注册，确保同一 Univer 内只创建一套实例。
-  univer.registerPlugin(DataEaseRuntimePlugin)
+  univer.registerPlugin(DataEaseRuntimePlugin, options)
   univer.registerPlugin(DataEaseImagePlugin)
   univer.registerPlugin(DataEaseDatasetReplacementPlugin)
+  // 导出实例在首轮取数时使用任务中的条件，无须从预览 URL 再加载外参或联动。
+  const spreadsheetId = options.exportContext ? undefined : options.spreadsheetId
   univer.registerPlugin(DataEaseOuterParamsPlugin, {
     mode,
-    spreadsheetId: options.spreadsheetId,
+    spreadsheetId,
     onReady: options.onReady,
     onError: options.onError
   })
-  univer.registerPlugin(DataEaseLinkJumpPlugin, { mode, spreadsheetId: options.spreadsheetId })
-  univer.registerPlugin(DataEaseFilterPlugin)
+  univer.registerPlugin(DataEaseLinkJumpPlugin, { mode, spreadsheetId })
+  univer.registerPlugin(DataEaseFilterPlugin, options)
   univer.registerPlugin(DataEaseSlashCellPlugin)
   univer.registerPlugin(DataEaseDetailTablePlugin)
   univer.registerPlugin(DataEasePivotTablePlugin)

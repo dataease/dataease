@@ -3,6 +3,7 @@ package io.dataease.api.spreadsheet;
 import com.github.xiaoymin.knife4j.annotations.ApiSupport;
 import io.dataease.api.spreadsheet.dto.SpreadsheetCreator;
 import io.dataease.api.spreadsheet.dto.SpreadsheetEditor;
+import io.dataease.api.spreadsheet.dto.SpreadsheetExportRequest;
 import io.dataease.api.spreadsheet.dto.SpreadsheetOuterParamsDTO;
 import io.dataease.api.spreadsheet.vo.SpreadsheetTreeVO;
 import io.dataease.api.spreadsheet.vo.SpreadsheetVO;
@@ -26,6 +27,16 @@ import static io.dataease.constant.AuthResourceEnum.SPREADSHEET;
 @ApiSupport(order = 969)
 @DeApiPath(value = "/spreadsheet", rt = SPREADSHEET)
 public interface SpreadsheetApi {
+
+    @Operation(summary = "查询电子表格导出权限")
+    @DePermit({"#p0+':read'"})
+    @GetMapping("/exportPermission/{id}")
+    boolean exportPermission(@PathVariable("id") Long id);
+
+    @Operation(summary = "提交电子表格导出任务")
+    @DePermit({"#p0+':read'", "#p0+':export'"})
+    @PostMapping("/export/{id}")
+    String export(@PathVariable("id") Long id, @Valid @RequestBody SpreadsheetExportRequest request);
 
     @Operation(summary = "创建文件夹")
     @DePermit({"#p0.pid+':manage'"})
