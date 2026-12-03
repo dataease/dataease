@@ -7,16 +7,34 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static io.dataease.ai.ToolConversationRegression.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
 /** Compare the editor's terminal reason with actual loopback sends and authorized execution audit. */
 final class EditorBudgetAuditRegression {
+    static volatile CountDownLatch blockedReply;
+
     static String reply(JsonNode request) throws Exception {
         var messages = request.path("messages");
-        boolean first = !"tool".equals(messages.get(messages.size() - 1).path("role").asText());
+        var last = messages.get(messages.size() - 1);
+        boolean first = !"tool".equals(last.path("role").asText());
+        if (last.path("content").asText().contains("previousAttemptDiagnostics"))
+            return frame(Map.of("content", "This is the new answer."), "stop");
+        if (messages.toString().contains("probe-saved-candidate") || messages.toString().contains("probe-keep-two")) {
+            boolean calc = request.path("tools").findValuesAsText("name").contains("propose_calc_field");
+            boolean invalid = !first && messages.toString().contains("probe-saved-candidate");
+            String identity = first ? "candidate-a" : "candidate-b";
+            String proposal = calc ? call(identity, "propose_calc_field", JSON.writeValueAsString(Map.of(
+                    "expression", invalid ? "[Missing field] * 2" : first ? "[Price] * 2" : "[Price] * 3",
+                    "name", "Result", "deType", "2", "groupType", "d")))
+                    : call(identity, "propose_sql", JSON.writeValueAsString(Map.of(
+                    "sql", invalid ? "SELECT 1; SELECT 2" : first ? "SELECT ID FROM AI_PROBE" : "SELECT ID + 1 FROM AI_PROBE")));
+            return proposal + "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":2}}\n\n";
+        }
         if (first && request.path("tools").findValuesAsText("name").contains("propose_calc_field"))
             return call("candidate", "propose_calc_field", JSON.writeValueAsString(Map.of(
                     "expression", "DATE_FORMAT([Missing field], '%Y')", "name", "Result", "deType", "0", "groupType", "d")));
@@ -24,10 +42,12 @@ final class EditorBudgetAuditRegression {
                 "query", first ? "ABS" : "MONTH", "offset", "0")));
     }
 
-    static void verify(MockMvc mvc, AiConversationManage manage, List<JsonNode> sends, AtomicInteger previews) throws Exception {
+    static void verify(MockMvc mvc, AiConversationManage manage, List<JsonNode> sends, CalcFieldRegression calculated,
+                       AtomicBoolean firstResourceAllowed) throws Exception {
         var settings = settings(mvc);
         int previous = settings.path("maxModelRequests").asInt();
         configure(mvc, settings, 2);
+        calculated.previewMode = "interrupted-suggestions";
         try {
             for (String probe : List.of("sql-budget", "calc-budget", "calc-auth")) {
                 boolean calc = probe.startsWith("calc");
@@ -38,7 +58,7 @@ final class EditorBudgetAuditRegression {
                         .andReturn().getResponse().getContentAsByteArray());
                 try {
                     sends.clear();
-                    int before = previews.get();
+                    int before = calculated.previews.get();
                     String run = start(mvc, session, auth ? "probe-auth" : "probe-budget");
                     String execution = run.substring(run.lastIndexOf('/') + 1);
                     var page = terminal(mvc, run);
@@ -47,7 +67,7 @@ final class EditorBudgetAuditRegression {
                     String reason = auth ? "provider_authentication" : "step_limit";
                     if (!reason.equals(last.path("error").asText()) || sends.size() != (auth ? 1 : 2)
                             || last.path("modelRequests").asInt(-1) != sends.size() || last.path("maxModelRequests").asInt(-1) != 2
-                            || previews.get() != before)
+                            || calculated.previews.get() != before)
                         throw new AssertionError(probe + " expected " + reason + " after " + sends.size() + " real sends: " + last);
                     if (calc && !auth) {
                         var messages = sends.get(1).path("messages");
@@ -60,6 +80,37 @@ final class EditorBudgetAuditRegression {
                     mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
                 }
             }
+            for (boolean calc : List.of(false, true)) {
+                String opening = calc ? CalcFieldRegression.opening() : JSON.writeValueAsString(Map.of(
+                        "scene", "dataset-sql", "resourceId", "11", "editorId", "sql-saved", "sql", "SELECT 1"));
+                var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType("application/json").content(opening))
+                        .andReturn().getResponse().getContentAsByteArray());
+                try {
+                    sends.clear();
+                    var run = start(mvc, session, "probe-saved-candidate");
+                    var page = terminal(mvc, run);
+                    var events = page.path("events");
+                    var last = events.get(events.size() - 1);
+                    if (!"FAILED".equals(page.path("status").asText()) || !"step_limit".equals(last.path("error").asText())
+                            || sends.size() != 2 || last.path("modelRequests").asInt() != 2)
+                        throw new AssertionError("Expected a real quota failure after two model sends: " + page);
+                    var candidates = page.path("suggestions");
+                    if (candidates.size() != 1 || !candidates.get(0).hasNonNull("candidateId"))
+                        throw new AssertionError("The earlier applicable candidate must survive the quota failure: " + page);
+                    var checked = mvc.perform(post(run + "/check-application").contentType("application/json")
+                            .content(application(session, candidates.get(0)))).andReturn().getResponse();
+                    var result = JSON.readTree(checked.getContentAsByteArray());
+                    if (checked.getStatus() != 200 || sends.size() != 2 || (calc
+                            ? !"[102] * 2".equals(result.at("/calcField/boundExpression").asText()) || !"DETAIL_PASS".equals(result.at("/calcField/validation").asText())
+                            : !"SELECT ID FROM AI_PROBE".equals(result.path("sql").asText()) || !"AI_PROBE".equals(result.at("/evidence/0/table").asText())))
+                        throw new AssertionError("Application must return the preserved candidate: " + result);
+                    System.out.println("PASS " + (calc ? "calc-field" : "dataset-sql")
+                            + " valid suggestion then invalid rewrite: candidate applied after step_limit, actual requests=2");
+                } finally {
+                    mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+                }
+            }
+            for (boolean calc : List.of(false, true)) verifyVersions(mvc, sends, calc, "completed", firstResourceAllowed);
             if ("1".equals(System.getenv("AI_EDITOR_BUDGET_BROWSER"))) {
                 var service = ConversationSocketRegression.editorServer(manage);
                 try {
@@ -78,7 +129,107 @@ final class EditorBudgetAuditRegression {
                     service.destroy();
                 }
             }
-        } finally { configure(mvc, settings(mvc), previous); }
+            configure(mvc, settings(mvc), 3);
+            for (boolean calc : List.of(false, true)) {
+                for (String ending : List.of("stop", "model-error"))
+                    verifyVersions(mvc, sends, calc, ending, firstResourceAllowed);
+            }
+            configure(mvc, settings(mvc).put("requestTimeoutSeconds", 60), 3);
+            verifyVersions(mvc, sends, false, "lease", firstResourceAllowed);
+            configure(mvc, settings(mvc).put("requestTimeoutSeconds", 5), 3);
+            verifyVersions(mvc, sends, true, "timeout", firstResourceAllowed);
+        } finally {
+            calculated.previewMode = "";
+            configure(mvc, settings(mvc).put("requestTimeoutSeconds", settings.path("requestTimeoutSeconds").asInt()), previous);
+        }
+    }
+
+    private static void verifyVersions(MockMvc mvc, List<JsonNode> sends, boolean calc, String ending,
+                                       AtomicBoolean firstResourceAllowed) throws Exception {
+        String opening = calc ? CalcFieldRegression.opening() : JSON.writeValueAsString(Map.of(
+                "scene", "dataset-sql", "resourceId", "11", "editorId", "sql-versions", "sql", "SELECT 1"));
+        var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType("application/json").content(opening))
+                .andReturn().getResponse().getContentAsByteArray());
+        try {
+            sends.clear();
+            blockedReply = new CountDownLatch(1);
+            var run = start(mvc, session, "probe-keep-two-" + ending);
+            boolean completed = "completed".equals(ending);
+            int expectedSends = completed ? 2 : 3;
+            if ("stop".equals(ending) || "lease".equals(ending)) {
+                // The third actual request is sent only after both distinct proposals were validated.
+                for (int attempt = 0; sends.size() < expectedSends && attempt < 200; attempt++) Thread.sleep(20);
+                if (sends.size() != expectedSends) throw new AssertionError("Third controlled model request did not start");
+                if ("stop".equals(ending)) mvc.perform(post(run + "/stop"));
+                else Thread.sleep(31_000);
+            }
+            var page = terminal(mvc, run);
+            String status = completed ? "COMPLETED" : "stop".equals(ending) ? "CANCELLED" : "FAILED";
+            String reason = switch (ending) {
+                case "stop" -> "cancelled";
+                case "model-error" -> "provider_authentication";
+                case "lease" -> "connection_interrupted";
+                case "timeout" -> "timeout";
+                default -> "";
+            };
+            var events = page.path("events");
+            var last = events.get(events.size() - 1);
+            var candidates = page.path("suggestions");
+            if (!status.equals(page.path("status").asText()) || !reason.equals(last.path("error").asText(""))
+                    || last.path("modelRequests").asInt() != expectedSends || sends.size() != expectedSends
+                    || page.at("/metering/inputTokens").asInt() != 18 || page.at("/metering/outputTokens").asInt() != 4
+                    || !(completed ? "COMPLETE" : "PARTIAL").equals(page.at("/metering/usageStatus").asText())
+                    || candidates.size() != 2)
+                throw new AssertionError("Expected both original suggestions and " + status + " / " + ending + ": " + page);
+            if (completed && !candidates.get(1).path("candidateId").equals(page.at("/result/candidateId")))
+                throw new AssertionError("The last allowed model request must complete with the last candidate");
+            var resumed = JSON.readTree(mvc.perform(get(run + "/events").param("after", page.path("cursor").asText()))
+                    .andReturn().getResponse().getContentAsByteArray());
+            if (!candidates.equals(resumed.path("suggestions")) || !resumed.path("events").isEmpty())
+                throw new AssertionError("Catch-up must preserve identities without replaying already acknowledged events: " + resumed);
+            for (int index = 0; index < candidates.size(); index++) {
+                var candidate = candidates.get(index);
+                var response = mvc.perform(post(run + "/check-application").contentType("application/json")
+                        .content(application(session, candidate))).andReturn().getResponse();
+                var result = JSON.readTree(response.getContentAsByteArray());
+                List<String> expected = calc ? List.of("[102] * 2", "[102] * 3")
+                        : List.of("SELECT ID FROM AI_PROBE", "SELECT ID + 1 FROM AI_PROBE");
+                if (response.getStatus() != 200 || !candidate.path("candidateId").equals(result.path("candidateId"))
+                        || !expected.get(index).equals(result.at(calc ? "/calcField/boundExpression" : "/sql").asText())
+                        || sends.size() != expectedSends)
+                    throw new AssertionError("Applying each candidate must preserve its original version: " + result);
+            }
+            if ("model-error".equals(ending)) {
+                var retried = JSON.readTree(mvc.perform(post(run + "/retry").contentType("application/json")
+                        .content(JSON.writeValueAsBytes(Map.of("retryKey", "new-answer", "expectedAttemptId", page.path("attemptId").asText()))))
+                        .andReturn().getResponse().getContentAsByteArray());
+                var retryRun = run.substring(0, run.lastIndexOf('/') + 1) + retried.path("executionId").asText();
+                var retryResult = terminal(mvc, retryRun);
+                if (!"COMPLETED".equals(retryResult.path("status").asText()) || !retryResult.path("suggestions").isEmpty()
+                        || !candidates.equals(terminal(mvc, run).path("suggestions")) || sends.size() != 4)
+                    throw new AssertionError("Retry must keep the original candidates attached to the original answer");
+            }
+            if ("stop".equals(ending) && !calc) {
+                firstResourceAllowed.set(false);
+                try {
+                    if (mvc.perform(post(run + "/check-application").contentType("application/json").content(application(session, candidates.get(0))))
+                            .andReturn().getResponse().getStatus() < 400) throw new AssertionError("Current READ permission must still be required");
+                } catch (jakarta.servlet.ServletException denied) {
+                    if (!(denied.getCause() instanceof io.dataease.ai.support.AiErrors.Failure)) throw denied;
+                } finally { firstResourceAllowed.set(true); }
+            }
+            System.out.println("PASS " + (calc ? "calc-field" : "dataset-sql") + " suggestions " + ending
+                    + " status=" + status + " actual requests=" + expectedSends + ", restored and applied both original candidates");
+        } finally {
+            blockedReply.countDown();
+            blockedReply = null;
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+        }
+    }
+
+    private static byte[] application(JsonNode session, JsonNode candidate) throws Exception {
+        return JSON.writeValueAsBytes(Map.of("candidateId", candidate.path("candidateId").asText(),
+                "contextVersion", session.path("contextVersion").asText(), "draftVersion", session.path("draftVersion").asText()));
     }
 
     private static void audit(MockMvc mvc, String execution, int sends, int tools, String reason) throws Exception {
@@ -87,7 +238,7 @@ final class EditorBudgetAuditRegression {
         if (!"FAILED".equals(detail.path("status").asText()) || !execution.equals(detail.path("executionId").asText())
                 || java.util.Collections.frequency(kinds, "MODEL") != sends || java.util.Collections.frequency(kinds, "TOOL") != tools)
             throw new AssertionError("Unexpected execution audit " + execution + " status=" + detail.path("status") + " kinds=" + kinds);
-        System.out.println("DIAG execution=" + execution + " reason=" + reason + " model=" + sends + "/2 tools=" + tools + " previews=0 audit=" + kinds);
+        System.out.println("DIAG execution=" + execution + " reason=" + reason + " model=" + sends + "/2 tools=" + tools + " audit=" + kinds);
     }
 
     private static ObjectNode settings(MockMvc mvc) throws Exception {

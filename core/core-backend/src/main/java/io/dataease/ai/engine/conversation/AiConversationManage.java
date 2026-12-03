@@ -114,6 +114,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         AiConversationScene.ToolExecution tools;
         // Only successful calls contribute to the formal recommendation; raw bindings stay server-side.
         final List<Tool> resultTools = new ArrayList<>();
+        final Map<Result, String> suggestions = new LinkedHashMap<>();
         final Map<Long, Tool> deferredTools = new HashMap<>();
         final Map<String, AiConversationScene.HistoricalStep> steps = new LinkedHashMap<>();
         int toolSteps;
@@ -626,7 +627,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             } catch (RuntimeException failure) {
                 if (failure instanceof AiErrors.Failure known && Set.of("conflict", "disabled", "organization_disabled", "model_unavailable", "configuration_unavailable").contains(known.safeCode())) {
                     if (!"RUNNING".equals(run.status)) throw failure;
-                    run.text = new StringBuilder(); run.events.clear(); run.deferredTools.clear(); run.steps.clear(); run.result = null;
+                    run.text = new StringBuilder(); run.events.clear(); run.deferredTools.clear(); run.steps.clear(); run.suggestions.clear(); run.result = null;
                     terminate(run, "FAILED", known.safeCode());
                 } else { invalidate(state); throw failure; }
             }
@@ -667,7 +668,18 @@ public class AiConversationManage implements AiToolConversationFeature {
     private Events view(Run run, long after) {
         var session = run.state.view;
         return new Events(session.sessionId(), run.stream.executionId(), session.contextVersion(), run.status, run.sequence,
-                run.events.stream().filter(event -> event.sequence() > after).toList(), run.result, run.task.id, run.attemptId, run.attemptNumber, run.sourceAttemptId, retryEligible(run), recoveryProgress(run), run.metering);
+                run.events.stream().filter(event -> event.sequence() > after).toList(), run.result, run.task.id, run.attemptId, run.attemptNumber,
+                run.sourceAttemptId, retryEligible(run), recoveryProgress(run), run.metering,
+                "RUNNING".equals(run.status) ? List.of() : run.suggestions.entrySet().stream()
+                        .map(entry -> visibleSuggestion(entry.getKey(), entry.getValue())).toList());
+    }
+    private Result visibleSuggestion(Result result, String candidateId) {
+        var field = result.calcField();
+        if (field == null || field.boundExpression() == null) return result.asCandidate(candidateId, "");
+        var visible = new CalcFieldSuggestion(field.expression(), field.name(), field.groupType(), field.deType(),
+                field.validation(), field.reason(), null, field.function());
+        return new Result(result.type(), "", result.sql(), result.resourceId(), result.resourceName(), result.resourceVersion(),
+                result.editorId(), result.draftVersion(), result.evidence(), visible, candidateId);
     }
     /** Checks authority and the immutable source revision; the editor still performs its own draft CAS. */
     public Result checkApplication(String id, String execution, Application request) {
@@ -678,14 +690,26 @@ public class AiConversationManage implements AiToolConversationFeature {
             run.stream.verifyDelivery();
             if (request == null || !Objects.equals(request.contextVersion(), state.view.contextVersion())
                     || !Objects.equals(request.draftVersion(), state.view.draftVersion())) throw AiErrors.error("scope_changed");
-            if (!"COMPLETED".equals(run.status) || run.result == null || !scene(state.view.scene()).applicable(run.result)) throw AiErrors.error("invalid");
+            Result result;
+            if (request.candidateId() == null) {
+                if (!"COMPLETED".equals(run.status) || run.result == null || !scene(state.view.scene()).applicable(run.result))
+                    throw AiErrors.error("invalid");
+                result = run.result;
+            } else {
+                if ("RUNNING".equals(run.status)) throw AiErrors.error("invalid");
+                result = run.suggestions.entrySet().stream()
+                        .filter(entry -> entry.getValue().equals(request.candidateId()))
+                        .findFirst()
+                        .map(entry -> entry.getKey().asCandidate(entry.getValue(), ""))
+                        .orElseThrow(() -> AiErrors.error("invalid"));
+            }
             if (request.targetResourceId() != null && !request.targetResourceId().equals(state.context.resourceId())) {
                 authorized(state, () -> {
                     scene(state.view.scene()).authorizeCopyTarget(request.targetResourceId());
                     return null;
                 });
             }
-            return run.result;
+            return result;
         }
     }
     /** Parsing only fills a bounded private buffer; event delivery/history commit always verify current authority. */
@@ -754,7 +778,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                     run.task.historyVersion = ++run.state.historyVersion;
                 }
                 run.state.turns++;
-                run.result = result;
+                String candidateId = run.suggestions.get(result.asCandidate(null, ""));
+                run.result = candidateId == null ? result : result.asCandidate(candidateId, answer);
                 terminate(run, "COMPLETED", null);
             } catch (RuntimeException failure) { fail(run, failure); }
         }
@@ -1050,6 +1075,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         String modelResult;
         boolean finish = false;
         boolean retained;
+        boolean recorded = false;
         try {
             if (definition.retrySafety() == AiToolProtocol.RetrySafety.UNKNOWN) run.replayUnsafe = true;
             java.util.function.Supplier<String> execute = () -> authorized(run.state, () -> {
@@ -1064,6 +1090,21 @@ public class AiConversationManage implements AiToolConversationFeature {
             result = stream.recovery().execute("TOOL", stream.deadline(), () -> progress(run),
                     () -> definition.retrySafety() == AiToolProtocol.RetrySafety.UNKNOWN, () -> stream.recovery().tool(call.id(), call.name(), arguments, execute));
             progress(run);
+            if (scene.editorConversation() && scene.proposedContent(call.name(), arguments) != null) {
+                synchronized (run.state) {
+                    progress(run);
+                    var target = run.state.view;
+                    // Use the same scene result rules as completion, with evidence as it was at this proposal.
+                    var toolsAtProposal = new ArrayList<>(run.resultTools);
+                    toolsAtProposal.add(new Tool(call.id(), call.name(), "SUCCEEDED", arguments, result));
+                    var candidate = scene.result(run.state.context, "", toolsAtProposal, target.editorId(), target.draftVersion());
+                    if (scene.applicable(candidate)) {
+                        run.suggestions.computeIfAbsent(candidate, ignored -> UUID.randomUUID().toString());
+                        recorded = true;
+                        toolEvent(run, call, "SUCCEEDED", arguments, result, null);
+                    }
+                }
+            }
             modelResult = scene.modelToolResult(call.name(), result);
             stream.result(modelResult);
             retained = scene.retainToolFailure(call.name(), result);
@@ -1075,14 +1116,14 @@ public class AiConversationManage implements AiToolConversationFeature {
                 }
             } else if (!formulaBatch && retained) finish = true;
         } catch (RuntimeException failure) {
-            if (!(failure instanceof AiErrors.Failure known) || !Set.of("forbidden", "scope_changed", "conflict").contains(known.safeCode()))
+            if (!recorded && (!(failure instanceof AiErrors.Failure known) || !Set.of("forbidden", "scope_changed", "conflict").contains(known.safeCode())))
                 toolEvent(run, call, "FAILED", arguments, result, failure instanceof AiErrors.Failure reason ? reason.safeCode() : "upstream_failed");
             if (result == null && definition.retrySafety() == AiToolProtocol.RetrySafety.UNKNOWN) throw AiErrors.error("outcome_unknown");
             throw failure;
         }
         synchronized (run.state) {
             progress(run);
-            toolEvent(run, call, "SUCCEEDED", arguments, result, null);
+            if (!recorded) toolEvent(run, call, "SUCCEEDED", arguments, result, null);
             if (retained) run.retainedFailures.put(canonical, run.resultTools.getLast());
         }
         return new CompletedCall(modelResult, finish);

@@ -8,7 +8,7 @@ import { useI18n } from '@/hooks/web/useI18n'
 
 const props = defineProps<{
   text: string
-  suggestion?: string | null
+  suggestions?: string[]
   formulaSuggestion?: boolean
 }>()
 const { t } = useI18n()
@@ -79,8 +79,9 @@ watchEffect(
       ALLOWED_ATTR: ['href', 'start'],
       ALLOW_DATA_ATTR: false
     })
-    const suggestion = props.suggestion?.replace(/\r\n/g, '\n').trim()
-    if (suggestion) {
+    for (const source of props.suggestions ?? []) {
+      const suggestion = source.replace(/\r\n/g, '\n').trim()
+      if (!suggestion) continue
       const suggestedTokens = props.formulaSuggestion ? formulaTokens(suggestion) : undefined
       for (const block of fragment.querySelectorAll('pre, p')) {
         const text = block.textContent?.trim()

@@ -169,7 +169,19 @@ public final class ToolConversationRegression {
                 }
                 String content;
                 if ("editor-budget-audit".equals(mode.get())) {
-                    if (body.path("messages").toString().contains("probe-auth")) {
+                    var messages = body.path("messages");
+                    if ("candidate-b".equals(messages.get(messages.size() - 1).path("tool_call_id").asText())
+                            && messages.toString().contains("probe-keep-two")) {
+                        if (messages.toString().contains("probe-keep-two-model-error")) exchange.sendResponseHeaders(401, -1);
+                        else {
+                            exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+                            exchange.sendResponseHeaders(200, 0);
+                            var release = EditorBudgetAuditRegression.blockedReply;
+                            if (release != null) release.await(45, TimeUnit.SECONDS);
+                        }
+                        return;
+                    }
+                    if (messages.toString().contains("probe-auth")) {
                         exchange.sendResponseHeaders(401, -1);
                         exchange.close();
                         return;
@@ -541,7 +553,7 @@ public final class ToolConversationRegression {
                 var probeMvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(manage), new io.dataease.ai.server.AiAuditServer(audit),
                         new io.dataease.ai.server.AiConfigurationServer(config, null)).build();
                 mode.set("editor-budget-audit");
-                EditorBudgetAuditRegression.verify(probeMvc, manage, sent, calculated.previews);
+                EditorBudgetAuditRegression.verify(probeMvc, manage, sent, calculated, firstResourceAllowed);
             } finally {
                 audit.close();
                 mode.set("general"); sent.clear(); reads.clear(); readTargets.clear(); authorizations.clear();

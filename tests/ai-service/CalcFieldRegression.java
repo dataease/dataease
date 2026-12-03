@@ -180,6 +180,11 @@ final class CalcFieldRegression {
                     if (!"[102] * 2".equals(value)) throw new AssertionError("Unexpected bound browser formula " + value);
                     return "DETAIL_PASS";
                 }
+                if ("interrupted-suggestions".equals(previewMode)) {
+                    if (!Set.of("[102] * 2", "[102] * 3").contains(value) || deadline <= System.currentTimeMillis())
+                        throw new AssertionError("Expected the selected bound proposal in the original dataset");
+                    return "DETAIL_PASS";
+                }
                 if ("calc-column-policy".equals(previewMode)) {
                     if (!columnPolicy.isEmpty()) throw new AssertionError("Restricted field reached the provider");
                     return "DETAIL_PASS";

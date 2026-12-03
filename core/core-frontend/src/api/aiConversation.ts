@@ -172,6 +172,7 @@ export interface AiSqlTableEvidence {
   }[]
 }
 export interface AiAssistanceResult {
+  candidateId?: string
   evidence?: AiSqlTableEvidence[] | null
   calcField?: AiCalcFieldSuggestion
   type: 'EXPLANATION' | 'SQL_SUGGESTION' | 'CALC_FIELD_SUGGESTION'
@@ -197,6 +198,7 @@ export interface AiConversationEvents {
   status: AiConversationExecution['status']
   cursor: number
   result?: AiAssistanceResult
+  suggestions?: AiAssistanceResult[]
   taskId?: string
   attemptId?: string
   attemptNumber?: number
@@ -300,12 +302,13 @@ export const checkSqlApplication = (
   execution: string,
   contextVersion: string,
   draftVersion: string,
-  targetResourceId?: string
+  targetResourceId?: string,
+  candidateId?: string
 ) =>
   data<AiAssistanceResult>(
     request.post({
       url: `/ai/conversations/${id}/executions/${execution}/check-application`,
-      data: { contextVersion, draftVersion, targetResourceId },
+      data: { contextVersion, draftVersion, targetResourceId, candidateId },
       handleErrorLocally: true
     })
   )
