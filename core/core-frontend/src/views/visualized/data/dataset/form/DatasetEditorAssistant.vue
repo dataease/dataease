@@ -517,15 +517,18 @@ watch(
 const calcScope = (draft?: AiCalcFieldDraft) => {
   if (!draft) return undefined
   const { allFields, ...dataset } = draft.dataset
-  return JSON.stringify([
-    draft.fieldId,
-    dataset,
-    allFields.map(field =>
-      field.id === draft.fieldId
-        ? { id: field.id, params: field.params, type: draft.preserveType ? field.deType : null }
-        : field
-    )
-  ])
+  return JSON.stringify(
+    [
+      draft.fieldId,
+      dataset,
+      allFields.map(field =>
+        field.id === draft.fieldId
+          ? { id: field.id, params: field.params, type: draft.preserveType ? field.deType : null }
+          : field
+      )
+    ],
+    (key, value) => (key === 'sqlOutputEvidence' ? undefined : value)
+  )
 }
 const checkedSuggestion = async (
   turn: Turn,

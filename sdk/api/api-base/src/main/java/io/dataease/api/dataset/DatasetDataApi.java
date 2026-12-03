@@ -29,6 +29,11 @@ public interface DatasetDataApi {
     @PostMapping("tableField")
     List<DatasetTableFieldDTO> tableField(@RequestBody DatasetTableDTO datasetTableDTO) throws Exception;
 
+    @Operation(summary = "获取自定义 SQL 节点输出字段")
+    @DePermit({"#p0.datasourceId+':read'"})
+    @PostMapping("sqlOutputFields")
+    SqlOutputFields sqlOutputFields(@RequestBody DatasetTableDTO datasetTableDTO) throws Exception;
+
     @Operation(summary = "SQL预览")
     @DePermit({"#p0.datasourceId+':read'"})
     @PostMapping("previewSql")

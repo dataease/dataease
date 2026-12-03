@@ -143,6 +143,7 @@ public final class ToolConversationRegression {
         var secondResourceAllowed = new AtomicBoolean(true);
         var readTargets = new CopyOnWriteArrayList<Long>();
         var sourceRevision = new AtomicLong(1);
+        var outputWorkspace = new AtomicReference<Long>();
         var toolEntered = new AtomicReference<CountDownLatch>(new CountDownLatch(1));
         var toolRelease = new AtomicReference<CountDownLatch>(new CountDownLatch(1));
         var transientMetadata = new AtomicInteger();
@@ -516,7 +517,8 @@ public final class ToolConversationRegression {
                     Long actor = V3UserUtil.getUid();
                     Long proxy = V3UserUtil.getProxy().isProxy() ? V3UserUtil.getProxy().getProxyOid() : null;
                     Long workspace = io.dataease.ai.security.identity.AiOwnerContext.organization(actor,
-                            proxy == null ? ConversationSocketRegression.workspace() : proxy);
+                            proxy == null ? ("calc-draft-output".equals(mode.get()) ? outputWorkspace.get()
+                                    : ConversationSocketRegression.workspace()) : proxy);
                     return new Identity(actor, workspace, proxy, access.mode());
                 }
             };
@@ -538,7 +540,9 @@ public final class ToolConversationRegression {
             sqlTools = new AiSqlTools(metadata);
             var scene = new AiSqlConversationScene(metadata, sqlTools);
             beans.addBean("scene", scene);
-            beans.addBean("calcField", calculated.scene(metadata));
+            var sqlOutputProof = new io.dataease.ai.tool.datasource.SqlOutputFieldProof(dialogueAccess, keys, metadata,
+                    new AiQueryDialect(calculated.engine(), null), JSON);
+            beans.addBean("calcField", calculated.scene(metadata, null, sqlOutputProof));
             var joinPaths = new ArrayList<>(List.of(DatasetSqlRelationRegression.buyer()));
             beans.addBean("datasetSql", new io.dataease.ai.scene.sql.AiDatasetSqlScene(metadata, new AiQueryDialect(calculated.engine(), null), new io.dataease.ai.tool.datasource.DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), DatasetSqlRelationRegression.registry(joinPaths)) {
                 @Override public Map<String, Object> historicalEvidence(Context context, HistoricalStep step, HistoricalFields fields) {
@@ -560,6 +564,23 @@ public final class ToolConversationRegression {
             }
             beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), config, policies, keys, transport, JSON, dialogueAccess));
             var mvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(manage)).build();
+            var fieldLookups = new AtomicInteger();
+            var fieldLookup = new io.dataease.dataset.manage.DatasetDataManage() {
+                @Override public List<io.dataease.extensions.datasource.dto.DatasetTableFieldDTO> getTableFields(DatasetTableDTO table) {
+                    fieldLookups.incrementAndGet();
+                    var field = new io.dataease.extensions.datasource.dto.DatasetTableFieldDTO();
+                    field.setOriginName("id");
+                    field.setName("id");
+                    field.setType("BIGINT");
+                    field.setDeExtractType(2);
+                    return List.of(field);
+                }
+            };
+            var fieldServer = new io.dataease.dataset.server.DatasetDataServer();
+            org.springframework.test.util.ReflectionTestUtils.setField(fieldServer, "datasetDataManage", fieldLookup);
+            org.springframework.test.util.ReflectionTestUtils.setField(fieldServer, "sqlOutputProof", sqlOutputProof);
+            calculated.verifyDraftOutput(mvc, MockMvcBuilders.standaloneSetup(fieldServer).build(), mode, sent, fieldLookups,
+                    sourceRevision, firstResourceAllowed, outputWorkspace);
             databaseVersions.verify(mvc, calculated, sent, sourceRevision, firstResourceAllowed);
             DatasetSqlBatchRegression.verify(mvc, mode, sent, reads, toolEntered, toolRelease);
             DatasetSqlBatchRegression.verifyBudget(mvc, config, mode, sent);
