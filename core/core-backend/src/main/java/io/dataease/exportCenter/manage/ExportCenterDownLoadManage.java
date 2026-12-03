@@ -244,7 +244,10 @@ public class ExportCenterDownLoadManage {
             exportTaskDTO.setExportFromName(coreDatasetGroupRepository.findById(exportTaskDTO.getExportFrom()).orElse(new CoreDatasetGroup()).getName());
         }
         if (exportTaskDTO.getExportFromType().equalsIgnoreCase("data_filling")) {
-            exportTaskDTO.setExportFromName(getDataFillingApi().get(exportTaskDTO.getExportFrom()).getName());
+            // Completion notifications run outside the filling request and its license context.
+            var params = JsonUtil.parseObject(exportTaskDTO.getParams(), new TypeReference<Map<String, Object>>() {});
+            String name = params == null ? null : Objects.toString(params.get("name"), null);
+            exportTaskDTO.setExportFromName(StringUtils.defaultIfBlank(name, exportTaskDTO.getFileName()));
         }
         if (exportTaskDTO.getExportFromType().equalsIgnoreCase("log")) {
             exportTaskDTO.setExportFromName("操作日志");
@@ -340,11 +343,15 @@ public class ExportCenterDownLoadManage {
         if (ObjectUtils.isEmpty(getDataFillingApi())) {
             return;
         }
-        exportTarget.createParentDirectory();
         Long uid = V3UserUtil.getUid();
         Long proxyOid = V3UserUtil.getProxy().getProxyOid();
         exportTaskExecutionService.submit(exportTarget.taskId(), () -> {
             try {
+                LicenseUtil.set(null);
+                if (!LicenseUtil.validate() || !LicenseUtil.licenseValid()) {
+                    throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+                }
+                exportTarget.createParentDirectory();
                 LocaleContextHolder.setLocale(parseLocale(request));
                 V3UserUtil.setUid(uid);
                 if (ObjectUtils.isNotEmpty(proxyOid) && proxyOid > 0) {
@@ -379,6 +386,7 @@ public class ExportCenterDownLoadManage {
                         updateExportTask(exportTarget.taskId(), "FAILED", null, e.getMessage(), null, null);
                     }
             } finally {
+                LicenseUtil.set(null);
                 LocaleContextHolder.resetLocaleContext();
                 V3UserUtil.clear();
             }

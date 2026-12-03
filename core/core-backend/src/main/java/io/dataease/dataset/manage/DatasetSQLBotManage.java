@@ -141,6 +141,7 @@ public class DatasetSQLBotManage {
     };
 
     private Map<Long, List<DataSetColumnPermissionsDTO>> getColPermission(List<Long> roleIds, boolean proxy) {
+        if (!io.dataease.license.utils.LicenseUtil.licenseValid()) return Collections.emptyMap();
         Long uid = V3UserUtil.getUid();
         ColumnPermissionsApi columnPermissionsApi = CommonBeanFactory.getBean(ColumnPermissionsApi.class);
         Objects.requireNonNull(columnPermissionsApi);
@@ -511,7 +512,7 @@ public class DatasetSQLBotManage {
     }
 
     private UserFormVO getUserEntity() {
-        if (rowPermissionsApi == null) {
+        if (!io.dataease.license.utils.LicenseUtil.licenseValid() || rowPermissionsApi == null) {
             return null;
         }
         return rowPermissionsApi.getUserById(V3UserUtil.getUid());

@@ -6,6 +6,8 @@ import tempfile
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--classpath-file', type=Path, required=True)
+parser.add_argument('--license-source', type=Path, default=None, help='matching SDK source checkout for shared identity policy')
+parser.add_argument('--only', nargs='+', choices=['Regression', 'SaveConflictRegression', 'RemoteFileRegression', 'GatewayRegression'], help='run selected independent regression mains')
 parser.add_argument('--xpack', action='store_true', help='Also compile/test the locally available private module')
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[2]
@@ -46,11 +48,17 @@ sources += [root / path for path in (
 )]
 tests = ['Regression', 'SaveConflictRegression', 'RemoteFileRegression']
 if args.xpack:
+    license_source = args.license_source or root.parent / 'dataease-license-sdk'
+    sources.append(license_source / 'src/main/java/io/dataease/license/utils/CommunityIdentityPolicy.java')
     manifest = root / 'de-xpack/tests/error-contract/sources.txt'
     if not manifest.is_file():
         raise SystemExit('Missing private regression source manifest; use the matching XPack revision')
     sources += [root / 'de-xpack' / path.strip() for path in manifest.read_text().splitlines() if path.strip()]
     tests.append('GatewayRegression')
+if args.only:
+    tests = [name for name in tests if name in args.only]
+    if not tests:
+        parser.error('Selected private regression requires --xpack')
 with tempfile.TemporaryDirectory(prefix='dataease-errors-') as directory:
     entries = [directory, str(root / 'core/core-backend/src/main/resources'),
                str(root / 'core/core-backend/target/classes')]
