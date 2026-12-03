@@ -1,12 +1,12 @@
 # 内置函数 · REGEXP_MATCHES 至 SYS_GET_FUNCTION_ARGUMENTS
 
-> 在 KingbaseES V8 查 内置函数 的参数、写法或返回结果时读。
+> 做字符串截取、按分隔符拆列、查字符位置与全部正则匹配，或核对本页其他内置函数时读。
 
 ### REGEXP_MATCHES
 
 `regexp_matches( source, pattern [,match_param])`
 
-示例 `SELECT regexp_matches('foobarbequebaz','ba.', 'g')`
+g 标志返回所有匹配。例如 `SELECT * FROM regexp_matches('a1a2','a[0-9]', 'g')` 返回两行文本数组，无匹配时为零行。集合函数放在数据集 SQL 中展开。
 
 ### REGEXP_REPLACE
 
@@ -206,9 +206,7 @@
 
 `strpos(expr1,expr2)`
 
-返回字符串。
-
-示例 `SELECT STRPOS('abcdefgb','de')`
+返回第一次匹配的整数位置，从 1 按字符计数。未找到返回 0；例如 `STRPOS('沪A沪','A')` 得 2，查找 'X' 得 0。
 
 ### STR_TO_DATE
 
@@ -244,7 +242,7 @@
 
 `substring(string [from int] [for int])`
 
-示例 `SELECT SUBSTRING('ABCDEFG',3,4) "Substring" FROM DUAL`
+按字符截取优先用 PostgreSQL 写法。`SUBSTRING('沪A' FROM 2 FOR 1)` 返回 A；计算字段可用 `SUBSTRING([工单代码], 1, 2)` 绑定文本字段。
 
 ### SUM
 

@@ -1,6 +1,6 @@
 # GaussDB TEXTLEN 与 PG_COLLATION_FOR
 
-> 核对文本字段的逻辑长度或分组、排序所用的字符序时读。
+> 核对文本字段的逻辑长度或分组、排序所用的排序规则时读。
 
 ### textlen
 

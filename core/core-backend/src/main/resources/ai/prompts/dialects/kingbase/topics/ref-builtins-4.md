@@ -1,6 +1,6 @@
 # 内置函数 · LOG10 至 REGEXP_MATCH
 
-> 在 KingbaseES V8 查 内置函数 的参数、写法或返回结果时读。
+> 查字节长度、子串位置、正则计数、正则首个匹配，或 LOG10 至 REGEXP_MATCH 的重载时读。
 
 ### LOG10
 
@@ -192,7 +192,7 @@
 
 `octet_length(string)`
 
-示例 `SELECT OCTET_LENGTH( 'abc '::text ) "LENGTH" FROM DUAL`
+UTF-8 下，`SELECT CHAR_LENGTH('沪A'), OCTET_LENGTH('沪A')` 分别得 2 个字符和 4 个字节。两个函数的 NULL 文本输入均返回 NULL。
 
 ### ORA_HASH
 
