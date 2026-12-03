@@ -2,7 +2,7 @@
 
 > 查询 KingbaseES V8 的 MySQL 兼容模式函数，包括周编号、时间戳与截取字符串时读。
 
-本篇记录 KingbaseES V8 在 MySQL 兼容模式下的原生 SQL。DataEase 单源默认按 PostgreSQL 生成。模式未知时可以按默认写法起草常规查询。使用模式专用函数前，核对实例版本和模式。计算字段以编辑器提供并可绑定校验的公式为准。
+本篇记录 KingbaseES V8 在 MySQL 兼容模式下的原生 SQL。DataEase 单源默认按 PostgreSQL 生成。已知是 MySQL 模式也优先使用 PostgreSQL 写法。PG 写法无法解决当前问题时，再核实版本与模式，考虑本篇的模式专用函数。计算字段以编辑器提供并可绑定校验的公式为准。
 
 ### MICROSECOND（MySQL模式）
 
