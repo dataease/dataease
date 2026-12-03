@@ -12,15 +12,17 @@
 | --- | --- |
 | `ext-intagg` | 保留。旧版兼容扩展需在当前库启用 intagg 1.1，聚合接受 integer，展开返回多行。17.12 实测实例列为可用但未安装。[intagg](https://www.postgresql.org/docs/17/intagg.html) |
 | `grouping` | 保留。聚合 FILTER、ROLLUP、CUBE、GROUP BY DISTINCT、GROUPING 位掩码和两种分位数同篇。最右键对应最低位。 |
-| `ref-aggregate-1` | 修订数组聚合示例，用聚合内 ORDER BY 保证数组顺序。全篇含保留 NULL 的 array_agg、任意非空值 any_value、布尔/位聚合及假设行排名。 |
-| `ref-aggregate-2` | 修订 GROUPING 示例，显式排列总计和明细。其他条目包括 JSON/JSONB 的严格聚合、重复键检查等不同签名。 |
+| `ref-aggregate-1` | 修订按序数组聚合示例。任意非空代表值 ANY_VALUE 从 16 起提供，支持 MIN 的输入可按业务需要选最小值。BIT_XOR 从 14 起提供。[16 发布说明](https://www.postgresql.org/docs/16/release-16.html) · [14 发布说明](https://www.postgresql.org/docs/14/release-14.html) |
+| `ref-aggregate-2` | 修订 GROUPING 排序。SQL/JSON 数组、对象聚合及 JSON/JSONB 的 strict、unique 系列从 16 起可用。旧版数组写法分别保留零行、全 NULL、混合输入的结果；对象另核对空键和重复键。[15 聚合函数](https://www.postgresql.org/docs/15/functions-aggregate.html) · [16 聚合函数](https://www.postgresql.org/docs/16/functions-aggregate.html) |
 | `ref-aggregate-3` | 修订中位数检索。连续分位可插值，离散分位选实际输入，另含多分位数组、多范围合并及假设行排名。 |
 | `ref-aggregate-4` | 修订数值线性预测与 NULL 边界。REGR 接受双精度数值对，REGR_COUNT 返回 bigint。还涵盖 SUM、STRING_AGG、样本和总体统计的多种类型。 |
 | `ref-aggregate-5` | 修订样本方差检索。VAR_SAMP 和 VARIANCE 至少需要两个非空数值，XMLAGG 另按聚合顺序连接非空 XML。 |
 | `ref-window` | 修订并列排名与计算字段适用位置。PG 的 LAG/LEAD 保留 NULL，默认参数在偏移越界时生效。其他两库的综合页另列不同的重载和兼容语法。 |
 | `window-frames` | 修订逐行累计、同值默认帧与 SQL 入口。GROUPS、带偏移的 RANGE、EXCLUDE 及 LAST_VALUE 全分区帧均属本篇范围。 |
 
-17.12 合成样本还核对了 JSON 聚合中普通版本保留 null、严格版本跳过 null。10 和 20 的连续中位数为 15，离散中位数为 10。一个非空观测的样本标准差为 NULL。
+在 PostgreSQL 9.6.24 和 17.12 上，旧版替代写法遇到零行返回 SQL NULL，遇到一行 SQL NULL 返回空数组，输入 7、NULL、9 时返回 [7, 9]。同一输入在 17.12 的 json_agg_strict 和 jsonb_agg_strict 得到相同的数组。普通 json_agg 保留输入的 null。9.6.24 的系统目录没有 any_value、bit_xor 或 json_agg_strict，15、16 的版本界线按上表的发行说明与函数目录核对。
+
+17.12 的其他合成样本中，10 和 20 的连续中位数为 15，离散中位数为 10。一个非空观测的样本标准差为 NULL。
 
 ## KingbaseES
 
