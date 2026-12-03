@@ -1,6 +1,6 @@
 # conditions · BETWEEN条件 至 逻辑条件
 
-> 在 KingbaseES V8 查 conditions 的参数、写法或返回结果时读。
+> 核对 NOT IN、EXISTS、BETWEEN、NULL 筛选及复合条件的三值逻辑时读。
 
 ### BETWEEN条件
 
@@ -24,7 +24,7 @@
 
 `{ expr [, expr ]... | [(] [expr [, expr ]] ...[)] }`
 
-`department_id！= 10 AND department_id！= 20 AND department_id！= null`
+`2 NOT IN (1, NULL)` 得未知，WHERE 会滤掉这一行。用 IS NULL 检查空值；排除已有匹配项时可按关联键使用 NOT EXISTS。
 
 示例 `SELECT * FROM employees WHERE job_id IN ('PU_CLERK','SH_CLERK') ORDER BY employee_id; SELECT * FROM employees WHERE salary IN (SELECT salary FROM employees WHERE department_id = 30) ORDER BY employee_id;`
 
@@ -42,7 +42,7 @@
 
 `1 = 1`
 
-`NVL(salary, 0) + NVL(salary + (salary*commission_pct, 0) > 25000)`
+`COALESCE(salary, 0) > 25000`
 
 ### 复合条件
 

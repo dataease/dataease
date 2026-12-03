@@ -580,7 +580,7 @@ query	查询结果排序	grammar-query	https://help.kingbase.com.cn/v8/developme
 query	递归查询求值	grammar-query	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/SQL_Queries_and_Subqueries.html#id29
 types	BFILE类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#bfile
 types	BIGINT数据类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#bigint
-types	BIGSERIAL类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#bigserial
+types	DOUBLE PRECISION（浮点小节原题 BIGSERIAL）	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#bigserial
 types	BIGSERIAL类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#id41
 types	BINARY_DOUBLE类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#binary-double
 types	BINARY_FLOAT类型	grammar-types-1	https://help.kingbase.com.cn/v8/development/sql-plsql/sql/datatype.html#binary-float

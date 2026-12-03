@@ -1,8 +1,8 @@
 # 空值、区间与比较谓词
 
-> 检查空值、边界或真值时读。
+> 空值比较、NULL 安全等值、行字段部分为空、区间边界或真值时读。
 
-BETWEEN 包含两端，SYMMETRIC 自动调整端点。IS [NOT] DISTINCT FROM 总产生真或假。IS TRUE/FALSE/UNKNOWN 区分 NULL。行值 IS NULL 同时考虑整行为 NULL 和各字段均为 NULL，混合字段有特殊真值。例如 `SELECT 8 BETWEEN SYMMETRIC 9 AND 4, NULL IS NOT DISTINCT FROM NULL` 得到 true、true。
+BETWEEN 包含两端，SYMMETRIC 自动调整端点。IS [NOT] DISTINCT FROM 总产生真或假。IS TRUE/FALSE/UNKNOWN 区分 NULL。行值 IS NULL 同时考虑整行为 NULL 和各字段均为 NULL，混合字段有特殊真值。对 ROW(1,NULL) 分别求 IS NULL 和 IS NOT NULL，结果均为假。例如 `SELECT 8 BETWEEN SYMMETRIC 9 AND 4, NULL IS NOT DISTINCT FROM NULL` 得到 true、true。
 
 ## between 与 is
 

@@ -1,6 +1,6 @@
 # 数学、随机数与三角函数 · factorial 至 sqrt
 
-> 计算绝对值、舍入、对数、分箱或三角函数时读。
+> 阶乘、最大公因数、最小公倍数、随机整数、平方根或数值舍入时读。
 
 整数除法向零截断，十进制比率先将一个操作数转 numeric。三角函数普通版本使用弧度，名称以 d 结尾的角度函数使用度。零除和定义域越界可报错。
 
@@ -169,7 +169,7 @@ gcd / lcm，分别求最大公因数、最小公倍数。
 
 ## random
 
-无参数取 [0,1) 均匀随机数。指定整型或 numeric 两端点时在闭区间内抽样。
+无参数取 [0,1) 均匀随机数。PostgreSQL 17 起支持用 integer、bigint 或 numeric 两端点在闭区间内抽样。版本未知时先核对重载；普通的无参 random() 返回 double precision。
 
 - `random() → double precision`
 - `random(min integer, max integer) → integer`
@@ -199,7 +199,7 @@ gcd / lcm，分别求最大公因数、最小公倍数。
 
 ## round
 
-取最近值。numeric 支持指定小数位，负位数取整到十、百位。
+取最近值。numeric 的半值向远离零的方向舍入；double precision 的半值依平台数学库而定，常见结果是就近取偶。numeric 支持指定小数位，负位数取整到十、百位。
 
 - `round(numeric) → numeric`
 - `round(double precision) → double precision`

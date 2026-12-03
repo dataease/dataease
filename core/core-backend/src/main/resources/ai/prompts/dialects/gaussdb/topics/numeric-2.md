@@ -130,5 +130,5 @@
 
 ### width_bucket
 
-- `width_bucket(op numeric, b1 numeric, b2 numeric, count int)` → int。按上下界和桶数或有序边界数组对值分桶。
-- `width_bucket(op dp, b1 dp, b2 dp, count int)` → int。按上下界和桶数或有序边界数组对值分桶。
+- `width_bucket(op numeric, b1 numeric, b2 numeric, count int)` → int。以给定上下界划分 count 个等宽桶，返回 op 所在的桶号。
+- `width_bucket(op dp, b1 dp, b2 dp, count int)` → int。以给定上下界划分 count 个等宽桶，返回 op 所在的桶号。
