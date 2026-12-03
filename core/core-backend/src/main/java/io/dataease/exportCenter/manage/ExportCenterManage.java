@@ -25,6 +25,7 @@ import io.dataease.exportCenter.dao.auto.mapper.CoreExportDownloadTaskRepository
 import io.dataease.exportCenter.dao.auto.mapper.CoreExportTaskRepository;
 import io.dataease.i18n.Translator;
 import io.dataease.license.config.XpackInteract;
+import io.dataease.license.utils.LicenseUtil;
 import io.dataease.log.DeLog;
 import io.dataease.model.ExportTaskDTO;
 import io.dataease.constant.XpackSettingConstants;
@@ -247,7 +248,12 @@ public class ExportCenterManage implements BaseExportApi {
         }
         if (exportTaskDTO.getExportFromType().equalsIgnoreCase("data_filling")) {
             List<String> fullName = new ArrayList<>();
-            getDataFillingApi().geFullName(Long.valueOf(exportTaskDTO.getExportFrom()), fullName);
+            if (LicenseUtil.licenseValid() && getDataFillingApi() != null) {
+                getDataFillingApi().geFullName(exportTaskDTO.getExportFrom(), fullName);
+            } else {
+                exportTaskDTO.setExportFromName(exportTaskDTO.getFileName());
+                return;
+            }
             Collections.reverse(fullName);
             List<String> finalFullName = fullName;
             exportTaskDTO.setExportFromName(String.join("/", finalFullName));

@@ -487,7 +487,7 @@ public class DatasetDataManage {
     }
 
     private UserFormVO getUserEntity() {
-        if (getRowPermissionsApi() == null) {
+        if (!io.dataease.license.utils.LicenseUtil.licenseValid() || getRowPermissionsApi() == null) {
             return null;
         }
         return getRowPermissionsApi().getUserById(V3UserUtil.getUid());

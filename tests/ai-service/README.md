@@ -85,10 +85,10 @@ Redis 主从异步复制发生故障切换时，不能承诺任何故障下的�
 登录认证完全复用 DE 原有机制，不增加登录流程。AI 使用后端统一能力判定：
 
 - 有效许可：保留已有菜单使用权、组织和代理资格校验；排队后的维护请求仍检查捕获身份。
-- 社区模式：涵盖未安装 XPack 的真实替补部署，以及已安装 XPack 但许可管理源明确返回无记录、无效或过期的环境。加载 XPack 时，通过内部 `checkAiCommunityAllowed` 复用原认证账号的管理员和有效状态检查，不读菜单矩阵或组织。纯替补部署必须确实存在替补认证，不能仅凭 uid=1 或缺失权限 Bean 放行。
+- 社区模式：涵盖未安装 XPack 的真实替补部署，以及已安装 XPack 但许可管理源明确返回无记录、无效或过期的环境。核心复用现有认证建立的内置 admin 身份（ID 为 1），不再调用 AI 专属 XPack 社区账号检查，也不读企业菜单矩阵或组织。拒绝匿名、分享身份、历史企业普通账号和代理身份。后台任务通过现有受信身份作用域恢复 admin；已受理问题的内部使用证明可跨线程传递，但不能覆盖另一登录用户。纯替补部署仍须由部署模式服务确认真实替补认证，不能仅凭权限 Bean 缺失推断为社区。
 - 状态未知、许可源异常或扩展缺失：拒绝操作，不能推断为社区。模式读取来自现有 `F2CLicManage`，不把工作线程空的 `LicenseUtil` / `CommunityUtils` ThreadLocal 当作许可状态。
 
-私有权限扩展仅实现公共身份校验和最小组织目录契约，不向主仓库复制实现。新社区校验和原 AI 校验/目录方法均排除许可证拦截；旧扩展未实现新契约时拒绝，不做异常降级。
+私有权限扩展仅实现公共身份校验和最小组织目录契约，不向主仓库复制实现。社区路径不依赖扩展的 AI 身份能力；旧社区检查契约保留兼容，其 XPack 入口不再排除许可证拦截。有有效许可证时仍要求企业 AI 授权能力明确允许；能力缺失或异常拒绝，不降级为社区。
 
 有效许可模式的 AI 配置授权能管理全局 AI 组织策略，因此内部目录返回全部真实组织的 ID、名称和父 ID；它不授予组织管理或业务数据权限。普通业务用户调用 AI 不需要配置菜单权，但其已注册功能必须校验当前资源、数据与行列权限。
 
@@ -296,10 +296,34 @@ These fixtures use synthetic identities and models, owned H2 and loopback ports.
 
 Migration 2.57 adds monotonic `usage_epoch` fences to global and organization AI policy. Only shutdown increments the affected epoch; capacity, recovery and retention changes preserve valid work. Model contexts and temporary sessions bind the current epoch. `/ai/availability` exposes only the current authenticated usage state and revision.
 
-The unmapped AI authorization SPI requires explicit `Boolean.TRUE` (`checkAiAllowed` / `checkAiCommunityAllowed`). Defaults, missing implementations and intercepted null results deny AI usage and configuration, not only the new audit endpoint. The adapter requires the new SDK common scope class; previous audit-only old-SDK compilation does not establish compatibility for it. Deploy the matching public SDK, extension adapter and core together; an old extension cannot silently authorize the new capability. `io.dataease.ai.security.identity.AiOwnerContext` owns the SDK identity state with a package-private installer used only by the verified server-owned identity scope. The old package and compatibility entry have been removed; SDK, core and extension consumers must be built and delivered together. Identity-scope regressions verify scoped readers, cleanup after exceptions and the absence of a public installer; private authorization regressions exercise the shared identity class and current cache rules. It cannot be selected by an HTTP argument/header and never grants permissions. Current account, real membership and resource authorization still apply before and after work; changing the current browser space does not rewrite a background owner.
+The licensed AI authorization SPI requires explicit `Boolean.TRUE` (`checkAiAllowed`). Defaults, missing implementations and intercepted null results deny licensed AI usage and configuration, not only the audit endpoint. Community access reuses the authenticated built-in admin in core and does not call `checkAiCommunityAllowed` or `checkAiCommunityAccess`; their SDK contracts remain for compatibility. The adapter requires the new SDK common scope class; previous audit-only old-SDK compilation does not establish compatibility for it. Deploy the matching public SDK, extension adapter and core together; an old extension cannot silently authorize the new capability. `io.dataease.ai.security.identity.AiOwnerContext` owns the SDK identity state with a package-private installer used only by the verified server-owned identity scope. The old package and compatibility entry have been removed; SDK, core and extension consumers must be built and delivered together. Identity-scope regressions verify scoped readers, cleanup after exceptions and the absence of a public installer; private authorization regressions exercise the shared identity class and current cache rules. It cannot be selected by an HTTP argument/header and never grants permissions. Current account, real membership and resource authorization still apply before and after work; changing the current browser space does not rewrite a background owner.
 
 ## 模型默认长度与截断提示回归
 
 `uv run python tests/ai-service/run.py --model-limits --ai-classpath <已解析的依赖类路径文件>` 验证默认跟随模型、0/64K/1M 设置、真实本机模型 HTTP 参数省略、普通/工具增量响应，以及与模型发送相关的配置权限、非法输入、版本冲突和旧客户端省略字段。2.62 为每次提问的模型请求上限补入默认值 12。回归也覆盖 2.59 修复 Hibernate 隐式 0 值后的配置保存前提。2.59 修复任务容量、重试等待和留存天数的不合法值；保留合法的 0 次重试、已有自定义长度及历史执行快照。`--conversation` 验证完整对话协议（含同步/增量截断专用错误），`--recovery-tools` 验证工具协议、实际模型请求次数、每次请求的输出上限，以及两个编辑器失败事件与授权审计的对应关系。设置 `AI_EDITOR_BUDGET_BROWSER=1` 后，该回归还会通过浏览器连接同一个隔离服务，检查请求次数耗尽和模型认证失败的页面提示。
 
 页面定向回归使用 `npm --prefix tests/browser test -- --config=playwright.ai-service.config.mjs --grep 'model length limits'`。正式 SQL 编辑器的截断提示由 `playwright.dataset-sql-assistant.config.cjs --grep 'truncated response'` 覆盖。
+
+## 社区 AI 身份分流回归（2026-12-02）
+
+社区 AI 使用与配置在核心复用已认证 admin，不调用 XPack 专属社区检查。以下定向入口均重新编译当前源码，使用合成许可证和身份、隔离 H2，不改变产品许可证或业务数据：
+
+```sh
+python3 tests/ai-service/run.py --identity-scope --xpack --ai-classpath /tmp/ai-dependencies
+python3 tests/ai-service/run.py --community --ai-classpath /tmp/ai-dependencies
+python3 tests/ai-service/run.py --task-contracts --xpack --ai-classpath /tmp/ai-dependencies
+```
+
+`--community` 验证 admin 使用系统默认模型、历史企业组织策略冻结、组织写入拒绝，以及普通账号、匿名、分享身份、代理不能复用 admin 模型。`--identity-scope` 验证真实替补部署、加载 XPack 但无有效许可证、未建立身份的线程拒绝、受信后台作用域与已受理问题跨线程、许可证源故障和身份清理。合成 XPack 社区检查一旦被调用立即抛出断言；企业授权仍要求显式允许。旧 SDK 社区方法保留兼容，但不再处于 XPack 许可证排除列表。
+
+未覆盖真实模型、完整产品浏览器联调、部署混淆产物及生产数据库。核心与 XPack 配套交付时先更新核心社区分流，再收紧旧 XPack 社区接口许可证边界；不自动提交或部署。
+
+本次结果：修改前身份专项触发 `community AI must not query XPack authorization`；修改后 identity-scope/xpack、community 模型专项及 task-contracts/xpack 均通过。扩展回归包含 SQL 静态边界 77 项断言、AI 基础回归 50 项断言，以及 SQL 助手实际 MVC 允许/拒绝、后台任务、本地合成模型请求和企业真实 H2 账号/角色/成员关系回归。未进行完整产品部署验证。
+
+## 社区 admin 与企业权限重点回归（2026-12-03）
+
+本轮重新编译当前源码，分别执行 `--identity-scope --xpack`、`--community`、`--task-contracts --xpack`。新增企业配置权限独立性断言：允许使用模型不授予配置菜单权限，配置拒绝不能降级为社区放行；恢复配置授权后允许。
+
+社区模型专项覆盖已认证 admin 成功调用系统默认模型，历史企业普通账号、匿名、分享凭证和代理身份拒绝；核心社区路径一旦调用 XPack 社区检查，夹具直接抛出断言。身份专项覆盖已受理问题跨线程、受信后台身份恢复、不同用户隔离、许可证变更及异常清理。企业扩展专项使用内存 H2 的真实账号、角色和成员关系检查，覆盖跨组织、代理范围、禁用账号及成员撤销；SQL 助手 MVC 另覆盖企业 READ 允许/拒绝和权限提供方缺失拒绝。
+
+这些是隔离回归，未登录产品环境、修改真实许可证或调用真实模型，不代表完整部署、网关和浏览器端到端验收。
