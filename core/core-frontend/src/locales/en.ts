@@ -300,6 +300,45 @@ export default {
     user: 'User',
     assistant: 'Assistant'
   },
+  ai_records: {
+    date: 'Call dates',
+    start_date: 'Start date',
+    end_date: 'End date',
+    query: 'Search',
+    reset: 'Reset',
+    loading: 'Loading call records…',
+    try_again: 'Retry',
+    empty: 'No call records are available for the selected dates',
+    list_failed: 'Could not load call records. Try again.',
+    summary_failed:
+      'This execution is unavailable. It may have expired or your permissions may have changed.',
+    summary: 'Execution summary',
+    execution_id: 'Execution ID',
+    task_id: 'Task ID',
+    attempt_number: 'Attempt number',
+    called_at: 'Call time',
+    started_at: 'Start time',
+    finished_at: 'End time',
+    actor: 'Caller',
+    workspace: 'Workspace',
+    feature: 'Feature',
+    resource: 'Resource',
+    model: 'Model',
+    status: 'Execution result',
+    duration: 'Duration',
+    actions: 'Actions',
+    detail: 'View details',
+    status_RUNNING: 'Running',
+    status_COMPLETED: 'Completed',
+    status_FAILED: 'Failed',
+    status_CANCELLED: 'Cancelled',
+    status_INTERRUPTED: 'Interrupted',
+    milliseconds: '{value} ms',
+    seconds: '{value} s',
+    feature_sql: 'Dataset SQL assistant',
+    feature_calc: 'Calculated field assistant',
+    feature_sql_demo: 'SQL assistant demo'
+  },
   ai_service: {
     failure_task_queue_full: 'The background task queue is full. Try again later.',
     failure_task_user_queue_full:
@@ -332,9 +371,6 @@ export default {
     recovery_initialDelayMillis: 'Initial wait (milliseconds)',
 
     records: 'Call records',
-    records_pending: 'Call records are coming soon',
-    records_description:
-      'AI service call records and execution details will be available here in a future update.',
     failure_historical_referenced:
       'Historical organization policies still reference this model. Remove those references when organization features are available.',
     historical_reference_text:

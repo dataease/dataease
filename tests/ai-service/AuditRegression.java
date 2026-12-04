@@ -97,9 +97,14 @@ public final class AuditRegression {
             beans.addBean("conversation", conversations);
             var decision = new java.util.concurrent.atomic.AtomicReference<Boolean>(true);
             var checkedTarget = new java.util.concurrent.atomic.AtomicReference<Long>();
+            var restriction = new java.util.concurrent.atomic.AtomicReference<Set<Long>>();
             var auth = (io.dataease.api.permissions.auth.api.InteractiveAuthApi) java.lang.reflect.Proxy.newProxyInstance(AuditRegression.class.getClassLoader(),
                     new Class[]{io.dataease.api.permissions.auth.api.InteractiveAuthApi.class}, (proxy, method, args) -> {
-                        if (method.getName().equals("checkAiAuditAccess")) { checkedTarget.set((Long) args[3]); return decision.get(); }
+                        if (method.getName().equals("checkAiAuditAccess")) {
+                            Long target = (Long) args[3];
+                            checkedTarget.set(target);
+                            return restriction.get() != null && target != null ? restriction.get().contains(target) : decision.get();
+                        }
                         if (method.isDefault()) return java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, args);
                         return null;
                     });
@@ -237,6 +242,16 @@ public final class AuditRegression {
             if (!"sql:11@v1".equals(evidence.path("resourceReference").asText())) throw new AssertionError("audit preserves actual authorized business resource, not a session lookup key");
             if (!evidence.path("taskId").equals(response.path("taskId")) || !evidence.path("attemptId").equals(response.path("attemptId"))
                     || evidence.path("entries").size() != 1 || !evidence.path("entries").get(0).path("usageJson").isNull()) throw new AssertionError("trusted attempt coordinates and unknown provider usage");
+            var list = mvc.perform(get("/ai/audit")).andReturn().getResponse();
+            if (list.getStatus() != 200) throw new AssertionError("Administrator can browse recent AI audit executions through HTTP");
+            var pageOfExecutions = json.readTree(list.getContentAsString());
+            if (!pageOfExecutions.path("items").findValuesAsText("executionId").contains(execution)
+                    || pageOfExecutions.toString().contains("audit-question"))
+                throw new AssertionError("Recent audit list must contain the actual attempt without request evidence: " + pageOfExecutions);
+            var summary = json.readTree(mvc.perform(get("/ai/audit/" + execution + "/summary")).andReturn().getResponse().getContentAsString());
+            if (!execution.equals(summary.path("executionId").asText()) || !"COMPLETED".equals(summary.path("status").asText())
+                    || !"sql:11@v1".equals(summary.path("resourceReference").asText()) || !summary.path("entries").isMissingNode())
+                throw new AssertionError("Execution summary contains contextual metadata without body evidence: " + summary);
             mvc.perform(delete("/ai/conversations/" + response.path("sessionId").asText()));
             if (mvc.perform(get("/ai/audit/" + execution)).andReturn().getResponse().getStatus() != 200) throw new AssertionError("closing a chat preserves audit without recovering chat");
             var off = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
@@ -244,6 +259,10 @@ public final class AuditRegression {
             off.put("impactToken", json.readTree(mvc.perform(get("/ai/settings/impact").param("defaultModelId", off.path("defaultModelId").asText()).param("enabled", "false")).andReturn().getResponse().getContentAsString()).path("token").asText());
             if (mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(off))).andReturn().getResponse().getStatus() != 200) throw new AssertionError("public AI shutdown accepted");
             if (mvc.perform(get("/ai/audit/" + execution)).andReturn().getResponse().getStatus() != 200) throw new AssertionError("AI shutdown must preserve independent authorized administrator audit detail");
+            var disabledList = json.readTree(mvc.perform(get("/ai/audit")).andReturn().getResponse().getContentAsString());
+            if (!disabledList.path("items").findValuesAsText("executionId").contains(execution)
+                    || mvc.perform(get("/ai/audit/" + execution + "/summary")).andReturn().getResponse().getStatus() != 200)
+                throw new AssertionError("AI shutdown must preserve authorized list and summary");
             var on = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
             on.put("expectedVersion", on.path("rowVersion").asLong()); on.put("enabled", true);
             if (mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(on))).andReturn().getResponse().getStatus() != 200) throw new AssertionError("public AI reopen accepted");
@@ -267,6 +286,18 @@ public final class AuditRegression {
             decision.set(false); denied(mvc, "/ai/audit/" + execution);
             decision.set(true);
             if (checkedTarget.get() != null) throw new AssertionError("audit authorization uses persisted global scope");
+            mode.set("normal");
+            String manualRetryPath = "/ai/conversations/" + partial.path("sessionId").asText() + "/executions/" + partialId + "/retry";
+            byte[] manualRetryBody = json.writeValueAsBytes(Map.of("retryKey", "audit-manual-retry", "expectedAttemptId", partial.path("attemptId").asText()));
+            var repeated = json.readTree(mvc.perform(post(manualRetryPath).contentType("application/json").content(manualRetryBody)).andReturn().getResponse().getContentAsString());
+            var replay = json.readTree(mvc.perform(post(manualRetryPath).contentType("application/json").content(manualRetryBody)).andReturn().getResponse().getContentAsString());
+            await(mvc, json, repeated, "COMPLETED");
+            var attemptIds = json.readTree(mvc.perform(get("/ai/audit")).andReturn().getResponse().getContentAsString()).path("items").findValuesAsText("executionId");
+            String repeatedId = repeated.path("executionId").asText();
+            if (partialId.equals(repeatedId) || !repeated.path("executionId").equals(replay.path("executionId"))
+                    || Collections.frequency(attemptIds, partialId) != 1 || Collections.frequency(attemptIds, repeatedId) != 1)
+                throw new AssertionError("Manual retry adds one audit row and idempotent replay preserves its execution");
+            System.out.println("PASS AI audit distinguishes a manual retry and its idempotent replay through HTTP");
             failures.set(1); mode.set("normal");
             var retry = invoke(mvc, json, "audit-retry"); await(mvc, json, retry, "COMPLETED");
             var retried = json.readTree(mvc.perform(get("/ai/audit/" + retry.path("executionId").asText())).andReturn().getResponse().getContentAsString());
@@ -306,6 +337,8 @@ public final class AuditRegression {
             var invalid = invoke(mvc, json, "audit-invalid-protocol"); await(mvc, json, invalid, "FAILED");
             var invalidAudit = json.readTree(mvc.perform(get("/ai/audit/" + invalid.path("executionId").asText())).andReturn().getResponse().getContentAsString());
             if (!invalidAudit.toString().contains("invalid-private-payload") || invalidAudit.toString().contains("synthetic-audit-secret")) throw new AssertionError("invalid upstream protocol body is preserved safely as incomplete evidence");
+
+            verifyAuditPage(mvc, json, jdbc, decision, restriction);
             mode.set("normal");
             jdbc.execute("drop table core_ai_audit_entry");
             var degraded = invoke(mvc, json, "audit-degraded"); await(mvc, json, degraded, "COMPLETED");
@@ -323,6 +356,47 @@ public final class AuditRegression {
             audit.close();
             System.out.println("PASS AI public HTTP actual execution input/output, unknown usage, partial failure and persistent audit after chat close");
         } finally { releasePartial.countDown(); transport.close(); server.stop(0); }
+    }
+    private static void verifyAuditPage(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json, JdbcTemplate jdbc,
+            java.util.concurrent.atomic.AtomicReference<Boolean> decision,
+            java.util.concurrent.atomic.AtomicReference<Set<Long>> restriction) throws Exception {
+        long now = System.currentTimeMillis();
+        long old = now - java.time.Duration.ofDays(14).toMillis();
+        long expires = now + 60_000;
+        insertExecution(jdbc, "audit-page-a", 29L, old, expires);
+        insertExecution(jdbc, "audit-page-b", 29L, old, expires);
+        insertExecution(jdbc, "audit-page-other", 30L, old, expires);
+        insertExecution(jdbc, "audit-page-expired", 29L, old, now - 1);
+        restriction.set(Set.of(29L));
+        var recent = json.readTree(mvc.perform(get("/ai/audit")).andReturn().getResponse().getContentAsString());
+        if (recent.path("items").findValuesAsText("executionId").stream().anyMatch(id -> id.startsWith("audit-page-")))
+            throw new AssertionError("Default week includes an older execution: " + recent);
+
+        for (int page = 1; page <= 2; page++) {
+            var response = mvc.perform(get("/ai/audit").param("page", String.valueOf(page)).param("pageSize", "1")
+                    .param("startedFrom", String.valueOf(old)).param("startedBefore", String.valueOf(old + 1))).andReturn().getResponse();
+            var result = json.readTree(response.getContentAsString());
+            String expected = page == 1 ? "audit-page-b" : "audit-page-a";
+            if (result.path("total").asLong(-1) != 2 || !expected.equals(result.at("/items/0/executionId").asText()))
+                throw new AssertionError("Pagination must use stable order and count only authorized, retained items: " + result);
+        }
+        denied(mvc, "/ai/audit/audit-page-other/summary");
+        denied(mvc, "/ai/audit/audit-page-expired/summary");
+        restriction.set(Set.of());
+        denied(mvc, "/ai/audit/audit-page-a/summary");
+        var revoked = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(old))
+                .param("startedBefore", String.valueOf(old + 1))).andReturn().getResponse().getContentAsString());
+        if (revoked.path("total").asLong(-1) != 0 || !revoked.path("items").isEmpty())
+            throw new AssertionError("Revoked organization must disappear from results and total: " + revoked);
+        decision.set(false);
+        denied(mvc, "/ai/audit");
+        decision.set(true);
+        restriction.set(null);
+        System.out.println("PASS AI audit dates, stable pagination, scope, revocation and retention through HTTP");
+    }
+    private static void insertExecution(JdbcTemplate jdbc, String execution, Long organization, long start, long expires) {
+        jdbc.update("insert into core_ai_audit_execution (id,organization_id,started_at,finished_at,retention_expires_at,status,last_sequence) values (?,?,?,?,?,'COMPLETED',0)",
+                execution, organization, start, start + 1, expires);
     }
     private static com.fasterxml.jackson.databind.JsonNode invoke(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json, String editor) throws Exception {
         return json.readTree(mvc.perform(post("/ai/conversations/capabilities/sql.assist").contentType("application/json")
