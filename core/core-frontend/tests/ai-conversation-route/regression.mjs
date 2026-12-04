@@ -490,7 +490,16 @@ test('a lost acknowledgement is recovered by HTTP with the same key and no autho
     undefined,
     config => {
       if (!config.url.endsWith('/executions')) return { data: {} }
-      if (++checks < 3) throw new errors.DataEaseError({ status: 503, headers: {} })
+      const failure = [
+        [503, undefined],
+        [500, 'i18n_error_internal'],
+        [404, 'i18n_error_not_found'],
+        [504, 'gateway_timeout']
+      ][checks++]
+      if (failure) {
+        const [status, messageKey] = failure
+        throw new errors.DataEaseError({ status, data: { messageKey }, headers: {} })
+      }
       return { data: { executionId: 'original' } }
     }
   )
@@ -519,12 +528,39 @@ test('a lost acknowledgement is recovered by HTTP with the same key and no autho
       [
         ['same', 'first'],
         ['same', undefined],
+        ['same', undefined],
+        ['same', undefined],
         ['same', undefined]
       ]
     )
   } finally {
     sql.close()
   }
+})
+
+test('an explicit editor end terminates same-key reconciliation', async () => {
+  const { submit } = page('https://example.invalid/')
+  const ended = new errors.DataEaseError({
+    status: 404,
+    data: { messageKey: 'i18n_ai_editor_ended' },
+    headers: {}
+  })
+  const subscriptions = []
+  await assert.rejects(
+    submit(
+      { subscription: 'first' },
+      async subscription => {
+        subscriptions.push(subscription)
+        if (subscriptions.length === 1) throw new errors.DataEaseError({ status: 502, headers: {} })
+        if (subscriptions.length === 2) throw ended
+        throw new Error('must not retry a confirmed end')
+      },
+      new AbortController().signal,
+      () => undefined
+    ),
+    error => error === ended
+  )
+  assert.deepEqual(subscriptions, ['first', undefined])
 })
 
 test('a missing retry is unconfirmed until a replacement binding excludes a late original admission', async () => {
