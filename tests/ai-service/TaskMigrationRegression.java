@@ -199,8 +199,8 @@ public final class TaskMigrationRegression {
             if (jdbc.queryForObject("select count(*) from de_standalone_version", Integer.class) != installedRecords
                     || jdbc.queryForObject("select count(*) from core_ai_task_attempt where id = 1", Integer.class) != 1) throw new AssertionError("repeat startup must preserve task and migration records");
             if ("2.44".equals(installedVersion)) {
-                // Restore the historical version numbers; version 2.62 did not exist on that branch.
-                jdbc.update("delete from de_standalone_version where version='2.62'");
+                // Restore the historical version numbers and remove migration records the old branch cannot have.
+                jdbc.update("delete from de_standalone_version where version in ('2.62','2.65','2.66')");
                 for (int minor = 45; minor <= 61; minor++) {
                     String oldVersion = "2." + (minor - 1);
                     jdbc.update("update de_standalone_version set version=?, script=? where version=?",
