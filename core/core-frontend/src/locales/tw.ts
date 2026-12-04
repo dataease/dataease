@@ -430,6 +430,8 @@ export default {
     close: '關閉',
     refresh: '重試',
     total: '共 {count} 條',
+    add_before_enabling: '請先新增模型，再開啟 AI 服務。',
+    no_model_available: '目前沒有模型可供呼叫。',
     no_models: '暫無模型',
     load_failed: '加載失敗，請重試。',
     discard_title: '放棄未保存的修改？',

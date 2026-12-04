@@ -35,6 +35,7 @@ const settings = ref<AiSettings>()
 const models = ref<AiModel[]>([])
 const options = ref<AiModel[]>([])
 const total = ref(0)
+const hasModels = ref<boolean>()
 const search = ref('')
 const page = ref(1)
 const size = ref(10)
@@ -53,6 +54,7 @@ const loadOptions = async (query = '') => {
   const current = ++optionsGeneration
   const context = queryGeneration
   const result = await getAiModels(query, 1, 50)
+  if (!query && context === queryGeneration) hasModels.value = result.total > 0
   const list = result.items
   if (
     settings.value?.defaultModelId &&
@@ -186,7 +188,10 @@ const changeSettings = async (next: AiSettings, mode: 'default' | 'enabled') => 
       ElMessage.success(tr(clearDefault ? 'default_cleared' : 'default_updated'))
     await load()
   } catch (error) {
-    if (mode !== 'default') throw error
+    if (mode === 'enabled') {
+      if (submitted) await load()
+      return
+    }
     // 业务错误及 HTTP 失败沿用统一拦截器；补齐无响应的网络失败，避免重复弹出。
     if (mode === 'default' && typeof error !== 'string') {
       const response = (error as { response?: unknown } | null)?.response
@@ -327,6 +332,7 @@ watch(
     loading.value = false
     editor.value = false
     settings.value = undefined
+    hasModels.value = undefined
     models.value = []
     options.value = []
   }
@@ -345,7 +351,7 @@ onMounted(load)
           <span>{{ tr('service') }}</span
           ><el-switch
             :model-value="settings.enabled"
-            :disabled="busy"
+            :disabled="busy || loading || failed || (!settings.enabled && !hasModels)"
             :aria-label="tr('service')"
             @change="toggleService"
           />
@@ -361,6 +367,12 @@ onMounted(load)
       v-if="settings && settings.runtimeState !== 'ACTIVE'"
       :title="tr('runtime_pending')"
       type="warning"
+      :closable="false"
+    />
+    <el-alert
+      v-if="tab === 'models' && !failed && !loading && hasModels === false"
+      :title="tr(settings?.enabled ? 'no_model_available' : 'add_before_enabling')"
+      type="info"
       :closable="false"
     />
     <div v-if="failed" class="ai-error" role="alert">

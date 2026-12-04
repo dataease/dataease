@@ -430,6 +430,8 @@ export default {
     close: '关闭',
     refresh: '重试',
     total: '共 {count} 条',
+    add_before_enabling: '请先添加模型，再开启 AI 服务。',
+    no_model_available: '当前没有模型可供调用。',
     no_models: '暂无模型',
     load_failed: '加载失败，请重试。',
     discard_title: '放弃未保存的修改？',

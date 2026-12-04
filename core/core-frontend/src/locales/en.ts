@@ -483,6 +483,8 @@ export default {
     close: 'Close',
     refresh: 'Retry',
     total: '{count} items',
+    add_before_enabling: 'Add a model before enabling the AI service.',
+    no_model_available: 'No models are available for AI requests.',
     no_models: 'No models',
     load_failed: 'Unable to load. Please retry.',
     discard_title: 'Discard unsaved changes?',

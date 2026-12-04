@@ -1051,6 +1051,64 @@ test('默认模型已保存但运行策略未生效时只提示待生效', async
   await expect(page.locator('.ed-message--success')).toHaveCount(0)
 })
 
+test('零模型阻止开启，历史开启仍可关闭', async ({ page }) => {
+  state.models = []
+  state.settings.defaultModelId = null
+  await page.reload()
+  const master = page.getByRole('switch', { name: 'AI 服务', exact: true })
+  await expect(page.getByText('当前没有模型可供调用。')).toBeVisible()
+  await expect(master).toBeChecked()
+  await page.locator('.ai-master-switch .ed-switch').click()
+  await page.getByRole('button', { name: '关闭服务', exact: true }).click()
+  await expect(master).not.toBeChecked()
+  await expect(master).toBeDisabled()
+  await expect(page.getByText('请先添加模型，再开启 AI 服务。')).toBeVisible()
+  const dialog = await openNew(page)
+  await dialog.getByPlaceholder('例如：通用分析模型').fill('新模型')
+  await dialog.getByRole('button', { name: '手动输入', exact: true }).click()
+  await dialog.getByPlaceholder('请输入模型标识').fill('new-model')
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(master).toBeEnabled()
+  const search = page.getByPlaceholder('搜索模型名称或标识')
+  await search.fill('no-match')
+  await search.press('Enter')
+  await expect(page.getByText('暂无模型', { exact: true })).toBeVisible()
+  await page.locator('.ai-master-switch .ed-switch').click()
+  await expect(master).toBeChecked()
+})
+
+test('开启被服务端拒绝后重新读取设置和模型状态', async ({ page }) => {
+  state.settings.enabled = false
+  state.settings.defaultModelId = null
+  await page.reload()
+  const master = page.getByRole('switch', { name: 'AI 服务', exact: true })
+  await expect(master).toBeEnabled()
+  await page.route('**/fixture-api/ai/settings', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    state.models = []
+    await route.fulfill({ status: 409, json: {} })
+  })
+  await page.locator('.ai-master-switch .ed-switch').click()
+  await expect(master).toBeDisabled()
+  await expect(master).not.toBeChecked()
+  await expect(page.getByText('请先添加模型，再开启 AI 服务。')).toBeVisible()
+})
+
+test('开启成功但响应丢失时按服务端状态回显', async ({ page }) => {
+  state.settings.enabled = false
+  await page.reload()
+  const master = page.getByRole('switch', { name: 'AI 服务', exact: true })
+  await expect(master).toBeEnabled()
+  await page.route('**/fixture-api/ai/settings', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    state.settings.enabled = true
+    await route.abort('failed')
+  })
+  await page.locator('.ai-master-switch .ed-switch').click()
+  await expect(master).toBeChecked()
+  await expect(master).toBeEnabled()
+})
+
 test('关闭 AI 服务弹窗对齐原型，取消不提交、确认保留配置', async ({ page }) => {
   const master = page.locator('.ai-master-switch .ed-switch')
   await master.click()

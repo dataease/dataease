@@ -66,8 +66,23 @@ public class Regression {
         c.setName(model.name()); c.setProvider(model.provider()); c.setBaseUrl(model.baseUrl());
         c.setModelIdentifier(model.modelIdentifier()); return c;
     }
+    private static SettingsChange enableService(AiConfigurationManage manage) {
+        return new SettingsChange(manage.setting().getRowVersion(), true, null, false, 60, 30000, 4096, 5, 2, null);
+    }
+    private static void rejectsEmptyEnable(AiConfigurationManage manage) {
+        var change = enableService(manage);
+        try {
+            manage.saveSettings(change);
+            throw new AssertionError("enabled service with no live model");
+        } catch (AiErrors.Failure failure) {
+            check("model_required".equals(failure.safeCode()), "empty enable returns model guidance");
+        }
+        var after = manage.setting();
+        check(!after.getEnabled() && change.expectedVersion().equals(after.getRowVersion()), "failed enable rolls back");
+    }
     private static void modelSave(AiConfigurationManage manage, CoreAiModelRepository models, AiSecrets keys,
                                   AiAccess access, java.util.concurrent.atomic.AtomicBoolean permitted, Candidate c) {
+        rejectsEmptyEnable(manage);
         c.setApiKey(""); rejects(() -> manage.save(c, true), "new model requires key");
         c.setApiKey("synthetic-key"); c.setBaseUrl("https://mock.invalid/v1?query=synthetic");
         rejects(() -> new AiOutboundPolicy().normalize(c.getBaseUrl()), "invalid address rejected without testing");
@@ -76,6 +91,10 @@ public class Regression {
         permitted.set(false);
         try { rejects(() -> manage.save(c, true), "unauthorized save denied"); } finally { permitted.set(true); }
         Model saved = manage.save(c, true);
+        permitted.set(false);
+        try { rejects(() -> manage.saveSettings(enableService(manage)), "enable requires configuration permission"); }
+        finally { permitted.set(true); }
+        check(manage.saveSettings(enableService(manage)).enabled(), "untested model permits global enable");
         check(!saved.validated() && "UNTESTED".equals(saved.lastTestStatus()) && saved.lastTestTime() == null, "save without test does not claim success");
         check("synthetic-key".equals(keys.decrypt(models.findById(saved.id()).orElseThrow().getKeyEnvelope(), saved.id())), "untested key encrypted");
         rejects(() -> manage.available(saved.id()), "untested model unavailable");
@@ -121,6 +140,11 @@ public class Regression {
         rejects(() -> manage.save(c, true), "expired supplied test proof rejected"); c.setTestProof(null);
         c.setDraftHandle(keys.sign("draft", Map.of("actor", "other-identity", "id", draft.id()), 600000));
         rejects(() -> manage.save(c, true), "draft identity binding retained");
+        manage.action(newKey.id(), new ModelAction(newKey.rowVersion(), null, null), true);
+        check(manage.saveSettings(enableService(manage)).enabled(), "last deletion preserves enabled settings");
+        var off = manage.impact("SETTINGS", "null:false");
+        manage.saveSettings(new SettingsChange(manage.setting().getRowVersion(), false, null, false, 60, 30000, 4096, 5, 2, off.token()));
+        rejectsEmptyEnable(manage);
         System.out.println("PASS model-save regression " + checks + " assertions (isolated H2, no model requests)");
     }
     private static void crypto() {
