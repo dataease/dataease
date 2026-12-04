@@ -15,8 +15,15 @@ import AiAuditSummaryDrawer from './AiAuditSummaryDrawer.vue'
 import { useAuditLabels } from './auditLabels'
 
 const { t } = useI18n()
-const { formatTime, formatDuration, statusLabel, statusType, featureLabel, missing } =
-  useAuditLabels()
+const {
+  formatTime,
+  formatDuration,
+  formatTokenUsage,
+  statusLabel,
+  statusType,
+  featureLabel,
+  missing
+} = useAuditLabels()
 const tr = (key: string) => t(`ai_records.${key}`)
 
 type DateRange = [Date, Date]
@@ -48,8 +55,8 @@ const filters = ref<AiAuditFilterValues>({})
 const appliedFilters = shallowRef<AiAuditFilterValues>({})
 const options = shallowRef(emptyOptions)
 const sorting = shallowRef<AuditSort>(defaultSort)
-const dateRange = ref<DateRange>(recentWeek())
-const appliedDates = shallowRef(dateBounds(dateRange.value))
+const dateRange = ref<DateRange | null>(recentWeek())
+const appliedDates = shallowRef(dateBounds(dateRange.value ?? recentWeek()))
 const page = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
@@ -96,7 +103,7 @@ const load = async () => {
 }
 
 const query = () => {
-  appliedDates.value = dateBounds(dateRange.value)
+  appliedDates.value = dateBounds((dateRange.value ??= recentWeek()))
   appliedFilters.value = { ...filters.value }
   page.value = 1
   void load()
@@ -245,6 +252,9 @@ onBeforeUnmount(() => request?.abort())
             :sort-orders="['ascending', 'descending']"
           >
             <template #default="{ row }">{{ formatDuration(row) }}</template>
+          </el-table-column>
+          <el-table-column :label="tr('tokens')" min-width="115" show-overflow-tooltip>
+            <template #default="{ row }">{{ formatTokenUsage(row.tokenUsage) }}</template>
           </el-table-column>
           <el-table-column :label="tr('actions')" width="110" fixed="right">
             <template #default="{ row }">
