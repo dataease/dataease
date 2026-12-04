@@ -77,6 +77,38 @@ public final class ConversationSocketRegression {
         }
     }
 
+    /** History fixtures drive one real editor at a time, including its authenticated STOMP binding. */
+    static class ConnectedEditorHttp extends EditorHttp implements AutoCloseable {
+        private final WebSocketStompClient sockets = new WebSocketStompClient(new StandardWebSocketClient());
+        private Tab editor;
+
+        ConnectedEditorHttp() {
+            sockets.setMessageConverter(new MappingJackson2MessageConverter());
+        }
+
+        @Override JsonNode ok(String method, String path, Object body) throws Exception {
+            if ("POST".equals(method) && path.endsWith("/conversations")) {
+                if (editor == null || !json.valueToTree(body).hasNonNull("previousSessionId")) {
+                    if (editor != null) editor.close();
+                    editor = Tab.editor(URI.create(path).getPort(), sockets, "writer");
+                }
+                var session = super.ok(method, path, body);
+                editor.bind(path + "/" + session.path("sessionId").asText(), session.path("editorId").asText(), true);
+                return session;
+            }
+            if ("POST".equals(method) && (path.endsWith("/executions") || path.endsWith("/turns") || path.endsWith("/retry"))) {
+                com.fasterxml.jackson.databind.node.ObjectNode request = json.valueToTree(body);
+                body = request.put("subscription", editor.challenge);
+            }
+            return super.ok(method, path, body);
+        }
+
+        @Override public void close() {
+            if (editor != null) editor.close();
+            sockets.stop();
+        }
+    }
+
     static Long actor(String token) {
         return "writer".equals(token) ? 1L : "other".equals(token) ? 2L : null;
     }
