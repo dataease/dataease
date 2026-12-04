@@ -202,6 +202,7 @@ def main():
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiAuditInit.java',
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiRetentionInit.java',
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiAuditRecoveryInit.java',
+            'core/core-backend/src/main/java/io/dataease/listener/sql/AiAuditEvidenceInit.java',
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiSettingsDefaultsInit.java',
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiModelRequestLimitInit.java',
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiTaskDeliveryInit.java',

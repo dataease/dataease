@@ -9,6 +9,7 @@ import io.dataease.ai.engine.runtime.AiAdmission;
 import io.dataease.ai.engine.runtime.AiOutboundPolicy;
 import io.dataease.ai.engine.runtime.AiRuntimeManage;
 import io.dataease.ai.engine.runtime.AiTransport;
+import io.dataease.ai.engine.runtime.AiToolProtocol;
 import io.dataease.ai.security.credential.AiSecrets;
 import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.security.identity.AiDeploymentMode;
@@ -47,7 +48,7 @@ public final class AuditRegression {
         var received = new java.util.concurrent.CountDownLatch(1);
         var allowResponse = new java.util.concurrent.CountDownLatch(1);
         server.createContext("/v1/chat/completions", exchange -> {
-            exchange.getRequestBody().readAllBytes(); sends.incrementAndGet();
+            var request = json.readTree(exchange.getRequestBody()); sends.incrementAndGet();
             if ("held-audit-write".equals(mode.get())) {
                 received.countDown();
                 waitFor(allowResponse);
@@ -58,6 +59,13 @@ public final class AuditRegression {
                 try { exchange.getResponseBody().write(body); } finally { exchange.close(); } return;
             }
             String body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"internal-process\",\"content\":\"audit-answer\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+            if ("tool".equals(mode.get())) {
+                var messages = request.path("messages");
+                if (!"tool".equals(messages.path(messages.size() - 1).path("role").asText())) {
+                    body = ToolConversationRegression.call("audit-tool-result", "read_synthetic", "{}") + "data: [DONE]\n\n";
+                }
+                body = body.replace("data: [DONE]", "data: {\"choices\":[],\"usage\":{\"total_tokens\":5}}\n\ndata: [DONE]");
+            }
             if ("partial".equals(mode.get())) body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"unfinished-private\"},\"finish_reason\":null}]}\n\n";
             if ("usage".equals(mode.get())) body = body.replace("data: [DONE]", "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,\"total_tokens\":10}}\n\ndata: [DONE]");
             if ("slow".equals(mode.get())) body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"cancelled-partial\"},\"finish_reason\":null}]}\n\n";
@@ -86,6 +94,12 @@ public final class AuditRegression {
                 public List<Resource> resources() { return List.of(new Resource("11", "Synthetic")); }
                 public Context resolve(String id, String sql) { return new Context(id, "Synthetic", "v1", "trusted-context:" + sql); }
                 public void authorize(Context context) { }
+                public List<AiToolProtocol.Definition> tools() {
+                    return List.of(new AiToolProtocol.Definition("read_synthetic", "Read a synthetic business result", Map.of()));
+                }
+                public String execute(Context context, String name, Map<String, String> arguments) {
+                    return "{\"status\":\"INVALID\",\"code\":\"audit-invalid-input\"}";
+                }
             };
             var beans = new StaticListableBeanFactory(); beans.addBean("scene", scene);
             beans.addBean("nativeAudit", new AiFeature() {
@@ -298,14 +312,39 @@ public final class AuditRegression {
                     || Collections.frequency(attemptIds, partialId) != 1 || Collections.frequency(attemptIds, repeatedId) != 1)
                 throw new AssertionError("Manual retry adds one audit row and idempotent replay preserves its execution");
             System.out.println("PASS AI audit distinguishes a manual retry and its idempotent replay through HTTP");
-            failures.set(1); mode.set("normal");
+            failures.set(1); mode.set("tool");
             var retry = invoke(mvc, json, "audit-retry"); await(mvc, json, retry, "COMPLETED");
             var retried = json.readTree(mvc.perform(get("/ai/audit/" + retry.path("executionId").asText())).andReturn().getResponse().getContentAsString());
-            if (retried.path("entries").size() != 2 || !retried.path("entries").get(0).path("responseBody").asText().contains("retry-failure-body"))
+            if (retried.path("entries").size() != 4 || !retried.path("entries").get(0).path("responseBody").asText().contains("retry-failure-body"))
                 throw new AssertionError("each real technical resend preserves its intermediate upstream failure body");
             var first = retried.path("entries").get(0); var second = retried.path("entries").get(1);
             if (!first.path("stepId").equals(second.path("stepId")) || !first.path("id").equals(second.path("previousEntryId")) || retried.toString().contains("synthetic-audit-secret"))
                 throw new AssertionError("technical sends share the logical step, predecessor and credential redaction");
+            String retryPath = "/ai/audit/" + retry.path("executionId").asText();
+            var retrySteps = json.readTree(mvc.perform(get(retryPath + "/entries")).andReturn().getResponse().getContentAsString());
+            if (retrySteps.path("total").asInt() != 4 || !"MODEL".equals(retrySteps.at("/items/0/kind").asText())
+                    || !"provider_unavailable".equals(retrySteps.at("/items/0/errorCode").asText())
+                    || !retrySteps.at("/items/0/id").equals(retrySteps.at("/items/1/previousEntryId"))
+                    || !"provider_unavailable".equals(retrySteps.at("/items/1/recoveryReason").asText())
+                    || !"TOOL".equals(retrySteps.at("/items/2/kind").asText())
+                    || !"read_synthetic".equals(retrySteps.at("/items/2/toolName").asText())
+                    || !retrySteps.at("/items/2/validationFailed").asBoolean()
+                    || !"MODEL".equals(retrySteps.at("/items/3/kind").asText())
+                    || retrySteps.toString().contains("requestBody") || retrySteps.toString().contains("responseBody"))
+                throw new AssertionError("entries metadata must order actual model, retry and validation calls: " + retrySteps);
+            var toolBodies = json.readTree(mvc.perform(get(retryPath + "/entries/" + retrySteps.at("/items/2/id").asText())).andReturn().getResponse().getContentAsString());
+            var legacyTool = retried.at("/entries/2");
+            if (!toolBodies.path("requestBody").equals(legacyTool.path("requestBody"))
+                    || !toolBodies.path("responseBody").equals(legacyTool.path("responseBody"))
+                    || !toolBodies.path("responseBody").asText().contains("audit-invalid-input"))
+                throw new AssertionError("lazy tool evidence must be identical to retained evidence");
+            var retrySummary = json.readTree(mvc.perform(get(retryPath + "/summary")).andReturn().getResponse().getContentAsString());
+            if (retrySummary.path("durationMillis").asLong(-1) != retrySummary.path("finishedAt").asLong() - retrySummary.path("startedAt").asLong()
+                    || !"PARTIAL".equals(retrySummary.at("/tokenUsage/coverage").asText())
+                    || retrySummary.at("/tokenUsage/totalTokens").asLong(-1) != 10
+                    || retrySummary.at("/tokenUsage/modelRequests").asInt(-1) != 3)
+                throw new AssertionError("usage must aggregate actual reports and preserve failed attempts with unknown use: " + retrySummary);
+
             mode.set("echo");
             var echo = invoke(mvc, json, "audit-echo"); await(mvc, json, echo, "COMPLETED");
             var echoEvidence = json.readTree(mvc.perform(get("/ai/audit/" + echo.path("executionId").asText())).andReturn().getResponse().getContentAsString());
@@ -333,12 +372,16 @@ public final class AuditRegression {
             var measured = invoke(mvc, json, "audit-usage"); await(mvc, json, measured, "COMPLETED");
             var measuredAudit = json.readTree(mvc.perform(get("/ai/audit/" + measured.path("executionId").asText())).andReturn().getResponse().getContentAsString());
             if (json.readTree(measuredAudit.path("entries").get(0).path("usageJson").asText()).path("total_tokens").asInt() != 10) throw new AssertionError("only actual provider usage is recorded");
+            var measuredSummary = json.readTree(mvc.perform(get("/ai/audit/" + measured.path("executionId").asText() + "/summary")).andReturn().getResponse().getContentAsString());
+            if (!"COMPLETE".equals(measuredSummary.at("/tokenUsage/coverage").asText()) || measuredSummary.at("/tokenUsage/totalTokens").asLong(-1) != 10)
+                throw new AssertionError("complete usage reflects actual provider total");
             mode.set("invalid-json");
             var invalid = invoke(mvc, json, "audit-invalid-protocol"); await(mvc, json, invalid, "FAILED");
             var invalidAudit = json.readTree(mvc.perform(get("/ai/audit/" + invalid.path("executionId").asText())).andReturn().getResponse().getContentAsString());
             if (!invalidAudit.toString().contains("invalid-private-payload") || invalidAudit.toString().contains("synthetic-audit-secret")) throw new AssertionError("invalid upstream protocol body is preserved safely as incomplete evidence");
 
             verifyAuditPage(mvc, json, jdbc, decision, restriction);
+            verifyEvidencePages(mvc, json, jdbc, restriction);
             mode.set("normal");
             jdbc.execute("drop table core_ai_audit_entry");
             var degraded = invoke(mvc, json, "audit-degraded"); await(mvc, json, degraded, "COMPLETED");
@@ -356,6 +399,47 @@ public final class AuditRegression {
             audit.close();
             System.out.println("PASS AI public HTTP actual execution input/output, unknown usage, partial failure and persistent audit after chat close");
         } finally { releasePartial.countDown(); transport.close(); server.stop(0); }
+    }
+    private static void verifyEvidencePages(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json, JdbcTemplate jdbc,
+            java.util.concurrent.atomic.AtomicReference<Set<Long>> restriction) throws Exception {
+        long now = System.currentTimeMillis();
+        insertExecution(jdbc, "audit-many-steps", 29L, now - 2000, now + 60_000);
+        jdbc.update("update core_ai_audit_execution set last_sequence=107,gap_count=1,started_at=null where id='audit-many-steps'");
+        for (int sequence = 1; sequence <= 107; sequence++) {
+            if (sequence == 103) continue;
+            jdbc.update("insert into core_ai_audit_entry (id,execution_id,sequence,kind,request_body,response_body,usage_json) values (?,'audit-many-steps',?,'MODEL','request-evidence','response-evidence',?)",
+                    70000L + sequence, sequence, sequence == 101 ? "{\"total_tokens\":2}" : null);
+        }
+        restriction.set(Set.of(29L));
+        String path = "/ai/audit/audit-many-steps";
+        for (int page = 1; page <= 2; page++) {
+            var result = json.readTree(mvc.perform(get(path + "/entries").param("page", String.valueOf(page)).param("pageSize", "100"))
+                    .andReturn().getResponse().getContentAsString());
+            if (result.path("total").asLong() != 106 || result.path("missingEntries").asLong() != 1
+                    || result.at("/items/0/sequence").asInt(-1) != (page == 1 ? 1 : 101)
+                    || result.path("items").size() != (page == 1 ? 100 : 6)
+                    || result.toString().contains("response-evidence"))
+                throw new AssertionError("retained entries after the old 100-entry limit must remain pageable without bodies: " + result);
+        }
+        var summary = json.readTree(mvc.perform(get(path + "/summary")).andReturn().getResponse().getContentAsString());
+        if (!summary.path("durationMillis").isNull() || !"PARTIAL".equals(summary.at("/tokenUsage/coverage").asText())
+                || summary.at("/tokenUsage/totalTokens").asLong(-1) != 2 || summary.at("/tokenUsage/modelRequests").asLong(-1) != 106)
+            throw new AssertionError("execution token usage covers all pages and duration needs both timestamps: " + summary);
+        String last = path + "/entries/70107";
+        var body = json.readTree(mvc.perform(get(last)).andReturn().getResponse().getContentAsString());
+        if (!"response-evidence".equals(body.path("responseBody").asText()))
+            throw new AssertionError("last retained body remains readable beyond the first 100");
+        denied(mvc, path + "/entries/70103");
+        denied(mvc, "/ai/audit/audit-page-a/entries/70107");
+        restriction.set(Set.of());
+        denied(mvc, path + "/entries");
+        denied(mvc, last);
+        restriction.set(Set.of(29L));
+        jdbc.update("update core_ai_audit_execution set retention_expires_at=? where id='audit-many-steps'", now - 1);
+        denied(mvc, path + "/entries");
+        denied(mvc, last);
+        restriction.set(null);
+        System.out.println("PASS real model, retry and tool evidence; 106 paged steps, exact lazy bodies, aggregate usage, expiration and revocation through HTTP");
     }
     private static void verifyAuditPage(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json, JdbcTemplate jdbc,
             java.util.concurrent.atomic.AtomicReference<Boolean> decision,

@@ -101,6 +101,7 @@ public final class TaskMigrationRegression {
             repository.afterPropertiesSet();
             beans.registerSingleton("versions", repository.getObject());
             // Register out of order so production startup must sort by migration version.
+            beans.registerSingleton("auditEvidence", new io.dataease.listener.sql.AiAuditEvidenceInit(jdbc, factory));
             beans.registerSingleton("auditRecovery", new io.dataease.listener.sql.AiAuditRecoveryInit(jdbc, factory));
             beans.registerSingleton("usageEpoch", new io.dataease.listener.sql.AiUsageEpochInit(jdbc, factory));
             beans.registerSingleton("retention", new io.dataease.listener.sql.AiRetentionInit(jdbc, factory, em, manager));

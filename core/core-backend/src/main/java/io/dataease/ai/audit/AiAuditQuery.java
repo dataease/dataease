@@ -6,6 +6,7 @@ import io.dataease.ai.support.AiErrors;
 import io.dataease.api.ai.audit.AiAuditApi.Page;
 import io.dataease.api.ai.audit.AiAuditApi.Search;
 import io.dataease.api.ai.audit.AiAuditApi.Summary;
+import io.dataease.api.ai.audit.AiAuditApi.TokenUsage;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Path;
@@ -25,9 +26,12 @@ final class AiAuditQuery {
     private final EntityManager em;
     private final AiAccess access;
 
-    AiAuditQuery(EntityManager em, AiAccess access) {
+    private final AiAuditEvidence evidence;
+
+    AiAuditQuery(EntityManager em, AiAccess access, AiAuditEvidence evidence) {
         this.em = em;
         this.access = access;
+        this.evidence = evidence;
     }
 
     Page list(AiAccess.Identity identity, Search search) {
@@ -47,8 +51,9 @@ final class AiAuditQuery {
             var row = query.from(CoreAiAuditExecution.class);
             query.select(row).where(filters(cb, row, window), scope(cb, row, organizations))
                     .orderBy(cb.desc(cb.<Long>coalesce(row.get("startedAt"), row.get("finishedAt"))), cb.desc(row.get("id")));
-            items = em.createQuery(query).setFirstResult(window.offset()).setMaxResults(window.pageSize())
-                    .getResultList().stream().map(AiAuditQuery::summary).toList();
+            var rows = em.createQuery(query).setFirstResult(window.offset()).setMaxResults(window.pageSize()).getResultList();
+            var usage = evidence.usage(rows);
+            items = rows.stream().map(execution -> summary(execution, usage.get(execution.getId()))).toList();
         }
 
         // Recheck the whole authorized set: the response contains a count even for organizations beyond this page.
@@ -96,12 +101,13 @@ final class AiAuditQuery {
         return cb.or(clauses.toArray(Predicate[]::new));
     }
 
-    static Summary summary(CoreAiAuditExecution row) {
+    static Summary summary(CoreAiAuditExecution row, TokenUsage usage) {
         return new Summary(row.getId(), row.getTaskId(), row.getAttemptId(), row.getSourceAttemptId(), row.getAttemptNumber(),
                 row.getActorId(), row.getOrganizationId(), row.getProxyOrganizationId(), row.getFeature(), row.getResourceReference(),
                 row.getDeploymentMode(), row.getModelId(), row.getModelRevision(), row.getCredentialRevision(), row.getSettingRevision(),
                 row.getModelIdentifier(), row.getStartedAt(), row.getFinishedAt(), row.getRetentionExpiresAt(), row.getStatus(),
-                row.getIncomplete(), row.getGapCount(), row.getLastSequence());
+                row.getIncomplete(), row.getGapCount(), row.getLastSequence(),
+                AiAuditEvidence.duration(row.getStartedAt(), row.getFinishedAt()), usage);
     }
 
     private record Window(int page, int pageSize, int offset, long from, long before, long now) {

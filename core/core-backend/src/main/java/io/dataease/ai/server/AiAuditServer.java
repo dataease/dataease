@@ -14,5 +14,9 @@ public class AiAuditServer implements AiAuditApi {
     @Override
     public Summary summary(String executionId) { return audit.summary(executionId); }
     @Override
+    public EntryPage entries(String executionId, EntrySearch search) { return audit.entries(executionId, search); }
+    @Override
+    public EntryEvidence evidence(String executionId, long entryId) { return audit.evidence(executionId, entryId); }
+    @Override
     public Detail get(String executionId) { return audit.get(executionId); }
 }
