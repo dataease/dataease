@@ -73,6 +73,7 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 admission.assertUpdateOwner(owner, s);
                 // coordinate 已递增行版本；客户端对照的是递增前版本。
                 if (!Objects.equals(c.expectedVersion() + 1, s.getRowVersion())) throw AiErrors.error("conflict");
+                if (!s.getEnabled() && c.enabled() && !models.existsByDeletedAtIsNull()) throw AiErrors.error("model_required");
                 if ((!Objects.equals(c.defaultModelId(), s.getDefaultModelId())) || (s.getEnabled() && !c.enabled())) {
                     verifyImpact(c.impactToken(), "SETTINGS", "" + c.defaultModelId() + ":" + c.enabled(), s.getRowVersion() - 1);
                 }
