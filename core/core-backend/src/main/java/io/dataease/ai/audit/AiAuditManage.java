@@ -457,7 +457,13 @@ public class AiAuditManage {
     }
     public Page list(Search search) {
         var identity = access.capture();
-        return tx.execute(status -> query.list(identity, search));
+        var visible = tx.execute(status -> query.list(identity, search));
+        // Use a new snapshot to recheck the full scope behind the rows, totals and filter options.
+        tx.executeWithoutResult(status -> {
+            var allowed = access.auditOrganizations(identity, visible.organizations());
+            if (!allowed.containsAll(visible.organizations())) throw AiErrors.error("forbidden");
+        });
+        return visible.page();
     }
 
     public List<Summary> lookup(String number) {

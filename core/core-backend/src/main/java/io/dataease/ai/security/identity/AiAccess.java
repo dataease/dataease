@@ -7,7 +7,10 @@ import io.dataease.license.utils.CommunityIdentityPolicy;
 import io.dataease.permission.util.V3UserUtil;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Supplier;
 
 @Component
@@ -106,6 +109,29 @@ public class AiAccess {
                 throw AiErrors.error("forbidden");
         } catch (RuntimeException unavailable) { throw AiErrors.error("forbidden"); }
         verify(identity, false);
+    }
+    public Set<Long> auditOrganizations(Identity identity, Set<Long> candidates) {
+        verify(identity, false);
+        var visible = new HashSet<>(candidates);
+        if (!identity.deployment().organizations()) {
+            visible.retainAll(Collections.singleton(null));
+            return visible;
+        }
+        var requested = new HashSet<>(visible);
+        // The current scope must itself be authorized, even if it has no retained audit rows.
+        requested.add(identity.organization());
+        final Set<Long> allowed;
+        try {
+            var api = authorization.getIfAvailable();
+            var result = api == null ? null : api.aiAuditOrganizations(identity.actor(), identity.organization(), identity.proxy(),
+                    Collections.unmodifiableSet(requested));
+            allowed = result == null ? Collections.emptySet() : new HashSet<>(result);
+        } catch (RuntimeException unavailable) { throw AiErrors.error("forbidden"); }
+        if (!allowed.contains(identity.organization())) throw AiErrors.error("forbidden");
+        verify(identity, false);
+        // Intersect with the observed audit scopes even if a provider returns wider authority.
+        visible.retainAll(allowed);
+        return visible;
     }
     public String identity() { return binding(configurationIdentity()); }
     public Identity configurationIdentity() { Identity identity = capture(); verify(identity, true); return identity; }

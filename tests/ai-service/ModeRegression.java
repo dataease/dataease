@@ -174,6 +174,8 @@ public final class ModeRegression {
         Thread scopedWorker = new Thread(() -> { try { new AiIdentityScope(f.access).call(identity, () -> { f.access.verify(identity, true); return null; }); } catch (Throwable e) { workerFailure.set(e); } });
         scopedWorker.start(); scopedWorker.join(); require(workerFailure.get() == null, "trusted worker restores community admin identity");
         require(f.communities.get() == 0, "worker does not query community XPack authorization");
+        require(f.access.auditOrganizations(identity, new HashSet<>(Arrays.asList(null, 9001L))).equals(Collections.singleton(null)),
+                "community audit exposes global evidence only");
         var communityAccepted = f.access.acceptUsage(identity);
         workerFailure.set(null);
         Thread acceptedWorker = new Thread(() -> { try {
@@ -208,6 +210,18 @@ public final class ModeRegression {
                 (proxy, method, arguments) -> method.isDefault() ? java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, arguments) : null);
         require(Boolean.FALSE.equals(oldExtension.checkAiAllowed(1L, null, null, false)) && Boolean.FALSE.equals(oldExtension.checkAiCommunityAllowed(1L)), "old extension cannot authorize new explicit AI capabilities");
         require(Boolean.FALSE.equals(oldExtension.checkAiAuditAccess(1L, null, null, null)), "old extension default explicitly denies rather than signaling success with void/null");
+        var candidates = new HashSet<>(Arrays.asList(null, 29L, 30L, 31L));
+        require(oldExtension.aiAuditOrganizations(1L, null, null, candidates).isEmpty(), "missing audit provider cannot authorize any candidate");
+        var exactOnly = (InteractiveAuthApi) Proxy.newProxyInstance(ModeRegression.class.getClassLoader(), new Class<?>[]{InteractiveAuthApi.class},
+                (proxy, method, arguments) -> {
+                    if (method.getName().equals("checkAiAuditAccess")) {
+                        if (Objects.equals(arguments[3], 31L)) throw new IllegalStateException("synthetic failed check");
+                        return arguments[3] == null || Objects.equals(arguments[3], 29L) ? Boolean.TRUE : null;
+                    }
+                    return method.isDefault() ? java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, arguments) : null;
+                });
+        require(exactOnly.aiAuditOrganizations(1L, null, null, candidates).equals(new HashSet<>(Arrays.asList(null, 29L))),
+                "an exact-only provider must explicitly authorize each candidate, including global evidence");
         f.access.verify(freshLicensed,true);require(f.menus.get()>0,"licensed matrix retained");
         f.configurationAllowed.set(false);
         f.access.verify(freshLicensed, false);
