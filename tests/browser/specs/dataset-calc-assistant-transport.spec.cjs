@@ -333,3 +333,141 @@ for (const action of ["stop", "new conversation", "close drawer"]) {
     }
   );
 }
+
+for (const editor of ["SQL", "计算字段"]) {
+  test(
+    editor +
+      " keeps the editor binding across turns and releases it on close or reset",
+    async ({ page }) => {
+      test.setTimeout(90000);
+      const sockets = [],
+        operations = [];
+      page.on("websocket", (socket) => {
+        if (conversationSocket(new URL(socket.url()))) sockets.push(socket);
+      });
+      page.on("request", (request) => {
+        if (request.url().includes("/fixture-api/ai/conversations"))
+          operations.push(request);
+      });
+      await page.route("**/fixture-api/ai/availability", (route) =>
+        route.fulfill({ json: { available: true } })
+      );
+      await page.goto("/?sqlNode=1");
+      const panel = control(page, "panel");
+      const input = control(page, "input");
+      const draft = page.locator(
+        editor === "SQL"
+          ? ".sql-drawer-fullscreen:visible .cm-content"
+          : ".calc-field-drawer .cm-content"
+      );
+      const opens = () =>
+        requests(operations, "POST", "/conversations").map((r) =>
+          r.postDataJSON()
+        );
+      const starts = () => requests(operations, "POST", "/executions");
+      async function ask(question) {
+        const count = starts().length;
+        await input.fill(question);
+        await control(page, "send").click();
+        await expect(panel.getByRole("article").last()).toContainText("星河", {
+          timeout: 10000,
+        });
+        expect(starts()).toHaveLength(count + 1);
+      }
+      async function reopen() {
+        if (editor === "SQL") {
+          await page
+            .locator(".node-items .node-item")
+            .filter({
+              has: page.getByRole("button", { name: "items", exact: true }),
+            })
+            .locator(".hover-icon")
+            .click();
+          await page
+            .getByRole("menuitem", { name: "编辑SQL", exact: true })
+            .click();
+        } else {
+          await page
+            .getByRole("button", { name: "新建计算字段", exact: true })
+            .click();
+        }
+        await control(page, "toggle").click();
+        await expect(panel.getByRole("article")).toHaveCount(0);
+      }
+      async function closeDrawer() {
+        const socket = sockets.at(-1);
+        const closed = page.waitForResponse(
+          (r) =>
+            r.request().method() === "DELETE" &&
+            r.url().includes("/ai/conversations/")
+        );
+        if (editor === "SQL") {
+          await page
+            .locator(
+              ".sql-drawer-fullscreen:visible .save-or-cancel > .hover-icon"
+            )
+            .click();
+          const dialog = page.locator(".ed-message-box:visible");
+          if (await dialog.isVisible())
+            await dialog.getByRole("button", { name: /^(OK|确定)$/ }).click();
+        } else {
+          await page
+            .getByRole("button", { name: "取消", exact: true })
+            .last()
+            .click();
+        }
+        expect((await closed).ok()).toBe(true);
+        await expect.poll(() => socket.isClosed()).toBe(true);
+        await expect(panel).toBeHidden();
+      }
+
+      await openEditor(page, editor);
+      expect(sockets).toHaveLength(0);
+      await ask("先解释这一段");
+      await control(page, "stop").click();
+      await expect(control(page, "stop")).toBeHidden();
+      await expect(panel).toContainText("星河");
+      expect(sockets[0].isClosed()).toBe(false);
+      await ask("接着解释");
+      expect(opens()[1].previousSessionId).toBe(
+        new URL(starts()[0].url()).pathname.split("/").at(-2)
+      );
+      const completed = sockets[0].waitForEvent("framereceived", {
+        predicate: (frame) => String(frame.payload).includes("COMPLETED"),
+        timeout: 17000,
+      });
+      await control(page, "toggle").click();
+      await expect(panel).toBeHidden();
+      await completed;
+      await control(page, "toggle").click();
+      await expect(panel.getByRole("article").last()).toContainText(
+        "星河继续",
+        { timeout: 17000 }
+      );
+      expect(sockets).toHaveLength(1);
+      expect(sockets[0].isClosed()).toBe(false);
+      await closeDrawer();
+      await reopen();
+      await ask("生成中关闭");
+      expect(opens()[2].previousSessionId).toBeFalsy();
+      await closeDrawer();
+      await reopen();
+      await ask("新对话前");
+      await control(page, "stop").click();
+      await expect(control(page, "stop")).toBeHidden();
+      const value = editor === "SQL" ? "select 7" : "7";
+      await draft.fill(value);
+      await input.fill("尚未发送");
+      await endConversation(page);
+      await expect.poll(() => sockets[2].isClosed()).toBe(true);
+      await expect(input).toHaveValue("");
+      await expect(draft).toHaveText(value);
+      await expect(panel.getByRole("article")).toHaveCount(0);
+      await ask("新对话后");
+      expect(opens()[4].previousSessionId).toBeFalsy();
+      expect(sockets).toHaveLength(4);
+      await endConversation(page);
+      await expect.poll(() => sockets[3].isClosed()).toBe(true);
+    }
+  );
+}

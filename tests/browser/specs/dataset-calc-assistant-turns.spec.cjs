@@ -19,6 +19,7 @@ async function serveTurns(page, lifetime = 300000) {
   await page.route("**/fixture-api/ai/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
+    if (/\/conversations\/[^/]+\/subscriptions$/.test(path)) return route.fulfill({ json: {} });
     const reply = (json) => route.fulfill({ json });
     if (path.endsWith("/availability")) return reply({ available: true });
     if (path.endsWith("/conversations")) {

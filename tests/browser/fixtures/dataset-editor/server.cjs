@@ -91,7 +91,7 @@ const save=()=>{emit('save',{...props.sqlNode,sql:props.sqlNode.sql+' /* edited 
   );
   await fs.writeFile(
     dir + "/main.ts",
-    `import {createApp} from 'vue';import ElementPlus from 'element-plus-secondary';import 'element-plus-secondary/dist/index.css';import '${frontend}/src/style/index.less';import App from '${frontend}/src/views/pages/visualized/data/dataset/form/index.vue';import {useI18n} from './bridge';history.replaceState({back:null},'');const app=createApp(App);${transportBackend ? `import socket from '${frontend}/src/websocket/index.ts';app.use(socket);` : ""}app.config.globalProperties.$t=useI18n().t;app.use(ElementPlus,{namespace:'ed'});app.component('Icon',{template:'<span><slot/></span>'});app.mount('#app');`
+    `import {createApp} from 'vue';import ElementPlus from 'element-plus-secondary';import 'element-plus-secondary/dist/index.css';import '${frontend}/src/style/index.less';import App from '${frontend}/src/views/pages/visualized/data/dataset/form/index.vue';import {useI18n} from './bridge';history.replaceState({back:null},'');const app=createApp(App);${transportBackend ? `import socket from '${frontend}/src/websocket/index.ts';app.use(socket);` : formalSql ? `import '${__dirname}/session-socket.js';` : ""}app.config.globalProperties.$t=useI18n().t;app.use(ElementPlus,{namespace:'ed'});app.component('Icon',{template:'<span><slot/></span>'});app.mount('#app');`
   );
   await fs.writeFile(
     dir + "/index.html",
