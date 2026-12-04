@@ -2,7 +2,7 @@
 
 > 计算网段、地址族、包含关系或掩码时读。
 
-inet 可包含主机位，cidr 输入须符合网络边界。IPv4 与 IPv6 的地址族不同。例如 `inet '192.0.2.3' << inet '192.0.2.0/24'` 为 true。
+{{shared:pg/network}}
 
 ## abbrev
 

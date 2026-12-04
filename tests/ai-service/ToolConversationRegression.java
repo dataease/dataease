@@ -143,6 +143,7 @@ public final class ToolConversationRegression {
         var secondResourceAllowed = new AtomicBoolean(true);
         var readTargets = new CopyOnWriteArrayList<Long>();
         var sourceRevision = new AtomicLong(1);
+        var outputWorkspace = new AtomicReference<Long>();
         var toolEntered = new AtomicReference<CountDownLatch>(new CountDownLatch(1));
         var toolRelease = new AtomicReference<CountDownLatch>(new CountDownLatch(1));
         var transientMetadata = new AtomicInteger();
@@ -169,7 +170,19 @@ public final class ToolConversationRegression {
                 }
                 String content;
                 if ("editor-budget-audit".equals(mode.get())) {
-                    if (body.path("messages").toString().contains("probe-auth")) {
+                    var messages = body.path("messages");
+                    if ("candidate-b".equals(messages.get(messages.size() - 1).path("tool_call_id").asText())
+                            && messages.toString().contains("probe-keep-two")) {
+                        if (messages.toString().contains("probe-keep-two-model-error")) exchange.sendResponseHeaders(401, -1);
+                        else {
+                            exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+                            exchange.sendResponseHeaders(200, 0);
+                            var release = EditorBudgetAuditRegression.blockedReply;
+                            if (release != null) release.await(45, TimeUnit.SECONDS);
+                        }
+                        return;
+                    }
+                    if (messages.toString().contains("probe-auth")) {
                         exchange.sendResponseHeaders(401, -1);
                         exchange.close();
                         return;
@@ -309,7 +322,7 @@ public final class ToolConversationRegression {
                             yield call("paid-proposal", "propose_sql", JSON.writeValueAsString(Map.of("sql",
                                     "SELECT actual_amt FROM orders WHERE pay_code = 'P'")));
                         }
-                        default -> frame(Map.of("content", "使用已确认的支付状态和实付字段。"), "stop");
+                        default -> frame(Map.of("content", "使用已登记的支付状态和实付字段。"), "stop");
                     };
                 } else if (mode.get().equals("preview-revoke") && sent.size() == 1) {
                     content = call("preview-fields", "get_table_fields", "{\"table\":\"AI_PROBE\"}");
@@ -504,14 +517,19 @@ public final class ToolConversationRegression {
                     Long actor = V3UserUtil.getUid();
                     Long proxy = V3UserUtil.getProxy().isProxy() ? V3UserUtil.getProxy().getProxyOid() : null;
                     Long workspace = io.dataease.ai.security.identity.AiOwnerContext.organization(actor,
-                            proxy == null ? ConversationSocketRegression.workspace() : proxy);
+                            proxy == null ? ("calc-draft-output".equals(mode.get()) ? outputWorkspace.get()
+                                    : ConversationSocketRegression.workspace()) : proxy);
                     return new Identity(actor, workspace, proxy, access.mode());
                 }
             };
             var metadata = new AiDatasourceTools(datasource, beans.getBeanProvider(InteractiveAuthApi.class), dialogueAccess, new CorePermissionManage()) {
                 @Override protected DatasourceExecutionVersion readExecutionVersion(long id, String expectedType,
                         java.util.function.Consumer<DatasourceExecutionVersion> onPartial) {
-                    return databaseVersions.read(id, expectedType, calculated.connector, onPartial);
+                    return databaseVersions.read(id, expectedType, 11L, calculated.connector, onPartial);
+                }
+                @Override protected DatasourceExecutionVersion readEngineVersion(long id, String type,
+                        java.util.function.Consumer<DatasourceExecutionVersion> onPartial) {
+                    return databaseVersions.read(id, type, 91L, calculated.engineType, onPartial);
                 }
                 @Override protected io.dataease.datasource.provider.PhysicalTableCatalog openCatalog(long id) {
                     var request = new DatasetTableDTO(); request.setDatasourceId(id);
@@ -522,9 +540,11 @@ public final class ToolConversationRegression {
             sqlTools = new AiSqlTools(metadata);
             var scene = new AiSqlConversationScene(metadata, sqlTools);
             beans.addBean("scene", scene);
-            beans.addBean("calcField", calculated.scene(metadata));
+            var sqlOutputProof = new io.dataease.ai.tool.datasource.SqlOutputFieldProof(dialogueAccess, keys, metadata,
+                    new AiQueryDialect(calculated.engine(), null), JSON);
+            beans.addBean("calcField", calculated.scene(metadata, null, sqlOutputProof));
             var joinPaths = new ArrayList<>(List.of(DatasetSqlRelationRegression.buyer()));
-            beans.addBean("datasetSql", new io.dataease.ai.scene.sql.AiDatasetSqlScene(metadata, new AiQueryDialect(new io.dataease.datasource.manage.EngineManage(), null), new io.dataease.ai.tool.datasource.DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), DatasetSqlRelationRegression.registry(joinPaths)) {
+            beans.addBean("datasetSql", new io.dataease.ai.scene.sql.AiDatasetSqlScene(metadata, new AiQueryDialect(calculated.engine(), null), new io.dataease.ai.tool.datasource.DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), DatasetSqlRelationRegression.registry(joinPaths)) {
                 @Override public Map<String, Object> historicalEvidence(Context context, HistoricalStep step, HistoricalFields fields) {
                     if ("sql-field-history".equals(mode.get())) fieldHistory.selectedSnapshots.incrementAndGet();
                     return super.historicalEvidence(context, step, fields);
@@ -537,13 +557,32 @@ public final class ToolConversationRegression {
                 var probeMvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(manage), new io.dataease.ai.server.AiAuditServer(audit),
                         new io.dataease.ai.server.AiConfigurationServer(config, null)).build();
                 mode.set("editor-budget-audit");
-                EditorBudgetAuditRegression.verify(probeMvc, manage, sent, calculated.previews);
+                EditorBudgetAuditRegression.verify(probeMvc, manage, sent, calculated, firstResourceAllowed);
             } finally {
                 audit.close();
                 mode.set("general"); sent.clear(); reads.clear(); readTargets.clear(); authorizations.clear();
             }
             beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), config, policies, keys, transport, JSON, dialogueAccess));
             var mvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(manage)).build();
+            var fieldLookups = new AtomicInteger();
+            var fieldLookup = new io.dataease.dataset.manage.DatasetDataManage() {
+                @Override public List<io.dataease.extensions.datasource.dto.DatasetTableFieldDTO> getTableFields(DatasetTableDTO table) {
+                    fieldLookups.incrementAndGet();
+                    var field = new io.dataease.extensions.datasource.dto.DatasetTableFieldDTO();
+                    field.setOriginName("id");
+                    field.setName("id");
+                    field.setType("BIGINT");
+                    field.setDeExtractType(2);
+                    return List.of(field);
+                }
+            };
+            var fieldServer = new io.dataease.dataset.server.DatasetDataServer();
+            org.springframework.test.util.ReflectionTestUtils.setField(fieldServer, "datasetDataManage", fieldLookup);
+            org.springframework.test.util.ReflectionTestUtils.setField(fieldServer, "sqlOutputProof", sqlOutputProof);
+            var fieldMvc = MockMvcBuilders.standaloneSetup(fieldServer)
+                    .setControllerAdvice(new io.dataease.exception.GlobalExceptionHandler()).build();
+            calculated.verifyDraftOutput(mvc, fieldMvc, mode, sent, fieldLookups,
+                    sourceRevision, firstResourceAllowed, outputWorkspace);
             databaseVersions.verify(mvc, calculated, sent, sourceRevision, firstResourceAllowed);
             DatasetSqlBatchRegression.verify(mvc, mode, sent, reads, toolEntered, toolRelease);
             DatasetSqlBatchRegression.verifyBudget(mvc, config, mode, sent);
@@ -981,7 +1020,7 @@ public final class ToolConversationRegression {
                     throw new AssertionError("local search must not enumerate physical tables before inspecting the selected table: " + reads);
                 if (meaning.equals("paid") && (!result.path("sql").asText().equals("SELECT actual_amt FROM orders WHERE pay_code = 'P'")
                         || !result.path("evidence").toString().contains("已支付") || result.path("evidence").toString().contains("due_amt")))
-                    throw new AssertionError("editor proposal lacks its confirmed field/value evidence: " + result);
+                    throw new AssertionError("editor proposal lacks its registered field/value evidence: " + result);
                 if (meaning.equals("ambiguous") && (!"EXPLANATION".equals(result.path("type").asText()) || !result.path("text").asText().contains("实付还是应收")))
                     throw new AssertionError("ambiguous amount must ask only for the missing metric: " + result);
                 mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));

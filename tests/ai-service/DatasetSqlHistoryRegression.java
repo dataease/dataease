@@ -291,7 +291,7 @@ final class DatasetSqlHistoryRegression extends ConversationSocketRegression.Edi
         if (!"SELECT 1 AS original_projection_marker".equals(original.at("/result/sql").asText()))
             throw new AssertionError("The corrected proposal must remain available to the editor: " + original);
         int readsBefore = reads.size();
-        var expected = List.of("INVALID", "NOT_RUN", "NO_CONFIRMED_PATH", "NO_MATCH");
+        var expected = List.of("INVALID", "NOT_RUN", "NO_REGISTERED_PATH", "NO_MATCH");
         for (int i = 0; i < expected.size(); i++) {
             var step = numberedEvidence(session, version, "第一次回答的第 " + (i + 1) + " 步的业务结论？",
                     "1." + (i + 1), "*", sent);

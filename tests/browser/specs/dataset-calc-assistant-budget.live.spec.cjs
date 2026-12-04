@@ -14,6 +14,8 @@ for (const [scene, probe] of [
   ["dataset-sql", "probe-budget"],
   ["dataset-calc-field", "probe-budget"],
   ["dataset-sql", "probe-auth"],
+  ["dataset-sql", "probe-saved-candidate"],
+  ["dataset-calc-field", "probe-saved-candidate"],
 ]) {
   test(
     scene + " shows the terminal event for " + probe,
@@ -62,7 +64,9 @@ for (const [scene, probe] of [
       const { executionId } = await admission.json();
 
       const alert = panel.getByRole("alert");
-      const budget = probe === "probe-budget";
+      const savedCandidate = probe === "probe-saved-candidate";
+      const budget = probe === "probe-budget" || savedCandidate;
+      const sql = scene === "dataset-sql";
       const reason = budget
         ? "本轮已向模型请求 2 次，达到上限 2 次，无法继续请求。"
         : "模型服务拒绝认证，请联系 AI 服务管理员核对该模型的 API Key 和访问权限。";
@@ -99,21 +103,44 @@ for (const [scene, probe] of [
         )
         .map((event) => ({ id: event.tool.callId, name: event.tool.name }));
       if (budget) {
-        expect(toolCalls.map((call) => call.name)).toEqual([
-          scene === "dataset-sql"
-            ? "list_dialect_topics"
-            : "propose_calc_field",
-          "list_dialect_topics",
-        ]);
+        const proposal = sql ? "propose_sql" : "propose_calc_field";
+        expect(toolCalls.map((call) => call.name)).toEqual(
+          savedCandidate
+            ? [proposal, proposal]
+            : [sql ? "list_dialect_topics" : proposal, "list_dialect_topics"]
+        );
         await panel.locator(".assistant-process > summary").click();
         await expect(panel.locator(".tool-step")).toHaveCount(2);
-        if (scene !== "dataset-sql") {
-          await panel.locator(".tool-step > summary").first().click();
-          await expect(panel.locator(".tool-detail").first()).toContainText(
-            "计算字段助手暂不支持函数 DATE_FORMAT。"
+        if (!sql) {
+          const invalid = savedCandidate ? 1 : 0;
+          await panel.locator(".tool-step > summary").nth(invalid).click();
+          await expect(panel.locator(".tool-detail").nth(invalid)).toContainText(
+            "invalid_formula"
           );
         }
       } else expect(toolCalls).toHaveLength(0);
+      if (savedCandidate) {
+        const cards = panel.locator(".suggestion");
+        await expect(cards).toHaveCount(1);
+        await expect(cards).toContainText(sql ? "未运行" : "预览校验通过");
+        const original = sql ? "SELECT ID FROM AI_PROBE" : "[Price] * 2";
+        await expect(cards.locator("pre")).toHaveText(original);
+        const editor = page.locator(
+          sql ? ".sql-drawer-fullscreen:visible .cm-content" : ".calc-field-drawer .cm-content"
+        );
+        await editor.fill(sql ? "SELECT 77" : "5 + 2");
+        const checked = page.waitForRequest(request =>
+          request.method() === "POST" && new URL(request.url()).pathname.endsWith("/check-application")
+        );
+        await cards.getByRole("button", { name: "应用到当前草稿", exact: true }).click();
+        const confirm = page.locator(".ed-message-box:visible");
+        await expect(confirm).toContainText("覆盖");
+        await confirm.getByRole("button", { name: "确定", exact: true }).click();
+        expect((await checked).postDataJSON().candidateId).toBe(pageEvents.suggestions[0].candidateId);
+        await expect(editor).toHaveText(original);
+        await expect(alert).toContainText(reason);
+        await expect(cards).toHaveCount(1);
+      }
       if (process.env.DATASET_BUDGET_EVIDENCE) {
         const { modelRequests, maxModelRequests } = terminal;
         await appendFile(

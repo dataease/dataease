@@ -62,6 +62,7 @@ import { useResourceTreeSearch } from '@/utils/resourceTreeSearch'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { useCache } from '@/hooks/web/useCache'
 import UniverSheet from '@/views/menu/spreadsheet/components/UniverSheet.vue'
+import SpreadsheetExcelExport from '@/views/menu/spreadsheet/components/SpreadsheetExcelExport.vue'
 import PluginRenderIndicator from '@/views/menu/spreadsheet/components/PluginRenderIndicator.vue'
 import SpreadsheetDetailInfo from '@/views/menu/spreadsheet/components/SpreadsheetDetailInfo.vue'
 import SpreadsheetFolderDialog from '@/views/menu/spreadsheet/components/SpreadsheetFolderDialog.vue'
@@ -108,6 +109,7 @@ const currentLang = computed(() => localeStore.getCurrentLocale.lang)
 
 const originResourceTree = shallowRef([])
 const previewWorkbookData = shallowRef<Partial<IWorkbookData>>(createDefaultWorkbookData())
+const publishedSheetData = shallowRef<string>()
 const previewDataKey = ref(0)
 const previewLoading = ref(false)
 const favorited = ref(false)
@@ -386,6 +388,7 @@ useResizeObserver(manageRootRef, () => {
 })
 const loadSpreadsheetPreview = async (id: number, weight?: number) => {
   const currentPreviewRequestVersion = ++previewRequestVersion
+  publishedSheetData.value = undefined
   ++favoriteRequestVersion
   previewLoading.value = true
   favoriteLoading.value = true
@@ -415,6 +418,7 @@ const loadSpreadsheetPreview = async (id: number, weight?: number) => {
       if (selectedNodeInfo.status === SpreadsheetPublishStatus.Unpublished) {
         favoriteLoading.value = false
       } else {
+        publishedSheetData.value = data.sheetData
         void loadFavoriteStatus(data.id, currentPreviewRequestVersion)
       }
       if (spreadsheetRef.value) {
@@ -556,6 +560,7 @@ const resetPreview = async () => {
   favoriteLoading.value = false
   previewLoading.value = false
   previewWorkbookData.value = createDefaultWorkbookData()
+  publishedSheetData.value = undefined
   spreadsheetListTree.value?.setCurrentKey(null)
 }
 
@@ -1045,6 +1050,15 @@ onBeforeUnmount(() => {
               </el-popover>
             </div>
             <div class="right-btn">
+              <SpreadsheetExcelExport
+                v-if="publishedSheetData && !isPreviewFocus"
+                source="preview"
+                :resource-id="selectedNodeInfo.id"
+                :name="selectedNodeInfo.name"
+                :sheet="spreadsheetRef"
+                :published-data="publishedSheetData"
+                :disabled="previewLoading"
+              />
               <el-button @click="handleFullscreen">
                 <template #icon>
                   <Icon name="icon_pc_fullscreen"><icon_pc_fullscreen class="svg-icon" /></Icon>
@@ -1083,6 +1097,15 @@ onBeforeUnmount(() => {
         </div>
         <div ref="previewShellRef" class="spreadsheet-preview-area" v-loading="previewLoading">
           <div v-if="isPreviewFocus && !isFullscreenPreview" class="preview-mode-actions">
+            <SpreadsheetExcelExport
+              v-if="publishedSheetData"
+              source="preview"
+              :resource-id="selectedNodeInfo.id"
+              :name="selectedNodeInfo.name"
+              :sheet="spreadsheetRef"
+              :published-data="publishedSheetData"
+              :disabled="previewLoading"
+            />
             <el-button @click="handleFullscreen">
               {{ t('visualization.fullscreen_preview') }}
             </el-button>

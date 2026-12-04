@@ -1,6 +1,6 @@
 # numeric · BIGINT 至 TINYINT
 
-> 在 StarRocks 3.5 查询 numeric 的参数、写法或返回值时读。
+> 选择整数字段宽度、小数精度、浮点或布尔字段类型时读。
 
 ### BIGINT
 

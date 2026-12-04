@@ -121,6 +121,7 @@ async function backend(page, options = {}) {
         ? "SELECT 2"
         : state.query || proposal,
       evidence: state.evidence,
+      candidateId: state.alternate ? "primary" : undefined,
     };
     if (path.endsWith("/executions")) {
       state.starts = (state.starts ?? 0) + 1;
@@ -195,6 +196,9 @@ async function backend(page, options = {}) {
         events,
         metering: state.metering,
         result,
+        suggestions: state.alternate
+          ? [{ ...result, ...state.alternate, candidateId: "alternate" }, result]
+          : undefined,
       });
     }
     throw Error("Unexpected API: " + path);
@@ -799,7 +803,7 @@ test("each suggestion expands its own table and field evidence", async ({
   await expect(fields.getByRole("columnheader")).toHaveText([
     "字段名",
     "字段类型",
-    "已确认业务语义",
+    "字段说明",
   ]);
   const field = fields.getByRole("row").filter({
     has: page.getByRole("rowheader", { name: "pay_code", exact: true }),
@@ -809,8 +813,13 @@ test("each suggestion expands its own table and field evidence", async ({
   await expect(meaning).toContainText("订单当前的付款状态");
   await expect(meaning).toContainText("P → 已支付");
   await expect(fields.getByText("支付状态", { exact: true })).toHaveCount(1);
-  for (const label of ["下单客户", "orders LEFT JOIN customers", "customers INNER JOIN orders", "MANY_TO_ONE",
-    "orders.tenant_id = customers.tenant_id", "orders.buyer_id = customers.cid"]) {
+  for (const label of [
+    "登记关联 · 下单客户 · MANY_TO_ONE",
+    "orders LEFT JOIN customers",
+    "customers INNER JOIN orders",
+    "orders.tenant_id = customers.tenant_id",
+    "orders.buyer_id = customers.cid",
+  ]) {
     await expect(evidence.first()).toContainText(label);
   }
   state.query = "SELECT count(*) FROM items";
@@ -821,11 +830,42 @@ test("each suggestion expands its own table and field evidence", async ({
   await expect(evidence.nth(1)).not.toContainText("pay_code");
   await expect(cards.first()).toContainText("每笔订单一行");
   for (const [index, sql] of [proposal, state.query].entries()) {
-    await expect(cards.nth(index).locator("summary, small, pre")).toContainText([
+    await expect(cards.nth(index).locator("summary, strong, small, pre")).toContainText([
       "用表与字段依据",
-      `建议 #${index + 1} · 按已确认支付口径汇总实付金额 · 建议 SQL（未运行）`,
+      `建议 #${index + 1} · 按已确认支付口径汇总实付金额`,
+      "建议 SQL（未运行）",
       sql,
     ]);
+  }
+  await assertUnrun(page, state);
+});
+
+test("multiple SQL candidates in one answer keep evidence next to their own SQL", async ({
+  page,
+}) => {
+  const state = await backend(page, {
+    evidence: [{ table: "orders", inspected: false, fields: [] }],
+    alternate: {
+      sql: "SELECT COUNT(*) FROM items",
+      evidence: [{ table: "items", inspected: false, fields: [] }],
+    },
+  });
+  await enter(page);
+  await expand(page);
+  await ask(page);
+  const answer = control(page, "panel").locator("article");
+  const cards = answer.locator(".suggestion");
+  await expect(cards).toHaveCount(2);
+  await expect(answer.locator(".sql-evidence")).toHaveCount(2);
+  for (const [i, { table, sql }] of [
+    { table: "items", sql: state.alternate.sql },
+    { table: "orders", sql: proposal },
+  ].entries()) {
+    const card = cards.nth(i);
+    const evidence = card.locator(".sql-evidence");
+    await evidence.locator("summary").click();
+    await expect(evidence.locator(".table-title code")).toHaveText([table]);
+    await expect(card.locator(".suggestion-code pre")).toHaveText(sql);
   }
   await assertUnrun(page, state);
 });

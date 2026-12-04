@@ -14,18 +14,7 @@ public final class AiIdentityScope {
     private final AiAccess access;
     public AiIdentityScope(AiAccess access) { this.access = access; }
     public <T> T call(AiAccess.Identity owner, Supplier<T> operation) {
-        return access.inDeploymentScope(owner, () -> callIdentity(owner, operation));
-    }
-    private <T> T callIdentity(AiAccess.Identity owner, Supplier<T> operation) {
-        // 不复制 Servlet 请求/事务。HTTP 传输线程只安装服务器保存的身份，并可靠清理。
-        boolean request = RequestContextHolder.getRequestAttributes() != null;
-        int depth = authorityDepth.get(); authorityDepth.set(depth + 1);
-        Long uid = V3UserUtil.getUid(); var proxy = V3UserUtil.getProxy(); var link = V3UserUtil.getLink();
-        boolean community = CommunityUtils.isCommunityMode();
-        V3UserUtil.clear(); CommunityUtils.clear(); V3UserUtil.setUid(owner.actor());
-        if (owner.proxy() != null) V3UserUtil.setProxy(owner.proxy());
-        CommunityUtils.setCommunityMode(!owner.deployment().organizations());
-        try {
+        return inScope(owner, () -> {
             access.verify(owner, false);
             return AiOwnerContext.call(owner.actor(), owner.organization(), () -> {
                 if (!Objects.equals(access.capture(), owner)) throw AiErrors.error("forbidden");
@@ -33,6 +22,32 @@ public final class AiIdentityScope {
                 access.verify(owner, false);
                 return result;
             });
+        });
+    }
+
+    public void runConfiguration(AiAccess.Identity owner, Runnable operation) {
+        inScope(owner, () -> AiOwnerContext.call(owner.actor(), owner.organization(), () -> {
+            access.verify(owner, true);
+            operation.run();
+            return null;
+        }));
+    }
+
+    private <T> T inScope(AiAccess.Identity owner, Supplier<T> operation) {
+        return access.inDeploymentScope(owner, () -> callIdentity(owner, operation));
+    }
+
+    private <T> T callIdentity(AiAccess.Identity owner, Supplier<T> operation) {
+        // 不复制 Servlet 请求/事务。HTTP 传输线程只安装服务器保存的身份，并可靠清理。
+        boolean request = RequestContextHolder.getRequestAttributes() != null;
+        int depth = authorityDepth.get(); authorityDepth.set(depth + 1);
+        Long uid = V3UserUtil.getUid(); var proxy = V3UserUtil.getProxy(); var link = V3UserUtil.getLink();
+        boolean community = CommunityUtils.isCommunityMode();
+        try {
+            V3UserUtil.clear(); CommunityUtils.clear(); V3UserUtil.setUid(owner.actor());
+            if (owner.proxy() != null) V3UserUtil.setProxy(owner.proxy());
+            CommunityUtils.setCommunityMode(!owner.deployment().organizations());
+            return operation.get();
         }
         finally {
             V3UserUtil.clear(); CommunityUtils.clear();

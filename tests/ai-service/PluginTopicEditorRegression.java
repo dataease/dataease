@@ -216,12 +216,12 @@ final class PluginTopicEditorRegression {
             check("NOT_RUN".equals(status) && "SQL_SUGGESTION".equals(result.type()) && tool.parameters().get("sql").equals(result.sql()),
                     "Expected an unexecuted SQL draft: " + result);
         } else {
-            String expected = context.isCross() ? "DETAIL_PASS" : "MANUAL_VALIDATION_REQUIRED";
+            String expected = "DETAIL_PASS";
             var field = result.calcField();
             check("CALC_FIELD_SUGGESTION".equals(result.type()) && expected.equals(status) && expected.equals(field.validation())
                             && "[Price] * 2".equals(field.expression()) && "[102] * 2".equals(field.boundExpression()),
                     "Wrong calculated-field draft: " + result);
-            check(fixture.previews.get() - before == (context.isCross() ? 1 : 0), "Wrong number of automatic previews");
+            check(fixture.previews.get() - before == 1, "Wrong number of automatic previews");
         }
         System.out.println("PASS " + scene.code() + (context.isCross() ? " cross" : " native") + " draft=" + status);
     }

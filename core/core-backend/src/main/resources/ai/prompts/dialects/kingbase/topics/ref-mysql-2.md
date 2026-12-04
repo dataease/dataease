@@ -1,6 +1,10 @@
 # MySQL模式 · MICROSECOND（MySQL模式） 至 YEARWEEK（MySQL模式）
 
-> 在 KingbaseES V8 查 MySQL模式 的参数、写法或返回结果时读。
+> 查询 KingbaseES V8 的 MySQL 兼容模式函数，包括周编号、时间戳与截取字符串时读。
+
+本篇记录 KingbaseES V8 在 MySQL 兼容模式下的原生 SQL。
+
+{{shared:pg/postgresql-first}}
 
 ### MICROSECOND（MySQL模式）
 
@@ -172,7 +176,8 @@
 
 ### UNIX_TIMESTAMP（MySQL模式）
 
-`SELECT unix_timestamp SELECT unix_timestamp() SELECT unix_timestamp(date) SELECT unix_timestamp(timestamp) SELECT unix_timestamp(time) SELECT unix_timestamp(integer) SELECT unix_timestamp(bigint) SELECT unix_timestamp(numeric) SELECT unix_timestamp(text)`
+`unix_timestamp`、`unix_timestamp()` 或 `unix_timestamp(n)`。
+单参数形式有 date、timestamp、time、integer、bigint、numeric 和 text 重载。
 
 返回numeric。
 
@@ -221,6 +226,8 @@
 ### WEEK（MySQL模式）
 
 `week(n [, mode])`
+
+`mode` 指定周编号的计算规则。默认值 0 以周日为每周第一天，返回 0 至 53 的整数。下面的日期在此规则下返回 1。
 
 示例 `SELECT WEEK(DATE'2022-01-02') "WEEK"`
 

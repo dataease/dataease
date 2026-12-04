@@ -1,10 +1,12 @@
 # GaussDB 模式匹配
 
-> 按前缀、通配符或正则筛选行时读。
+> 按前缀、字面下划线、通配符或正则筛选行时读。
 
-例如 `sku LIKE 'DE%'` 查前缀 DE，`sku LIKE 'DE_'` 要求 DE 后面恰好再有一个字符。
+{{shared:pg/like}}
 
-- `[NOT] REGEXP/ [NOT] RLIKE` 含 B 兼容限定条件。
+{{shared:pg/postgresql-first}}
+
+SIMILAR TO 匹配整个字符串，POSIX `~` 可匹配子串。REGEXP、RLIKE 另有 B 兼容条件。
 
 ### LIKE
 

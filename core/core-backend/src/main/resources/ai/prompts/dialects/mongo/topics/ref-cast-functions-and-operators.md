@@ -1,6 +1,6 @@
 # Cast Functions and Operators · CAST() 至 CONVERT()
 
-> 在 MongoDB Connector for BI 2.x 查 Cast Functions and Operators 的参数、写法或返回结果时读。
+> 需要对连接器暴露的字段做显式转换，或核对 CAST、CONVERT 的签名时读。
 
 ### CAST()
 

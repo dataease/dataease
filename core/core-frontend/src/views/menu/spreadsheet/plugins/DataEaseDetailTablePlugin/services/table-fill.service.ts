@@ -9,9 +9,7 @@ import { DetailTableRangeService } from './detail-table-range.service'
 import { ElMessage } from 'element-plus-secondary'
 import { DetailTableRenderStyleService } from './detail-table-render-style.service'
 import { DetailTableEditProtectionService } from './detail-table-edit-protection.service'
-import { SpreadsheetFilterRuntimeService } from '../../DataEaseFilterPlugin/services/filter-runtime.service'
-import { SpreadsheetOuterParamsService } from '../../DataEaseOuterParamsPlugin/services/outer-params.service'
-import { SpreadsheetLinkJumpService } from '../../DataEaseLinkJumpPlugin/services/link-jump.service'
+import { SpreadsheetTableQueryService } from '../../../services/table-query.service'
 import {
   findConfiguredField,
   getFieldNumberFormat,
@@ -48,7 +46,7 @@ interface TableFillOptions {
 }
 
 export class TableFillService {
-  private readonly dataService = new TableDataService()
+  private readonly dataService: TableDataService
 
   constructor(
     @Inject(DetailTableDisplayStateService)
@@ -59,19 +57,17 @@ export class TableFillService {
     private readonly detailTableRenderStyleService: DetailTableRenderStyleService,
     @Inject(DetailTableEditProtectionService)
     private readonly detailTableEditProtectionService: DetailTableEditProtectionService,
-    @Inject(SpreadsheetFilterRuntimeService)
-    private readonly spreadsheetFilterRuntimeService: SpreadsheetFilterRuntimeService,
-    @Inject(SpreadsheetOuterParamsService)
-    private readonly spreadsheetOuterParamsService: SpreadsheetOuterParamsService,
-    @Inject(SpreadsheetLinkJumpService)
-    private readonly spreadsheetLinkJumpService: SpreadsheetLinkJumpService,
+    @Inject(SpreadsheetTableQueryService)
+    private readonly tableQueryService: SpreadsheetTableQueryService,
     @Inject(PluginRenderLoadingService)
     private readonly pluginRenderLoadingService: PluginRenderLoadingService,
     @Inject(TableRenderExpansionService)
     private readonly tableRenderExpansionService: TableRenderExpansionService,
     @Inject(PluginRenderStatusService)
     private readonly pluginRenderStatusService: PluginRenderStatusService
-  ) {}
+  ) {
+    this.dataService = new TableDataService(tableQueryService)
+  }
 
   async fillTable(
     univerApi: any,
@@ -178,26 +174,13 @@ export class TableFillService {
     }
 
     try {
-      if (unitId) {
-        await this.spreadsheetFilterRuntimeService.waitForValues(unitId)
-        if (!isCurrentWorksheet()) return false
-      }
-      const outerParamsFilter = unitId
-        ? await this.spreadsheetOuterParamsService.getFieldFilters(unitId, config.id)
-        : []
-      const linkageFilters = unitId
-        ? await this.spreadsheetLinkJumpService.getFieldFilters(unitId, config.id)
-        : []
-      if (!isCurrentWorksheet()) return false
-      // 外参加载期间查询条件可能变化，实际取数前再读取最新条件。
-      const queryConfig = unitId
-        ? this.spreadsheetFilterRuntimeService.applyQueryFilterToConfig(unitId, config)
-        : config
-      const dataResult = await this.dataService.queryData(
-        queryConfig,
-        outerParamsFilter,
-        linkageFilters
+      const filters = await this.tableQueryService.getFilters(
+        unitId,
+        config.id,
+        config.data?.queryFilter
       )
+      if (!isCurrentWorksheet()) return false
+      const dataResult = await this.dataService.queryData(config, filters)
       if (!isCurrentWorksheet()) return false
       if (unitId) {
         // 查询期间可能发生合法的行列删除，写入前必须重新读取实例的最新坐标。
@@ -278,9 +261,14 @@ export class TableFillService {
       await this.clearPreviousData(univerApi, config.id, startCell, fWorksheet)
       if (!isCurrentWorksheet()) return false
 
+      const dateSystem = fWorksheet.getWorkbook().getDateSystem()
       const dataValues = dataResult.data.rowData.map((row, rowIndex) => {
         const rowValues = resultFields.map((column, index) => {
-          const value = toNativeCellValue(row[column.dataeaseName], resolvedFields[index])
+          const value = toNativeCellValue(
+            row[column.dataeaseName],
+            resolvedFields[index],
+            dateSystem
+          )
           const numberFormat = getFieldNumberFormat(resolvedFields[index], value)
           if (!numberFormat || value === '') {
             return value

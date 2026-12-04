@@ -1,12 +1,10 @@
 # MariaDB 排序与分页
 
-> 需要取第二页、按唯一键稳定排序、理解分页限制时读。
+> 按唯一键取第二页、区分 LIMIT 的行数和偏移量，或用 OFFSET、FETCH 保留并列行时读。
 
-给定订单号 1、2、3、4，返回订单 3、4。order_id 必须构成唯一、稳定的顺序。
+{{shared:mysql/pagination}}
 
-```sql
-SELECT order_id, amount FROM orders
-ORDER BY order_id LIMIT 2 OFFSET 2
-```
+{{shared:mysql/keyset}}
 
-SELECT 支持非递归和递归 WITH、UNION / INTERSECT / EXCEPT。递归列类型取决于锚点，增长的字符串要在锚点显式 CAST。
+MariaDB 10.6 起，`ORDER BY order_id OFFSET 2 ROWS FETCH NEXT 2 ROWS ONLY` 也能取得订单 3、4。
+需要保留末位并列时才用 WITH TIES，并按决定并列的业务键排序。

@@ -34,6 +34,11 @@ const embeddedWindowWhiteList = [
 ]
 const embeddedRouteWhiteList = ['/dataset-embedded', '/dataset-form', '/dataset-embedded-form']
 router.beforeEach(async (to, from, next) => {
+  // 后台浏览器只持有当前任务的取数绑定，独立导出页无需初始化登录会话或菜单。
+  if (to.name === 'spreadsheet-export' && typeof window.querySpreadsheetExportData === 'function') {
+    next()
+    return
+  }
   const appearanceStore = useAppearanceStoreWithOut()
   if (['/chart-view'].includes(to.path) || to.path.startsWith('/de-link/')) {
     open()

@@ -1,6 +1,6 @@
 # Data Types · AUTO_INCREMENT 至 YEAR Data Type
 
-> 在 MariaDB 13.0.2 查 Data Types 的参数、写法或返回结果时读。
+> 选择字段类型，核对整数范围、小数精度、日期时间或二进制列的含义时读。
 
 ### AUTO_INCREMENT
 
@@ -74,17 +74,14 @@ BINARY 的别名。定长二进制串按字节比较。
 
 `DECIMAL[(M[,D])] [SIGNED | UNSIGNED | ZEROFILL]`
 
-该示例返回 `0000000001`。
-
-示例 `SELECT * FROM t1`
+M 为总位数，D 为小数位。转换金额时指定目标精度，例如 `CAST('12.345' AS DECIMAL(6,2))` 得 12.35；
+相同转换遇 SQL NULL 仍返回 NULL。
 
 ### DOUBLE
 
 `DOUBLE[(M,D)] [SIGNED | UNSIGNED | ZEROFILL] DOUBLE PRECISION[(M,D)] [SIGNED | UNSIGNED | ZEROFILL] REAL[(M,D)] [SIGNED | UNSIGNED | ZEROFILL]`
 
-该示例返回 `00001`。
-
-示例 `SELECT * FROM t1`
+DOUBLE 保存近似值。例如 `ROUND(25E-1)` 的输入和结果为浮点类型；货币半值的舍入应采用 DECIMAL。
 
 ### ENUM
 

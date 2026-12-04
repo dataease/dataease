@@ -1,14 +1,14 @@
 # Information Functions · CHARSET 至 VERSION
 
-> 在 MariaDB 13.0.2 查 Information Functions 的参数、写法或返回结果时读。
+> 查看 MariaDB 产品版本、连接编号、登录身份、当前数据库、字符集或上条语句行数时读。
 
 ### CHARSET
 
 `CHARSET(str)`
 
-该示例返回 `latin1`。
+返回参数的字符集；普通字符串字面量受连接设置影响。
 
-示例 `SELECT CHARSET('abc')`
+示例 `SELECT CHARSET(_latin1'abc')` 返回 latin1。
 
 ### COERCIBILITY
 
@@ -16,21 +16,21 @@
 
 该示例返回 `0`。
 
-示例 `SELECT COERCIBILITY('abc' COLLATE latin1_swedish_ci)`
+示例 `SELECT COERCIBILITY(_latin1'abc' COLLATE latin1_swedish_ci)`
 
 ### COLLATION
 
 `COLLATION(str)`
 
-该示例返回 `latin1_swedish_ci`。
+返回参数使用的排序规则。
 
-示例 `SELECT COLLATION('abc')`
+示例 `SELECT COLLATION(_latin1'abc' COLLATE latin1_swedish_ci)` 返回 latin1_swedish_ci。
 
 ### CONNECTION_ID
 
 `CONNECTION_ID()`
 
-该示例返回 `3`。
+返回当前连接编号，随连接而变。
 
 示例 `SELECT CONNECTION_ID()`
 
@@ -50,7 +50,7 @@
 
 `DATABASE() SCHEMA()`
 
-该示例返回 `NULL`。
+返回当前默认数据库名；未选择数据库时返回 NULL。
 
 示例 `SELECT DATABASE()`
 
@@ -70,25 +70,25 @@
 
 `FOUND_ROWS()`
 
-该示例返回 `8`。
+结果取决于同一连接的先前语句。连接池中的前一次查询可能使用另一个连接；按筛选条件统计业务行数可直接用 COUNT(*)。
 
 示例 `SELECT FOUND_ROWS()`
 
 ### LAST_VALUE
 
-`LAST_VALUE(expr,[expr,...])`
+`LAST_VALUE(expr[,expr,...])` 返回参数列表中的最后一个值，包括 NULL。分区窗口的 LAST_VALUE 另见窗口专题。
 
 ### ROWNUM
 
 `ROWNUM()`
 
-示例 `SELECT * from t1 LIMIT 10`
+10.6.1 起 ROWNUM() 返回当前已接受的行序号，早于当前层的排序。稳定排序后分页见分页专题。
 
 ### ROW_COUNT
 
 `ROW_COUNT()`
 
-该示例返回 `3`。
+返回同一连接先前语句的影响行数。普通返回行集的 SELECT 之后，ROW_COUNT() 为 -1。
 
 示例 `SELECT ROW_COUNT()`
 
@@ -114,6 +114,6 @@
 
 `VERSION()`
 
-该示例返回 `10.4.7-MariaDB`。
+返回包含当前 MariaDB 发行版本的字符串。只知道协议类型时，应先确认服务端版本再选用特定版本功能。
 
 示例 `SELECT VERSION()`

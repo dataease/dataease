@@ -1,6 +1,5 @@
-import { queryData } from '../../../api/data'
-import type { SpreadsheetQueryFilterItem } from '../../../types/plugin'
-import type { SpreadsheetLinkageFilter } from '../../../types/link-jump'
+import type { SpreadsheetTableQueryService } from '../../../services/table-query.service'
+import type { SpreadsheetTableFilters } from '../../../excel-export/types'
 import {
   DEFAULT_DATE_PATTERN,
   DEFAULT_DATE_STYLE,
@@ -10,10 +9,11 @@ import type { PivotTableConfig, PivotTableField, PivotTableQueryResult } from '.
 import { normalizePivotFields } from '../utils/pivot-config-validator'
 
 export class PivotTableDataService {
+  constructor(private readonly tableQueryService: SpreadsheetTableQueryService) {}
+
   async queryData(
     config: PivotTableConfig,
-    outerParamsFilter: SpreadsheetQueryFilterItem[] = [],
-    linkageFilters: SpreadsheetLinkageFilter[] = []
+    filters: SpreadsheetTableFilters
   ): Promise<PivotTableQueryResult> {
     const normalizeFields = (fields: PivotTableField[]) =>
       normalizePivotFields(fields).map(field => {
@@ -38,8 +38,7 @@ export class PivotTableDataService {
       data: {
         ...config.data,
         // 空数组也覆盖旧值，避免复用临时查询配置时残留外部条件。
-        outerParamsFilter,
-        linkageFilters,
+        ...filters,
         zones: {
           rows: normalizeFields(config.data.zones.rows),
           columns: normalizeFields(config.data.zones.columns)
@@ -47,8 +46,6 @@ export class PivotTableDataService {
       }
     }
 
-    const response = await queryData(queryConfig)
-
-    return response?.data as PivotTableQueryResult
+    return this.tableQueryService.query(queryConfig)
   }
 }

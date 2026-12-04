@@ -12,6 +12,8 @@ import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import io.dataease.utils.BeanUtils;
 import io.dataease.dao.auto.entity.CoreDatasource;
 import io.dataease.datasource.manage.DataSourceManage;
+import io.dataease.datasource.manage.EngineConfigManage;
+import io.dataease.extensions.datasource.dto.DatasourceDTO;
 import io.dataease.datasource.manage.DatasourceMetadataAccess;
 import io.dataease.exception.DEException;
 import io.dataease.extensions.datasource.dto.DatasetTableDTO;
@@ -32,6 +34,8 @@ import java.util.stream.Collectors;
 public class DatasourceMetadataSource {
     private final DatasourceServer datasource;
     private final DataSourceManage dataSources;
+    @jakarta.annotation.Resource
+    private EngineConfigManage engines;
 
     DatasourceMetadataSource(DatasourceServer datasource, DataSourceManage dataSources) {
         this.datasource = datasource;
@@ -70,6 +74,18 @@ public class DatasourceMetadataSource {
             return observed;
         }
         return DatasourceExecutionVersion.unknown();
+    }
+
+    /** Read the exact pool backing imported tables, including during an asynchronous engine refresh. */
+    public DatasourceExecutionVersion engineExecutionVersion(long id, String type, Consumer<DatasourceExecutionVersion> onProgress) {
+        var current = engines.deEngine();
+        if (current == null || !Objects.equals(current.getId(), id) || !type.equals(current.getType())
+                || !ProviderFactory.isCalciteDatasource(type)) return DatasourceExecutionVersion.unknown();
+        var expected = new DatasourceDTO();
+        expected.setId(id);
+        expected.setType(type);
+        expected.setConfiguration(current.getConfiguration());
+        return ((CalciteProvider) ProviderFactory.getProvider(type)).engineExecutionVersion(expected, onProgress);
     }
 
     public PhysicalTableCatalog openCatalog(long id) {

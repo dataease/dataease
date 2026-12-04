@@ -23,7 +23,7 @@
 
 ## icu_unicode_version
 
-返回内置 Unicode 或 ICU 提供的 Unicode 版本。后者要求构建时带 ICU。
+返回 ICU 使用的 Unicode 版本，服务器编译时没有 ICU 支持则返回 NULL。
 
 - `icu_unicode_version() → text`
 

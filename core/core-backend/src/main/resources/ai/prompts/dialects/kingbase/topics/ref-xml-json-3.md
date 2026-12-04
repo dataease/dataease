@@ -4,17 +4,7 @@
 
 ### XMLTABLE
 
-`XMLTABLE([XML_namespaces_clause,] XQuery_string XMLTABLE_option)`
-
-`XMLNAMESPACES({[string AS identifier|DEFAULT sting]}[,...])`
-
-`[XML_passing_clause][RETURNING SEQUENCE BY REF][COLUMN XML_table_column [,...]]`
-
-`PASSING [BY VALUE] (expr [ AS indentifier ])[,...]`
-
-`column {FOR ORDINALITY|{datatype|XMLTYPE[(SEQUNCE) BY REF ]}[PATH string][DEFALUT]}`
-
-返回XML。
+{{shared:pg/xmltable}}
 
 ### XML_IS_WELL_FORMED
 
@@ -32,12 +22,10 @@
 
 ### XPATH
 
-`xpath(xpath, xml [, nsarray])`
+{{shared:pg/xpath}}
 
-返回XML。
+V009R001C010 的 PG 模式用 pg_typeof 显示 xml[]，SQL Server 模式显示 xml{}。
 
 ### XPATH_EXISTS
 
 `xpath_exists(xpath, xml [, nsarray])`
-
-返回布尔值。

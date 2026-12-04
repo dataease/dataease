@@ -63,7 +63,7 @@ public final class DatasetSqlDialectRegression {
         };
         var engineType = new AtomicReference<>("pg");
         var engine = new EngineManage() {
-            @Override public CoreDatasource getDeEngine() {
+            @Override public CoreDatasource deEngine() {
                 var ds = new CoreDatasource();
                 ds.setType(engineType.get());
                 return ds;

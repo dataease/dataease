@@ -145,6 +145,7 @@ public class PermissionManage {
     }
 
     private List<DataSetColumnPermissionsDTO> columnPermissions(Long datasetId, Long userId) {
+        if (!io.dataease.license.utils.LicenseUtil.licenseValid()) return new ArrayList<>();
         List<DataSetColumnPermissionsDTO> datasetColumnPermissions = new ArrayList<>();
         userId = userId != null ? userId : V3UserUtil.getUid();
 
@@ -205,6 +206,7 @@ public class PermissionManage {
     }
 
     public List<DataSetRowPermissionsTreeDTO> getRowPermissionsTreeByRoles(Long datasetId, List<Long> roleIds) {
+        if (!io.dataease.license.utils.LicenseUtil.licenseValid()) return new ArrayList<>();
         // 按角色获取行权限（代理管理员场景：仅代理组织的内置管理员角色，用户个人不参与匹配，不查 sysParams 级）
         List<DataSetRowPermissionsTreeDTO> records = new ArrayList<>();
         DatasetRowPermissionsTreeRequest dataSetRowPermissionsDTO = new DatasetRowPermissionsTreeRequest();
@@ -233,6 +235,7 @@ public class PermissionManage {
     }
 
     private List<DataSetRowPermissionsTreeDTO> rowPermissionsTree(Long datasetId, Long userId) {
+        if (!io.dataease.license.utils.LicenseUtil.licenseValid()) return new ArrayList<>();
         List<DataSetRowPermissionsTreeDTO> datasetRowPermissions = new ArrayList<>();
         userId = userId != null ? userId : V3UserUtil.getUid();
 

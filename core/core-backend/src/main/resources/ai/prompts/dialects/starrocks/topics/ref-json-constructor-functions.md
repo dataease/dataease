@@ -1,12 +1,12 @@
 # json constructor functions · json_array 至 parse_json
 
-> 在 StarRocks 3.5 查询 json constructor functions 的参数、写法或返回值时读。
+> 在 StarRocks 3.5 从文本解析 JSON、用键值对构造对象或生成 JSON 数组时读。
 
 ### json_array
 
 `json_array(value, ...)`
 
-将 SQL 数组的每个元素转换为 JSON 值，并返回由这些 JSON 值组成的 JSON 数组。
+将参数依次组成 JSON 数组，SQL NULL 作为 JSON null 保留。例如 `JSON_ARRAY('A',NULL)` 得到 `["A",null]`。
 
 ### json_object
 

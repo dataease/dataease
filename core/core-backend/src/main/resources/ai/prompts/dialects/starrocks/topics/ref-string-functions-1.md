@@ -1,6 +1,6 @@
 # string functions · append_trailing_char_if_absent 至 starts_with
 
-> 在 StarRocks 3.5 查询 string functions 的参数、写法或返回值时读。
+> 在 StarRocks 3.5 比较 UTF-8 文本的字符长度与字节数，或查字符串拼接、拆分及前缀时读。
 
 ### append_trailing_char_if_absent
 
@@ -20,19 +20,11 @@
 
 根据输入的 ASCII 值返回对应的字符。
 
-### char_length
+### char_length、character_length 与 length
 
-`INT char_length(VARCHAR str)`
+StarRocks 3.5 对 VARCHAR 的字符长度和字节长度均返回 INT，仅支持 UTF-8 编码。例如 `SELECT CHARACTER_LENGTH('你好')` 返回 2。
 
-返回字符串的长度。 对于多字节字符，返回 字符 数，目前仅支持 UTF-8 编码，该函数还有一个别名 `character_length`。
-
-### character_length
-
-`CHARACTER_LENGTH(str)`
-
-CHAR_LENGTH 的别名，返回字符个数。字节数使用 LENGTH。
-
-示例 `SELECT CHARACTER_LENGTH('你好')`
+{{shared:mysql/string-length}}
 
 ### concat
 
@@ -133,12 +125,6 @@ CHAR_LENGTH 的别名，返回字符个数。字节数使用 LENGTH。
 `VARCHAR left(VARCHAR str,INT len)`
 
 从字符串左边部分返回指定长度的字符，长度的单位为「utf8 字符」。函数别名为 strleft.
-
-### length
-
-`INT length(VARCHAR str)`
-
-返回字符串的 字节 长度。
 
 ### locate
 

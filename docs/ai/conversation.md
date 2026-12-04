@@ -37,6 +37,14 @@ WebSocket 和 HTTP 指向不同节点时，可由原节点的 HTTP 补齐。
 
 例如，模型首次回复要求检索两个关键词，第二次回复要求读取两篇方言专题，第三次回复提交一个通过校验的候选。这时共发送 3 次模型请求、执行 5 个工具。实际重发一次模型请求时，计数再增加 1；重试本地工具时，模型请求数保持原值。最后一次请求仍可交付已校验的候选。需要继续请求模型时，引擎保留已完成的步骤，并向作者显示本轮请求数和上限。
 
+两个正式编辑器在场景确认建议可以应用时，按原执行保存建议及其校验状态和依据。回答结束后，每份建议可单独应用，回答的失败或停止原因和用量仍按实际结果显示。按游标补读可取回同一批建议，主动重答的建议归新执行。应用核验使用所选候选的标识，复核原编辑器上下文、草稿版本和资源权限。
+
+## 中断后应用编辑器建议
+
+当工具生成符合场景规则的建议时，服务端在原执行中保留对应候选及其校验结论。回答完成、失败或停止后，作者都可以选择已确认可应用的建议。中断原因继续显示，断线恢复后补读原执行，同一候选只显示一次。手动重答产生新的执行尝试，已确认的候选留在原回答。
+
+应用指向服务端保留的具体候选，并复查当前身份、资源权限、编辑器和草稿范围。应用只写入草稿，无需再请求模型。SQL 仍标记为「未运行」，由作者发起运行和保存。计算字段保留实际校验状态，待手动校验的草稿按原规则在编辑器校验。
+
 ## 按历史步骤追问
 
 数据集 SQL 和计算字段编辑器按每条回答中的实际工具调用顺序编号。
@@ -87,8 +95,10 @@ SQL 追问选取相关字段。计算字段追问返回原步骤提交的公式�
 每条建议标明本轮采用的 SQL 版本。作者可沿用尚未应用的上一版、改写手动编辑后的草稿，或选回指定的建议。点击「应用」时，后端复核原建议的交付权限。草稿已有不同内容，或建议源与当前数据源不同时，编辑器会提示确认。应用只替换 CodeMirror 中的整段 SQL。作者手动点击「运行」才会预览，点击「保存」才会写回节点。
 
 正式入口的场景码为 `dataset-sql`。作者点名表或改写已有 SQL 时沿用相应引用。按业务问题找表时，助手先查询已登记的表与字段说明，匹配不足时用业务词和可能的物理命名搜索目录，一次最多返回五个物理候选。
-助手读取最可能候选的实时字段，根据表的用途和数据粒度生成建议。多个业务口径同样符合问题范围时请作者确认。
-每条 SQL 建议先显示可展开的「用表与字段依据」，下方显示建议编号、SQL 和操作按钮。
+AI 生成和人工保存的表说明、字段说明都可以参与检索。助手读取候选表的实时字段，核对访问权限、登记状态和可用性。整表读取和按名读取都只附加名称、物理类型仍匹配的字段说明。业务名称、说明和明确的取值含义可用于判断口径，别名和样例只用于寻找候选。口径仍有歧义时请作者澄清。
+每条 SQL 建议的「用表与字段依据」只展示本条建议实际用到的依据。字段说明可能来自 AI 或人工，界面统一标为「字段说明」。
+
+同源 JOIN 可以使用有效的登记关联，包括 AI 生成的关联。工具核对两端表和每一对物理键。只有一条可用路径时返回 `REGISTERED`，存在多种角色时返回 `CLARIFY_ROLE` 并请作者选择。没有可用路径时返回 `NO_REGISTERED_PATH`，需要推断连接键时先请作者确认。追问历史步骤时，服务端将旧结果 `CONFIRMED`、`NO_CONFIRMED_PATH` 分别映射到对应的新名称，保留原始记录。状态只描述当时的读取结果。
 单源模式使用实际执行引擎的方言，跨源模式使用 Calcite；一个 SQL 节点始终绑定一个选中数据源。
 跨库关联由作者在数据集画布上配置。
 
@@ -102,20 +112,26 @@ SQL 追问选取相关字段。计算字段追问返回原步骤提交的公式�
 flowchart TD
     Open["打开自定义 SQL 编辑器，展开 SQL 助手"] --> Ask["针对当前草稿、已有建议或手动预览提问"]
     Ask --> Bound{"本轮是否绑定数据源？"}
-    Bound -->|否| General["回答通用问题；生成具体 SQL 时请作者选择数据源"]
+    Bound -->|否| General["回答通用问题，或请作者选择数据源"]
     General --> Ask
-    Bound -->|是| Check["后端核对数据源权限，助手按需读取表、字段和关系"]
+    Bound -->|是| Check["核对数据源权限并确定执行方言<br/>按需读取表与字段说明、登记关联和方言资料"]
     Check --> Intent{"本轮需要什么？"}
     Intent -->|解释已有 SQL| Explain["展示解释"]
     Intent -->|表或业务口径不明确| Clarify["请作者选择候选表或确认口径"]
     Clarify --> Ask
-    Intent -->|生成或修改 SQL| Suggest["展示完整 SQL 建议和可核对的依据"]
+    Intent -->|生成或修改 SQL| Propose["模型通过 propose_sql 提交整条 SQL"]
+    Propose --> Ready{"支持生成建议？"}
+    Ready -->|否| Unsupported["返回 UNSUPPORTED_DIALECT"]
+    Ready -->|是| ReadOnly{"通过单条只读查询规则？"}
+    ReadOnly -->|否| Invalid["返回 INVALID，模型可按反馈修正"]
+    Invalid --> Propose
+    ReadOnly -->|是| Suggest["返回 NOT_RUN<br/>展示 SQL 建议和可提取的依据"]
     Suggest -->|继续修改建议| Ask
     Suggest -->|作者点击应用| Apply["如需覆盖草稿或跨数据源复制，先请作者确认"]
     Apply --> Verify["后端复核权限，前端核对草稿版本"]
     Verify -->|通过| Draft["将建议写入编辑器草稿"]
-    Draft -->|点击运行| Preview["预览当前 SQL"]
-    Draft -->|点击保存| Save["写回数据集节点"]
+    Draft -->|点击运行| Preview["实际执行当前 SQL 的数据预览"]
+    Draft -->|点击保存| Save["读取输出字段并更新画布中的 SQL 节点"]
     Preview -->|追问结果或修复错误| Ask
 ```
 
@@ -144,14 +160,19 @@ sequenceDiagram
         C-->>E: EXPLANATION
     else 生成 SQL 建议
         M->>C: 调用 propose_sql，参数为完整 SQL
-        C->>S: 复核权限，调用 SqlUtil.isSingleReadQuery
-        alt 未通过单条只读查询规则
+        C->>S: 复核权限并检查执行方言是否支持生成
+        alt 方言未适配
+            S-->>C: UNSUPPORTED_DIALECT
+            C->>M: 返回方言限制
+        else 未通过 SqlUtil.isSingleReadQuery
             S-->>C: INVALID
             C->>M: 返回原因，模型可修改后重新提交
-        else 通过规则
-            S-->>C: NOT_RUN，附能解析到的表、字段和 JOIN 引用
-            C->>M: 回传工具结果
-            M-->>C: 解释本次建议，完成回复
+        else 通过单条只读查询规则
+            S-->>C: NOT_RUN，附可提取的表、字段和 JOIN 引用
+            opt 本轮继续请求模型
+                C->>M: 回传工具结果
+                M-->>C: 解释本次建议
+            end
             C-->>E: SQL_SUGGESTION，SQL 取自获接受的工具参数
         end
     end
@@ -161,7 +182,15 @@ sequenceDiagram
 
 两个编辑器可以直接起草常规投影、筛选或算术。遇到专有函数、版本差异、容易产生歧义的运算，或已有校验反馈指向方言问题时，通过 `list_dialect_topics` 查询本次执行方言的目录。目录分页，仅返回 ID、标题和读取条件。模型用 `read_dialect_guide` 按 ID 取单篇正文。DataEase 的粒度、关联及参数等通用示例由 `read_sql_guide` 提供。
 
-在 [内置方言目录](../../core/core-backend/src/main/resources/ai/prompts/dialects) 的 `<执行引擎类型小写>/topics/<id>.md` 新增 UTF-8 文件即可发布一个专题。ID 以小写字母开头，可含小写字母、数字和短横线，最长 96 字符。首个非空行写 `# 标题`（最多 128 字符），下一非空行写 `> 何时读`（单行，最多 384 字符），随后写正文。每篇最多 8 KiB，函数的别名也可通过正文检索。已有按月 SQL 模板使用同方言目录的 `month-bucket.sql` 表达式，日期正文以 `{{month_bucket}}` 引用。 [MySQL 字符长度示例](../../core/core-backend/src/main/resources/ai/prompts/dialects/mysql/topics/string-length.md) · [方言回归](../../tests/ai-service/DatasetSqlDialectRegression.java)
+在 [内置方言目录](../../core/core-backend/src/main/resources/ai/prompts/dialects) 的 `<执行引擎类型小写>/topics/<id>.md` 新增 UTF-8 文件即可发布一个专题。ID 以小写字母开头，可含小写字母、数字和短横线，最长 96 字符。首个非空行写 `# 标题`（最多 128 字符），下一非空行写 `> 何时读`（单行，最多 384 字符），随后写正文。每篇最多 8 KiB，函数的别名也可通过正文检索。已有按月 SQL 模板使用同方言目录的 `month-bucket.sql` 表达式，日期正文以 `{{month_bucket}}` 引用。
+
+多个产品选用同一篇时，把完整 Markdown 放在 `shared/<id>.md`，选用它的产品在各自的 `topics/<id>.md` 中只写一行 `{{shared}}`。
+
+有产品差异时，把共同规则或示例放在 `shared/mysql/<名称>.md` 或 `shared/pg/<名称>.md`。各库保留自己的专题 ID、标题和读取条件，在正文中用独占一行的 `{{shared:组名/名称}}` 引入对应片段，紧接着写本库的限制或补充。不同 ID 的专题可以引用同一段。片段只写可直接阅读的内容，按一层展开。选用范围由各篇的引用决定。修改前搜索引用位置，核对所有使用它的产品。
+
+例如 MySQL、MariaDB、TiDB 和 MongoDB BI 的 `month-bucket.sql` 均写 `{{shared:mysql/month-bucket}}`，共用同一份 SQL 表达式。StarRocks 自己提供月初日期表达式。宿主先组装专题，再按当前产品展开 `{{month_bucket}}`，因此共享段落也能使用各库的年月表达式。
+
+版本或兼容级别命中 `variants/<条件>/<id>.md` 时，使用该版本的同 ID 专题，里面也可引用片段。未命中时沿用产品的基础专题。组装后的完整专题遵守 8 KiB 限制。两个编辑器检索和读取的都是展开结果。插件声明基础方言后也能取得完整专题，仍可用自带专题按 ID 覆盖。[字符长度共享正文](../../core/core-backend/src/main/resources/ai/prompts/dialects/shared/string-length.md) · [选用产品和资料基线](../../tests/ai-service/dialect-coverage/README.md#跨数据库复用专题) · [方言回归](../../tests/ai-service/EditorDialectProfileRegression.java)
 
 专题按离线阅读编写。把函数签名、版本条件和示例结果直接写在正文中。厂商手册链接及核对日期放在运行时资源目录之外的[资料对照表](../../tests/ai-service/dialect-coverage/README.md)。
 
@@ -169,19 +198,50 @@ sequenceDiagram
 
 新增内置方言或插件专题时，开发验收分别核对检索命中、参照专题后的实库结果，以及真实模型面对自然提问时的查阅行为。[助手方言专题验收](../development/validation.md#助手方言专题验收)
 
-图中的 `propose_sql` 属于正式编辑器的 `dataset-sql` 场景。`NOT_RUN` 表示候选 SQL 已通过单条只读规则，可供作者应用；实际数据库执行由作者点击“运行”触发。通用 `sql` 场景注册了另一个同名工具，使用静态校验器的 `PASS` 作为可应用条件。[建议结果组装](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/AbstractSqlConversationScene.java) · [通用 SQL 工具定义](../../core/core-backend/src/main/java/io/dataease/ai/tool/sql/AiSqlTools.java)
+图中的 `propose_sql` 属于正式编辑器的 `dataset-sql` 场景。`NOT_RUN` 表示候选 SQL 已通过单条只读规则，可供作者应用。提取表、字段和 JOIN 引用失败时也会返回 `NOT_RUN`，用表依据为空。实际数据预览由作者点击「运行」触发。通用 `sql` 场景注册了另一个同名工具，使用静态校验器的 `PASS` 作为可应用条件。[建议结果组装](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/AbstractSqlConversationScene.java) · [依据提取](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlEvidence.java) · [通用 SQL 工具定义](../../core/core-backend/src/main/java/io/dataease/ai/tool/sql/AiSqlTools.java)
 
 ## 数据集计算字段助手
 
 作者新建或编辑数据集计算字段时，计算字段抽屉与 SQL 编辑器均按 `/ai/availability` 的结果显示助手入口。提问时服务端检查数据源读取权限、已有数据集的管理权限或新建数据集的目标目录权限。自动校验按实际执行方言选择公式语法，画布须由物理表或自定义 SQL 节点组成一棵关联树。取月份和转换 Unix 时间戳时，计算字段场景通过 `read_dialect_guide` 读取与 SQL 编辑器共用的日期专题。方言未适配或画布未就绪时，助手提示原因，作者可以继续编辑并使用“校验”按钮。
 
-助手把候选公式中的字段和本字段参数绑定到实际 ID。使用未提供方言资料的已注册旧插件时，工具返回 `MANUAL_VALIDATION_REQUIRED`，作者可将公式回填至草稿并点击“校验”。支持自动校验的方言在草稿副本上执行最多一行的预览。明细查询成功时建议可以应用，包括字段值为 `NULL`、空文本或查询返回零行。零行时界面会提示没有样本可核对。聚合公式在数据集预览中使用占位值，实际结果需在图表的分组粒度下验证。模型收到校验状态和原因，预览行留在业务服务中。字段和参数引用、支持的公式语法及文本常量限制见[计算字段场景指令](../../core/core-backend/src/main/resources/ai/prompts/editor-calc-field.md)和[公式解析器](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/CalcFieldExpression.java)。
+助手只使用当前可见且允许引用的字段。表说明和字段说明分别优先采用数据集草稿中的内容，AI 生成和人工保存的说明都可以使用。只有对应说明整体为空且能核实物理表来源时，才回退到该数据源的登记说明。例如，草稿里已有字段取值含义但缺少表说明时，沿用草稿中的字段定义，只从数据源补充表说明。自定义 SQL 输出和计算字段使用数据集自身定义。读取过程不会写回说明。
 
-点击“应用”会回填抽屉中的公式草稿。新字段还可采用建议的名称、维度或度量分组及数据类型，作者手动设置过的属性优先。编辑已有字段时保留其属性。点击“确认”将字段更新到数据集草稿，保存数据集后生效。PostgreSQL 的函数或运算类型错误会在同一画布上用常量公式复检。复检成功时，助手可以纠正候选并重新预览。数据库拒绝读取或连接失败时，抽屉会提示对应原因。仅要求复核时，助手校验发问时编辑器里的公式并报告结果。追问历史校验时，助手读取当时的记录。[计算字段编辑器](../../core/core-frontend/src/views/visualized/data/dataset/form/CalcFieldEdit.vue) · [场景与预览校验](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/AiCalcFieldScene.java)
+助手把候选公式中的字段和本字段参数绑定到实际 ID。可自动执行的候选在草稿副本上执行最多一行的预览，复用手动按钮的后端查询逻辑。已注册插件缺少方言资料时，也走这套预览。候选已绑定但包含超出自动执行范围的调用时，工具返回 `MANUAL_VALIDATION_REQUIRED`，作者可将公式回填至草稿并点击“校验”。明细查询成功时建议可以应用，包括字段值为 `NULL`、空文本或查询返回零行。零行时界面会提示没有样本可核对。聚合公式在数据集预览中使用占位值，实际结果需在图表的分组粒度下验证。模型收到校验状态和原因，预览行留在业务服务中。字段和参数引用、支持的公式语法及文本常量限制见[计算字段场景指令](../../core/core-backend/src/main/resources/ai/prompts/editor-calc-field.md)和[公式解析器](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/CalcFieldExpression.java)。
+
+点击“应用”会回填抽屉中的公式草稿。新字段还可采用建议的名称、维度或度量分组及数据类型，作者手动设置过的属性优先。编辑已有字段时保留其属性。点击“确认”将字段更新到数据集草稿，保存数据集后生效。预览错误疑似由公式导致时，助手会在同一画布上用常量 `1` 复检。复检成功后，助手可按公式错误纠正候选并重新预览。数据库拒绝读取或连接失败时，抽屉会提示对应原因。仅要求复核时，助手校验发问时编辑器里的公式并报告结果。追问历史校验时，助手读取当时的记录。[计算字段编辑器](../../core/core-frontend/src/views/visualized/data/dataset/form/CalcFieldEdit.vue) · [场景与预览校验](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/AiCalcFieldScene.java)
 
 同一次模型回复可以检索或读取多个方言专题。助手按顺序执行读取，将每份结果按调用 ID 返回给模型。如果回复中同时提交了候选公式，助手先返回资料，等模型参考资料后重新提交公式。重验编辑器当前公式的 `revalidate_current_formula` 需要单独调用。
 
 同一次回复中的调用全是 `propose_calc_field` 时，助手按顺序校验候选，返回第一条可应用公式。只有当前公式无效时才尝试下一条。遇到字段歧义时先请作者选择，数据集预览失败时保留失败原因。整批候选来自一次模型请求，分别按场景规则校验。[对话执行](../../core/core-backend/src/main/java/io/dataease/ai/engine/conversation/AiConversationManage.java)
+
+### 从提问到校验和应用公式
+
+```mermaid
+flowchart TD
+    Ask["作者要求生成或改写计算字段"] --> Scope["核对数据集和数据源权限<br/>准备当前画布、授权字段和计算参数"]
+    Scope --> Propose["模型按需读取方言资料<br/>通过 propose_calc_field 提交候选"]
+    Propose --> Bind{"公式结构和字段绑定有效？"}
+    Bind -->|字段有歧义| Clarify["请作者选择字段"]
+    Bind -->|结构或引用无效| Repair["返回 INVALID<br/>允许模型纠错或尝试下一候选"]
+    Repair --> Propose
+    Bind -->|通过| Automatic{"公式调用在自动执行范围内？"}
+    Automatic -->|否| Manual["保留候选，返回 MANUAL_VALIDATION_REQUIRED"]
+    Automatic -->|是| DraftCheck{"其他预览字段及权限检查通过？"}
+    DraftCheck -->|否| Failed["报告预览失败或访问错误"]
+    DraftCheck -->|是| Preview["在草稿副本上执行共用预览，最多返回一行"]
+    Preview -->|成功| Success["建议可应用<br/>区分明细成功、零行和聚合占位"]
+    Preview -->|疑似公式错误| Probe{"同一画布换用常量 1 能否预览？"}
+    Probe -->|能| Repair
+    Probe -->|不能| Failed
+    Preview -->|连接、权限等错误| Failed
+    Manual -->|点击应用| Apply["复核权限和草稿版本<br/>回填公式草稿"]
+    Success -->|点击应用| Apply
+    Apply -->|点击校验| Verify["手动执行共用预览，最多返回 100 行"]
+    Apply -->|点击确认| Canvas["更新数据集草稿"]
+    Canvas -->|保存数据集| Saved["持久化计算字段"]
+```
+
+复核当前公式时，`revalidate_current_formula` 从发问时固定的草稿进入公式绑定和预览流程，返回校验结论。
 
 ## 目录与扩展位置
 
@@ -236,22 +296,24 @@ SDK 的 `AiOwnerContext` 统一位于 `sdk/common/src/main/java/io/dataease/ai/s
 
 ## 数据源表关联与语义后台任务
 
-在数据源详情页，拥有该数据源管理权限的用户可以从「表关联」或「语义管理」发起生成。数据表入口面向具有类型的非文件夹数据源，包括 Excel 和 API。模型输入使用所选表的表名、字段名、类型和备注，语义补全还标明待填属性。两个场景都不读取样本行。
+在数据源详情页，拥有该数据源管理权限的用户可以从「表关联」或「表与字段说明」发起生成。数据表入口面向具有类型的非文件夹数据源，包括 Excel 和 API。模型输入使用所选表的表名、字段名、类型和备注，语义补全还标明待填属性。两个场景都不读取样本行。
 
 | 页面操作 | 选择范围 | 生成与确认 |
 | --- | --- | --- |
-| 表关联 → AI 发现关联 | 同一数据源的 2–50 张物理表 | 一次提交所选表的结构，推断等值关联、基数和连接类型。写入前重新读取表结构，核对两端表和字段，按表对及连接条件去重，调换左右表也视为同一关联。通过校验的新记录写入表关联列表，等待人工确认。 |
-| 语义管理 → AI 补全语义 | 已加入语义管理且当前可用的 1–50 张表 | 逐表补全表描述、数据粒度，以及字段的业务名称、描述和别名。写入前复核物理结构和语义记录，只填未确认记录的空白属性，保留已有内容和确认状态。字段取值参考由人工维护。 |
+| 表关联 → AI 发现关联 | 同一数据源的 2–50 张物理表 | 一次提交所选表的结构，推断等值关联、基数和连接类型。写入前重新读取表结构，核对两端表和字段，按表对及连接条件去重，调换左右表也视为同一关联。通过校验的新关联标记为「AI 生成」，有效时即可供查询使用。 |
+| 表与字段说明 → AI 补全说明 | 已登记且当前可用的 1–50 张表 | 逐表补全表描述及字段的业务名称、描述和别名。有效建议可以更新已有 AI 内容，缺少建议时保留原值。字段取值参考由人工维护。 |
+
+表和各字段分别记录人工保存状态。用户手动保存后，即使清空内容，AI 也会在写入时跳过该记录。人工保存不影响其他表或字段继续补全。
 
 两个场景由 `AiDatasourceMetadataScenes` 注册为 `AiBusinessTaskScene`，场景码分别为 `datasource-relations` 和 `datasource-semantics`。前端共用 `DatasourceMetadataAi.vue` 抽屉。业务接口为 `/datasource/metadata/{datasourceId}/ai/{kind}`，`kind` 取 `RELATION` 或 `SEMANTIC`。用 POST 提交表名数组，用 GET 查询状态。两种操作都校验数据源管理权限。
 
 任务按数据源和生成类型互斥。同一类型已有任务排队或运行时，即使改选了表，再次提交也会返回现有任务。两种类型可分别受理，共享后台调度容量。关闭抽屉后任务继续执行。再次打开时，不带 `taskId` 的 GET 可找回当前活动任务。有管理权限的其他用户也能查看其状态。抽屉拿到 ID 后按 ID 轮询至终态并刷新业务列表。
 
-模型调用通过任务引擎的 `Execution.call` 发起，`Execution.write` 在同一事务内写入业务元数据和累计摘要。关联发现按批写入，摘要按新增和跳过的关联条数统计。语义补全按表提交，`written` 统计有更新的表记录和字段记录，`skipped`、`failed` 按表计数。部分表失败时，已提交的建议仍可在语义管理页核对。抽屉终态为 `SUCCESS`、`PARTIAL` 或 `FAILED`。
+模型调用通过任务引擎的 `Execution.call` 发起，`Execution.write` 在同一事务内写入业务元数据和累计摘要。关联发现按批写入，摘要按新增和跳过的关联条数统计。语义补全按表提交，`written` 统计有更新的表记录和字段记录，`skipped`、`failed` 按表计数。部分表失败时，已提交的建议仍可在「表与字段说明」页核对。抽屉终态为 `SUCCESS`、`PARTIAL` 或 `FAILED`。
 
 ## 编辑器与数据源入口
 
-数据集作者从自定义 SQL 编辑器或计算字段抽屉打开助手。数据源维护者从数据源详情的「表关联」或「语义管理」提交后台任务。
+数据集作者从自定义 SQL 编辑器或计算字段抽屉打开助手。数据源维护者从数据源详情的「表关联」或「表与字段说明」提交后台任务。
 
 ## HTTP 契约与事件
 
@@ -316,7 +378,7 @@ Sessions are process-local, fixed at 30 minutes, at most 200 per process and fou
 
 The core-only typed conversation capability is opt-in; no Spring AI automatic tool callbacks, native WebClient or arbitrary provider extensions are enabled. A scene registers strict string-argument definitions and executes only within the server-owned context. `list_tables` takes `{}`; `get_table_fields` takes only `{ "table": "exact returned table name" }`. These metadata tools accept neither identity, workspace, datasource, SQL, URL nor credentials. The shared datasource tool module freshly checks the original current datasource tree and READ operation, invokes `DatasourceApi.getTables` using only trusted datasourceId, and invokes constrained `getTableField(DatasetTableFieldRequest)` only after exact table membership.
 
-`list_tables` 返回表名和备注。在支持语义管理的数据源上，如果目标表已加入语义管理且可用，`get_table_fields` 返回 `structure` 和 `confirmedFieldSemantics`。后者只包含已确认且仍能匹配物理字段名的字段语义，可包含人工维护的取值参考（`valueReferences`）。尚待确认的 AI 建议不会进入该集合。未加入或不可用的语义表沿用物理字段结构。字段取值参考存储在 `value_references` 列。
+通用 `sql` 场景的 `list_tables` 返回表名和备注。目标表已登记且可用时，`get_table_fields` 返回物理结构 `structure` 和按当前字段名匹配的说明 `fieldSemantics`。每条说明保留人工保存标记 `confirmed` 和取值参考 `valueReferences`。历史结果中的集合名为 `confirmedFieldSemantics`，不能据此判定整组说明都经过人工确认。未登记或不可用时只返回物理结构。正式 SQL 编辑器的同名工具按上文的实时字段匹配规则返回建议依据。
 
 Existing metadata operations may open a datasource connection and perform their existing zero-row metadata statements; model candidate SQL, preview/sample paths and direct Providers are never called. Current metadata is capped at 256 tables/fields, names 256 characters, comments 512 and field types 128; oversized structures fail explicitly rather than silently truncate.
 

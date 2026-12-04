@@ -1,6 +1,6 @@
 # operators · SQL相关操作符 至 算术操作符
 
-> 在 KingbaseES V8 查 operators 的参数、写法或返回结果时读。
+> 核对整数除法、数值比率、比较、模式匹配和算术操作符时读。
 
 ### SQL相关操作符
 
@@ -26,4 +26,4 @@
 
 ### 算术操作符
 
-示例 `SELECT entrance_date FROM students WHERE SYSDATE - entrance_date > 365 ORDER BY entrance_date;`
+整数除法计算比率时，先转为 numeric 保留小数，再用 NULLIF 处理零分母。例如 `CAST(3 AS numeric) / NULLIF(2, 0)` 得 1.5。

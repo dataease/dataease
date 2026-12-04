@@ -105,6 +105,13 @@ export const routes: AppRouteRecordRaw[] = [
     component: () => import('@/views/data-visualization/PreviewCanvas.vue')
   },
   {
+    path: '/spreadsheet-export',
+    name: 'spreadsheet-export',
+    hidden: true,
+    meta: {},
+    component: () => import('@/views/menu/spreadsheet/SpreadsheetExportPage.vue')
+  },
+  {
     path: '/spreadsheet-preview',
     name: 'spreadsheet-preview',
     hidden: true,

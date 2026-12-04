@@ -1,6 +1,6 @@
 # 聚合与有序集合 · var_samp 至 xmlagg
 
-> 汇总分组、统计分布或计算假设排名时读。
+> 求样本方差 VAR_SAMP、VARIANCE 或合并 XML 片段时读。
 
 常规聚合在每组计算一次。FILTER 决定参与行，聚合内 ORDER BY 决定输入顺序。WITHIN GROUP 包含排序表达式。聚合可用的列与整组行有关。
 

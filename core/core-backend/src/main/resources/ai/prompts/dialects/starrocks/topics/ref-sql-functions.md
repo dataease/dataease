@@ -1,6 +1,6 @@
 # sql functions · CAST 至 Window functions
 
-> 在 StarRocks 3.5 查询 sql functions 的参数、写法或返回值时读。
+> 在数据集 SQL 中显式转换字段类型，或查 Lambda 与窗口函数的调用位置时读。
 
 ### CAST
 

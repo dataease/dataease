@@ -4,6 +4,26 @@
 
 常规聚合在每组计算一次。FILTER 决定参与行，聚合内 ORDER BY 决定输入顺序。WITHIN GROUP 包含排序表达式。聚合可用的列与整组行有关。
 
+PostgreSQL 16 起提供本篇的 SQL/JSON 聚合 `JSON_ARRAYAGG`、`JSON_OBJECTAGG`，
+以及 JSON/JSONB 聚合中名称含 `_strict` 或 `_unique` 的函数。
+版本较早或未知时，按需要的结果和空值策略选用已支持的普通聚合。以下替代写法适用于 9.6 至 15。
+
+保留空值的数组用 `json_agg(v ORDER BY id)`。
+需要跳过空值且保留零行与全 NULL 的区别时，用以下表达式。
+
+```sql
+CASE WHEN count(*) = 0 THEN NULL
+     ELSE COALESCE(json_agg(v ORDER BY id) FILTER (WHERE v IS NOT NULL),
+                   '[]'::json)
+END
+```
+
+零行得到 SQL NULL，全 NULL 的非空输入得到空数组。
+需要 jsonb 时将聚合和空数组类型一起改为 jsonb。
+
+普通对象聚合用 `json_object_agg(k,v)` 或 `jsonb_object_agg(k,v)`，键不能为空。
+需要拒绝重复键时，须先按组检查键转成文本后的唯一性，连值为 NULL 的条目也要检查。仅在键约束、空值策略和返回类型均满足需求时选用旧版写法。
+
 ## every
 
 bool_and / every / bool_or，布尔聚合忽略 NULL，前两者检查所有非空值为真，bool_or 检查至少一个为真。
@@ -22,7 +42,16 @@ bool_and / every / bool_or，布尔聚合忽略 NULL，前两者检查所有非�
 
 - `GROUPING(group_by_expression(s)) → integer`
 
-例如 `SELECT grouping(v) FROM (VALUES (10),(20)) AS t(v) GROUP BY ROLLUP(v)`。该样例得到 `1、0、0`。
+例如，以下查询按总计、明细的顺序输出。
+
+```sql
+SELECT grouping(v)
+FROM (VALUES (10),(20)) AS t(v)
+GROUP BY ROLLUP(v)
+ORDER BY grouping(v) DESC, v
+```
+
+总计行返回 1，两个明细组分别返回 0。
 
 ## json_agg
 

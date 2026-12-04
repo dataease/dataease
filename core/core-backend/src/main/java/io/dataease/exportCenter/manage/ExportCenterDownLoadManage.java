@@ -4,6 +4,7 @@ package io.dataease.exportCenter.manage;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.api.chart.dto.DeSortField;
 import io.dataease.api.chart.dto.ViewDetailField;
@@ -13,6 +14,8 @@ import io.dataease.api.dataset.dto.DataSetExportRequest;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.api.dataset.union.UnionDTO;
 import io.dataease.api.log.LogApi;
+import io.dataease.api.spreadsheet.SpreadsheetExportService;
+import io.dataease.api.spreadsheet.dto.SpreadsheetExportRequest;
 import io.dataease.api.log.dto.LogGridRequest;
 import io.dataease.api.permissions.dataset.dto.DataSetRowPermissionsTreeDTO;
 import io.dataease.api.permissions.org.api.OrgApi;
@@ -57,6 +60,7 @@ import io.dataease.license.utils.LicenseUtil;
 import io.dataease.log.DeLog;
 import io.dataease.model.ExportTaskDTO;
 import io.dataease.permission.util.V3UserUtil;
+import io.dataease.permission.template.V3AuthTemplate;
 import io.dataease.utils.*;
 import io.dataease.visualization.dao.auto.entity.VisualizationWatermark;
 import io.dataease.visualization.dao.auto.mapper.VisualizationWatermarkRepository;
@@ -72,12 +76,17 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.web.context.request.RequestContextHolder;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -101,6 +110,14 @@ import java.util.stream.Collectors;
 @Component
 @Transactional(rollbackFor = Exception.class)
 public class ExportCenterDownLoadManage {
+    @Resource
+    private ObjectProvider<SpreadsheetExportService> spreadsheetExporter;
+    @Value("${dataease.spreadsheet-export.timeout-ms:120000}")
+    private int spreadsheetTimeout;
+    @Resource
+    private ObjectProvider<V3AuthTemplate> authTemplate;
+    @Resource
+    private PlatformTransactionManager transactionManager;
     private static final String PLAIN_NUMBER_FORMAT = "0";
 
     @Resource
@@ -185,6 +202,7 @@ public class ExportCenterDownLoadManage {
                 }
                 ExportTaskDTO exportTaskDTO = new ExportTaskDTO();
                 BeanUtils.copyBean(exportTaskDTO, exportTask);
+                SpreadsheetTaskParameters.describe(exportTask, exportTaskDTO, objectMapper);
                 setExportFromName(exportTaskDTO);
                 WsMessage message = new WsMessage(exportTask.getUserId(), "/task-export-topic", exportTaskDTO);
                 wsService.releaseMessage(message);
@@ -231,11 +249,142 @@ public class ExportCenterDownLoadManage {
             exportTaskDTO.setExportFromName(coreDatasetGroupRepository.findById(exportTaskDTO.getExportFrom()).orElse(new CoreDatasetGroup()).getName());
         }
         if (exportTaskDTO.getExportFromType().equalsIgnoreCase("data_filling")) {
-            exportTaskDTO.setExportFromName(getDataFillingApi().get(exportTaskDTO.getExportFrom()).getName());
+            // Completion notifications run outside the filling request and its license context.
+            var params = JsonUtil.parseObject(exportTaskDTO.getParams(), new TypeReference<Map<String, Object>>() {});
+            String name = params == null ? null : Objects.toString(params.get("name"), null);
+            exportTaskDTO.setExportFromName(StringUtils.defaultIfBlank(name, exportTaskDTO.getFileName()));
         }
         if (exportTaskDTO.getExportFromType().equalsIgnoreCase("log")) {
             exportTaskDTO.setExportFromName("操作日志");
         }
+    }
+
+    @Transactional(propagation = Propagation.SUPPORTS)
+    public void startSpreadsheetTask(ExportTaskFileTarget target, long uid, long accepted) {
+        String id = target.taskId();
+        String machine = exportNodeIdentity.currentInstanceId();
+        try {
+            exportTaskExecutionService.submit(id, () -> generateSpreadsheetFile(target, machine, uid, accepted));
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            coreExportTaskRepository.transitionSpreadsheetTask(id, machine, accepted, "PENDING", "FAILED",
+                    "导出任务队列已满，请稍后重试");
+        }
+    }
+
+    private void generateSpreadsheetFile(ExportTaskFileTarget target, String machine, long uid, long accepted) {
+        String id = target.taskId();
+        if (coreExportTaskRepository.transitionSpreadsheetTask(id, machine, accepted, "PENDING", "IN_PROGRESS", null) == 0) {
+            return;
+        }
+        try {
+            var task = coreExportTaskRepository.findRunningSpreadsheetAttempt(id, uid, machine, accepted)
+                    .orElseThrow(SpreadsheetQueryTicket::denied);
+            var request = restoreSpreadsheetContext(task);
+            target.createParentDirectory();
+            Path file = Path.of(target.filePath());
+            Path partial = Files.createTempFile(file.getParent(), id + "-", ".part");
+            try {
+                String ticket = SpreadsheetQueryTicket.issue(task, spreadsheetTimeout);
+                spreadsheetExporter.getObject().writeWorkbook(task.getExportFrom(), request, partial, ticket);
+                if (Files.size(partial) == 0) {
+                    throw DEException.getException("未收到电子表格导出文件");
+                }
+                publishSpreadsheetFile(target, partial, machine, uid, accepted);
+            } finally {
+                Files.deleteIfExists(partial);
+            }
+        } catch (Exception e) {
+            String message = e instanceof DEException ? e.getMessage() : "电子表格导出失败，请检查服务配置或稍后重试";
+            coreExportTaskRepository.transitionSpreadsheetTask(id, machine, accepted, "IN_PROGRESS", "FAILED", message);
+            // 执行器也要记为失败；原始异常可能带查询或连接内容，仅在任务上记录已筛选的消息。
+            throw new IllegalStateException("Spreadsheet export failed: " + id + " (" + e.getClass().getSimpleName() + ")");
+        } finally {
+            LicenseUtil.set(null);
+            // 已取消任务由导出中心根据 cancelFlag 清理，过期的执行线程只清自己的临时文件。
+            LocaleContextHolder.resetLocaleContext();
+            IPUtils.remove();
+            V3UserUtil.clear();
+        }
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public Object querySpreadsheetTask(String token, InputStream body) throws IOException {
+        var ticket = SpreadsheetQueryTicket.verify(token);
+        var task = coreExportTaskRepository.findRunningSpreadsheetAttempt(ticket.taskId(), ticket.uid(),
+                ticket.machine(), ticket.accepted()).orElseThrow(SpreadsheetQueryTicket::denied);
+        var previousRequest = RequestContextHolder.getRequestAttributes();
+        var previousLocale = LocaleContextHolder.getLocaleContext();
+        var previousLicense = LicenseUtil.get();
+        // 取数期间与后台线程相同，只允许访问发起人上下文，不能读取容器的地址和请求头。
+        RequestContextHolder.resetRequestAttributes();
+        try {
+            // 验签并确认任务仍在本轮执行后才读取请求正文。
+            JsonNode query = objectMapper.readTree(body);
+            if (query == null || !query.isObject()) {
+                throw DEException.getException("导出取数参数无效");
+            }
+            var request = restoreSpreadsheetContext(task);
+            var result = spreadsheetExporter.getObject().queryFrozenTable(task.getExportFrom(), request, query);
+            if (coreExportTaskRepository.countRunningSpreadsheetAttempt(ticket.taskId(), ticket.uid(),
+                    ticket.machine(), ticket.accepted()) == 0) {
+                throw SpreadsheetQueryTicket.denied();
+            }
+            return result;
+        } finally {
+            V3UserUtil.clear();
+            IPUtils.remove();
+            LicenseUtil.set(previousLicense);
+            LocaleContextHolder.setLocaleContext(previousLocale);
+            RequestContextHolder.setRequestAttributes(previousRequest);
+        }
+    }
+
+    private SpreadsheetExportRequest restoreSpreadsheetContext(CoreExportTask task) throws IOException {
+        LicenseUtil.set(null);
+        if (!LicenseUtil.validate() || !LicenseUtil.licenseValid()) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+        }
+        var params = objectMapper.readValue(task.getParams(), SpreadsheetTaskParameters.class);
+        V3UserUtil.clear();
+        V3UserUtil.setUid(task.getUserId());
+        if (params.proxyId() != null) {
+            if (!authTemplate.getObject().canProxy(task.getUserId(), params.proxyId())) {
+                throw DEException.getException("已失去原工作空间的代理权限");
+            }
+            V3UserUtil.setProxy(params.proxyId());
+        }
+        var actor = V3UserUtil.getUser();
+        if (actor == null || !Boolean.TRUE.equals(actor.getEnable()) || !Objects.equals(actor.getOid(), params.organizationId())) {
+            throw DEException.getException("发起人已禁用或工作空间已变更");
+        }
+        IPUtils.set(params.clientIp());
+        var request = params.request(objectMapper);
+        if (StringUtils.isNotBlank(request.locale())) {
+            String locale = "tw".equalsIgnoreCase(request.locale()) ? "zh-TW" : request.locale().replace('_', '-');
+            LocaleContextHolder.setLocale(Locale.forLanguageTag(locale));
+        }
+        return request;
+    }
+
+    private void publishSpreadsheetFile(ExportTaskFileTarget target, Path partial, String machine, long uid, long accepted) {
+        // 文件发布与成功状态共用行锁，失联后迟到的任务不能覆盖重试成功的文件。
+        new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
+            var owned = coreExportTaskRepository.lockOwnedTask(target.taskId(), uid).orElse(null);
+            if (owned == null || !machine.equals(owned.getExportMachineName()) || !Objects.equals(owned.getExportTime(), accepted)
+                    || !"IN_PROGRESS".equals(owned.getExportStatus()) || Boolean.TRUE.equals(owned.getCancelFlag())) {
+                return;
+            }
+            try {
+                Files.move(partial, Path.of(target.filePath()), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                var size = target.readFileSize();
+                owned.setFileSize(size.size());
+                owned.setFileSizeUnit(size.unit());
+                owned.setExportStatus("SUCCESS");
+                owned.setExportProgress("100");
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
     }
 
     @DeLog(id = "#p2", ot = LogOT.EXPORT, st = LogST.DATA_FILLING)
@@ -243,11 +392,15 @@ public class ExportCenterDownLoadManage {
         if (ObjectUtils.isEmpty(getDataFillingApi())) {
             return;
         }
-        exportTarget.createParentDirectory();
         Long uid = V3UserUtil.getUid();
         Long proxyOid = V3UserUtil.getProxy().getProxyOid();
         exportTaskExecutionService.submit(exportTarget.taskId(), () -> {
             try {
+                LicenseUtil.set(null);
+                if (!LicenseUtil.validate() || !LicenseUtil.licenseValid()) {
+                    throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+                }
+                exportTarget.createParentDirectory();
                 LocaleContextHolder.setLocale(parseLocale(request));
                 V3UserUtil.setUid(uid);
                 if (ObjectUtils.isNotEmpty(proxyOid) && proxyOid > 0) {
@@ -282,6 +435,7 @@ public class ExportCenterDownLoadManage {
                         updateExportTask(exportTarget.taskId(), "FAILED", null, e.getMessage(), null, null);
                     }
             } finally {
+                LicenseUtil.set(null);
                 LocaleContextHolder.resetLocaleContext();
                 V3UserUtil.clear();
             }

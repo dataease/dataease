@@ -6,7 +6,8 @@ import icon_sql_outlined_1 from '@/assets/svg/icon_sql_outlined_1.svg'
 import icon_searchOutline_outlined from '@/assets/svg/icon_search-outline_outlined.svg'
 import nothingTree from '@/assets/img/nothing-tree.png'
 import { cloneDeep } from 'lodash-es'
-import { getPreviewData, getTableField } from '@/api/dataset'
+import { getPreviewData, getSqlOutputFields, getTableField } from '@/api/dataset'
+import type { SqlOutputEvidence } from '@/api/dataset'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 const fieldsQuery = useLatestQuery('node-fields')
 const previewQuery = useLatestQuery('node-preview')
@@ -19,6 +20,7 @@ import DatasetPanelFullscreen from './DatasetPanelFullscreen.vue'
 import FieldTypeDriftTip from './FieldTypeDriftTip.vue'
 import icon_warning_colorful from '@/assets/svg/icon_warning_colorful.svg'
 import type { Field, Node } from './util'
+import { matchesNodeFieldLookup, nodeFieldLookup } from './nodeFieldLookup'
 
 type FieldTypePath = (number | string)[]
 type DatasetField = Field & { dateFormatType?: string; deTypeArr?: FieldTypePath }
@@ -40,6 +42,7 @@ const emit = defineEmits<{
   fieldName: [id: string, value: string]
   fieldType: [id: string, value: FieldTypePath, confirmDrift?: boolean]
   keepFieldType: [id: string]
+  sqlOutputFields: [nodeId: string, evidence?: SqlOutputEvidence | null]
   semanticChange: [nodeId: string, value: Partial<Node & Field>, fieldId?: string]
 }>()
 const { t } = useI18n()
@@ -237,20 +240,19 @@ const loadFields = async () => {
   loading.value = true
   const query = fieldsQuery.start()
   try {
-    const result = await getTableField(
-      {
-        datasourceId: node.datasourceId,
-        id: node.id,
-        info: node.info,
-        tableName: node.tableName,
-        type: node.type,
-        sqlVariableDetails: node.sqlVariableDetails,
-        isCross: props.isCross
-      },
-      query
+    const lookup = nodeFieldLookup(node, props.isCross)
+    const result =
+      lookup.type === 'sql'
+        ? await getSqlOutputFields({ ...lookup, type: 'sql' }, query)
+        : { fields: (await getTableField(lookup, query)) as unknown as Field[] }
+    if (
+      request !== fieldRequest ||
+      !query.isCurrent() ||
+      !matchesNodeFieldLookup(lookup, selectedNode.value, props.isCross)
     )
-    if (request !== fieldRequest || !query.isCurrent()) return
-    fields.value = (result as unknown as Field[]).map(field => {
+      return
+    if ('evidence' in result) emit('sqlOutputFields', lookup.id, result.evidence)
+    fields.value = result.fields.map(field => {
       const saved = selectedNode.value?.currentDsFields.find(
         item => item.originName === field.originName
       )
@@ -386,17 +388,7 @@ const preview = async () => {
 // Drag previews replace the cloned node tree without changing the field query inputs.
 const fieldSourceKey = computed(() => {
   const node = selectedNode.value
-  return node
-    ? JSON.stringify([
-        node.id,
-        node.datasourceId,
-        node.tableName,
-        node.type,
-        node.info,
-        node.sqlVariableDetails,
-        props.isCross
-      ])
-    : ''
+  return node ? JSON.stringify(nodeFieldLookup(node, props.isCross)) : ''
 })
 watch(fieldSourceKey, () => {
   void loadFields()

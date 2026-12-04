@@ -1,7 +1,10 @@
-# KingbaseES V8 的DATE_TRUNC
+# KingbaseES 的 DATE_TRUNC 与业务时区
 
-> 查询 DATE_TRUNC 的用途、参数或结果差异时读。
+> 按月截断时间戳，或用 AT TIME ZONE 将带时区的订单时间归入报表自然月时读。
 
-`DATE_TRUNC('month', created_at)`
+{{shared:pg/postgresql-first}}
 
-返回截断至月初的日期时间值。对带时区数据先确定报表的业务时区，避免月界附近的记录落入相邻月份。
+{{shared:pg/month-timezone}}
+
+KingbaseES V009R001C010 的 PG 模式下，无时区的 timestamp 输入返回 timestamp without time zone。
+date 专题给出了日历表分组示例，以及 PG 写法仍无法解决时可用的模式专用方案。

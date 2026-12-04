@@ -1,6 +1,8 @@
 package io.dataease.ai;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.dataease.ai.engine.conversation.AiConversationScene.HistoricalFields;
+import io.dataease.ai.engine.conversation.AiConversationScene.HistoricalStep;
 import io.dataease.ai.scene.sql.AiDatasetSqlScene;
 import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
@@ -13,7 +15,7 @@ public final class DatasetSqlRelationRegression {
     static Relation buyer() {
         return new Relation(1L, "下单客户", "customers", "orders",
                 List.of(new Condition("tenant_id", "tenant_id"), new Condition("cid", "buyer_id")),
-                Cardinality.ONE_TO_MANY, JoinType.RIGHT, "下单时的客户", true, true, List.of());
+                Cardinality.ONE_TO_MANY, JoinType.RIGHT, "下单时的客户", false, true, List.of());
     }
 
     static DatasourceRelationManage registry(List<Relation> relations) {
@@ -54,6 +56,8 @@ public final class DatasetSqlRelationRegression {
         var argsMap = Map.of("fromTable", "orders", "toTable", "customers");
         var json = new ObjectMapper();
         var result = json.readTree(scene.execute(context, "read_relations", argsMap));
+        if (!"REGISTERED".equals(result.path("status").asText()) || result.path("relations").size() != 1)
+            throw new AssertionError("A valid AI-generated path is usable without manual confirmation: " + result);
         var path = result.path("relations").get(0);
         if (!"MANY_TO_ONE".equals(path.path("cardinality").asText()) || !"LEFT".equals(path.path("joinType").asText())
                 || !"orders".equals(path.path("leftTable").asText()) || !"customers".equals(path.path("rightTable").asText())
@@ -62,10 +66,11 @@ public final class DatasetSqlRelationRegression {
         registered.add(shipping());
         registered.add(new Relation(3L, "过期", "orders", "customers", List.of(new Condition("gone", "cid")),
                 Cardinality.ONE_TO_ONE, JoinType.INNER, "", true, true, List.of()));
-        registered.add(new Relation(4L, "未确认", "orders", "customers", buyer().conditions(),
-                Cardinality.ONE_TO_ONE, JoinType.INNER, "", false, true, List.of()));
+        registered.add(new Relation(4L, "已失效", "customers", "orders", buyer().conditions(),
+                Cardinality.ONE_TO_ONE, JoinType.INNER, "", true, false, List.of()));
         String candidates = scene.execute(context, "read_relations", argsMap);
-        if (json.readTree(candidates).path("relations").size() != 2 || !candidates.contains("CLARIFY_ROLE"))
+        if (json.readTree(candidates).path("relations").size() != 2 || !candidates.contains("CLARIFY_ROLE")
+                || !candidates.contains("下单客户") || !candidates.contains("收货客户"))
             throw new AssertionError("ambiguous roles or unavailable paths: " + candidates);
         String sql = "SELECT o.oid,c.name FROM orders o LEFT JOIN customers c ON (c.cid=o.buyer_id AND o.tenant_id=c.tenant_id)";
         String proposal = scene.execute(context, "propose_sql", Map.of("sql", sql));
@@ -94,7 +99,17 @@ public final class DatasetSqlRelationRegression {
                 .stream().anyMatch(t -> !t.relations().isEmpty()))
             throw new AssertionError("equalities on the wrong join cannot confirm a relationship");
         registered.clear();
-        if (!scene.execute(context, "read_relations", argsMap).contains("NO_CONFIRMED_PATH"))
-            throw new AssertionError("missing registration must be distinguished from confirmed join");
+        if (!scene.execute(context, "read_relations", argsMap).contains("NO_REGISTERED_PATH"))
+            throw new AssertionError("missing registration must be distinguished from a usable join");
+
+        var outcomes = Map.of("CONFIRMED", "REGISTERED", "NO_CONFIRMED_PATH", "NO_REGISTERED_PATH",
+                "REGISTERED", "REGISTERED", "NO_REGISTERED_PATH", "NO_REGISTERED_PATH", "CLARIFY_ROLE", "CLARIFY_ROLE");
+        for (var outcome : outcomes.entrySet()) {
+            var snapshot = json.writeValueAsString(Map.of("status", outcome.getKey(), "relations", List.of("omit")));
+            var step = new HistoricalStep(1, "read", "read_relations", "SUCCEEDED", argsMap, snapshot, null);
+            var historical = scene.historicalEvidence(context, step, new HistoricalFields(List.of(), false, false, false));
+            if (!historical.equals(Map.of("status", outcome.getValue())))
+                throw new AssertionError("Return only the registered path outcome for " + outcome.getKey() + ": " + historical);
+        }
     }
 }

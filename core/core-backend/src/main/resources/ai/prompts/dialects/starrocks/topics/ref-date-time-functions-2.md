@@ -1,6 +1,6 @@
 # date time functions · milliseconds_diff 至 timediff
 
-> 在 StarRocks 3.5 查询 date time functions 的参数、写法或返回值时读。
+> 在 StarRocks 3.5 取月份、计算月份差或解析日期时间文本时读。
 
 ### milliseconds_diff
 
@@ -186,12 +186,12 @@
 
 `BIGINT time_to_sec(TIME time)`
 
-Converts a time value into the number of seconds. The formula used for the conversion is as follows: Returns a value of the BIGINT type. If the input is invalid, NULL is returned.
+将时间值转换为秒数，返回 BIGINT。无效输入返回 NULL。
 
 示例 `select time_to_sec('12:13:14')`
 
 ### timediff
 
-`` TIME TIMEDIFF(DATETIME expr1, DATETIME expr2)` ``
+`TIME TIMEDIFF(DATETIME expr1, DATETIME expr2)`
 
 返回两个 DATETIME 类型值之间的差值。

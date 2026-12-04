@@ -1,6 +1,6 @@
 # types · 构造组合值 至 路径
 
-> 在 KingbaseES V8 查 types 的参数、写法或返回结果时读。
+> 按 KingbaseES V8 手册查范围包含与开闭端点、组合值和二维点、线段或路径的类型写法时读。
 
 ### 构造组合值
 
@@ -36,11 +36,13 @@
 
 ### 范围输入/输出
 
+{{shared:pg/range-bounds}}
+
 `(lower-bound,upper-bound) (lower-bound,upper-bound] [lower-bound,upper-bound) [lower-bound,upper-bound] empty`
 
 ### 访问组合类型
 
-示例 `SELECT item.name FROM on_hand WHERE item.price > 9.99;`
+示例 `SELECT (item).name FROM on_hand WHERE (item).price > 9.99`
 
 ### 货币类型
 

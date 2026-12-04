@@ -2,7 +2,9 @@
 
 > 计算位数或替换二进制位时读。
 
-位运算输入需满足长度约束。位串与 bytea 的 get_bit 位顺序不同。例如 `B'1010' # B'1100'` 得 B'0110'。
+{{shared:pg/bits}}
+
+位串与 bytea 的 get_bit 位顺序不同。
 
 ## bit_count
 

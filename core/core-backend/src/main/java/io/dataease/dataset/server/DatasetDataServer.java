@@ -1,6 +1,9 @@
 package io.dataease.dataset.server;
 
+import io.dataease.ai.tool.datasource.SqlOutputFieldProof;
 import io.dataease.api.dataset.DatasetDataApi;
+import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
 import io.dataease.api.dataset.dto.*;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.dataset.manage.DatasetDataManage;
@@ -22,6 +25,8 @@ import java.util.Map;
 public class DatasetDataServer implements DatasetDataApi {
     @Resource
     private DatasetDataManage datasetDataManage;
+    @Resource
+    private SqlOutputFieldProof sqlOutputProof;
 
     @Override
     public Map<String, Object> previewData(DatasetGroupInfoDTO datasetGroupInfoDTO) throws Exception {
@@ -31,6 +36,16 @@ public class DatasetDataServer implements DatasetDataApi {
     @Override
     public List<DatasetTableFieldDTO> tableField(DatasetTableDTO datasetTableDTO) throws Exception {
         return datasetDataManage.getTableFields(datasetTableDTO);
+    }
+
+    @Override
+    public SqlOutputFields sqlOutputFields(DatasetTableDTO table) throws Exception {
+        if (table == null || !"sql".equalsIgnoreCase(table.getType()) || table.getIsCross() == null) {
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
+        var scope = sqlOutputProof.capture(table);
+        var fields = datasetDataManage.getTableFields(table);
+        return new SqlOutputFields(fields, sqlOutputProof.issue(table, scope, fields));
     }
 
     @Override

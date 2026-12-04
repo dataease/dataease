@@ -12,12 +12,18 @@ public interface CoreDatasourceFieldSemanticRepository extends JpaRepository<Cor
     interface TableFieldCounts {
         Long getTableId();
         long getFieldCount();
+        // Includes AI-generated and manually confirmed fields; keeps the existing response key.
         long getConfirmedFieldCount();
     }
 
     @Query("""
             select f.tableSemantic.id as tableId, count(f) as fieldCount,
-                   sum(case when f.confirmed = true then 1 else 0 end) as confirmedFieldCount
+                   sum(case when f.confirmed = true
+                            or length(trim(coalesce(f.businessName, ''))) > 0
+                            or length(trim(coalesce(f.description, ''))) > 0
+                            or length(trim(coalesce(f.aliases, ''))) > 0
+                            or (f.valueReferences is not null and f.valueReferences <> '' and f.valueReferences <> '[]')
+                       then 1 else 0 end) as confirmedFieldCount
             from CoreDatasourceFieldSemantic f
             where f.tableSemantic.datasource.id = :datasourceId
             group by f.tableSemantic.id

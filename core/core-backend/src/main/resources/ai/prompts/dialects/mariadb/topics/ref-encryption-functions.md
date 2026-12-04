@@ -1,18 +1,17 @@
 # Encryption Functions · AES_DECRYPT 至 UNCOMPRESS
 
-> 在 MariaDB 13.0.2 查 Encryption Functions 的参数、写法或返回结果时读。
+> 在 MariaDB 13.0.2 比较加密解密、摘要、压缩函数，或区分默认模式和 Oracle 模式的 DECODE 时读。
+
+以下是原生 SQL 函数。计算字段中，AES、KDF 和 DECODE 需要在数据集 SQL 中求值，再引用结果列。
 
 ### AES_DECRYPT
 
-`AES_DECRYPT(crypt_str,key_str)`
-
-该示例返回 `C57C4B`。
-
-示例 `SELECT HEX(AES_ENCRYPT('foo', 'bar', '0123456789abcdef', 'aes-128-ctr')) AS x`
+`AES_DECRYPT(crypt_str,key_str[,iv[,mode]])` 用加密时的参数还原明文字节。自 11.2 起可指定初始化向量和模式。
+例如 `AES_DECRYPT(x'C57C4B','bar','0123456789abcdef','aes-128-ctr')` 返回 'foo'。
 
 ### AES_ENCRYPT
 
-`AES_ENCRYPT(str,key_str)`
+`AES_ENCRYPT(str,key_str[,iv[,mode]])` 返回二进制密文。11.2 以前使用两参数签名。
 
 该示例返回 `42A3EB91E6DFC40A900D278F99E0726E`。
 
@@ -30,9 +29,8 @@
 
 `DECODE(crypt_str,pass_str)`
 
-该示例返回 `found1`。
-
-示例 `SELECT DECODE_ORACLE(2+1,3*1,'found1',3*2,'found2','default')`
+默认模式用相同参数还原 ENCODE 产生的字节。例如 `DECODE(ENCODE('sample','demo'),'demo')` 返回 'sample'。
+Oracle 模式的 DECODE 使用下节 DECODE_ORACLE 的条件比较签名。
 
 ### DECODE_ORACLE
 
@@ -56,7 +54,7 @@ DECODE_ORACLE(value, search1, result1[, search2, result2]...[, default]) 按顺�
 
 `ENCRYPT(str[,salt])`
 
-该示例返回 `4I5BsEx0lqTDk`。
+省略 salt 时由服务端随机取盐，每次的结果可能不同。salt 不足两字符，或服务端缺少 crypt()，均返回 NULL。
 
 示例 `SELECT ENCRYPT('encrypt me')`
 

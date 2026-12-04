@@ -51,9 +51,10 @@ public final class ConversationPermissionRegression {
         var api = (InteractiveAuthApi) Proxy.newProxyInstance(ConversationPermissionRegression.class.getClassLoader(), new Class<?>[]{InteractiveAuthApi.class}, (proxy, method, args) -> {
             switch (method.getName()) {
                 case "checkAiCommunityAllowed":
+                case "checkAiCommunityAccess":
+                    throw new AssertionError("community SQL assistant must not call XPack AI identity checks");
                 case "checkAiAllowed":
                     return identityAllowed.get() && Objects.equals(args[0], 1L);
-                case "checkAiCommunityAccess":
                 case "checkAiAccess":
                     if (!identityAllowed.get() || !Objects.equals(args[0], 1L)) throw AiErrors.error("forbidden");
                     return null;
@@ -99,9 +100,9 @@ public final class ConversationPermissionRegression {
             if (open(mvc) != 200) throw new AssertionError("SQL assistant must preserve existing expired-license community operation access");
             var context = scene.resolve("11", "select 1");
             if (!scene.execute(context, "list_tables", Map.of()).contains("AI_PROBE")) throw new AssertionError("installed expired-license community metadata must match existing business permission path");
-            identityAllowed.set(false);
+            V3UserUtil.setUid(2L);
             if (open(mvc) != 403) throw new AssertionError("community identity denial must retain HTTP403 through real global error advice");
-            identityAllowed.set(true);
+            V3UserUtil.setUid(1L);
             fixture.status.set(F2CLicResult.Status.valid);
             if (open(mvc) != 200) throw new AssertionError("licensed authorized operation denied");
             if (!scene.execute(context, "list_tables", Map.of()).contains("AI_PROBE")) throw new AssertionError("licensed authorized metadata denied");

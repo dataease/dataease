@@ -85,10 +85,10 @@ Redis 主从异步复制发生故障切换时，不能承诺任何故障下的�
 登录认证完全复用 DE 原有机制，不增加登录流程。AI 使用后端统一能力判定：
 
 - 有效许可：保留已有菜单使用权、组织和代理资格校验；排队后的维护请求仍检查捕获身份。
-- 社区模式：涵盖未安装 XPack 的真实替补部署，以及已安装 XPack 但许可管理源明确返回无记录、无效或过期的环境。加载 XPack 时，通过内部 `checkAiCommunityAllowed` 复用原认证账号的管理员和有效状态检查，不读菜单矩阵或组织。纯替补部署必须确实存在替补认证，不能仅凭 uid=1 或缺失权限 Bean 放行。
+- 社区模式：涵盖未安装 XPack 的真实替补部署，以及已安装 XPack 但许可管理源明确返回无记录、无效或过期的环境。核心复用现有认证建立的内置 admin 身份（ID 为 1），不再调用 AI 专属 XPack 社区账号检查，也不读企业菜单矩阵或组织。拒绝匿名、分享身份、历史企业普通账号和代理身份。后台任务通过现有受信身份作用域恢复 admin；已受理问题的内部使用证明可跨线程传递，但不能覆盖另一登录用户。纯替补部署仍须由部署模式服务确认真实替补认证，不能仅凭权限 Bean 缺失推断为社区。
 - 状态未知、许可源异常或扩展缺失：拒绝操作，不能推断为社区。模式读取来自现有 `F2CLicManage`，不把工作线程空的 `LicenseUtil` / `CommunityUtils` ThreadLocal 当作许可状态。
 
-私有权限扩展仅实现公共身份校验和最小组织目录契约，不向主仓库复制实现。新社区校验和原 AI 校验/目录方法均排除许可证拦截；旧扩展未实现新契约时拒绝，不做异常降级。
+私有权限扩展仅实现公共身份校验和最小组织目录契约，不向主仓库复制实现。社区路径不依赖扩展的 AI 身份能力；旧社区检查契约保留兼容，其 XPack 入口不再排除许可证拦截。有有效许可证时仍要求企业 AI 授权能力明确允许；能力缺失或异常拒绝，不降级为社区。
 
 有效许可模式的 AI 配置授权能管理全局 AI 组织策略，因此内部目录返回全部真实组织的 ID、名称和父 ID；它不授予组织管理或业务数据权限。普通业务用户调用 AI 不需要配置菜单权，但其已注册功能必须校验当前资源、数据与行列权限。
 
@@ -197,6 +197,8 @@ H2 证明事务和跨 JVM 回归，不代表 MySQL/GreatSQL、PostgreSQL、SQL S
 
 编辑器回答语言回归使用 `AI_EDITOR_LANGUAGE_BROWSER=1 uv run python tests/ai-service/run.py --conversation-socket --ai-classpath <依赖类路径文件>`。独立 Chrome 在真实 SQL 编辑器和计算字段抽屉分别使用简体中文、繁体中文、英文界面，经本机 Tomcat 和受控上游核对提问当轮的界面语言、明确要求和连续对话原文。受控上游按固定对话返回可区分的三语回复。实际场景的提示词、工具校验和续调通过 `--recovery-tools` 验证。
 
+`--recovery-tools` 同时检查表与字段说明的读取和写入规则。SQL 用例验证 AI 生成的说明可检索、可按整表或字段名读取，建议只引用实际用到的依据，并排除失效字段和撤权后的读取。关联用例验证 AI 生成的有效路径、角色歧义和旧状态的历史回读。计算字段用例分别保留或清空草稿中的表说明和字段说明，核对四种组合发给受控模型的实际内容，以及隐藏字段、脱敏字段和同名 SQL 节点的隔离。[说明刷新回归](../datasource-semantic-refresh/SemanticRefreshRegression.java) 检查 AI 可以更新生成内容，并保护人工保存的内容，包括用户主动清空的说明。
+
 正式 SQL 编辑器的历史字段回归使用 `--recovery-tools`。受控数据源在第一步返回 80 个独立标记字段，第二步中途停止。用步骤号追问其中两列时，首个模型请求没有历史字段明细，工具续调只收到所问的两列。回归另行计数业务元数据读取、数据源 READ 权限检查和从会话中选取的步骤快照。设置 `AI_SQL_HISTORY_BROWSER=1` 可让 Chrome 的正式编辑器通过同一服务执行该场景，`DATASET_SQL_ASSISTANT_PORT` 可指定夹具端口。设置 `AI_SQL_HISTORY_EVIDENCE` 为已有的临时目录，可保存该合成场景的完整上游请求体及计数。
 
 连续对话回归：`--conversation` 检查首次绑定、切换、清空数据源和修改 SQL 后的真实模型请求历史、原始有效期、幂等续接及运行中拒绝续接；`--recovery-tools` 检查实际 SQL 场景的历史来源标注、切库后仅操作当前库、清空目标后保留工具历史但不开放工具、开头 system 消息中的 NONE 状态且状态提示不累积入历史、历史资源撤权后拒绝新请求和结果交付。`--recovery-tools` 还重放“有工具历史 → 清空选择 → 再查询 → 重新选择 → 再试试”，检查无工具时的 `tool_choice: none`、最新问题绑定当前目标、实际元数据调用目标、原始用户历史保留，以及伪造选择 JSON 只能作为用户文本。两条 Java 回归的受控模型均以 HTTP 400 拒绝历史中间的 system 消息，覆盖未选数据源提问后选择数据源追问、同步 turns 和工具续调的消息顺序兼容性。模型使用本机受控 HTTP 夹具，不代表真实模型回答质量验收。
@@ -205,7 +207,7 @@ H2 证明事务和跨 JVM 回归，不代表 MySQL/GreatSQL、PostgreSQL、SQL S
 
 活动读取回归使用真实 `AiAccess` 和受控授权 SPI：合成模型保持连接未结束时，连续三次增量读取的用户使用资格查询均为 0，2.2 秒活动巡检窗口也为 0。读取中途停用账号，本轮继续完成；下一次提问及手动重试拒绝，恢复启用后的新提问仅检查一次，同次受理/重试的幂等重发不重复查。自动重试跨停用继续执行。`--identity-scope`（也包含于 `--task-contracts`）覆盖服务端准入凭据、精确身份/空间/代理匹配、配置权限不复用、新准入不继承旧资格、嵌套及异常清理、显式线程传递和部署版本变化。查询计数是隔离夹具的授权 SPI 调用数，不代表完整产品所有 SQL；普通接口认证、资源权限、页面可用性和后台任务仍可能查库。
 
-`uv run python tests/ai-service/run.py --metadata-tasks --ai-classpath <已有依赖类路径文件>` 使用本机 Chrome、已有的前端与 Playwright 依赖和隔离 H2。从英文 SQL 助手面板发出对话级语言要求，保持该对话打开，再从真实数据源语义管理和表关联组件提交后台任务。上游 HTTP 逐条核对系统指令和物理元数据，业务接口回读表、字段、关联的确认状态和写回统计。身份、物理目录与模型答复受控，此项不评估真实供应商模型质量。可用 `AI_BROWSER_TEST_PORT` 选择 Vite 端口，默认 15494。
+`uv run python tests/ai-service/run.py --metadata-tasks --ai-classpath <已有依赖类路径文件>` 使用本机 Chrome、已有的前端与 Playwright 依赖和隔离 H2。从英文 SQL 助手面板发出对话级语言要求，保持该对话打开，再从真实数据源「表与字段说明」和「表关联」组件提交后台任务。上游 HTTP 逐条核对系统指令和物理元数据，业务接口回读表、字段、关联的生成来源、人工保存保护和写回统计。身份、物理目录与模型答复受控，此项不评估真实供应商模型质量。可用 `AI_BROWSER_TEST_PORT` 选择 Vite 端口，默认 15494。
 
 配置读取通过 Hibernate StatementInspector 按线程统计实际 SQL：`--conversation` 断言每次增量读取和活动巡检均为 0 次全局配置查询，空闲仍为零；在资源鉴权过程中关闭 AI 或完成关闭/重开，已受理回答继续完成，新提问在关闭期间拒绝，重新开启后保留聊天历史。自动重试同样跨越关闭继续使用原请求；`--recovery-tools` 在真实工具调用间修改模型、凭据、预算和超时并关闭 AI，验证本轮保持原快照、下轮使用新值；该工具夹具使用真实 AiAccess，断言中途用户停用不增加使用资格查询，恢复后的完整新工具问题只检查一次。`--runtime` 验证每次使用策略版本校验只查询一次全局配置和一次空间策略，下一次校验立即观察空间禁用/新版本、缺失策略继承全局，以及社区身份不查询空间策略。使用隔离 H2，不代表生产查询计划或多用户负载结果。
 
@@ -296,10 +298,34 @@ These fixtures use synthetic identities and models, owned H2 and loopback ports.
 
 Migration 2.57 adds monotonic `usage_epoch` fences to global and organization AI policy. Only shutdown increments the affected epoch; capacity, recovery and retention changes preserve valid work. Model contexts and temporary sessions bind the current epoch. `/ai/availability` exposes only the current authenticated usage state and revision.
 
-The unmapped AI authorization SPI requires explicit `Boolean.TRUE` (`checkAiAllowed` / `checkAiCommunityAllowed`). Defaults, missing implementations and intercepted null results deny AI usage and configuration, not only the new audit endpoint. The adapter requires the new SDK common scope class; previous audit-only old-SDK compilation does not establish compatibility for it. Deploy the matching public SDK, extension adapter and core together; an old extension cannot silently authorize the new capability. `io.dataease.ai.security.identity.AiOwnerContext` owns the SDK identity state with a package-private installer used only by the verified server-owned identity scope. The old package and compatibility entry have been removed; SDK, core and extension consumers must be built and delivered together. Identity-scope regressions verify scoped readers, cleanup after exceptions and the absence of a public installer; private authorization regressions exercise the shared identity class and current cache rules. It cannot be selected by an HTTP argument/header and never grants permissions. Current account, real membership and resource authorization still apply before and after work; changing the current browser space does not rewrite a background owner.
+The licensed AI authorization SPI requires explicit `Boolean.TRUE` (`checkAiAllowed`). Defaults, missing implementations and intercepted null results deny licensed AI usage and configuration, not only the audit endpoint. Community access reuses the authenticated built-in admin in core and does not call `checkAiCommunityAllowed` or `checkAiCommunityAccess`; their SDK contracts remain for compatibility. The adapter requires the new SDK common scope class; previous audit-only old-SDK compilation does not establish compatibility for it. Deploy the matching public SDK, extension adapter and core together; an old extension cannot silently authorize the new capability. `io.dataease.ai.security.identity.AiOwnerContext` owns the SDK identity state with a package-private installer used only by the verified server-owned identity scope. The old package and compatibility entry have been removed; SDK, core and extension consumers must be built and delivered together. Identity-scope regressions verify scoped readers, cleanup after exceptions and the absence of a public installer; private authorization regressions exercise the shared identity class and current cache rules. It cannot be selected by an HTTP argument/header and never grants permissions. Current account, real membership and resource authorization still apply before and after work; changing the current browser space does not rewrite a background owner.
 
 ## 模型默认长度与截断提示回归
 
 `uv run python tests/ai-service/run.py --model-limits --ai-classpath <已解析的依赖类路径文件>` 验证默认跟随模型、0/64K/1M 设置、真实本机模型 HTTP 参数省略、普通/工具增量响应，以及与模型发送相关的配置权限、非法输入、版本冲突和旧客户端省略字段。2.62 为每次提问的模型请求上限补入默认值 12。回归也覆盖 2.59 修复 Hibernate 隐式 0 值后的配置保存前提。2.59 修复任务容量、重试等待和留存天数的不合法值；保留合法的 0 次重试、已有自定义长度及历史执行快照。`--conversation` 验证完整对话协议（含同步/增量截断专用错误），`--recovery-tools` 验证工具协议、实际模型请求次数、每次请求的输出上限，以及两个编辑器失败事件与授权审计的对应关系。设置 `AI_EDITOR_BUDGET_BROWSER=1` 后，该回归还会通过浏览器连接同一个隔离服务，检查请求次数耗尽和模型认证失败的页面提示。
 
 页面定向回归使用 `npm --prefix tests/browser test -- --config=playwright.ai-service.config.mjs --grep 'model length limits'`。正式 SQL 编辑器的截断提示由 `playwright.dataset-sql-assistant.config.cjs --grep 'truncated response'` 覆盖。
+
+## 社区 AI 身份分流回归（2026-12-02）
+
+社区 AI 使用与配置在核心复用已认证 admin，不调用 XPack 专属社区检查。以下定向入口均重新编译当前源码，使用合成许可证和身份、隔离 H2，不改变产品许可证或业务数据：
+
+```sh
+python3 tests/ai-service/run.py --identity-scope --xpack --ai-classpath /tmp/ai-dependencies
+python3 tests/ai-service/run.py --community --ai-classpath /tmp/ai-dependencies
+python3 tests/ai-service/run.py --task-contracts --xpack --ai-classpath /tmp/ai-dependencies
+```
+
+`--community` 验证 admin 使用系统默认模型、历史企业组织策略冻结、组织写入拒绝，以及普通账号、匿名、分享身份、代理不能复用 admin 模型。`--identity-scope` 验证真实替补部署、加载 XPack 但无有效许可证、未建立身份的线程拒绝、受信后台作用域与已受理问题跨线程、许可证源故障和身份清理。合成 XPack 社区检查一旦被调用立即抛出断言；企业授权仍要求显式允许。旧 SDK 社区方法保留兼容，但不再处于 XPack 许可证排除列表。
+
+未覆盖真实模型、完整产品浏览器联调、部署混淆产物及生产数据库。核心与 XPack 配套交付时先更新核心社区分流，再收紧旧 XPack 社区接口许可证边界；不自动提交或部署。
+
+本次结果：修改前身份专项触发 `community AI must not query XPack authorization`；修改后 identity-scope/xpack、community 模型专项及 task-contracts/xpack 均通过。扩展回归包含 SQL 静态边界 77 项断言、AI 基础回归 50 项断言，以及 SQL 助手实际 MVC 允许/拒绝、后台任务、本地合成模型请求和企业真实 H2 账号/角色/成员关系回归。未进行完整产品部署验证。
+
+## 社区 admin 与企业权限重点回归（2026-12-03）
+
+本轮重新编译当前源码，分别执行 `--identity-scope --xpack`、`--community`、`--task-contracts --xpack`。新增企业配置权限独立性断言：允许使用模型不授予配置菜单权限，配置拒绝不能降级为社区放行；恢复配置授权后允许。
+
+社区模型专项覆盖已认证 admin 成功调用系统默认模型，历史企业普通账号、匿名、分享凭证和代理身份拒绝；核心社区路径一旦调用 XPack 社区检查，夹具直接抛出断言。身份专项覆盖已受理问题跨线程、受信后台身份恢复、不同用户隔离、许可证变更及异常清理。企业扩展专项使用内存 H2 的真实账号、角色和成员关系检查，覆盖跨组织、代理范围、禁用账号及成员撤销；SQL 助手 MVC 另覆盖企业 READ 允许/拒绝和权限提供方缺失拒绝。
+
+这些是隔离回归，未登录产品环境、修改真实许可证或调用真实模型，不代表完整部署、网关和浏览器端到端验收。

@@ -2,6 +2,8 @@
 
 > 物理名称有空格、保留字、大写字母或模式限定符时读。
 
-依据数据源元数据引用实际物理名。双引号定界标识符，点号分隔 schema、表、列。单引号用于文本。例如 `SELECT o."Order Date" FROM "Sales"."Orders" o`。名字本身的双引号需重复转义。保留字作为列名时写成 `"order"`。普通文本条件可写 `status = 'paid'`。
+{{shared:pg/identifiers}}
+
+带空格的例子为 `SELECT o."Order Date" FROM "Sales"."Orders" o`。
 
 字符序决定字符串值怎样比较和排序。先区分物理列名大小写与列值的排序规则，后者还与列、表、模式、数据库、连接设置及显式 COLLATE 有关。

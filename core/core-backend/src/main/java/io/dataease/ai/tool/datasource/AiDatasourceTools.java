@@ -8,6 +8,7 @@ import io.dataease.ai.tool.AiTool;
 
 import io.dataease.api.ds.DatasourceApi;
 import io.dataease.datasource.provider.DatasourceExecutionVersion;
+import io.dataease.ai.dialect.AiQueryDialect.Execution;
 import io.dataease.datasource.provider.PhysicalTableCatalog;
 import io.dataease.datasource.server.DatasourceMetadataSource;
 import io.dataease.extensions.datasource.dto.TableField;
@@ -38,27 +39,30 @@ public class AiDatasourceTools {
     public record Resource(String id, String name) { }
     public static final class Scope {
         private final String resourceId, revision;
+        private final String dialectFingerprint;
         private final boolean isCross;
         private final TurnCatalog turnCatalog;
         private final DatasourceExecutionVersion executionVersion;
 
         public Scope(String resourceId, String revision) { this(resourceId, revision, false); }
-        public Scope(String resourceId, String revision, boolean isCross) { this(resourceId, revision, isCross, null, null); }
-        private Scope(String resourceId, String revision, boolean isCross, TurnCatalog turnCatalog, DatasourceExecutionVersion executionVersion) {
+        public Scope(String resourceId, String revision, boolean isCross) { this(resourceId, revision, isCross, null, null, null); }
+        private Scope(String resourceId, String revision, boolean isCross, TurnCatalog turnCatalog, DatasourceExecutionVersion executionVersion, String dialectFingerprint) {
             this.resourceId = resourceId;
             this.revision = revision;
             this.isCross = isCross;
             this.turnCatalog = turnCatalog;
             this.executionVersion = executionVersion;
+            this.dialectFingerprint = dialectFingerprint;
         }
         public static Scope editor(String id, String revision, boolean cross) {
-            return editor(id, revision, cross, null);
+            return new Scope(id, revision, cross, new TurnCatalog(), null, null);
         }
-        public static Scope editor(String id, String revision, boolean cross, @Nullable DatasourceExecutionVersion executionVersion) {
-            return new Scope(id, revision, cross, new TurnCatalog(), executionVersion);
+        public static Scope editor(String id, String revision, boolean cross, @Nullable DatasourceExecutionVersion executionVersion, String dialectFingerprint) {
+            return new Scope(id, revision, cross, new TurnCatalog(), executionVersion, dialectFingerprint);
         }
         public String resourceId() { return resourceId; }
         public String revision() { return revision; }
+        @Nullable public String dialectFingerprint() { return dialectFingerprint; }
         public boolean isCross() { return isCross; }
         @Nullable public DatasourceExecutionVersion executionVersion() { return executionVersion; }
 
@@ -106,36 +110,45 @@ public class AiDatasourceTools {
         return physical == null ? DatasourceExecutionVersion.unknown() : physical.executionVersion(id, expectedType, onPartial);
     }
 
-    /** Read once when opening a native datasource editor. Unknown observations still belong in the prompt. */
+    protected DatasourceExecutionVersion readEngineVersion(long id, String type, Consumer<DatasourceExecutionVersion> onPartial) {
+        return physical == null ? DatasourceExecutionVersion.unknown() : physical.engineExecutionVersion(id, type, onPartial);
+    }
+
+    /** The selected resource grants access to its execution version, including for an imported table. */
     @Nullable
-    public DatasourceExecutionVersion editorDatabaseVersion(Datasource source, boolean isCross) {
-        if (isCross || DatasourceConfiguration.usesDeEngine(source.type())) return null;
+    public DatasourceExecutionVersion editorDatabaseVersion(Datasource source, Execution execution) {
+        if (execution.cross()) return null;
         var scope = new Scope(source.id(), source.revision());
         authorize(scope);
-        var version = probeVersion(source);
+        var version = probeVersion(source, execution);
         authorize(scope);
         return version;
     }
 
-    public static String addEditorDatabaseVersion(Map<String, Object> context, Datasource source, @Nullable DatasourceExecutionVersion version) {
+    public static String addEditorDatabaseVersion(Map<String, Object> context, String executionType, @Nullable DatasourceExecutionVersion version) {
         if (version == null) return "";
         context.put("databaseVersion", version.version());
-        if ("sqlServer".equals(source.type())) context.put("databaseCompatibilityLevel", version.compatibilityLevel());
+        if ("sqlServer".equals(executionType)) context.put("databaseCompatibilityLevel", version.compatibilityLevel());
         String guidance = "\n" + AiPromptResources.section("conversation.md", "singleSourceDatabaseVersion");
         // Provider.getDialect renders both connectors with PostgresqlSqlDialect.DEFAULT, regardless of the instance mode.
-        if ("kingbase".equals(source.type()) || "gaussdb".equals(source.type())) {
-            guidance += "\n" + AiPromptResources.section("conversation.md", "postgresqlProviderDialect");
+        if ("kingbase".equals(executionType) || "gaussdb".equals(executionType)) {
+            guidance += "\n" + AiPromptResources.read("dialects/shared/pg/postgresql-first.md");
         }
         return guidance;
     }
 
-    private DatasourceExecutionVersion probeVersion(Datasource source) {
+    private DatasourceExecutionVersion probeVersion(Datasource source, Execution execution) {
         // SQL Server can return its version before the current database's compatibility query completes.
         var confirmed = new AtomicReference<>(DatasourceExecutionVersion.unknown());
         Future<DatasourceExecutionVersion> read;
         try {
-            long id = Long.parseLong(source.id());
-            read = versionReaders.submit(() -> readExecutionVersion(id, source.type(), confirmed::set));
+            if (DatasourceConfiguration.usesDeEngine(source.type())) {
+                if (execution.engineId() == null) return DatasourceExecutionVersion.unknown();
+                read = versionReaders.submit(() -> readEngineVersion(execution.engineId(), execution.type(), confirmed::set));
+            } else {
+                long id = Long.parseLong(source.id());
+                read = versionReaders.submit(() -> readExecutionVersion(id, source.type(), confirmed::set));
+            }
         } catch (RejectedExecutionException busy) {
             return DatasourceExecutionVersion.unknown();
         }
@@ -316,10 +329,10 @@ public class AiDatasourceTools {
                 .findFirst();
         if (selected.isEmpty()) return physical;
         var names = physical.fields().stream().map(Field::name).collect(java.util.stream.Collectors.toSet());
-        var confirmed = semantics.detail(Long.valueOf(scope.resourceId()), selected.get().id()).fields().stream()
-                .filter(value -> value.confirmed() && names.contains(value.fieldName())).toList();
+        var meanings = semantics.detail(Long.valueOf(scope.resourceId()), selected.get().id()).fields().stream()
+                .filter(value -> names.contains(value.fieldName())).toList();
         authorize(scope);
-        return Map.of("structure", physical, "confirmedFieldSemantics", confirmed);
+        return Map.of("structure", physical, "fieldSemantics", meanings);
     }
 
     public AiTool<Scope> getTableFields() {

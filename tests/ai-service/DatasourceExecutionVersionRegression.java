@@ -1,5 +1,8 @@
 package io.dataease.datasource.provider;
 
+import io.dataease.extensions.datasource.dto.DatasourceDTO;
+import io.dataease.i18n.Translator;
+import org.springframework.context.support.StaticMessageSource;
 import org.apache.calcite.adapter.jdbc.JdbcSchema;
 import org.apache.calcite.jdbc.CalciteConnection;
 import org.apache.commons.dbcp2.BasicDataSource;
@@ -31,6 +34,8 @@ public final class DatasourceExecutionVersionRegression {
             if (pool.getNumActive() != 0) throw new AssertionError("Version probe leaked a connection");
         }
 
+        enginePoolRefresh();
+
         String level = "SELECT compatibility_level FROM sys.databases WHERE database_id = DB_ID()";
         expect(jdbc("sqlServer", "16.00.1000", 16, 0, Map.of(level, "130")), "16.00.1000", 130);
         var progress = new ArrayList<String>();
@@ -58,6 +63,36 @@ public final class DatasourceExecutionVersionRegression {
         expect(jdbc("pg", "PostgreSQL 8.0.2, Redshift 1.0.63257", 8, 0, Map.of()), null, null);
         expect(new DatasourceExecutionVersion("9.0 (internal-host)", 33100), null, null);
         System.out.println("PASS registered H2 2.2.220 connection, partial SQL Server metadata, Oracle release banners, ClickHouse minor versions, native and compatibility-protocol versions");
+    }
+
+    private static void enginePoolRefresh() throws Exception {
+        new Translator().setMessageSource(new StaticMessageSource());
+        try (var calcite = DriverManager.getConnection("jdbc:calcite:lex=MYSQL").unwrap(CalciteConnection.class)) {
+            var provider = new CalciteProvider() {
+                @Override public Connection take() { return calcite; }
+            };
+            var engine = new DatasourceDTO();
+            engine.setId(91L);
+            engine.setType("h2");
+            engine.setConfiguration("{\"jdbc\":\"jdbc:h2:mem:old_import\",\"dataBase\":\"PUBLIC\",\"initialPoolSize\":0}");
+            var releaseOld = provider.registerForCreate(engine);
+            try {
+                expect(provider.engineExecutionVersion(engine, partial -> {}), "2.2.220", null);
+                engine.setConfiguration(engine.getConfiguration().replace("old_import", "new_import"));
+                expect(provider.engineExecutionVersion(engine, partial -> { throw new AssertionError("Stale pool observation"); }), null, null);
+            } finally {
+                releaseOld.run();
+            }
+            var releaseNew = provider.registerForCreate(engine);
+            try {
+                expect(provider.engineExecutionVersion(engine, partial -> {}), "2.2.220", null);
+                var pool = (BasicDataSource) provider.captureEngineDataSource(engine);
+                if (pool.getNumActive() != 0) throw new AssertionError("Import engine probe leaked a connection");
+            } finally {
+                releaseNew.run();
+            }
+        }
+        System.out.println("PASS imported version is unknown during same-ID engine pool replacement, available after refresh");
     }
 
     private static DatasourceExecutionVersion jdbc(String type, String banner, int major, int minor, Map<String, String> answers) {

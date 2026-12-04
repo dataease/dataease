@@ -1,6 +1,6 @@
 # math functions · round, dround 至 truncate
 
-> 在 StarRocks 3.5 查询 math functions 的参数、写法或返回值时读。
+> 计算金额舍入、截断、符号或平方根，或核对 ROUND 与 DROUND 别名时读。
 
 ### round, dround
 

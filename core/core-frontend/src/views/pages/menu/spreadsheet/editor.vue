@@ -34,6 +34,7 @@ import type {
 import UniverSheet from '@/views/menu/spreadsheet/components/UniverSheet.vue'
 import SpreadsheetToolbar from '@/views/menu/spreadsheet/components/SpreadsheetToolbar.vue'
 import SpreadsheetExcelImportDialog from '@/views/menu/spreadsheet/components/SpreadsheetExcelImportDialog.vue'
+import SpreadsheetExcelExport from '@/views/menu/spreadsheet/components/SpreadsheetExcelExport.vue'
 import {
   appendImportedSheets,
   getCurrentSheetNames
@@ -943,9 +944,7 @@ const handleRename = (name: string) => {
   markSpreadsheetChanged()
 }
 
-const handleExport = () => {
-  ElMessage.info(t('spreadsheet.coming_soon'))
-}
+const getExportSheetData = () => cleanSheetData(getCurrentRawSheetData())
 
 const handleOpenWorkbookDatasetReplacement = () => {
   datasetReplacementScope.value = 'workbook'
@@ -1222,7 +1221,6 @@ onBeforeUnmount(() => {
       @back="handleBack"
       @save="handleSave"
       @import-excel="openExcelImport"
-      @export="handleExport"
       @preview="handlePreview"
       @fullscreen-preview="handleFullscreenPreview"
       @publish="handlePublish"
@@ -1231,7 +1229,20 @@ onBeforeUnmount(() => {
       @replace-dataset="handleOpenWorkbookDatasetReplacement"
       @outer-params="handleOpenOuterParams"
       @rename="handleRename"
-    />
+    >
+      <template #export>
+        <SpreadsheetExcelExport
+          class="preview-button"
+          source="edit"
+          :resource-id="session.id"
+          :name="spreadsheetName"
+          :dirty="hasChanges"
+          :sheet="univerSheetRef"
+          :disabled="!sessionAvailable || mutating || openingOuterParams || outerParamsVisible"
+          :get-edit-data="getExportSheetData"
+        />
+      </template>
+    </SpreadsheetToolbar>
 
     <div class="editor-main">
       <div class="editor-canvas">

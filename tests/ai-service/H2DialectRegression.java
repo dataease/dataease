@@ -35,7 +35,7 @@ public final class H2DialectRegression {
             }
         };
         var dialects = new AiQueryDialect(new EngineManage() {
-            @Override public CoreDatasource getDeEngine() {
+            @Override public CoreDatasource deEngine() {
                 var engine = new CoreDatasource();
                 engine.setType("h2");
                 return engine;

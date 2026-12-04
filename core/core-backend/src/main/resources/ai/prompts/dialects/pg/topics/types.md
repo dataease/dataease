@@ -1,6 +1,6 @@
 # 列类型、别名与类型族
 
-> 确认类型别名、整数与金额精度、时区、复合类型、范围、枚举或类型推导时读。
+> 核对金额的小数精度、整数或类型别名、时区、复合类型、范围或类型推导时读。
 
 smallint/int2、integer/int/int4、bigint/int8 为有符号 2/4/8 字节整数。smallserial/serial2、serial/serial4、bigserial/serial8 是建表时的序列简写，查询读取的是对应整数。numeric/decimal 为十进制定点或任意精度，real/float4 与 double precision/float8 为近似值，money 的显示与小数位受 lc_monetary 影响。boolean/bool 表示真、假或空值。
 

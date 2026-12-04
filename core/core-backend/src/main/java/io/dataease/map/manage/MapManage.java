@@ -13,6 +13,7 @@ import io.dataease.constant.AuthResourceEnum;
 import io.dataease.constant.StaticResourceConstants;
 import io.dataease.exception.DEException;
 import io.dataease.i18n.Translator;
+import io.dataease.license.utils.LicenseUtil;
 import io.dataease.permission.util.V3UserUtil;
 import io.dataease.map.bo.AreaBO;
 import io.dataease.map.dao.auto.entity.Area;
@@ -160,10 +161,14 @@ public class MapManage {
             DEException.throwException("geometry request is require");
         }
         Long uid = V3UserUtil.getUid();
-        InteractiveAuthApi auth = CommonBeanFactory.getBean(InteractiveAuthApi.class);
-        if (uid == null || V3UserUtil.getLink() != null
-                || (auth != null ? !auth.menuIds().contains(AuthResourceEnum.SYS_PARAM.getMenuId())
-                : !V3UserUtil.isSysAdmin(uid))) {
+        boolean allowed;
+        if (LicenseUtil.licenseValid()) {
+            InteractiveAuthApi auth = CommonBeanFactory.getBean(InteractiveAuthApi.class);
+            allowed = auth != null && auth.menuIds().contains(AuthResourceEnum.SYS_PARAM.getMenuId());
+        } else {
+            allowed = true; // Community identity is already enforced by license-sdk.
+        }
+        if (uid == null || V3UserUtil.getLink() != null || !allowed) {
             DEException.throwException(403, Translator.get("i18n_geo_write_forbidden"));
         }
         // 统一外部区域编码

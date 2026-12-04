@@ -1,6 +1,6 @@
 # semi_structured · ARRAY 至 STRUCT
 
-> 在 StarRocks 3.5 查询 semi_structured 的参数、写法或返回值时读。
+> 在 StarRocks 3.5 按数组下标、MAP 键、JSON 路径或 STRUCT 字段取值时读。
 
 ### ARRAY
 

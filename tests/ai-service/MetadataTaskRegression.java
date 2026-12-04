@@ -218,7 +218,7 @@ public final class MetadataTaskRegression {
                     || data.path("fields").size() != (orders ? 0 : 1))
                 throw new AssertionError("Unexpected table or field generation targets: " + data);
         }
-        System.out.println("PASS selected tables sent together; one pending typed join with Chinese evidence and uncertainty, repeat skipped; unrelated table omitted by controlled model");
-        System.out.println("PASS English datasource page, existing editor preference, two independent per-table requests, protected confirmed rows and persisted counts");
+        System.out.println("PASS selected tables sent together, one AI-generated join with Chinese evidence and uncertainty, repeat skipped, unrelated table omitted by controlled model");
+        System.out.println("PASS English datasource page, existing editor preference, two independent per-table requests, protected manual descriptions and persisted counts");
     }
 }

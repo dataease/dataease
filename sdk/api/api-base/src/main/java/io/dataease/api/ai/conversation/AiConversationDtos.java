@@ -1,10 +1,13 @@
 package io.dataease.api.ai.conversation;
 
-import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import io.dataease.api.dataset.dto.SqlOutputFields;
+import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+
+import java.util.Map;
 
 /** 临时开发验收契约：客户端不提供身份、模型配置或历史消息。 */
 public final class AiConversationDtos {
@@ -15,7 +18,11 @@ public final class AiConversationDtos {
     public record SqlPreview(String resourceId, Boolean isCross, PreviewOutcome outcome, Integer revision, Integer currentRevision,
                              String currentResourceId, Boolean currentIsCross) { }
     /** currentExpression freezes the editor's visible text when it differs from the selected Open.sql basis. */
-    public record CalcFieldDraft(Long fieldId, DatasetGroupInfoDTO dataset, Boolean preserveType, String currentExpression) {
+    public record CalcFieldDraft(Long fieldId, DatasetGroupInfoDTO dataset, Boolean preserveType, String currentExpression,
+                                 @JsonInclude(JsonInclude.Include.NON_NULL) Map<Long, SqlOutputFields.Evidence> sqlOutputEvidence) {
+        public CalcFieldDraft(Long fieldId, DatasetGroupInfoDTO dataset, Boolean preserveType, String currentExpression) {
+            this(fieldId, dataset, preserveType, currentExpression, null);
+        }
         public CalcFieldDraft(Long fieldId, DatasetGroupInfoDTO dataset, Boolean preserveType) { this(fieldId, dataset, preserveType, null); }
         public CalcFieldDraft(Long fieldId, DatasetGroupInfoDTO dataset) { this(fieldId, dataset, null); }
     }
@@ -55,7 +62,10 @@ public final class AiConversationDtos {
     }
     public enum BasisKind { DRAFT, SUGGESTION, MANUAL_PREVIEW, NONE }
     /** Display provenance of the author's frozen Open.sql. Carries no additional editor content or authority. */
-    public record GenerationBasis(BasisKind kind, Integer number, boolean matchesDraft) { }
+    public record GenerationBasis(BasisKind kind, Integer number, boolean matchesDraft,
+                                  @JsonInclude(JsonInclude.Include.NON_NULL) Integer candidateNumber) {
+        public GenerationBasis(BasisKind kind, Integer number, boolean matchesDraft) { this(kind, number, matchesDraft, null); }
+    }
     public record Turn(@NotBlank @Size(max = 100) String contextVersion,
                        @NotBlank @Size(max = 30000) String text, @Size(max = 100) String submissionKey, GenerationBasis generationBasis) {
         public Turn(String contextVersion, String text, String submissionKey) { this(contextVersion, text, submissionKey, null); }
@@ -124,7 +134,15 @@ public final class AiConversationDtos {
         }
     }
     public record Result(String type, String text, String sql, String resourceId, String resourceName,
-                         String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence, CalcFieldSuggestion calcField) {
+                         String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence, CalcFieldSuggestion calcField,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) String candidateId) {
+        public Result(String type, String text, String sql, String resourceId, String resourceName,
+                      String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence, CalcFieldSuggestion calcField) {
+            this(type, text, sql, resourceId, resourceName, resourceVersion, editorId, draftVersion, evidence, calcField, null);
+        }
+        public Result asCandidate(String id, String answer) {
+            return new Result(type, answer, sql, resourceId, resourceName, resourceVersion, editorId, draftVersion, evidence, calcField, id);
+        }
         public Result(String type, String text, String sql, String resourceId, String resourceName,
                       String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence) {
             this(type, text, sql, resourceId, resourceName, resourceVersion, editorId, draftVersion, evidence, null);
@@ -135,12 +153,20 @@ public final class AiConversationDtos {
         }
     }
     public record Application(@NotBlank String contextVersion, @NotBlank String draftVersion,
-                              @Pattern(regexp = "[0-9]{1,20}") String targetResourceId) {
+                              @Pattern(regexp = "[0-9]{1,20}") String targetResourceId, @Size(max = 100) String candidateId) {
+        public Application(String contextVersion, String draftVersion, String targetResourceId) {
+            this(contextVersion, draftVersion, targetResourceId, null);
+        }
         public Application(String contextVersion, String draftVersion) { this(contextVersion, draftVersion, null); }
     }
     public record Metering(long elapsedMillis, Long inputTokens, Long outputTokens, String usageStatus) { }
     public record Events(String sessionId, String executionId, String contextVersion, String status, long cursor, java.util.List<Event> events, Result result,
-                         String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery, Metering metering) {
+                         String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery, Metering metering,
+                         @JsonInclude(JsonInclude.Include.NON_EMPTY) java.util.List<Result> suggestions) {
+        public Events(String sessionId, String executionId, String contextVersion, String status, long cursor, java.util.List<Event> events, Result result,
+                      String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery, Metering metering) {
+            this(sessionId, executionId, contextVersion, status, cursor, events, result, taskId, attemptId, attemptNumber, sourceAttemptId, retryEligible, recovery, metering, java.util.List.of());
+        }
         public Events(String sessionId, String executionId, String contextVersion, String status, long cursor, java.util.List<Event> events, Result result,
                       String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery) {
             this(sessionId, executionId, contextVersion, status, cursor, events, result, taskId, attemptId, attemptNumber, sourceAttemptId, retryEligible, recovery, null);

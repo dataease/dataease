@@ -727,11 +727,12 @@ public class ChartDataManage {
         DatasetTableFieldDTO field = datasetTableFieldManage.selectById(fieldId);
 
         List<String> res = new ArrayList<>();
-        if (ObjectUtils.isNotEmpty(field) && fieldList.size() > 0) {
+        if (ObjectUtils.isNotEmpty(field) && CollectionUtils.isNotEmpty(fieldList)) {
             // 找到对应维度
             ChartViewFieldDTO chartViewFieldDTO = null;
             int index = 0;
             int getIndex = 0;
+            boolean fieldMatched = false;
             for (int i = 0; i < fieldList.size(); i++) {
                 ChartViewFieldDTO item = fieldList.get(i);
                 if (StringUtils.equalsIgnoreCase(item.getSort(), "custom_sort")) {// 此处与已有的自定义字段对比
@@ -740,7 +741,11 @@ public class ChartDataManage {
                 }
                 if (Objects.equals(item.getId(), field.getId())) {// 获得当前自定义的字段
                     getIndex = i;
+                    fieldMatched = true;
                 }
+            }
+            if (!fieldMatched) {
+                return Collections.emptyList();
             }
             if (StringUtils.equalsIgnoreCase(fieldType, "xAxisExt")) {
                 List<ChartViewFieldDTO> xAxis = view.getXAxis();
@@ -776,9 +781,32 @@ public class ChartDataManage {
             DEException.throwException(Translator.get("i18n_chart_delete"));
         }
 
+        ChartExtRequest chartExtRequest = view.getChartExtRequest();
+        if (chartExtRequest == null) {
+            chartExtRequest = new ChartExtRequest();
+            view.setChartExtRequest(chartExtRequest);
+        }
+        if (ObjectUtils.isNotEmpty(V3UserUtil.getUid())) {
+            chartExtRequest.setUser(V3UserUtil.getUid());
+        }
+
+        // 获取数据集,需校验权限
+        DatasetGroupInfoDTO table = datasetGroupManage.getDatasetGroupInfoDTO(view.getTableId(), null);
+        if (table == null) {
+            DEException.throwException(Translator.get("i18n_no_ds"));
+        }
+        BusiPerCheckDTO permission = new BusiPerCheckDTO(table.getId(), BusiResourceEnum.DATASET, AuthEnum.READ);
+        if (!corePermissionManage.checkAuth(permission)) {
+            DEException.throwException(Translator.get("i18n_no_dataset_permission"));
+        }
+
         // get all fields
         List<ChartViewFieldDTO> allFields = getAllChartFields(view);
-        Map<Long, ChartViewFieldDTO> datasetFields = datasetFieldMap(allFields);
+        List<DatasetTableFieldDTO> columnPermissionFields = permissionManage.filterColumnPermissions(transFields(allFields), new HashMap<>(), table.getId(), chartExtRequest.getUser());
+        Set<Long> permittedFieldIds = columnPermissionFields.stream().map(DatasetTableFieldDTO::getId).collect(Collectors.toSet());
+        Map<Long, ChartViewFieldDTO> datasetFields = datasetFieldMap(allFields.stream()
+                .filter(field -> permittedFieldIds.contains(field.getId()))
+                .collect(Collectors.toList()));
 
         // 针对分组切换堆叠时会遇到的问题
         if (StringUtils.equalsIgnoreCase(view.getType(), "bar-stack") || StringUtils.equalsIgnoreCase(view.getType(), "chart-mix-stack")) {
@@ -786,8 +814,10 @@ public class ChartDataManage {
         }
 
         List<ChartViewFieldDTO> xAxisBase = bindDatasetFields(view.getXAxis(), datasetFields);
+        view.setXAxis(xAxisBase);
         List<ChartViewFieldDTO> xAxis = new ArrayList<>(xAxisBase);
         List<ChartViewFieldDTO> xAxisExt = bindDatasetFields(view.getXAxisExt(), datasetFields);
+        view.setXAxisExt(xAxisExt);
         if (StringUtils.equalsIgnoreCase(view.getType(), "table-pivot")
                 || StringUtils.containsIgnoreCase(view.getType(), "group")
                 || ("antv".equalsIgnoreCase(view.getRender()) && "line".equalsIgnoreCase(view.getType()))
@@ -808,14 +838,13 @@ public class ChartDataManage {
             yAxis.addAll(sizeField);
         }
         List<ChartViewFieldDTO> extStack = bindDatasetFields(view.getExtStack(), datasetFields);
+        view.setExtStack(extStack);
         List<ChartViewFieldDTO> extBubble = bindDatasetFields(view.getExtBubble(), datasetFields);
+        view.setExtBubble(extBubble);
         FilterTreeObj fieldCustomFilter = view.getCustomFilter();
         List<ChartViewFieldDTO> drill = new ArrayList<>(view.getDrillFields());
 
-        // 获取数据集,需校验权限
-        DatasetGroupInfoDTO table = datasetGroupManage.getDatasetGroupInfoDTO(view.getTableId(), null);
-        Map<String, ColumnPermissionItem> desensitizationList = new HashMap<>();
-        List<DataSetRowPermissionsTreeDTO> rowPermissionsTree = permissionManage.getRowPermissionsTree(table.getId(), view.getChartExtRequest().getUser());
+        List<DataSetRowPermissionsTreeDTO> rowPermissionsTree = permissionManage.getRowPermissionsTree(table.getId(), chartExtRequest.getUser());
 
         chartFilterTreeService.searchFieldAndSet(fieldCustomFilter);
 

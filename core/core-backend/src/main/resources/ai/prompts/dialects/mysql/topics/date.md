@@ -1,11 +1,17 @@
 # 自然年月与月份数字
 
-> 分组自然年月、提取月份数字、转换秒或毫秒时间戳时读。
+> 按自然年月分组、提取月份数字、遇到零月或零日、按会话时区转换秒或毫秒时间戳时读。
 
-按自然年月汇总日期或日期时间列时，用 `{{month_bucket}}` 返回包含年份的月份文本，例如 2024-01、2025-01。按此值分组时，
-不同年份的一月各自成组。
+{{shared:mysql/month}}
 
-取月份数字时，用 `MONTH(date_column)`，返回 1 至 12。不同年份的一月都返回 1。
+{{shared:mysql/month-text}}
 
-Unix 时间戳转换为日期时间时，秒用 `FROM_UNIXTIME(timestamp_column)`，
-毫秒用 `FROM_UNIXTIME(timestamp_column / 1000)`。单位未知时先确认单位。
+{{shared:mysql/incomplete-dates}}
+
+MySQL 8.0 的 `DATE_FORMAT('2025-00-10','%Y-%m')` 得到 '2025-00'，
+`DATE_FORMAT('2025-01-00','%Y-%m')` 则得到 '2025-01'。
+
+{{shared:mysql/unix-time}}
+
+MySQL 8.0.28 起，64 位平台的转换上限为 32536771199.999999 秒。
+早期 8.0 或 32 位平台的上限为 2147483647.999999 秒。版本或平台未知时先核对。

@@ -30,7 +30,7 @@
 
 `json_each_text(json)`
 
-返回text。
+将顶层对象展开成键值行，key 和 value 的 SQL 类型都是 text。
 
 示例 `SELECT * FROM json_each_text('{"a":"foo", "b":"bar"}')`
 
@@ -148,13 +148,8 @@
 
 ### XMLEXISTS
 
-`XMLEXISTS(XQuery_string [XML_passing_clause])`
-
-`PASSING [ BY VALUE ] expr [AS identifier] [, ... ]`
-
-返回XML。
-
-示例 `SELECT cit FROM CUSTOMER WHERE XMLEXISTS('$d//addr[city='tianjin']', passing info aa "d")`
+`XMLEXISTS('/r/v' PASSING BY REF XMLPARSE(DOCUMENT '<r><v>8</v></r>'))` 返回布尔真，
+可直接用在 WHERE 中。取节点数组用 xpath，按命中节点生成结果行用 XMLTABLE。
 
 ### XMLFOREST
 
@@ -192,4 +187,5 @@
 
 `XMLSERIALIZE({DOCUMENT|CONTENT} value_expr [AS datatype][ENCODING xml_encoding_spec][VERSION string_literal] [{NO INDENT|INDENT[SIZE=number]}] [{HIDE|SHOW} DEFAULTS])`
 
-示例 `SELECT XMLSERIALIZE(CONTENT XMLTYPE('<Owner>Grandco</Owner>')) AS xmlserialize_doc FROM DUAL`
+示例 `SELECT XMLSERIALIZE(CONTENT XMLPARSE(DOCUMENT '<r/>') AS text)`。
+PG 和 SQL Server 兼容模式下均得到 text。

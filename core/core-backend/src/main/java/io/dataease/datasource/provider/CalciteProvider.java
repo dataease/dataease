@@ -157,17 +157,27 @@ public class CalciteProvider extends Provider {
         return sql.toString();
     }
 
+    public DatasourceExecutionVersion engineExecutionVersion(DatasourceDTO engine, Consumer<DatasourceExecutionVersion> onProgress) {
+        return executionVersion(engine.getId(), engine.getType(), engine, onProgress);
+    }
+
     public DatasourceExecutionVersion executionVersion(long id, String type) {
         return executionVersion(id, type, snapshot -> {});
     }
 
     public DatasourceExecutionVersion executionVersion(long id, String type, Consumer<DatasourceExecutionVersion> onProgress) {
+        return executionVersion(id, type, null, onProgress);
+    }
+
+    private DatasourceExecutionVersion executionVersion(long id, String type, DatasourceDTO expectedEngine,
+                                                        Consumer<DatasourceExecutionVersion> onProgress) {
         // Their JDBC metadata reports protocol compatibility. Avoid opening a connection solely for that.
         if (Set.of("mongo", "kingbase", "gaussdb").contains(type)) {
             return DatasourceExecutionVersion.unknown();
         }
         var observed = DatasourceExecutionVersion.unknown();
-        try (Connection connection = getConnectionFromPool(id)) {
+        try (Connection connection = expectedEngine == null ? getConnectionFromPool(id)
+                : captureEngineDataSource(expectedEngine).getConnection()) {
             observed = DatasourceExecutionVersion.readJdbc(connection, type, onProgress);
         } catch (SQLException | DEException unavailable) {
             // Preserve metadata obtained before a pool return failure.
@@ -2396,7 +2406,40 @@ public class CalciteProvider extends Provider {
         return connection;
     }
 
-    /** Pin the configured pool so subsequent create/import/cleanup cannot switch engines with this alias. */
+    /** Repair a missing or stale engine pool only from the current persisted creation snapshot. */
+    public javax.sql.DataSource captureCreationEngineDataSource(DatasourceDTO expected) throws Exception {
+        String alias = String.format(SQLConstants.SCHEMA, expected.getId());
+        try (var access = new SchemaAccess()) {
+            access.acquire(sourceLock(alias).asWriteLock());
+            var configured = engineConfigManage.info();
+            if (!Objects.equals(expected.getId(), configured.getId())
+                    || !Objects.equals(expected.getType(), configured.getType())
+                    || !Objects.equals(expected.getConfiguration(), configured.getConfiguration())) {
+                throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT, "i18n_error_conflict");
+            }
+            var root = take().unwrap(CalciteConnection.class).getRootSchema();
+            var source = registeredSchema(root, alias);
+            if (source != null && source.unwrap(JdbcSchema.class).getDataSource() instanceof RegisteredPool pool
+                    && pool.matches(expected)) {
+                return pool;
+            }
+            var ds = new DatasourceSchemaDTO();
+            BeanUtils.copyBean(ds, expected);
+            ds.setSchemaAlias(alias);
+            // A previous tunnel belongs to the old pool configuration as well.
+            releaseCreatedTunnel(expected.getId(), Provider.getSessions().get(expected.getId()),
+                    Provider.getLPorts().get(expected.getId()));
+            try {
+                return replaceSchema(ds, root).getDataSource();
+            } catch (Exception | Error failure) {
+                releaseCreatedTunnel(expected.getId(), Provider.getSessions().get(expected.getId()),
+                        Provider.getLPorts().get(expected.getId()));
+                throw failure;
+            }
+        }
+    }
+
+    /** Pin the exact registered pool; callers holding an old snapshot must not silently switch engines. */
     public javax.sql.DataSource captureEngineDataSource(DatasourceDTO expected) throws SQLException {
         String alias = String.format(SQLConstants.SCHEMA, expected.getId());
         try (var access = new SchemaAccess()) {

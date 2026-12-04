@@ -40,7 +40,7 @@
 
 ### sessiontimezone
 
-- `sessiontimezone()` → text。关联设置 a_format_dev_version, a_format_version。读取数据库或当前会话的时区；报表跨时区前先核实作用域。
+- `SESSIONTIMEZONE` → text。读取当前会话时区，手册示例使用无括号形式。要求 A 模式、`a_format_version=10c`、`a_format_dev_version=s2`。
 
 ### smalldatetime_cmp
 
@@ -121,7 +121,7 @@
 
 ### sys_extract_utc
 
-- `sys_extract_utc(timestamp| timestamptz)` → timestamp。关联设置 a_format_dev_version, a_format_version。
+- `sys_extract_utc(timestamp | timestamptz)` → timestamp。返回 UTC 时间；无时区输入先按会话时区解释。要求 A 模式、`a_format_version=10c`、`a_format_dev_version=s2`。
 
 ### sysdate
 

@@ -22,9 +22,10 @@
 
 返回当前连接选择的数据库名。
 
-### EXPLAIN()
+### EXPLAIN
 
-`EXPLAIN SELECT amount FROM orders`
+连接器清单将本项列作 EXPLAIN()。在数据库客户端诊断已授权的查询时使用 EXPLAIN 语句，
+例如 `EXPLAIN SELECT amount FROM orders`。
 
 ### SCHEMA()
 
@@ -60,3 +61,5 @@ SELECT VERSION() AS mysql_compat_version,
 ```
 
 在 mongosqld 2.14.28 上，第一列实测为 `5.7.12`，第二列为 `mongosqld v2.14.28`。若第二列缺少产品版本，连接器版本仍待核实。两列均来自 SQL 连接器，无法据此确定后端 MongoDB Server 版本。要确认后端版本，可在 mongosh 中连接目标实例并执行 `db.version()`。
+
+计算字段表达式用于派生每行的业务值。版本诊断应作为独立的 SQL 查询；计算字段抽屉按绑定字段和支持的公式校验。

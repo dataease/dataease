@@ -1,6 +1,6 @@
 # bitmap functions · subdivide_bitmap 至 unnest_bitmap
 
-> 在 StarRocks 3.5 查询 bitmap functions 的参数、写法或返回值时读。
+> 在 StarRocks 3.5 从整数构造位图、分割大位图或把位图展开成成员行时读。
 
 ### subdivide_bitmap
 
@@ -20,4 +20,5 @@
 
 `unnest_bitmap(bitmap)`
 
-unnest_bitmap 是一种表函数 (table function)，用于将一个 bitmap 展开成多行。
+UNNEST_BITMAP 是在单源 SQL 的 FROM 中使用的表函数。例如位图中的成员为 2 和 7，展开后得到两行，要稳定排序需显式 ORDER BY。
+计算字段按原行求值，若需要逐成员计算，先在数据集 SQL 展开。

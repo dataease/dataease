@@ -1,8 +1,8 @@
 # 文本与正则函数 · replace 至 trim
 
-> 查找、拼接、规范化、替换或拆分文本时读。
+> 做字符串截取、查找子串、按分隔符拆列、替换或去除首尾字符时读。
 
-字符位置从 1 起计。长度、编码字节与显示宽度各自不同。默认排序规则 en_US.utf8，实际库的编码、排序规则决定大小写与比较。
+{{shared:pg/substring}}
 
 ## replace
 
@@ -177,7 +177,7 @@ string_to_array / string_to_table，按固定分隔符拆分，分别返回数�
 
 ## to_bin
 
-将整数表示为二、十六或八进制文本。
+PostgreSQL 17 新增 TO_BIN 和 TO_OCT，分别将整数转为二进制和八进制文本。
 
 - `to_bin(integer) → text`
 - `to_bin(bigint) → text`

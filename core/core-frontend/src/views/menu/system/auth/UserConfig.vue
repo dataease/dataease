@@ -226,7 +226,7 @@ state.globalColumn = [
     ],
   },
 
-  { type: "dataset", label: t("auth.export"), weightLevel: 4 },
+  { type: "dataset, spreadsheet", label: t("auth.export"), weightLevel: 4 },
   {
     type: "datasource, dataset, panel, screen, data_filling, spreadsheet",
     label: t("auth.manage"),
@@ -491,7 +491,7 @@ const generateInnerPermissions = (vo) => {
   const isMenuAuth = activeAuth.value === "menu";
   const isDatasource =
     activeAuth.value !== "menu" && selectedResourceType.value === "datasource";
-  const extMap = { panel: 111, screen: 111, dataset: 1 };
+  const extMap = { panel: 111, screen: 111, dataset: 1, spreadsheet: 1 };
   const ext = extMap[selectedResourceType.value] || 0;
   if (!vo.permissionOrigins || !vo.permissionOrigins.length) {
     vo.permissionOrigins = [];
@@ -584,7 +584,7 @@ const groupPermission = (vo) => {
       originLevelobj["ext"] = item["ext"];
       // weight=9 时 ext 应补全为该资源类型的完整导出权限
       if (item["weight"] === 9 && !item["ext"]) {
-        const extMap = { panel: 111, screen: 111, dataset: 1 };
+        const extMap = { panel: 111, screen: 111, dataset: 1, spreadsheet: 1 };
         originLevelobj["ext"] = extMap[selectedResourceType.value] || 0;
       }
       return originLevelobj;

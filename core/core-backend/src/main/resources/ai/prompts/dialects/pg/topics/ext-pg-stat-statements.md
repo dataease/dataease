@@ -1,8 +1,8 @@
 # pg_stat_statements · 语句调用与耗时统计
 
-> 目标库启用了 pg_stat_statements，需要语句调用与耗时统计时读。
+> 目标库启用了 pg_stat_statements，需要按语句汇总调用次数、耗时或做慢查询统计时读。
 
-需要在本数据库启用 pg_stat_statements 1.11，并可解析扩展所在模式。除数据库中安装扩展外还需 shared_preload_libraries 和有效查询 ID 计算配置。其他用户的查询内容受监控角色限制。
+需要在本数据库启用 pg_stat_statements 1.11，并可解析扩展所在模式。除数据库中安装扩展外还需 shared_preload_libraries 和有效查询 ID 计算配置。查看其他用户的查询文本和查询 ID 默认需要超级用户或具有 `pg_read_all_stats` 权限的角色。启用预加载、重启服务和重置统计属于运维操作。
 
 例如 `SELECT * FROM pg_stat_statements_info`。结果为模组统计重置时间等汇总信息。
 

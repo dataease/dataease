@@ -1,6 +1,6 @@
 # 内置函数 · SYS_GET_FUNCTION_IDENTITY_ARGUME 至 TO_DATE
 
-> 在 KingbaseES V8 查 内置函数 的参数、写法或返回结果时读。
+> 在 KingbaseES V8 查询视图定义、函数签名、表大小或 SYS_GUID 返回类型时读。
 
 ### SYS_GET_FUNCTION_IDENTITY_ARGUMENTS
 
@@ -80,7 +80,7 @@
 
 `sys_guid()`
 
-示例 `SELECT alter_sys_guid()`
+V8 手册列出该生成函数，返回类型由实例的 `guid_default_return_type` 配置决定（name 或 bytea）。版本未知时先确认函数是否存在和返回类型。调整该配置属于管理员操作。
 
 ### SYS_HAS_ROLE
 
