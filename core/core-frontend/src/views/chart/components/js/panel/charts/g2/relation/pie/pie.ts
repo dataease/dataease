@@ -188,6 +188,9 @@ export class Pie extends G2ChartView {
         ? [{ type: 'exceedAdjust' }]
         : [{ type: CircularLabelOverflow, fullDisplay: labelAttr.fullDisplay }],
       position: isInnerLabel ? 'inside' : labelAttr.fullDisplay ? 'outside' : 'spider',
+      // 单行字高按字号的 1.2 倍向上取整，预留字形差异和碰撞检测间距
+      ...(!isInnerLabel &&
+        !labelAttr.fullDisplay && { labelHeight: Math.ceil(labelAttr.fontSize * 1.2) + 3 }),
       style: {
         fill: labelAttr.color,
         fontSize: labelAttr.fontSize,
