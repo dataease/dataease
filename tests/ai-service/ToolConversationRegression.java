@@ -581,7 +581,10 @@ public final class ToolConversationRegression {
                     return super.historicalEvidence(context, step, fields);
                 }
             });
-            manage = new AiConversationManage(beans.getBeanProvider(AiConversationScene.class), beans.getBeanProvider(AiRuntimeManage.class), dialogueAccess); beans.addBean("conversation", manage);
+            var editorMillis = new AtomicLong();
+            manage = new AiConversationManage(beans.getBeanProvider(AiConversationScene.class),
+                    beans.getBeanProvider(AiRuntimeManage.class), dialogueAccess, 1, editorMillis::get);
+            beans.addBean("conversation", manage);
             var audit = audits.apply(dialogueAccess);
             try {
                 beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), config, policies, keys, transport, JSON, dialogueAccess, audit));
@@ -620,7 +623,7 @@ public final class ToolConversationRegression {
             mode.set("sql-field-history");
             fieldHistory.verify(manage, sent, reads, firstResourceAllowed);
             mode.set("general"); sent.clear(); reads.clear(); readTargets.clear();
-            calculated.verify(manage, mvc, mode, sent, secondResourceAllowed);
+            calculated.verify(manage, mvc, mode, sent, secondResourceAllowed, editorMillis);
             CalcFieldCorrectionBatchRegression.verify(mvc, mode, sent, calculated);
             if ("1".equals(System.getenv("AI_EDITOR_COMPRESSION_BROWSER"))) {
                 mode.set("editor-compaction");
@@ -720,6 +723,7 @@ public final class ToolConversationRegression {
                     || succeeded.path("fieldCount").asInt() != 16)
                 throw new AssertionError("The editor must receive one stable step number and field count across tool transitions");
             String detailPath = detailRun + "/tools/" + succeeded.path("resultSequence").asLong();
+            editorMillis.addAndGet(TimeUnit.MINUTES.toMillis(31));
             var originalMessages = sent.getLast().path("messages");
             mode.set("historical-status");
             var detailFollowup = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
@@ -869,6 +873,7 @@ public final class ToolConversationRegression {
                                 "sql", "SELECT " + n, "previousSessionId", parentId)))).andReturn().getResponse().getContentAsString());
                 parentId = continued.path("sessionId").asText(); editorContexts.add(parentId);
             }
+            editorMillis.addAndGet(TimeUnit.MINUTES.toMillis(31));
             var copy = JSON.readTree(mvc.perform(post(editorRun + "/check-application").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("contextVersion", editor.path("contextVersion").asText(),
                             "draftVersion", editor.path("draftVersion").asText(), "targetResourceId", "12")))).andReturn().getResponse().getContentAsString());

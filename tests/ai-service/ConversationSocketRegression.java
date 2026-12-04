@@ -110,7 +110,14 @@ public final class ConversationSocketRegression {
         }
     }
 
+    private static final java.util.concurrent.atomic.AtomicReference<Runnable> slowAuth = new java.util.concurrent.atomic.AtomicReference<>();
+
     static Long actor(String token) {
+        if ("slow-writer".equals(token)) {
+            var pending = slowAuth.getAndSet(null);
+            if (pending != null) pending.run();
+            return 1L;
+        }
         return "writer".equals(token) ? 1L : "other".equals(token) ? 2L : null;
     }
 
@@ -159,6 +166,25 @@ public final class ConversationSocketRegression {
     }
 
     private record Accepted(String session, String execution, String editor, String version) { }
+
+    private static void slowRebind(EditorHttp http, String base, int port, WebSocketStompClient client, AtomicLong clock) throws Exception {
+        var opened = http.ok("POST", base, Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "slow"));
+        String session = base + "/" + opened.path("sessionId").asText();
+        try (var editor = Tab.editor(port, client, "writer")) {
+            editor.bind(session, "slow", true);
+            disconnect(http, editor, session, "slow");
+        }
+        clock.addAndGet(299_999);
+        try (var late = Tab.editor(port, client, "slow-writer")) {
+            slowAuth.set(clock::incrementAndGet);
+            var bind = Map.of("subscription", late.challenge, "editorId", "slow");
+            var reply = http.request("POST", session + "/subscriptions", bind, "writer", null);
+            if (reply.statusCode() != 404 || !reply.body().contains("i18n_ai_editor_ended"))
+                throw new AssertionError("socket authentication completed at the deadline and must not revive a lost editor");
+            http.ok("DELETE", session, null);
+        } finally { slowAuth.set(null); }
+        System.out.println("PASS slow socket authorization cannot cross the expiry boundary");
+    }
 
     private static void httpFallback(EditorHttp http, int port) throws Exception {
         String path = "http://127.0.0.1:" + port + "/websocket/000/" + UUID.randomUUID() + "/";
@@ -295,7 +321,7 @@ public final class ConversationSocketRegression {
             throw new AssertionError("editor close must retire its context");
     }
 
-    private static void grace(String base, int port, WebSocketStompClient client, List<JsonNode> modelRequests,
+    private static void grace(String base, int port, WebSocketStompClient client, AtomicLong clock, List<JsonNode> modelRequests,
                               java.util.concurrent.atomic.AtomicReference<CountDownLatch> release) throws Exception {
         int before = modelRequests.size();
         release.set(new CountDownLatch(1));
@@ -327,6 +353,19 @@ public final class ConversationSocketRegression {
                 throw new AssertionError("completed original run replays only unread events");
         }
         if (modelRequests.size() - before != 3) throw new AssertionError("three accepted questions produce exactly three model requests");
+        var http = new EditorHttp();
+        String fourth = http.ok("POST", base, Map.of("scene", "dataset-calc-field", "resourceId", "11", "editorId", "fourth"))
+                .path("sessionId").asText();
+        var fifth = http.request("POST", base, Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "fifth"), "writer", null);
+        if (fifth.statusCode() != 409 || !fifth.body().contains("i18n_ai_session_capacity"))
+            throw new AssertionError("an interrupted answer still occupies its editor slot");
+        http.ok("DELETE", base + "/" + fourth, null);
+        clock.addAndGet(299_999);
+        if (!read(expires, 0).toString().contains("星河")) throw new AssertionError("read interrupted answer before expiry");
+        clock.incrementAndGet();
+        var lost = http.request("GET", expires.execution + "/events?after=0", null, "writer", null);
+        if (lost.statusCode() != 404 || !lost.body().contains("i18n_ai_editor_ended") || lost.body().contains("星河"))
+            throw new AssertionError("HTTP replay cannot renew the editor or recover a discarded answer");
         close(expires); close(resumes); close(live);
         System.out.println("PASS real 18s reconnect, 31s silent socket interruption, healthy socket receipts, one model request per accepted question");
     }
@@ -408,6 +447,11 @@ public final class ConversationSocketRegression {
                 var notice = tab.messages.poll(5, TimeUnit.SECONDS);
                 if (notice == null || !notice.path("denied").asBoolean() || notice.has("events"))
                     throw new AssertionError("changed " + context + " retires original socket");
+                try (var reconnect = Tab.editor(port, client, "writer")) {
+                    var bind = Map.of("subscription", reconnect.challenge, "editorId", run.editor);
+                    var retry = new EditorHttp().request("POST", run.session + "/subscriptions", bind, "writer", null);
+                    if (retry.statusCode() != 403) throw new AssertionError("revocation must never become a recoverable history notice");
+                }
             }
         }
         if (modelRequests.size() - before != 2) throw new AssertionError("workspace/proxy switch caused a new generation");
@@ -514,6 +558,7 @@ public final class ConversationSocketRegression {
             String base = "http://127.0.0.1:" + service.getPort() + "/de2api/ai/conversations";
             var http = new EditorHttp();
             httpFallback(http, service.getPort());
+            slowRebind(http, base, service.getPort(), client, editorMillis);
             restart(create, client);
             capacity(http, base, service.getPort(), client, editorMillis);
             for (String scene : List.of("dataset-sql", "dataset-calc-field")) {
@@ -636,7 +681,7 @@ public final class ConversationSocketRegression {
                 close(current);
                 System.out.println("PASS stable numbered tool states over STOMP and a status-only follow-up over HTTP");
             } finally { modelMode.accept("normal"); }
-            grace(base, service.getPort(), client, modelRequests, release);
+            grace(base, service.getPort(), client, editorMillis, modelRequests, release);
             changedScope(base, service.getPort(), client, modelRequests, release);
             crossNode(base, service.getPort(), client, modelRequests, release);
             timeout.accept(5);
