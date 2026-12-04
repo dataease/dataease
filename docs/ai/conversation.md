@@ -3,7 +3,18 @@
 本文描述数据集自定义 SQL 编辑器和计算字段抽屉的多轮会话、工具执行与增量输出，以及数据源详情页的[表关联与语义后台任务](#数据源表关联与语义后台任务)。同步 `ChatModel.call` 接入另见 [基础 AI SDK](sdk-handoff.md)。以下源码路径相对于仓库根目录，数值边界以当前实现为准。运行回归前读取 [AI 服务验证说明](../../tests/ai-service/README.md#对话助手回归)。
 
 自定义 SQL 编辑器和计算字段抽屉使用平台已认证的 WebSocket 接收前台增量。
-提问、停止、手动重试、应用核验沿用 HTTP。
+首问时建立连接。提问、停止、手动重试、应用核验沿用 HTTP。两个编辑器需要有效的会话绑定才能受理新问题或重答，前后端需配套更新。
+
+## 编辑器会话
+
+每个编辑器订阅 `/app/ai/conversation/session` 获取自己的连接凭据，再通过 `POST /ai/conversations/{id}/subscriptions` 绑定。服务端核对身份、编辑器、资源范围和连接归属。追问为当前草稿建立新的上下文，各轮共享同一次编辑活动的连接和失联期限。收起再打开侧栏、回答完成、停止生成都保留会话。停止仅结束本轮。关闭编辑器或点击「新对话」会释放原绑定。新对话清空问答和消息输入，保留编辑器草稿。
+
+在线期间没有从创建或最后一轮回答起算的固定期限。两个编辑器的 `expiresAt` 返回 0。服务端从发现绑定断开或回执超时起计时，连续失联满 5 分钟就释放上下文和名额。未完成首次绑定的会话也有回收期限。只有原编辑活动的 WebSocket 绑定和回执能维持会话。普通 HTTP 请求、另一页的连接和旧连接的迟到回执均不能延长该期限。助手专用 SockJS 只使用 WebSocket。
+
+短暂失联时保留输入并暂停发送，恢复后由作者发送未提交的问题。已经发出但受理结果不明的请求沿用原提交标识核对。核对请求省略连接凭据，只能找回已受理的执行。若丢失的是创建上下文的响应，客户端按原打开标识核对上下文，仍由作者发送问题。只有服务端确认原会话结束后，页面才把已显示问答转为只读，保留未发输入，下一问使用当前草稿新开会话。授权失效沿用权限处理。页面刷新后无法恢复本地记录。
+
+## 单轮回答
+
 STOMP 订阅 `/app/ai/conversation` 时，服务端向该连接的订阅返回一次性凭据。
 浏览器调用
 `POST /ai/conversations/{id}/executions/{execution}/subscriptions`
@@ -11,7 +22,7 @@ STOMP 订阅 `/app/ai/conversation` 时，服务端向该连接的订阅返回�
 每批内容经原执行的交付权限校验后，定向发送到对应连接及订阅。
 事件序号用于去重、排序及缺口补读。
 超过单帧大小的内容由同一鉴权事件接口补读。
-执行状态和订阅保存在创建会话的应用进程内。浏览器为每个页面生成一个随机 UUID，创建会话、提问、绑定订阅和按游标补读时都携带查询参数 `de_ai_route`。编辑器开始接收回答时才建立携带同一参数的 SockJS 连接。同页同时接收回答的编辑器共用这条连接，最后一个订阅结束后释放。重连沿用本页的 UUID，各标签页独立。服务端仍按现有身份、会话和资源权限核验每次操作。
+执行状态和订阅保存在创建会话的应用进程内。浏览器为每个页面生成一个随机 UUID，创建会话、提问、绑定订阅和按游标补读时都携带查询参数 `de_ai_route`。首问建立的 SockJS 连接携带同一参数。同页编辑器共用连接，各自持有订阅，最后一个使用者退出后释放。重连沿用本页的 UUID，各标签页独立。服务端仍按现有身份、会话和资源权限核验每次操作。
 
 多节点部署需配套更新前端和网关。默认 APISIX 用页面键将会话请求送到同一健康节点。连接所选节点失败时，网关将失败返回给客户端，客户端可沿用原页面键重试，避免会话意外建在另一个节点。自管网关也要保留查询参数，对带键的会话 HTTP 和 SockJS 使用同一组节点和路由算法，并关闭此类请求的跨节点自动重试。覆盖范围包括部署前缀下的 `/de2api/ai/conversations` 及其子路径、携带会话来源的任务提交、任务结果回填，以及 `/websocket` 的握手和全部 SockJS 子路径。
 
@@ -24,12 +35,11 @@ WebSocket 和 HTTP 指向不同节点时，可由原节点的 HTTP 补齐。
 
 收起助手保留订阅。
 连接断开时给予原执行 30 秒宽限，服务端继续遵守原模型调用期限。
-通过已绑定连接收到的回执和通过鉴权的游标读取可以续约。
+原执行的推送回执和鉴权游标读取都能延续本轮交付。补读按原执行和游标返回已经生成的事件，不会再调用模型，也不会延长编辑器会话的失联期限。
 宽限先到时，服务端结束执行，保留已授权的部分回答及手动重答入口。
 原调用先到期时记录模型超时。
-进程重启会丢失临时执行。节点增减或健康状态变化时，路由键可能被重新分配，已有执行仍需回到原进程才能续接。
+进程重启会丢失临时执行。编辑器会话标识携带节点与进程的摘要，供服务端区分原进程已丢失和请求发往其他节点。节点判断使用机器标识、主机信息和监听地址及端口。重启后这些信息改变或无法核实时，页面可能继续提示恢复，作者仍可主动开启新对话。节点增减或健康状态变化时，路由键可能被重新分配，已有执行仍需回到原进程才能续接。
 原节点持续不可达时，编辑器提示状态未确认，恢复联网后可继续核对。
-主动新对话或关闭编辑器会释放旧订阅并结束该会话。
 
 ## 每次提问的模型请求次数
 
@@ -372,7 +382,9 @@ Streaming is an explicit feature opt-in and uses a runtime-owned detached handle
 两个正式数据集编辑器采用上文的 30 秒恢复规则。
 宽限到期后，在原会话有效且仍有权限时，作者可以查看已有内容并主动重新回答。
 
-Sessions are process-local, fixed at 30 minutes, at most 200 per process and four per current identity/workspace, and at most 50 completed turns. Concurrent executions on one session are rejected. Failed/cancelled turns never enter model history. The generic SQL scene retains the complete correlated tool transcript of successful turns. The dataset editors keep the current turn’s tool protocol on its execution and project requested historical evidence on follow-up. The compatible synchronous conversation endpoint explicitly refuses a session containing TOOL history; native synchronous SDK policy and its refusal of tools/options are unchanged.
+会话保存在服务进程内。通用入口沿用固定 30 分钟期限，两个正式编辑器按上文的绑定规则回收。每个进程最多保存 200 份会话状态，每个身份最多同时占用 4 个会话名额。一个编辑活动的历史轮次不另占身份名额。达到上限时拒绝新开，已有会话可以继续。每个会话最多完成 50 轮，同一会话拒绝并发执行。失败或取消的轮次不进入模型历史。
+
+通用 SQL 场景保留成功轮次完整的工具调用与结果。数据集编辑器把本轮工具协议保存在对应执行上，追问时按需提取历史依据。兼容的同步会话接口拒绝包含 TOOL 历史的会话。原生同步 SDK 对工具及选项的限制保持不变。
 
 ## 工具注册与元数据读取
 
