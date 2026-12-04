@@ -271,6 +271,7 @@ export default {
     assistant: '助手'
   },
   ai_records: {
+    historical_call: '历史调用',
     tokens: 'Token 用量',
     usage_unknown: '未知',
     usage_partial: '{value}（部分）',
@@ -355,7 +356,8 @@ export default {
   },
   ai_audit_diagnostic: {
     number: '排查编号',
-    placeholder: '输入执行编号或请求编号',
+    placeholder: '输入执行编号、请求编号或任务编号',
+    attempt: '第 {value} 次尝试',
     lookup: '按编号查找',
     failed: '编号查询失败，请重试。',
     unavailable: '没有可查看的记录'

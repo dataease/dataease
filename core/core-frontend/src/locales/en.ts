@@ -301,6 +301,7 @@ export default {
     assistant: 'Assistant'
   },
   ai_records: {
+    historical_call: 'Historical call',
     tokens: 'Token usage',
     usage_unknown: 'Unknown',
     usage_partial: '{value} (partial)',
@@ -388,7 +389,8 @@ export default {
   },
   ai_audit_diagnostic: {
     number: 'Diagnostic ID',
-    placeholder: 'Enter an execution or request ID',
+    placeholder: 'Enter an execution, request, or task ID',
+    attempt: 'Attempt {value}',
     lookup: 'Find by ID',
     failed: 'Lookup failed. Try again.',
     unavailable: 'No record is available to view'

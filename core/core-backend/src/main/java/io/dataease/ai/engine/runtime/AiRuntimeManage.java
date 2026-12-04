@@ -96,6 +96,13 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
     }
     @Override public ChatModel current(AiExecutionContext value) {
         if (!(value instanceof Context context)) throw AiErrors.error("forbidden");
+        return current(context, null);
+    }
+    public ChatResponse callBusinessTask(String feature, AiDataScope scope, Prompt prompt, AiAuditManage.TaskAttempt attempt) {
+        var context = (Context) task(feature, attempt.taskId(), scope, attempt.deadline());
+        return current(context, attempt).call(prompt);
+    }
+    private ChatModel current(Context context, AiAuditManage.TaskAttempt attempt) {
         caller(context);
         return new ChatModel() {
             @Override public ChatResponse call(Prompt prompt) {
@@ -127,14 +134,20 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                             verifyPolicy.run();
                             return null;
                         });
-                var capture = audit == null ? null : auditSession(context, new ModelSnapshot(model.getId(), model.getConfigRevision(), model.getCredentialRevision(), model.getModelIdentifier()), s.getRevision(), null, s.getAuditRetentionDays());
+                var snapshot = new ModelSnapshot(model.getId(), model.getConfigRevision(), model.getCredentialRevision(), model.getModelIdentifier());
+                var capture = audit == null || attempt != null ? null : auditSession(context, snapshot, s.getRevision(), null, s.getAuditRetentionDays());
                 if (capture != null && !context.background()) capture.acceptRequest();
                 try {
-                    ChatResponse response = context.snapshot() != null
-                            ? transport.call(connection, admissionSettings, finalPrompt, context.background(), deadline, recheck, capture, true)
-                            : capture == null
-                            ? transport.call(connection, admissionSettings, finalPrompt, context.background(), deadline, recheck)
-                            : transport.call(connection, admissionSettings, finalPrompt, context.background(), deadline, recheck, capture);
+                    ChatResponse response;
+                    if (audit != null && attempt != null) {
+                        var modelCapture = attempt.model(audit, context, snapshot, s.getRevision(),
+                                feature(context.feature()).auditReference(context), s.getAuditRetentionDays());
+                        response = transport.callCaptured(connection, admissionSettings, finalPrompt, true, deadline, recheck, modelCapture, false);
+                    } else if (context.snapshot() != null || capture != null) {
+                        response = transport.call(connection, admissionSettings, finalPrompt, context.background(), deadline, recheck, capture, context.snapshot() != null);
+                    } else {
+                        response = transport.call(connection, admissionSettings, finalPrompt, context.background(), deadline, recheck);
+                    }
                     caller(context); recheck.run();
                     if (System.currentTimeMillis() >= deadline) throw AiErrors.error("timeout");
                     if (capture != null) capture.end("COMPLETED");

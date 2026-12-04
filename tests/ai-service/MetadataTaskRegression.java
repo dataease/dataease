@@ -38,12 +38,20 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 public final class MetadataTaskRegression {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final List<String> TABLES = List.of("Orders", "Customers", "Notes");
     private final List<JsonNode> requests = new CopyOnWriteArrayList<>();
     private final List<Object> controllers = new ArrayList<>();
+    private final AtomicReference<Runnable> beforeCustomers = new AtomicReference<>();
+    private volatile boolean invalidSemantics;
+    private volatile boolean rejectStreaming;
+
+    public void beforeCustomers(Runnable operation) { beforeCustomers.set(operation); }
+    public void invalidSemantics(boolean invalid) { invalidSemantics = invalid; }
+    public void rejectStreaming(boolean reject) { rejectStreaming = reject; }
 
     public void schema(Configuration mapping) {
         var ddl = new Configuration();
@@ -100,6 +108,10 @@ public final class MetadataTaskRegression {
                 return result;
             }
             @Override public List<TableField> fields(CoreDatasource ds, String table) {
+                if ("Customers".equals(table)) {
+                    var operation = beforeCustomers.getAndSet(null);
+                    if (operation != null) operation.run();
+                }
                 var field = new TableField();
                 if ("Notes".equals(table)) {
                     field.setOriginName("Message");
@@ -136,13 +148,19 @@ public final class MetadataTaskRegression {
         var messages = body.path("messages");
         String answer;
         if (body.path("stream").asBoolean()) {
+            if (rejectStreaming) {
+                exchange.sendResponseHeaders(403, -1);
+                return;
+            }
             String chunk = JSON.writeValueAsString(Map.of("choices", List.of(Map.of("index", 0, "delta",
                     Map.of("role", "assistant", "content", "Bien compris."), "finish_reason", "stop"))));
             send(exchange, "text/event-stream", "data: " + chunk + "\n\ndata: [DONE]\n\n");
             return;
         }
         var data = JSON.readTree(messages.get(messages.size() - 1).path("content").asText());
-        if (data.isObject() && data.path("metadata").path("name").asText().equals("Orders")) {
+        if (invalidSemantics && data.isObject()) {
+            answer = "controlled invalid business JSON";
+        } else if (data.isObject() && data.path("metadata").path("name").asText().equals("Orders")) {
             answer = """
                     {"description":"记录销售订单","fields":[{"fieldName":"Customer_ID","businessName":"越界字段建议"}]}
                     """;
@@ -158,7 +176,8 @@ public final class MetadataTaskRegression {
                     """;
         }
         send(exchange, "application/json", JSON.writeValueAsString(Map.of("choices", List.of(Map.of("index", 0,
-                "message", Map.of("role", "assistant", "content", answer), "finish_reason", "stop")))));
+                "message", Map.of("role", "assistant", "content", answer), "finish_reason", "stop")),
+                "usage", Map.of("prompt_tokens", 3, "completion_tokens", 4, "total_tokens", 7))));
     }
 
     private static void send(HttpExchange exchange, String type, String content) throws IOException {

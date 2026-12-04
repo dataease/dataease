@@ -286,6 +286,8 @@ These fixtures use synthetic identities and models, owned H2 and loopback ports.
 
 `uv run python tests/ai-service/run.py --audit --ai-classpath <既有依赖classpath文件>` 的原生 SDK 回归在同一可信上下文中连续调用本机合成模型，并通过公开审计 HTTP 确认两次请求与响应都保留；普通完成记录允许后续合法调用，只有清理补记标记会阻止迟到条目。
 
+`uv run python tests/ai-service/run.py --metadata-audit --ai-classpath <既有依赖classpath文件>` 使用隔离 H2 和回环模型，通过真实数据源语义补全接口提交任务，再用调用记录接口核对两表的模型步骤、任务终态、重试、留存和历史编号。该回归只调用后端 HTTP 接口。
+
 ## Dynamic AI policy closure
 
 `--runtime` additionally verifies that a native model context cannot revive after a complete public HTTP off/on cycle and a fresh context may run.
