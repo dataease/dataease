@@ -26,7 +26,11 @@ const send = async (method, option) => {
   const response = await fetch('/fixture-api' + option.url + (query.size ? '?' + query : ''), {
     method,
     body: option.data === undefined ? undefined : JSON.stringify(option.data),
-    headers: { 'Content-Type': 'application/json', 'Accept-Language': requestLanguageTag(uiLocale) },
+    headers: {
+      'Content-Type': 'application/json',
+      'Accept-Language': requestLanguageTag(uiLocale),
+      ...(option.url.startsWith('/ai/conversations') ? { 'X-DE-Error-Contract': '2' } : {})
+    },
     signal: option.signal
   }).catch(error => {
     if (error.name === 'AbortError') throw error
