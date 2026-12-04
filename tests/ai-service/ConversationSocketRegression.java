@@ -464,7 +464,9 @@ public final class ConversationSocketRegression {
         browser.directory(new java.io.File("tests/browser"));
         browser.environment().put("DATASET_ASSISTANT_BACKEND", "http://127.0.0.1:" + port);
         var process = browser.inheritIO().start();
-        if (!process.waitFor(200, TimeUnit.SECONDS)) {
+        // The transport suite exercises both drawers serially against a paced model.
+        int seconds = spec.equals("dataset-calc-assistant-transport.spec.cjs") ? 360 : 200;
+        if (!process.waitFor(seconds, TimeUnit.SECONDS)) {
             process.destroyForcibly();
             throw new AssertionError("editor timeout: " + spec);
         }
@@ -702,9 +704,9 @@ public final class ConversationSocketRegression {
                 int before = modelRequests.size();
                 browserSuite(service.getPort(), "dataset-calc-assistant-transport.spec.cjs");
                 int calls = modelRequests.size() - before;
-                if (calls != 21)
-                    throw new AssertionError("expected twenty editor starts and one explicit retry; actual: " + calls);
-                System.out.println("PASS both real editors, independent notifications, stream delivery, recovery and cancellation; 20 starts + 1 manual retry = 21 model requests");
+                if (calls != 23)
+                    throw new AssertionError("expected twenty-two editor starts and one explicit retry; actual: " + calls);
+                System.out.println("PASS both real editors, independent notifications, stream delivery, recovery and cancellation; 22 starts + 1 manual retry = 23 model requests");
             }
             System.out.println("PASS authenticated HTTP/STOMP, ten-second controlled generation, private tabs, foreign user and resource revocation");
         } finally { release.get().countDown(); resourceAllowed.set(true); client.stop(); service.stop(); service.destroy(); manage.destroy(); }
