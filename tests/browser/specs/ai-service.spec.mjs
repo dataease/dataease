@@ -48,6 +48,7 @@ const auditSummary = {
 const auditEntry = {
   id: '7001',
   sequence: 1,
+  stepId: 'synthetic-logical-step',
   kind: 'MODEL',
   status: 'SUCCEEDED',
   startedAt: auditSummary.startedAt,
@@ -57,13 +58,58 @@ const auditEntry = {
   modelIdentifier: auditSummary.modelIdentifier,
   tokenUsage: auditSummary.tokenUsage
 }
+const auditToolEntry = {
+  id: '7002',
+  sequence: 2,
+  kind: 'TOOL',
+  toolName: 'search_registered_tables',
+  status: 'SUCCEEDED',
+  durationMillis: 60
+}
 const auditExecutionPath = `/ai/audit/${auditSummary.executionId}`
+const auditQuestion = 'synthetic user question'
+const auditAnswer = 'synthetic audit response'
+const auditTables = [
+  {
+    name: 'synthetic_orders',
+    comment: 'Order data',
+    fields: [{ name: 'order_id', type: 'BIGINT', comment: 'Order key' }]
+  }
+]
+const auditRequest = {
+  model: auditSummary.modelIdentifier,
+  messages: [
+    { role: 'system', content: 'synthetic system instruction' },
+    {
+      role: 'user',
+      content: JSON.stringify({
+        currentTarget: {
+          resourceId: auditSummary.resourceId,
+          resourceName: auditSummary.resourceName
+        },
+        generationBasis: { kind: 'NONE', number: null, matchesDraft: true },
+        userMessage: auditQuestion
+      })
+    },
+    { role: 'user', content: JSON.stringify(auditTables) }
+  ]
+}
+const auditStream = [
+  { choices: [{ index: 0, delta: { role: 'assistant', content: 'synthetic ' } }] },
+  { choices: [{ index: 0, delta: { content: 'audit response' } }] }
+]
+  .map(frame => `data: ${JSON.stringify(frame)}\n\n`)
+  .concat('data: [DONE]\n\n')
+  .join('')
 let state
 let requests
 
 test.beforeEach(async ({ page }) => {
   requests = []
   state = {
+    auditSummary,
+    auditRequest,
+    auditEntries: [auditEntry],
     settings: {
       enabled: true,
       defaultModelId: '1001',
@@ -179,36 +225,50 @@ test.beforeEach(async ({ page }) => {
       const items = state.orgs.filter((o) => o.name.includes(term))
       result = { items, total: items.length, available: true }
     } else if (path === '/ai/audit') {
-      const items = auditSummary.actorName.includes(params.actorName ?? '') ? [auditSummary] : []
+      const matches = (state.auditRows ?? [state.auditSummary]).filter(row =>
+        row.actorName.includes(params.actorName ?? '')
+      )
+      const pageNumber = Number(params.page)
+      const pageSize = Number(params.pageSize)
+      const start = (pageNumber - 1) * pageSize
       result = {
-        items,
-        total: items.length,
-        page: Number(params.page),
-        pageSize: Number(params.pageSize),
+        items: matches.slice(start, start + pageSize),
+        total: matches.length,
+        page: pageNumber,
+        pageSize,
         options: {
           organizations: [],
-          features: [auditSummary.feature],
+          features: [state.auditSummary.feature],
           models: [{ id: auditSummary.modelId, label: auditSummary.modelIdentifier }],
           statuses: [auditSummary.status]
         }
       }
     } else if (path === '/ai/audit/lookup') {
-      result = params.number === auditSummary.executionId ? [auditSummary] : []
+      result = params.number === state.auditSummary.executionId ? [state.auditSummary] : []
     } else if (path === `${auditExecutionPath}/summary`) {
-      result = auditSummary
+      result = state.auditSummary
     } else if (path === `${auditExecutionPath}/entries`) {
       result = {
-        items: [auditEntry],
-        total: 1,
+        items: state.auditEntries,
+        total: state.auditEntries.length,
         page: Number(params.page),
         pageSize: Number(params.pageSize),
         missingEntries: 0
       }
     } else if (path === `${auditExecutionPath}/entries/${auditEntry.id}`) {
       result = {
-        requestBody: JSON.stringify({ model: auditSummary.modelIdentifier }),
-        responseBody: JSON.stringify({ text: 'synthetic audit response' }),
+        requestBody: JSON.stringify(state.auditRequest),
+        responseBody: auditStream,
         usageJson: JSON.stringify({ total_tokens: 42 })
+      }
+    } else if (path === `${auditExecutionPath}/entries/${auditToolEntry.id}`) {
+      result = {
+        requestBody: JSON.stringify({
+          name: auditToolEntry.toolName,
+          arguments: { terms: 'synthetic orders lookup' }
+        }),
+        responseBody: JSON.stringify({ matches: ['synthetic_orders'] }),
+        usageJson: null
       }
     } else if (path === '/ai/org-policies/batch') result = {}
     else if (path.match(/\/ai\/models\/\d+$/)) {
@@ -372,7 +432,10 @@ test('AI 目录兼容旧入口并支持调用记录筛选', async ({ page }) => 
   await expect(row).toContainText('42（完整）')
   await page.screenshot({ path: 'output/ai-records.png' })
 
-  await page.getByRole('textbox', { name: '姓名', exact: true }).fill('没有匹配的调用人')
+  const actorName = page.getByRole('textbox', { name: '姓名', exact: true })
+  await expect(actorName).toBeHidden()
+  await page.getByRole('button', { name: '更多筛选', exact: true }).click()
+  await actorName.fill('没有匹配的调用人')
   await page.getByRole('button', { name: '查询', exact: true }).click()
   await expect(
     page.getByText('当前筛选条件下没有可查看的调用记录', { exact: true })
@@ -384,6 +447,40 @@ test('AI 目录兼容旧入口并支持调用记录筛选', async ({ page }) => 
   expect(errors).toEqual([])
 })
 
+test('调用记录重复查询刷新当前页，修改条件或重置后回到第一页', async ({ page }) => {
+  state.auditRows = Array.from({ length: 21 }, (_, index) => ({
+    ...auditSummary,
+    executionId: `execution-${index}`,
+    resourceName: `测试资源 ${index + 1}`
+  }))
+  await page.goto('/?view=ai-menu&access=records')
+  const first = page.getByText('测试资源 1', { exact: true })
+  const updated = page.getByText('更新后的资源', { exact: true })
+  const secondPage = page.locator('.ai-records-pagination').getByText('2', { exact: true })
+  const query = page.getByRole('button', { name: '查询', exact: true })
+  await expect(first).toBeVisible()
+  await expect(page.getByRole('button', { name: '刷新', exact: true })).toHaveCount(0)
+  await secondPage.click()
+  await expect(page.getByText('测试资源 21', { exact: true })).toBeVisible()
+  state.auditRows[20].resourceName = '更新后的资源'
+  await query.click()
+  await expect(updated).toBeVisible()
+
+  await page.getByRole('button', { name: '重置', exact: true }).click()
+  await expect(first).toBeVisible()
+
+  await secondPage.click()
+  await expect(updated).toBeVisible()
+  await page.getByRole('button', { name: '更多筛选', exact: true }).click()
+  await page.getByRole('textbox', { name: '姓名', exact: true }).fill(auditSummary.actorName)
+  await query.click()
+  await expect(first).toBeVisible()
+  expect(requests.filter(r => r.path === '/ai/audit').at(-1).params).toMatchObject({
+    page: '1',
+    actorName: auditSummary.actorName
+  })
+})
+
 test('仅有调用记录菜单时旧入口支持编号回查和查看证据，不请求配置 API', async ({ page }) => {
   requests = []
   await page.goto('/?view=ai-menu&access=records')
@@ -392,18 +489,47 @@ test('仅有调用记录菜单时旧入口支持编号回查和查看证据，�
     .poll(() => page.evaluate(() => window.aiRoute()))
     .toBe('/sys-setting/ai-service/records')
   await expect(page.getByRole('row').filter({ hasText: auditSummary.actorName })).toBeVisible()
-  await page.getByRole('textbox', { name: '排查编号', exact: true }).fill(auditSummary.executionId)
-  await page.getByRole('button', { name: '按编号查找', exact: true }).click()
-  const drawer = page.getByRole('dialog')
-  await expect(drawer.getByRole('heading', { name: '执行摘要', exact: true })).toBeVisible()
-  await expect(drawer.getByText(auditSummary.executionId, { exact: true })).toBeVisible()
-  const modelStep = drawer.getByRole('button', { name: /步骤 1.*模型请求/ })
-  await expect(modelStep).toBeVisible()
+  const lookupNumber = page.getByRole('textbox', { name: '排查编号', exact: true })
+  await expect(lookupNumber).toBeHidden()
+  await page
+    .locator('.ai-records-filters')
+    .getByRole('button', { name: '按编号查找', exact: true })
+    .click()
+  await lookupNumber.fill(auditSummary.executionId)
+  await lookupNumber.press('Enter')
+  const drawer = page.getByRole('dialog', { name: '调用详情' })
+  await expect(drawer).toBeVisible()
+  const executionNumber = drawer.getByText(auditSummary.executionId, { exact: true })
+  await expect(executionNumber).toBeHidden()
+  await drawer.getByRole('button', { name: '执行摘要', exact: true }).click()
+  await expect(executionNumber).toBeVisible()
+  await expect(drawer.getByRole('heading', { name: /模型请求/ })).toBeVisible()
   const evidencePath = `${auditExecutionPath}/entries/${auditEntry.id}`
-  expect(requests.some(r => r.path === evidencePath)).toBe(false)
-  await modelStep.click()
+  const readable = drawer.getByRole('region', { name: '可读', exact: true })
+  const conversation = drawer.getByRole('region', { name: '对话', exact: true })
+  await expect(conversation.getByRole('heading', { name: '用户', exact: true })).toBeVisible()
+  await expect(conversation.getByText(auditQuestion, { exact: true })).toBeVisible()
+  await expect(conversation).not.toContainText(
+    /userMessage|generationBasis|currentTarget|synthetic_orders/
+  )
+  await expect(drawer.getByRole('tab')).toHaveCount(3)
+  const logicalStep = drawer.getByText(auditEntry.stepId, { exact: true })
+  await expect(logicalStep).toBeHidden()
+  await expect(readable.getByText('synthetic system instruction', { exact: true })).toBeVisible()
+  await expect(readable.getByText('generationBasis', { exact: true })).toBeVisible()
+  await expect(readable).not.toContainText(auditQuestion)
+  const formats = drawer.getByRole('radiogroup', { name: '正文视图' })
+  await expect(formats.getByRole('radio')).toHaveCount(2)
+  await expect(formats.getByText('原文', { exact: true })).toHaveCount(0)
+  const body = drawer.locator('pre.ai-audit-body')
+  await formats.getByText('JSON', { exact: true }).click()
+  await expect(body).toHaveJSProperty('textContent', JSON.stringify(auditRequest, null, 2))
+  await formats.getByText('可读', { exact: true }).click()
   await drawer.getByRole('tab', { name: '响应', exact: true }).click()
-  await expect(drawer.getByText(/synthetic audit response/)).toBeVisible()
+  await expect(conversation.getByRole('heading', { name: '助手', exact: true })).toBeVisible()
+  await expect(conversation.getByText(auditAnswer, { exact: true })).toBeVisible()
+  await drawer.getByRole('tab', { name: '技术详情', exact: true }).click()
+  await expect(logicalStep).toBeVisible()
   expect(requests.find(r => r.path === '/ai/audit/lookup')?.params.number).toBe(
     auditSummary.executionId
   )
@@ -413,6 +539,116 @@ test('仅有调用记录菜单时旧入口支持编号回查和查看证据，�
     `${auditExecutionPath}/summary`,
     `${auditExecutionPath}/entries`,
     evidencePath
+  ])
+})
+
+test('调用记录单步骤保留左栏，表关联请求直接展示提示和表字段', async ({ page }) => {
+  state.auditSummary = { ...auditSummary, feature: 'datasource-relations' }
+  state.auditRequest = {
+    model: auditSummary.modelIdentifier,
+    temperature: 0.7,
+    messages: [
+      {
+        role: 'system',
+        content: '# 推断表关联\n\n' + '根据表和字段匹配。\n\n'.repeat(80) + '最后一条说明'
+      },
+      { role: 'user', content: JSON.stringify(auditTables) }
+    ]
+  }
+  await page.goto('/?view=ai-menu&access=records')
+  const row = page.getByRole('row').filter({ hasText: '表关联助手' })
+  await row.getByRole('button', { name: '查看详情', exact: true }).click()
+  const drawer = page.getByRole('dialog', { name: '调用详情' })
+  const navigation = drawer.getByRole('navigation', { name: '调用步骤' })
+  await expect(navigation.getByRole('button', { name: /模型请求/ })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  )
+  const evidence = drawer.locator('.ai-audit-step-evidence')
+  const readable = evidence.getByRole('region', { name: '可读', exact: true })
+  await expect(evidence.getByRole('region', { name: '对话', exact: true })).toHaveCount(0)
+  await expect(readable.getByText('推断表关联', { exact: true })).toBeVisible()
+  await expect(readable.getByText('system', { exact: true })).toBeVisible()
+  await expect(readable.getByText('user', { exact: true })).toBeVisible()
+  const table = readable.getByText('synthetic_orders', { exact: true })
+  const field = readable.getByRole('rowheader', { name: 'order_id', exact: true })
+  await expect(table).toBeInViewport()
+  await expect(field).toBeVisible()
+  await expect(readable.getByRole('cell', { name: 'BIGINT', exact: true })).toBeVisible()
+
+  await expect(async () => {
+    const [rail, title, tab, content] = await Promise.all(
+      [
+        navigation,
+        evidence.getByRole('heading', { name: /模型请求/, level: 3 }),
+        evidence.getByRole('tab', { name: '请求', exact: true }),
+        readable
+      ].map(locator => locator.boundingBox())
+    )
+    expect(rail.x + rail.width).toBeLessThanOrEqual(title.x)
+    expect(Math.abs(tab.x - title.x)).toBeLessThan(2)
+    expect(Math.abs(content.x - title.x)).toBeLessThan(2)
+  }).toPass({ timeout: 3000 })
+
+  await table.click()
+  await expect(field).toBeHidden()
+  const temperature = readable.getByText('temperature', { exact: true })
+  await expect(temperature).toBeHidden()
+  await readable.getByText('模型参数', { exact: true }).click()
+  await expect(temperature).toBeVisible()
+  await table.click()
+  await expect(field).toBeVisible()
+  const expand = readable.getByRole('button', { name: '展开全文' })
+  await expect(expand).toHaveAttribute('aria-expanded', 'false')
+  await expand.click()
+  await expect(readable.getByText('最后一条说明', { exact: true })).toBeVisible()
+
+  // Keep the pointer over the expanded prompt. Clicking the last row would scroll it into view.
+  const lastValue = readable.getByText('0.7', { exact: true })
+  await expect(lastValue).not.toBeInViewport()
+  await page.mouse.wheel(0, 10000)
+  await expect(lastValue).toBeInViewport({ ratio: 1 })
+  const footer = await drawer.locator('.ed-drawer__footer').boundingBox()
+  const bottom = await lastValue.evaluate((element) => {
+    const rect = element.getBoundingClientRect()
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.bottom - 1)
+    return { y: rect.bottom, unobstructed: element.contains(hit) }
+  })
+  expect(bottom.y).toBeLessThanOrEqual(footer.y)
+  expect(bottom.unobstructed).toBe(true)
+
+  await readable.getByRole('button', { name: '收起' }).click()
+  await expect(expand).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('调用记录多步骤在左侧切换并仅加载选中步骤的证据', async ({ page }) => {
+  state.auditEntries = [auditEntry, auditToolEntry]
+  await page.goto('/?view=ai-menu&access=records')
+  const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+  await row.getByRole('button', { name: '查看详情', exact: true }).click()
+  const drawer = page.getByRole('dialog', { name: '调用详情' })
+  const navigation = drawer.getByRole('navigation', { name: '调用步骤' })
+  const modelStep = navigation.getByRole('button', { name: /模型请求/ })
+  const toolStep = navigation.getByRole('button', { name: /search_registered_tables/ })
+  const conversation = drawer.getByRole('region', { name: '对话', exact: true })
+  await expect(modelStep).toHaveAttribute('aria-pressed', 'true')
+  await expect(conversation.getByText(auditQuestion, { exact: true })).toBeVisible()
+  const navigationBox = await navigation.boundingBox()
+  const conversationBox = await conversation.boundingBox()
+  expect(navigationBox.x + navigationBox.width).toBeLessThanOrEqual(conversationBox.x)
+  const entryRequests = () =>
+    requests.filter(r => r.path.startsWith(`${auditExecutionPath}/entries/`)).map(r => r.path)
+  expect(entryRequests()).toEqual([`${auditExecutionPath}/entries/${auditEntry.id}`])
+
+  await toolStep.click()
+  await expect(toolStep).toHaveAttribute('aria-pressed', 'true')
+  await expect(modelStep).toHaveAttribute('aria-pressed', 'false')
+  await expect(conversation).toHaveCount(0)
+  const readable = drawer.getByRole('region', { name: '可读', exact: true })
+  await expect(readable.getByText('synthetic orders lookup', { exact: true })).toBeVisible()
+  expect(entryRequests()).toEqual([
+    `${auditExecutionPath}/entries/${auditEntry.id}`,
+    `${auditExecutionPath}/entries/${auditToolEntry.id}`
   ])
 })
 

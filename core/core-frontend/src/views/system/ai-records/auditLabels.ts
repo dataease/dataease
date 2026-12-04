@@ -1,3 +1,4 @@
+import dayjs from 'dayjs'
 import type { AiAuditSummary, AiAuditTokenUsage } from '@/api/aiAudit'
 import { useI18n } from '@/hooks/web/useI18n'
 
@@ -14,7 +15,7 @@ export function useAuditLabels() {
   const { t } = useI18n()
   const missing = '—'
   const formatTime = (value: number | null) =>
-    value == null ? missing : new Date(value).toLocaleString()
+    value == null ? missing : dayjs(value).format('YYYY-MM-DD HH:mm:ss')
   const formatDuration = ({ durationMillis: elapsed }: Pick<AiAuditSummary, 'durationMillis'>) => {
     if (elapsed == null) return missing
     return elapsed < 1000
