@@ -26,6 +26,7 @@ import { findComponentAttr } from '@/utils/componentsAttr'
 import DvSidebar from '../../components/visualization/DvSidebar.vue'
 import router from '@/router'
 import Editor from '@/views/chart/components/editor/index.vue'
+import ChartError from '@/views/chart/components/views/components/ChartError.vue'
 import { guid } from '@/views/visualized/data/dataset/form/util.js'
 import { getDatasetTree } from '@/api/dataset'
 import { Tree } from '@/views/visualized/data/dataset/form/CreatDsGroup.vue'
@@ -639,6 +640,8 @@ onUnmounted(() => {
 
 const previewStatus = computed(() => editMode.value === 'preview')
 
+// 损坏图表没有可编辑的配置，保留组件供用户查看错误或移除
+const currentChartError = computed(() => canvasViewInfo.value[curComponent.value?.id]?.configError)
 const otherEditorShow = computed(() => {
   return Boolean(
     curComponent.value &&
@@ -805,7 +808,8 @@ eventBus.on('tabSort', tabSort)
             :view="canvasViewInfo[curComponent.id]"
             :class="{ 'preview-aside': editMode === 'preview' }"
           >
-            <component :is="findComponentAttr(curComponent)" :key="curComponent.id" />
+            <chart-error v-if="currentChartError" :err-msg="currentChartError" />
+            <component v-else :is="findComponentAttr(curComponent)" :key="curComponent.id" />
           </dv-sidebar>
           <dv-sidebar
             v-show="canvasPropertiesShow"
@@ -823,7 +827,9 @@ eventBus.on('tabSort', tabSort)
             style="height: 100%"
             :class="{ 'preview-aside': editMode === 'preview' }"
           >
+            <chart-error v-if="currentChartError" :err-msg="currentChartError" />
             <editor
+              v-else
               :view="canvasViewInfo[curComponent ? curComponent.id : 'default']"
               themes="dark"
               :dataset-tree="state.datasetTree"

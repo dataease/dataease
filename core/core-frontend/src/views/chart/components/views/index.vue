@@ -798,6 +798,7 @@ const queryData = debounce((firstLoad = false, autoRefresh = false) => {
 /**
  * 记录本轮请求并调用图表组件，定时刷新仅隐藏加载动画而不取消请求锁
  * 插件沿用原调用参数，原生图表额外接收刷新来源
+ * 普通浏览沿用原查询链路；新增字段规则在编辑器提示，并在用户主动更新时校验，避免阻断历史图表
  */
 const calcData = (params, autoRefresh = false) => {
   invalidateChartQuery()

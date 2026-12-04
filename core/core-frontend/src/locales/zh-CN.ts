@@ -2042,6 +2042,12 @@ export default {
     load_data: '加载数据'
   },
   chart: {
+    axis_limit_invalid: '当前轴的字段数量超过图表允许的数量',
+    axis_duplicate_invalid: '当前轴不允许重复字段',
+    axis_summary_invalid: '当前字段不支持所选汇总方式',
+    axis_count_invalid: '当前图表不支持记录数',
+    axis_switch_removed: '已移除 {count} 个不适用于目标图表的字段',
+
     desensitized: '已脱敏',
     assist_value_type: '参考类型',
     assist_axis: '所属轴',

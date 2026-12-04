@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import io.dataease.exception.DEException;
 import io.dataease.exception.ErrorCategory;
 import io.dataease.extensions.view.dto.ChartViewDTO;
+import io.dataease.chart.manage.ChartConfigConverter;
 import io.dataease.utils.JsonUtil;
 
 import java.util.HashMap;
@@ -88,7 +89,7 @@ public class VisualizationUtils {
     public static Map<Long, String> viewTransToStr(Map<Long, ChartViewDTO> source) {
         Map<Long, String> result = new HashMap<>();
         source.forEach((key, value) -> {
-            result.put(key, (String) JsonUtil.toJSONString(value));
+            result.put(key, ChartConfigConverter.toJson(value));
         });
         return result;
     }
@@ -96,7 +97,7 @@ public class VisualizationUtils {
     public static Map<Long, ChartViewDTO> viewTransToObj(Map<Long, String> source) {
         Map<Long, ChartViewDTO> result = new HashMap<>();
         source.forEach((key, value) -> {
-            result.put(key, JsonUtil.parseObject(value, ChartViewDTO.class));
+            result.put(key, ChartConfigConverter.fromJson(value));
         });
         return result;
     }

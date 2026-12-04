@@ -51,6 +51,7 @@ import io.dataease.resource.RootFolderCreatePermissionManage;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import io.dataease.extensions.view.dto.ChartViewDTO;
+import io.dataease.chart.manage.ChartConfigConverter;
 import io.dataease.i18n.Translator;
 import io.dataease.license.config.XpackInteract;
 import io.dataease.license.manage.CoreLicManage;
@@ -250,7 +251,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
                 result.setCreatorName(userName);
             }
             //获取图表信息
-            List<ChartViewDTO> chartViewDTOS = chartViewManege.listBySceneId(dvId, resourceTable);
+            List<ChartViewDTO> chartViewDTOS = chartViewManege.listForCanvas(dvId, resourceTable);
             if (!CollectionUtils.isEmpty(chartViewDTOS)) {
                 Set<Long> viewIds = VisualizationUtils.canvasViewIds(result.getComponentData());
                 Map<Long, ChartViewDTO> viewInfo = chartViewDTOS.stream()
@@ -1182,20 +1183,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
             Map<Long, VisualizationTemplateExtendDataDTO> extendDataInfo = new HashMap<>();
             for (Map.Entry<String, String> entry : dynamicDataMap.entrySet()) {
                 String originViewId = entry.getKey();
-                Object viewInfo = entry.getValue();
-                try {
-                    // 旧模板图表过滤器适配
-                    if (viewInfo instanceof Map && ((Map) viewInfo).get("customFilter") instanceof ArrayList) {
-                        ((Map) viewInfo).put("customFilter", new HashMap<>());
-                    }
-                } catch (Exception e) {
-                    LogUtil.error("History Adaptor Error", e);
-                }
-                String originViewData = JsonUtil.toJSONString(entry.getValue()).toString();
-                ChartViewDTO chartView = JsonUtil.parseObject(originViewData, ChartViewDTO.class);
-                if (chartView == null) {
-                    continue;
-                }
+                ChartViewDTO chartView = ChartConfigConverter.fromTemplate(entry.getValue());
+                String originViewData = ChartConfigConverter.toJson(chartView);
                 Long newViewId = IDUtils.snowID();
                 chartView.setId(newViewId);
                 chartView.setSceneId(newDvId);
@@ -1227,6 +1216,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
                 result.setMaterialSourceTemplateId(request.getTemplateId());
             }
             return result;
+        } catch (DEException e) {
+            throw e;
         } catch (Exception e) {
             LogUtil.error(e);
             DEException.throwException("解析错误");

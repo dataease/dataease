@@ -163,6 +163,9 @@ const clampGaugePercent = (percent: number) => {
   return Number.isFinite(percent) ? Math.max(0, Math.min(percent, 1)) : 0
 }
 export class Gauge extends G2ChartView {
+  // 原 addAxis 处理器需要完整指标列表推导范围，复用原事件数据，不另发查询
+  needsQuotaData = true
+
   properties: EditorProperty[] = [
     'background-overall-component',
     'border-style',

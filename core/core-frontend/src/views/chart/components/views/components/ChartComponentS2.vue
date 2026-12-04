@@ -29,14 +29,13 @@ import { storeToRefs } from 'pinia'
 import { S2ChartView } from '@/views/chart/components/js/panel/types/impl/s2'
 import { ElMessage, ElPagination } from 'element-plus-secondary'
 import ChartError from '@/views/chart/components/views/components/ChartError.vue'
-import { defaultsDeep, cloneDeep, debounce } from 'lodash-es'
-import { BASE_VIEW_CONFIG } from '../../editor/util/chart'
+import { cloneDeep, debounce } from 'lodash-es'
+import { normalizeChartConfig } from '@/views/chart/components/js/panel/common/config'
 import { customAttrTrans, customStyleTrans, recursionTransObj } from '@/utils/canvasStyle'
 import { deepCopy, isISOMobile, isMobile } from '@/utils/utils'
 import { useEmitt } from '@/hooks/web/useEmitt'
 import { isDashboard, trackBarStyleCheck } from '@/utils/canvasUtils'
 import { S2Event, type S2CellType, type SpreadSheet } from '@antv/s2'
-import { parseJson } from '../../js/util'
 
 const dvMainStore = dvMainStoreWithOut()
 const {
@@ -252,39 +251,6 @@ const renderChartFromDialog = (viewInfo: Chart, chartDataInfo) => {
   chartData.value = normalizeChartData(chartDataInfo)
   return renderChart(viewInfo, false)
 }
-// 处理存量图表的默认值
-const handleDefaultVal = (chart: Chart) => {
-  const customAttr = parseJson(chart.customAttr)
-  // 明细表默认合并单元格，存量的不合并
-  if (customAttr.tableCell.mergeCells === undefined) {
-    customAttr.tableCell.mergeCells = false
-  }
-  if (chart.type === 'table-pivot') {
-    if (!customAttr.tableTotal?.row?.subTotalsDimensionsNew) {
-      customAttr.tableTotal.row.subTotalsDimensionsNew =
-        !!customAttr.tableTotal.row.subTotalsDimensionsNew
-    }
-    const { tableHeader } = customAttr
-    // 存量透视表处理
-    if (!tableHeader.tableHeaderColBgColor) {
-      const tableHeaderAlign =
-        tableHeader.tableHeaderAlign === 'custom' ? 'left' : tableHeader.tableHeaderAlign
-      tableHeader.tableHeaderColBgColor = tableHeader.tableHeaderBgColor
-      tableHeader.tableHeaderColFontColor = tableHeader.tableHeaderFontColor
-      tableHeader.tableTitleColFontSize = tableHeader.tableTitleFontSize
-      tableHeader.tableHeaderColAlign = tableHeaderAlign
-      tableHeader.isColBolder = tableHeader.isBolder
-      tableHeader.isColItalic = tableHeader.isItalic
-
-      tableHeader.tableHeaderCornerBgColor = tableHeader.tableHeaderBgColor
-      tableHeader.tableHeaderCornerFontColor = tableHeader.tableHeaderFontColor
-      tableHeader.tableTitleCornerFontSize = tableHeader.tableTitleFontSize
-      tableHeader.tableHeaderCornerAlign = tableHeaderAlign
-      tableHeader.isCornerBolder = tableHeader.isBolder
-      tableHeader.isCornerItalic = tableHeader.isItalic
-    }
-  }
-}
 // 样式配置触发本地重绘时 view 不包含接口返回的下钻状态
 const restoreDrillState = (chart: ChartObj) => {
   if (chart.drill === true && chart.drillFilters?.length) {
@@ -330,10 +296,9 @@ const renderChart = (viewInfo: Chart, resetPageInfo?: boolean) => {
   if (!viewInfo) {
     return Promise.resolve()
   }
-  handleDefaultVal(viewInfo)
-  // view 为引用对象 需要存库 view.data 直接赋值会导致保存不必要的数据
+  // 历史表头与单元格默认值统一在配置入口处理，不在绘制时改写传入对象
   actualChart = deepCopy({
-    ...defaultsDeep(viewInfo, cloneDeep(BASE_VIEW_CONFIG)),
+    ...normalizeChartConfig(viewInfo as ChartObj),
     data: chartData.value,
     fontFamily: props.fontFamily
   } as ChartObj)

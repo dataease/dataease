@@ -20,7 +20,13 @@
         <Sort />
       </el-icon>
     </el-tooltip>
-    <template v-if="element.component === 'VQuery' && showPosition === 'canvas'">
+    <template
+      v-if="
+        element.component === 'VQuery' &&
+        showPosition === 'canvas' &&
+        !canvasViewInfo[element.id]?.configError
+      "
+    >
       <span :title="t('visualization.add_query_filter')">
         <el-icon class="bar-base-icon" @click="addQueryCriteria">
           <Icon name="icon_add_outlined"><icon_add_outlined class="svg-icon" /></Icon
@@ -335,6 +341,13 @@ const componentTypeBarShow = {
 }
 
 const barShowCheck = barName => {
+  // 错误占位不提供放大、明细或数据操作，保留组件的复制、隐藏和删除
+  if (
+    canvasViewInfo.value[element.value.id]?.configError &&
+    !['setting', 'copy', 'hidden', 'delete'].includes(barName)
+  ) {
+    return false
+  }
   if (barName === 'details' && !shareAllows(1)) return false
   return (
     positionBarShow[showPosition.value] &&

@@ -81,7 +81,7 @@ export class Line extends G2ChartView {
     'legend-selector': [...LINE_EDITOR_PROPERTY_INNER['legend-selector'], 'legendSort']
   }
   axis: AxisType[] = [...LINE_AXIS_TYPE, 'xAxisExt']
-  axisConfig = {
+  axisConfig: AxisConfig = {
     ...this['axisConfig'],
     xAxis: {
       name: `${t('chart.drag_block_type_axis')} / ${t('chart.dimension')}`,
@@ -94,6 +94,8 @@ export class Line extends G2ChartView {
       allowEmpty: true
     },
     yAxis: {
+      // 拆分维度承担系列划分后，仅保留一个指标；未选拆分维度时仍可使用多个指标
+      limitWhen: { axis: 'xAxisExt', limit: 1 },
       name: `${t('chart.drag_block_value_axis')} / ${t('chart.quota')}`,
       type: 'q'
     }

@@ -990,6 +990,9 @@ public class ChartDataManage {
                 try {
                     view.setSceneId(sceneId);
                     chartViewQueryManage.save(view);
+                } catch (DEException e) {
+                    // 保留配置校验的分类和图表定位，不能包装成内部错误使前端只看到保存失败
+                    throw e;
                 } catch (Exception e) {
                     DEException.throwException(e);
                 }

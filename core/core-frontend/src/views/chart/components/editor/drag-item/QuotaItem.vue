@@ -21,6 +21,9 @@ import { SUPPORT_Y_M } from '@/views/chart/components/editor/util/chart'
 import { fieldType } from '@/utils/attr'
 import { iconFieldMap } from '@/components/icon-group/field-list'
 
+import chartViewManager from '@/views/chart/components/js/panel'
+import { getAxisSummaries } from '@/views/chart/components/js/panel/common/axis'
+
 const { t } = useI18n()
 
 const tagType = ref('success')
@@ -80,6 +83,24 @@ const emit = defineEmits([
 ])
 
 const { item, chart } = toRefs(props)
+// 读取原注册图表的能力，切换类型后汇总菜单随同一份声明重新计算
+const definition = computed(() =>
+  chartViewManager.getChartView(chart.value.render, chart.value.type)
+)
+// 菜单展示与点击处理共用允许列表，避免菜单可见但实际选择被另一套规则拒绝
+const summaries = computed(() => {
+  // 旧事件参数使用 quota/quotaExt/dimension，能力声明使用实际轴名
+  // 只转换读取规则的键，保留编辑、删除等事件已有的参数约定
+  let axis = props.type
+  if (axis === 'quota') axis = 'yAxis'
+  else if (axis === 'quotaExt') axis = 'yAxisExt'
+  else if (axis === 'dimension') axis = 'xAxis'
+  return getAxisSummaries(
+    item.value as Axis,
+    definition.value?.axisConfig?.[axis],
+    definition.value?.summary !== false
+  )
+})
 const toolTip = computed(() => {
   return props.themes || 'dark'
 })
@@ -217,6 +238,7 @@ const switchChartType = param => {
 }
 
 const summary = param => {
+  if (!summaries.value.includes(param.type)) return
   item.value.summary = param.type
   emit('onQuotaItemChange', item.value)
 }
@@ -406,7 +428,7 @@ onMounted(() => {
           >
             <span class="item-name">{{ item.chartShowName ? item.chartShowName : item.name }}</span>
             <span
-              v-if="item.summary !== '' && !['multi-scatter', 'box-plot'].includes(chart.type)"
+              v-if="item.summary !== '' && definition?.showSummary !== false"
               class="item-right-summary"
             >
               ({{ t('chart.' + item.summary) }})
@@ -469,13 +491,7 @@ onMounted(() => {
           class="drop-style"
           :class="themes === 'dark' ? 'dark-dimension-quota' : ''"
         >
-          <el-dropdown-item
-            @click.prevent
-            v-if="
-              !['table-info', 'multi-scatter', 'box-plot'].includes(chart.type) &&
-              item.summary !== ''
-            "
-          >
+          <el-dropdown-item @click.prevent v-if="summaries.length > 0">
             <el-dropdown
               :effect="themes"
               placement="right-start"
@@ -505,7 +521,7 @@ onMounted(() => {
                 >
                   <el-dropdown-item
                     class="menu-item-padding"
-                    v-if="item.id !== '-1' && ![0, 1, 5, 7].includes(item.deType)"
+                    v-if="summaries.includes('sum')"
                     :command="beforeSummary('sum')"
                   >
                     <span
@@ -522,7 +538,7 @@ onMounted(() => {
                   </el-dropdown-item>
                   <el-dropdown-item
                     class="menu-item-padding"
-                    v-if="item.id !== '-1' && ![0, 1, 5, 7].includes(item.deType)"
+                    v-if="summaries.includes('avg')"
                     :command="beforeSummary('avg')"
                   >
                     <span
@@ -539,7 +555,7 @@ onMounted(() => {
                   </el-dropdown-item>
                   <el-dropdown-item
                     class="menu-item-padding"
-                    v-if="item.id !== '-1' && ![0, 1, 5, 7].includes(item.deType)"
+                    v-if="summaries.includes('max')"
                     :command="beforeSummary('max')"
                   >
                     <span
@@ -556,7 +572,7 @@ onMounted(() => {
                   </el-dropdown-item>
                   <el-dropdown-item
                     class="menu-item-padding"
-                    v-if="item.id !== '-1' && ![0, 1, 5, 7].includes(item.deType)"
+                    v-if="summaries.includes('min')"
                     :command="beforeSummary('min')"
                   >
                     <span
@@ -573,7 +589,7 @@ onMounted(() => {
                   </el-dropdown-item>
                   <el-dropdown-item
                     class="menu-item-padding"
-                    v-if="item.id !== '-1' && ![0, 1, 5, 7].includes(item.deType)"
+                    v-if="summaries.includes('stddev_pop')"
                     :command="beforeSummary('stddev_pop')"
                   >
                     <span
@@ -590,7 +606,7 @@ onMounted(() => {
                   </el-dropdown-item>
                   <el-dropdown-item
                     class="menu-item-padding"
-                    v-if="item.id !== '-1' && ![0, 1, 5, 7].includes(item.deType)"
+                    v-if="summaries.includes('var_pop')"
                     :command="beforeSummary('var_pop')"
                   >
                     <span
@@ -605,7 +621,11 @@ onMounted(() => {
                       </el-icon>
                     </span>
                   </el-dropdown-item>
-                  <el-dropdown-item class="menu-item-padding" :command="beforeSummary('count')">
+                  <el-dropdown-item
+                    v-if="summaries.includes('count')"
+                    class="menu-item-padding"
+                    :command="beforeSummary('count')"
+                  >
                     <span
                       class="sub-menu-content"
                       :class="'count' === item.summary ? 'content-active' : ''"
@@ -620,7 +640,7 @@ onMounted(() => {
                   </el-dropdown-item>
                   <el-dropdown-item
                     class="menu-item-padding"
-                    v-if="item.id !== '-1'"
+                    v-if="summaries.includes('count_distinct')"
                     :command="beforeSummary('count_distinct')"
                   >
                     <span
@@ -643,10 +663,7 @@ onMounted(() => {
           <!-- 箱线图直接使用原始样本计算分位数，不开放汇总后的快速计算 -->
           <el-dropdown-item
             @click.prevent
-            v-if="
-              !['table-info', 'bullet-graph', 'multi-scatter', 'box-plot'].includes(chart.type) &&
-              props.type !== 'extBubble'
-            "
+            v-if="definition?.quickCalc !== false && props.type !== 'extBubble'"
           >
             <el-dropdown
               placement="right-start"
