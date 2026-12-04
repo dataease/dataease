@@ -9,7 +9,7 @@ public final class AiErrors {
         private final String safeCode;
         private long retryAfterMillis;
         private Failure(String code) {
-            super("execution_route_unavailable".equals(code) ? 60002 : "result_expired".equals(code) ? 50001 : ("forbidden".equals(code) || "disabled".equals(code) || "organization_disabled".equals(code)) ? 70001 : ("editor_disconnected".equals(code) || "task_resource_busy".equals(code) || "conflict".equals(code) || "concurrency".equals(code) || "task_queue_full".equals(code) || "task_user_queue_full".equals(code)) ? 50005 : 500, Translator.get("i18n_ai_" + code));
+            super("execution_route_unavailable".equals(code) ? 60002 : ("result_expired".equals(code) || "editor_ended".equals(code)) ? 50001 : ("forbidden".equals(code) || "disabled".equals(code) || "organization_disabled".equals(code)) ? 70001 : ("editor_disconnected".equals(code) || "session_capacity".equals(code) || "task_resource_busy".equals(code) || "conflict".equals(code) || "concurrency".equals(code) || "task_queue_full".equals(code) || "task_user_queue_full".equals(code)) ? 50005 : 500, Translator.get("i18n_ai_" + code));
             safeCode = code;
             if ("execution_route_unavailable".equals(code)) {
                 setCategory(io.dataease.exception.ErrorCategory.UPSTREAM); setMessageKey("i18n_ai_execution_route_unavailable");
@@ -21,13 +21,14 @@ public final class AiErrors {
                 setCategory(io.dataease.exception.ErrorCategory.VALIDATION);
                 setMessageKey("i18n_ai_" + code);
             }
-            if ("result_expired".equals(code)) {
-                setCategory(io.dataease.exception.ErrorCategory.NOT_FOUND); setMessageKey("i18n_ai_result_expired");
+            if ("scope_changed".equals(code)) setMessageKey("i18n_ai_scope_changed");
+            if ("result_expired".equals(code) || "editor_ended".equals(code)) {
+                setCategory(io.dataease.exception.ErrorCategory.NOT_FOUND); setMessageKey("i18n_ai_" + code);
             }
             if ("forbidden".equals(code) || "disabled".equals(code) || "organization_disabled".equals(code)) {
                 setCategory(io.dataease.exception.ErrorCategory.FORBIDDEN); setMessageKey("i18n_ai_" + code);
             }
-            if ("editor_disconnected".equals(code) || "conflict".equals(code) || "concurrency".equals(code) || "task_resource_busy".equals(code) || "task_queue_full".equals(code) || "task_user_queue_full".equals(code)) {
+            if ("editor_disconnected".equals(code) || "session_capacity".equals(code) || "conflict".equals(code) || "concurrency".equals(code) || "task_resource_busy".equals(code) || "task_queue_full".equals(code) || "task_user_queue_full".equals(code)) {
                 setCategory(io.dataease.exception.ErrorCategory.CONFLICT); setMessageKey("i18n_ai_" + code);
             }
         }

@@ -136,6 +136,7 @@ def main():
         sources.append(license_source / 'src/main/java/io/dataease/license/utils/CommunityIdentityPolicy.java')
         sources.extend(root/path for path in [
             'core/core-backend/src/main/java/io/dataease/websocket/config/WsConfig.java',
+            'core/core-backend/src/main/java/io/dataease/websocket/factory/DeWebSocketHandlerDecorator.java',
             'core/core-backend/src/main/java/io/dataease/websocket/handler/DeHandshakeInterceptor.java'])
         sources.extend(root/path for path in [
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/utils/SqlUtil.java',
