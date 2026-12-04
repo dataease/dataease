@@ -135,3 +135,13 @@ export const getAiAuditEntryEvidence = async (
   })
   return data
 }
+
+export const lookupAiAudit = async (number: string, signal?: AbortSignal) => {
+  const { data } = await request.get<Promise<{ data: AiAuditSummary[] }>>({
+    url: '/ai/audit/lookup',
+    params: { number },
+    signal,
+    handleErrorLocally: true
+  })
+  return data
+}

@@ -655,6 +655,7 @@ public final class TaskClusterRegression {
             new AiTaskResourceInit(jdbc, factory, em, manager).execute();
             if (Boolean.getBoolean("ai.test.auditRecoveryOnly")) {
                 new io.dataease.listener.sql.AiAuditInit(jdbc, factory, em, manager).execute();
+                new io.dataease.listener.sql.AiAuditRequestInit(jdbc, factory, em, manager).execute();
                 new io.dataease.listener.sql.AiRetentionInit(jdbc, factory, em, manager).execute();
             }
             new TransactionTemplate(manager).executeWithoutResult(status -> {

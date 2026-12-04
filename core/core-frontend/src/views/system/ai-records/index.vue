@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { listAiAudit, type AiAuditSummary } from '@/api/aiAudit'
 import SettingPageHeader from '@/views/system/common/SettingPageHeader.vue'
+import AiAuditDiagnosticSearch from './AiAuditDiagnosticSearch.vue'
 import AiAuditSummaryDrawer from './AiAuditSummaryDrawer.vue'
 import { useAuditLabels } from './auditLabels'
 
@@ -116,6 +117,8 @@ onBeforeUnmount(() => request?.abort())
         <el-button type="primary" native-type="submit">{{ tr('query') }}</el-button>
         <el-button @click="reset">{{ tr('reset') }}</el-button>
       </form>
+
+      <AiAuditDiagnosticSearch @open="activeExecution = $event" />
 
       <div v-if="failed" class="ai-records-feedback" role="alert">
         <p>{{ tr('list_failed') }}</p>

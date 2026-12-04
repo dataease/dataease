@@ -202,6 +202,7 @@ public class AiTaskManage implements AiToolConversationFeature {
                 if (scene instanceof AiBusinessTaskScene) attempt.setNoticeAckAt(attempt.getCreatedAt());
                 task.setCurrentAttemptId(attempt.getId()); em.persist(task); em.persist(attempt); claimResources(claims, task.getId(), attempt.getId()); em.flush(); wakeAfterCommit(); return view(task);
             });
+            recordSubmissionRequest(accepted);
             return checkedView(em.find(CoreAiTask.class, accepted.taskId()), owner);
         } catch (RuntimeException failure) {
             // A unique constraint settles duplicate requests even across independent nodes.
@@ -399,7 +400,12 @@ public class AiTaskManage implements AiToolConversationFeature {
                 .setParameter("hash", retry).setMaxResults(1).getResultList();
         if (!repeated.isEmpty()) {
             if (!Objects.equals(repeated.get(0).getSourceAttemptId(), request.expectedAttemptId())) throw AiErrors.error("conflict");
-            return authorized(owner, () -> { scene(input(task).scene()).authorize(context(task)); return view(task, repeated.get(0)); });
+            var replay = authorized(owner, () -> {
+                scene(input(task).scene()).authorize(context(task));
+                return view(task, repeated.getFirst());
+            });
+            runtime.getObject().recordTaskRequest(replay.taskId(), replay.attemptId());
+            return replay;
         }
         var claims = authorized(owner, () -> resourceKeys(scene(input(task).scene()), context(task)));
         runtime.getObject().verifyTaskAdmission(owner);
@@ -424,12 +430,18 @@ public class AiTaskManage implements AiToolConversationFeature {
                 locked.setCurrentAttemptId(next.getId()); claimResources(claims, locked.getId(), next.getId()); em.flush(); wakeAfterCommit(); return view(locked, next);
             });
         } catch (RuntimeException failure) { throw safeResourceFailure(failure, owner); }
+        runtime.getObject().recordTaskRequest(accepted.taskId(), accepted.attemptId());
         // A repeated retry may already have a result; recheck delivery after releasing all database locks.
         return authorized(owner, () -> { scene(input(task).scene()).authorize(context(task)); return accepted; });
     }
     private Task repeated(CoreAiTask task, String fingerprint, AiAccess.Identity owner) {
         if (!fingerprint.equals(task.getInputHash())) throw AiErrors.error("conflict");
-        return checkedView(task, owner);
+        var result = checkedView(task, owner);
+        recordSubmissionRequest(result);
+        return result;
+    }
+    private void recordSubmissionRequest(Task result) {
+        runtime.getObject().recordTaskRequest(result.taskId(), result.attemptNumber() == 1 ? result.attemptId() : null);
     }
     private Task checkedView(CoreAiTask task, AiAccess.Identity owner) {
         if (!AiAccess.binding(owner).equals(task.getOwnerBinding())) throw AiErrors.error("forbidden");

@@ -45,6 +45,9 @@ public interface AiAuditApi {
             Boolean incomplete, Long gapCount, Integer lastSequence, boolean entriesTruncated, List<Entry> entries) { }
     @GetMapping Page list(@ModelAttribute Search search);
 
+    /** Exact diagnostic lookup over retained executions, independent of list filters. */
+    @GetMapping("/lookup") List<Summary> lookup(@RequestParam("number") String number);
+
     @GetMapping("/{executionId}/summary") Summary summary(@PathVariable("executionId") String executionId);
 
     @GetMapping("/{executionId}/entries")

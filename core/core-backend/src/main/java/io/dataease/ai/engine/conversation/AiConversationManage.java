@@ -309,7 +309,10 @@ public class AiConversationManage implements AiToolConversationFeature {
             var prior = operation(owner, "task", request.submissionKey(), invocation(request));
             if (prior != null) {
                 Task task = prior.task; if (task == null) throw AiErrors.error("scope_changed");
-                synchronized (task.state) { check(task.state); return execution(task.first, true); }
+                synchronized (task.state) {
+                    check(task.state);
+                    return recordedReplay(task.first, true);
+                }
             }
             Session session = open(new Open(request.scene(), request.resourceId(), request.editorId(), request.sql()), true);
             try {
@@ -406,7 +409,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                         && state.stepHistory.answers().stream().anyMatch(answer -> !answer.steps().isEmpty())) {
                     // A stopped execution can have recorded steps before any tool conversation was committed.
                     var task = prepareTask(state, request, List.of(EditorStepSearch.TOOL), true);
-                    launch(state, task);
+                    launch(state, task, null);
                     lookup = task.first;
                 } else if (!state.executing.compareAndSet(false, true)) throw AiErrors.error("concurrency");
             }
@@ -483,7 +486,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             var prior = operation(state.owner, "task", request.submissionKey(), accepted);
             if (prior != null) {
                 if (prior.state != state || prior.task == null) throw AiErrors.error("conflict");
-                return execution(prior.task.first, false);
+                return recordedReplay(prior.task.first, false);
             }
             if (state.retired || state.single && !state.runs.isEmpty()) throw AiErrors.error("unsupported");
             if (state.turns >= MAX_TURNS || state.tasks.size() >= 50) throw AiErrors.error("input_limit");
@@ -491,7 +494,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             var binding = bind(state, "task", request.submissionKey(), accepted, task);
             if (binding != null && binding.task != task) throw AiErrors.error("conflict");
             state.tasks.put(task.id, task);
-            try { return launch(state, task); }
+            try { return launch(state, task, null); }
             catch (RuntimeException failure) {
                 if (task.first == null) {
                     state.tasks.remove(task.id);
@@ -513,16 +516,20 @@ public class AiConversationManage implements AiToolConversationFeature {
             Run replay = task.retries.get(request.retryKey());
             if (replay != null) {
                 if (!Objects.equals(replay.sourceAttemptId, request.expectedAttemptId())) throw AiErrors.error("conflict");
-                return execution(replay, state.single);
+                return recordedReplay(replay, state.single);
             }
             if (!Objects.equals(source.attemptId, request.expectedAttemptId()) || task.latest != source) throw AiErrors.error("conflict");
             if (!retryEligible(source)) throw AiErrors.error("unsupported");
-            var result = launch(state, task); task.retries.put(request.retryKey(), task.latest); return result;
+            return launch(state, task, request.retryKey());
         }
         }
     }
+    private Execution recordedReplay(Run run, boolean isolated) {
+        runtime.getObject().recordExecutionRequest(run.stream.executionId());
+        return execution(run, isolated);
+    }
     /** Caller holds sessions then state: releasing and reacquiring an activity slot cannot race Open. */
-    private Execution launch(State state, Task task) {
+    private Execution launch(State state, Task task, String retryKey) {
         if ((state.singleFinished || state.retired || state.interrupted) && sessions.values().stream()
                 .filter(current -> same(current.owner, state.owner) && occupiesActivity(current)).count() >= MAX_USER_SESSIONS)
             throw AiErrors.error("concurrency");
@@ -562,6 +569,9 @@ public class AiConversationManage implements AiToolConversationFeature {
                 state.stepHistory.record(stream.executionId(), state.context, List.of());
             state.runs.put(stream.executionId(), run); state.active = run; state.singleFinished = false; state.interrupted = false;
             task.latest = run; if (task.first == null) task.first = run;
+            if (retryKey != null) task.retries.put(retryKey, run);
+            var capture = stream.recovery().audit();
+            if (capture != null) capture.acceptRequest();
             try {
                 if (stream instanceof AiRuntimeManage.ToolStreaming tools) tools.send(input, () -> progress(run), text -> append(run, text), step -> toolStep(run, step), failure -> fail(run, failure));
                 else ((AiRuntimeManage.Streaming) stream).start(() -> progress(run), text -> append(run, text), () -> complete(run), failure -> fail(run, failure));

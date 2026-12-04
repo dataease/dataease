@@ -378,6 +378,13 @@ export default {
     feature_calc: 'Calculated field assistant',
     feature_sql_demo: 'SQL assistant demo'
   },
+  ai_audit_diagnostic: {
+    number: 'Diagnostic ID',
+    placeholder: 'Enter an execution or request ID',
+    lookup: 'Find by ID',
+    failed: 'Lookup failed. Try again.',
+    unavailable: 'No record is available to view'
+  },
   ai_service: {
     failure_task_queue_full: 'The background task queue is full. Try again later.',
     failure_task_user_queue_full:
