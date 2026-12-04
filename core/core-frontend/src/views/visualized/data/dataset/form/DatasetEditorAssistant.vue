@@ -17,7 +17,10 @@ import { useUserStoreWithOut } from '@/store/modules/user'
 import {
   createEditorConnection,
   editorSessionFailure,
-  followConversation
+  followConversation,
+  lostBinding,
+  submitEditorExecution,
+  uncertainResponse
 } from '@/api/aiConversationDelivery'
 import { aiFailureKey } from '@/api/aiService'
 import {
@@ -103,9 +106,7 @@ interface Turn {
   executionId?: string
   attemptId?: string
   retryEligible?: boolean
-  admit?: (read: AbortController) => Promise<void>
   stopRequested?: boolean
-  retryKey?: string
   isRetry?: boolean
   issue?: AnswerFailure
   recovery?: AiConversationEvents['recovery']
@@ -130,6 +131,10 @@ const selectedBasis = ref<BasisSource | 'auto'>('auto')
 const busy = ref(false)
 const connecting = ref(false)
 const disconnected = ref(false)
+const submissionUnknown = ref(false)
+const openingInterrupted = ref(false)
+let restorePendingInput: (() => void) | undefined
+let recoveryTimer: number | undefined
 let connection: ReturnType<typeof createEditorConnection> | undefined
 const applying = ref(false)
 let latestSession: AiConversationSession | undefined
@@ -144,16 +149,6 @@ let disposed = false
 const identityScope = () =>
   JSON.stringify([user.uid, user.oid, user.proxyInfo?.proxy, user.proxyInfo?.proxyOid])
 const sessions = new Map<string, ReturnType<typeof identityScope>>()
-const uncertainResponse = (error: unknown) => {
-  if (!isRequestError(error)) return false
-  if (!error.response) {
-    const code = 'transportCode' in error ? error.transportCode : error.code
-    return ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT', 'ECONNRESET'].includes(String(code))
-  }
-  if ('messageKey' in error && error.messageKey)
-    return error.messageKey === 'i18n_ai_execution_route_unavailable'
-  return [502, 503, 504].includes(error.response.status)
-}
 async function replayOperation<T>(operation: () => Promise<T>, current: () => boolean): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -197,6 +192,9 @@ const endSession = (keepHistory: boolean) => {
   request?.abort()
   request = undefined
   releaseConnection()
+  window.clearTimeout(recoveryTimer)
+  restorePendingInput = undefined
+  submissionUnknown.value = openingInterrupted.value = false
   if (keepHistory) {
     const last = turns.value.at(-1)
     if (last?.unsentInput) {
@@ -205,7 +203,6 @@ const endSession = (keepHistory: boolean) => {
     }
     for (const turn of turns.value) {
       turn.archived = true
-      turn.admit = undefined
       turn.recovering = turn.retryEligible = false
       if (['RUNNING', 'STOPPING', 'UNREACHABLE'].includes(turn.status)) {
         turn.status = 'CANCELLED'
@@ -718,6 +715,9 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
 const unreachable = (turn: Turn) => {
   turn.status = 'UNREACHABLE'
   turn.issue = { step: 'progress_step', reason: tr('progress_unreachable') }
+  // A local timeout cannot establish a terminal result. Keep checking the same cursor.
+  window.clearTimeout(recoveryTimer)
+  recoveryTimer = window.setTimeout(resumeLast, 5000)
 }
 const poll = async (turn: Turn, read: AbortController) => {
   try {
@@ -735,7 +735,10 @@ const poll = async (turn: Turn, read: AbortController) => {
       terminalReadError: error => {
         const status = isRequestError(error) && error.response?.status
         return (
-          accessLost(error) || Boolean(status && status >= 400 && status < 500 && status !== 429)
+          !!editorSessionFailure(error) ||
+          Boolean(
+            status && status >= 400 && status < 500 && status !== 429 && !uncertainResponse(error)
+          )
         )
       }
     })
@@ -745,22 +748,12 @@ const poll = async (turn: Turn, read: AbortController) => {
   }
 }
 const admissionError = (turn: Turn, error: unknown) => {
-  if (turn.admit && uncertainResponse(error)) {
-    turn.status = 'UNREACHABLE'
-    turn.issue = { step: 'progress_step', reason: tr('submission_unknown') }
-  } else {
-    if (editorSessionFailure(error) === 'ended') return endSession(true)
-    turn.unsentInput = undefined
-    turn.admit = undefined
-    turn.status = 'FAILED'
-    fail(error, turn)
-  }
+  if (editorSessionFailure(error) === 'ended') return endSession(true)
+  turn.unsentInput = undefined
+  turn.status = 'FAILED'
+  fail(error, turn)
 }
 const resumeLast = () => {
-  if (pendingRetry.value) {
-    void retryAnswer(pendingRetry.value)
-    return
-  }
   const turn = turns.value.at(-1)
   if (turn?.status === 'UNREACHABLE') void resume(turn)
 }
@@ -771,8 +764,7 @@ const resume = async (turn: Turn) => {
   busy.value = true
   failure.value = ''
   try {
-    if (turn.admit) await turn.admit(read)
-    else await poll(turn, read)
+    await poll(turn, read)
   } catch (error) {
     if (!read.signal.aborted) admissionError(turn, error)
   } finally {
@@ -782,14 +774,12 @@ const resume = async (turn: Turn) => {
     }
   }
 }
-const lostBinding = (error: unknown) =>
-  isRequestError(error) &&
-  'messageKey' in error &&
-  error.messageKey === 'i18n_ai_editor_disconnected'
 const editorConnection = () =>
   (connection ??= createEditorConnection((online, error) => {
     disconnected.value = !online
     if (editorSessionFailure(error)) fail(error)
+    else if (!online) restorePendingInput?.()
+    else resumeLast()
   }))
 const send = async () => {
   const original = input.value
@@ -867,11 +857,21 @@ const send = async () => {
   boundaryIssue.value = undefined
   capacityReached.value = false
   failure.value = input.value = ''
+  const unsent = () => {
+    if (token !== version || turns.value.at(-1) !== turn) return
+    turns.value.pop()
+    if (previous) previous.selectedChoice = undefined
+    input.value = input.value ? original + '\n' + input.value : original
+  }
+  restorePendingInput = () => {
+    openingInterrupted.value = true
+    unsent()
+  }
   try {
     const sql = basis.prior
       ? suggestionText(await checkedSuggestion(basis.prior.turn, basis.prior.result, source, true))!
       : basis.sql
-    if (!current()) return
+    if (!current() || openingInterrupted.value) return
     let opening = {
       scene: calcField ? ('dataset-calc-field' as const) : ('dataset-sql' as const),
       calcField:
@@ -896,120 +896,116 @@ const send = async () => {
     }
     const owner = identityScope()
     const submissionKey = uuid.v4()
-    let submitted = false
-    const unsent = () => {
-      if (token !== version || turns.value.at(-1) !== turn) return
-      turns.value.pop()
-      if (previous) previous.selectedChoice = undefined
-      input.value = input.value ? original + '\n' + input.value : original
+    const sameOwner = () => owner === identityScope()
+    const active = () => current() && channel === connection && sameOwner()
+    // Opening may already have advanced the editor context. Recover that context
+    // by openKey, but let the author send the restored draft explicitly.
+    const open = async () => {
+      for (;;) {
+        try {
+          return await openConversation(opening)
+        } catch (error) {
+          if (!active() || !uncertainResponse(error)) throw error
+          restorePendingInput?.()
+          await new Promise(resolve => window.setTimeout(resolve, 1500))
+          if (!active()) throw error
+        }
+      }
     }
-    turn.admit = async read => {
-      const sameOwner = () => owner === identityScope()
-      const active = () => token === version && channel === connection && sameOwner()
-      const open = () => replayOperation(() => openConversation(opening), sameOwner)
-      let session = turn.session
-      if (!session) {
-        try {
-          session = await open()
-        } catch (error) {
-          if (
-            active() &&
-            isRequestError(error) &&
-            'messageKey' in error &&
-            error.messageKey === 'i18n_ai_session_capacity'
-          ) {
-            capacityReached.value = true
-            if (!latestSession) releaseConnection()
-            return unsent()
-          }
-          if (
-            !active() ||
-            turn.stopRequested ||
-            opening.previousExecutionId ||
-            previous?.selectedChoice ||
-            /步[骤驟]|第.{1,8}步|第.{1,10}(?:回答|答[复覆]|回[复覆])|(?:刚才|剛才|之前|当时|當時|上一[次轮輪]).*(?:表|字段|欄位|校[验驗]|公式)|\b(?:step|earlier|previous|last (?:validation|formula|table|answer))\b/i.test(
-              question
-            ) ||
-            basis.prior ||
-            basis.preview ||
-            !opening.previousSessionId ||
-            latestSession?.resourceId === source ||
-            !accessLost(error)
-          )
-            throw error
-          clearHistory()
-          turn.number = 1
-          turns.value.push(turn)
-          failure.value = tr('history_unavailable')
-          releaseConnection()
-          channel = editorConnection()
-          if (!(await channel.connect()) || !active()) return unsent()
-          opening = { ...opening, previousSessionId: undefined, openKey: uuid.v4() }
-          session = await open()
-        }
-        if (!active()) {
-          close(session.sessionId, owner)
-          return
-        }
-        ended.value = false
-        turn.session = latestSession = session
-        latestRetryExecution = undefined
-        sessions.set(session.sessionId, owner)
+    let session: AiConversationSession
+    try {
+      session = await open()
+    } catch (error) {
+      if (
+        active() &&
+        isRequestError(error) &&
+        'messageKey' in error &&
+        error.messageKey === 'i18n_ai_session_capacity'
+      ) {
+        capacityReached.value = true
+        if (!latestSession) releaseConnection()
+        return unsent()
       }
-      if (!submitted) {
-        try {
-          if (!(await channel.bind(session))) return unsent()
-        } catch (error) {
-          if (lostBinding(error) || uncertainResponse(error)) return unsent()
-          throw error
-        }
-        if (!active()) return
-      }
-      if (turn.stopRequested && !submitted) {
-        turn.unsentInput = undefined
-        turn.admit = undefined
-        turn.status = 'CANCELLED'
-        return
-      }
+      if (
+        !active() ||
+        openingInterrupted.value ||
+        turn.stopRequested ||
+        opening.previousExecutionId ||
+        previous?.selectedChoice ||
+        /步[骤驟]|第.{1,8}步|第.{1,10}(?:回答|答[复覆]|回[复覆])|(?:刚才|剛才|之前|当时|當時|上一[次轮輪]).*(?:表|字段|欄位|校[验驗]|公式)|\b(?:step|earlier|previous|last (?:validation|formula|table|answer))\b/i.test(
+          question
+        ) ||
+        basis.prior ||
+        basis.preview ||
+        !opening.previousSessionId ||
+        latestSession?.resourceId === source ||
+        !accessLost(error)
+      )
+        throw error
+      clearHistory()
+      turn.number = 1
+      turns.value.push(turn)
+      failure.value = tr('history_unavailable')
+      releaseConnection()
+      channel = editorConnection()
+      if (!(await channel.connect()) || !active()) return unsent()
+      opening = { ...opening, previousSessionId: undefined, openKey: uuid.v4() }
+      session = await open()
+    }
+    if (!active()) {
+      close(session.sessionId, owner)
+      return
+    }
+    ended.value = false
+    turn.session = latestSession = session
+    latestRetryExecution = undefined
+    sessions.set(session.sessionId, owner)
+    try {
+      if (!(await channel.bind(session))) return unsent()
+    } catch (error) {
+      if (lostBinding(error) || uncertainResponse(error)) return unsent()
+      throw error
+    }
+    if (!active() || openingInterrupted.value) return
+    restorePendingInput = undefined
+    if (turn.stopRequested) {
       turn.unsentInput = undefined
-      submitted = true
-      const { sessionId, contextVersion } = session
-      let subscription: string | undefined
-      const run = await replayOperation(() => {
-        subscription = channel.subscription
-        return startConversationExecution(
+      turn.status = 'CANCELLED'
+      return
+    }
+    turn.unsentInput = undefined
+    const { sessionId, contextVersion } = session
+    const run = await submitEditorExecution(
+      channel,
+      subscription =>
+        startConversationExecution(
           sessionId,
           contextVersion,
           question,
           submissionKey,
           generationBasis,
           subscription
-        )
-      }, active).catch(error => {
-        if (lostBinding(error)) {
-          channel.rejected(subscription)
-          unsent()
-          return undefined
-        }
-        throw error
-      })
-      if (!run) return
-      if (!active()) {
-        close(sessionId, owner)
-        return
+        ),
+      read.signal,
+      () => {
+        submissionUnknown.value = true
       }
-      turn.admit = undefined
-      turn.executionId = run.executionId
-      turn.attemptId = run.attemptId
-      turn.deadline = run.deadline
-      if (turn.stopRequested) await stopRun(turn, token)
-      else await poll(turn, read)
-    }
-    await turn.admit(read)
+    )
+    if (!active()) return
+    if (!run) return unsent()
+    if (submissionUnknown.value) turn.status = 'UNREACHABLE'
+    submissionUnknown.value = false
+    turn.executionId = run.executionId
+    turn.attemptId = run.attemptId
+    turn.deadline = run.deadline
+    if (turn.stopRequested) await stopRun(turn, token)
+    else await poll(turn, read)
   } catch (error) {
     if (current()) admissionError(turn, error)
   } finally {
     if (current() || (token === version && request === read && !turn.executionId)) {
+      restorePendingInput = undefined
+      openingInterrupted.value = submissionUnknown.value = false
       busy.value = false
       request = undefined
     }
@@ -1022,8 +1018,8 @@ const retryAnswer = async (source: Turn) => {
     applying.value ||
     turns.value.at(-1)?.status === 'UNREACHABLE' ||
     connecting.value ||
-    (disconnected.value && !pendingRetry.value) ||
-    (pendingRetry.value && pendingRetry.value !== source) ||
+    disconnected.value ||
+    !connection ||
     source.archived ||
     !source.retryEligible ||
     !source.attemptId ||
@@ -1035,32 +1031,32 @@ const retryAnswer = async (source: Turn) => {
   const read = new AbortController()
   busy.value = true
   request = read
-  const key = (source.retryKey ??= uuid.v4())
+  const key = uuid.v4()
   let next: Turn | undefined
   try {
     pendingRetry.value = source
-    const owner = identityScope()
-    const { executionId, attemptId } = source
-    const run = await replayOperation(
-      () => {
-        const subscription = connection?.subscription
-        return retryConversationExecution(
+    if (source.issue) {
+      source.issue.retryMessage = undefined
+      source.issue.retryRequestId = undefined
+    }
+    const run = await submitEditorExecution(
+      connection,
+      subscription =>
+        retryConversationExecution(
           session.sessionId,
-          executionId!,
-          attemptId!,
+          source.executionId!,
+          source.attemptId!,
           key,
           subscription
-        ).catch(error => {
-          if (lostBinding(error)) connection?.rejected(subscription)
-          throw error
-        })
-      },
-      () => token === version && owner === identityScope()
+        ),
+      read.signal,
+      () => {
+        submissionUnknown.value = true
+      }
     )
-    if (token !== version) {
-      close(session.sessionId, owner)
-      return
-    }
+    if (token !== version || !run) return
+    const recovered = submissionUnknown.value
+    submissionUnknown.value = false
     pendingRetry.value = undefined
     source.retryEligible = false
     const index =
@@ -1081,22 +1077,15 @@ const retryAnswer = async (source: Turn) => {
         deadline: run.deadline,
         process: { entries: [] },
         answer: '',
-        status: 'RUNNING'
+        status: recovered ? 'UNREACHABLE' : 'RUNNING'
       }) - 1
     next = turns.value[index]
     if (source.stopRequested) await stopRun(next, token)
     else await poll(next, read)
   } catch (error) {
     if (token !== version || read.signal.aborted) return
-    if (!uncertainResponse(error)) {
-      source.retryKey = undefined
-      source.stopRequested = false
-    }
     if (!next && source.issue) {
-      const diagnostic = publicFailure(
-        error,
-        uncertainResponse(error) ? tr('submission_unknown') : tr('failed')
-      )
+      const diagnostic = publicFailure(error, tr('failed'))
       if (editorSessionFailure(error) === 'ended') return endSession(true)
       if (accessLost(error)) {
         fail(error)
@@ -1113,7 +1102,11 @@ const retryAnswer = async (source: Turn) => {
     } else if (next && !editorSessionFailure(error)) unreachable(next)
     else fail(error)
   } finally {
-    if (pendingRetry.value === source && !source.retryKey) pendingRetry.value = undefined
+    if (pendingRetry.value === source) {
+      pendingRetry.value = undefined
+      submissionUnknown.value = false
+      source.stopRequested = false
+    }
     if (token === version && request === read && !read.signal.aborted) {
       busy.value = false
       request = undefined
@@ -1165,12 +1158,10 @@ const stop = async () => {
     return
   if (pendingRetry.value) {
     pendingRetry.value.stopRequested = true
-    if (!busy.value) await retryAnswer(pendingRetry.value)
     return
   }
-  if (turn.admit) {
+  if (!turn.executionId) {
     turn.stopRequested = true
-    if (!busy.value) await resume(turn)
     return
   }
   request?.abort()
@@ -1311,7 +1302,11 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
         <p v-if="turn.recovering" class="answer-status" role="status">
           {{ tr('editor_recovering') }}
         </p>
-        <p v-else-if="turn.status === 'RUNNING'" class="answer-status" role="status">
+        <p
+          v-else-if="turn.status === 'RUNNING' && !submissionUnknown"
+          class="answer-status"
+          role="status"
+        >
           {{ tr('running') }}
         </p>
         <p v-if="turn.status === 'CANCELLED'">{{ tr('incomplete') }}</p>
@@ -1461,7 +1456,8 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
         <p v-if="failure" role="alert">{{ failure }}</p>
       </template>
       <template #reference="{ locateQuestion }">
-        <p v-if="disconnected" role="alert">
+        <p v-if="submissionUnknown" role="status">{{ tr('submission_unknown') }}</p>
+        <p v-else-if="disconnected || openingInterrupted" role="alert">
           {{ tr(turns.length ? 'connection_recovering' : 'connection_failed_unsent') }}
         </p>
         <p v-else-if="capacityReached" role="alert">{{ tr('session_capacity') }}</p>
@@ -1482,21 +1478,16 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           :hint="referenceHint"
         />
       </template>
-      <template v-if="busy || pendingRetry || turns.at(-1)?.status === 'UNREACHABLE'" #actions>
-        <el-button
-          v-if="!busy && (pendingRetry || turns.at(-1)?.status === 'UNREACHABLE')"
-          data-testid="dataset-sql-assistant-resume"
-          @click="resumeLast"
-          >{{
-            tr(pendingRetry || turns.at(-1)?.admit ? 'resume_submission' : 'resume_progress')
-          }}</el-button
-        >
-        <el-button
-          v-if="busy || pendingRetry || turns.at(-1)?.status === 'UNREACHABLE'"
-          data-testid="dataset-sql-assistant-stop"
-          @click="stop"
-          >{{ tr('stop') }}</el-button
-        >
+      <template
+        v-if="!openingInterrupted && (busy || turns.at(-1)?.status === 'UNREACHABLE')"
+        #actions
+      >
+        <el-button v-if="!busy" data-testid="dataset-sql-assistant-resume" @click="resumeLast">{{
+          tr('resume_progress')
+        }}</el-button>
+        <el-button data-testid="dataset-sql-assistant-stop" @click="stop">{{
+          tr('stop')
+        }}</el-button>
       </template>
     </AssistantConversationPanel>
   </Teleport>
