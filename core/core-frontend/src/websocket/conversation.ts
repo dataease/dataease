@@ -10,6 +10,7 @@ let syncSocket: (() => boolean) | undefined
 export function installConversationSocket(createConnection: typeof socketConnection) {
   syncSocket = createConnection({
     params: conversationRouteParams,
+    transports: ['websocket'],
     needed: () => followers.size > 0,
     connected(client) {
       connection = client
