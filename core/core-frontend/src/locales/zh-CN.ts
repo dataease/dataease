@@ -1724,7 +1724,7 @@ export default {
     aiRelationScope: '选择 2 至 {limit} 张表，仅使用表结构和备注。',
     aiSemanticScope: '选择 1 至 {limit} 张表，仅使用表结构和备注。',
     aiBackToList: '返回列表',
-    aiStart: '开始任务',
+    aiStart: '补全说明',
     noRelations: '暂无匹配的表关联',
     noFields: '暂无字段',
     noPhysicalTables: '暂无可添加的物理表',

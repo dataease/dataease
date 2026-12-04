@@ -1709,7 +1709,7 @@ export default {
     aiRelationScope: '選擇 2 至 {limit} 張表，僅使用表結構與備註。',
     aiSemanticScope: '選擇 1 至 {limit} 張表，僅使用表結構與備註。',
     aiBackToList: '返回清單',
-    aiStart: '開始任務',
+    aiStart: '補全說明',
     noRelations: '沒有符合條件的表關聯',
     noFields: '目前沒有欄位',
     noPhysicalTables: '目前沒有可新增的實體表',

@@ -1836,7 +1836,7 @@ export default {
     aiRelationScope: 'Select 2 to {limit} tables. Only schema and comments are used.',
     aiSemanticScope: 'Select 1 to {limit} tables. Only schema and comments are used.',
     aiBackToList: 'Back to list',
-    aiStart: 'Start task',
+    aiStart: 'Complete descriptions',
     noRelations: 'No matching relationships',
     noFields: 'No fields',
     noPhysicalTables: 'No physical tables available to add',
