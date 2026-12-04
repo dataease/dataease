@@ -1,6 +1,7 @@
 package io.dataease.ai.audit;
 
 import io.dataease.ai.dao.entity.*;
+import io.dataease.ai.engine.runtime.AiModelUsage;
 import io.dataease.ai.engine.runtime.AiRecovery;
 import io.dataease.ai.engine.runtime.AiRuntimeManage;
 import io.dataease.ai.engine.runtime.AiToolProtocol;
@@ -358,32 +359,34 @@ public class AiAuditManage {
     }
     private String usage(String body) {
         if (body == null || body.isEmpty()) return null;
-        try {
-            String report = usageReport(body);
-            if (report != null) return report;
-        } catch (IOException ignored) { }
-        String found = null;
-        // Parse framed payloads only at the completed request boundary, never in the character hot path.
-        var data = new StringBuilder();
-        for (String line : body.split("\\r\\n|\\r|\\n")) {
-            if (line.startsWith("data:")) { if (!data.isEmpty()) data.append('\n'); data.append(line.substring(5).stripLeading()); }
-            else if (line.isEmpty() && !data.isEmpty()) {
-                try { String report = usageReport(data.toString()); if (report != null) found = report; }
-                catch (IOException ignored) { }
-                data.setLength(0);
+        var usage = new AiModelUsage.ProviderReport();
+        if (body.stripLeading().startsWith("{")) {
+            captureUsage(usage, body);
+        } else {
+            var data = new StringBuilder();
+            for (String line : body.split("\\r\\n|\\r|\\n")) {
+                if (line.startsWith("data:")) {
+                    if (!data.isEmpty()) data.append('\n');
+                    data.append(line.substring(5).stripLeading());
+                } else if (line.isEmpty() && !data.isEmpty()) {
+                    captureUsage(usage, data.toString());
+                    data.setLength(0);
+                }
             }
+            if (!data.isEmpty()) captureUsage(usage, data.toString());
         }
-        if (!data.isEmpty()) {
-            try { String report = usageReport(data.toString()); if (report != null) found = report; }
-            catch (IOException ignored) { }
-        }
-        return found;
+        var report = usage.json();
+        if (report.isEmpty()) return null;
+        String encoded = report.toString();
+        return encoded.length() <= 4000 ? encoded : null;
     }
-    private String usageReport(String body) throws IOException {
-        var root = json.readTree(body);
-        if (root == null || !root.path("usage").isObject()) return null;
-        String usage = root.path("usage").toString();
-        return usage.length() <= 4000 ? usage : null;
+    private void captureUsage(AiModelUsage.ProviderReport usage, String body) {
+        try {
+            var root = json.readTree(body);
+            if (root != null) usage.capture(root.get("usage"));
+        } catch (IOException ignored) {
+            // Invalid frames do not erase valid counts from other frames.
+        }
     }
     private static String safeCode(Throwable failure) {
         return failure instanceof AiErrors.Failure known ? known.safeCode() : "upstream_failed";

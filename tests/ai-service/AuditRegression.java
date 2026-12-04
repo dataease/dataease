@@ -79,7 +79,18 @@ public final class AuditRegression {
                 body = body.replace("data: [DONE]", "data: {\"choices\":[],\"usage\":{\"total_tokens\":5}}\n\ndata: [DONE]");
             }
             if ("partial".equals(mode.get())) body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"unfinished-private\"},\"finish_reason\":null}]}\n\n";
-            if ("usage".equals(mode.get())) body = body.replace("data: [DONE]", "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,\"total_tokens\":10}}\n\ndata: [DONE]");
+            if ("usage".equals(mode.get())) body = body.replace("data: [DONE]", """
+                    data: {"choices":[],"usage":{"prompt_tokens":0}}
+
+                    data: {"choices":[],"usage":{"completion_tokens":3}}
+
+                    data: {"choices":[],"usage":{"total_tokens":3}}
+
+                    data: {"choices":[],"usage":{"prompt_tokens":null}}
+
+                    data: {"choices":[],"usage":{}}
+
+                    data: [DONE]""");
             if ("slow".equals(mode.get())) body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"cancelled-partial\"},\"finish_reason\":null}]}\n\n";
             if ("echo".equals(mode.get())) body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello synthetic-audit-\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"secret goodbye\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
             if ("invalid-json".equals(mode.get())) body = "{\"unexpected\":\"invalid-private-payload synthetic-audit-secret\"}";
@@ -457,9 +468,12 @@ public final class AuditRegression {
             mode.set("usage");
             var measured = invoke(mvc, json, "audit-usage"); await(mvc, json, measured, "COMPLETED");
             var measuredAudit = json.readTree(mvc.perform(get("/ai/audit/" + measured.path("executionId").asText())).andReturn().getResponse().getContentAsString());
-            if (json.readTree(measuredAudit.path("entries").get(0).path("usageJson").asText()).path("total_tokens").asInt() != 10) throw new AssertionError("only actual provider usage is recorded");
+            var reported = json.readTree(measuredAudit.path("entries").get(0).path("usageJson").asText());
+            if (reported.at("/prompt_tokens").asInt(-1) != 0 || reported.at("/completion_tokens").asInt(-1) != 3
+                    || reported.at("/total_tokens").asInt(-1) != 3)
+                throw new AssertionError("actual usage across provider frames, including zero, must survive later empty reports: " + reported);
             var measuredSummary = json.readTree(mvc.perform(get("/ai/audit/" + measured.path("executionId").asText() + "/summary")).andReturn().getResponse().getContentAsString());
-            if (!"COMPLETE".equals(measuredSummary.at("/tokenUsage/coverage").asText()) || measuredSummary.at("/tokenUsage/totalTokens").asLong(-1) != 10)
+            if (!"COMPLETE".equals(measuredSummary.at("/tokenUsage/coverage").asText()) || measuredSummary.at("/tokenUsage/totalTokens").asLong(-1) != 3)
                 throw new AssertionError("complete usage reflects actual provider total");
             var measuredLookup = json.readTree(mvc.perform(get("/ai/audit/lookup").param("number", measured.path("executionId").asText()))
                     .andReturn().getResponse().getContentAsString());
