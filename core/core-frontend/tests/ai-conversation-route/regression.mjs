@@ -172,6 +172,8 @@ test('both editors keep their socket route across opens, requests, catch-up and 
   await api.retryConversationExecution('s', 'e', 'attempt', 'retry')
   await api.checkSqlApplication('s', 'e', 'v', 'draft')
   await api.closeConversation('s')
+  await api.cancelConversationOpening('lost')
+  assert.equal(requests.at(-1).pathname, '/prefix/de2api/ai/conversations/openings/lost')
   assert.equal(requests[4].searchParams.get('after'), '7')
   assert.ok(requests.every(url => url.pathname.startsWith('/prefix/de2api/ai/conversations')))
   assert.ok(requests.every(url => url.searchParams.get('de_ai_route') === key))

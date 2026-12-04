@@ -111,6 +111,11 @@ export const sendConversationTurn = (id: string, contextVersion: string, text: s
   data<AiConversationAnswer>(
     request.post({ url: `/ai/conversations/${id}/turns`, data: { contextVersion, text } })
   )
+export const cancelConversationOpening = (openKey: string) =>
+  request.delete({
+    url: `/ai/conversations/openings/${encodeURIComponent(openKey)}`,
+    handleErrorLocally: true
+  })
 export const closeConversation = (id: string) =>
   request.delete({ url: `/ai/conversations/${id}`, handleErrorLocally: true })
 

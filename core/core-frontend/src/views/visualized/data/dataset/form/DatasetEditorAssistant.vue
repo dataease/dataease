@@ -24,6 +24,7 @@ import {
 } from '@/api/aiConversationDelivery'
 import { aiFailureKey } from '@/api/aiService'
 import {
+  cancelConversationOpening,
   checkSqlApplication,
   closeConversation,
   getAiAvailability,
@@ -133,6 +134,7 @@ const connecting = ref(false)
 const disconnected = ref(false)
 const submissionUnknown = ref(false)
 const openingInterrupted = ref(false)
+let cancelOpening: (() => void) | undefined
 let restorePendingInput: (() => void) | undefined
 let recoveryTimer: number | undefined
 let connection: ReturnType<typeof createEditorConnection> | undefined
@@ -160,11 +162,11 @@ async function replayOperation<T>(operation: () => Promise<T>, current: () => bo
     }
   }
 }
-const close = (id: string, owner = identityScope()) => {
+const release = (owner: string, operation: () => Promise<unknown>) => {
   const sameOwner = () => owner === identityScope()
-  if (sameOwner())
-    void replayOperation(() => closeConversation(id), sameOwner).catch(() => undefined)
+  if (sameOwner()) void replayOperation(operation, sameOwner).catch(() => undefined)
 }
+const close = (id: string, owner: string) => release(owner, () => closeConversation(id))
 const releaseConnection = () => {
   connection?.close()
   connection = undefined
@@ -189,6 +191,8 @@ const endSession = (keepHistory: boolean) => {
   version++
   // A delayed open for the old editorId must never retire the new conversation on the server.
   editorId = uuid.v4()
+  cancelOpening?.()
+  cancelOpening = undefined
   request?.abort()
   request = undefined
   releaseConnection()
@@ -901,15 +905,22 @@ const send = async () => {
     // Opening may already have advanced the editor context. Recover that context
     // by openKey, but let the author send the restored draft explicitly.
     const open = async () => {
-      for (;;) {
-        try {
-          return await openConversation(opening)
-        } catch (error) {
-          if (!active() || !uncertainResponse(error)) throw error
-          restorePendingInput?.()
-          await new Promise(resolve => window.setTimeout(resolve, 1500))
-          if (!active()) throw error
+      const key = opening.openKey
+      const cancel = () => release(owner, () => cancelConversationOpening(key))
+      cancelOpening = cancel
+      try {
+        for (;;) {
+          try {
+            return await openConversation(opening)
+          } catch (error) {
+            if (!active() || !uncertainResponse(error)) throw error
+            restorePendingInput?.()
+            await new Promise(resolve => window.setTimeout(resolve, 1500))
+            if (!active()) throw error
+          }
         }
+      } finally {
+        if (cancelOpening === cancel) cancelOpening = undefined
       }
     }
     let session: AiConversationSession

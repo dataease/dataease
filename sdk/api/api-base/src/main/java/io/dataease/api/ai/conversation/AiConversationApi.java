@@ -18,5 +18,6 @@ public interface AiConversationApi {
     @GetMapping("/{id}/executions/{execution}/tools/{sequence}") Tool toolDetail(@PathVariable String id, @PathVariable String execution, @PathVariable long sequence);
     @PostMapping("/{id}/executions/{execution}/stop") Events stop(@PathVariable String id, @PathVariable String execution);
     @PostMapping("/{id}/executions/{execution}/check-application") Result checkApplication(@PathVariable String id, @PathVariable String execution, @Valid @RequestBody Application request);
+    @DeleteMapping("/openings/{openKey}") void cancelOpening(@PathVariable String openKey);
     @DeleteMapping("/{id}") void close(@PathVariable String id);
 }
