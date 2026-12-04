@@ -345,6 +345,13 @@ export default {
     feature_calc: '计算字段助手',
     feature_sql_demo: 'SQL 助手演示'
   },
+  ai_audit_diagnostic: {
+    number: '排查编号',
+    placeholder: '输入执行编号或请求编号',
+    lookup: '按编号查找',
+    failed: '编号查询失败，请重试。',
+    unavailable: '没有可查看的记录'
+  },
   ai_service: {
     failure_task_queue_full: '后台任务队列已满，请稍后重试。',
     failure_task_user_queue_full: '您的后台等待任务已达上限，请在任务开始或取消后重试。',

@@ -345,6 +345,13 @@ export default {
     feature_calc: '計算欄位助手',
     feature_sql_demo: 'SQL 助手示範'
   },
+  ai_audit_diagnostic: {
+    number: '排查編號',
+    placeholder: '輸入執行編號或請求編號',
+    lookup: '按編號查找',
+    failed: '編號查詢失敗，請重試。',
+    unavailable: '沒有可查看的記錄'
+  },
   ai_service: {
     failure_task_queue_full: '後台任務佇列已滿，請稍後重試。',
     failure_task_user_queue_full: '您的後台等待任務已達上限，請在任務開始或取消後重試。',

@@ -60,9 +60,24 @@ public class AiRetentionCleanup {
                     .setParameter("id", row.getAttemptId()).setMaxResults(1).getResultList().isEmpty()) return;
             if (em.find(CoreAiAuditRetired.class, id) == null) { var retired = new CoreAiAuditRetired(); retired.setId(id); em.persist(retired); }
             // Children before parent in one transaction; a tombstone stops late entries and gap repair.
+            em.createQuery("delete from CoreAiAuditRequest r where r.executionId=:id").setParameter("id", id).executeUpdate();
             em.createQuery("delete from CoreAiAuditEntry e where e.executionId=:id").setParameter("id", id).executeUpdate();
             em.remove(row); em.flush(); em.clear();
         });
+        removeUnlinkedRequests(now);
+    }
+    private void removeUnlinkedRequests(long now) {
+        // A request may be accepted before a worker captures evidence. Only sweep settled orphan associations.
+        String orphan = "r.createdAt<=:before and not exists (select e.id from CoreAiAuditExecution e "
+                + "where e.id=r.executionId or (e.taskId=r.taskId and e.attemptId=r.attemptId)) "
+                + "and not exists (select a.id from CoreAiTaskAttempt a where str(a.id)=r.attemptId "
+                + "and a.status not in " + ENDED + ")";
+        long before = now - java.util.concurrent.TimeUnit.DAYS.toMillis(1);
+        var ids = em.createQuery("select r.id from CoreAiAuditRequest r where " + orphan + " order by r.createdAt, r.id", String.class)
+                .setParameter("before", before).setMaxResults(100).getResultList();
+        if (!ids.isEmpty()) tx.executeWithoutResult(status ->
+                em.createQuery("delete from CoreAiAuditRequest r where r.id in :ids and " + orphan)
+                        .setParameter("ids", ids).setParameter("before", before).executeUpdate());
     }
     private void recoverAudits(long now) {
         // A terminal background attempt is authoritative. Other executions are bounded by their frozen deadline.

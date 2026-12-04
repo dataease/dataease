@@ -128,6 +128,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                             return null;
                         });
                 var capture = audit == null ? null : auditSession(context, new ModelSnapshot(model.getId(), model.getConfigRevision(), model.getCredentialRevision(), model.getModelIdentifier()), s.getRevision(), null, s.getAuditRetentionDays());
+                if (capture != null && !context.background()) capture.acceptRequest();
                 try {
                     ChatResponse response = context.snapshot() != null
                             ? transport.call(connection, admissionSettings, finalPrompt, context.background(), deadline, recheck, capture, true)
@@ -144,6 +145,14 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             @Override public ChatOptions getDefaultOptions() { return ChatOptions.builder().build(); }
         };
     }
+    public void recordExecutionRequest(String executionId) {
+        if (audit != null) audit.recordRequest(executionId, null, null);
+    }
+
+    public void recordTaskRequest(Long taskId, Long attemptId) {
+        if (audit != null) audit.recordRequest(null, taskId.toString(), attemptId == null ? null : attemptId.toString());
+    }
+
     private AiAuditManage.Session auditSession(Context context, ModelSnapshot model, Long settingsRevision, AiRecovery recovery, int retentionDays) {
         return audit.session(context, model, settingsRevision, recovery, feature(context.feature()).auditReference(context), retentionDays);
     }

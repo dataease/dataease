@@ -153,9 +153,16 @@ public final class AuditRegression {
             };
             var audit = new AiAuditManage(em, auditManager, auditAccess, auditJson);
             var migration = new io.dataease.listener.sql.AiAuditInit(jdbc, factory, em, manager); migration.execute(); migration.execute();
+            var tasks = new io.dataease.ai.engine.task.AiTaskManage(em, manager,
+                    beans.getBeanProvider(AiConversationScene.class), beans.getBeanProvider(AiRuntimeManage.class), access, json);
+            beans.addBean("tasks", tasks);
             var runtime = new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), configuration, policies, keys, transport, json, access, audit);
             beans.addBean("runtime", runtime);
-            var mvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(conversations), new io.dataease.ai.server.AiAuditServer(audit), new io.dataease.ai.server.AiConfigurationServer(configuration,null)).build();
+            var mvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(conversations),
+                            new io.dataease.ai.server.AiAuditServer(audit), new io.dataease.ai.server.AiConfigurationServer(configuration, null),
+                            new io.dataease.ai.server.AiTaskServer(tasks))
+                    .setControllerAdvice(new io.dataease.exception.GlobalExceptionHandler())
+                    .addFilters(new io.dataease.filter.RequestIdFilter(), new io.dataease.ai.audit.AiDiagnosticRequest()).build();
             var retention = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
             retention.put("expectedVersion",retention.path("rowVersion").asLong()); retention.putObject("retention").put("auditDays",45).put("deliveryDays",7);
             if (mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(retention))).andReturn().getResponse().getStatus() != 200) throw new AssertionError("configured audit retention through public settings API");
@@ -262,6 +269,7 @@ public final class AuditRegression {
             if (!pageOfExecutions.path("items").findValuesAsText("executionId").contains(execution)
                     || pageOfExecutions.toString().contains("audit-question"))
                 throw new AssertionError("Recent audit list must contain the actual attempt without request evidence: " + pageOfExecutions);
+            assertDiagnosticMatch(mvc, json, execution, execution);
             var summary = json.readTree(mvc.perform(get("/ai/audit/" + execution + "/summary")).andReturn().getResponse().getContentAsString());
             if (!execution.equals(summary.path("executionId").asText()) || !"COMPLETED".equals(summary.path("status").asText())
                     || !"sql:11@v1".equals(summary.path("resourceReference").asText()) || !summary.path("entries").isMissingNode())
@@ -282,8 +290,20 @@ public final class AuditRegression {
             if (mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(on))).andReturn().getResponse().getStatus() != 200) throw new AssertionError("public AI reopen accepted");
 
             mode.set("partial");
-            var partial = json.readTree(mvc.perform(post("/ai/conversations/capabilities/sql.assist").contentType("application/json")
-                    .content("{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"audit-partial\",\"sql\":\"select 1\",\"text\":\"partial-question\"}")).andReturn().getResponse().getContentAsString());
+            var prefixed = MockMvcBuilders.standaloneSetup(new AiConversationServer(conversations))
+                    .setCustomHandlerMapping(() -> {
+                        var mapping = new org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping();
+                        mapping.setPathPrefixes(Map.of("/de2api", type -> true));
+                        return mapping;
+                    })
+                    .addFilters(new io.dataease.filter.RequestIdFilter(), new io.dataease.ai.audit.AiDiagnosticRequest()).build();
+            String suppliedId = "1234567890abcdef1234567890abcdef";
+            var partialResponse = prefixed.perform(post("/de2api/ai/conversations/capabilities/sql.assist")
+                    .header("X-DE-Request-ID", suppliedId).contentType("application/json")
+                    .content("{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"audit-partial\",\"sql\":\"select 1\",\"text\":\"partial-question\"}")).andReturn().getResponse();
+            var partial = json.readTree(partialResponse.getContentAsString());
+            String diagnosticId = partialResponse.getHeader("X-DE-Request-ID");
+            requireIssuedId(diagnosticId, suppliedId);
             String partialId = partial.path("executionId").asText();
             for (int index = 0; index < 200; index++) {
                 var progress = json.readTree(mvc.perform(get("/ai/conversations/" + partial.path("sessionId").asText() + "/executions/" + partialId + "/events").param("after", "0")).andReturn().getResponse().getContentAsString());
@@ -296,22 +316,45 @@ public final class AuditRegression {
                 if (index == 199) throw new AssertionError("failed partial audit never completed");
                 Thread.sleep(20);
             }
+            assertDiagnosticMatch(mvc, json, partialId, partialId);
+            assertDiagnosticMatch(mvc, json, diagnosticId, partialId);
+            assertDiagnosticMatch(mvc, json, suppliedId, null);
             decision.set(null); denied(mvc, "/ai/audit/" + execution);
             decision.set(false); denied(mvc, "/ai/audit/" + execution);
+            assertDiagnosticMatch(mvc, json, diagnosticId, null);
             decision.set(true);
             if (checkedTarget.get() != null) throw new AssertionError("audit authorization uses persisted global scope");
             mode.set("normal");
             String manualRetryPath = "/ai/conversations/" + partial.path("sessionId").asText() + "/executions/" + partialId + "/retry";
             byte[] manualRetryBody = json.writeValueAsBytes(Map.of("retryKey", "audit-manual-retry", "expectedAttemptId", partial.path("attemptId").asText()));
-            var repeated = json.readTree(mvc.perform(post(manualRetryPath).contentType("application/json").content(manualRetryBody)).andReturn().getResponse().getContentAsString());
-            var replay = json.readTree(mvc.perform(post(manualRetryPath).contentType("application/json").content(manualRetryBody)).andReturn().getResponse().getContentAsString());
+            var retriedResponse = mvc.perform(post(manualRetryPath).contentType("application/json").content(manualRetryBody))
+                    .andReturn().getResponse();
+            var replayResponse = mvc.perform(post(manualRetryPath).contentType("application/json").content(manualRetryBody))
+                    .andReturn().getResponse();
+            var repeated = json.readTree(retriedResponse.getContentAsString());
+            var replay = json.readTree(replayResponse.getContentAsString());
+            String retryDiagnosticId = retriedResponse.getHeader("X-DE-Request-ID");
+            requireIssuedId(retryDiagnosticId, diagnosticId);
+            var refused = mvc.perform(post(manualRetryPath).header("X-DE-Request-ID", diagnosticId)
+                    .header("X-DE-Error-Contract", "2").contentType("application/json")
+                    .content(json.writeValueAsBytes(Map.of("retryKey", "audit-stale-retry", "expectedAttemptId", partial.path("attemptId").asText()))))
+                    .andReturn().getResponse();
+            String refusedId = refused.getHeader("X-DE-Request-ID");
+            requireIssuedId(refusedId, diagnosticId);
+            if (refused.getStatus() != 409 || !refusedId.equals(json.readTree(refused.getContentAsString()).path("requestId").asText()))
+                throw new AssertionError("A rejected retry echoes the server-issued request ID through the public error contract");
             await(mvc, json, repeated, "COMPLETED");
             var attemptIds = json.readTree(mvc.perform(get("/ai/audit")).andReturn().getResponse().getContentAsString()).path("items").findValuesAsText("executionId");
             String repeatedId = repeated.path("executionId").asText();
             if (partialId.equals(repeatedId) || !repeated.path("executionId").equals(replay.path("executionId"))
                     || Collections.frequency(attemptIds, partialId) != 1 || Collections.frequency(attemptIds, repeatedId) != 1)
                 throw new AssertionError("Manual retry adds one audit row and idempotent replay preserves its execution");
-            System.out.println("PASS AI audit distinguishes a manual retry and its idempotent replay through HTTP");
+            assertDiagnosticMatch(mvc, json, retryDiagnosticId, repeatedId);
+            assertDiagnosticMatch(mvc, json, replayResponse.getHeader("X-DE-Request-ID"), repeatedId);
+            assertDiagnosticMatch(mvc, json, refusedId, null);
+            assertDiagnosticMatch(mvc, json, diagnosticId, partialId);
+            System.out.println("PASS AI audit resolves a failed assistant execution and successful manual retry, including replay, and never maps a refused retry to its source");
+
             failures.set(1); mode.set("tool");
             var retry = invoke(mvc, json, "audit-retry"); await(mvc, json, retry, "COMPLETED");
             var retried = json.readTree(mvc.perform(get("/ai/audit/" + retry.path("executionId").asText())).andReturn().getResponse().getContentAsString());
@@ -375,13 +418,24 @@ public final class AuditRegression {
             var measuredSummary = json.readTree(mvc.perform(get("/ai/audit/" + measured.path("executionId").asText() + "/summary")).andReturn().getResponse().getContentAsString());
             if (!"COMPLETE".equals(measuredSummary.at("/tokenUsage/coverage").asText()) || measuredSummary.at("/tokenUsage/totalTokens").asLong(-1) != 10)
                 throw new AssertionError("complete usage reflects actual provider total");
+            var measuredLookup = json.readTree(mvc.perform(get("/ai/audit/lookup").param("number", measured.path("executionId").asText()))
+                    .andReturn().getResponse().getContentAsString());
+            if (measuredLookup.size() != 1 || !measuredSummary.path("tokenUsage").equals(measuredLookup.at("/0/tokenUsage")))
+                throw new AssertionError("diagnostic lookup and execution summary expose the same retained usage");
             mode.set("invalid-json");
             var invalid = invoke(mvc, json, "audit-invalid-protocol"); await(mvc, json, invalid, "FAILED");
             var invalidAudit = json.readTree(mvc.perform(get("/ai/audit/" + invalid.path("executionId").asText())).andReturn().getResponse().getContentAsString());
             if (!invalidAudit.toString().contains("invalid-private-payload") || invalidAudit.toString().contains("synthetic-audit-secret")) throw new AssertionError("invalid upstream protocol body is preserved safely as incomplete evidence");
 
+            verifySynchronousDiagnostic(mvc, json);
             verifyAuditPage(mvc, json, jdbc, decision, restriction);
             verifyEvidencePages(mvc, json, jdbc, restriction);
+            try {
+                verifyBackgroundDiagnostics(mvc, json, mode, tasks, jdbc,
+                        new io.dataease.ai.retention.AiRetentionCleanup(em, manager));
+            } finally {
+                tasks.destroy();
+            }
             mode.set("normal");
             jdbc.execute("drop table core_ai_audit_entry");
             var degraded = invoke(mvc, json, "audit-degraded"); await(mvc, json, degraded, "COMPLETED");
@@ -456,6 +510,12 @@ public final class AuditRegression {
         if (recent.path("items").findValuesAsText("executionId").stream().anyMatch(id -> id.startsWith("audit-page-")))
             throw new AssertionError("Default week includes an older execution: " + recent);
 
+        assertDiagnosticMatch(mvc, json, "audit-page-a", "audit-page-a");
+        assertDiagnosticMatch(mvc, json, "audit-page", null);
+        assertDiagnosticMatch(mvc, json, "audit-page-other", null);
+        assertDiagnosticMatch(mvc, json, "audit-page-expired", null);
+        assertDiagnosticMatch(mvc, json, "audit-page-unknown", null);
+
         for (int page = 1; page <= 2; page++) {
             var response = mvc.perform(get("/ai/audit").param("page", String.valueOf(page)).param("pageSize", "1")
                     .param("startedFrom", String.valueOf(old)).param("startedBefore", String.valueOf(old + 1))).andReturn().getResponse();
@@ -468,6 +528,7 @@ public final class AuditRegression {
         denied(mvc, "/ai/audit/audit-page-expired/summary");
         restriction.set(Set.of());
         denied(mvc, "/ai/audit/audit-page-a/summary");
+        assertDiagnosticMatch(mvc, json, "audit-page-a", null);
         var revoked = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(old))
                 .param("startedBefore", String.valueOf(old + 1))).andReturn().getResponse().getContentAsString());
         if (revoked.path("total").asLong(-1) != 0 || !revoked.path("items").isEmpty())
@@ -477,6 +538,95 @@ public final class AuditRegression {
         decision.set(true);
         restriction.set(null);
         System.out.println("PASS AI audit dates, stable pagination, scope, revocation and retention through HTTP");
+    }
+    private static void verifySynchronousDiagnostic(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json) throws Exception {
+        var opened = mvc.perform(post("/ai/conversations").contentType("application/json")
+                .content(json.writeValueAsBytes(Map.of("scene", "sql", "resourceId", "11", "editorId", "diag-sync", "sql", "select 1"))))
+                .andReturn().getResponse();
+        var session = json.readTree(opened.getContentAsString());
+        String sessionPath = "/ai/conversations/" + session.path("sessionId").asText();
+        String question = "fixture synchronous request failure";
+        var failed = mvc.perform(post(sessionPath + "/turns").header("X-DE-Error-Contract", "2")
+                .contentType("application/json").content(json.writeValueAsBytes(
+                        Map.of("contextVersion", session.path("contextVersion").asText(), "text", question))))
+                .andReturn().getResponse();
+        String id = json.readTree(failed.getContentAsString()).path("requestId").asText();
+        requireIssuedId(id, null);
+        if (failed.getStatus() < 400 || !id.equals(failed.getHeader("X-DE-Request-ID")))
+            throw new AssertionError("The public assistant error must display the issued diagnostic ID");
+        var matches = json.readTree(mvc.perform(get("/ai/audit/lookup").param("number", id)).andReturn().getResponse().getContentAsString());
+        if (!matches.isArray() || matches.size() != 1 || !"FAILED".equals(matches.at("/0/status").asText()))
+            throw new AssertionError("The assistant error ID must resolve its actual failed execution");
+        String execution = matches.at("/0/executionId").asText();
+        var detail = json.readTree(mvc.perform(get("/ai/audit/" + execution)).andReturn().getResponse().getContentAsString());
+        if (!detail.at("/entries/0/requestBody").asText().contains(question))
+            throw new AssertionError("The ID must lead to the recorded model request associated with that error");
+        mvc.perform(delete(sessionPath));
+        System.out.println("PASS AI audit resolves a real assistant HTTP error number to the model step captured for that request");
+    }
+
+    private static void verifyBackgroundDiagnostics(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
+            java.util.concurrent.atomic.AtomicReference<String> mode, io.dataease.ai.engine.task.AiTaskManage tasks,
+            JdbcTemplate jdbc, io.dataease.ai.retention.AiRetentionCleanup cleanup) throws Exception {
+        mode.set("partial");
+        var submitted = mvc.perform(post("/ai/tasks").contentType("application/json")
+                .content(json.writeValueAsBytes(Map.of("capability", "sql.assist", "scene", "sql", "resourceId", "11",
+                        "editorId", "background-diagnostics", "submissionKey", "background-diagnostics", "text", "failed first"))))
+                .andReturn().getResponse();
+        var task = json.readTree(submitted.getContentAsString());
+        String originalReceipt = submitted.getHeader("X-DE-Request-ID");
+        requireIssuedId(originalReceipt, null);
+        if (!"QUEUED".equals(task.path("status").asText())) throw new AssertionError("The background request must first be queued");
+        assertDiagnosticMatch(mvc, json, originalReceipt, null);
+        tasks.start();
+        String path = "/ai/tasks/" + task.path("taskId").asText();
+        var original = awaitTask(mvc, json, path, "FAILED");
+        String originalExecution = original.path("executionId").asText();
+        assertDiagnosticMatch(mvc, json, originalReceipt, originalExecution);
+
+        mode.set("normal");
+        var retry = mvc.perform(post(path + "/retry").contentType("application/json").content(json.writeValueAsBytes(
+                Map.of("retryKey", "background-diagnostics-retry", "expectedAttemptId", original.path("attemptId").asText()))))
+                .andReturn().getResponse();
+        String retryReceipt = retry.getHeader("X-DE-Request-ID");
+        requireIssuedId(retryReceipt, originalReceipt);
+        var next = awaitTask(mvc, json, path, "COMPLETED");
+        String nextExecution = next.path("executionId").asText();
+        if (nextExecution.isBlank() || nextExecution.equals(originalExecution)) throw new AssertionError("A task retry needs its own execution");
+        assertDiagnosticMatch(mvc, json, retryReceipt, nextExecution);
+        long expired = System.currentTimeMillis() - 1;
+        jdbc.update("update core_ai_task_attempt set delivery_expires_at=? where id=?", expired, original.path("attemptId").asLong());
+        cleanup.clean();
+        assertDiagnosticMatch(mvc, json, originalReceipt, originalExecution);
+        jdbc.update("update core_ai_audit_execution set retention_expires_at=? where id=?", expired, originalExecution);
+        assertDiagnosticMatch(mvc, json, originalReceipt, null);
+        cleanup.clean();
+        assertDiagnosticMatch(mvc, json, retryReceipt, nextExecution);
+        System.out.println("PASS AI background request ID follows the admitted attempt through delivery expiry and stops resolving at audit expiry");
+    }
+
+    private static com.fasterxml.jackson.databind.JsonNode awaitTask(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
+            String path, String status) throws Exception {
+        for (int attempt = 0; attempt < 300; attempt++) {
+            var result = json.readTree(mvc.perform(get(path)).andReturn().getResponse().getContentAsString());
+            if (status.equals(result.path("status").asText())) return result;
+            Thread.sleep(20);
+        }
+        throw new AssertionError("Background task did not reach " + status);
+    }
+
+    private static void requireIssuedId(String id, String supplied) {
+        if (id == null || !id.matches("[0-9a-f]{32}") || id.equals(supplied))
+            throw new AssertionError("AI HTTP requests use a new server-issued ID");
+    }
+
+    private static void assertDiagnosticMatch(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
+            String number, String expectedExecution) throws Exception {
+        var response = mvc.perform(get("/ai/audit/lookup").param("number", number)).andReturn().getResponse();
+        var result = json.readTree(response.getContentAsString());
+        if (response.getStatus() != 200 || !result.isArray()
+                || !result.findValuesAsText("executionId").equals(expectedExecution == null ? List.of() : List.of(expectedExecution)))
+            throw new AssertionError("Diagnostic ID must resolve only its retained and authorized execution: " + result);
     }
     private static void insertExecution(JdbcTemplate jdbc, String execution, Long organization, long start, long expires) {
         jdbc.update("insert into core_ai_audit_execution (id,organization_id,started_at,finished_at,retention_expires_at,status,last_sequence) values (?,?,?,?,?,'COMPLETED',0)",
