@@ -151,7 +151,10 @@ public final class ConversationSocketRegression {
                     var frame = (JsonNode) body;
                     if (frame.has("subscription")) binding.set(frame.path("subscription").asText());
                     if (acknowledge && ("RUNNING".equals(frame.path("status").asText()) || frame.path("heartbeat").asBoolean()))
-                        socket.send("/app/ai/conversation/received", Map.of("subscription", binding.get()));
+                        synchronized (socket) {
+                            if (socket.isConnected())
+                                socket.send("/app/ai/conversation/received", Map.of("subscription", binding.get()));
+                        }
                     messages.add(frame);
                 }
             });
@@ -159,7 +162,12 @@ public final class ConversationSocketRegression {
             if (ready == null || !ready.hasNonNull("subscription")) throw new AssertionError("the originating tab must receive its private binding challenge");
             return new Tab(socket, messages, ready.path("subscription").asText());
         }
-        public void close() { if (socket.isConnected()) socket.disconnect(); }
+        public void close() {
+            // Tomcat's client cannot write a disconnect concurrently with a heartbeat receipt.
+            synchronized (socket) {
+                if (socket.isConnected()) socket.disconnect();
+            }
+        }
         void bind(String session, String editor, boolean allowed) throws Exception {
             post(session + "/subscriptions", Map.of("subscription", challenge, "editorId", editor), allowed);
         }
@@ -319,6 +327,59 @@ public final class ConversationSocketRegression {
         var request = HttpRequest.newBuilder(URI.create(run.session)).header("X-Test-Identity", "writer").DELETE().build();
         if (HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding()).statusCode() != 200)
             throw new AssertionError("editor close must retire its context");
+    }
+
+    private static void reconcile(EditorHttp http, String base, int port, WebSocketStompClient client,
+                                  AtomicLong clock, List<JsonNode> modelRequests, String scene,
+                                  java.util.concurrent.atomic.AtomicReference<CountDownLatch> release) throws Exception {
+        int before = modelRequests.size();
+        var opened = http.ok("POST", base, Map.of("scene", scene, "resourceId", "11", "editorId", scene));
+        String session = base + "/" + opened.path("sessionId").asText();
+        String path = session + "/executions";
+        String version = opened.path("contextVersion").asText();
+        var question = Map.of("contextVersion", version, "text", "hold beyond grace", "submissionKey", "question-" + scene);
+        release.set(new CountDownLatch(1));
+        try (var original = Tab.editor(port, client, "writer");
+             var restored = Tab.editor(port, client, "writer")) {
+            original.bind(session, scene, true);
+            var start = new HashMap<>(question);
+            start.put("subscription", original.challenge);
+            var run = http.ok("POST", path, start);
+            String first = path + "/" + run.path("executionId").asText();
+            restored.bind(session, scene, true);
+            start.put("submissionKey", "late-" + scene);
+            var late = http.request("POST", path, start, "writer", null);
+            if (late.statusCode() != 409 || !late.body().contains("i18n_ai_editor_disconnected"))
+                throw new AssertionError("the superseded binding must exclude late admission");
+            if (!http.ok("POST", path, question).path("executionId").equals(run.path("executionId")))
+                throw new AssertionError("same-key lookup without a binding must return the accepted question");
+            try (var delivery = Tab.open(port, client, "writer")) {
+                bindAndRead(new Accepted(session, first, scene, version), delivery, 0);
+            }
+            http.ok("POST", first + "/stop", null);
+            release.get().countDown();
+            var retry = Map.of("expectedAttemptId", run.path("attemptId").asText(), "retryKey", "retry-" + scene);
+            var retryStart = new HashMap<>(retry);
+            retryStart.put("subscription", restored.challenge);
+            var accepted = http.ok("POST", first + "/retry", retryStart);
+            disconnect(http, restored, session, scene);
+            clock.addAndGet(299_999);
+            var found = http.ok("POST", first + "/retry", retry);
+            String retried = path + "/" + found.path("executionId").asText();
+            if (!found.path("executionId").equals(accepted.path("executionId"))
+                    || !found.path("attemptId").equals(accepted.path("attemptId"))
+                    || !"星河继续".equals(http.finish(retried).at("/result/text").asText())
+                    || modelRequests.size() - before != 2)
+                throw new AssertionError("HTTP must recover the original retry, with one model call per explicit submission");
+            clock.incrementAndGet();
+            var expired = http.request("GET", retried + "/events?after=0", null, "writer", null);
+            if (expired.statusCode() != 404 || !expired.body().contains("i18n_ai_editor_ended"))
+                throw new AssertionError("neither lookup nor cursor reads extend the editor lifetime");
+        } finally {
+            release.get().countDown();
+            http.ok("DELETE", session, null);
+        }
+        System.out.println("PASS " + scene + " same-key question and retry, late admission excluded, HTTP recovery without renewal");
     }
 
     private static void grace(String base, int port, WebSocketStompClient client, AtomicLong clock, List<JsonNode> modelRequests,
@@ -683,6 +744,8 @@ public final class ConversationSocketRegression {
                 close(current);
                 System.out.println("PASS stable numbered tool states over STOMP and a status-only follow-up over HTTP");
             } finally { modelMode.accept("normal"); }
+            for (String scene : List.of("dataset-sql", "dataset-calc-field"))
+                reconcile(http, base, service.getPort(), client, editorMillis, modelRequests, scene, release);
             grace(base, service.getPort(), client, editorMillis, modelRequests, release);
             changedScope(base, service.getPort(), client, modelRequests, release);
             crossNode(base, service.getPort(), client, modelRequests, release);
