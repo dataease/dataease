@@ -36,10 +36,10 @@ const fields = computed(() => {
     { key: 'finished_at', value: formatTime(row.finishedAt) },
     { key: 'duration', value: formatDuration(row) },
     { key: 'tokens', value: formatTokenUsage(row.tokenUsage) },
-    { key: 'actor', value: row.actorId },
-    { key: 'workspace', value: row.organizationId },
+    { key: 'actor', value: row.actorName ?? row.actorAccount ?? row.actorId },
+    { key: 'workspace', value: row.organizationName ?? row.organizationId },
     { key: 'feature', value: featureLabel(row) },
-    { key: 'resource', value: row.resourceReference },
+    { key: 'resource', value: row.resourceName ?? row.resourceId ?? row.resourceReference },
     { key: 'model', value: row.modelIdentifier ?? row.modelId },
     { key: 'task_id', value: row.taskId },
     { key: 'attempt_number', value: row.attemptNumber }
