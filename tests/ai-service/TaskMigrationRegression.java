@@ -48,7 +48,7 @@ public final class TaskMigrationRegression {
         upgrade("2.54");
         upgrade("2.55");
         upgrade("2.56");
-        System.out.println("PASS dev-v3 and legacy AI upgrades through 2.62, collision protection, retry and repeat startup");
+        System.out.println("PASS dev-v3 and legacy AI upgrades including audit 2.65/2.66, collision protection, retry and repeat startup");
     }
 
     private static void upgrade(String installedVersion) {
@@ -59,7 +59,9 @@ public final class TaskMigrationRegression {
                 .addAnnotatedClass(CoreAiTask.class)
                 .addAnnotatedClass(CoreAiTaskAttempt.class)
                 .addAnnotatedClass(CoreAiTaskNode.class)
-                .addAnnotatedClass(CoreAiAuditRetired.class).addAnnotatedClass(CoreAiAuditExecution.class).addAnnotatedClass(CoreAiAuditEntry.class).addAnnotatedClass(CoreAiTaskSchedule.class).addAnnotatedClass(CoreAiTaskResource.class).addAnnotatedClass(CoreAiSetting.class).addAnnotatedClass(CoreAiModel.class).addAnnotatedClass(CoreAiOrgPolicy.class)
+                .addAnnotatedClass(CoreAiAuditRetired.class).addAnnotatedClass(CoreAiAuditExecution.class).addAnnotatedClass(CoreAiAuditEntry.class)
+                .addAnnotatedClass(CoreAiAuditRequest.class).addAnnotatedClass(CoreAiTaskSchedule.class).addAnnotatedClass(CoreAiTaskResource.class)
+                .addAnnotatedClass(CoreAiSetting.class).addAnnotatedClass(CoreAiModel.class).addAnnotatedClass(CoreAiOrgPolicy.class)
                 .setProperty("hibernate.connection.url", url)
                 .setProperty("hibernate.connection.driver_class", "org.h2.Driver")
                 .setProperty("hibernate.connection.username", "sa")
@@ -102,6 +104,7 @@ public final class TaskMigrationRegression {
             beans.registerSingleton("versions", repository.getObject());
             // Register out of order so production startup must sort by migration version.
             beans.registerSingleton("auditEvidence", new io.dataease.listener.sql.AiAuditEvidenceInit(jdbc, factory));
+            beans.registerSingleton("auditRequest", new io.dataease.listener.sql.AiAuditRequestInit(jdbc, factory, em, manager));
             beans.registerSingleton("auditRecovery", new io.dataease.listener.sql.AiAuditRecoveryInit(jdbc, factory));
             beans.registerSingleton("usageEpoch", new io.dataease.listener.sql.AiUsageEpochInit(jdbc, factory));
             beans.registerSingleton("retention", new io.dataease.listener.sql.AiRetentionInit(jdbc, factory, em, manager));
@@ -155,6 +158,7 @@ public final class TaskMigrationRegression {
             var expected = new ArrayList<String>();
             expected.add(failedMenu ? "2.44" : installedVersion);
             for (int minor = 45; minor <= 62; minor++) expected.add("2." + minor);
+            expected.addAll(List.of("2.65", "2.66"));
             if (hasLegacyAi && (jdbc.queryForObject("select deadline from core_ai_audit_execution where id='legacy-audit'", Long.class) != 301000
                     || jdbc.queryForObject("select retention_days from core_ai_audit_execution where id='legacy-audit'", Integer.class) != 30))
                 throw new AssertionError("startup must apply 2.58 audit recovery after retention settings exist");
@@ -177,6 +181,8 @@ public final class TaskMigrationRegression {
             if (jdbc.queryForObject("select audit_retention_days from core_ai_setting where id=1", Integer.class) != 30
                     || jdbc.queryForObject("select delivery_retention_days from core_ai_setting where id=1", Integer.class) != 7) throw new AssertionError("retention defaults unavailable after ordered startup");
             jdbc.queryForObject("select count(*) from core_ai_audit_retired", Long.class);
+            jdbc.queryForObject("select count(*) from core_ai_audit_request", Long.class);
+            jdbc.queryForObject("select count(capture_truncated) from core_ai_audit_entry", Long.class);
             jdbc.queryForObject("select count(delivery_purged_at) from core_ai_task_attempt", Long.class);
             if (jdbc.queryForObject("select max_model_requests from core_ai_setting where id=1", Integer.class) != 12)
                 throw new AssertionError("fresh and upgraded configurations must allow 12 model requests");

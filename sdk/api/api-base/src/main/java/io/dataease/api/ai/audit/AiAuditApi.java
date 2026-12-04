@@ -10,8 +10,22 @@ import java.util.List;
 @RequestMapping("/ai/audit")
 public interface AiAuditApi {
     /** One-based page and exclusive upper timestamp bound, in epoch milliseconds. */
-    record Search(Integer page, Integer pageSize, Long startedFrom, Long startedBefore) { }
-    record Page(List<Summary> items, long total, int page, int pageSize) { }
+    record Search(Integer page, Integer pageSize, Long startedFrom, Long startedBefore,
+            String actorName, String actorAccount, String resourceName, String resourceId,
+            String organizationId, String feature, String modelId, String status,
+            String sortBy, String sortDirection) {
+        public Search(Integer page, Integer pageSize, Long startedFrom, Long startedBefore) {
+            this(page, pageSize, startedFrom, startedBefore, null, null, null, null,
+                    null, null, null, null, null, null);
+        }
+    }
+    record Option(String id, String label) { }
+    record FilterOptions(List<Option> organizations, List<String> features, List<Option> models, List<String> statuses) { }
+    record Page(List<Summary> items, long total, int page, int pageSize, FilterOptions options) {
+        public Page(List<Summary> items, long total, int page, int pageSize) {
+            this(items, total, page, pageSize, new FilterOptions(List.of(), List.of(), List.of(), List.of()));
+        }
+    }
     record Summary(String executionId, String taskId, String attemptId, String sourceAttemptId, Integer attemptNumber,
             @JsonSerialize(using = ToStringSerializer.class) Long actorId,
             @JsonSerialize(using = ToStringSerializer.class) Long organizationId,
@@ -20,7 +34,20 @@ public interface AiAuditApi {
             @JsonSerialize(using = ToStringSerializer.class) Long modelId,
             Long modelRevision, Long credentialRevision, Long settingRevision, String modelIdentifier,
             Long startedAt, Long finishedAt, Long retentionExpiresAt, String status,
-            Boolean incomplete, Long gapCount, Integer lastSequence, Long durationMillis, TokenUsage tokenUsage) { }
+            Boolean incomplete, Long gapCount, Integer lastSequence,
+            String actorName, String actorAccount, String organizationName, String resourceId, String resourceName,
+            Long durationMillis, TokenUsage tokenUsage) {
+        public Summary(String executionId, String taskId, String attemptId, String sourceAttemptId, Integer attemptNumber,
+                Long actorId, Long organizationId, Long proxyOrganizationId, String feature, String resourceReference,
+                String deploymentMode, Long modelId, Long modelRevision, Long credentialRevision, Long settingRevision,
+                String modelIdentifier, Long startedAt, Long finishedAt, Long retentionExpiresAt, String status,
+                Boolean incomplete, Long gapCount, Integer lastSequence) {
+            this(executionId, taskId, attemptId, sourceAttemptId, attemptNumber, actorId, organizationId,
+                    proxyOrganizationId, feature, resourceReference, deploymentMode, modelId, modelRevision,
+                    credentialRevision, settingRevision, modelIdentifier, startedAt, finishedAt, retentionExpiresAt,
+                    status, incomplete, gapCount, lastSequence, null, null, null, null, null, null, null);
+        }
+    }
     enum UsageCoverage { COMPLETE, PARTIAL, UNKNOWN }
     record TokenUsage(UsageCoverage coverage, @JsonSerialize(using = ToStringSerializer.class) BigInteger totalTokens,
             long modelRequests, long reportedRequests) { }
