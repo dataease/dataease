@@ -766,7 +766,12 @@ export async function backCanvasData(dvId, mobileViewInfo, busiFlag, callBack) {
         }
       })
       Object.keys(canvasViewInfoPreview).forEach(key => {
-        if (canvasViewInfo.value[key] && canvasViewInfoPreview[key]) {
+        if (
+          canvasViewInfo.value[key] &&
+          canvasViewInfoPreview[key] &&
+          !canvasViewInfo.value[key].configError &&
+          !canvasViewInfoPreview[key].configError
+        ) {
           const { customAttrMobile, customStyleMobile } = canvasViewInfoPreview[key]
           // 此处作为还原移动设计使用
           canvasViewInfo.value[key]['customStyleMobile'] = customStyleMobile
@@ -842,6 +847,7 @@ export function initCanvasDataMobile(dvId, params, callBack) {
       if (!!canvasViewInfoPreview) {
         Object.keys(canvasViewInfoPreview).forEach(key => {
           const viewInfo = canvasViewInfoPreview[key]
+          if (viewInfo.configError) return
           const { customAttrMobile, customStyleMobile } = viewInfo
           viewInfo['customAttr'] = customAttrMobile || viewInfo['customAttr']
           viewInfo['customStyle'] = customStyleMobile || viewInfo['customStyle']
@@ -1551,6 +1557,7 @@ export function onInitReady(params, eventName = 'canvas_init_ready') {
 export function mobileViewStyleSwitch(component) {
   if (component) {
     const viewInfo = canvasViewInfo.value[component.id]
+    if (viewInfo.configError) return
     viewInfo.customStyle = component.customStyle
     viewInfo.customAttr = component.customAttr
     viewInfo.title = component.title
@@ -1560,6 +1567,8 @@ export function mobileViewStyleSwitch(component) {
 
 export function syncViewTitle(element) {
   if (element && canvasViewInfo.value[element.id]) {
+    // 图层名称可以修改，但错误占位没有可同步的图表或查询组件配置
+    if (canvasViewInfo.value[element.id].configError) return
     if (['UserView'].includes(element.component)) {
       canvasViewInfo.value[element.id].title = element.name
     } else if (['VQuery'].includes(element.component)) {

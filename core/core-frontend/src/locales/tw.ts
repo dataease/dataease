@@ -2034,6 +2034,12 @@ export default {
     load_data: '載入資料'
   },
   chart: {
+    axis_limit_invalid: '目前軸的欄位數量超過圖表允許的數量',
+    axis_duplicate_invalid: '目前軸不允許重複欄位',
+    axis_summary_invalid: '目前欄位不支援所選彙總方式',
+    axis_count_invalid: '目前圖表不支援記錄數',
+    axis_switch_removed: '已移除 {count} 個不適用於目標圖表的欄位',
+
     desensitized: '已脫敏',
     assist_value_type: '參考類型',
     assist_axis: '所屬軸',

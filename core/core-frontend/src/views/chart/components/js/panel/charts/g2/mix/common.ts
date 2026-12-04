@@ -32,6 +32,22 @@ import {
 
 type MixLegendRelation = [string, string]
 
+/**
+ * 组合图新增值轴字段时，保持左右轴一边为柱、一边为线
+ * 例如另一轴首字段是 line，就将本轴字段的 chartType 设为 bar
+ * 仅由 onAxisChange 在添加字段后调用；新建和切换仍由 setupDefaultOptions 处理
+ */
+export function syncMixAxisType(chart: ChartObj, axis: AxisType): void {
+  if (axis !== 'yAxis' && axis !== 'yAxisExt') return
+  const otherAxis = axis === 'yAxis' ? 'yAxisExt' : 'yAxis'
+  const otherChartType = chart[otherAxis]?.[0]?.chartType
+  if (otherChartType !== 'bar' && otherChartType !== 'line') return
+
+  for (const field of chart[axis] || []) {
+    field.chartType = otherChartType === 'bar' ? 'line' : 'bar'
+  }
+}
+
 export const setupMixAxisDefaults = (chart: ChartObj): void => {
   for (const axis of [chart.customStyle.yAxis, chart.customStyle.yAxisExt]) {
     if (!axis.axisLine.show) {

@@ -3,7 +3,6 @@ package io.dataease.chart.manage;
 import com.auth0.jwt.JWT;
 import com.auth0.jwt.interfaces.DecodedJWT;
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.chart.dao.auto.mapper.CoreChartViewRepository;
 import io.dataease.constant.AuthConstant;
 import io.dataease.dao.auto.entity.CoreChartView;
@@ -69,7 +68,6 @@ public class ChartViewQueryManage {
     @Autowired(required = false)
     private PluginManageApi pluginManage;
 
-    private ObjectMapper objectMapper = new ObjectMapper();
 
     @Transactional
     public ChartViewDTO save(ChartViewDTO chartViewDTO) throws Exception {
@@ -81,6 +79,11 @@ public class ChartViewQueryManage {
             DEException.throwException(Translator.get("i18n_no_id"));
         }
         SnapshotCoreChartView coreChartView = snapshotCoreChartViewRepository.findById(id).orElse(null);
+        if (coreChartView != null) {
+            // 以数据库原记录为准，不能让客户端去掉 configError 后用默认配置覆盖损坏或未来版本图表
+            // 用户明确从画布移除该图后，现有 activeViewIds 会让保存跳过它
+            ChartConfigConverter.fromRecord(coreChartView);
+        }
         SnapshotCoreChartView record = transDTO2Record(chartViewDTO);
         if (org.apache.commons.lang3.ObjectUtils.isEmpty(coreChartView)) {
             snapshotCoreChartViewRepository.deleteById(record.getId());
@@ -236,32 +239,6 @@ public class ChartViewQueryManage {
     }
 
     private SnapshotCoreChartView transDTO2Record(ChartViewDTO dto) throws Exception {
-        SnapshotCoreChartView record = new SnapshotCoreChartView();
-        BeanUtils.copyBean(record, dto);
-        record.setXAxis(objectMapper.writeValueAsString(dto.getXAxis()));
-        record.setXAxisExt(objectMapper.writeValueAsString(dto.getXAxisExt()));
-        record.setYAxis(objectMapper.writeValueAsString(dto.getYAxis()));
-        record.setYAxisExt(objectMapper.writeValueAsString(dto.getYAxisExt()));
-        record.setExtStack(objectMapper.writeValueAsString(dto.getExtStack()));
-        record.setExtBubble(objectMapper.writeValueAsString(dto.getExtBubble()));
-        record.setExtLabel(objectMapper.writeValueAsString(dto.getExtLabel()));
-        record.setExtTooltip(objectMapper.writeValueAsString(dto.getExtTooltip()));
-        record.setCustomAttr(objectMapper.writeValueAsString(dto.getCustomAttr()));
-        if (dto.getCustomAttrMobile() != null) {
-            record.setCustomAttrMobile(objectMapper.writeValueAsString(dto.getCustomAttrMobile()));
-        }
-        record.setCustomStyle(objectMapper.writeValueAsString(dto.getCustomStyle()));
-        if (dto.getCustomAttrMobile() != null) {
-            record.setCustomStyleMobile(objectMapper.writeValueAsString(dto.getCustomStyleMobile()));
-        }
-        record.setSenior(objectMapper.writeValueAsString(dto.getSenior()));
-        record.setDrillFields(objectMapper.writeValueAsString(dto.getDrillFields()));
-        record.setCustomFilter(objectMapper.writeValueAsString(dto.getCustomFilter()));
-        record.setViewFields(objectMapper.writeValueAsString(dto.getViewFields()));
-        record.setFlowMapStartName(objectMapper.writeValueAsString(dto.getFlowMapStartName()));
-        record.setFlowMapEndName(objectMapper.writeValueAsString(dto.getFlowMapEndName()));
-        record.setExtColor(objectMapper.writeValueAsString(dto.getExtColor()));
-        record.setSortPriority(objectMapper.writeValueAsString(dto.getSortPriority()));
-        return record;
+        return ChartConfigConverter.toSnapshot(dto);
     }
 }

@@ -30,6 +30,7 @@ import {
 } from '@/utils/canvasUtils'
 import DeCanvas from '@/views/canvas/DeCanvas.vue'
 import ViewEditor from '@/views/chart/components/editor/index.vue'
+import ChartError from '@/views/chart/components/views/components/ChartError.vue'
 import { check, compareStorage } from '@/utils/CrossPermission'
 import { useCache } from '@/hooks/web/useCache'
 import { cloneDeep } from 'lodash-es'
@@ -132,6 +133,8 @@ const MobileConfigPanel = defineAsyncComponent(() => import('./MobileConfigPanel
 const DashboardHiddenComponent = defineAsyncComponent(
   () => import('@/components/dashboard/DashboardHiddenComponent.vue')
 )
+// 损坏图表没有可编辑的配置，保留组件供用户查看错误或移除
+const currentChartError = computed(() => canvasViewInfo.value[curComponent.value?.id]?.configError)
 const otherEditorShow = computed(() => {
   return Boolean(
     curComponent.value &&
@@ -528,7 +531,8 @@ onUnmounted(() => {
         :element="curComponent"
         class="left-sidebar"
       >
-        <component :is="currentAttr" :key="curComponent.id" :themes="'light'" />
+        <chart-error v-if="currentChartError" :err-msg="currentChartError" />
+        <component v-else :is="currentAttr" :key="curComponent.id" :themes="'light'" />
       </dv-sidebar>
       <dv-sidebar
         v-show="!curComponent && !batchOptStatus && !hiddenListStatus"
@@ -542,7 +546,9 @@ onUnmounted(() => {
         <DbCanvasAttr></DbCanvasAttr>
       </dv-sidebar>
       <div v-if="viewEditorShow" style="height: 100%">
+        <chart-error v-if="currentChartError" :err-msg="currentChartError" />
         <view-editor
+          v-else
           :themes="'light'"
           :view="canvasViewInfo[curComponent ? curComponent.id : 'default']"
           :dataset-tree="state.datasetTree"

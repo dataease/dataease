@@ -53,11 +53,16 @@ import SortPriorityEdit from '@/views/chart/components/editor/drag-item/componen
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import CalcFieldEdit from '@/views/visualized/data/dataset/form/CalcFieldEdit.vue'
 import { getFieldName, guid } from '@/views/visualized/data/dataset/form/util'
-import { cloneDeep, forEach, get, debounce, set, concat, keys, merge } from 'lodash-es'
+import { cloneDeep, get, debounce, set, concat, merge } from 'lodash-es'
 import { deleteField, saveField } from '@/api/dataset'
 import { getWorldTree, listCustomGeoArea } from '@/api/map'
 import chartViewManager from '@/views/chart/components/js/panel'
-import { restoreBoxPlotSeriesColors } from '@/views/chart/components/js/panel/charts/g2/distribution/box-plot'
+import {
+  matchesAxisFieldFilter,
+  getAxisFieldError,
+  getAxisLimit,
+  getChartAxisErrors
+} from '@/views/chart/components/js/panel/common/axis'
 import DatasetSelect from '@/views/chart/components/editor/dataset-select/DatasetSelect.vue'
 import { useDraggable } from '@vueuse/core'
 import { PluginComponent } from '@/components/plugin'
@@ -444,15 +449,12 @@ const queryList = computed(() => {
   return arr
 })
 
-// 箱线图基于原始数值样本计算分位数，排除非数值指标和 COUNT(*) 记录数
+/**
+ * 候选过滤由图表声明，轴上的组合条件仍在拖入时按当前配置检查
+ */
 const filterQuotaByChartType = quotaList => {
-  if (view.value?.type === 'box-plot') {
-    return quotaList?.filter(item => [2, 3].includes(item.deType) && item.originName !== '*')
-  }
-  if (['table-info', 'multi-scatter'].includes(view.value?.type)) {
-    return quotaList?.filter(item => item.id !== '-1')
-  }
-  return quotaList
+  const filter = chartViewInstance.value?.quotaFilter
+  return filter ? quotaList?.filter(item => matchesAxisFieldFilter(item, filter)) : quotaList
 }
 
 const quotaData = computed(() => {
@@ -491,20 +493,7 @@ const startToMove = (e: DragEvent, item) => {
 
 const dimensionItemChange = item => {
   recordSnapshotInfo('calcData')
-  // do dimensionItemChange
-  if (view.value.type === 'bar-range') {
-    if (item.axisType === 'quota') {
-      view.value.yAxisExt?.forEach(y => {
-        y.dateStyle = item.dateStyle
-        y.datePattern = item.datePattern
-      })
-    } else if (item.axisType === 'quotaExt') {
-      view.value.yAxis?.forEach(y => {
-        y.dateStyle = item.dateStyle
-        y.datePattern = item.datePattern
-      })
-    }
-  }
+  chartViewInstance.value?.onFieldChange?.(view.value, item)
 }
 const dimensionItemRemove = item => {
   recordSnapshotInfo('calcData')
@@ -658,22 +647,16 @@ const onMove = e => {
 }
 // drag
 const dragCheckType = (list, type) => {
-  if (list && list.length > 0) {
-    let valid = true
-    for (let i = 0; i < list.length; i++) {
-      if (list[i].groupType !== type) {
-        list.splice(i, 1)
-        valid = false
-      }
+  const spec: AxisSpec = { name: '', type }
+  let valid = true
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (getAxisFieldError(list[i], spec)) {
+      list.splice(i, 1)
+      valid = false
     }
-    if (!valid) {
-      ElMessage({
-        message: type === 'd' ? t('chart.error_q_2_d') : t('chart.error_d_2_q'),
-        type: 'warning'
-      })
-    }
-    return valid
   }
+  if (!valid) ElMessage.warning(t(type === 'd' ? 'chart.error_q_2_d' : 'chart.error_d_2_q'))
+  return valid
 }
 const getDragAddIndex = (list, e) => {
   const dragIndex = e?.newDraggableIndex ?? e?.newIndex
@@ -717,7 +700,7 @@ const dragRemoveAggField = (list, e) => {
 }
 
 const showAggregate = computed<boolean>(() => {
-  if (view.value.type === 'bar-range') {
+  if (chartViewInstance.value?.supportsDateAggregate) {
     const tempYAxis = view.value.yAxis[0]
     const tempYAxisExt = view.value.yAxisExt[0]
     if (
@@ -728,6 +711,14 @@ const showAggregate = computed<boolean>(() => {
     }
   }
   return false
+})
+
+// 只报告历史字段与当前声明的差异，打开编辑器时不删除字段或写回配置
+const axisErrors = computed(() => getChartAxisErrors(view.value, chartViewInstance.value))
+// 面板与手动更新按钮共用首条错误，保留具体轴名称便于用户定位
+const axisErrorMessage = computed(() => {
+  const error = axisErrors.value[0]
+  return error ? `${chartViewInstance.value.axisConfig[error.axis].name}: ${t(error.message)}` : ''
 })
 
 const disableUpdate = computed(() => {
@@ -757,232 +748,59 @@ const disableUpdate = computed(() => {
   return flag
 })
 
-const dragCheckMapType = list => {
-  if (list && list.length > 0) {
-    let valid = true
-    for (let i = 0; i < list.length; i++) {
-      if (list[i].deType !== 5) {
-        list.splice(i, 1)
-        valid = false
-      }
-    }
-    if (!valid) {
-      ElMessage({
-        message: t('chart.error_d_not_coordinates'),
-        type: 'warning'
-      })
-    }
-    return valid
-  }
-}
-
+/**
+ * 原拖拽入口：列表已包含拖入字段，先校验该字段，再发出原有事件
+ * 无效字段仅从本次加入的位置撤回，不顺带删除其他历史无效字段
+ * 事件、快照及样式联动仍由编辑器负责，公共规则函数只给出判断
+ */
 const addAxis = (e, axis: AxisType) => {
   recordSnapshotInfo('calcData')
-  const axisSpec = chartViewInstance.value?.axisConfig[axis]
-  if (!axisSpec) {
+  const definition = chartViewInstance.value
+  const spec = definition?.axisConfig[axis]
+  if (!spec) return
+  const list = view.value[axis]
+  const index = getDragAddIndex(list, e)
+  const field = list[index]
+  if (!field) return
+  const error = getAxisFieldError(field, spec, view.value)
+  if (error) {
+    list.splice(index, 1)
+    ElMessage.warning(t(error))
     return
   }
-  const { type, limit, duplicate } = axisSpec
-  let typeValid, dup
-
-  if (view.value.type === 'bar-range' && (axis === 'yAxis' || axis === 'yAxisExt')) {
-    //区间条形图先排除非时间纬度或者指标的情况
-    const list = view.value[axis]
-    if (list && list.length > 0) {
-      let valid = true
-      for (let i = 0; i < list.length; i++) {
-        if (list[i].groupType === 'd' && list[i].deType === 1) {
-          list[i].sort = 'asc'
-        }
-        if (!(list[i].groupType === 'q' || (list[i].groupType === 'd' && list[i].deType === 1))) {
-          list.splice(i, 1)
-          valid = false
-        }
-      }
-      if (!valid) {
-        ElMessage({
-          message: t('chart.error_d_not_time_2_q'),
-          type: 'warning'
-        })
-      }
-      typeValid = valid
-    }
-  } else if (
-    (view.value.type === 'box-plot' && axis === 'yAxis') ||
-    (view.value.type === 'quadrant' && axis === 'extColor')
-  ) {
-    const list = view.value[axis]
-    typeValid = dragCheckType(list, type)
-    if (list?.length) {
-      let hasInvalidField = false
-      // 批量拖入时逐个剔除不支持的字段，避免无效指标残留在值轴
-      for (let index = list.length - 1; index >= 0; index--) {
-        const item = list[index]
-        if (![2, 3].includes(item.deType) || item.originName === '*') {
-          list.splice(index, 1)
-          hasInvalidField = true
-        }
-      }
-      if (hasInvalidField) {
-        ElMessage({
-          message: t('chart.error_not_number'),
-          type: 'warning'
-        })
-        typeValid = false
-      }
-    }
-  } else if (view.value.type === 'multi-scatter' && axis === 'xAxis') {
-    // 多维散点图 xAxis 只接受指标或时间维度
-    const list = view.value[axis]
-    if (list && list.length > 0) {
-      let valid = true
-      for (let i = list.length - 1; i >= 0; i--) {
-        if (!(list[i].groupType === 'q' || (list[i].groupType === 'd' && list[i].deType === 1))) {
-          list.splice(i, 1)
-          valid = false
-        }
-      }
-      if (!valid) {
-        ElMessage({
-          message: t('chart.error_d_not_time_2_q'),
-          type: 'warning'
-        })
-      }
-      typeValid = valid
-    }
-  } else if (
-    ((view.value.type === 'symbolic-map' || view.value.type === 'heat-map') && axis === 'xAxis') ||
-    (view.value.type === 'flow-map' && (axis === 'xAxis' || axis === 'xAxisExt'))
-  ) {
-    typeValid = dragCheckType(view.value[axis], type) && dragCheckMapType(view.value[axis])
-  } else if (type) {
-    typeValid = dragCheckType(view.value[axis], type)
+  if (!spec.duplicate && list.some((item, i) => i !== index && item.id === field.id)) {
+    list.splice(index, 1)
+    ElMessage.warning(t('chart.axis_duplicate_invalid'))
+    return
   }
-
-  // 针对指标卡进行数值类型判断
-  if (typeValid && type === 'q' && view.value.type === 'indicator') {
-    const list = view.value[axis]
-    if (list && list.length > 0) {
-      let valid = true
-      for (let i = 0; i < list.length; i++) {
-        if (list[i].deType !== 2 && list[i].deType !== 3) {
-          list.splice(i, 1)
-          valid = false
-        }
+  // 用户添加或切换拆分维度时，沿用原来的轴替换和数量收敛行为
+  for (const [key, axisSpec] of Object.entries(definition.axisConfig)) {
+    if (key !== axis && axisSpec.limitWhen?.axis !== axis) continue
+    const limit = getAxisLimit(axisSpec, view.value)
+    if (limit && view.value[key]?.length > limit) {
+      const removed = view.value[key].splice(limit)
+      const previouslySelected = key === axis ? removed.filter(item => item !== field) : removed
+      if (previouslySelected.length) {
+        emitter.emit('removeAxis', { axisType: key, axis: previouslySelected, editType: 'remove' })
       }
-      typeValid = valid
-      if (!typeValid) {
-        ElMessage({
-          message: t('chart.error_not_number'),
-          type: 'warning'
-        })
-      }
+      if (key !== axis) ElMessage.warning(t('chart.axis_limit_invalid'))
     }
   }
-
-  if (!duplicate) {
-    dup = dragMoveDuplicate(view.value[axis], e, 'chart')
+  if (!list.includes(field)) {
+    ElMessage.warning(t('chart.axis_limit_invalid'))
+    return
   }
-  if (view.value[axis].length > limit) {
-    const removedAxis = view.value[axis].splice(limit)
-    if (e.newDraggableIndex + 1 <= limit) {
-      emitter.emit('removeAxis', { axisType: axis, axis: removedAxis, editType: 'remove' })
-      emitter.emit('addAxis', {
-        axisType: axis,
-        axis: [view.value[axis][e.newDraggableIndex]],
-        editType: 'add'
-      })
-      const itemNewAdd = view.value[axis][e.newDraggableIndex]
-      itemNewAdd['formatterCfg'] = merge(
-        itemNewAdd['formatterCfg'],
-        dvMainStore.canvasStyleData.component.formatterItem
-      )
-    }
-  } else {
-    if (!dup && typeValid) {
-      const isGaugeOrLiquid = view.value.type === 'gauge' || view.value.type === 'liquid'
-      const quotaData = cloneDeep(state.quotaData)
-      emitter.emit('addAxis', {
-        axisType: axis,
-        axis: [view.value[axis][e.newDraggableIndex]],
-        editType: 'add',
-        ...(isGaugeOrLiquid ? { quotaData: quotaData } : {})
-      })
-      const itemNewAdd = view.value[axis][e.newDraggableIndex]
-      itemNewAdd['formatterCfg'] = merge(
-        itemNewAdd['formatterCfg'],
-        dvMainStore.canvasStyleData.component.formatterItem
-      )
-    }
-  }
-  if (view.value.type === 'line') {
-    if (view.value?.xAxisExt?.length && view.value?.yAxis?.length > 1) {
-      const axis = view.value.yAxis.splice(1)
-      emitter.emit('removeAxis', { axisType: 'yAxis', axis, editType: 'remove' })
-    }
-  }
-  if (view.value.type.includes('chart-mix')) {
-    if (axis === 'yAxis') {
-      if (view.value.yAxisExt.length > 0) {
-        const chartType = view.value.yAxisExt[0].chartType
-        forEach(view.value.yAxis, axis => {
-          if (chartType === 'bar') {
-            axis.chartType = 'line'
-          } else if (chartType === 'line') {
-            axis.chartType = 'bar'
-          }
-        })
-      }
-    } else if (axis === 'yAxisExt') {
-      if (view.value.yAxis.length > 0) {
-        const chartType = view.value.yAxis[0].chartType
-        forEach(view.value.yAxisExt, axis => {
-          if (chartType === 'bar') {
-            axis.chartType = 'line'
-          } else if (chartType === 'line') {
-            axis.chartType = 'bar'
-          }
-        })
-      }
-    }
-  }
-
-  if (typeValid && view.value.type === 'bar-range') {
-    //处理某一个轴有数据的情况
-    let tempType = null
-    let tempDeType = null
-    if (axis === 'yAxis' && view.value.yAxisExt[0]) {
-      tempType = view.value.yAxisExt[0].groupType
-      tempDeType = view.value.yAxisExt[0].deType
-    } else if (axis === 'yAxisExt' && view.value.yAxis[0]) {
-      tempType = view.value.yAxis[0].groupType
-      tempDeType = view.value.yAxis[0].deType
-    }
-    if (tempType !== null) {
-      const list = view.value[axis]
-      if (list && list.length > 0) {
-        let valid = true
-        for (let i = 0; i < list.length; i++) {
-          if (
-            !(
-              list[i].groupType === tempType &&
-              (tempType === 'q' || (tempType === 'd' && list[i].deType === tempDeType))
-            )
-          ) {
-            list.splice(i, 1)
-            valid = false
-          }
-        }
-        if (!valid) {
-          ElMessage({
-            message: t('chart.error_bar_range_axis_type_not_equal'),
-            type: 'warning'
-          })
-        }
-        typeValid = valid
-      }
-    }
-  }
+  definition.onAxisChange?.(view.value, axis)
+  field.formatterCfg = merge(
+    field.formatterCfg,
+    dvMainStore.canvasStyleData.component.formatterItem
+  )
+  emitter.emit('addAxis', {
+    axisType: axis,
+    axis: [field],
+    editType: 'add',
+    ...(definition.needsQuotaData ? { quotaData: cloneDeep(state.quotaData) } : {})
+  })
 }
 
 const addXaxis = e => {
@@ -1070,6 +888,10 @@ const calcData = (view, resetDrill = false, updateQuery = '') => {
 }
 
 const updateChartData = view => {
+  if (axisErrorMessage.value) {
+    ElMessage.warning(axisErrorMessage.value)
+    return
+  }
   curComponent.value['state'] = 'ready'
   useEmitt().emitter.emit('checkShowEmpty', { allFields: allFields.value, view: view })
   calcData(view, true, 'updateQuery')
@@ -1097,12 +919,8 @@ const onAreaChange = val => {
 }
 
 const onTypeChange = (render, type) => {
-  if (view.value.type === 'box-plot' && type !== 'box-plot') {
-    const basicStyle = view.value.customAttr.basicStyle
-    if (basicStyle.seriesColor) {
-      // 仅处理离开箱线图的配置，其他图表仍使用原有类别键和配色流程
-      basicStyle.seriesColor = restoreBoxPlotSeriesColors(basicStyle.seriesColor)
-    }
+  if (view.value.type !== type) {
+    chartViewManager.getChartView(view.value.render, view.value.type)?.onTypeLeave?.(view.value)
   }
   const viewConf = getViewConfig(type)
   if (viewConf.isPlugin) {
@@ -1122,47 +940,38 @@ const onTypeChange = (render, type) => {
   // 处理配置项默认值，不同图表的同一配置项默认值不同
   const chartViewInstance = chartViewManager.getChartView(view.value.render, view.value.type)
   if (chartViewInstance) {
-    view.value = chartViewInstance.setupDefaultOptions(view.value) as unknown as ChartObj
-    // 处理轴
-    const axisConfig = chartViewInstance.axisConfig
-    keys(axisConfig).forEach((axis: AxisType) => {
-      const axisArr = view.value[axis] as Axis[]
-      if (!axisArr?.length) {
-        return
-      }
-      const axisSpec = axisConfig[axis]
-      const { type, limit } = axisSpec
-      const removedAxis = []
-      // check type
-      if (type) {
-        for (let i = axisArr.length - 1; i >= 0; i--) {
-          if (
-            axisArr[i].groupType !== type ||
-            (view.value.type === 'quadrant' &&
-              axis === 'extColor' &&
-              (![2, 3].includes(axisArr[i].deType) || axisArr[i].originName === '*'))
-          ) {
-            const [axis] = axisArr.splice(i, 1)
-            removedAxis.push(axis)
-          }
+    view.value = chartViewInstance.setupDefaultOptions(
+      view.value,
+      'type-change'
+    ) as unknown as ChartObj
+    // 切换类型是显式编辑操作；移除不兼容字段并告知，普通加载只提示不修改
+    let removedCount = 0
+    for (const [key, spec] of Object.entries(chartViewInstance.axisConfig)) {
+      const fields: Axis[] = view.value[key] || []
+      const removed: Axis[] = []
+      const ids = new Set()
+      for (let i = 0; i < fields.length; ) {
+        if (
+          getAxisFieldError(fields[i], spec, view.value) ||
+          (!spec.duplicate && ids.has(fields[i].id))
+        ) {
+          removed.push(...fields.splice(i, 1))
+        } else {
+          ids.add(fields[i].id)
+          i++
         }
       }
-      // check limit
-      if (limit && limit < axisArr.length) {
-        axisArr.splice(limit).forEach(i => removedAxis.push(i))
-      }
-      removedAxis.length &&
-        emitter.emit('removeAxis', { axisType: axis, axis: removedAxis, editType: 'remove' })
-    })
-    if (view.value.type === 'line') {
-      if (view.value?.xAxisExt?.length && view.value?.yAxis?.length > 1) {
-        const axis = view.value.yAxis.splice(1)
-        emitter.emit('removeAxis', { axisType: 'yAxis', axis, editType: 'remove' })
-      }
+      const limit = getAxisLimit(spec, view.value)
+      if (limit && fields.length > limit) removed.push(...fields.splice(limit))
+      removedCount += removed.length
+      if (removed.length)
+        emitter.emit('removeAxis', { axisType: key, axis: removed, editType: 'remove' })
     }
-    if (['liquid', 'gauge', 'indicator', 'multi-scatter'].includes(view.value.type)) {
+    if (!chartViewInstance.axis.includes('drill') && view.value.drillFields?.length) {
+      removedCount += view.value.drillFields.length
       removeItems('drillFields')
     }
+    if (removedCount) ElMessage.warning(t('chart.axis_switch_removed', { count: removedCount }))
     if (!['line', 'area', 'bar', 'bar-group'].includes(view.value.type)) {
       // 清除图表标注
       const pointElement = document.getElementById('point_' + view.value.id)
@@ -3630,6 +3439,13 @@ const chartStyleScroll = (val: any) => {
                           </span>
                         </div>
 
+                        <el-alert
+                          v-if="axisErrorMessage"
+                          :title="axisErrorMessage"
+                          type="warning"
+                          :closable="false"
+                          show-icon
+                        />
                         <el-button
                           :disabled="disableUpdate"
                           type="primary"

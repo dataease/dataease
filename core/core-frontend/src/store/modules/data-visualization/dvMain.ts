@@ -1,3 +1,4 @@
+import { normalizeChartConfig } from '@/views/chart/components/js/panel/common/config'
 import { defineStore } from 'pinia'
 import type { MaterialBundle } from '@/api/material'
 import { store } from '../../index'
@@ -411,7 +412,13 @@ export const dvMainStore = defineStore('dataVisualization', {
       this.canvasStyleData.scale = value
     },
     setCanvasViewInfo(canvasViewInfo) {
-      this.canvasViewInfo = canvasViewInfo
+      // 历史图表只补公共缺省项，不执行类型切换，也不改写已选择的字段或显式样式
+      this.canvasViewInfo = Object.fromEntries(
+        Object.entries(canvasViewInfo || {}).map(([id, view]) => [
+          id,
+          normalizeChartConfig(view as ChartObj)
+        ])
+      )
       this.ensureVQueryViewInfo()
     },
     getAppDataInfo() {
@@ -584,14 +591,13 @@ export const dvMainStore = defineStore('dataVisualization', {
         Object.keys(idMap).forEach(function (oldComponentId) {
           if (canvasViewInfoPre[oldComponentId]) {
             const newComponentId = idMap[oldComponentId]
+            // 复制保留移动配置和扩展成员；ID 及联动开关仍由当前复制流程重建
             const newView = {
-              ...deepCopy(canvasViewInfoPre[oldComponentId]),
+              ...normalizeChartConfig(canvasViewInfoPre[oldComponentId]),
               id: newComponentId,
               linkageActive: false,
               jumpActive: false
             }
-            newView['customAttrMobile'] = null
-            newView['customStyleMobile'] = null
             _this.canvasViewInfo[newComponentId] = newView
           }
         })
@@ -599,13 +605,10 @@ export const dvMainStore = defineStore('dataVisualization', {
     },
 
     initUserView(component, currentFont) {
-      const defaultConfig = JSON.parse(JSON.stringify(BASE_VIEW_CONFIG))
-      if (component.innerType === 'bar-range') {
-        defaultConfig.customStyle.xAxis.axisLine.show = false
-        defaultConfig.customStyle.xAxis.splitLine.show = true
-        defaultConfig.customStyle.yAxis.axisLine.show = true
-        defaultConfig.customStyle.yAxis.splitLine.show = false
-      }
+      // 新建初始化：传 {} 取得完整公共默认配置，再设置实际图表类型
+      // 此处不能提前传 type，否则新表格会套用旧配置缺少 mergeCells 时不合并的兼容规则
+      // 图表专属初始化在下方调用 setupDefaultOptions，普通历史读取不执行这一步
+      const defaultConfig = normalizeChartConfig({}) as typeof BASE_VIEW_CONFIG
       let newView = {
         ...defaultConfig,
         id: component.id,
@@ -617,10 +620,10 @@ export const dvMainStore = defineStore('dataVisualization', {
           staticMap: component.staticMap
         }
       } as unknown as ChartObj
-      // 处理配置项默认值，不同图表的同一配置项默认值不同
+      // 应用该图表的新建设置，允许在公共默认值基础上调整，而非仅补缺失项
       const chartViewInstance = chartViewManager.getChartView(newView.render, newView.type)
       if (chartViewInstance) {
-        newView = chartViewInstance.setupDefaultOptions(newView)
+        newView = chartViewInstance.setupDefaultOptions(newView, 'create')
         if (!component.isPlugin && chartViewInstance.library === ChartLibraryType.G2) {
           // 原有图表默认项装配完成后，仅让新建 G2 图表的轴线颜色跟随主题
           const axisStyles = [
@@ -816,6 +819,8 @@ export const dvMainStore = defineStore('dataVisualization', {
     addCurBatchComponent(componentInfo) {
       const id = componentInfo.id
       const componentType = componentInfo.component
+      // 错误占位没有样式配置，不参与批量样式编辑
+      if (componentType === 'UserView' && this.canvasViewInfo[id]?.configError) return
       this.curBatchOptComponents.push(id)
       // 图表批量操作
       if (componentType === 'UserView') {
@@ -975,6 +980,7 @@ export const dvMainStore = defineStore('dataVisualization', {
         // 修改对应图表的参数
         this.curBatchOptComponents.forEach(viewId => {
           const viewInfo = this.canvasViewInfo[viewId]
+          if (viewInfo.configError) return
           //针对双轴图chart-mix
           if (
             viewInfo.type.includes('chart-mix') &&
@@ -1163,7 +1169,7 @@ export const dvMainStore = defineStore('dataVisualization', {
       this.curMultiplexingComponents = {}
     },
     addCanvasViewInfo(viewId, viewInfo) {
-      this.canvasViewInfo[viewId] = viewInfo
+      this.canvasViewInfo[viewId] = normalizeChartConfig(viewInfo)
     },
     removeCanvasViewInfo(viewId) {
       delete this.canvasViewInfo[viewId]

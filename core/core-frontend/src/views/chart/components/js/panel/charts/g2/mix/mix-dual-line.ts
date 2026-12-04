@@ -26,6 +26,7 @@ import {
 } from '../../../common/common_antv'
 import {
   CHART_MIX_EDITOR_PROPERTY,
+  syncMixAxisType,
   setupMixAxisDefaults,
   CHART_MIX_EDITOR_PROPERTY_INNER,
   configMixCustomLegend,
@@ -53,6 +54,9 @@ const { t } = useI18n()
  * 双线组合图
  */
 export class GroupLineMix extends G2ChartView {
+  // 用户添加值轴字段时复用原左右轴联动，初始化仍由本图表默认值处理
+  onAxisChange = syncMixAxisType
+
   properties: EditorProperty[] = CHART_MIX_EDITOR_PROPERTY
   propertyInner: EditorPropertyInner = {
     ...CHART_MIX_EDITOR_PROPERTY_INNER,

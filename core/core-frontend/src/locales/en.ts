@@ -2168,6 +2168,12 @@ export default {
     load_data: 'Load Data'
   },
   chart: {
+    axis_limit_invalid: 'Too many fields for this axis',
+    axis_duplicate_invalid: 'Duplicate fields are not supported on this axis',
+    axis_summary_invalid: 'The selected aggregation is not supported for this field',
+    axis_count_invalid: 'Record count is not supported by this chart',
+    axis_switch_removed: 'Removed {count} fields incompatible with the selected chart',
+
     desensitized: 'Desensitized',
     assist_value_type: 'Value type',
     assist_axis: 'Axis',

@@ -6,9 +6,9 @@ import { ref, reactive, shallowRef, computed, CSSProperties, toRefs, PropType } 
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { customAttrTrans, customStyleTrans, recursionTransObj } from '@/utils/canvasStyle'
 import { deepCopy, isMobile } from '@/utils/utils'
-import { cloneDeep, defaultsDeep, defaultTo } from 'lodash-es'
+import { cloneDeep, defaultTo } from 'lodash-es'
+import { normalizeChartConfig } from '@/views/chart/components/js/panel/common/config'
 import {
-  BASE_VIEW_CONFIG,
   CHART_FONT_FAMILY_MAP,
   DEFAULT_INDICATOR_NAME_STYLE,
   DEFAULT_INDICATOR_STYLE
@@ -290,11 +290,9 @@ const renderChart = async view => {
     return
   }
 
-  const TEMP_DEFAULT_CHART = cloneDeep(BASE_VIEW_CONFIG)
-  delete TEMP_DEFAULT_CHART.customAttr.basicStyle.alpha
-
+  // 指标卡透明度兼容与缺失默认值由公共配置入口处理，绘制只修改副本
   const chart = deepCopy({
-    ...defaultsDeep(view, TEMP_DEFAULT_CHART),
+    ...normalizeChartConfig(view),
     data: chartData.value
   }) as ChartObj
 

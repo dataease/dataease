@@ -127,6 +127,15 @@ class CustomTableColCell extends TableColCell {
  * 明细表
  */
 export class TableInfo extends S2ChartView<TableSheet> {
+  // 明细表保留原始行，不开放汇总菜单，字段标签仍沿用基类显示方式
+  summary = false
+  // 原始行不参与汇总结果的快速计算
+  quickCalc = false
+  /**
+   * 明细列可同时使用维度和指标，仅排除内置记录数；候选列表和 xAxis 共用
+   */
+  quotaFilter: AxisFieldFilter = { excludeIds: ['-1'], errorMessage: 'chart.axis_count_invalid' }
+
   properties = TABLE_EDITOR_PROPERTY
   propertyInner = {
     ...TABLE_EDITOR_PROPERTY_INNER,
@@ -160,6 +169,7 @@ export class TableInfo extends S2ChartView<TableSheet> {
   axis: AxisType[] = ['xAxis', 'filter', 'drill']
   axisConfig: AxisConfig = {
     xAxis: {
+      fieldFilter: this.quotaFilter,
       name: `${t('chart.drag_block_table_data_column')} / ${t('chart.dimension_or_quota')}`
     }
   }
