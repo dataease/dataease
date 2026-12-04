@@ -10,7 +10,10 @@ const props = defineProps<{
   executionId?: string
   sequence?: number
 }>()
-const emit = defineEmits<{ (event: 'detail-error', error: unknown): void }>()
+const emit = defineEmits<{
+  (event: 'loaded', result: string): void
+  (event: 'detail-error', error: unknown): void
+}>()
 const { t } = useI18n()
 const fetched = ref('')
 const raw = computed(() => props.result ?? fetched.value)
@@ -41,6 +44,7 @@ onMounted(async () => {
     )
     if (read.signal.aborted) return
     fetched.value = tool.result ?? ''
+    emit('loaded', fetched.value)
   } catch (error) {
     if (read.signal.aborted) return
     failed.value = true

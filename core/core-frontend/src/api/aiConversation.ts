@@ -65,7 +65,7 @@ export interface AiConversationSession {
   resourceId: string
   resourceName: string
   editorId: string
-  expiresAt: number
+  expiresAt: number // 0 for editor sessions retained by a WebSocket binding.
   resourceVersion: string
   draftVersion: string
 }
@@ -99,11 +99,23 @@ export const openConversation = (value: {
   openKey?: string
   previousSessionId?: string
   previousExecutionId?: string
-}) => data<AiConversationSession>(request.post({ url: '/ai/conversations', data: value }))
+}) =>
+  data<AiConversationSession>(
+    request.post({
+      url: '/ai/conversations',
+      data: value,
+      handleErrorLocally: value.scene !== 'sql'
+    })
+  )
 export const sendConversationTurn = (id: string, contextVersion: string, text: string) =>
   data<AiConversationAnswer>(
     request.post({ url: `/ai/conversations/${id}/turns`, data: { contextVersion, text } })
   )
+export const cancelConversationOpening = (openKey: string) =>
+  request.delete({
+    url: `/ai/conversations/openings/${encodeURIComponent(openKey)}`,
+    handleErrorLocally: true
+  })
 export const closeConversation = (id: string) =>
   request.delete({ url: `/ai/conversations/${id}`, handleErrorLocally: true })
 
@@ -228,12 +240,13 @@ export const startConversationExecution = (
   contextVersion: string,
   text: string,
   submissionKey?: string,
-  generationBasis?: AiGenerationBasis
+  generationBasis?: AiGenerationBasis,
+  subscription?: string
 ) =>
   data<AiConversationExecution>(
     request.post({
       url: `/ai/conversations/${id}/executions`,
-      data: { contextVersion, text, submissionKey, generationBasis },
+      data: { contextVersion, text, submissionKey, generationBasis, subscription },
       handleErrorLocally: true
     })
   )
@@ -279,6 +292,18 @@ export const getConversationToolDetail = (
       handleErrorLocally: true
     })
   )
+export const bindEditorSubscription = (
+  session: AiConversationSession,
+  subscription: string,
+  signal: AbortSignal
+) =>
+  request.post({
+    url: `/ai/conversations/${session.sessionId}/subscriptions`,
+    data: { subscription, editorId: session.editorId },
+    signal,
+    handleErrorLocally: true
+  })
+
 export const bindConversationSubscription = (
   session: AiConversationSession,
   execution: string,
@@ -320,12 +345,13 @@ export const retryConversationExecution = (
   id: string,
   execution: string,
   expectedAttemptId: string,
-  retryKey: string
+  retryKey: string,
+  subscription?: string
 ) =>
   data<AiConversationExecution>(
     request.post({
       url: `/ai/conversations/${id}/executions/${execution}/retry`,
-      data: { expectedAttemptId, retryKey },
+      data: { expectedAttemptId, retryKey, subscription },
       handleErrorLocally: true
     })
   )

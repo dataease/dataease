@@ -1,35 +1,37 @@
 package io.dataease.ai.support;
 
 import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
 import io.dataease.i18n.Translator;
 
 public final class AiErrors {
     private AiErrors() { }
+    // Some existing business codes differ from their HTTP category's default code.
+    private record Contract(int businessCode, ErrorCategory category) { }
+    private static Contract contract(String code) {
+        return switch (code) {
+            case "execution_route_unavailable" -> new Contract(60002, ErrorCategory.UPSTREAM);
+            case "response_truncated" -> new Contract(500, ErrorCategory.UPSTREAM);
+            case "draft_expired", "model_required", "calc_sql_manual", "calc_dialect_manual", "calc_canvas_manual" ->
+                    new Contract(500, ErrorCategory.VALIDATION);
+            case "result_expired", "editor_ended" -> new Contract(50001, ErrorCategory.NOT_FOUND);
+            case "forbidden", "disabled", "organization_disabled" -> new Contract(70001, ErrorCategory.FORBIDDEN);
+            case "editor_disconnected", "session_capacity", "conflict", "concurrency", "task_resource_busy",
+                    "task_queue_full", "task_user_queue_full" -> new Contract(50005, ErrorCategory.CONFLICT);
+            case null, default -> new Contract(500, null);
+        };
+    }
     public static final class Failure extends DEException {
         private final String safeCode;
         private long retryAfterMillis;
         private Failure(String code) {
-            super("execution_route_unavailable".equals(code) ? 60002 : "result_expired".equals(code) ? 50001 : ("forbidden".equals(code) || "disabled".equals(code) || "organization_disabled".equals(code)) ? 70001 : ("task_resource_busy".equals(code) || "conflict".equals(code) || "concurrency".equals(code) || "task_queue_full".equals(code) || "task_user_queue_full".equals(code)) ? 50005 : 500, Translator.get("i18n_ai_" + code));
+            this(code, contract(code));
+        }
+        private Failure(String code, Contract contract) {
+            super(contract.businessCode(), Translator.get("i18n_ai_" + code));
             safeCode = code;
-            if ("execution_route_unavailable".equals(code)) {
-                setCategory(io.dataease.exception.ErrorCategory.UPSTREAM); setMessageKey("i18n_ai_execution_route_unavailable");
-            }
-            if ("response_truncated".equals(code)) {
-                setCategory(io.dataease.exception.ErrorCategory.UPSTREAM); setMessageKey("i18n_ai_response_truncated");
-            }
-            if ("draft_expired".equals(code) || "model_required".equals(code) || "calc_sql_manual".equals(code) || "calc_dialect_manual".equals(code) || "calc_canvas_manual".equals(code)) {
-                setCategory(io.dataease.exception.ErrorCategory.VALIDATION);
-                setMessageKey("i18n_ai_" + code);
-            }
-            if ("result_expired".equals(code)) {
-                setCategory(io.dataease.exception.ErrorCategory.NOT_FOUND); setMessageKey("i18n_ai_result_expired");
-            }
-            if ("forbidden".equals(code) || "disabled".equals(code) || "organization_disabled".equals(code)) {
-                setCategory(io.dataease.exception.ErrorCategory.FORBIDDEN); setMessageKey("i18n_ai_" + code);
-            }
-            if ("conflict".equals(code) || "concurrency".equals(code) || "task_resource_busy".equals(code) || "task_queue_full".equals(code) || "task_user_queue_full".equals(code)) {
-                setCategory(io.dataease.exception.ErrorCategory.CONFLICT); setMessageKey("i18n_ai_" + code);
-            }
+            if (contract.category() != null) setCategory(contract.category());
+            if (contract.category() != null || "scope_changed".equals(code)) setMessageKey("i18n_ai_" + code);
         }
         public String safeCode() { return safeCode; }
         public long retryAfterMillis() { return retryAfterMillis; }

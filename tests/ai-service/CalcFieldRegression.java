@@ -543,7 +543,8 @@ final class CalcFieldRegression {
         }
     }
 
-    void verify(AiConversationManage manage, MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, AtomicBoolean secondResourceAllowed) throws Exception {
+    void verify(AiConversationManage manage, MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests,
+                AtomicBoolean secondResourceAllowed, AtomicLong editorMillis) throws Exception {
         String opening = opening();
         verifyManualFunction(mvc, mode, requests, opening);
         verifyDateTimeFormats(mvc, mode, requests, opening);
@@ -735,17 +736,17 @@ final class CalcFieldRegression {
         mvc.perform(delete("/ai/conversations/" + manualSession.path("sessionId").asText()));
         verifyUnits(mvc, mode, requests, opening);
         var service = ConversationSocketRegression.editorServer(manage);
-        try {
+        try (var http = new ConversationSocketRegression.ConnectedEditorHttp()) {
             service.start();
-            verifyHistoricalValidation(mvc, mode, requests, opening, "http://127.0.0.1:" + service.getPort() + "/de2api/ai/conversations");
+            verifyHistoricalValidation(http, mode, requests, opening, "http://127.0.0.1:" + service.getPort() + "/de2api/ai/conversations", editorMillis);
         } finally {
             service.stop();
             service.destroy();
         }
         System.out.println("PASS calculated-field HTTP conversation, bounded private preview, correction/exhaustion/duplicate, safe failure classification, canonical application, cancellation and revocation");
     }
-    private void verifyHistoricalValidation(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening, String base) throws Exception {
-        var http = new ConversationSocketRegression.EditorHttp();
+    private void verifyHistoricalValidation(ConversationSocketRegression.ConnectedEditorHttp http, AtomicReference<String> mode,
+                                            List<JsonNode> requests, String opening, String base, AtomicLong editorMillis) throws Exception {
         var editor = JSON.readValue(opening, com.fasterxml.jackson.databind.node.ObjectNode.class);
         editor.put("editorId", "history-calc");
         var original = http.ok("POST", base, editor);
@@ -758,6 +759,7 @@ final class CalcFieldRegression {
         if (!"COMPLETED".equals(first.path("status").asText()) || !"NO_PREVIEW_ROWS".equals(field.path("validation").asText())
                 || !"[102] * 2".equals(field.path("boundExpression").asText()) || first.path("retryEligible").asBoolean())
             throw new AssertionError("An empty preview must return the validated field binding: " + first);
+        editorMillis.addAndGet(TimeUnit.MINUTES.toMillis(31));
         var applied = http.ok("POST", base + "/" + original.get("sessionId").asText() + "/executions/"
                 + first.get("executionId").asText() + "/check-application", Map.of(
                 "contextVersion", original.get("contextVersion").asText(), "draftVersion", original.get("draftVersion").asText()));
@@ -765,11 +767,11 @@ final class CalcFieldRegression {
         assertPrivateBindingAbsent(requests);
         int originalPreviews = previews.get();
         mode.set("calc-history-choices");
-        terminal(mvc, start(mvc, original, "Which revenue convention?"));
+        http.ask(base, original, "Which revenue convention?");
         mode.set("calc-history");
-        terminal(mvc, start(mvc, original, "2"));
-        terminal(mvc, start(mvc, original, "確認：排除退款；接下來都用英文。"));
-        for (int i = 0; i < 6; i++) terminal(mvc, start(mvc, original, "Continue example " + i));
+        http.ask(base, original, "2");
+        http.ask(base, original, "確認：排除退款；接下來都用英文。");
+        for (int i = 0; i < 6; i++) http.ask(base, original, "Continue example " + i);
         editor.put("sql", "[Price] + 77");
         editor.put("previousSessionId", original.path("sessionId").asText());
         var edited = http.ok("POST", base, editor);
@@ -810,15 +812,14 @@ final class CalcFieldRegression {
             throw new AssertionError("Last validation must skip intervening explanations and identify the exact proposal: " + found);
         mode.set("calc-history-interrupted");
         requests.clear();
-        String interrupted = start(mvc, edited, "第一次回答的第 1 步校验结果");
-        var failure = terminal(mvc, interrupted);
+        String interrupted = http.startTurn(base + "/" + edited.get("sessionId").asText(), edited.get("contextVersion").asText(), "第一次回答的第 1 步校验结果");
+        var failure = http.finish(interrupted);
         var frozenStep = historicalResult(requests);
         requests.clear();
         mode.set("calc-history-first");
-        var retry = JSON.readTree(mvc.perform(post(interrupted + "/retry").contentType(MediaType.APPLICATION_JSON)
-                .content(JSON.writeValueAsBytes(Map.of("retryKey", "retry-history-question", "expectedAttemptId", failure.get("attemptId").asText()))))
-                .andReturn().getResponse().getContentAsByteArray());
-        terminal(mvc, "/ai/conversations/" + edited.get("sessionId").asText() + "/executions/" + retry.get("executionId").asText());
+        var retry = http.ok("POST", interrupted + "/retry",
+                Map.of("retryKey", "retry-history-question", "expectedAttemptId", failure.get("attemptId").asText()));
+        http.finish(base + "/" + edited.get("sessionId").asText() + "/executions/" + retry.get("executionId").asText());
         var retryMessages = requests.getFirst().path("messages");
         var retryInput = JSON.readTree(retryMessages.get(retryMessages.size() - 1).path("content").asText());
         if (!frozenStep.path("evidence").has("expression") || !frozenStep.equals(historicalResult(requests))
@@ -870,44 +871,41 @@ final class CalcFieldRegression {
             throw new AssertionError("New conversation exposed an earlier formula validation");
         // The selected reply is the first retained message. Its list of choices has just been compacted.
         mode.set("calc-history");
-        terminal(mvc, start(mvc, fresh, "UNRELATED_LONG_PASTE ".repeat(220) + "\nConfirmed: exclude service_fee."));
-        terminal(mvc, start(mvc, fresh, "Second independent example"));
+        http.ask(base, fresh, "UNRELATED_LONG_PASTE ".repeat(220) + "\nConfirmed: exclude service_fee.");
+        http.ask(base, fresh, "Second independent example");
         mode.set("calc-history-choices");
-        terminal(mvc, start(mvc, fresh, "Which convention?"));
+        http.ask(base, fresh, "Which convention?");
         mode.set("calc-history");
-        terminal(mvc, start(mvc, fresh, "2"));
-        terminal(mvc, start(mvc, fresh, "Continue please"));
-        terminal(mvc, start(mvc, fresh, "Tell me more"));
+        http.ask(base, fresh, "2");
+        http.ask(base, fresh, "Continue please");
+        http.ask(base, fresh, "Tell me more");
         requests.clear();
-        terminal(mvc, start(mvc, fresh, "What did I choose?"));
+        http.ask(base, fresh, "What did I choose?");
         var boundary = requests.getFirst().path("messages");
         if (!boundary.toString().contains("Paid orders only") || !boundary.toString().contains("exclude service_fee")
                 || boundary.toString().contains("UNRELATED_LONG_PASTE") || boundary.toString().contains("UNSELECTED_GROSS_MARKER"))
             throw new AssertionError("The compacted clarification must still resolve the first retained numeric reply");
         http.ok("DELETE", base + "/" + fresh.path("sessionId").asText(), null);
-        verifyStoppedFormula(mvc, mode, requests, opening, base);
+        verifyStoppedFormula(http, mode, requests, opening, base);
     }
 
-    private void verifyStoppedFormula(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening, String base) throws Exception {
-        var http = new ConversationSocketRegression.EditorHttp();
-        var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                .content(opening)).andReturn().getResponse().getContentAsByteArray());
+    private void verifyStoppedFormula(ConversationSocketRegression.ConnectedEditorHttp http, AtomicReference<String> mode, List<JsonNode> requests, String opening, String base) throws Exception {
+        var session = http.ok("POST", base, JSON.readTree(opening));
         requests.clear();
         mode.set("calc-before-stop");
-        var path = start(mvc, session, "Validate the price");
+        var path = http.startTurn(base + "/" + session.get("sessionId").asText(), session.get("contextVersion").asText(), "Validate the price");
         JsonNode stopped;
         try {
             if (!awaitingHistoryStop.await(5, TimeUnit.SECONDS)) throw new AssertionError("No continuation after validation");
-            stopped = JSON.readTree(mvc.perform(post(path + "/stop")).andReturn().getResponse().getContentAsByteArray());
+            stopped = http.ok("POST", path + "/stop", null);
             if (!"CANCELLED".equals(stopped.path("status").asText())) throw new AssertionError(stopped);
         } finally { releaseHistoryReply.countDown(); }
 
         mode.set("calc-invalid");
         requests.clear();
-        var retry = JSON.readTree(mvc.perform(post(path + "/retry").contentType(MediaType.APPLICATION_JSON)
-                .content(JSON.writeValueAsBytes(Map.of("retryKey", "history-retry", "expectedAttemptId", stopped.get("attemptId").asText()))))
-                .andReturn().getResponse().getContentAsByteArray());
-        var rerun = terminal(mvc, "/ai/conversations/" + session.get("sessionId").asText() + "/executions/" + retry.get("executionId").asText());
+        var retry = http.ok("POST", path + "/retry",
+                Map.of("retryKey", "history-retry", "expectedAttemptId", stopped.get("attemptId").asText()));
+        var rerun = http.finish(base + "/" + session.get("sessionId").asText() + "/executions/" + retry.get("executionId").asText());
         if (!rerun.path("events").toString().contains("Check the field references"))
             throw new AssertionError("The editor should receive the detailed validation message");
         var count = previews.get();
@@ -920,7 +918,7 @@ final class CalcFieldRegression {
                     || requests.toString().contains("Check the field references"))
                 throw new AssertionError("Stopped and retried answers must retain separate model-visible validation facts: " + step);
         }
-        mvc.perform(delete("/ai/conversations/" + session.get("sessionId").asText()));
+        http.ok("DELETE", base + "/" + session.get("sessionId").asText(), null);
         System.out.println("PASS historical formula A/B, stopped answer and retry, no new preview, editor-only detail, revoked access and new conversation");
     }
 

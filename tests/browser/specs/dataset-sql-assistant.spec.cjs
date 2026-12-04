@@ -1,5 +1,5 @@
 const { test, expect } = require("@playwright/test");
-const { expectConversationRoute } = require("../fixtures/dataset-editor/conversations.cjs");
+const { expireEditor, expectConversationRoute } = require("../fixtures/dataset-editor/conversations.cjs");
 const proposal =
   "SELECT SUM(actual_amt) AS total FROM orders WHERE pay_code = 'P'";
 const initial = "select 1";
@@ -70,6 +70,7 @@ async function backend(page, options = {}) {
   await page.route("**/fixture-api/ai/**", async (route) => {
     const req = route.request(),
       path = new URL(req.url()).pathname;
+    if (/\/conversations\/[^/]+\/subscriptions$/.test(path)) return route.fulfill({ json: {} });
     const body = req.postDataJSON() || {};
     const reply = (json) => route.fulfill({ json });
     if (path === "/fixture-api/ai/availability")
@@ -93,7 +94,7 @@ async function backend(page, options = {}) {
         editorId: body.editorId,
         resourceVersion: "source-v1",
         draftVersion: "draft-" + id,
-        expiresAt: Date.now() + (state.lifetime ?? 300000),
+        expiresAt: 0,
       };
       sessions.set(id, scope);
       return reply(scope);
@@ -651,17 +652,14 @@ test("older suggestions can be copied to another source after a combined edit wa
   await assertUnrun(page, state);
 });
 
-for (const scope of ["user", "workspace", "proxy", "expiry"]) {
+for (const scope of ["user", "workspace", "proxy"]) {
   test(scope + " invalidates the prior editor activity", async ({ page }) => {
-    const state = await backend(page, {
-      lifetime: scope === "expiry" ? 1500 : 300000,
-    });
+    const state = await backend(page);
     await enter(page);
     await expand(page);
     await ask(page);
     await expect(control(page, "apply")).toBeVisible();
-    if (scope !== "expiry")
-      await page.evaluate((scope) => window.aiSwitchUser(scope), scope);
+    await page.evaluate((scope) => window.aiSwitchUser(scope), scope);
     await expect(control(page, "apply")).toHaveCount(0);
     await expect(editor(page).locator(".cm-content")).toHaveText(initial);
     expect(state.checks).toBe(0);
@@ -1533,4 +1531,28 @@ test("a truncated response keeps its partial SQL explanation and gives the reaso
   await expect(answer.getByRole("alert")).toContainText("回答已被截断");
   await expect(control(page, "apply")).toHaveCount(0);
   await expect(editor(page).locator(".cm-content")).toHaveText(initial);
+});
+
+
+test("online SQL keeps suggestions past 30 minutes and confirmed loss preserves a readable transcript", async ({ page }) => {
+  await page.clock.install();
+  const state = await backend(page);
+  await enter(page);
+  await expand(page);
+  await ask(page, "原 SQL 问题");
+  await expect(control(page, "apply")).toBeVisible();
+  await page.clock.fastForward(31 * 60 * 1000);
+  await expect(control(page, "apply")).toBeEnabled();
+  await editor(page).locator(".cm-content").fill("SELECT 77");
+  await expireEditor(page);
+  await expect(control(page, "panel")).toContainText("原 SQL 问题");
+  await expect(control(page, "panel")).toContainText("已核对两笔已支付订单。");
+  await expect(control(page, "apply")).toHaveCount(0);
+  await expect(control(page, "reference")).toHaveCount(0);
+  await control(page, "send").click();
+  await expect.poll(() => state.opens.length).toBe(2);
+  expect(state.opens[1].previousSessionId).toBeFalsy();
+  expect(state.opens[1].sql).toBe("SELECT 77");
+  await expect(control(page, "apply")).toHaveCount(1);
+  await expect(control(page, "panel")).toContainText("原 SQL 问题");
 });

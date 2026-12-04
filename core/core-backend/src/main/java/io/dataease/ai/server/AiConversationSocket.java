@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.ai.engine.conversation.AiConversationManage;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.api.ai.conversation.AiConversationSubscriptionApi;
+import io.dataease.websocket.factory.DeWebSocketHandlerDecorator;
 import io.dataease.websocket.handler.DeHandshakeInterceptor;
 import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -22,12 +23,12 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
 
-/** Each STOMP subscription is private to one authenticated socket and one HTTP-bound editor execution. */
+/** Session heartbeats and answer delivery have independent subscriptions on the same authenticated socket. */
 @RestController
 public class AiConversationSocket implements AiConversationSubscriptionApi {
     private static final String DESTINATION = "/app/ai/conversation";
-    private static final int MAX_CLIENTS = 256, MAX_PER_USER = 8, MAX_FRAME_BYTES = 6000;
-    private static final long HEARTBEAT_MS = 4000;
+    private static final int MAX_PER_KIND = 256, MAX_PER_USER = 8, MAX_FRAME_BYTES = 6000;
+    private static final long HEARTBEAT_MS = 4000, RECEIPT_TIMEOUT_MS = 15000;
     private static final ObjectMapper JSON = new ObjectMapper();
     private final Map<String, Client> clients = new ConcurrentHashMap<>();
     private final ScheduledThreadPoolExecutor workers = new ScheduledThreadPoolExecutor(4,
@@ -45,28 +46,48 @@ public class AiConversationSocket implements AiConversationSubscriptionApi {
         final String key = UUID.randomUUID().toString();
         final String session, subscription;
         final long actor;
+        final boolean editor;
         final BooleanSupplier authenticated;
+        volatile long lastReceipt = System.currentTimeMillis();
+        AiConversationManage.EditorBinding binding;
         AiConversationManage.Delivery delivery;
         long after, lastDelivery;
         ScheduledFuture<?> timer;
-        Client(String session, String subscription, long actor, BooleanSupplier authenticated) {
+        Client(String session, String subscription, long actor, BooleanSupplier authenticated, boolean editor) {
             this.session = session; this.subscription = subscription;
             this.actor = actor; this.authenticated = authenticated;
+            this.editor = editor;
         }
     }
 
     @SubscribeMapping("/ai/conversation")
     public Map<String, String> subscribe(@Header("simpSessionId") String session,
             @Header("simpSubscriptionId") String subscription, @Header("simpSessionAttributes") Map<String, Object> attributes) {
+        return subscribe(session, subscription, attributes, false);
+    }
+
+    @SubscribeMapping("/ai/conversation/session")
+    public Map<String, ?> subscribeEditor(@Header("simpSessionId") String session,
+            @Header("simpSubscriptionId") String subscription, @Header("simpSessionAttributes") Map<String, Object> attributes) {
+        if (!Boolean.TRUE.equals(attributes.get(DeWebSocketHandlerDecorator.WEBSOCKET_TRANSPORT)))
+            return Map.of("denied", true);
+        return subscribe(session, subscription, attributes, true);
+    }
+
+    private Map<String, String> subscribe(String session, String subscription, Map<String, Object> attributes, boolean editor) {
         if (!(attributes.get(DeHandshakeInterceptor.AUTH_USER_ID_ATTRIBUTE) instanceof Long actor)
                 || !(attributes.get(DeHandshakeInterceptor.AUTHENTICATED_CONNECTION) instanceof BooleanSupplier authenticated)
                 || !authenticated.getAsBoolean()) throw AiErrors.error("forbidden");
         synchronized (clients) {
-            if (clients.size() >= MAX_CLIENTS || clients.values().stream().filter(c -> c.actor == actor).count() >= MAX_PER_USER)
+            var sameKind = clients.values().stream().filter(c -> c.editor == editor).toList();
+            if (sameKind.size() >= MAX_PER_KIND || sameKind.stream().filter(c -> c.actor == actor).count() >= MAX_PER_USER)
                 throw AiErrors.error("concurrency");
-            Client client = new Client(session, subscription, actor, authenticated);
+            Client client = new Client(session, subscription, actor, authenticated, editor);
+            if (editor) client.binding = new AiConversationManage.EditorBinding(client.key,
+                    () -> online(client) && client.authenticated.getAsBoolean());
             clients.put(client.key, client);
-            client.timer = workers.schedule(() -> {
+            client.timer = editor ? workers.scheduleWithFixedDelay(() -> heartbeat(client), HEARTBEAT_MS, HEARTBEAT_MS, TimeUnit.MILLISECONDS)
+                    : workers.schedule(() -> {
                 synchronized (client) { if (client.delivery == null) remove(client); }
             }, 10, TimeUnit.SECONDS);
             // SubscribeMapping replies directly to this session and subscription, without a broker topic.
@@ -74,9 +95,37 @@ public class AiConversationSocket implements AiConversationSubscriptionApi {
         }
     }
 
+    private boolean online(Client client) {
+        return clients.get(client.key) == client && System.currentTimeMillis() - client.lastReceipt < RECEIPT_TIMEOUT_MS;
+    }
+
+    @Override public void bindEditor(String id, BindEditor request) {
+        Client client = clients.get(request.subscription());
+        if (client == null || !client.editor) throw AiErrors.error("editor_disconnected");
+        synchronized (client) {
+            manage.bindEditor(id, request.editorId(), client.actor, client.binding);
+        }
+    }
+
+    private void heartbeat(Client client) {
+        synchronized (client) {
+            if (clients.get(client.key) != client) return;
+            try {
+                if (!online(client) || !client.binding.current() || !client.authenticated.getAsBoolean()) {
+                    send(client, JSON.writeValueAsBytes(Map.of("denied", true)));
+                    remove(client);
+                } else {
+                    send(client, JSON.writeValueAsBytes(Map.of("heartbeat", true)));
+                }
+            } catch (Exception disconnected) {
+                remove(client);
+            }
+        }
+    }
+
     @Override public void bind(String id, String execution, Bind request) {
         Client client = clients.get(request.subscription());
-        if (client == null) throw AiErrors.error("scope_changed");
+        if (client == null || client.editor) throw AiErrors.error("scope_changed");
         synchronized (client) {
             if (clients.get(client.key) != client || client.delivery != null || !client.authenticated.getAsBoolean())
                 throw AiErrors.error("scope_changed");
@@ -95,6 +144,7 @@ public class AiConversationSocket implements AiConversationSubscriptionApi {
         Client client = clients.get(receipt.subscription());
         if (client == null || !client.session.equals(session)) return;
         synchronized (client) {
+            if (client.editor && online(client)) client.lastReceipt = System.currentTimeMillis();
             if (clients.get(client.key) == client && client.delivery != null && client.authenticated.getAsBoolean())
                 client.delivery.renewLease();
         }
@@ -129,7 +179,7 @@ public class AiConversationSocket implements AiConversationSubscriptionApi {
         var headers = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
         headers.setSessionId(client.session);
         headers.setSubscriptionId(client.subscription);
-        headers.setDestination(DESTINATION);
+        headers.setDestination(client.editor ? DESTINATION + "/session" : DESTINATION);
         headers.setContentType(MimeTypeUtils.APPLICATION_JSON);
         if (!outbound.send(MessageBuilder.createMessage(body, headers.getMessageHeaders()), 1000))
             throw new IllegalStateException("socket unavailable");
@@ -153,8 +203,10 @@ public class AiConversationSocket implements AiConversationSubscriptionApi {
     }
     private void remove(Client client) {
         synchronized (client) {
-            if (clients.remove(client.key, client) && client.timer != null) client.timer.cancel(false);
+            if (!clients.remove(client.key, client)) return;
+            if (client.timer != null) client.timer.cancel(false);
+            if (client.binding != null) client.binding.close();
         }
     }
-    @PreDestroy public void close() { workers.shutdownNow(); clients.clear(); }
+    @PreDestroy public void close() { workers.shutdownNow(); clients.values().forEach(this::remove); }
 }

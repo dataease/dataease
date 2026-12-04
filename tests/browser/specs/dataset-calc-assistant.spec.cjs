@@ -10,6 +10,7 @@ async function backend(page, options = {}) {
   await page.route("**/fixture-api/ai/**", async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
+    if (/\/conversations\/[^/]+\/subscriptions$/.test(path)) return route.fulfill({ json: {} });
     const json = (value) => route.fulfill({ json: value });
     if (path.endsWith("/availability"))
       return json({ available: options.available ?? true });
@@ -33,7 +34,7 @@ async function backend(page, options = {}) {
         contextVersion: "v1",
         resourceVersion: "r1",
         draftVersion: "d1",
-        expiresAt: Date.now() + 60000,
+        expiresAt: 0,
       });
     }
     if (path.endsWith("/executions"))

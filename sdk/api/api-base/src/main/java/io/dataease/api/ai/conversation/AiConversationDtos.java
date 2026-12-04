@@ -54,6 +54,7 @@ public final class AiConversationDtos {
         public Open(String scene, String resourceId, String editorId, String sql, String openKey) { this(scene, resourceId, editorId, sql, openKey, null); }
         public Open(String scene, String resourceId, String editorId, String sql) { this(scene, resourceId, editorId, sql, null, null); }
     }
+    /** expiresAt is zero for editors whose lifetime follows their WebSocket binding. */
     public record Session(String sessionId, String contextVersion, String scene, String resourceId,
                           String resourceName, String editorId, long expiresAt, String resourceVersion, String draftVersion) {
         public Session(String sessionId, String contextVersion, String scene, String resourceId, String resourceName, String editorId, long expiresAt) {
@@ -67,7 +68,11 @@ public final class AiConversationDtos {
         public GenerationBasis(BasisKind kind, Integer number, boolean matchesDraft) { this(kind, number, matchesDraft, null); }
     }
     public record Turn(@NotBlank @Size(max = 100) String contextVersion,
-                       @NotBlank @Size(max = 30000) String text, @Size(max = 100) String submissionKey, GenerationBasis generationBasis) {
+                       @NotBlank @Size(max = 30000) String text, @Size(max = 100) String submissionKey, GenerationBasis generationBasis,
+                       @Size(max = 64) String subscription) {
+        public Turn(String contextVersion, String text, String submissionKey, GenerationBasis generationBasis) {
+            this(contextVersion, text, submissionKey, generationBasis, null);
+        }
         public Turn(String contextVersion, String text, String submissionKey) { this(contextVersion, text, submissionKey, null); }
         public Turn(String contextVersion, String text) { this(contextVersion, text, null); }
     }
@@ -78,7 +83,10 @@ public final class AiConversationDtos {
                          @NotBlank @Size(max = 30000) String text, @Size(max = 100) String submissionKey) {
         public Invoke(String scene, String resourceId, String editorId, String sql, String text) { this(scene, resourceId, editorId, sql, text, null); }
     }
-    public record Retry(@NotBlank @Size(max = 100) String retryKey, @NotBlank @Size(max = 100) String expectedAttemptId) { }
+    public record Retry(@NotBlank @Size(max = 100) String retryKey, @NotBlank @Size(max = 100) String expectedAttemptId,
+                        @Size(max = 64) String subscription) {
+        public Retry(String retryKey, String expectedAttemptId) { this(retryKey, expectedAttemptId, null); }
+    }
     public record RecoveryProgress(String stepId, String stepKind, int technicalRetries, int corrections, String reason) { }
     public record Execution(String sessionId, String executionId, String contextVersion, String status, long deadline, Session context,
                             String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery) {

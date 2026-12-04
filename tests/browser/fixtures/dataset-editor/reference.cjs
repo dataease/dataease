@@ -30,6 +30,7 @@ async function serveAnswers(page, answers) {
   await page.route("**/fixture-api/ai/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
+    if (/\/conversations\/[^/]+\/subscriptions$/.test(path)) return route.fulfill({ json: {} });
     const reply = (json) => route.fulfill({ json });
     if (path.endsWith("/availability")) return reply({ available: true });
     if (request.method() === "DELETE") return reply({});
@@ -45,7 +46,7 @@ async function serveAnswers(page, answers) {
       sessionId: "s" + index,
       contextVersion: "v" + index,
       draftVersion: "d" + index,
-      expiresAt: Date.now() + 300000,
+      expiresAt: 0,
     };
     if (path.endsWith("/conversations")) return reply(scope);
     const run = { ...scope, executionId: "e" + index };

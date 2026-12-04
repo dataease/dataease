@@ -23,6 +23,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.*;
 import com.sun.net.httpserver.HttpServer;
 import io.dataease.api.ai.config.AiConfigDtos.*;
+import io.dataease.api.ai.conversation.AiConversationDtos;
 import io.dataease.api.ai.runtime.AiFeature;
 import io.dataease.api.ds.DatasourceApi;
 import io.dataease.api.permissions.auth.api.InteractiveAuthApi;
@@ -50,6 +51,36 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 /** Public dialogue -> controlled model HTTP -> actual SQL scene -> existing DE metadata API seam. */
 public final class ToolConversationRegression {
+    // These MockMvc model/permission fixtures have no STOMP server. Supply a connected transport
+    // at the editor boundary. The real HTTP/STOMP suite exercises the challenge and disconnection.
+    @org.springframework.web.bind.annotation.RestController
+    static class ConnectedEditor extends AiConversationServer {
+        private final AiConversationManage conversations;
+        private static final String SUBSCRIPTION = "mock-mvc-editor";
+
+        ConnectedEditor(AiConversationManage conversations) {
+            super(conversations);
+            this.conversations = conversations;
+        }
+
+        @Override public AiConversationDtos.Session open(AiConversationDtos.Open request) {
+            var session = super.open(request);
+            if (Set.of("dataset-sql", "dataset-calc-field").contains(session.scene())) {
+                conversations.bindEditor(session.sessionId(), session.editorId(), V3UserUtil.getUid(),
+                        new AiConversationManage.EditorBinding(SUBSCRIPTION, () -> true));
+            }
+            return session;
+        }
+
+        @Override public AiConversationDtos.Execution start(String id, AiConversationDtos.Turn request) {
+            return super.start(id, new AiConversationDtos.Turn(request.contextVersion(), request.text(),
+                    request.submissionKey(), request.generationBasis(), SUBSCRIPTION));
+        }
+
+        @Override public AiConversationDtos.Execution retry(String id, String execution, AiConversationDtos.Retry request) {
+            return super.retry(id, execution, new AiConversationDtos.Retry(request.retryKey(), request.expectedAttemptId(), SUBSCRIPTION));
+        }
+    }
     static final ObjectMapper JSON = new ObjectMapper();
     static JsonNode open(MockMvc mvc) throws Exception {
         return JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
@@ -550,11 +581,14 @@ public final class ToolConversationRegression {
                     return super.historicalEvidence(context, step, fields);
                 }
             });
-            manage = new AiConversationManage(beans.getBeanProvider(AiConversationScene.class), beans.getBeanProvider(AiRuntimeManage.class), dialogueAccess); beans.addBean("conversation", manage);
+            var editorMillis = new AtomicLong();
+            manage = new AiConversationManage(beans.getBeanProvider(AiConversationScene.class),
+                    beans.getBeanProvider(AiRuntimeManage.class), dialogueAccess, 1, editorMillis::get);
+            beans.addBean("conversation", manage);
             var audit = audits.apply(dialogueAccess);
             try {
                 beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), config, policies, keys, transport, JSON, dialogueAccess, audit));
-                var probeMvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(manage), new io.dataease.ai.server.AiAuditServer(audit),
+                var probeMvc = MockMvcBuilders.standaloneSetup(new ConnectedEditor(manage), new io.dataease.ai.server.AiAuditServer(audit),
                         new io.dataease.ai.server.AiConfigurationServer(config, null)).build();
                 mode.set("editor-budget-audit");
                 EditorBudgetAuditRegression.verify(probeMvc, manage, sent, calculated, firstResourceAllowed);
@@ -563,7 +597,7 @@ public final class ToolConversationRegression {
                 mode.set("general"); sent.clear(); reads.clear(); readTargets.clear(); authorizations.clear();
             }
             beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), config, policies, keys, transport, JSON, dialogueAccess));
-            var mvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(manage)).build();
+            var mvc = MockMvcBuilders.standaloneSetup(new ConnectedEditor(manage)).build();
             var fieldLookups = new AtomicInteger();
             var fieldLookup = new io.dataease.dataset.manage.DatasetDataManage() {
                 @Override public List<io.dataease.extensions.datasource.dto.DatasetTableFieldDTO> getTableFields(DatasetTableDTO table) {
@@ -589,7 +623,7 @@ public final class ToolConversationRegression {
             mode.set("sql-field-history");
             fieldHistory.verify(manage, sent, reads, firstResourceAllowed);
             mode.set("general"); sent.clear(); reads.clear(); readTargets.clear();
-            calculated.verify(manage, mvc, mode, sent, secondResourceAllowed);
+            calculated.verify(manage, mvc, mode, sent, secondResourceAllowed, editorMillis);
             CalcFieldCorrectionBatchRegression.verify(mvc, mode, sent, calculated);
             if ("1".equals(System.getenv("AI_EDITOR_COMPRESSION_BROWSER"))) {
                 mode.set("editor-compaction");
@@ -689,6 +723,7 @@ public final class ToolConversationRegression {
                     || succeeded.path("fieldCount").asInt() != 16)
                 throw new AssertionError("The editor must receive one stable step number and field count across tool transitions");
             String detailPath = detailRun + "/tools/" + succeeded.path("resultSequence").asLong();
+            editorMillis.addAndGet(TimeUnit.MINUTES.toMillis(31));
             var originalMessages = sent.getLast().path("messages");
             mode.set("historical-status");
             var detailFollowup = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
@@ -838,6 +873,7 @@ public final class ToolConversationRegression {
                                 "sql", "SELECT " + n, "previousSessionId", parentId)))).andReturn().getResponse().getContentAsString());
                 parentId = continued.path("sessionId").asText(); editorContexts.add(parentId);
             }
+            editorMillis.addAndGet(TimeUnit.MINUTES.toMillis(31));
             var copy = JSON.readTree(mvc.perform(post(editorRun + "/check-application").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("contextVersion", editor.path("contextVersion").asText(),
                             "draftVersion", editor.path("draftVersion").asText(), "targetResourceId", "12")))).andReturn().getResponse().getContentAsString());

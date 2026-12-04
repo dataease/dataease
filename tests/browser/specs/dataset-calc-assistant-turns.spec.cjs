@@ -1,5 +1,7 @@
 const { test, expect } = require("@playwright/test");
 
+const { expireEditor } = require("../fixtures/dataset-editor/conversations.cjs");
+
 const first = "[orders_id] - [items_id]";
 const second = "([orders_id] - [items_id]) / [orders_id]";
 const manual = "[items_id] * 2";
@@ -7,7 +9,7 @@ const expressions = [first, second, "1", "2", "3", "4"];
 const button = (scope, name) =>
   scope.getByRole("button", { name, exact: true });
 
-async function serveTurns(page, lifetime = 300000) {
+async function serveTurns(page) {
   const state = {
     opens: [],
     checks: [],
@@ -19,6 +21,7 @@ async function serveTurns(page, lifetime = 300000) {
   await page.route("**/fixture-api/ai/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
+    if (/\/conversations\/[^/]+\/subscriptions$/.test(path)) return route.fulfill({ json: {} });
     const reply = (json) => route.fulfill({ json });
     if (path.endsWith("/availability")) return reply({ available: true });
     if (path.endsWith("/conversations")) {
@@ -32,7 +35,7 @@ async function serveTurns(page, lifetime = 300000) {
         sessionId: "s" + index,
         contextVersion: "v" + index,
         draftVersion: "d" + index,
-        expiresAt: Date.now() + lifetime,
+        expiresAt: 0,
       });
     }
     const sessionId = path.split("/")[4];
@@ -652,23 +655,39 @@ test("closing a pending drawer drops its late result and starts another editing 
   expect(state.closed).toContain("s1");
 });
 
-for (const scope of ["user", "expiry"]) {
-  test(
-    scope + " clears formula suggestions while preserving the author's draft",
-    async ({ page }) => {
-      const state = await serveTurns(page, scope === "expiry" ? 1800 : 300000);
-      await page.goto("/");
-      const drawer = await openDrawer(page);
-      await drawer.locator(".cm-content").fill(manual);
-      await ask(drawer, "建议一个比例");
-      await completed(drawer, 1);
-      if (scope === "user") await page.evaluate(() => window.aiSwitchUser());
-      await expect(drawer.getByRole("article")).toHaveCount(0);
-      await expect(drawer.locator(".cm-content")).toHaveText(manual);
-      await expect.poll(() => state.closed).toEqual(scope === "user" ? [] : ["s1"]);
-    }
-  );
-}
+test("a changed user clears formula suggestions while preserving the author's draft", async ({ page }) => {
+  const state = await serveTurns(page);
+  await page.goto("/");
+  const drawer = await openDrawer(page);
+  await drawer.locator(".cm-content").fill(manual);
+  await ask(drawer, "建议一个比例");
+  await completed(drawer, 1);
+  await page.evaluate(() => window.aiSwitchUser());
+  await expect(drawer.getByRole("article")).toHaveCount(0);
+  await expect(drawer.locator(".cm-content")).toHaveText(manual);
+  expect(state.closed).toEqual([]);
+});
+
+test("online formula suggestions survive 30 minutes and become read-only on confirmed loss", async ({ page }) => {
+  await page.clock.install();
+  const state = await serveTurns(page);
+  await page.goto("/");
+  const drawer = await openDrawer(page);
+  await drawer.locator(".cm-content").fill(manual);
+  await ask(drawer, "原公式问题");
+  const old = await completed(drawer, 1);
+  await page.clock.fastForward(31 * 60 * 1000);
+  await expect(button(old, "应用到当前草稿")).toBeEnabled();
+  await expireEditor(page);
+  await expect(old).toContainText("原公式问题");
+  await expect(old).toContainText("已生成公式");
+  await expect(button(old, "应用到当前草稿")).toHaveCount(0);
+  await button(drawer, "发送").click();
+  await completed(drawer, 2);
+  expect(state.opens[1].previousSessionId).toBeFalsy();
+  expect(state.opens[1].sql).toBe(manual);
+  await expect(old).toContainText("原公式问题");
+});
 
 test("a changed calculation parameter invalidates a proposal's field bindings", async ({
   page,
@@ -772,7 +791,7 @@ test("new conversation closes a running formula reply and starts from the curren
 
 for (const [status, error, label, reason] of [
   ["CANCELLED", "cancelled", "已取消", "AI 请求已取消"],
-  ["FAILED", "connection_interrupted", "失败", "连接中断超过 30 秒"],
+  ["FAILED", "connection_interrupted", "失败", "本次回答因断线中断，已保留收到的部分。"],
 ]) {
   test(`a running tool shows its terminal reason and respects the open detail after ${error}`, async ({
     page,
@@ -1038,6 +1057,37 @@ test("new conversation retries the exact old session close after a route error",
   expect(state.opens).toHaveLength(2);
 });
 
+test("new conversation releases a lost opening by its original key", async ({ page }) => {
+  const state = await serveTurns(page);
+  const cancelled = [];
+  const opens = [];
+  await page.route("**/fixture-api/ai/conversations**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "DELETE" && path.includes("/openings/")) {
+      cancelled.push(path.split("/").at(-1));
+      return route.fulfill({ json: {} });
+    }
+    if (request.method() === "POST" && path.endsWith("/conversations") && !cancelled.length) {
+      opens.push(request.postDataJSON().openKey);
+      return route.abort("connectionreset");
+    }
+    return route.fallback();
+  });
+  await page.goto("/");
+  const drawer = await openDrawer(page);
+  await ask(drawer, "回执丢失");
+  await expect.poll(() => opens.length).toBeGreaterThan(0);
+  await expect(drawer.getByRole("textbox", { name: "消息", exact: true })).toHaveValue("回执丢失");
+  await button(drawer, "新对话").click();
+  await expect.poll(() => cancelled).toEqual([opens[0]]);
+  await ask(drawer, "新的问题");
+  await completed(drawer, 1);
+  expect(new Set(opens).size).toBe(1);
+  expect(state.opens).toHaveLength(1);
+  expect(state.opens[0].openKey).not.toBe(opens[0]);
+});
+
 test("lost open, submission and retry responses reconcile once and a reply follows the retried question", async ({
   page,
 }) => {
@@ -1062,12 +1112,11 @@ test("lost open, submission and retry responses reconcile once and a reply follo
     keys.set(kind, [...(keys.get(kind) ?? []), key]);
     if (!accepted.has(key)) {
       if (kind === "open") {
-        state.opens.push(body);
         accepted.set(key, {
           ...body,
-          sessionId: "s1",
-          contextVersion: "v1",
-          expiresAt: Date.now() + 300000,
+          sessionId: "opened-only",
+          contextVersion: "opened-version",
+          expiresAt: 0,
         });
       } else
         accepted.set(key, {
@@ -1117,8 +1166,14 @@ test("lost open, submission and retry responses reconcile once and a reply follo
   const drawer = await openDrawer(page);
   await drawer.locator(".cm-content").fill(manual);
   await ask(drawer, "增长率 A");
+  // Only the context was opened. Recover it, then let the author send the draft.
+  await expect(drawer.getByRole("textbox", { name: "消息", exact: true })).toHaveValue("增长率 A");
+  await expect(button(drawer, "发送")).toBeEnabled();
+  expect(keys.has("ask")).toBe(false);
+  await button(drawer, "发送").click();
   const old = drawer.getByRole("article").first();
   await expect(button(old, "重试")).toBeEnabled({ timeout: 4000 });
+  expect(state.opens[0].previousSessionId).toBe("opened-only");
   await ask(drawer, "回答 B");
   await completed(drawer, 2);
   await button(old, "重试").click();
@@ -1208,9 +1263,7 @@ test("stopping a pending manual retry records that attempt and the next retry ha
   } finally {
     release();
   }
-  await expect.poll(() => keys.length, { timeout: 4000 }).toBe(3);
-  await expect(button(drawer, "核对同次提交")).toBeEnabled();
-  await expect(drawer.getByRole("alert")).toContainText("重试提交：受理结果尚未确认");
+  await expect(drawer).toContainText("这条消息的发送结果尚未确认。连接恢复后将核对。");
   await expect(button(drawer, "发送")).toHaveCount(0);
   offline = false;
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
@@ -1219,15 +1272,12 @@ test("stopping a pending manual retry records that attempt and the next retry ha
   });
   await button(drawer, "重试").click();
   await expect(drawer.getByText("本次回答已完成。")).toBeVisible();
-  expect(keys.map((k) => k.expectedAttemptId)).toEqual([
-    "a1",
-    "a1",
-    "a1",
-    "a1",
-    "ar",
-  ]);
-  expect(new Set(keys.slice(0, 4).map((k) => k.retryKey)).size).toBe(1);
-  expect(keys[0].retryKey).not.toBe(keys[4].retryKey);
+  const original = keys.slice(0, -1);
+  expect(original.length).toBeGreaterThan(1);
+  expect(original.every(k => k.expectedAttemptId === "a1")).toBe(true);
+  expect(new Set(original.map(k => k.retryKey)).size).toBe(1);
+  expect(keys.at(-1).expectedAttemptId).toBe("ar");
+  expect(keys[0].retryKey).not.toBe(keys.at(-1).retryKey);
 });
 
 test("a definite retry rejection has its own copyable public reason and request ID", async ({

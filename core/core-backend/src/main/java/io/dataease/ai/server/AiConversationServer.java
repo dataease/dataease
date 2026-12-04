@@ -20,5 +20,6 @@ public class AiConversationServer implements AiConversationApi {
     public Tool toolDetail(String id, String execution, long sequence) { return manage.toolDetail(id, execution, sequence); }
     public Events stop(String id, String execution) { return manage.stop(id, execution); }
     public Result checkApplication(String id, String execution, Application request) { return manage.checkApplication(id, execution, request); }
+    public void cancelOpening(String openKey) { manage.cancelOpening(openKey); }
     public void close(String id) { manage.close(id); }
 }

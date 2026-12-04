@@ -23,17 +23,20 @@ function load(file, dependencies = {}, globals = {}) {
   return module.exports
 }
 
-function page(baseUrl, desktop = false, allowSocket = () => true) {
+const errors = load('config/axios/error', { '@/hooks/web/useI18n': {} })
+function page(baseUrl, desktop = false, allowSocket = () => true, respond = () => ({ data: {} })) {
   const route = load('config/axios/conversationRoute')
   const requests = []
+  const bodies = []
   const request = load('config/axios/index', {
     './config': load('config/axios/config'),
     './configurationTransport': load('config/axios/configurationTransport'),
     './conversationRoute': route,
     './service': {
       service: async config => {
+        bodies.push(config.data)
         requests.push(new URL(axios.getUri({ ...config, baseURL: baseUrl + 'de2api' })))
-        return { data: {} }
+        return respond(config)
       }
     }
   })
@@ -50,7 +53,8 @@ function page(baseUrl, desktop = false, allowSocket = () => true) {
     ['app.desktop', desktop]
   ])
   class FakeSockJS {
-    constructor(url) {
+    constructor(url, _protocols, options) {
+      this.transports = options?.transports
       this.url = new URL(url)
       if (!allowSocket(this.url)) throw new Error('transport unavailable')
       this.readyState = 0
@@ -84,6 +88,10 @@ function page(baseUrl, desktop = false, allowSocket = () => true) {
       this.topics.set(topic, callbacks)
       callbacks.add(receive)
       return { unsubscribe: () => callbacks.delete(receive) }
+    }
+    sent = []
+    send(topic, _headers, body) {
+      this.sent.push([topic, JSON.parse(body)])
     }
     deliver(topic, body) {
       for (const receive of this.topics.get(topic) ?? []) receive({ body })
@@ -123,13 +131,26 @@ function page(baseUrl, desktop = false, allowSocket = () => true) {
     },
     { setInterval: callback => (tick = callback) }
   ).default.install()
+  const delivery = load(
+    'api/aiConversationDelivery',
+    {
+      './aiConversation': api,
+      '@/websocket/conversation': conversation,
+      '@/config/axios/error': errors
+    },
+    { window: { setTimeout, clearTimeout }, AbortController }
+  )
   return {
+    editor: delivery.createEditorConnection,
+    submit: delivery.submitEditorExecution,
+    followAnswer: delivery.followConversationSocket,
     api,
     requests,
+    bodies,
     sockets,
     notices,
     cache,
-    follow: (receive = () => {}, dropped = () => {}) =>
+    follow: (receive = () => undefined, dropped = () => undefined) =>
       conversation.subscribeConversationSocket(receive, dropped),
     tick: () => tick()
   }
@@ -151,6 +172,8 @@ test('both editors keep their socket route across opens, requests, catch-up and 
   await api.retryConversationExecution('s', 'e', 'attempt', 'retry')
   await api.checkSqlApplication('s', 'e', 'v', 'draft')
   await api.closeConversation('s')
+  await api.cancelConversationOpening('lost')
+  assert.equal(requests.at(-1).pathname, '/prefix/de2api/ai/conversations/openings/lost')
   assert.equal(requests[4].searchParams.get('after'), '7')
   assert.ok(requests.every(url => url.pathname.startsWith('/prefix/de2api/ai/conversations')))
   assert.ok(requests.every(url => url.searchParams.get('de_ai_route') === key))
@@ -213,7 +236,7 @@ test('notification delivery and reconnection are independent of an unavailable A
   emitNotices(notifications.client)
   let drops = 0
   follow(
-    () => {},
+    () => undefined,
     () => drops++
   )
   assert.ok(sockets[1].url.searchParams.has('de_ai_route'))
@@ -249,7 +272,7 @@ test('concurrent editors share only the routed socket until the last subscriber 
   assert.equal(sockets.length, 2)
   let dropped = 0
   follow(
-    () => {},
+    () => undefined,
     () => dropped++
   )
   const previous = sockets[2]
@@ -269,6 +292,14 @@ test('concurrent editors share only the routed socket until the last subscriber 
   assert.equal(sockets.at(-1).readyState, 3)
 })
 
+test('only the AI socket requires WebSocket when HTTP fallback is available', () => {
+  const { sockets, follow } = page('https://example.invalid/')
+  const answer = follow()
+  assert.equal(sockets[0].transports, undefined)
+  assert.deepEqual(Array.from(sockets[1].transports ?? []), ['websocket'])
+  answer.close()
+})
+
 test('an unavailable routed transport immediately leaves HTTP recovery available', () => {
   const { follow, sockets, tick } = page(
     'https://example.invalid/',
@@ -279,4 +310,365 @@ test('an unavailable routed transport immediately leaves HTTP recovery available
   tick()
   assert.equal(sockets.length, 1)
   assert.equal(sockets[0].url.searchParams.has('de_ai_route'), false)
+})
+
+test('an editor waits for its private challenge, can retry a failed handshake and releases the socket', async () => {
+  const { editor, sockets } = page('https://example.invalid/')
+  const sql = editor()
+  assert.equal(sockets.length, 1)
+  const failed = sql.connect()
+  sockets[1].client.fail()
+  assert.equal(await failed, false)
+  const ready = sql.connect()
+  const socket = sockets[2].client
+  socket.accept()
+  socket.deliver('/app/ai/conversation/session', JSON.stringify({ subscription: 'private' }))
+  assert.equal(await ready, true)
+  sql.close()
+  assert.equal(socket.ws.readyState, 3)
+})
+
+test('each editor binds and acknowledges its own session while answer subscriptions come and go', async () => {
+  const { editor, sockets, requests, bodies, follow } = page('https://example.invalid/')
+  const sql = editor()
+  const calc = editor()
+  const ready = Promise.all([sql.connect(), calc.connect()])
+  const socket = sockets[1].client
+  socket.accept()
+  const topic = '/app/ai/conversation/session'
+  const [first, second] = socket.topics.get(topic)
+  first({ body: '{"subscription":"sql-key"}' })
+  second({ body: '{"subscription":"calc-key"}' })
+  await ready
+  try {
+    await sql.bind({ sessionId: 's1', editorId: 'sql' })
+    await calc.bind({ sessionId: 's2', editorId: 'calc' })
+    assert.equal(sql.subscription, 'sql-key')
+    assert.equal(calc.subscription, 'calc-key')
+    assert.deepEqual(
+      requests.map(url => url.pathname),
+      ['/de2api/ai/conversations/s1/subscriptions', '/de2api/ai/conversations/s2/subscriptions']
+    )
+    assert.ok(
+      requests.every(
+        url => url.searchParams.get('de_ai_route') === socket.ws.url.searchParams.get('de_ai_route')
+      )
+    )
+    assert.deepEqual(JSON.parse(JSON.stringify(bodies)), [
+      { subscription: 'sql-key', editorId: 'sql' },
+      { subscription: 'calc-key', editorId: 'calc' }
+    ])
+    follow().close()
+    sql.close()
+    first({ body: '{"heartbeat":true}' })
+    socket.deliver(topic, '{"heartbeat":true}')
+    assert.deepEqual(socket.sent.at(-1), [
+      '/app/ai/conversation/received',
+      { subscription: 'calc-key' }
+    ])
+    assert.equal(socket.sent.filter(([_, receipt]) => receipt.subscription === 'sql-key').length, 0)
+    assert.equal(socket.connected, true)
+  } finally {
+    sql.close()
+    calc.close()
+  }
+  assert.equal(socket.ws.readyState, 3)
+})
+
+test('a restored editor uses its new challenge for admission and ignores the old socket', async () => {
+  const { editor, api, sockets, bodies } = page('https://example.invalid/')
+  const sql = editor()
+  const topic = '/app/ai/conversation/session'
+  const first = sql.connect()
+  sockets[1].client.accept()
+  const [stale] = sockets[1].client.topics.get(topic)
+  stale({ body: '{"subscription":"old"}' })
+  await first
+  try {
+    await sql.bind({ sessionId: 's', editorId: 'sql' })
+    sockets[1].client.fail()
+    assert.equal(sql.subscription, undefined)
+    const resumed = sql.connect()
+    sockets[2].client.accept()
+    sockets[2].client.deliver(topic, '{"subscription":"new"}')
+    stale({ body: '{"denied":true}' })
+    assert.equal(await resumed, true)
+    assert.equal(sql.subscription, 'new')
+    assert.equal(bodies.at(-1).editorId, 'sql')
+    assert.equal(bodies.at(-1).subscription, 'new')
+    await api.startConversationExecution('s', 'v', 'question', 'key', undefined, sql.subscription)
+    await api.retryConversationExecution('s', 'e', 'attempt', 'retry', sql.subscription)
+    assert.deepEqual(
+      bodies.slice(-2).map(body => body.subscription),
+      ['new', 'new']
+    )
+  } finally {
+    sql.close()
+  }
+})
+
+test('a rejected binding reconnects once and a late rejection cannot remove its replacement', async () => {
+  const { editor, sockets } = page('https://example.invalid/')
+  const sql = editor()
+  const topic = '/app/ai/conversation/session'
+  const open = async key => {
+    const ready = sql.connect()
+    const client = sockets.at(-1).client
+    client.accept()
+    client.deliver(topic, JSON.stringify({ subscription: key }))
+    assert.equal(await ready, true)
+  }
+  try {
+    await open('expired')
+    await sql.bind({ sessionId: 's', editorId: 'sql' })
+    sql.rejected('expired')
+    assert.equal(sql.subscription, undefined)
+    await open('replacement')
+    sql.rejected('expired')
+    assert.equal(sql.subscription, 'replacement')
+    assert.equal(sockets.length, 3)
+  } finally {
+    sql.close()
+  }
+})
+
+test('an unavailable route can reconnect, but a confirmed end or lost access retires only the affected binding', async () => {
+  for (const [status, messageKey] of [
+    [404, 'i18n_ai_editor_ended'],
+    [403, 'i18n_ai_forbidden'],
+    [500, 'i18n_ai_scope_changed']
+  ]) {
+    let failure
+    const { editor, sockets } = page('https://example.invalid/', false, undefined, () => {
+      if (failure) throw failure
+      return { data: {} }
+    })
+    const changes = []
+    const sql = editor((online, error) => changes.push([online, error]))
+    const topic = '/app/ai/conversation/session'
+    const open = key => {
+      const ready = sql.connect()
+      const socket = sockets.at(-1).client
+      socket.accept()
+      socket.deliver(topic, JSON.stringify({ subscription: key }))
+      return ready
+    }
+    try {
+      await open('first')
+      await sql.bind({ sessionId: 's', editorId: 'sql' })
+      sockets.at(-1).client.fail()
+      for (const [code, key] of [
+        [502, 'i18n_ai_execution_route_unavailable'],
+        [404, undefined]
+      ]) {
+        failure = new errors.DataEaseError({ status: code, data: { messageKey: key }, headers: {} })
+        assert.equal(await open('unverified'), false)
+        assert.deepEqual(changes.at(-1), [false, failure])
+      }
+      failure = undefined
+      assert.equal(await open('same-editor'), true)
+      assert.equal(sql.subscription, 'same-editor')
+      sockets.at(-1).client.fail()
+      failure = new errors.DataEaseError({ status, data: { messageKey }, headers: {} })
+      assert.equal(await open('terminal'), false)
+      assert.deepEqual(changes.at(-1), [false, failure])
+      const count = sockets.length
+      const again = sql.connect()
+      assert.equal(sockets.length, count)
+      assert.equal(await again, false)
+    } finally {
+      sql.close()
+    }
+  }
+})
+
+test('a lost acknowledgement is recovered by HTTP with the same key and no authority to start again', async () => {
+  let checks = 0
+  const { editor, submit, api, sockets, bodies } = page(
+    'https://example.invalid/',
+    false,
+    undefined,
+    config => {
+      if (!config.url.endsWith('/executions')) return { data: {} }
+      const failure = [
+        [503, undefined],
+        [500, 'i18n_error_internal'],
+        [404, 'i18n_error_not_found'],
+        [504, 'gateway_timeout']
+      ][checks++]
+      if (failure) {
+        const [status, messageKey] = failure
+        throw new errors.DataEaseError({ status, data: { messageKey }, headers: {} })
+      }
+      return { data: { executionId: 'original' } }
+    }
+  )
+  const sql = editor()
+  try {
+    const ready = sql.connect()
+    sockets[1].client.accept()
+    sockets[1].client.deliver('/app/ai/conversation/session', '{"subscription":"first"}')
+    await ready
+    await sql.bind({ sessionId: 's', editorId: 'sql' })
+    let unknown = false
+    const run = await submit(
+      sql,
+      subscription =>
+        api.startConversationExecution('s', 'v', 'question', 'same', undefined, subscription),
+      new AbortController().signal,
+      () => {
+        unknown = true
+        sockets[1].client.fail()
+      }
+    )
+    assert.ok(unknown)
+    assert.equal(run.executionId, 'original')
+    assert.deepEqual(
+      bodies.slice(1).map(b => [b.submissionKey, b.subscription]),
+      [
+        ['same', 'first'],
+        ['same', undefined],
+        ['same', undefined],
+        ['same', undefined],
+        ['same', undefined]
+      ]
+    )
+  } finally {
+    sql.close()
+  }
+})
+
+test('an explicit editor end terminates same-key reconciliation', async () => {
+  const { submit } = page('https://example.invalid/')
+  const ended = new errors.DataEaseError({
+    status: 404,
+    data: { messageKey: 'i18n_ai_editor_ended' },
+    headers: {}
+  })
+  const subscriptions = []
+  await assert.rejects(
+    submit(
+      { subscription: 'first' },
+      async subscription => {
+        subscriptions.push(subscription)
+        if (subscriptions.length === 1) throw new errors.DataEaseError({ status: 502, headers: {} })
+        if (subscriptions.length === 2) throw ended
+        throw new Error('must not retry a confirmed end')
+      },
+      new AbortController().signal,
+      () => undefined
+    ),
+    error => error === ended
+  )
+  assert.deepEqual(subscriptions, ['first', undefined])
+})
+
+test('a missing retry is unconfirmed until a replacement binding excludes a late original admission', async () => {
+  let checks = 0
+  let missing
+  const observed = new Promise(resolve => (missing = resolve))
+  const { editor, submit, api, sockets, bodies } = page(
+    'https://example.invalid/',
+    false,
+    undefined,
+    config => {
+      if (!config.url.endsWith('/retry')) return { data: {} }
+      if (++checks === 1) throw new errors.DataEaseError({ status: 503, headers: {} })
+      missing()
+      throw new errors.DataEaseError({
+        status: 409,
+        data: { messageKey: 'i18n_ai_editor_disconnected' },
+        headers: {}
+      })
+    }
+  )
+  const sql = editor()
+  const connect = async subscription => {
+    const ready = sql.connect()
+    const client = sockets.at(-1).client
+    client.accept()
+    client.deliver('/app/ai/conversation/session', JSON.stringify({ subscription }))
+    assert.equal(await ready, true)
+  }
+  const read = new AbortController()
+  try {
+    await connect('old')
+    await sql.bind({ sessionId: 's', editorId: 'sql' })
+    const result = submit(
+      sql,
+      key => api.retryConversationExecution('s', 'e', 'a', 'same', key),
+      read.signal,
+      () => undefined
+    )
+    await observed
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(sql.subscription, undefined)
+    await connect('replacement')
+    assert.equal(await result, undefined)
+    assert.equal(sql.subscription, 'replacement')
+    assert.deepEqual(
+      bodies.filter(b => b.retryKey).map(b => [b.retryKey, b.subscription]),
+      [
+        ['same', 'old'],
+        ['same', undefined],
+        ['same', undefined]
+      ]
+    )
+  } finally {
+    read.abort()
+    sql.close()
+  }
+})
+
+test('answer delivery orders text, ignores repeats and reads missing tools and the terminal from the original cursor', async () => {
+  const session = { sessionId: 's', editorId: 'sql', contextVersion: 'v' }
+  const frame = { ...session, executionId: 'e', attemptId: 'a', status: 'RUNNING' }
+  const terminal = {
+    ...frame,
+    status: 'COMPLETED',
+    cursor: 4,
+    events: [
+      { sequence: 3, type: 'TOOL', tool: { status: 'SUCCEEDED' } },
+      { sequence: 4, type: 'COMPLETED' }
+    ]
+  }
+  const { followAnswer, sockets, requests } = page(
+    'https://example.invalid/',
+    false,
+    undefined,
+    config => ({ data: config.url.endsWith('/events') ? terminal : {} })
+  )
+  const seen = []
+  let cursor = 0
+  let status
+  const done = followAnswer({
+    session,
+    executionId: 'e',
+    signal: new AbortController().signal,
+    cursor: () => cursor,
+    update: batch => {
+      cursor = batch.cursor
+      status = batch.status
+      seen.push(...batch.events.map(event => event.text ?? event.tool?.status ?? event.type))
+    }
+  })
+  const client = sockets[1].client
+  client.accept()
+  const send = body => client.deliver('/app/ai/conversation', JSON.stringify(body))
+  send({ subscription: 'answer' })
+  const first = { sequence: 1, type: 'TEXT', text: '星河' }
+  const second = { sequence: 2, type: 'TEXT', text: '继续' }
+  send({ ...frame, cursor: 2, events: [second, first, first] })
+  send({ ...frame, cursor: 2, events: [first, second] })
+  send({ ...frame, executionId: 'another', cursor: 3, events: [{ sequence: 3, text: 'other' }] })
+  send({ ...terminal, events: [terminal.events[1]] })
+  assert.equal(await done, true)
+  assert.equal(status, 'COMPLETED')
+  assert.deepEqual(seen, ['星河', '继续', 'SUCCEEDED', 'COMPLETED'])
+  assert.deepEqual(
+    requests
+      .filter(url => url.pathname.endsWith('/events'))
+      .map(url => [url.pathname, url.searchParams.get('after')]),
+    [['/de2api/ai/conversations/s/executions/e/events', '2']]
+  )
 })

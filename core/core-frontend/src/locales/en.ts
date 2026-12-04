@@ -97,6 +97,15 @@ export default {
     preview_draft_changed: 'Draft edited since preview',
     refer_to_preview: 'Ask about the last preview',
     refer_to_suggestion: 'Follow up on this suggestion',
+    connection_recovering:
+      'Connection lost. Trying to restore the conversation. You cannot send new messages yet.',
+    connection_failed_unsent:
+      'Unable to connect to the assistant. Your message has not been sent. You can send it when the connection is restored.',
+    session_capacity:
+      'The assistant conversation limit has been reached. Close another conversation and try again.',
+    readonly_history: 'Past conversation · Read only',
+    session_ended:
+      'The conversation has ended. You can still read the history. Sending a message will start a new conversation.',
     history_unavailable: 'Previous messages are no longer available.',
     new_query: 'New query',
     numbered_suggestion: 'Suggestion',
@@ -140,10 +149,10 @@ export default {
     answer_again: 'Answer again',
     editor_recovering: 'Connection interrupted. Reconnecting.',
     connection_interrupted:
-      'The connection was lost for 30 seconds. This answer ended and the partial response is shown here.',
+      'The connection was lost and this answer was interrupted. The partial response is still available.',
     progress_recovering: 'Reconnecting to the same execution',
-    submission_unknown: 'Acceptance is unconfirmed. Check the same submission.',
-    resume_submission: 'Check same submission',
+    submission_unknown:
+      'Delivery of this message is unconfirmed. We will check when the connection returns.',
     resume_progress: 'Read original execution',
     retry_attempt: 'Safely retry original task',
     retry_unknown: 'Retry acceptance is unconfirmed. Click again to reuse the same retry key.',
