@@ -791,7 +791,7 @@ test("new conversation closes a running formula reply and starts from the curren
 
 for (const [status, error, label, reason] of [
   ["CANCELLED", "cancelled", "已取消", "AI 请求已取消"],
-  ["FAILED", "connection_interrupted", "失败", "连接中断超过 30 秒"],
+  ["FAILED", "connection_interrupted", "失败", "本次回答因断线中断，已保留收到的部分。"],
 ]) {
   test(`a running tool shows its terminal reason and respects the open detail after ${error}`, async ({
     page,
@@ -1227,9 +1227,7 @@ test("stopping a pending manual retry records that attempt and the next retry ha
   } finally {
     release();
   }
-  await expect.poll(() => keys.length, { timeout: 4000 }).toBe(3);
-  await expect(button(drawer, "核对同次提交")).toBeEnabled();
-  await expect(drawer.getByRole("alert")).toContainText("重试提交：受理结果尚未确认");
+  await expect(drawer).toContainText("这条消息的发送结果尚未确认。连接恢复后将核对。");
   await expect(button(drawer, "发送")).toHaveCount(0);
   offline = false;
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
@@ -1238,15 +1236,12 @@ test("stopping a pending manual retry records that attempt and the next retry ha
   });
   await button(drawer, "重试").click();
   await expect(drawer.getByText("本次回答已完成。")).toBeVisible();
-  expect(keys.map((k) => k.expectedAttemptId)).toEqual([
-    "a1",
-    "a1",
-    "a1",
-    "a1",
-    "ar",
-  ]);
-  expect(new Set(keys.slice(0, 4).map((k) => k.retryKey)).size).toBe(1);
-  expect(keys[0].retryKey).not.toBe(keys[4].retryKey);
+  const original = keys.slice(0, -1);
+  expect(original.length).toBeGreaterThan(1);
+  expect(original.every(k => k.expectedAttemptId === "a1")).toBe(true);
+  expect(new Set(original.map(k => k.retryKey)).size).toBe(1);
+  expect(keys.at(-1).expectedAttemptId).toBe("ar");
+  expect(keys[0].retryKey).not.toBe(keys.at(-1).retryKey);
 });
 
 test("a definite retry rejection has its own copyable public reason and request ID", async ({

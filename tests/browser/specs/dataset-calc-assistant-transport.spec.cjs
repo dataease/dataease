@@ -258,6 +258,7 @@ for (const scenario of ["reconnect", "completed offline", "grace expired"]) {
           name: "重新回答",
           exact: true,
         });
+        await expect(panel).toContainText("本次回答因断线中断，已保留收到的部分。");
         await expect(retry).toBeVisible();
         await expect(panel).toContainText("星河");
         expect(requests(operations, "POST", "/retry")).toHaveLength(0);
@@ -468,6 +469,85 @@ for (const editor of ["SQL", "计算字段"]) {
       expect(sockets).toHaveLength(4);
       await endConversation(page);
       await expect.poll(() => sockets[3].isClosed()).toBe(true);
+    }
+  );
+}
+
+for (const editor of ["SQL", "计算字段"]) {
+  test(
+    editor +
+      " distinguishes unsent input, uncertain admission and HTTP recovery",
+    async ({ page }) => {
+      test.setTimeout(60000);
+      const keys = [],
+        reads = [];
+      let offline = true,
+        acknowledge = false,
+        disconnect;
+      await page.routeWebSocket(conversationSocket, (socket) => {
+        if (offline) return socket.close();
+        const upstream = socket.connectToServer();
+        disconnect = () => {
+          offline = true;
+          socket.close();
+          upstream.close();
+        };
+      });
+      await page.route("**/fixture-api/ai/availability", (route) =>
+        route.fulfill({ json: { available: true } })
+      );
+      await page.route(/\/executions(?:\?|$)/, async (route) => {
+        keys.push(route.request().postDataJSON().submissionKey);
+        if (keys.length === 1) {
+          // Let the real server accept the question, then lose only its acknowledgement.
+          expect((await route.fetch()).ok()).toBe(true);
+          return route.abort("connectionreset");
+        }
+        if (!acknowledge) return route.abort("internetdisconnected");
+        await route.continue();
+      });
+      page.on("request", (request) => {
+        const url = new URL(request.url());
+        if (url.pathname.endsWith("/events"))
+          reads.push(url.searchParams.get("after"));
+      });
+      await page.goto("/?sqlNode=1");
+      await openEditor(page, editor);
+      const input = control(page, "input"),
+        send = control(page, "send"),
+        panel = control(page, "panel");
+      await input.fill("解释当前草稿");
+      await send.click();
+      await expect(panel).toContainText(
+        "暂时无法连接助手，消息尚未发送。连接恢复后可发送。",
+        { timeout: 15000 }
+      );
+      await expect(input).toHaveValue("解释当前草稿");
+      offline = false;
+      await expect(send).toBeEnabled({ timeout: 15000 });
+      expect(keys).toHaveLength(0);
+      await send.click();
+      await expect(panel).toContainText(
+        "这条消息的发送结果尚未确认。连接恢复后将核对。"
+      );
+      acknowledge = true;
+      await expect(panel).toContainText("星河", { timeout: 9000 });
+      disconnect();
+      await expect(panel).toContainText(
+        "连接已中断，正在尝试恢复原对话。暂时无法发送新消息。"
+      );
+      await input.fill("只保存在本页");
+      await expect(panel).toContainText("星河继续", { timeout: 17000 });
+      await expect(send).toBeDisabled();
+      expect(reads.some((after) => Number(after) > 0)).toBe(true);
+      offline = false;
+      await expect(send).toBeEnabled({ timeout: 15000 });
+      await expect(input).toHaveValue("只保存在本页");
+      await expect(panel.getByRole("article")).toHaveCount(1);
+      expect(keys.length).toBeGreaterThan(1);
+      expect(keys[0]).toBeTruthy();
+      expect(new Set(keys).size).toBe(1);
+      await endConversation(page);
     }
   );
 }
