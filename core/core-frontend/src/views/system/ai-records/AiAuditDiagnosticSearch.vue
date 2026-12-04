@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { lookupAiAudit, type AiAuditSummary } from '@/api/aiAudit'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useAuditLabels } from './auditLabels'
@@ -10,6 +10,7 @@ const { formatTime, statusLabel } = useAuditLabels()
 const tr = (key: string) => t(`ai_audit_diagnostic.${key}`)
 
 const number = ref('')
+const input = ref<{ focus: () => void }>()
 const results = shallowRef<AiAuditSummary[]>()
 const failed = ref(false)
 const loading = ref(false)
@@ -43,33 +44,44 @@ const search = async () => {
   }
 }
 
+onMounted(() => input.value?.focus())
 onBeforeUnmount(() => request?.abort())
 </script>
 
 <template>
-  <form class="ai-audit-diagnostic" :aria-busy="loading" @submit.prevent="search">
+  <form class="ai-audit-diagnostic" :aria-busy="loading" @submit.stop.prevent="search">
     <label for="ai-audit-diagnostic-number">{{ tr('number') }}</label>
-    <el-input
-      id="ai-audit-diagnostic-number"
-      v-model="number"
-      maxlength="100"
-      clearable
-      :placeholder="tr('placeholder')"
-    />
-    <el-button native-type="submit" :loading="loading" :disabled="!number.trim()">
-      {{ tr('lookup') }}
-    </el-button>
+    <div class="ai-audit-diagnostic-field">
+      <el-input
+        id="ai-audit-diagnostic-number"
+        ref="input"
+        v-model="number"
+        maxlength="100"
+        clearable
+        :placeholder="tr('placeholder')"
+      />
+      <el-button type="primary" native-type="submit" :loading="loading" :disabled="!number.trim()">
+        {{ tr('submit') }}
+      </el-button>
+    </div>
+    <p class="ai-audit-diagnostic-hint">{{ tr('scope_hint') }}</p>
     <p v-if="failed" role="alert">{{ tr('failed') }}</p>
     <p v-else-if="results?.length === 0" role="status">{{ tr('unavailable') }}</p>
     <ul v-else-if="results && results.length > 1">
       <li v-for="row in results" :key="row.executionId">
-        <el-button link type="primary" @click="emit('open', row.executionId)">
-          <template v-if="row.attemptNumber != null">
-            {{ t('ai_audit_diagnostic.attempt', { value: row.attemptNumber }) }} ·
-          </template>
-          {{ statusLabel(row.status) }} · {{ formatTime(row.startedAt ?? row.finishedAt) }} ·
-          {{ row.executionId }}
-        </el-button>
+        <button
+          type="button"
+          class="ai-audit-diagnostic-result"
+          @click="emit('open', row.executionId)"
+        >
+          <span>
+            <template v-if="row.attemptNumber != null">
+              {{ t('ai_audit_diagnostic.attempt', { value: row.attemptNumber }) }} ·
+            </template>
+            {{ statusLabel(row.status) }} · {{ formatTime(row.startedAt ?? row.finishedAt) }}
+          </span>
+          <code>{{ row.executionId }}</code>
+        </button>
       </li>
     </ul>
   </form>
@@ -77,26 +89,62 @@ onBeforeUnmount(() => request?.abort())
 
 <style lang="less" scoped>
 .ai-audit-diagnostic {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  display: grid;
   gap: 8px;
-  font-size: 14px;
+  color: var(--ed-text-color-primary);
+  font-size: 13px;
 
-  :deep(.ed-input) {
-    width: 288px;
-    max-width: 100%;
+  label {
+    font-size: 14px;
+    font-weight: 500;
+  }
+
+  .ai-audit-diagnostic-hint {
+    font-size: 12px;
+    line-height: 18px;
   }
 
   > p,
   > ul {
-    flex-basis: 100%;
     margin: 0;
     color: var(--ed-text-color-secondary);
   }
 
   > ul {
-    padding-left: 20px;
+    max-height: 36vh;
+    padding: 0;
+    overflow: auto;
+    list-style: none;
+  }
+}
+
+.ai-audit-diagnostic-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.ai-audit-diagnostic-result {
+  display: grid;
+  width: 100%;
+  gap: 4px;
+  padding: 8px;
+  border: 0;
+  border-bottom: 1px solid var(--ed-border-color-lighter);
+  background: transparent;
+  color: var(--ed-text-color-primary);
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    background: var(--ed-fill-color-light);
+  }
+
+  code {
+    color: var(--ed-text-color-secondary);
+    font-size: 12px;
   }
 }
 </style>
