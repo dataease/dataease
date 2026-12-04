@@ -7,7 +7,7 @@ import {
 } from '@/api/aiAudit'
 import { useI18n } from '@/hooks/web/useI18n'
 import AiAuditReadableBody from './AiAuditReadableBody.vue'
-import { formatAuditJson, readAuditBody, readAuditConversation } from './auditBody'
+import { formatAuditJson, parseAuditBody, readAuditBody } from './auditBody'
 import { useAuditLabels } from './auditLabels'
 
 const props = defineProps<{ executionId: string; entry: AiAuditEntry }>()
@@ -57,23 +57,9 @@ const rawBody = computed(() => {
     technical: stored.usageJson
   }[activeTab.value]
 })
-const conversation = computed(() => {
-  if (!rawBody.value) return []
-  if (activeTab.value === 'request') return readAuditConversation(rawBody.value, null)
-  if (activeTab.value === 'response') return readAuditConversation(null, rawBody.value)
-  return []
-})
-const readableBody = computed(() => {
-  if (!rawBody.value) return []
-  return readAuditBody(rawBody.value, activeTab.value).filter(
-    section =>
-      section.label !== 'message' ||
-      !conversation.value.some(
-        message => message.role === section.role && message.text === section.text
-      )
-  )
-})
-const jsonBody = computed(() => (rawBody.value ? formatAuditJson(rawBody.value) : ''))
+const parsedBody = computed(() => parseAuditBody(rawBody.value ?? ''))
+const readableBody = computed(() => readAuditBody(parsedBody.value, activeTab.value))
+const jsonBody = computed(() => formatAuditJson(parsedBody.value))
 const load = async () => {
   request?.abort()
   const current = new AbortController()
@@ -138,8 +124,15 @@ onBeforeUnmount(() => request?.abort())
         <p v-if="activeTab !== 'technical'" class="ai-audit-body-caption">
           {{ tr(activeTab === 'request' ? 'request_body' : 'response_body') }}
         </p>
-        <AiAuditReadableBody v-if="conversation.length" :sections="conversation" conversation />
-        <AiAuditReadableBody v-if="readableBody.length" :sections="readableBody" />
+        <AiAuditReadableBody
+          v-if="readableBody.conversation.length"
+          :sections="readableBody.conversation"
+          conversation
+        />
+        <AiAuditReadableBody
+          v-if="readableBody.sections.length"
+          :sections="readableBody.sections"
+        />
       </div>
       <pre v-else-if="rawBody" class="ai-audit-body" tabindex="0">{{ jsonBody }}</pre>
       <p v-else class="ai-audit-empty-body">

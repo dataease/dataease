@@ -35,7 +35,9 @@ const asText = (value: unknown): string => (typeof value === 'string' ? value : 
 
 const parse = (raw: string): unknown => {
   try {
-    return JSON.parse(raw, (_, value) => {
+    let parsedKeys = 0
+    const parsed = JSON.parse(raw, (_, value) => {
+      if (asRecord(value)) parsedKeys += Object.keys(value).length
       if (
         typeof value === 'number' &&
         (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)))
@@ -44,6 +46,15 @@ const parse = (raw: string): unknown => {
       }
       return value
     })
+    // JSON.parse collapses duplicate keys and rounds long decimals before the reviver runs.
+    // Count source keys and inspect numeric literals, skipping the contents of quoted strings.
+    const tokens = /"(?:[^"\\]|\\.)*"\s*(:)?|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g
+    let sourceKeys = 0
+    for (const [, colon, number] of raw.matchAll(tokens)) {
+      if (colon) sourceKeys++
+      if (number && number.length > 15 && String(Number(number)) !== number) return undefined
+    }
+    return sourceKeys === parsedKeys ? parsed : undefined
   } catch {
     return undefined
   }
@@ -70,18 +81,16 @@ const frameData = (raw: string) => {
     .filter(Boolean)
 }
 
-export const formatAuditJson = (raw: string) => {
-  const frames = frameData(raw)
-  if (frames.length) {
-    const formatted = frames.map(frame => {
-      if (frame === '[DONE]') return frame
-      const value = parse(frame)
-      return value === undefined ? undefined : JSON.stringify(value, null, 2)
-    })
-    return formatted.includes(undefined) ? raw : formatted.join('\n\n')
-  }
-  const value = parse(raw)
-  return value === undefined ? raw : JSON.stringify(value, null, 2)
+export const parseAuditBody = (raw: string) => ({ raw, value: parse(raw) })
+
+export const formatAuditJson = ({ raw, value }: ReturnType<typeof parseAuditBody>) => {
+  if (value === undefined) return raw
+  // Only change whitespace outside strings. Keep the capture if parsing changed any token
+  // (e.g. duplicate keys or rounded decimals). Framed responses retain their full wire text.
+  const compact = raw.replace(/"(?:[^"\\]|\\.)*"|[ \t\r\n]+/g, token =>
+    token.startsWith('"') ? token : ''
+  )
+  return JSON.stringify(value) === compact ? JSON.stringify(value, null, 2) : raw
 }
 
 const schemaGroup = (value: unknown): BodyGroup | undefined => {
@@ -138,9 +147,9 @@ const relationGroup = (value: unknown): BodyGroup | undefined => {
 const decodeContent = (value: unknown) => {
   const source = typeof value === 'string' ? value.trim() : ''
   const fenced = source.match(/^```json\s+([\s\S]*?)\s*```$/i)
-  return source.startsWith('{') || source.startsWith('[') || fenced
-    ? parse(fenced?.[1] ?? source)
-    : value
+  if (!fenced && !source.startsWith('{') && !source.startsWith('[')) return value
+  const decoded = parse(fenced?.[1] ?? source)
+  return decoded === undefined ? value : decoded
 }
 
 const sectionBody = (
@@ -203,33 +212,41 @@ const isStructuredContent = (content: unknown, decoded: unknown): boolean => {
   )
 }
 
-const messageSections = (message: BodyRecord): AuditBodySection[] => {
+interface ReadableBody {
+  conversation: AuditBodySection[]
+  sections: AuditBodySection[]
+}
+
+const appendMessage = (body: ReadableBody, message: BodyRecord, showConversation: boolean) => {
   const { role, content, tool_calls } = message
-  const calls = asList(tool_calls).flatMap(value => {
+  const decoded = decodeContent(content)
+  const question = role === 'user' ? editorQuestion(decoded) : undefined
+  const structured = isStructuredContent(content, decoded)
+  if (question) {
+    const target = showConversation && question.text.trim() ? body.conversation : body.sections
+    target.push({ label: 'message', role: 'user', text: question.text })
+    body.sections.push({ label: 'context', role: 'user', ...sectionBody(question.context) })
+  } else if (role === 'user' && content != null && structured) {
+    body.sections.push({ label: 'context', role, ...sectionBody(content, decoded) })
+  } else if (
+    showConversation &&
+    (role === 'user' || role === 'assistant') &&
+    !structured &&
+    asText(content).trim()
+  ) {
+    body.conversation.push({ label: 'message', role, text: asText(content) })
+  } else {
+    body.sections.push({
+      label: 'message',
+      role: asText(role),
+      detail: asText(message.tool_call_id),
+      ...(content != null ? sectionBody(content, decoded) : {})
+    })
+  }
+  for (const value of asList(tool_calls)) {
     const call = asRecord(value)
-    return call ? [toolSection(call)] : []
-  })
-  if (role === 'user' && content != null) {
-    const decoded = decodeContent(content)
-    const question = editorQuestion(decoded)
-    if (question) {
-      return [
-        { label: 'message', role, text: question.text },
-        { label: 'context', role, ...sectionBody(question.context) },
-        ...calls
-      ]
-    }
-    if (isStructuredContent(content, decoded)) {
-      return [{ label: 'context', role, ...sectionBody(content, decoded) }, ...calls]
-    }
+    if (call) body.sections.push(toolSection(call))
   }
-  const section: AuditBodySection = {
-    label: 'message',
-    role: asText(role),
-    detail: asText(message.tool_call_id),
-    ...(content != null ? sectionBody(content) : {})
-  }
-  return [section, ...calls]
 }
 
 const responseMessages = (choices: unknown[]): BodyRecord[] =>
@@ -238,9 +255,9 @@ const responseMessages = (choices: unknown[]): BodyRecord[] =>
     return message ? [message] : []
   })
 
-const streamMessages = (raw: string, requireComplete = false): BodyRecord[] => {
+const streamMessages = (raw: string) => {
   const frames = frameData(raw)
-  if (requireComplete && frames.at(-1) !== '[DONE]') return []
+  let complete = frames.at(-1) === '[DONE]'
   const messages = new Map<
     number,
     { role: string; content: string; calls: Map<number, BodyRecord> }
@@ -248,17 +265,17 @@ const streamMessages = (raw: string, requireComplete = false): BodyRecord[] => {
   for (const frame of frames) {
     if (frame === '[DONE]') break
     const data = asRecord(parse(frame))
-    if (requireComplete && (!data || data.error != null || !Array.isArray(data.choices))) return []
+    if (!data) return { replies: [], complete: false }
+    if (data.error != null || !Array.isArray(data.choices)) complete = false
     for (const value of asList(data?.choices)) {
       const choice = asRecord(value)
       const delta = asRecord(choice?.delta)
       if (
-        requireComplete &&
-        (!delta ||
-          (delta.role != null && delta.role !== 'assistant') ||
-          (delta.content != null && typeof delta.content !== 'string'))
+        !delta ||
+        (delta.role != null && delta.role !== 'assistant') ||
+        (delta.content != null && typeof delta.content !== 'string')
       ) {
-        return []
+        complete = false
       }
       if (!delta) continue
       const index = typeof choice?.index === 'number' ? choice.index : 0
@@ -280,64 +297,55 @@ const streamMessages = (raw: string, requireComplete = false): BodyRecord[] => {
       messages.set(index, message)
     }
   }
-  return [...messages.values()]
+  const replies = [...messages.values()]
     .filter(message => message.content || message.calls.size)
     .map(message => ({
       role: message.role,
       content: message.content || null,
       tool_calls: [...message.calls.values()]
     }))
-}
-
-export const readAuditConversation = (
-  requestBody: string | null,
-  responseBody: string | null
-): AuditBodySection[] => {
-  const request = requestBody ? asRecord(parse(requestBody)) : undefined
-  const response = responseBody ? asRecord(parse(responseBody)) : undefined
-  const replies = response
-    ? responseMessages(asList(response.choices))
-    : responseBody
-    ? streamMessages(responseBody, true)
-    : []
-  const firstReply =
-    response?.error == null && replies[0]?.role === 'assistant' ? replies.slice(0, 1) : []
-  return [...asList(request?.messages), ...firstReply].flatMap(value => {
-    const message = asRecord(value)
-    if (!message || (message.role !== 'user' && message.role !== 'assistant')) return []
-    const decoded = decodeContent(message.content)
-    const question = message.role === 'user' ? editorQuestion(decoded) : undefined
-    const text =
-      question?.text ??
-      (isStructuredContent(message.content, decoded) ? '' : asText(message.content))
-    return text.trim() ? [{ label: 'message', role: message.role, text }] : []
-  })
+  return { replies, complete }
 }
 
 export const readAuditBody = (
-  raw: string,
+  { raw, value }: ReturnType<typeof parseAuditBody>,
   direction: 'request' | 'response' | 'technical'
-): AuditBodySection[] => {
-  const value = parse(raw)
+): ReadableBody => {
+  const body: ReadableBody = { conversation: [], sections: [] }
   const record = asRecord(value)
   if (direction === 'request' && record) {
     const { messages, ...parameters } = record
-    const sections = asList(messages).flatMap(item => {
+    for (const item of asList(messages)) {
       const message = asRecord(item)
-      return message ? messageSections(message) : []
-    })
-    if (sections.length) {
-      if (Object.keys(parameters).length) {
-        sections.push({ label: 'parameters', fields: fields(parameters) })
-      }
-      return sections
+      if (message) appendMessage(body, message, true)
     }
-    if (asText(record.name) && asRecord(record.arguments)) return [toolSection(record)]
+    if (body.conversation.length || body.sections.length) {
+      if (Object.keys(parameters).length) {
+        body.sections.push({ label: 'parameters', fields: fields(parameters) })
+      }
+      return body
+    }
+    if (asText(record.name) && asRecord(record.arguments)) {
+      body.sections.push(toolSection(record))
+      return body
+    }
   }
   if (direction === 'response') {
-    const messages = record ? responseMessages(asList(record.choices)) : streamMessages(raw)
-    if (messages.length) return messages.flatMap(messageSections)
+    const { replies, complete } = record
+      ? { replies: responseMessages(asList(record.choices)), complete: record.error == null }
+      : streamMessages(raw)
+    if (replies.length) {
+      replies.forEach((message, index) =>
+        appendMessage(body, message, complete && index === 0 && message.role === 'assistant')
+      )
+      return body
+    }
   }
-  const body = sectionBody(value === undefined ? raw : value)
-  return [{ label: body.text === undefined ? 'fields' : 'text', ...body }]
+  if (value === undefined && !raw.trimStart().startsWith('```')) {
+    body.sections.push({ label: 'text', text: raw })
+    return body
+  }
+  const section = sectionBody(value === undefined ? raw : value)
+  body.sections.push({ label: section.text === undefined ? 'fields' : 'text', ...section })
+  return body
 }
