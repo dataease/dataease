@@ -407,14 +407,29 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
         >
           <el-table-column prop="tableName" :label="tr('physicalTable')" min-width="180">
             <template #default="{ row }"
-              ><strong>{{ row.tableName }}</strong>
-              <div class="metadata-secondary">{{ tableLabel(row) }}</div>
-              <el-tag v-if="!row.available" type="danger">{{
-                tr('tableUnavailable')
-              }}</el-tag></template
+              ><el-tooltip
+                effect="dark"
+                placement="top"
+                popper-class="metadata-content-tooltip"
+                :content="
+                  [row.tableName, tableLabel(row), !row.available ? tr('tableUnavailable') : '']
+                    .filter(Boolean)
+                    .join('\n')
+                "
+                ><div class="metadata-fixed-cell">
+                  <strong>{{ row.tableName }}</strong>
+                  <div class="metadata-secondary">{{ tableLabel(row) }}</div>
+                  <el-tag v-if="!row.available" type="danger">{{ tr('tableUnavailable') }}</el-tag>
+                </div></el-tooltip
+              ></template
             >
           </el-table-column>
-          <el-table-column prop="description" :label="tr('description')" min-width="240" />
+          <el-table-column
+            prop="description"
+            :label="tr('description')"
+            min-width="240"
+            show-overflow-tooltip
+          />
           <el-table-column :label="tr('status')" min-width="110"
             ><template #default="{ row }"
               ><el-tag
@@ -436,13 +451,14 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
             <template #default="{ row }">
               <el-button
                 v-if="relationCounts.get(row.tableName)"
+                class="metadata-relation-count"
                 text
                 type="primary"
                 @click="showRelations(row)"
               >
                 {{ relationCounts.get(row.tableName) }}
               </el-button>
-              <span v-else>0</span>
+              <span v-else class="metadata-relation-count">0</span>
             </template>
           </el-table-column>
           <el-table-column :label="tr('updateTime')" min-width="170">
@@ -570,37 +586,74 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
                 :data="fields"
                 :width="width"
                 :height="height"
-                :estimated-row-height="56"
+                :row-height="56"
                 row-key="fieldName"
               >
                 <template #cell="{ column, rowData: row }">
-                  <div v-if="column.key === 'fieldName'" class="metadata-description">
-                    <div>{{ row.fieldName }}</div>
-                    <div class="metadata-secondary">{{ row.physicalType }}</div>
-                  </div>
-                  <div v-else-if="column.key === 'businessName'" class="metadata-description">
-                    <div v-if="row.businessName?.trim()">{{ row.businessName }}</div>
-                    <div v-else class="metadata-physical-comment">{{ tr('incomplete') }}</div>
-                  </div>
-                  <div v-else-if="column.key === 'description'" class="metadata-description">
-                    <div v-if="row.description?.trim()">{{ row.description }}</div>
-                    <div v-if="row.aliases" class="metadata-secondary">
-                      {{ tr('aliases') }} · {{ row.aliases }}
-                    </div>
-                  </div>
-                  <div
-                    v-else-if="column.key === 'valueReferences'"
-                    class="metadata-description"
-                    :class="{ 'metadata-empty-reference': !row.valueReferences?.length }"
+                  <el-tooltip
+                    v-if="column.key === 'fieldName'"
+                    effect="dark"
+                    placement="top"
+                    popper-class="metadata-content-tooltip"
+                    :content="[row.fieldName, row.physicalType].filter(Boolean).join('\n')"
+                    ><div class="metadata-description">
+                      <div>{{ row.fieldName }}</div>
+                      <div class="metadata-secondary">{{ row.physicalType }}</div>
+                    </div></el-tooltip
                   >
-                    {{
+                  <el-tooltip
+                    v-else-if="column.key === 'businessName'"
+                    effect="dark"
+                    placement="top"
+                    popper-class="metadata-content-tooltip"
+                    :content="row.businessName || tr('incomplete')"
+                    ><div class="metadata-description">
+                      <div v-if="row.businessName?.trim()">{{ row.businessName }}</div>
+                      <div v-else class="metadata-physical-comment">{{ tr('incomplete') }}</div>
+                    </div></el-tooltip
+                  >
+                  <el-tooltip
+                    v-else-if="column.key === 'description'"
+                    effect="dark"
+                    placement="top"
+                    popper-class="metadata-content-tooltip"
+                    :content="
+                      [row.description, row.aliases ? tr('aliases') + ' · ' + row.aliases : '']
+                        .filter(Boolean)
+                        .join('\n')
+                    "
+                    ><div class="metadata-description">
+                      <div v-if="row.description?.trim()">{{ row.description }}</div>
+                      <div v-if="row.aliases" class="metadata-secondary">
+                        {{ tr('aliases') }} · {{ row.aliases }}
+                      </div>
+                    </div></el-tooltip
+                  >
+                  <el-tooltip
+                    v-else-if="column.key === 'valueReferences'"
+                    effect="dark"
+                    placement="top"
+                    popper-class="metadata-content-tooltip"
+                    :content="
                       (row.valueReferences ?? [])
                         .map(item =>
                           item.meaning ? `${item.value} → ${item.meaning}` : item.value
                         )
                         .join('、') || '-'
-                    }}
-                  </div>
+                    "
+                    ><div
+                      class="metadata-description"
+                      :class="{ 'metadata-empty-reference': !row.valueReferences?.length }"
+                    >
+                      {{
+                        (row.valueReferences ?? [])
+                          .map(item =>
+                            item.meaning ? `${item.value} → ${item.meaning}` : item.value
+                          )
+                          .join('、') || '-'
+                      }}
+                    </div></el-tooltip
+                  >
                   <el-tag
                     v-else-if="column.key === 'status'"
                     :type="
@@ -887,6 +940,14 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
 <style scoped lang="less">
 @import './datasource-metadata.less';
 
+.metadata-relation-count {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding-inline: 12px;
+}
+
 .metadata-empty-reference {
   color: var(--ed-text-color-secondary);
 }
@@ -943,9 +1004,20 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
   flex: 1;
   min-height: 0;
 
-  :deep(.ed-table-v2__row-cell > .metadata-description) {
+  :deep(.ed-table-v2__row-cell .metadata-description) {
     min-width: 0;
-    padding-block: 8px;
+    width: 100%;
+    max-height: 40px;
+    overflow: hidden;
+    line-height: 20px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+
+    > div {
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
   }
 }
 

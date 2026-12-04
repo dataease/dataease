@@ -253,51 +253,83 @@ const fieldLabel = (field: PhysicalField) =>
           @size-change="pageSize = $event"
         >
           <el-table-column :label="tr('relationName')" min-width="150">
-            <template #default="{ row }">
-              <strong>{{ row.name }}</strong>
-              <div class="metadata-secondary">{{ row.description }}</div>
-            </template>
+            <template #default="{ row }"
+              ><el-tooltip
+                effect="dark"
+                placement="top"
+                popper-class="metadata-content-tooltip"
+                :content="[row.name, row.description].filter(Boolean).join('\n')"
+                ><div class="metadata-fixed-cell">
+                  <strong>{{ row.name }}</strong>
+                  <div class="metadata-secondary">{{ row.description }}</div>
+                </div></el-tooltip
+              ></template
+            >
           </el-table-column>
           <el-table-column :label="tr('tables')" min-width="135">
-            <template #default="{ row }">
-              <div>{{ row.leftTable }}</div>
-              <div class="metadata-secondary">{{ row.rightTable }}</div>
-            </template>
+            <template #default="{ row }"
+              ><el-tooltip
+                effect="dark"
+                placement="top"
+                popper-class="metadata-content-tooltip"
+                :content="[row.leftTable, row.rightTable].join('\n')"
+                ><div class="metadata-fixed-cell">
+                  <div>{{ row.leftTable }}</div>
+                  <div class="metadata-secondary">{{ row.rightTable }}</div>
+                </div></el-tooltip
+              ></template
+            >
           </el-table-column>
           <el-table-column :label="tr('conditions')" min-width="160">
-            <template #default="{ row }">
-              {{
-                row.conditions.map(item => item.leftField + ' = ' + item.rightField).join(' AND ')
-              }}
-            </template>
+            <template #default="{ row }"
+              ><el-tooltip
+                effect="dark"
+                placement="top"
+                popper-class="metadata-content-tooltip"
+                :content="
+                  row.conditions.map(item => item.leftField + ' = ' + item.rightField).join(' AND ')
+                "
+                ><div class="metadata-fixed-cell">
+                  {{
+                    row.conditions
+                      .map(item => item.leftField + ' = ' + item.rightField)
+                      .join(' AND ')
+                  }}
+                </div></el-tooltip
+              ></template
+            >
           </el-table-column>
           <el-table-column :label="tr('cardinalityAndJoin')" min-width="140">
-            <template #default="{ row }">
-              <div>{{ tr(row.cardinality) }}</div>
-              <div class="metadata-secondary">{{ tr(row.joinType) }}</div>
-            </template>
+            <template #default="{ row }"
+              ><div class="metadata-fixed-cell">
+                <div>{{ tr(row.cardinality) }}</div>
+                <div class="metadata-secondary">{{ tr(row.joinType) }}</div>
+              </div></template
+            >
           </el-table-column>
           <el-table-column :label="tr('status')" min-width="100">
-            <template #default="{ row }">
-              <el-tag :type="row.confirmed ? 'success' : 'warning'">
-                {{ tr(row.confirmed ? 'confirmed' : 'pending') }}
-              </el-tag>
-              <div v-if="!row.valid">
-                <el-tag type="danger">{{ tr('invalidRelation') }}</el-tag>
-                <div
-                  v-for="missing in row.missingReferences"
-                  :key="JSON.stringify(missing)"
-                  class="metadata-secondary"
-                >
-                  {{
-                    tr(missing.fieldName ? 'missingField' : 'missingTable', {
-                      table: missing.tableName,
-                      field: missing.fieldName || ''
-                    })
-                  }}
+            <template #default="{ row }"
+              ><div class="metadata-fixed-cell">
+                <el-tag :type="row.confirmed ? 'success' : 'warning'">
+                  {{ tr(row.confirmed ? 'confirmed' : 'pending') }}
+                </el-tag>
+                <div v-if="!row.valid">
+                  <el-tag type="danger">{{ tr('invalidRelation') }}</el-tag>
+                  <div
+                    v-for="missing in row.missingReferences"
+                    :key="JSON.stringify(missing)"
+                    class="metadata-secondary"
+                  >
+                    {{
+                      tr(missing.fieldName ? 'missingField' : 'missingTable', {
+                        table: missing.tableName,
+                        field: missing.fieldName || ''
+                      })
+                    }}
+                  </div>
                 </div>
-              </div>
-            </template>
+              </div></template
+            >
           </el-table-column>
           <el-table-column :label="tr('updateTime')" min-width="170">
             <template #default="{ row }">{{
