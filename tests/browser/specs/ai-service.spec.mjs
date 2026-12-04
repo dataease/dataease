@@ -28,6 +28,36 @@ const makeModel = (id, name, extra = {}) => ({
   systemDefault: false,
   ...extra
 })
+const auditStartedAt = Date.now() - 420
+const auditSummary = {
+  executionId: 'synthetic-audit-execution',
+  actorId: '51',
+  actorName: '审计测试用户',
+  actorAccount: 'audit-fixture',
+  feature: 'dataset-sql',
+  resourceId: '901',
+  resourceName: '审计测试数据集',
+  modelId: '1001',
+  modelIdentifier: 'general-chat',
+  startedAt: auditStartedAt,
+  finishedAt: auditStartedAt + 420,
+  durationMillis: 420,
+  status: 'COMPLETED',
+  tokenUsage: { coverage: 'COMPLETE', totalTokens: '42', modelRequests: 1, reportedRequests: 1 }
+}
+const auditEntry = {
+  id: '7001',
+  sequence: 1,
+  kind: 'MODEL',
+  status: 'SUCCEEDED',
+  startedAt: auditSummary.startedAt,
+  finishedAt: auditSummary.finishedAt,
+  durationMillis: auditSummary.durationMillis,
+  modelId: auditSummary.modelId,
+  modelIdentifier: auditSummary.modelIdentifier,
+  tokenUsage: auditSummary.tokenUsage
+}
+const auditExecutionPath = `/ai/audit/${auditSummary.executionId}`
 let state
 let requests
 
@@ -101,7 +131,8 @@ test.beforeEach(async ({ page }) => {
       url = new URL(request.url()),
       path = url.pathname.replace('/fixture-api', '')
     const body = request.postDataJSON()
-    requests.push({ path, method: request.method(), body })
+    const params = Object.fromEntries(url.searchParams)
+    requests.push({ path, method: request.method(), body, params })
     let result = null
     if (path === '/ai/settings') {
       if (request.method() === 'POST') {
@@ -147,6 +178,38 @@ test.beforeEach(async ({ page }) => {
       const term = url.searchParams.get('search') || ''
       const items = state.orgs.filter((o) => o.name.includes(term))
       result = { items, total: items.length, available: true }
+    } else if (path === '/ai/audit') {
+      const items = auditSummary.actorName.includes(params.actorName ?? '') ? [auditSummary] : []
+      result = {
+        items,
+        total: items.length,
+        page: Number(params.page),
+        pageSize: Number(params.pageSize),
+        options: {
+          organizations: [],
+          features: [auditSummary.feature],
+          models: [{ id: auditSummary.modelId, label: auditSummary.modelIdentifier }],
+          statuses: [auditSummary.status]
+        }
+      }
+    } else if (path === '/ai/audit/lookup') {
+      result = params.number === auditSummary.executionId ? [auditSummary] : []
+    } else if (path === `${auditExecutionPath}/summary`) {
+      result = auditSummary
+    } else if (path === `${auditExecutionPath}/entries`) {
+      result = {
+        items: [auditEntry],
+        total: 1,
+        page: Number(params.page),
+        pageSize: Number(params.pageSize),
+        missingEntries: 0
+      }
+    } else if (path === `${auditExecutionPath}/entries/${auditEntry.id}`) {
+      result = {
+        requestBody: JSON.stringify({ model: auditSummary.modelIdentifier }),
+        responseBody: JSON.stringify({ text: 'synthetic audit response' }),
+        usageJson: JSON.stringify({ total_tokens: 42 })
+      }
     } else if (path === '/ai/org-policies/batch') result = {}
     else if (path.match(/\/ai\/models\/\d+$/)) {
       result = state.models.find((m) => m.id === path.split('/').pop())
@@ -290,7 +353,7 @@ test('模型抽屉使用标准必填标记和密码输入，手动切换位于�
   await expect(key).toHaveAttribute('type', 'password')
 })
 
-test('AI 目录兼容旧入口并切换至调用记录占位页', async ({ page }) => {
+test('AI 目录兼容旧入口并支持调用记录筛选', async ({ page }) => {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto('/?view=ai-menu')
@@ -304,21 +367,53 @@ test('AI 目录兼容旧入口并切换至调用记录占位页', async ({ page 
   await expect(page.getByRole('heading', { name: '调用记录', exact: true })).toBeVisible()
   await expect(page.locator('.ai-records-page h1')).toHaveCSS('font-size', '20px')
   await expect(page.locator('.ai-records-page')).toHaveCSS('padding', '0px')
+  const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+  await expect(row).toContainText(auditSummary.resourceName)
+  await expect(row).toContainText('42（完整）')
+  await page.screenshot({ path: 'output/ai-records.png' })
+
+  await page.getByRole('textbox', { name: '姓名', exact: true }).fill('没有匹配的调用人')
+  await page.getByRole('button', { name: '查询', exact: true }).click()
   await expect(
-    page.getByText('后续将在此展示 AI 服务的调用记录及执行详情。', { exact: true })
+    page.getByText('当前筛选条件下没有可查看的调用记录', { exact: true })
   ).toBeVisible()
-  await page.screenshot({ path: 'output/ai-records-placeholder.png' })
+  expect(requests.filter(r => r.path === '/ai/audit').at(-1)).toMatchObject({
+    method: 'GET',
+    params: { page: '1', actorName: '没有匹配的调用人' }
+  })
   expect(errors).toEqual([])
 })
 
-test('仅有调用记录菜单时旧入口落到占位页，不请求配置 API', async ({ page }) => {
+test('仅有调用记录菜单时旧入口支持编号回查和查看证据，不请求配置 API', async ({ page }) => {
   requests = []
   await page.goto('/?view=ai-menu&access=records')
   await expect(page.getByRole('heading', { name: '调用记录', exact: true })).toBeVisible()
   await expect
     .poll(() => page.evaluate(() => window.aiRoute()))
     .toBe('/sys-setting/ai-service/records')
-  expect(requests).toHaveLength(0)
+  await expect(page.getByRole('row').filter({ hasText: auditSummary.actorName })).toBeVisible()
+  await page.getByRole('textbox', { name: '排查编号', exact: true }).fill(auditSummary.executionId)
+  await page.getByRole('button', { name: '按编号查找', exact: true }).click()
+  const drawer = page.getByRole('dialog')
+  await expect(drawer.getByRole('heading', { name: '执行摘要', exact: true })).toBeVisible()
+  await expect(drawer.getByText(auditSummary.executionId, { exact: true })).toBeVisible()
+  const modelStep = drawer.getByRole('button', { name: /步骤 1.*模型请求/ })
+  await expect(modelStep).toBeVisible()
+  const evidencePath = `${auditExecutionPath}/entries/${auditEntry.id}`
+  expect(requests.some(r => r.path === evidencePath)).toBe(false)
+  await modelStep.click()
+  await drawer.getByRole('tab', { name: '响应', exact: true }).click()
+  await expect(drawer.getByText(/synthetic audit response/)).toBeVisible()
+  expect(requests.find(r => r.path === '/ai/audit/lookup')?.params.number).toBe(
+    auditSummary.executionId
+  )
+  expect(requests.map(r => r.path)).toEqual([
+    '/ai/audit',
+    '/ai/audit/lookup',
+    `${auditExecutionPath}/summary`,
+    `${auditExecutionPath}/entries`,
+    evidencePath
+  ])
 })
 
 test('发现不要求名称，不自动选择；手动模式及改名免测、连接变更撤销资格', async ({ page }) => {
