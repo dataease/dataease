@@ -42,6 +42,7 @@ sources += [root / path for path in (
     'sdk/api/api-base/src/main/java/io/dataease/api/visualization/request/DataVisualizationBaseRequest.java',
     'core/core-backend/src/main/java/io/dataease/visualization/dao/auto/mapper/DataVisualizationInfoRepository.java',
     'core/core-backend/src/main/java/io/dataease/visualization/server/DataVisualizationServer.java',
+    'core/core-backend/src/main/java/io/dataease/visualization/manage/VisualizationDraftManage.java',
     'core/core-backend/src/main/java/io/dataease/datasource/server/DatasourceServer.java',
     'core/core-backend/src/main/java/io/dataease/datasource/provider/ExcelUtils.java',
     'core/core-backend/src/main/java/io/dataease/datasource/provider/SmbFileDownloader.java',
