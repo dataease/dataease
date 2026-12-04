@@ -239,6 +239,33 @@ public final class ConversationSocketRegression {
         }
     }
 
+    private static void cancelOpening(EditorHttp http, String base) throws Exception {
+        var body = Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "lost", "openKey", "lost");
+        var opened = http.ok("POST", base, body);
+        String cancel = base + "/openings/lost";
+        http.request("DELETE", cancel, null, "writer", "workspace");
+        if (!http.ok("POST", base, body).equals(opened)) throw new AssertionError("foreign cleanup touched the original opening");
+        http.ok("DELETE", cancel, null);
+        http.ok("DELETE", cancel, null);
+        if (http.request("POST", base, body, "writer", null).statusCode() == 200)
+            throw new AssertionError("lost opening survived cancellation");
+        http.ok("DELETE", base + "/openings/late", null);
+        var late = new HashMap<>(body);
+        late.put("openKey", "late");
+        if (http.request("POST", base, late, "writer", null).statusCode() == 200)
+            throw new AssertionError("a late opening must not recreate the closed editor");
+        var ids = new ArrayList<String>();
+        try {
+            for (int i = 0; i < 4; i++) {
+                var fresh = Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "fresh-" + i);
+                ids.add(http.ok("POST", base, fresh).path("sessionId").asText());
+            }
+        } finally {
+            for (String id : ids) http.ok("DELETE", base + "/" + id, null);
+        }
+        System.out.println("PASS owner-scoped cleanup before or after open, duplicate close and immediate slot reuse");
+    }
+
     private static void abandonedOpenings(EditorHttp http, String base, int port, WebSocketStompClient client) throws Exception {
         var request = new HashMap<>(Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "abandoned"));
         var ids = new ArrayList<String>();
@@ -677,6 +704,7 @@ public final class ConversationSocketRegression {
             }
             String base = "http://127.0.0.1:" + service.getPort() + "/de2api/ai/conversations";
             var http = new EditorHttp();
+            cancelOpening(http, base);
             abandonedOpenings(http, base, service.getPort(), client);
             fullRegistry(http, base, service.getPort(), client);
             int beforeUnbound = modelRequests.size();

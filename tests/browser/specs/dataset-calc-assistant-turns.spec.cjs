@@ -1057,6 +1057,36 @@ test("new conversation retries the exact old session close after a route error",
   expect(state.opens).toHaveLength(2);
 });
 
+test("new conversation releases a lost opening by its original key", async ({ page }) => {
+  const state = await serveTurns(page);
+  const cancelled = [];
+  const opens = [];
+  await page.route("**/fixture-api/ai/conversations**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "DELETE" && path.includes("/openings/")) {
+      cancelled.push(path.split("/").at(-1));
+      return route.fulfill({ json: {} });
+    }
+    if (request.method() === "POST" && path.endsWith("/conversations") && !cancelled.length) {
+      opens.push(request.postDataJSON().openKey);
+      return route.abort("connectionreset");
+    }
+    return route.fallback();
+  });
+  await page.goto("/");
+  const drawer = await openDrawer(page);
+  await ask(drawer, "回执丢失");
+  await expect(drawer.getByRole("textbox", { name: "消息", exact: true })).toHaveValue("回执丢失");
+  await button(drawer, "新对话").click();
+  await expect.poll(() => cancelled).toEqual([opens[0]]);
+  await ask(drawer, "新的问题");
+  await completed(drawer, 1);
+  expect(new Set(opens).size).toBe(1);
+  expect(state.opens).toHaveLength(1);
+  expect(state.opens[0].openKey).not.toBe(opens[0]);
+});
+
 test("lost open, submission and retry responses reconcile once and a reply follows the retried question", async ({
   page,
 }) => {

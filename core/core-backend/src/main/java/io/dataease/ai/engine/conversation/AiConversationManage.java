@@ -44,6 +44,11 @@ public class AiConversationManage implements AiToolConversationFeature {
         volatile boolean ended;
         volatile State state;
         volatile Task task;
+        // Cancellation may reach the registry before the original open has resolved its context.
+        OperationBinding() {
+            fingerprint = null;
+            expiresAt = System.currentTimeMillis() + SESSION_MILLIS;
+        }
         OperationBinding(String fingerprint, State state, Task task) {
             this.fingerprint = fingerprint; this.state = state; this.task = task;
             expiresAt = state.editor == null ? state.view.expiresAt() : Long.MAX_VALUE;
@@ -222,7 +227,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         if (key == null) return null;
         var binding = lookup(new OperationKey(owner, kind, key));
         if (binding != null) {
-            if (!binding.fingerprint.equals(fingerprint)) throw AiErrors.error("conflict");
+            if (binding.fingerprint != null && !binding.fingerprint.equals(fingerprint)) throw AiErrors.error("conflict");
             if (binding.state == null || System.currentTimeMillis() >= binding.expiresAt) {
                 if (binding.ended) throw ended(owner);
                 throw AiErrors.error("scope_changed");
@@ -1353,6 +1358,20 @@ public class AiConversationManage implements AiToolConversationFeature {
                 state.operations.clear();
             }
             state.history.clear(); state.toolHistory.clear(); state.historyTargets = List.of(); state.stepHistory = new EditorStepHistory(); state.runs.clear(); state.tasks.clear(); sessions.remove(state.view.sessionId(), state);
+        }
+    }
+    public void cancelOpening(String openKey) {
+        key(openKey);
+        var key = new OperationKey(identity(), "open", openKey);
+        synchronized (sessions) {
+            var binding = lookup(key);
+            if (binding == null) {
+                if (operations.size() >= MAX_SESSIONS * (MAX_TURNS + 1)) throw AiErrors.error("session_capacity");
+                operations.put(key, new OperationBinding());
+                return;
+            }
+            State state = binding.state;
+            if (state != null && state.editor != null) invalidate(state);
         }
     }
     public void close(String id) {
