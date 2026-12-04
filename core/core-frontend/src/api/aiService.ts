@@ -101,13 +101,27 @@ export const getAiModels = (search = '', page = 1, size = 10) =>
     request.get({ url: '/ai/models', params: { search, page, size } })
   )
 export const getAiModel = (id: string) => data<AiModel>(request.get({ url: `/ai/models/${id}` }))
+export const isAiDraftExpired = (error: unknown) =>
+  (error as { messageKey?: string } | null)?.messageKey === 'i18n_ai_draft_expired'
 export const createAiDraft = () =>
   data<{ id: string; draftHandle: string }>(request.post({ url: '/ai/models/drafts' }))
 export const discoverAiModels = (candidate: AiCandidate, signal: AbortSignal) =>
-  data<string[]>(request.post({ url: '/ai/models/discover', data: candidate, signal }))
+  data<string[]>(
+    request.post({
+      url: '/ai/models/discover',
+      data: candidate,
+      signal,
+      handleErrorLocally: candidate.draftHandle ? isAiDraftExpired : undefined
+    })
+  )
 export const testAiCandidate = (candidate: AiCandidate, signal: AbortSignal) =>
   data<{ basic: boolean; structured: boolean; errorCode: string | null; testProof: string | null }>(
-    request.post({ url: '/ai/models/test', data: candidate, signal })
+    request.post({
+      url: '/ai/models/test',
+      data: candidate,
+      signal,
+      handleErrorLocally: candidate.draftHandle ? isAiDraftExpired : undefined
+    })
   )
 export const testSavedAiModel = (id: string) =>
   data<{ basic: boolean; structured: boolean; errorCode: string | null }>(
@@ -117,7 +131,7 @@ export const saveAiModel = (candidate: AiCandidate, editing: boolean) =>
   data<AiModel>(
     editing
       ? request.post({ url: `/ai/models/${candidate.id}`, data: candidate })
-      : request.post({ url: '/ai/models', data: candidate })
+      : request.post({ url: '/ai/models', data: candidate, handleErrorLocally: isAiDraftExpired })
   )
 export const getAiImpact = (id: string, action: 'DISABLE' | 'DELETE') =>
   data<AiImpact>(request.get({ url: `/ai/models/${id}/impact`, params: { action } }))

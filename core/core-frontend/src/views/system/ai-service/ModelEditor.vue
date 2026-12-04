@@ -6,6 +6,7 @@ import { CustomPassword } from '@/components/custom-password'
 import {
   aiFailureKey,
   createAiDraft,
+  isAiDraftExpired,
   discoverAiModels,
   getAiModel,
   saveAiModel,
@@ -25,6 +26,9 @@ const loading = ref(false)
 const saving = ref(false)
 const discovering = ref(false)
 const testing = ref(false)
+type DraftAction = 'discover' | 'test' | 'save'
+const expiredAction = ref<DraftAction>()
+const renewing = ref(false)
 const manual = ref(false)
 const keyConfigured = ref(false)
 const choices = ref<string[]>([])
@@ -49,7 +53,10 @@ const candidate = reactive<AiCandidate>({
 let generation = 0
 let controller: AbortController | undefined
 let proofTimer: ReturnType<typeof setTimeout> | undefined
-const serialize = () => JSON.stringify(candidate)
+const serialize = () =>
+  JSON.stringify(candidate, (key, value) =>
+    key === 'draftHandle' || key === 'id' ? undefined : value
+  )
 const connection = () =>
   JSON.stringify([
     candidate.provider,
@@ -61,6 +68,7 @@ const editing = computed(() => Boolean(props.model))
 const canConnect = computed(
   () =>
     ready.value &&
+    !expiredAction.value &&
     /^https?:\/\//.test(candidate.baseUrl) &&
     (Boolean(candidate.apiKey) || keyConfigured.value)
 )
@@ -88,6 +96,7 @@ const validAddress = computed(() => {
 const canSave = computed(
   () =>
     ready.value &&
+    !expiredAction.value &&
     Boolean(candidate.name.trim()) &&
     candidate.name.length <= 128 &&
     candidate.provider === 'OPENAI_COMPATIBLE' &&
@@ -130,8 +139,32 @@ const invalidate = (clearIdentifier: boolean, address = false) => {
     discoveryState.value = ''
   }
   if (address) {
+    if (expiredAction.value) candidate.apiKey = ''
     candidate.processingLocation = 'UNKNOWN'
     candidate.processingNote = ''
+  }
+}
+const refreshDraft = async (action: DraftAction) => {
+  if (editing.value || renewing.value) return
+  invalidate(false)
+  discoveryState.value = ''
+  discoveryError.value = ''
+  expiredAction.value = action
+  renewing.value = true
+  const current = generation
+  try {
+    const draft = await createAiDraft()
+    if (current !== generation) return
+    candidate.id = draft.id
+    candidate.draftHandle = draft.draftHandle
+    expiredAction.value = undefined
+    ElMessage.success(
+      candidate.apiKey ? tr('draft_refreshed', { action: tr(action) }) : tr('draft_enter_key')
+    )
+  } catch {
+    // Leave the recovery action available in the open form.
+  } finally {
+    renewing.value = false
   }
 }
 const discover = async () => {
@@ -151,7 +184,9 @@ const discover = async () => {
       ? tr('discovery_loaded', { count: result.length })
       : tr('empty_discovery')
   } catch (error) {
-    if (current === generation) {
+    if (current === generation && !editing.value && isAiDraftExpired(error)) {
+      await refreshDraft('discover')
+    } else if (current === generation) {
       discoveryState.value = 'FAILED'
       discoveryError.value = typeof error === 'string' ? error : tr('discover_failed')
     }
@@ -171,6 +206,10 @@ const test = async () => {
   try {
     const result = await testAiCandidate({ ...candidate }, controller.signal)
     if (current !== generation) return
+    if (!editing.value && result.errorCode === 'draft_expired') {
+      await refreshDraft('test')
+      return
+    }
     basic.value = result.basic
     structured.value = result.structured
     if (result.basic && result.structured && result.testProof) {
@@ -186,7 +225,9 @@ const test = async () => {
       testError.value = tr(aiFailureKey(result.errorCode))
     }
   } catch (error) {
-    if (current === generation) {
+    if (current === generation && !editing.value && isAiDraftExpired(error)) {
+      await refreshDraft('test')
+    } else if (current === generation) {
       testState.value = 'FAILED'
       testError.value = typeof error === 'string' ? error : tr('test_failed')
     }
@@ -222,6 +263,7 @@ const close = async (done?: () => void) => {
 }
 const save = async () => {
   if (!canSave.value || saving.value || testing.value || discovering.value) return
+  const current = generation
   saving.value = true
   try {
     await saveAiModel({ ...candidate }, editing.value)
@@ -230,6 +272,11 @@ const save = async () => {
     emit('saved')
     emit('close')
   } catch (error) {
+    if (current !== generation) return
+    if (!editing.value && isAiDraftExpired(error)) {
+      await refreshDraft('save')
+      return
+    }
     // 维持稳定 ID 和候选内容，不因网络失败创建新的模型。
     if (typeof error !== 'string' && !(error as { response?: unknown })?.response) {
       try {
@@ -307,6 +354,12 @@ onBeforeUnmount(clear)
       class="ai-model-form"
       @submit.prevent="save"
     >
+      <div v-if="expiredAction" role="status">
+        {{ tr('draft_expired') }}
+        <el-button :loading="renewing" @click="expiredAction && refreshDraft(expiredAction)">{{
+          tr('refresh_draft')
+        }}</el-button>
+      </div>
       <el-form-item
         :label="tr('model_name')"
         prop="name"

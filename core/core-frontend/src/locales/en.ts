@@ -354,6 +354,11 @@ export default {
     failure_conflict: 'Configuration changed. Refresh and retry.',
     failure_invalid: 'Invalid AI configuration.',
     failure_key_unavailable: 'AI server keys are unavailable. Contact an administrator.',
+    draft_expired: 'The configuration session has expired. Refresh it to continue.',
+    draft_enter_key: 'Session refreshed. Enter the API key again.',
+    refresh_draft: 'Refresh configuration session',
+    draft_refreshed:
+      'Session refreshed. Click “{action}” again. Saving without a new test marks the model as untested.',
     failure_proof_invalid:
       'The operation proof is invalid or expired. Reopen the model configuration and try again.',
     failure_configuration_unavailable: 'AI configuration is unavailable.',
