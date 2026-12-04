@@ -38,3 +38,39 @@
     flex-shrink: 0;
   }
 }
+
+.metadata-list-table {
+  :deep(.ed-table__body .ed-table__row) {
+    height: 56px;
+  }
+
+  :deep(.ed-table__body .cell) {
+    max-height: 40px;
+    line-height: 20px;
+    white-space: nowrap;
+  }
+}
+
+.metadata-fixed-cell {
+  width: 100%;
+  min-width: 0;
+  max-height: 40px;
+  overflow: hidden;
+  line-height: 20px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+
+  >div,
+  >strong {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
+
+:global(.metadata-content-tooltip) {
+  max-width: 600px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
