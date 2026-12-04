@@ -1504,3 +1504,117 @@ test('retired SQL assistant development route has no matching page', async ({ pa
   })
   expect(matched).toEqual([])
 })
+
+for (const [action, path] of [
+  ['测试并刷新模型', 'models/discover'],
+  ['测试模型', 'models/test'],
+  ['保存', 'models']
+]) {
+  test(`新增草稿过期后原地恢复：${action}`, async ({ page }) => {
+    const dialog = await openNew(page)
+    await dialog.getByPlaceholder('例如：通用分析模型').fill('草稿恢复')
+    await dialog.getByRole('button', { name: '手动输入', exact: true }).click()
+    await dialog.getByPlaceholder('请输入模型标识').fill('manual-model')
+    await dialog.getByPlaceholder('选填，不含密钥或连接凭据').fill('合成说明')
+    await dialog.getByRole('button', { name: '测试模型', exact: true }).click()
+    await expect(dialog.getByText('测试通过', { exact: true })).toBeVisible()
+
+    let renewals = 0
+    await page.route('**/fixture-api/ai/models/drafts', (route) => {
+      renewals++
+      return route.fulfill({ json: { id: '2002', draftHandle: 'renewed-draft' } })
+    })
+    let attempts = 0
+    await page.route('**/fixture-api/ai/' + path, (route) => {
+      attempts++
+      if (attempts > 1) return route.fallback()
+      return action === '测试模型'
+        ? route.fulfill({ json: { basic: true, structured: false, errorCode: 'draft_expired' } })
+        : route.fulfill({ status: 400, json: { messageKey: 'i18n_ai_draft_expired' } })
+    })
+    await dialog.getByRole('button', { name: action, exact: true }).click()
+    await expect(
+      page.getByText(`配置会话已刷新，请再次点击“${action}”。直接保存将标记为未测试。`)
+    ).toBeVisible()
+    await expect(dialog.getByText('测试通过', { exact: true })).toHaveCount(0)
+    expect(renewals).toBe(1)
+    expect(attempts).toBe(1)
+    await dialog.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(dialog).not.toBeVisible()
+    const saves = requests.filter((r) => r.path === '/ai/models' && r.method === 'POST')
+    expect(saves).toHaveLength(1)
+    expect(saves[0].body).toMatchObject({
+      id: '2002',
+      draftHandle: 'renewed-draft',
+      name: '草稿恢复',
+      baseUrl: 'https://mock.invalid/v1',
+      apiKey: 'synthetic-not-a-secret',
+      processingNote: '合成说明',
+      modelIdentifier: 'manual-model'
+    })
+    expect(saves[0].body.testProof).toBeUndefined()
+  })
+}
+
+test('草稿刷新失败可重试，连接变化丢弃迟到的草稿响应', async ({ page }) => {
+  const dialog = await openNew(page)
+  await page.route('**/fixture-api/ai/models/discover', (route) =>
+    route.fulfill({ status: 400, json: { messageKey: 'i18n_ai_draft_expired' } })
+  )
+  let count = 0
+  let release
+  const pending = new Promise((resolve) => {
+    release = resolve
+  })
+  await page.route('**/fixture-api/ai/models/drafts', async (route) => {
+    count++
+    if (count === 1) return route.fulfill({ status: 503, json: {} })
+    if (count === 2) await pending
+    await route.fulfill({ json: { id: String(2001 + count), draftHandle: 'renewed-' + count } })
+  })
+  const discover = dialog.getByRole('button', { name: '测试并刷新模型' })
+  const refresh = dialog.getByRole('button', { name: '刷新配置会话' })
+  await discover.click()
+  await expect(refresh).toBeEnabled()
+  await refresh.click()
+  await expect.poll(() => count).toBe(2)
+  await dialog.getByPlaceholder('https://api.example.com/v1').fill('https://other.invalid/v1')
+  release()
+  await expect(refresh).toBeEnabled()
+  await expect(discover).toBeDisabled()
+  await refresh.click()
+  await expect(page.getByText('配置会话已刷新，请重新输入 API Key。')).toBeVisible()
+  const key = dialog.getByPlaceholder('请输入 API Key')
+  await expect(key).toHaveValue('')
+  await expect(discover).toBeDisabled()
+  await key.fill('new-target-synthetic-key')
+  await expect(discover).toBeEnabled()
+  await discover.click()
+  await expect.poll(() => count).toBe(4)
+  await expect(discover).toBeEnabled()
+})
+
+test('草稿刷新途中切换工作空间，迟到响应不能恢复原表单', async ({ page }) => {
+  const dialog = await openNew(page)
+  let release
+  const pending = new Promise((resolve) => {
+    release = resolve
+  })
+  await page.route('**/fixture-api/ai/models/discover', (route) =>
+    route.fulfill({ status: 400, json: { messageKey: 'i18n_ai_draft_expired' } })
+  )
+  await page.route('**/fixture-api/ai/models/drafts', async (route) => {
+    await pending
+    await route.fulfill({ json: { id: '2002', draftHandle: 'obsolete' } })
+  })
+  const request = page.waitForRequest('**/fixture-api/ai/models/drafts')
+  await dialog.getByRole('button', { name: '测试并刷新模型' }).click()
+  await request
+  await page.evaluate(() => window.aiSwitchUser('workspace'))
+  await expect(dialog).toHaveCount(0)
+  const done = page.waitForResponse('**/fixture-api/ai/models/drafts')
+  release()
+  await done
+  await expect(page.getByText(/配置会话已刷新/)).toHaveCount(0)
+  await expect(page.getByPlaceholder('请输入 API Key')).toHaveCount(0)
+})

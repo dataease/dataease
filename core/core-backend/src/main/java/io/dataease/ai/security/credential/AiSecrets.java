@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.*;
+import java.util.function.Consumer;
 
 /** 独立服务端 key ring；每次操作核对共享状态，配置故障只阻止 AI 密钥操作。 */
 @Component
@@ -88,18 +89,29 @@ public class AiSecrets {
         } catch (Exception e) { throw AiErrors.error("key_unavailable"); }
     }
     public Map<String, Object> verify(String token, String purpose) {
+        return verify(token, purpose, null);
+    }
+    /** Report recoverable expiry only after verifying the signature and the current draft binding. */
+    public void verifyDraft(String token, Consumer<Map<String, Object>> checkBinding) {
+        verify(token, "draft", Objects.requireNonNull(checkBinding));
+    }
+    private Map<String, Object> verify(String token, String purpose, Consumer<Map<String, Object>> checkBinding) {
+        Map<String, Object> payload;
+        long expiry;
         try {
             if (token == null || token.length() > 8192) throw new IllegalArgumentException();
             String[] parts = token.split("\\.", -1);
             if (parts.length != 3) throw new IllegalArgumentException();
             String expected = hmac(material.get(), parts[0], "signature", (parts[0] + "." + parts[1]).getBytes(StandardCharsets.UTF_8));
             if (!MessageDigest.isEqual(expected.getBytes(StandardCharsets.US_ASCII), parts[2].getBytes(StandardCharsets.US_ASCII))) throw new IllegalArgumentException();
-            Map<String, Object> payload = json.readValue(DEC.decode(parts[1]), new TypeReference<>() { });
+            payload = json.readValue(DEC.decode(parts[1]), new TypeReference<>() { });
             long now = System.currentTimeMillis();
+            expiry = ((Number) payload.get("exp")).longValue();
             if (!purpose.equals(payload.get("purpose")) || ((Number) payload.get("v")).intValue() != 1
-                    || ((Number) payload.get("exp")).longValue() <= now
                     || ((Number) payload.get("iat")).longValue() > now + 5000) throw new IllegalArgumentException();
-            return payload;
         } catch (Exception e) { throw AiErrors.error("proof_invalid"); }
+        if (checkBinding != null) checkBinding.accept(payload);
+        if (expiry <= System.currentTimeMillis()) throw AiErrors.error(checkBinding == null ? "proof_invalid" : "draft_expired");
+        return payload;
     }
 }

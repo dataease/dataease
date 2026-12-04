@@ -80,6 +80,18 @@ public class Regression {
         var after = manage.setting();
         check(!after.getEnabled() && change.expectedVersion().equals(after.getRowVersion()), "failed enable rolls back");
     }
+    private static void rejectsWith(String code, Runnable work) {
+        try {
+            work.run();
+        } catch (AiErrors.Failure failure) {
+            if ("draft_expired".equals(code)) {
+                check("i18n_ai_draft_expired".equals(failure.getMessageKey()), "draft expiry exposes a stable recovery key");
+            }
+            check(code.equals(failure.safeCode()), "expected " + code + " but got " + failure.safeCode());
+            return;
+        }
+        throw new AssertionError("expected " + code);
+    }
     private static void modelSave(AiConfigurationManage manage, CoreAiModelRepository models, AiSecrets keys,
                                   AiAccess access, java.util.concurrent.atomic.AtomicBoolean permitted, Candidate c) {
         rejectsEmptyEnable(manage);
@@ -134,12 +146,22 @@ public class Regression {
         check(!newKey.validated() && "MAX_TOKENS".equals(newKey.outputTokenParameter()), "untested new key resets capability");
         check("changed-synthetic-key".equals(keys.decrypt(models.findById(saved.id()).orElseThrow().getKeyEnvelope(), saved.id())), "new key encrypted");
         Draft draft = manage.draft(); c.setId(draft.id()); c.setName("Other model");
+        c.setDraftHandle(draft.draftHandle());
+        var connection = manage.candidate(c, true);
         c.setDraftHandle(keys.sign("draft", Map.of("actor", access.identity(), "id", draft.id()), -1));
-        rejects(() -> manage.save(c, true), "expired draft rejected"); c.setDraftHandle(draft.draftHandle());
+        rejectsWith("draft_expired", () -> manage.candidate(c, false));
+        rejectsWith("draft_expired", manage.maintenanceCheck(connection, c));
+        permitted.set(false);
+        try { rejectsWith("forbidden", () -> manage.candidate(c, true)); } finally { permitted.set(true); }
+        rejectsWith("draft_expired", () -> manage.save(c, true)); c.setDraftHandle(draft.draftHandle());
         c.setTestProof(keys.sign("test", Map.of("actor", access.identity(), "id", draft.id()), -1));
-        rejects(() -> manage.save(c, true), "expired supplied test proof rejected"); c.setTestProof(null);
-        c.setDraftHandle(keys.sign("draft", Map.of("actor", "other-identity", "id", draft.id()), 600000));
-        rejects(() -> manage.save(c, true), "draft identity binding retained");
+        rejectsWith("proof_invalid", () -> manage.save(c, true)); c.setTestProof(null);
+        c.setDraftHandle(keys.sign("draft", Map.of("actor", "other-identity", "id", draft.id()), -1));
+        rejectsWith("proof_invalid", () -> manage.save(c, true));
+        c.setDraftHandle(keys.sign("draft", Map.of("actor", access.identity(), "id", saved.id()), -1));
+        rejectsWith("proof_invalid", () -> manage.save(c, true));
+        c.setId(saved.id());
+        rejectsWith("conflict", () -> manage.save(c, true));
         manage.action(newKey.id(), new ModelAction(newKey.rowVersion(), null, null), true);
         check(manage.saveSettings(enableService(manage)).enabled(), "last deletion preserves enabled settings");
         var off = manage.impact("SETTINGS", "null:false");

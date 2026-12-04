@@ -17,7 +17,7 @@ public final class AiErrors {
             if ("response_truncated".equals(code)) {
                 setCategory(io.dataease.exception.ErrorCategory.UPSTREAM); setMessageKey("i18n_ai_response_truncated");
             }
-            if ("model_required".equals(code) || "calc_sql_manual".equals(code) || "calc_dialect_manual".equals(code) || "calc_canvas_manual".equals(code)) {
+            if ("draft_expired".equals(code) || "model_required".equals(code) || "calc_sql_manual".equals(code) || "calc_dialect_manual".equals(code) || "calc_canvas_manual".equals(code)) {
                 setCategory(io.dataease.exception.ErrorCategory.VALIDATION);
                 setMessageKey("i18n_ai_" + code);
             }
