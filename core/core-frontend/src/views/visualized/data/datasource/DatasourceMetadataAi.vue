@@ -30,16 +30,28 @@ const options = ref<{ tableName: string; name?: string | null }[]>([])
 const title = computed(() => tr(props.kind === 'RELATION' ? 'discover' : 'complete'))
 const tableComment = (table: { tableName: string; name?: string | null }) =>
   table.name?.trim() && table.name !== table.tableName ? table.name : '-'
-const selectionLimit = 50
+const selectionLimit = 30
+const search = ref('')
+const filteredOptions = computed(() => {
+  const keyword = search.value.trim().toLowerCase()
+  return options.value.filter(table => table.tableName.toLowerCase().includes(keyword))
+})
 const selectionTarget = computed(() => Math.min(selectionLimit, options.value.length))
-const selectionFull = computed(() => selected.value.length === selectionTarget.value)
+const selectionFull = computed(
+  () =>
+    filteredOptions.value.length > 0 &&
+    (filteredOptions.value.every(table => selected.value.includes(table.tableName)) ||
+      (selected.value.length >= selectionLimit &&
+        filteredOptions.value.some(table => selected.value.includes(table.tableName))))
+)
 const toggleAll = () => {
   if (selectionFull.value) {
-    selected.value = []
+    const visible = new Set(filteredOptions.value.map(table => table.tableName))
+    selected.value = selected.value.filter(name => !visible.has(name))
     return
   }
   selected.value = Array.from(
-    new Set([...selected.value, ...options.value.map(table => table.tableName)])
+    new Set([...selected.value, ...filteredOptions.value.map(table => table.tableName)])
   ).slice(0, selectionLimit)
 }
 const min = computed(() => (props.kind === 'RELATION' ? 2 : 1))
@@ -118,6 +130,7 @@ watch([open, refreshKey], async ([visible], _, onCleanup) => {
   })
   if (!visible) return
   selected.value = []
+  search.value = ''
   options.value = []
   tablesLoading.value = true
   failed.value = false
@@ -212,12 +225,12 @@ const submit = async () => {
             <span aria-live="polite">
               {{ tr('aiSelectedCount', { count: selected.length, limit: selectionTarget }) }}
             </span>
-            <el-button link type="primary" @click="toggleAll">
+            <el-button link type="primary" :disabled="!filteredOptions.length" @click="toggleAll">
               {{
                 tr(
                   selectionFull
                     ? 'aiClearSelection'
-                    : options.length > selectionLimit
+                    : filteredOptions.length > selectionLimit
                     ? 'aiSelectUpToLimit'
                     : 'aiSelectAll',
                   { limit: selectionLimit }
@@ -226,9 +239,20 @@ const submit = async () => {
             </el-button>
           </div>
         </div>
-        <div v-if="options.length" class="metadata-ai-table-list">
+        <el-input
+          v-model="search"
+          :placeholder="tr('searchPhysicalTableName')"
+          :aria-label="tr('searchPhysicalTableName')"
+          clearable
+          class="metadata-ai-search"
+        />
+        <div v-if="filteredOptions.length" class="metadata-ai-table-list">
           <div class="metadata-ai-table-grid">
-            <label v-for="table in options" :key="table.tableName" class="metadata-ai-table">
+            <label
+              v-for="table in filteredOptions"
+              :key="table.tableName"
+              class="metadata-ai-table"
+            >
               <input
                 v-model="selected"
                 type="checkbox"
@@ -246,7 +270,10 @@ const submit = async () => {
             </label>
           </div>
         </div>
-        <el-empty v-else :description="tr('aiNoTables')" />
+        <el-empty
+          v-else
+          :description="tr(options.length ? 'noMatchingPhysicalTables' : 'aiNoTables')"
+        />
       </section>
     </div>
     <template #footer>
@@ -265,6 +292,11 @@ const submit = async () => {
 </template>
 
 <style scoped>
+.metadata-ai-search {
+  flex-shrink: 0;
+  margin-bottom: 12px;
+}
+
 .metadata-ai-error-trace {
   flex-shrink: 0;
   margin: 12px 0;

@@ -45,6 +45,9 @@ public class AiTaskManage implements AiToolConversationFeature {
     private static final long NODE_LEASE_MILLIS = 15000;
     private static final long IDLE_POLL_MILLIS = 1500;
     private static final long ACTIVE_POLL_MILLIS = 250;
+    // Periodic resource authorization may read metadata/configuration. Keep it off the
+    // fast dispatch cadence; model/tool/result boundaries still perform fresh checks.
+    private static final long RUNNING_MONITOR_MILLIS = 1000;
     private volatile String nodeId;
     // Serialize claim/registration with shutdown. Heartbeat I/O must not wait for a claim lock.
     private final Object leaseLock = new Object();
@@ -521,7 +524,7 @@ public class AiTaskManage implements AiToolConversationFeature {
     public void start() {
         if (!started.compareAndSet(false, true)) return;
         heartbeat.scheduleWithFixedDelay(this::pulse, 1000, 1000, TimeUnit.MILLISECONDS);
-        monitor.scheduleWithFixedDelay(this::monitorRunning, 0, ACTIVE_POLL_MILLIS, TimeUnit.MILLISECONDS);
+        monitor.scheduleWithFixedDelay(this::monitorRunning, 0, RUNNING_MONITOR_MILLIS, TimeUnit.MILLISECONDS);
         scheduler.execute(this::dispatchLoop);
     }
     private void pulse() {
