@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
+import icon_delete_trash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
+import icon_refresh_outlined from '@/assets/svg/icon_refresh_outlined.svg'
+import icon_describe_outlined from '@/assets/svg/icon_describe_outlined.svg'
 import { computed, h, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import FixedSizeList from 'element-plus-secondary/es/components/virtual-list/src/components/fixed-size-list.mjs'
@@ -446,32 +450,55 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
               row.updateTime ? timestampFormatDate(row.updateTime) : '-'
             }}</template>
           </el-table-column>
-          <el-table-column :label="tr('actions')" min-width="300"
+          <el-table-column :label="tr('actions')" width="180"
             ><template #default="{ row }">
-              <el-button text type="primary" @click="showFields(row)">{{
-                tr('fieldSemantics')
-              }}</el-button>
+              <el-tooltip effect="dark" :content="tr('fieldSemantics')" placement="top"
+                ><el-button
+                  text
+                  type="primary"
+                  @click="showFields(row)"
+                  :aria-label="tr('fieldSemantics')"
+                  ><template #icon
+                    ><Icon name="icon_describe_outlined"
+                      ><icon_describe_outlined class="svg-icon" /></Icon></template></el-button
+              ></el-tooltip>
               <template v-if="canManage">
-                <el-button text type="primary" :disabled="saving" @click="editTable(row)">{{
-                  tr('edit')
-                }}</el-button>
-                <el-button
-                  text
-                  type="primary"
-                  :disabled="saving"
-                  @click="refreshTable(row.tableName)"
-                  >{{ tr('refreshTable') }}</el-button
-                >
-                <el-button
-                  text
-                  type="primary"
-                  :disabled="saving"
-                  @click="removeTable(row.tableName)"
-                  >{{ tr('remove') }}</el-button
-                >
-              </template>
-            </template></el-table-column
-          >
+                <el-tooltip effect="dark" :content="tr('edit')" placement="top"
+                  ><el-button
+                    text
+                    type="primary"
+                    :disabled="saving"
+                    @click="editTable(row)"
+                    :aria-label="tr('edit')"
+                    ><template #icon
+                      ><Icon name="icon_edit_outlined"
+                        ><icon_edit_outlined class="svg-icon" /></Icon></template></el-button
+                ></el-tooltip>
+                <el-tooltip effect="dark" :content="tr('refreshTable')" placement="top"
+                  ><el-button
+                    text
+                    type="primary"
+                    :disabled="saving"
+                    @click="refreshTable(row.tableName)"
+                    :aria-label="tr('refreshTable')"
+                    ><template #icon
+                      ><Icon name="icon_refresh_outlined"
+                        ><icon_refresh_outlined class="svg-icon" /></Icon></template></el-button
+                ></el-tooltip>
+                <el-tooltip effect="dark" :content="tr('remove')" placement="top"
+                  ><el-button
+                    text
+                    type="primary"
+                    :disabled="saving"
+                    @click="removeTable(row.tableName)"
+                    :aria-label="tr('remove')"
+                    ><template #icon
+                      ><Icon name="icon_delete-trash_outlined"
+                        ><icon_delete_trash_outlined
+                          class="svg-icon" /></Icon></template></el-button
+                ></el-tooltip>
+              </template> </template
+          ></el-table-column>
         </grid-table>
       </div>
     </template>
@@ -601,14 +628,21 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
                     }}
                   </el-tag>
                   <template v-else>
-                    <el-button
-                      text
-                      type="primary"
-                      :disabled="saving || !currentTable.available"
-                      @click="openField(row)"
-                    >
-                      {{ tr('edit') }}
-                    </el-button>
+                    <el-tooltip effect="dark" :content="tr('edit')" placement="top">
+                      <el-button
+                        text
+                        type="primary"
+                        :aria-label="tr('edit')"
+                        :disabled="saving || !currentTable.available"
+                        @click="openField(row)"
+                      >
+                        <template #icon>
+                          <Icon name="icon_edit_outlined">
+                            <icon_edit_outlined class="svg-icon" />
+                          </Icon>
+                        </template>
+                      </el-button>
+                    </el-tooltip>
                   </template>
                 </template>
                 <template #empty>

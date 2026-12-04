@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
+import icon_delete_trash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
 import { computed, h, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus-secondary'
 import { timestampFormatDate } from '@/views/visualized/data/dataset/form/util'
@@ -302,19 +304,30 @@ const fieldLabel = (field: PhysicalField) =>
               row.updateTime ? timestampFormatDate(row.updateTime) : '-'
             }}</template>
           </el-table-column>
-          <el-table-column v-if="canManage" :label="tr('actions')" min-width="180">
+          <el-table-column v-if="canManage" :label="tr('actions')" width="100">
             <template #default="{ row }">
-              <el-button
-                text
-                type="primary"
-                :disabled="saving || loadingTables"
-                @click="openRelation(row)"
-              >
-                {{ tr('edit') }}
-              </el-button>
-              <el-button text type="primary" :disabled="saving" @click="removeRelation(row)">{{
-                tr('remove')
-              }}</el-button>
+              <el-tooltip effect="dark" :content="tr('edit')" placement="top"
+                ><el-button
+                  text
+                  type="primary"
+                  :disabled="saving || loadingTables"
+                  @click="openRelation(row)"
+                  :aria-label="tr('edit')"
+                  ><template #icon
+                    ><Icon name="icon_edit_outlined"
+                      ><icon_edit_outlined class="svg-icon" /></Icon></template></el-button
+              ></el-tooltip>
+              <el-tooltip effect="dark" :content="tr('remove')" placement="top"
+                ><el-button
+                  text
+                  type="primary"
+                  :disabled="saving"
+                  @click="removeRelation(row)"
+                  :aria-label="tr('remove')"
+                  ><template #icon
+                    ><Icon name="icon_delete-trash_outlined"
+                      ><icon_delete_trash_outlined class="svg-icon" /></Icon></template></el-button
+              ></el-tooltip>
             </template>
           </el-table-column>
         </grid-table>
