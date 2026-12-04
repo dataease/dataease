@@ -42,6 +42,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 /** Real public dialogue/model HTTP and isolated audit observations; synthetic business resource. */
 public final class AuditRegression {
+    private static final long BATCH_NAME_BASE = 10000L;
+    private static final int BATCH_NAME_ROWS = 2205;
     private record AuditScopeCheck(Set<Long> candidates, Object transaction) { }
 
     public static void run(AiConfigurationManage configuration, CoreAiOrgPolicyRepository policies, AiSecrets keys,
@@ -495,6 +497,7 @@ public final class AuditRegression {
 
             verifySynchronousDiagnostic(mvc, json);
             verifyAuditPage(mvc, json, jdbc, decision, restriction, readRevoked);
+            verifyLargeNameFilters(mvc, json, jdbc, restriction);
             verifyBulkAuditScope(mvc, json, jdbc, restriction, checkedScopes, afterScope);
             verifyEvidencePages(mvc, json, jdbc, restriction);
             try {
@@ -654,7 +657,7 @@ public final class AuditRegression {
         long start = now - java.time.Duration.ofDays(20).toMillis();
         insertExecution(jdbc, "audit-bulk-allowed", 29L, start, now + 60_000);
         insertExecution(jdbc, "audit-bulk-global", null, start, now + 60_000);
-        for (long organization = 1000; organization < 1600; organization++) {
+        for (long organization = 1000; organization < 2100; organization++) {
             insertExecution(jdbc, "audit-bulk-" + organization, organization, start, now + 60_000);
         }
         restriction.set(Set.of(29L));
@@ -663,7 +666,7 @@ public final class AuditRegression {
                 .header("X-DE-Error-Contract", "2");
         checkedScopes.clear();
         var response = json.readTree(mvc.perform(request).andReturn().getResponse().getContentAsString());
-        if (checkedScopes.size() != 2 || checkedScopes.getFirst().candidates().size() != 602
+        if (checkedScopes.size() != 2 || checkedScopes.getFirst().candidates().size() != 1102
                 || !checkedScopes.getLast().candidates().equals(new HashSet<>(Arrays.asList(null, 29L)))
                 || checkedScopes.getFirst().transaction() == null || checkedScopes.getLast().transaction() == null
                 || checkedScopes.getFirst().transaction() == checkedScopes.getLast().transaction()
@@ -676,7 +679,40 @@ public final class AuditRegression {
             throw new AssertionError("Revocation before the final scope check must deny the full response");
         }
         restriction.set(null);
-        System.out.println("PASS AI audit list and options use one bulk decision and one fresh recheck across 602 candidates");
+        var wide = json.readTree(mvc.perform(request).andReturn().getResponse().getContentAsString());
+        if (wide.path("total").asLong(-1) != 1102 || wide.at("/options/organizations").size() != 1102
+                || !"audit-bulk-global".equals(wide.at("/items/0/executionId").asText())) {
+            throw new AssertionError("Large authorized scope must keep exact options, total and page: " + wide);
+        }
+        System.out.println("PASS AI audit list and options use one bulk decision and one fresh recheck across 1102 candidates");
+    }
+
+    private static void verifyLargeNameFilters(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
+            JdbcTemplate jdbc, java.util.concurrent.atomic.AtomicReference<Set<Long>> restriction) throws Exception {
+        long now = System.currentTimeMillis();
+        long start = now - java.time.Duration.ofDays(12).toMillis();
+        var rows = new ArrayList<Object[]>();
+        for (int index = 0; index < BATCH_NAME_ROWS; index++) {
+            long id = BATCH_NAME_BASE + index;
+            rows.add(new Object[]{"audit-names-" + id, index == 2204 ? 30L : 29L, id,
+                    "sql:" + id + "@v1", start, start + 1, index == 2202 ? now - 1 : now + 60_000});
+        }
+        jdbc.batchUpdate("insert into core_ai_audit_execution (id,organization_id,actor_id,feature,resource_reference,"
+                + "started_at,finished_at,retention_expires_at,status,last_sequence) "
+                + "values (?,?,?,'development-assistant',?,?,?,?,'COMPLETED',0)", rows);
+        restriction.set(Set.of(29L));
+        for (int page : List.of(2, 551)) {
+            var result = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(start))
+                    .param("startedBefore", String.valueOf(start + 1)).param("actorName", "large roster")
+                    .param("actorAccount", "batch-user").param("resourceName", "included source")
+                    .param("sortBy", "duration").param("page", String.valueOf(page)).param("pageSize", "2"))
+                    .andReturn().getResponse().getContentAsString());
+            var expectedIds = page == 2 ? List.of("audit-names-12194", "audit-names-12192") : List.of();
+            if (result.path("total").asLong(-1) != 1100 || !expectedIds.equals(result.path("items").findValuesAsText("executionId")))
+                throw new AssertionError("large name filters must preserve exact intersection, stable page order and authorized total: " + result);
+        }
+        restriction.set(null);
+        System.out.println("PASS audit list keeps exact total and later pages with more than 2100 authorized actor-name matches");
     }
     private static void verifySynchronousDiagnostic(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json) throws Exception {
         var opened = mvc.perform(post("/ai/conversations").contentType("application/json")
@@ -775,7 +811,13 @@ public final class AuditRegression {
                     var profiles = Map.of(101L, Map.of("id", 101L, "name", "Operations % Primary", "account", "alice.ops"),
                             102L, Map.of("id", 102L, "name", "Operations Primary", "account", "bob.ops"),
                             103L, Map.of("id", 103L, "name", "Operations % Primary", "account", "alice.ops"));
-                    return ((List<?>) args[0]).stream().map(profiles::get).filter(Objects::nonNull).toList();
+                    return ((List<?>) args[0]).stream().map(id -> {
+                        if (id instanceof Long actor && actor >= BATCH_NAME_BASE && actor < BATCH_NAME_BASE + BATCH_NAME_ROWS
+                                && actor != BATCH_NAME_BASE + 2200) {
+                            return Map.of("id", actor, "name", "Large roster", "account", "batch-user-" + actor);
+                        }
+                        return profiles.get(id);
+                    }).filter(Objects::nonNull).toList();
                 });
         var organizations = (OrgApi) java.lang.reflect.Proxy.newProxyInstance(AuditRegression.class.getClassLoader(),
                 new Class<?>[]{OrgApi.class}, (proxy, method, args) -> {
@@ -791,8 +833,12 @@ public final class AuditRegression {
         var datasources = (DatasourceApi) java.lang.reflect.Proxy.newProxyInstance(AuditRegression.class.getClassLoader(),
                 new Class<?>[]{DatasourceApi.class}, (proxy, method, args) -> {
                     if (!method.getName().equals("tree")) return null;
-                    return List.of(datasource(11L, "Order _ ledger"), datasource(110L, "Order archive"),
-                            datasource(12L, "Order _ ledger"));
+                    var sources = new ArrayList<>(List.of(datasource(11L, "Order _ ledger"), datasource(110L, "Order archive"),
+                            datasource(12L, "Order _ ledger")));
+                    for (long id = BATCH_NAME_BASE; id < BATCH_NAME_BASE + BATCH_NAME_ROWS; id++) {
+                        sources.add(datasource(id, id % 2 == 0 ? "Included source " + id : "Other source " + id));
+                    }
+                    return sources;
                 });
         beans.addBean("auditUsers", users);
         beans.addBean("auditOrganizations", organizations);

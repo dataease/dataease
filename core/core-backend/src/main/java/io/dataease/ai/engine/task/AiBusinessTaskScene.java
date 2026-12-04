@@ -5,6 +5,7 @@ import io.dataease.ai.support.AiErrors;
 import org.springframework.ai.chat.prompt.Prompt;
 
 import java.util.List;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /** A durable business operation with model calls and short, fenced writes. */
@@ -31,7 +32,9 @@ public interface AiBusinessTaskScene extends AiConversationScene {
 
     interface Execution {
         void check();
-        String call(Prompt prompt);
+        default String call(Prompt prompt) { return call(prompt, Function.identity()); }
+        /** Validate the returned business payload within the scope of its model exchange. */
+        <T> T call(Prompt prompt, Function<String, T> validate);
         /** Persist business changes and their cumulative summary in the same transaction. */
         <T> T write(Supplier<T> operation);
     }

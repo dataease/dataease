@@ -42,7 +42,7 @@ public class CoreAiAuditEntry {
     @Comment("Audit capture limit reached; null where this fact was not recorded")
     private Boolean captureTruncated;
     @Column(name = "validation_failed")
-    @Comment("Persisted tool result reported business validation failure")
+    @Comment("Business validation failure recorded for this model or tool result")
     private Boolean validationFailed;
     @Column(name = "technical_retries")
     @Comment("Attempt technical retry count at invocation")

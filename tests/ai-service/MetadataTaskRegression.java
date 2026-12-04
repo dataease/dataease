@@ -46,11 +46,11 @@ public final class MetadataTaskRegression {
     private final List<JsonNode> requests = new CopyOnWriteArrayList<>();
     private final List<Object> controllers = new ArrayList<>();
     private final AtomicReference<Runnable> beforeCustomers = new AtomicReference<>();
-    private volatile boolean invalidSemantics;
+    private volatile Set<String> invalidSemanticTables = Set.of();
     private volatile boolean rejectStreaming;
 
     public void beforeCustomers(Runnable operation) { beforeCustomers.set(operation); }
-    public void invalidSemantics(boolean invalid) { invalidSemantics = invalid; }
+    public void invalidSemantics(Set<String> tables) { invalidSemanticTables = tables; }
     public void rejectStreaming(boolean reject) { rejectStreaming = reject; }
 
     public void schema(Configuration mapping) {
@@ -158,7 +158,7 @@ public final class MetadataTaskRegression {
             return;
         }
         var data = JSON.readTree(messages.get(messages.size() - 1).path("content").asText());
-        if (invalidSemantics && data.isObject()) {
+        if (data.isObject() && invalidSemanticTables.contains(data.path("metadata").path("name").asText())) {
             answer = "controlled invalid business JSON";
         } else if (data.isObject() && data.path("metadata").path("name").asText().equals("Orders")) {
             answer = """

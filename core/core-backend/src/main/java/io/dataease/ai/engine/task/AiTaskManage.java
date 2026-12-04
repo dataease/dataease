@@ -822,13 +822,20 @@ public class AiTaskManage implements AiToolConversationFeature {
                     }
 
                     @Override
-                    public String call(Prompt prompt) {
+                    public <T> T call(Prompt prompt, java.util.function.Function<String, T> validate) {
                         check();
                         var engine = runtime.getObject();
                         String version = work.attemptId() + ":" + work.fence();
                         var scope = new AiDataScope(work.taskId().toString(), version,
                                 AiPromptFingerprint.of(prompt), false, null);
-                        return engine.callBusinessTask(code(), scope, prompt, work.businessAudit()).getResult().getOutput().getText();
+                        var attempt = work.businessAudit();
+                        String result = engine.callBusinessTask(code(), scope, prompt, attempt).getResult().getOutput().getText();
+                        try {
+                            return validate.apply(result);
+                        } catch (RuntimeException invalid) {
+                            attempt.validationFailed();
+                            throw invalid;
+                        }
                     }
 
                     @Override
