@@ -149,10 +149,10 @@ export default {
     answer_again: 'Answer again',
     editor_recovering: 'Connection interrupted. Reconnecting.',
     connection_interrupted:
-      'The connection was lost for 30 seconds. This answer ended and the partial response is shown here.',
+      'The connection was lost and this answer was interrupted. The partial response is still available.',
     progress_recovering: 'Reconnecting to the same execution',
-    submission_unknown: 'Acceptance is unconfirmed. Check the same submission.',
-    resume_submission: 'Check same submission',
+    submission_unknown:
+      'Delivery of this message is unconfirmed. We will check when the connection returns.',
     resume_progress: 'Read original execution',
     retry_attempt: 'Safely retry original task',
     retry_unknown: 'Retry acceptance is unconfirmed. Click again to reuse the same retry key.',

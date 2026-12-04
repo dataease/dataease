@@ -142,6 +142,7 @@ function page(baseUrl, desktop = false, allowSocket = () => true, respond = () =
   )
   return {
     editor: delivery.createEditorConnection,
+    submit: delivery.submitEditorExecution,
     api,
     requests,
     bodies,
@@ -475,5 +476,107 @@ test('an unavailable route can reconnect, but a confirmed end or lost access ret
     } finally {
       sql.close()
     }
+  }
+})
+
+test('a lost acknowledgement is recovered by HTTP with the same key and no authority to start again', async () => {
+  let checks = 0
+  const { editor, submit, api, sockets, bodies } = page(
+    'https://example.invalid/',
+    false,
+    undefined,
+    config => {
+      if (!config.url.endsWith('/executions')) return { data: {} }
+      if (++checks < 3) throw new errors.DataEaseError({ status: 503, headers: {} })
+      return { data: { executionId: 'original' } }
+    }
+  )
+  const sql = editor()
+  try {
+    const ready = sql.connect()
+    sockets[1].client.accept()
+    sockets[1].client.deliver('/app/ai/conversation/session', '{"subscription":"first"}')
+    await ready
+    await sql.bind({ sessionId: 's', editorId: 'sql' })
+    let unknown = false
+    const run = await submit(
+      sql,
+      subscription =>
+        api.startConversationExecution('s', 'v', 'question', 'same', undefined, subscription),
+      new AbortController().signal,
+      () => {
+        unknown = true
+        sockets[1].client.fail()
+      }
+    )
+    assert.ok(unknown)
+    assert.equal(run.executionId, 'original')
+    assert.deepEqual(
+      bodies.slice(1).map(b => [b.submissionKey, b.subscription]),
+      [
+        ['same', 'first'],
+        ['same', undefined],
+        ['same', undefined]
+      ]
+    )
+  } finally {
+    sql.close()
+  }
+})
+
+test('a missing retry is unconfirmed until a replacement binding excludes a late original admission', async () => {
+  let checks = 0
+  let missing
+  const observed = new Promise(resolve => (missing = resolve))
+  const { editor, submit, api, sockets, bodies } = page(
+    'https://example.invalid/',
+    false,
+    undefined,
+    config => {
+      if (!config.url.endsWith('/retry')) return { data: {} }
+      if (++checks === 1) throw new errors.DataEaseError({ status: 503, headers: {} })
+      missing()
+      throw new errors.DataEaseError({
+        status: 409,
+        data: { messageKey: 'i18n_ai_editor_disconnected' },
+        headers: {}
+      })
+    }
+  )
+  const sql = editor()
+  const connect = async subscription => {
+    const ready = sql.connect()
+    const client = sockets.at(-1).client
+    client.accept()
+    client.deliver('/app/ai/conversation/session', JSON.stringify({ subscription }))
+    assert.equal(await ready, true)
+  }
+  const read = new AbortController()
+  try {
+    await connect('old')
+    await sql.bind({ sessionId: 's', editorId: 'sql' })
+    const result = submit(
+      sql,
+      key => api.retryConversationExecution('s', 'e', 'a', 'same', key),
+      read.signal,
+      () => undefined
+    )
+    await observed
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(sql.subscription, undefined)
+    await connect('replacement')
+    assert.equal(await result, undefined)
+    assert.equal(sql.subscription, 'replacement')
+    assert.deepEqual(
+      bodies.filter(b => b.retryKey).map(b => [b.retryKey, b.subscription]),
+      [
+        ['same', 'old'],
+        ['same', undefined],
+        ['same', undefined]
+      ]
+    )
+  } finally {
+    read.abort()
+    sql.close()
   }
 })

@@ -17,6 +17,56 @@ export function editorSessionFailure(error: unknown) {
   if (status === 404 && key === 'i18n_ai_editor_ended') return 'ended'
 }
 
+export const uncertainResponse = (error: unknown) => {
+  if (!isRequestError(error)) return false
+  if (!error.response) {
+    const code = 'transportCode' in error ? error.transportCode : error.code
+    return ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT', 'ECONNRESET'].includes(String(code))
+  }
+  if ('messageKey' in error && error.messageKey)
+    return error.messageKey === 'i18n_ai_execution_route_unavailable'
+  return [404, 408, 500, 502, 503, 504].includes(error.response.status)
+}
+
+export const lostBinding = (error: unknown) =>
+  isRequestError(error) &&
+  'messageKey' in error &&
+  error.messageKey === 'i18n_ai_editor_disconnected'
+
+const wait = (ms: number) => new Promise(resolve => window.setTimeout(resolve, ms))
+
+// Only the first request may start a model run. Without the binding, the same POST
+// can retrieve an accepted execution by key even while WebSocket is unavailable.
+export async function submitEditorExecution<T>(
+  channel: ReturnType<typeof createEditorConnection>,
+  submit: (subscription?: string) => Promise<T>,
+  signal: AbortSignal,
+  uncertain: () => void
+): Promise<T | undefined> {
+  const original = channel.subscription
+  if (!original || signal.aborted) return
+  let checking = false
+  let delay = 250
+  while (!signal.aborted) {
+    const replaced = channel.subscription && channel.subscription !== original
+    try {
+      return await submit(checking ? undefined : original)
+    } catch (error) {
+      if (signal.aborted) return
+      if (lostBinding(error)) {
+        // A lookup can overtake the original POST. A newer authenticated binding
+        // excludes that POST before we check again and return the draft as unsent.
+        channel.rejected(original)
+        if (!checking || replaced) return
+      } else if (!uncertainResponse(error)) throw error
+      if (!checking) uncertain()
+      checking = true
+      await wait(delay)
+      delay = Math.min(2000, delay * 2)
+    }
+  }
+}
+
 // An editor owns a private subscription independently of each answer's delivery.
 export function createEditorConnection(changed?: (online: boolean, error?: unknown) => void) {
   let session: AiConversationSession | undefined
@@ -232,7 +282,6 @@ interface ConversationRecovery extends ConversationDelivery {
 export async function followConversation(options: ConversationRecovery): Promise<boolean> {
   const { modelDeadline, readFirst, recovering, terminalReadError } = options
   const { session, executionId, cursor, signal, update } = options
-  const wait = (ms: number) => new Promise(resolve => window.setTimeout(resolve, ms))
   const socket = () =>
     followConversationSocket({
       ...options,
