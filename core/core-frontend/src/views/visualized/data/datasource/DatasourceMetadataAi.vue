@@ -65,6 +65,7 @@ const finish = (data: MetadataAiTask | null) => {
         : ['PARTIAL', 'CANCELLED'].includes(data.status)
         ? 'warning'
         : 'success',
+    showClose: true,
     duration: 6000
   })
 }
