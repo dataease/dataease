@@ -83,6 +83,8 @@ export default {
     preview_draft_changed: '草稿已修改',
     refer_to_preview: '基於上次預覽追問',
     refer_to_suggestion: '依據此建議追問',
+    connection_recovering: '連線已中斷，正在嘗試恢復原對話。暫時無法傳送新訊息。',
+    connection_failed_unsent: '暫時無法連線至助手，訊息尚未傳送。連線恢復後即可傳送。',
     history_unavailable: '先前對話已無法使用。',
     new_query: '另寫查詢',
     numbered_suggestion: '建議',
