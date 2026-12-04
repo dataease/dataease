@@ -94,13 +94,17 @@ const auditRequest = {
     { role: 'user', content: JSON.stringify(auditTables) }
   ]
 }
-const auditStream = [
-  { choices: [{ index: 0, delta: { role: 'assistant', content: 'synthetic ' } }] },
-  { choices: [{ index: 0, delta: { content: 'audit response' } }] }
-]
-  .map(frame => `data: ${JSON.stringify(frame)}\n\n`)
-  .concat('data: [DONE]\n\n')
-  .join('')
+const auditUsage = '{"total_tokens":42,"rate":0.1234567890123456789}'
+const auditToolResponse = '{"matches":["synthetic_orders"],"matches":[]}'
+const auditStream =
+  'id: 7\nevent: message\n' +
+  [
+    { choices: [{ index: 0, delta: { role: 'assistant', content: 'synthetic ' } }] },
+    { choices: [{ index: 0, delta: { content: 'audit response' } }] }
+  ]
+    .map(frame => `data: ${JSON.stringify(frame)}\n\n`)
+    .concat('data: [DONE]\n\n')
+    .join('')
 let state
 let requests
 
@@ -258,8 +262,8 @@ test.beforeEach(async ({ page }) => {
     } else if (path === `${auditExecutionPath}/entries/${auditEntry.id}`) {
       result = {
         requestBody: JSON.stringify(state.auditRequest),
-        responseBody: auditStream,
-        usageJson: JSON.stringify({ total_tokens: 42 })
+        responseBody: state.auditResponse ?? auditStream,
+        usageJson: auditUsage
       }
     } else if (path === `${auditExecutionPath}/entries/${auditToolEntry.id}`) {
       result = {
@@ -267,7 +271,7 @@ test.beforeEach(async ({ page }) => {
           name: auditToolEntry.toolName,
           arguments: { terms: 'synthetic orders lookup' }
         }),
-        responseBody: JSON.stringify({ matches: ['synthetic_orders'] }),
+        responseBody: auditToolResponse,
         usageJson: null
       }
     } else if (path === '/ai/org-policies/batch') result = {}
@@ -528,8 +532,13 @@ test('仅有调用记录菜单时旧入口支持编号回查和查看证据，�
   await drawer.getByRole('tab', { name: '响应', exact: true }).click()
   await expect(conversation.getByRole('heading', { name: '助手', exact: true })).toBeVisible()
   await expect(conversation.getByText(auditAnswer, { exact: true })).toBeVisible()
+  await formats.getByText('JSON', { exact: true }).click()
+  await expect(body).toHaveJSProperty('textContent', auditStream)
   await drawer.getByRole('tab', { name: '技术详情', exact: true }).click()
   await expect(logicalStep).toBeVisible()
+  await expect(body).toHaveJSProperty('textContent', auditUsage)
+  await formats.getByText('可读', { exact: true }).click()
+  await expect(readable).toContainText(auditUsage)
   expect(requests.find(r => r.path === '/ai/audit/lookup')?.params.number).toBe(
     auditSummary.executionId
   )
@@ -540,6 +549,27 @@ test('仅有调用记录菜单时旧入口支持编号回查和查看证据，�
     `${auditExecutionPath}/entries`,
     evidencePath
   ])
+})
+
+test('调用记录列表和详情标明多模型执行及总用量', async ({ page }) => {
+  state.auditSummary = {
+    ...auditSummary,
+    modelCount: 2,
+    tokenUsage: { ...auditSummary.tokenUsage, modelRequests: 2, reportedRequests: 2 }
+  }
+  state.auditEntries = [
+    auditEntry,
+    { ...auditEntry, id: '7003', sequence: 2, modelId: '1002', modelIdentifier: 'next-model' }
+  ]
+  await page.goto('/?view=ai-menu&access=records')
+  const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+  const models = '2 个模型（首个为 general-chat）'
+  await expect(row).toContainText(models)
+  await expect(row).toContainText('总 Token 42（完整）')
+  await row.getByRole('button', { name: '查看详情', exact: true }).click()
+  const drawer = page.getByRole('dialog', { name: '调用详情' })
+  await expect(drawer).toContainText(models)
+  await expect(drawer).toContainText('总 Token 42（完整）')
 })
 
 test('调用记录单步骤保留左栏，表关联请求直接展示提示和表字段', async ({ page }) => {
@@ -623,6 +653,9 @@ test('调用记录单步骤保留左栏，表关联请求直接展示提示和�
 
 test('调用记录多步骤在左侧切换并仅加载选中步骤的证据', async ({ page }) => {
   state.auditEntries = [auditEntry, auditToolEntry]
+  state.auditResponse = JSON.stringify({
+    choices: [0, 1].map(index => ({ index, message: { role: 'assistant', content: auditAnswer } }))
+  })
   await page.goto('/?view=ai-menu&access=records')
   const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
   await row.getByRole('button', { name: '查看详情', exact: true }).click()
@@ -640,12 +673,20 @@ test('调用记录多步骤在左侧切换并仅加载选中步骤的证据', as
     requests.filter(r => r.path.startsWith(`${auditExecutionPath}/entries/`)).map(r => r.path)
   expect(entryRequests()).toEqual([`${auditExecutionPath}/entries/${auditEntry.id}`])
 
+  await drawer.getByRole('tab', { name: '响应', exact: true }).click()
+  await expect(conversation.getByText(auditAnswer, { exact: true })).toBeVisible()
+  const readable = drawer.getByRole('region', { name: '可读', exact: true })
+  await expect(readable.getByText(auditAnswer, { exact: true })).toBeVisible()
+
   await toolStep.click()
   await expect(toolStep).toHaveAttribute('aria-pressed', 'true')
   await expect(modelStep).toHaveAttribute('aria-pressed', 'false')
   await expect(conversation).toHaveCount(0)
-  const readable = drawer.getByRole('region', { name: '可读', exact: true })
   await expect(readable.getByText('synthetic orders lookup', { exact: true })).toBeVisible()
+  await drawer.getByRole('tab', { name: '响应', exact: true }).click()
+  await expect(readable).toContainText(auditToolResponse)
+  await drawer.getByRole('radiogroup', { name: '正文视图' }).getByText('JSON', { exact: true }).click()
+  await expect(drawer.locator('pre.ai-audit-body')).toHaveJSProperty('textContent', auditToolResponse)
   expect(entryRequests()).toEqual([
     `${auditExecutionPath}/entries/${auditEntry.id}`,
     `${auditExecutionPath}/entries/${auditToolEntry.id}`
