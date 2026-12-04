@@ -6,7 +6,7 @@ import { useAuditLabels } from './auditLabels'
 
 const emit = defineEmits<{ open: [executionId: string] }>()
 const { t } = useI18n()
-const { formatTime } = useAuditLabels()
+const { formatTime, statusLabel } = useAuditLabels()
 const tr = (key: string) => t(`ai_audit_diagnostic.${key}`)
 
 const number = ref('')
@@ -64,7 +64,11 @@ onBeforeUnmount(() => request?.abort())
     <ul v-else-if="results && results.length > 1">
       <li v-for="row in results" :key="row.executionId">
         <el-button link type="primary" @click="emit('open', row.executionId)">
-          {{ formatTime(row.startedAt ?? row.finishedAt) }} · {{ row.executionId }}
+          <template v-if="row.attemptNumber != null">
+            {{ t('ai_audit_diagnostic.attempt', { value: row.attemptNumber }) }} ·
+          </template>
+          {{ statusLabel(row.status) }} · {{ formatTime(row.startedAt ?? row.finishedAt) }} ·
+          {{ row.executionId }}
         </el-button>
       </li>
     </ul>

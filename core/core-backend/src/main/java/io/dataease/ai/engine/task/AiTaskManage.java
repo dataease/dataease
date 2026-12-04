@@ -1,5 +1,6 @@
 package io.dataease.ai.engine.task;
 
+import io.dataease.ai.audit.AiAuditManage;
 import io.dataease.ai.dao.entity.*;
 import io.dataease.ai.engine.conversation.AiConversationManage;
 import io.dataease.ai.engine.conversation.AiConversationScene;
@@ -63,7 +64,8 @@ public class AiTaskManage implements AiToolConversationFeature {
     private long nextPolicyCheck;
     private long nextMaintenance;
     private final Map<Long, Run> running = new ConcurrentHashMap<>();
-    private record Work(Long taskId, Long attemptId, String nodeId, String fence, AiAccess.Identity owner, Submit input, AiConversationScene.Context context, long deadline) { }
+    private record Work(Long taskId, Long attemptId, String nodeId, String fence, AiAccess.Identity owner, Submit input,
+                        AiConversationScene.Context context, long deadline, AiAuditManage.TaskAttempt businessAudit) { }
     private static final class Run {
         final Work work;
         volatile AiRuntimeManage.StreamHandle stream;
@@ -340,6 +342,13 @@ public class AiTaskManage implements AiToolConversationFeature {
         em.createQuery("delete from CoreAiTaskResource r where r.taskId=:task and r.attemptId=:attempt")
                 .setParameter("task", attempt.getTaskId()).setParameter("attempt", attempt.getId()).executeUpdate();
         wakeAfterCommit();
+        finishBusinessAuditAfterCommit(running.get(attempt.getId()), state, now);
+    }
+    private void finishBusinessAuditAfterCommit(Run run, String state, long finishedAt) {
+        if (run == null || run.work.businessAudit() == null) return;
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() {
+            @Override public void afterCommit() { run.work.businessAudit().end(state, finishedAt); }
+        });
     }
     private void interrupted(String node) {
         // Do not acquire the shared coordinator unless there is recovery work. Recheck under the lock.
@@ -711,7 +720,16 @@ public class AiTaskManage implements AiToolConversationFeature {
             }
             coordination.setLastActorId(actor);
             var attempt = em.find(CoreAiTaskAttempt.class, id); var task = em.find(CoreAiTask.class, attempt.getTaskId());
-            return new Work(task.getId(), id, lease, fence, decode(task.getOwnerJson(), AiAccess.Identity.class), input(task), context(task), deadline);
+            var input = input(task);
+            AiAuditManage.TaskAttempt businessAudit = null;
+            if (scenes.get(input.scene()) instanceof AiBusinessTaskScene) {
+                var link = new AiExecutionLink(task.getId().toString(), id.toString(), attempt.getAttemptNumber(),
+                        attempt.getSourceAttemptId() == null ? null : attempt.getSourceAttemptId().toString());
+                String executionId = UUID.randomUUID().toString();
+                attempt.setExecutionId(executionId);
+                businessAudit = new AiAuditManage.TaskAttempt(executionId, link, now, deadline);
+            }
+            return new Work(task.getId(), id, lease, fence, decode(task.getOwnerJson(), AiAccess.Identity.class), input, context(task), deadline, businessAudit);
         });
     }
     private void maintainWaiting() {
@@ -810,8 +828,7 @@ public class AiTaskManage implements AiToolConversationFeature {
                         String version = work.attemptId() + ":" + work.fence();
                         var scope = new AiDataScope(work.taskId().toString(), version,
                                 AiPromptFingerprint.of(prompt), false, null);
-                        var execution = engine.task(code(), work.taskId().toString(), scope, work.deadline());
-                        return engine.current(execution).call(prompt).getResult().getOutput().getText();
+                        return engine.callBusinessTask(code(), scope, prompt, work.businessAudit()).getResult().getOutput().getText();
                     }
 
                     @Override
@@ -938,7 +955,12 @@ public class AiTaskManage implements AiToolConversationFeature {
                 coordinate();
                 em.find(CoreAiTask.class, run.work.taskId(), LockModeType.PESSIMISTIC_WRITE);
                 var attempt = em.find(CoreAiTaskAttempt.class, run.work.attemptId(), LockModeType.PESSIMISTIC_WRITE);
-                if (attempt == null || !"RUNNING".equals(attempt.getStatus()) || !Objects.equals(attempt.getFence(), run.work.fence()) || !run.work.nodeId().equals(attempt.getNodeId())) return false;
+                if (attempt == null) return false;
+                if (attempt.getFinishedAt() != null) {
+                    finishBusinessAuditAfterCommit(run, attempt.getStatus(), attempt.getFinishedAt());
+                    return false;
+                }
+                if (!"RUNNING".equals(attempt.getStatus()) || !Objects.equals(attempt.getFence(), run.work.fence()) || !run.work.nodeId().equals(attempt.getNodeId())) return false;
                 live(attempt);
                 String savedResult = result;
                 if (result != null && "BUSINESS_FAILURE".equals(decode(result, Result.class).type())) {

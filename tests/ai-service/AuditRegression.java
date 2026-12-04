@@ -372,6 +372,10 @@ public final class AuditRegression {
             assertDiagnosticMatch(mvc, json, replayResponse.getHeader("X-DE-Request-ID"), repeatedId);
             assertDiagnosticMatch(mvc, json, refusedId, null);
             assertDiagnosticMatch(mvc, json, diagnosticId, partialId);
+            var taskMatches = json.readTree(mvc.perform(get("/ai/audit/lookup").param("number", partial.path("taskId").asText()))
+                    .andReturn().getResponse().getContentAsString());
+            if (!taskMatches.findValuesAsText("executionId").equals(List.of(repeatedId, partialId)))
+                throw new AssertionError("Foreground task ID must locate both trusted attempts in retry order");
             System.out.println("PASS AI audit resolves a failed assistant execution and successful manual retry, including replay, and never maps a refused retry to its source");
 
             failures.set(1); mode.set("tool");

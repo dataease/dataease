@@ -54,12 +54,15 @@ export function useAuditLabels() {
     }
     return feature ?? missing
   }
-  const featureLabel = ({ resourceReference, feature }: AiAuditSummary) => {
-    if (feature === 'development-assistant' || feature === 'background-assistance') {
-      const scene = resourceReference?.split(':', 1)[0]
-      if (scene && featureName(scene) !== scene) return featureName(scene)
-    }
-    return featureName(feature)
+  const featureLabel = ({ resourceReference, feature, taskId, attemptId }: AiAuditSummary) => {
+    const scene =
+      feature === 'development-assistant' || feature === 'background-assistance'
+        ? resourceReference?.split(':', 1)[0]
+        : undefined
+    const name = scene && featureName(scene) !== scene ? featureName(scene) : featureName(feature)
+    return feature === 'background-assistance' && (!taskId || !attemptId)
+      ? `${name} · ${t('ai_records.historical_call')}`
+      : name
   }
   return {
     formatTime,
