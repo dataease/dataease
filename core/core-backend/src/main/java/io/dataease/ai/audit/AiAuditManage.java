@@ -22,6 +22,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /** Bounded audit evidence, isolated from task/result transactions. Failure queues contain metadata only. */
@@ -34,12 +35,14 @@ public class AiAuditManage {
     private final EntityManager em;
     private final TransactionTemplate tx;
     private final AiAccess access;
+    private final AiAuditQuery query;
     private final ObjectMapper json;
     private final Map<String, CoreAiAuditExecution> gaps = new LinkedHashMap<>();
     private final AtomicLong droppedGapMarkers = new AtomicLong();
     private final ScheduledExecutorService repair = Executors.newSingleThreadScheduledExecutor(r -> { var t = new Thread(r, "de-ai-audit-gaps"); t.setDaemon(true); return t; });
     public AiAuditManage(EntityManager em, PlatformTransactionManager manager, AiAccess access, ObjectMapper json) {
         this.em = em; this.access = access; this.json = json;
+        this.query = new AiAuditQuery(em, access);
         tx = new TransactionTemplate(manager); tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         tx.setTimeout(2);
         repair.scheduleWithFixedDelay(this::repairGaps, 5, 5, TimeUnit.SECONDS);
@@ -333,23 +336,40 @@ public class AiAuditManage {
         List<CoreAiAuditExecution> pending; synchronized (gaps) { pending = List.copyOf(gaps.values()); }
         for (var snapshot : pending) if (write(snapshot, null)) synchronized (gaps) { gaps.remove(snapshot.getId(), snapshot); }
     }
+    public Page list(Search search) {
+        var identity = access.capture();
+        return tx.execute(status -> query.list(identity, search));
+    }
+
+    public Summary summary(String executionId) {
+        return withExecution(executionId, AiAuditQuery::summary);
+    }
+
     public Detail get(String executionId) {
-        var identity = access.capture(); access.verify(identity, false);
-        if (executionId == null || executionId.length() > 100) throw AiErrors.error("invalid");
-        return tx.execute(status -> {
-            var row = em.find(CoreAiAuditExecution.class, executionId);
-            // The authorization target is always persisted execution scope, never a frontend parameter.
-            access.audit(identity, row == null ? null : row.getOrganizationId());
-            if (row == null || expired(row)) throw AiErrors.error("forbidden");
+        return withExecution(executionId, row -> {
             var entries = em.createQuery("select e from CoreAiAuditEntry e where e.executionId=:execution order by e.sequence", CoreAiAuditEntry.class)
                     .setParameter("execution", executionId).setMaxResults(100).getResultList().stream()
                     .map(e -> new Entry(e.getId(), e.getSequence(), e.getStepId(), e.getPreviousEntryId(), e.getKind(), e.getTechnicalRetries(), e.getCorrections(),
                             e.getRequestBody(), e.getResponseBody(), e.getUsageJson(), e.getStartedAt(), e.getFinishedAt(), e.getStatus(), e.getErrorCode(), e.getIncomplete(), e.getModelId(), e.getModelRevision(), e.getCredentialRevision(), e.getSettingRevision(), e.getModelIdentifier())).toList();
-            access.audit(identity, row.getOrganizationId());
-            if (expired(row)) throw AiErrors.error("forbidden");
             return new Detail(row.getId(), row.getTaskId(), row.getAttemptId(), row.getSourceAttemptId(), row.getAttemptNumber(), row.getActorId(), row.getOrganizationId(),
                     row.getProxyOrganizationId(), row.getFeature(), row.getResourceReference(), row.getDeploymentMode(), row.getModelId(), row.getModelRevision(), row.getCredentialRevision(),
                     row.getSettingRevision(), row.getModelIdentifier(), row.getStartedAt(), row.getFinishedAt(), row.getRetentionExpiresAt(), row.getStatus(), row.getIncomplete(), row.getGapCount(), row.getLastSequence(), entries.size() < row.getLastSequence(), entries);
+        });
+    }
+
+    private <T> T withExecution(String executionId, Function<CoreAiAuditExecution, T> read) {
+        var identity = access.capture();
+        access.verify(identity, false);
+        if (executionId == null || executionId.length() > 100) throw AiErrors.error("invalid");
+        return tx.execute(status -> {
+            var row = em.find(CoreAiAuditExecution.class, executionId);
+            // The authorization target is always persisted execution scope.
+            access.audit(identity, row == null ? null : row.getOrganizationId());
+            if (row == null || expired(row)) throw AiErrors.error("forbidden");
+            T result = read.apply(row);
+            access.audit(identity, row.getOrganizationId());
+            if (expired(row)) throw AiErrors.error("forbidden");
+            return result;
         });
     }
     @PreDestroy public void close() { repair.shutdownNow(); }
