@@ -34,7 +34,7 @@ async function backend(page, options = {}) {
         contextVersion: "v1",
         resourceVersion: "r1",
         draftVersion: "d1",
-        expiresAt: Date.now() + 60000,
+        expiresAt: 0,
       });
     }
     if (path.endsWith("/executions"))

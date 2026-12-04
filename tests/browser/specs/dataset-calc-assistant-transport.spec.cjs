@@ -369,6 +369,7 @@ for (const editor of ["SQL", "计算字段"]) {
         const count = starts().length;
         await input.fill(question);
         await control(page, "send").click();
+        await expect.poll(() => starts().length).toBe(count + 1);
         await expect(panel.getByRole("article").last()).toContainText("星河", {
           timeout: 10000,
         });
@@ -408,8 +409,7 @@ for (const editor of ["SQL", "计算字段"]) {
             )
             .click();
           const dialog = page.locator(".ed-message-box:visible");
-          if (await dialog.isVisible())
-            await dialog.getByRole("button", { name: /^(OK|确定)$/ }).click();
+          await dialog.getByRole("button", { name: /^(OK|确定)$/ }).click();
         } else {
           await page
             .getByRole("button", { name: "取消", exact: true })
@@ -418,7 +418,7 @@ for (const editor of ["SQL", "计算字段"]) {
         }
         expect((await closed).ok()).toBe(true);
         await expect.poll(() => socket.isClosed()).toBe(true);
-        await expect(panel).toBeHidden();
+        await expect(draft).toBeHidden();
       }
 
       await openEditor(page, editor);

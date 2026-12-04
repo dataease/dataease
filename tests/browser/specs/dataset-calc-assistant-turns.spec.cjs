@@ -1,5 +1,7 @@
 const { test, expect } = require("@playwright/test");
 
+const { expireEditor } = require("../fixtures/dataset-editor/conversations.cjs");
+
 const first = "[orders_id] - [items_id]";
 const second = "([orders_id] - [items_id]) / [orders_id]";
 const manual = "[items_id] * 2";
@@ -7,7 +9,7 @@ const expressions = [first, second, "1", "2", "3", "4"];
 const button = (scope, name) =>
   scope.getByRole("button", { name, exact: true });
 
-async function serveTurns(page, lifetime = 300000) {
+async function serveTurns(page) {
   const state = {
     opens: [],
     checks: [],
@@ -33,7 +35,7 @@ async function serveTurns(page, lifetime = 300000) {
         sessionId: "s" + index,
         contextVersion: "v" + index,
         draftVersion: "d" + index,
-        expiresAt: Date.now() + lifetime,
+        expiresAt: 0,
       });
     }
     const sessionId = path.split("/")[4];
@@ -653,23 +655,39 @@ test("closing a pending drawer drops its late result and starts another editing 
   expect(state.closed).toContain("s1");
 });
 
-for (const scope of ["user", "expiry"]) {
-  test(
-    scope + " clears formula suggestions while preserving the author's draft",
-    async ({ page }) => {
-      const state = await serveTurns(page, scope === "expiry" ? 1800 : 300000);
-      await page.goto("/");
-      const drawer = await openDrawer(page);
-      await drawer.locator(".cm-content").fill(manual);
-      await ask(drawer, "建议一个比例");
-      await completed(drawer, 1);
-      if (scope === "user") await page.evaluate(() => window.aiSwitchUser());
-      await expect(drawer.getByRole("article")).toHaveCount(0);
-      await expect(drawer.locator(".cm-content")).toHaveText(manual);
-      await expect.poll(() => state.closed).toEqual(scope === "user" ? [] : ["s1"]);
-    }
-  );
-}
+test("a changed user clears formula suggestions while preserving the author's draft", async ({ page }) => {
+  const state = await serveTurns(page);
+  await page.goto("/");
+  const drawer = await openDrawer(page);
+  await drawer.locator(".cm-content").fill(manual);
+  await ask(drawer, "建议一个比例");
+  await completed(drawer, 1);
+  await page.evaluate(() => window.aiSwitchUser());
+  await expect(drawer.getByRole("article")).toHaveCount(0);
+  await expect(drawer.locator(".cm-content")).toHaveText(manual);
+  expect(state.closed).toEqual([]);
+});
+
+test("online formula suggestions survive 30 minutes and become read-only on confirmed loss", async ({ page }) => {
+  await page.clock.install();
+  const state = await serveTurns(page);
+  await page.goto("/");
+  const drawer = await openDrawer(page);
+  await drawer.locator(".cm-content").fill(manual);
+  await ask(drawer, "原公式问题");
+  const old = await completed(drawer, 1);
+  await page.clock.fastForward(31 * 60 * 1000);
+  await expect(button(old, "应用到当前草稿")).toBeEnabled();
+  await expireEditor(page);
+  await expect(old).toContainText("原公式问题");
+  await expect(old).toContainText("已生成公式");
+  await expect(button(old, "应用到当前草稿")).toHaveCount(0);
+  await button(drawer, "发送").click();
+  await completed(drawer, 2);
+  expect(state.opens[1].previousSessionId).toBeFalsy();
+  expect(state.opens[1].sql).toBe(manual);
+  await expect(old).toContainText("原公式问题");
+});
 
 test("a changed calculation parameter invalidates a proposal's field bindings", async ({
   page,
@@ -1068,7 +1086,7 @@ test("lost open, submission and retry responses reconcile once and a reply follo
           ...body,
           sessionId: "s1",
           contextVersion: "v1",
-          expiresAt: Date.now() + 300000,
+          expiresAt: 0,
         });
       } else
         accepted.set(key, {

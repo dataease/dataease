@@ -46,7 +46,7 @@ async function serveAnswers(page, answers) {
       sessionId: "s" + index,
       contextVersion: "v" + index,
       draftVersion: "d" + index,
-      expiresAt: Date.now() + 300000,
+      expiresAt: 0,
     };
     if (path.endsWith("/conversations")) return reply(scope);
     const run = { ...scope, executionId: "e" + index };
