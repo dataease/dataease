@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.*;
 import static io.dataease.ai.ToolConversationRegression.*;
 
 /** Exercises the actual editor HTTP endpoints and checks the independently received model bodies. */
-final class DatasetSqlHistoryRegression extends ConversationSocketRegression.EditorHttp {
+final class DatasetSqlHistoryRegression extends ConversationSocketRegression.ConnectedEditorHttp {
     private static final String INSPECT = "先读取 orders 再读取 items";
     private static final String QUESTION = "步骤 1 里的 paid_at 和 created_at 各是什么类型？";
     private static final String OUTCOMES = "核对 SQL 建议、表关联和表搜索";
@@ -437,6 +437,6 @@ final class DatasetSqlHistoryRegression extends ConversationSocketRegression.Edi
 
                 } finally { if (process.isAlive()) process.destroyForcibly(); }
             }
-        } finally { release.countDown(); allowed.set(true); service.stop(); service.destroy(); }
+        } finally { release.countDown(); allowed.set(true); close(); service.stop(); service.destroy(); }
     }
 }

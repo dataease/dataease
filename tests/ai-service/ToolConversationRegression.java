@@ -23,6 +23,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.*;
 import com.sun.net.httpserver.HttpServer;
 import io.dataease.api.ai.config.AiConfigDtos.*;
+import io.dataease.api.ai.conversation.AiConversationDtos;
 import io.dataease.api.ai.runtime.AiFeature;
 import io.dataease.api.ds.DatasourceApi;
 import io.dataease.api.permissions.auth.api.InteractiveAuthApi;
@@ -50,6 +51,36 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 /** Public dialogue -> controlled model HTTP -> actual SQL scene -> existing DE metadata API seam. */
 public final class ToolConversationRegression {
+    // These MockMvc model/permission fixtures have no STOMP server. Supply a connected transport
+    // at the editor boundary. The real HTTP/STOMP suite exercises the challenge and disconnection.
+    @org.springframework.web.bind.annotation.RestController
+    static class ConnectedEditor extends AiConversationServer {
+        private final AiConversationManage conversations;
+        private static final String SUBSCRIPTION = "mock-mvc-editor";
+
+        ConnectedEditor(AiConversationManage conversations) {
+            super(conversations);
+            this.conversations = conversations;
+        }
+
+        @Override public AiConversationDtos.Session open(AiConversationDtos.Open request) {
+            var session = super.open(request);
+            if (Set.of("dataset-sql", "dataset-calc-field").contains(session.scene())) {
+                conversations.bindEditor(session.sessionId(), session.editorId(), V3UserUtil.getUid(),
+                        new AiConversationManage.EditorBinding(SUBSCRIPTION, () -> true));
+            }
+            return session;
+        }
+
+        @Override public AiConversationDtos.Execution start(String id, AiConversationDtos.Turn request) {
+            return super.start(id, new AiConversationDtos.Turn(request.contextVersion(), request.text(),
+                    request.submissionKey(), request.generationBasis(), SUBSCRIPTION));
+        }
+
+        @Override public AiConversationDtos.Execution retry(String id, String execution, AiConversationDtos.Retry request) {
+            return super.retry(id, execution, new AiConversationDtos.Retry(request.retryKey(), request.expectedAttemptId(), SUBSCRIPTION));
+        }
+    }
     static final ObjectMapper JSON = new ObjectMapper();
     static JsonNode open(MockMvc mvc) throws Exception {
         return JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
@@ -554,7 +585,7 @@ public final class ToolConversationRegression {
             var audit = audits.apply(dialogueAccess);
             try {
                 beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), config, policies, keys, transport, JSON, dialogueAccess, audit));
-                var probeMvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(manage), new io.dataease.ai.server.AiAuditServer(audit),
+                var probeMvc = MockMvcBuilders.standaloneSetup(new ConnectedEditor(manage), new io.dataease.ai.server.AiAuditServer(audit),
                         new io.dataease.ai.server.AiConfigurationServer(config, null)).build();
                 mode.set("editor-budget-audit");
                 EditorBudgetAuditRegression.verify(probeMvc, manage, sent, calculated, firstResourceAllowed);
@@ -563,7 +594,7 @@ public final class ToolConversationRegression {
                 mode.set("general"); sent.clear(); reads.clear(); readTargets.clear(); authorizations.clear();
             }
             beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), config, policies, keys, transport, JSON, dialogueAccess));
-            var mvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(manage)).build();
+            var mvc = MockMvcBuilders.standaloneSetup(new ConnectedEditor(manage)).build();
             var fieldLookups = new AtomicInteger();
             var fieldLookup = new io.dataease.dataset.manage.DatasetDataManage() {
                 @Override public List<io.dataease.extensions.datasource.dto.DatasetTableFieldDTO> getTableFields(DatasetTableDTO table) {
