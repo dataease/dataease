@@ -543,7 +543,8 @@ final class CalcFieldRegression {
         }
     }
 
-    void verify(AiConversationManage manage, MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, AtomicBoolean secondResourceAllowed) throws Exception {
+    void verify(AiConversationManage manage, MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests,
+                AtomicBoolean secondResourceAllowed, AtomicLong editorMillis) throws Exception {
         String opening = opening();
         verifyManualFunction(mvc, mode, requests, opening);
         verifyDateTimeFormats(mvc, mode, requests, opening);
@@ -737,14 +738,15 @@ final class CalcFieldRegression {
         var service = ConversationSocketRegression.editorServer(manage);
         try (var http = new ConversationSocketRegression.ConnectedEditorHttp()) {
             service.start();
-            verifyHistoricalValidation(http, mode, requests, opening, "http://127.0.0.1:" + service.getPort() + "/de2api/ai/conversations");
+            verifyHistoricalValidation(http, mode, requests, opening, "http://127.0.0.1:" + service.getPort() + "/de2api/ai/conversations", editorMillis);
         } finally {
             service.stop();
             service.destroy();
         }
         System.out.println("PASS calculated-field HTTP conversation, bounded private preview, correction/exhaustion/duplicate, safe failure classification, canonical application, cancellation and revocation");
     }
-    private void verifyHistoricalValidation(ConversationSocketRegression.ConnectedEditorHttp http, AtomicReference<String> mode, List<JsonNode> requests, String opening, String base) throws Exception {
+    private void verifyHistoricalValidation(ConversationSocketRegression.ConnectedEditorHttp http, AtomicReference<String> mode,
+                                            List<JsonNode> requests, String opening, String base, AtomicLong editorMillis) throws Exception {
         var editor = JSON.readValue(opening, com.fasterxml.jackson.databind.node.ObjectNode.class);
         editor.put("editorId", "history-calc");
         var original = http.ok("POST", base, editor);
@@ -757,6 +759,7 @@ final class CalcFieldRegression {
         if (!"COMPLETED".equals(first.path("status").asText()) || !"NO_PREVIEW_ROWS".equals(field.path("validation").asText())
                 || !"[102] * 2".equals(field.path("boundExpression").asText()) || first.path("retryEligible").asBoolean())
             throw new AssertionError("An empty preview must return the validated field binding: " + first);
+        editorMillis.addAndGet(TimeUnit.MINUTES.toMillis(31));
         var applied = http.ok("POST", base + "/" + original.get("sessionId").asText() + "/executions/"
                 + first.get("executionId").asText() + "/check-application", Map.of(
                 "contextVersion", original.get("contextVersion").asText(), "draftVersion", original.get("draftVersion").asText()));

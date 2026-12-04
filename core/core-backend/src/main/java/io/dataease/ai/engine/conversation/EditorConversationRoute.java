@@ -54,12 +54,15 @@ final class EditorConversationRoute {
             throw AiErrors.error("execution_route_unavailable");
     }
 
-    boolean confirmsLoss(String id, AiAccess.Identity owner, String editor, boolean expiredHere) {
+    boolean confirmsLoss(String id, AiAccess.Identity owner, String editor, Boolean expiredHere) {
         var match = ID.matcher(id);
-        if (!match.matches() || !expiredHere && process.equals(match.group(2))) return false;
+        if (!match.matches()) return false;
         String nonce = match.group(3);
-        return match.group(4).equals(hash(nonce, AiAccess.binding(owner)))
-                && (editor == null || match.group(5).equals(hash(nonce, editor)));
+        if (!match.group(4).equals(hash(nonce, AiAccess.binding(owner)))
+                || editor != null && !match.group(5).equals(hash(nonce, editor))) return false;
+        if (!process.equals(match.group(2))) return true;
+        if (expiredHere == null) throw AiErrors.error("execution_route_unavailable");
+        return expiredHere;
     }
 
     private static String random() {

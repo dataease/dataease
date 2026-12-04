@@ -88,7 +88,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     private static void requireConnection(State state, String subscription) {
         if (state.editor == null) return;
         var binding = state.editor.binding;
-        if (binding == null || !binding.subscription.equals(subscription) || !binding.current() || !binding.connected.getAsBoolean())
+        if (binding == null || !binding.subscription.equals(subscription) || !binding.connected.getAsBoolean() || !binding.current())
             throw AiErrors.error("editor_disconnected");
     }
     private static final class State {
@@ -117,6 +117,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         final AiAccess.AcceptedUsage usage;
         volatile boolean singleFinished;
         volatile boolean closed;
+        boolean endedOffline;
         final Map<String, Run> runs = new LinkedHashMap<>();
         Run active;
         final AtomicBoolean executing = new AtomicBoolean();
@@ -192,9 +193,9 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
     private final EditorConversationRoute editorRoute;
     private final Map<String, State> sessions = new ConcurrentHashMap<>();
-    // Only positive evidence of offline expiry permits keeping already displayed text.
-    // Explicit closure and access revocation never create this marker.
-    private final Map<String, Boolean> endedEditors = Collections.synchronizedMap(new LinkedHashMap<>() {
+    // Keep only opaque IDs and whether they expired offline. Losing a marker must not
+    // turn an unknown outcome into either a confirmed expiry or an authorization denial.
+    private final Map<String, Boolean> offlineExpiry = Collections.synchronizedMap(new LinkedHashMap<>() {
         @Override protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
             return size() > MAX_SESSIONS * (MAX_TURNS + 1);
         }
@@ -289,7 +290,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             opening = fingerprint("continue-retry", opening, request.previousExecutionId());
         }
         var priorOpening = operation(owner, "open", request.openKey(), opening);
-        if (priorOpening != null) { State previous = priorOpening.state; if (previous == null) throw AiErrors.error("scope_changed"); check(previous); return previous.view; }
+        if (priorOpening != null) return replayOpening(owner, priorOpening);
         var scene = scene(request.scene());
         var usage = access.acceptUsage(owner);
         var context = access.withAcceptedUsage(usage, () -> authorized(owner, () -> {
@@ -315,7 +316,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         State created = new State(view, owner, context, single, usage);
         if (scene.editorConversation() && !single) created.editor = source == null ? new EditorActivity() : source.editor;
         // Resolution reads physical metadata. Only the final idempotency, history and capacity checks share the registry lock.
-        State duplicate;
+        OperationBinding duplicate;
         synchronized (sessions) {
             var existing = operation(owner, "open", request.openKey(), opening);
             if (existing == null) {
@@ -363,11 +364,15 @@ public class AiConversationManage implements AiToolConversationFeature {
                 sessions.put(id, created);
                 return view;
             }
-            duplicate = existing.state;
+            duplicate = existing;
         }
-        if (duplicate == null) throw AiErrors.error("scope_changed");
-        check(duplicate);
-        return duplicate.view;
+        return replayOpening(owner, duplicate);
+    }
+    private Session replayOpening(AiAccess.Identity owner, OperationBinding opening) {
+        State state = opening.state;
+        if (state == null) throw opening.ended ? ended(owner) : AiErrors.error("scope_changed");
+        check(state);
+        return state.view;
     }
     private void requireCapacity(State candidate, boolean opening) {
         long occupied = sessions.values().stream()
@@ -679,16 +684,17 @@ public class AiConversationManage implements AiToolConversationFeature {
 
     /** Only an authenticated HTTP request may attach a socket to an editor and its protected history. */
     public void bindEditor(String id, String editor, long actor, EditorBinding binding) {
-        if (editor == null || !Objects.equals(identity().actor(), actor)) throw AiErrors.error("forbidden");
-        State state = owned(id, editor);
+        if (editor == null) throw AiErrors.error("forbidden");
+        State state = owned(id, editor, actor);
         synchronized (state) {
-            if (state.editor == null || !Objects.equals(state.owner.actor(), actor) || !Objects.equals(state.view.editorId(), editor))
-                throw AiErrors.error("forbidden");
+            if (state.editor == null) throw AiErrors.error("forbidden");
             check(state);
+            if (!binding.connected.getAsBoolean()) throw AiErrors.error("editor_disconnected");
             synchronized (state.editor) {
+                // Authentication may have crossed the deadline. Check under the same lock as replacement.
                 requireLive(state);
-                if (binding.order < state.editor.lastConnection || binding.state != null && binding != state.editor.binding
-                        || !binding.connected.getAsBoolean()) throw AiErrors.error("editor_disconnected");
+                if (binding.order < state.editor.lastConnection || binding.state != null && binding != state.editor.binding)
+                    throw AiErrors.error("editor_disconnected");
                 binding.state = state;
                 state.editor.lastConnection = binding.order;
                 state.editor.binding = binding;
@@ -781,6 +787,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         }
     }
     private Run run(State state, String execution) {
+        requireLive(state);
         Run run = state.runs.get(execution); if (run == null) throw AiErrors.error("forbidden"); return run;
     }
     private Events view(Run run, long after) {
@@ -1290,10 +1297,13 @@ public class AiConversationManage implements AiToolConversationFeature {
         run.stream.finishAudit(status); run.stream.close();
     }
     private void invalidate(State state) {
+        invalidate(state, false);
+    }
+    private void invalidate(State state, boolean revoked) {
         synchronized (state) {
             if (state.closed) return;
-            boolean ended = state.editor != null && state.expired();
-            if (ended) endedEditors.put(state.view.sessionId(), true);
+            state.endedOffline = !revoked && state.editor != null && state.expired();
+            if (state.editor != null) offlineExpiry.put(state.view.sessionId(), state.endedOffline);
             state.closed = true;
             if (state.active != null) terminate(state.active, "CANCELLED", "scope_changed");
             synchronized (operations) {
@@ -1301,7 +1311,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                     var binding = operations.get(key);
                     if (binding != null && binding.state == state) {
                         if (state.editor != null) binding.expiresAt = System.currentTimeMillis() + SESSION_MILLIS;
-                        binding.ended = ended;
+                        binding.ended = state.endedOffline;
                         binding.state = null;
                         binding.task = null;
                     }
@@ -1313,10 +1323,14 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
     public void close(String id) {
         synchronized (sessions) {
-            if (sessions.containsKey(id)) invalidate(owned(id));
-            else {
-                identity();
-                editorRoute.requireOrigin(id);
+            try {
+                if (sessions.containsKey(id)) invalidate(owned(id));
+                else {
+                    identity();
+                    editorRoute.requireOrigin(id);
+                }
+            } catch (AiErrors.Failure failure) {
+                if (!"editor_ended".equals(failure.safeCode())) throw failure;
             }
         }
     }
@@ -1340,9 +1354,8 @@ public class AiConversationManage implements AiToolConversationFeature {
         return AiErrors.error("editor_ended");
     }
     private void requireLive(State state) {
-        if (state.editor != null && (state.closed ? endedEditors.containsKey(state.view.sessionId()) : state.expired()))
-            throw ended(state.owner);
-        if (state.closed || state.expired()) throw AiErrors.error("scope_changed");
+        if (state.closed) throw state.endedOffline ? ended(state.owner) : AiErrors.error("scope_changed");
+        if (state.expired()) throw state.editor != null ? ended(state.owner) : AiErrors.error("scope_changed");
     }
     private void check(State state) {
         requireLive(state);
@@ -1357,7 +1370,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                 return null;
             });
         } catch (RuntimeException failure) {
-            invalidate(state);
+            // A resource check that finishes after the deadline still takes precedence over expiry.
+            invalidate(state, true);
             throw failure instanceof AiErrors.Failure ? failure : AiErrors.error("forbidden");
         }
     }
@@ -1371,26 +1385,27 @@ public class AiConversationManage implements AiToolConversationFeature {
         return access.withAcceptedUsage(state.usage, () -> authorized(state.owner, operation));
     }
     private State owned(String id) {
-        return owned(id, null);
+        return owned(id, null, null);
     }
-    private State owned(String id, String editor) {
+    private State owned(String id, String editor, Long socketActor) {
         State state = sessions.get(id);
         AiAccess.Identity owner;
         try { owner = identity(); }
         catch (RuntimeException failure) {
             // A trusted logged-in actor may always retire their own stale state, even when current access was revoked.
             if (state != null && RequestContextHolder.getRequestAttributes() != null && V3UserUtil.getLink() == null
-                    && Objects.equals(V3UserUtil.getUid(), state.owner.actor())) invalidate(state);
+                    && Objects.equals(V3UserUtil.getUid(), state.owner.actor())) invalidate(state, true);
             throw failure;
         }
+        if (socketActor != null && !Objects.equals(owner.actor(), socketActor)) throw AiErrors.error("forbidden");
         if (state == null) {
             editorRoute.requireOrigin(id);
-            if (editorRoute.confirmsLoss(id, owner, editor, endedEditors.containsKey(id)))
+            if (editorRoute.confirmsLoss(id, owner, editor, offlineExpiry.get(id)))
                 throw ended(owner);
             throw AiErrors.error("forbidden");
         }
         if (!same(owner, state.owner)) {
-            if (Objects.equals(owner.actor(), state.owner.actor())) invalidate(state);
+            if (Objects.equals(owner.actor(), state.owner.actor())) invalidate(state, true);
             throw AiErrors.error("forbidden");
         }
         if (editor != null && !editor.equals(state.view.editorId())) throw AiErrors.error("forbidden");
