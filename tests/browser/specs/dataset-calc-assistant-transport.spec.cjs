@@ -71,6 +71,11 @@ const requests = (operations, method, suffix) =>
   operations.filter(
     (r) => r.method() === method && new URL(r.url()).pathname.endsWith(suffix)
   );
+const bindings = (operations, scope) =>
+  requests(operations, "POST", "/subscriptions").filter((request) => {
+    const execution = new URL(request.url()).pathname.includes("/executions/");
+    return scope === "execution" ? execution : !execution;
+  });
 async function endConversation(page) {
   const closed = page.waitForResponse(
     (r) =>
@@ -194,7 +199,8 @@ for (const editor of ["SQL", "计算字段", "SQL gap"]) {
       await expect(panel).toContainText("星河继续", { timeout: 17000 });
       await expect(panel).not.toContainText("星河星河");
       expect(requests(operations, "POST", "/executions")).toHaveLength(1);
-      expect(requests(operations, "POST", "/subscriptions")).toHaveLength(1);
+      expect(bindings(operations, "editor")).toHaveLength(1);
+      expect(bindings(operations, "execution")).toHaveLength(1);
       expect(requests(operations, "GET", "/events")).toHaveLength(
         editor === "SQL gap" ? 1 : 0
       );
@@ -253,12 +259,14 @@ for (const scenario of ["reconnect", "completed offline", "grace expired"]) {
       }
       recovered = true;
       if (expired) {
-        await control(page, "resume").click();
+        // Allow automatic recovery to observe the original terminal state.
         const retry = panel.getByRole("button", {
           name: "重新回答",
           exact: true,
         });
-        await expect(panel).toContainText("本次回答因断线中断，已保留收到的部分。");
+        await expect(panel).toContainText("本次回答因断线中断，已保留收到的部分。", {
+          timeout: 12000,
+        });
         await expect(retry).toBeVisible();
         await expect(panel).toContainText("星河");
         expect(requests(operations, "POST", "/retry")).toHaveLength(0);
@@ -273,10 +281,10 @@ for (const scenario of ["reconnect", "completed offline", "grace expired"]) {
       } else {
         await expect(panel).toContainText("星河继续", { timeout: 17000 });
         await expect(panel).not.toContainText("星河星河");
-        if (scenario === "reconnect")
-          expect(
-            requests(operations, "POST", "/subscriptions").length
-          ).toBeGreaterThanOrEqual(2);
+        if (scenario === "reconnect") {
+          expect(bindings(operations, "editor").length).toBeGreaterThanOrEqual(2);
+          expect(bindings(operations, "execution").length).toBeGreaterThanOrEqual(2);
+        }
       }
       expect(requests(operations, "POST", "/executions")).toHaveLength(1);
       expect(requests(operations, "GET", "/events").length).toBeGreaterThan(0);
