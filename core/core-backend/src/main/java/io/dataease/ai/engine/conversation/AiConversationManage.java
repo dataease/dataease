@@ -93,6 +93,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
     private static final class State {
         EditorActivity editor;
+        Object activity() { return editor == null ? this : editor; }
         boolean expired() {
             return editor == null ? System.currentTimeMillis() >= view.expiresAt() : editor.expired();
         }
@@ -200,8 +201,17 @@ public class AiConversationManage implements AiToolConversationFeature {
             return size() > MAX_SESSIONS * (MAX_TURNS + 1);
         }
     });
-    // Closed operations keep only owner/key/hash/expiry; never a prompt, history or result.
+    // Standalone requests can create state, so their keys survive close until the replay deadline.
     private final Map<OperationKey, OperationBinding> operations = new ConcurrentHashMap<>();
+    // An editor follow-up requires its original session ID. The retired/closed source prevents
+    // replay after cleanup. Live keys are bounded by the activity's snapshots and shared turn limit.
+    private final Map<OperationKey, OperationBinding> editorOperations = new ConcurrentHashMap<>();
+
+    private OperationBinding lookup(OperationKey key) {
+        var binding = operations.get(key);
+        return binding == null ? editorOperations.get(key) : binding;
+    }
+
     private String fingerprint(Object... values) {
         var input = new StringBuilder();
         for (Object value : values) { String text = value == null ? null : value.toString(); input.append(text == null ? -1 : text.length()).append(':'); if (text != null) input.append(text); }
@@ -210,7 +220,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     private String invocation(Invoke request) { return fingerprint("invoke", request.scene(), request.resourceId(), request.editorId(), request.sql(), request.text()); }
     private OperationBinding operation(AiAccess.Identity owner, String kind, String key, String fingerprint) {
         if (key == null) return null;
-        var binding = operations.get(new OperationKey(owner, kind, key));
+        var binding = lookup(new OperationKey(owner, kind, key));
         if (binding != null) {
             if (!binding.fingerprint.equals(fingerprint)) throw AiErrors.error("conflict");
             if (binding.state == null || System.currentTimeMillis() >= binding.expiresAt) {
@@ -225,9 +235,14 @@ public class AiConversationManage implements AiToolConversationFeature {
         synchronized (operations) {
             var existing = operation(state.owner, kind, key, fingerprint);
             if (existing != null) return existing;
-            if (operations.size() >= MAX_SESSIONS * (MAX_TURNS + 1)) throw AiErrors.error("concurrency");
+            boolean followUp = state.editor != null && (task != null || state.opening.previousSessionId() != null);
+            if (!followUp && operations.size() >= MAX_SESSIONS * (MAX_TURNS + 1))
+                throw AiErrors.error(state.editor == null ? "concurrency" : "session_capacity");
             var operationKey = new OperationKey(state.owner, kind, key);
-            var binding = new OperationBinding(fingerprint, state, task); operations.put(operationKey, binding); state.operations.add(operationKey); return binding;
+            var binding = new OperationBinding(fingerprint, state, task);
+            (followUp ? editorOperations : operations).put(operationKey, binding);
+            state.operations.add(operationKey);
+            return binding;
         }
     }
     private final Map<String, AiConversationScene> scenes;
@@ -344,17 +359,31 @@ public class AiConversationManage implements AiToolConversationFeature {
                         && retainEveryTurn == scene(state.view.scene()).editorConversation()).toList();
                 if (retained.size() >= (retainEveryTurn ? MAX_TURNS : MAX_SINGLE_RESULTS))
                     evictOldest(retained);
-                if (sessions.size() >= MAX_SESSIONS)
-                    evictOldest(sessions.values().stream().filter(this::canEvict).toList());
-                if (sessions.size() >= MAX_SESSIONS)
-                    throw AiErrors.error(created.editor == null ? "concurrency" : "session_capacity");
+                if (source == null || created.editor == null) {
+                    long occupied = sessions.values().stream().map(State::activity).distinct().count();
+                    if (occupied >= MAX_SESSIONS) {
+                        var available = sessions.values().stream().filter(this::canEvict).toList();
+                        if (available.isEmpty())
+                            throw AiErrors.error(created.editor == null ? "concurrency" : "session_capacity");
+                        evictOldest(available);
+                    }
+                }
                 created.opening = request;
                 bind(created, "open", request.openKey(), opening, null);
                 // Replaced idle editors keep only bounded result/task records; no history or interaction quota.
                 if (!single) for (State previous : sessions.values()) {
                     if (previous.single || !same(previous.owner, owner) || !previous.view.editorId().equals(request.editorId())) continue;
                     synchronized (previous) {
-                        if (previous.executing.get() || previous.retired && previous.retryContinuation == null) continue;
+                        if (previous.executing.get()) continue;
+                        if (previous.retired && previous.retryContinuation == null) {
+                            // Keep the initial open for idempotency, the bound context for reconnect,
+                            // and every execution for suggestions/retry. Empty abandoned opens can go.
+                            if (previous.editor != null && previous.opening.previousSessionId() != null && previous.runs.isEmpty()) {
+                                var binding = previous.editor.binding;
+                                if (binding == null || binding.state != previous) invalidate(previous);
+                            }
+                            continue;
+                        }
                         previous.retryContinuation = null;
                         previous.retired = true; previous.history.clear(); previous.toolHistory.clear();
                         // Frozen results/retries still depend on every historical resource's authority.
@@ -380,7 +409,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 .filter(state -> candidate.editor == null || candidate.editor != state.editor)
                 .filter(state -> state.executing.get() || !state.singleFinished && !state.retired
                         && !(opening && !candidate.single && !state.single && state.view.editorId().equals(candidate.view.editorId())))
-                .map(state -> state.editor == null ? state : state.editor)
+                .map(State::activity)
                 .distinct().count();
         if (occupied >= MAX_USER_SESSIONS)
             throw AiErrors.error(candidate.editor == null ? "concurrency" : "session_capacity");
@@ -592,7 +621,11 @@ public class AiConversationManage implements AiToolConversationFeature {
             catch (RuntimeException failure) {
                 if (task.first == null) {
                     state.tasks.remove(task.id);
-                    if (binding != null) { var operationKey = new OperationKey(state.owner, "task", request.submissionKey()); operations.remove(operationKey, binding); state.operations.remove(operationKey); }
+                    if (binding != null) {
+                        var operationKey = new OperationKey(state.owner, "task", request.submissionKey());
+                        (state.editor == null ? operations : editorOperations).remove(operationKey, binding);
+                        state.operations.remove(operationKey);
+                    }
                 }
                 throw failure;
             }
@@ -1308,12 +1341,13 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (state.active != null) terminate(state.active, "CANCELLED", "scope_changed");
             synchronized (operations) {
                 for (OperationKey key : state.operations) {
-                    var binding = operations.get(key);
+                    var binding = lookup(key);
                     if (binding != null && binding.state == state) {
                         if (state.editor != null) binding.expiresAt = System.currentTimeMillis() + SESSION_MILLIS;
                         binding.ended = state.endedOffline;
                         binding.state = null;
                         binding.task = null;
+                        editorOperations.remove(key, binding);
                     }
                 }
                 state.operations.clear();
@@ -1455,5 +1489,5 @@ public class AiConversationManage implements AiToolConversationFeature {
             }
         });
     }
-    @PreDestroy public void destroy() { expiry.shutdownNow(); sessions.values().forEach(this::invalidate); sessions.clear(); operations.clear(); }
+    @PreDestroy public void destroy() { expiry.shutdownNow(); sessions.values().forEach(this::invalidate); sessions.clear(); operations.clear(); editorOperations.clear(); }
 }

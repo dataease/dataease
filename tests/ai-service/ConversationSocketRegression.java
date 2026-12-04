@@ -239,6 +239,62 @@ public final class ConversationSocketRegression {
         }
     }
 
+    private static void abandonedOpenings(EditorHttp http, String base, int port, WebSocketStompClient client) throws Exception {
+        var request = new HashMap<>(Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "abandoned"));
+        var ids = new ArrayList<String>();
+        try (var tab = Tab.editor(port, client, "writer")) {
+            for (int i = 0; i < 60; i++) {
+                request.put("openKey", "abandoned-" + i);
+                String id = http.ok("POST", base, request).path("sessionId").asText();
+                ids.add(id);
+                if (i == 1) tab.bind(base + "/" + id, "abandoned", true);
+                request.put("previousSessionId", id);
+            }
+            tab.bind(base + "/" + ids.get(2), "abandoned", false);
+            tab.bind(base + "/" + ids.get(1), "abandoned", true);
+            tab.bind(base + "/" + ids.getLast(), "abandoned", true);
+            request.put("openKey", "abandoned-2");
+            request.put("previousSessionId", ids.get(1));
+            if (http.request("POST", base, request, "writer", null).statusCode() == 200)
+                throw new AssertionError("a discarded opening must not be recreated by replay");
+            System.out.println("PASS unused contexts are reclaimed without losing the bound or current editor");
+        } finally {
+            for (String id : ids) http.ok("DELETE", base + "/" + id, null);
+        }
+    }
+
+    private static void fullRegistry(EditorHttp http, String base, int port, WebSocketStompClient client) throws Exception {
+        var owners = new HashMap<String, String>();
+        var editor = Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "full");
+        try (var tab = Tab.editor(port, client, "writer")) {
+            String first = http.ok("POST", base, editor).path("sessionId").asText();
+            owners.put(first, null);
+            tab.bind(base + "/" + first, "full", true);
+            for (int i = 1; i < 200; i++) {
+                String workspace = "capacity-" + i;
+                var reply = http.request("POST", base, editor, "writer", workspace);
+                if (reply.statusCode() != 200) throw new AssertionError("cannot fill editor registry: " + reply.body());
+                owners.put(json.readTree(reply.body()).path("sessionId").asText(), workspace);
+            }
+            var extra = http.request("POST", base, editor, "writer", "capacity-200");
+            if (extra.statusCode() != 409 || !extra.body().contains("i18n_ai_session_capacity"))
+                throw new AssertionError("only new activities should be refused when full");
+            var next = new HashMap<>(editor);
+            next.put("previousSessionId", first);
+            next.put("openKey", "full-followup");
+            var current = http.ok("POST", base, next);
+            String id = current.path("sessionId").asText();
+            owners.put(id, null);
+            tab.bind(base + "/" + id, "full", true);
+            var answer = http.ok("POST", base + "/" + id + "/turns", Map.of("subscription", tab.challenge,
+                    "contextVersion", current.path("contextVersion").asText(), "text", "continue at capacity"));
+            if (!"COMPLETED".equals(answer.path("status").asText())) throw new AssertionError(answer);
+            System.out.println("PASS full process admits follow-up contexts and questions while refusing new editors");
+        } finally {
+            for (var entry : owners.entrySet()) http.request("DELETE", base + "/" + entry.getKey(), null, "writer", entry.getValue());
+        }
+    }
+
     private static void disconnect(EditorHttp http, Tab tab, String session, String editor) throws Exception {
         tab.close();
         var body = Map.of("subscription", tab.challenge, "editorId", editor);
@@ -558,6 +614,7 @@ public final class ConversationSocketRegression {
                 String scope = ((HttpServletRequest) req).getHeader("X-Test-Scope");
                 if ("proxy".equals(scope)) V3UserUtil.setProxy(9001L);
                 if ("workspace".equals(scope)) workspace.set(9002L);
+                if (scope != null && scope.startsWith("capacity-")) workspace.set(Long.valueOf(scope.substring(9)));
                 try { chain.doFilter(req, res); } finally { V3UserUtil.clear(); workspace.remove(); }
             });
             filter.addMappingForUrlPatterns(EnumSet.of(DispatcherType.REQUEST), false, "/de2api/*");
@@ -620,6 +677,9 @@ public final class ConversationSocketRegression {
             }
             String base = "http://127.0.0.1:" + service.getPort() + "/de2api/ai/conversations";
             var http = new EditorHttp();
+            abandonedOpenings(http, base, service.getPort(), client);
+            fullRegistry(http, base, service.getPort(), client);
+            int beforeUnbound = modelRequests.size();
             httpFallback(http, service.getPort());
             slowRebind(http, base, service.getPort(), client, editorMillis);
             restart(create, client);
@@ -630,7 +690,7 @@ public final class ConversationSocketRegression {
                 String session = base + "/" + opening.path("sessionId").asText();
                 var question = Map.of("contextVersion", opening.path("contextVersion").asText(), "text", "offline");
                 var response = http.request("POST", session + "/executions", question, "writer", null);
-                if (response.statusCode() != 409 || !response.body().contains("i18n_ai_editor_disconnected") || !modelRequests.isEmpty())
+                if (response.statusCode() != 409 || !response.body().contains("i18n_ai_editor_disconnected") || modelRequests.size() != beforeUnbound)
                     throw new AssertionError(scene + " must refuse an unbound question before model admission");
                 try (var delayed = Tab.editor(service.getPort(), client, "writer");
                      var editor = Tab.editor(service.getPort(), client, "writer");
@@ -673,7 +733,7 @@ public final class ConversationSocketRegression {
                     }
                     if (page.path("status").asText().equals("COMPLETED")) break;
                 }
-                if (batches < 2 || !text.toString().equals("星河继续") || modelRequests.size() != 1
+                if (batches < 2 || !text.toString().equals("星河继续") || modelRequests.size() != beforeUnbound + 1
                         || sibling.messages.peek() != null || other.messages.peek() != null)
                     throw new AssertionError("one accepted model call incrementally reaches exactly its original tab");
                 try (var revoked = Tab.open(service.getPort(), client, "writer")) {
