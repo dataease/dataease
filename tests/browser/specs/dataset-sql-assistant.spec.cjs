@@ -70,6 +70,7 @@ async function backend(page, options = {}) {
   await page.route("**/fixture-api/ai/**", async (route) => {
     const req = route.request(),
       path = new URL(req.url()).pathname;
+    if (/\/conversations\/[^/]+\/subscriptions$/.test(path)) return route.fulfill({ json: {} });
     const body = req.postDataJSON() || {};
     const reply = (json) => route.fulfill({ json });
     if (path === "/fixture-api/ai/availability")
