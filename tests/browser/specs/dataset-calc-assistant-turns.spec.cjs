@@ -1081,11 +1081,10 @@ test("lost open, submission and retry responses reconcile once and a reply follo
     keys.set(kind, [...(keys.get(kind) ?? []), key]);
     if (!accepted.has(key)) {
       if (kind === "open") {
-        state.opens.push(body);
         accepted.set(key, {
           ...body,
-          sessionId: "s1",
-          contextVersion: "v1",
+          sessionId: "opened-only",
+          contextVersion: "opened-version",
           expiresAt: 0,
         });
       } else
@@ -1136,8 +1135,14 @@ test("lost open, submission and retry responses reconcile once and a reply follo
   const drawer = await openDrawer(page);
   await drawer.locator(".cm-content").fill(manual);
   await ask(drawer, "增长率 A");
+  // Only the context was opened. Recover it, then let the author send the draft.
+  await expect(drawer.getByRole("textbox", { name: "消息", exact: true })).toHaveValue("增长率 A");
+  await expect(button(drawer, "发送")).toBeEnabled();
+  expect(keys.has("ask")).toBe(false);
+  await button(drawer, "发送").click();
   const old = drawer.getByRole("article").first();
   await expect(button(old, "重试")).toBeEnabled({ timeout: 4000 });
+  expect(state.opens[0].previousSessionId).toBe("opened-only");
   await ask(drawer, "回答 B");
   await completed(drawer, 2);
   await button(old, "重试").click();
