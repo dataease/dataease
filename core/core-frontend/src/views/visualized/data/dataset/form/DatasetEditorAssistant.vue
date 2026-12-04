@@ -14,7 +14,7 @@ import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { isRequestError } from '@/config/axios/error'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useUserStoreWithOut } from '@/store/modules/user'
-import { followConversation } from '@/api/aiConversationDelivery'
+import { createEditorConnection, followConversation } from '@/api/aiConversationDelivery'
 import { aiFailureKey } from '@/api/aiService'
 import {
   checkSqlApplication,
@@ -116,6 +116,9 @@ type SuggestionSource = number | `${number}.${number}`
 type BasisSource = SuggestionSource | 'draft' | 'preview' | 'none'
 const selectedBasis = ref<BasisSource | 'auto'>('auto')
 const busy = ref(false)
+const connecting = ref(false)
+const disconnected = ref(false)
+let connection: ReturnType<typeof createEditorConnection> | undefined
 const applying = ref(false)
 let latestSession: AiConversationSession | undefined
 const pendingRetry = ref<Turn>()
@@ -156,6 +159,11 @@ const close = (id: string, owner = identityScope()) => {
   if (sameOwner())
     void replayOperation(() => closeConversation(id), sameOwner).catch(() => undefined)
 }
+const releaseConnection = () => {
+  connection?.close()
+  connection = undefined
+  connecting.value = disconnected.value = false
+}
 const clearHistory = () => {
   window.clearTimeout(expiryTimer)
   sessions.forEach((owner, id) => close(id, owner))
@@ -173,6 +181,7 @@ const newConversation = () => {
   editorId = uuid.v4()
   request?.abort()
   request = undefined
+  releaseConnection()
   clearHistory()
   busy.value = applying.value = false
   input.value = failure.value = ''
@@ -269,6 +278,7 @@ const publicFailure = (error: unknown, fallback: string) => {
 const fail = (error: unknown, turn?: Turn) => {
   if (accessLost(error) || (error instanceof Error && error.message === 'scope_changed')) {
     emit('invalidate-preview')
+    releaseConnection()
     clearHistory()
   }
   let message = turn ? tr('unknown_failure') : tr('failed')
@@ -734,10 +744,22 @@ const resume = async (turn: Turn) => {
     }
   }
 }
+const lostBinding = (error: unknown) =>
+  isRequestError(error) &&
+  'messageKey' in error &&
+  error.messageKey === 'i18n_ai_editor_disconnected'
+const editorConnection = () =>
+  (connection ??= createEditorConnection((online, error) => {
+    disconnected.value = !online
+    if (accessLost(error)) fail(error)
+  }))
 const send = async () => {
-  const question = input.value.trim()
+  const original = input.value
+  const question = original.trim()
   if (
     !question ||
+    connecting.value ||
+    disconnected.value ||
     pendingRetry.value ||
     busy.value ||
     applying.value ||
@@ -745,6 +767,18 @@ const send = async () => {
     turns.value.at(-1)?.status === 'UNREACHABLE'
   )
     return
+  if (!currentBasis.value) {
+    failure.value = tr('unavailable_reference')
+    return
+  }
+  const token = version
+  let channel = editorConnection()
+  connecting.value = true
+  const ready = await channel.connect()
+  if (token !== version || connection !== channel) return
+  connecting.value = false
+  if (!ready || input.value !== original) return
+  // The draft and selected reference can both change during the first handshake.
   const basis = currentBasis.value
   if (!basis) {
     failure.value = tr('unavailable_reference')
@@ -763,7 +797,6 @@ const send = async () => {
     candidateNumber: basis.prior?.candidateNumber,
     matchesDraft: draft === basis.sql
   }
-  const token = version
   const read = new AbortController()
   request = read
   const current = () => token === version && !read.signal.aborted
@@ -823,9 +856,15 @@ const send = async () => {
     const owner = identityScope()
     const submissionKey = uuid.v4()
     let submitted = false
+    const unsent = () => {
+      if (token !== version || turns.value.at(-1) !== turn) return
+      turns.value.pop()
+      if (previous) previous.selectedChoice = undefined
+      input.value = input.value ? original + '\n' + input.value : original
+    }
     turn.admit = async read => {
       const sameOwner = () => owner === identityScope()
-      const active = () => token === version && sameOwner()
+      const active = () => token === version && channel === connection && sameOwner()
       const open = () => replayOperation(() => openConversation(opening), sameOwner)
       let session = turn.session
       if (!session) {
@@ -850,6 +889,9 @@ const send = async () => {
           clearHistory()
           turns.value.push(turn)
           failure.value = tr('history_unavailable')
+          releaseConnection()
+          channel = editorConnection()
+          if (!(await channel.connect()) || !active()) return unsent()
           opening = { ...opening, previousSessionId: undefined, openKey: uuid.v4() }
           session = await open()
         }
@@ -868,6 +910,15 @@ const send = async () => {
           failure.value = tr('history_unavailable')
         }, Math.max(0, session.expiresAt - Date.now()))
       }
+      if (!submitted) {
+        try {
+          if (!(await channel.bind(session))) return unsent()
+        } catch (error) {
+          if (lostBinding(error) || uncertainResponse(error)) return unsent()
+          throw error
+        }
+        if (!active()) return
+      }
       if (turn.stopRequested && !submitted) {
         turn.admit = undefined
         turn.status = 'CANCELLED'
@@ -875,17 +926,26 @@ const send = async () => {
       }
       submitted = true
       const { sessionId, contextVersion } = session
-      const run = await replayOperation(
-        () =>
-          startConversationExecution(
-            sessionId,
-            contextVersion,
-            question,
-            submissionKey,
-            generationBasis
-          ),
-        active
-      )
+      let subscription: string | undefined
+      const run = await replayOperation(() => {
+        subscription = channel.subscription
+        return startConversationExecution(
+          sessionId,
+          contextVersion,
+          question,
+          submissionKey,
+          generationBasis,
+          subscription
+        )
+      }, active).catch(error => {
+        if (lostBinding(error)) {
+          channel.rejected(subscription)
+          unsent()
+          return undefined
+        }
+        throw error
+      })
+      if (!run) return
       if (!active()) {
         close(sessionId, owner)
         return
@@ -913,6 +973,8 @@ const retryAnswer = async (source: Turn) => {
     busy.value ||
     applying.value ||
     turns.value.at(-1)?.status === 'UNREACHABLE' ||
+    connecting.value ||
+    (disconnected.value && !pendingRetry.value) ||
     (pendingRetry.value && pendingRetry.value !== source) ||
     !source.retryEligible ||
     !source.attemptId ||
@@ -931,7 +993,19 @@ const retryAnswer = async (source: Turn) => {
     const owner = identityScope()
     const { executionId, attemptId } = source
     const run = await replayOperation(
-      () => retryConversationExecution(session.sessionId, executionId!, attemptId!, key),
+      () => {
+        const subscription = connection?.subscription
+        return retryConversationExecution(
+          session.sessionId,
+          executionId!,
+          attemptId!,
+          key,
+          subscription
+        ).catch(error => {
+          if (lostBinding(error)) connection?.rejected(subscription)
+          throw error
+        })
+      },
       () => token === version && owner === identityScope()
     )
     if (token !== version) {
@@ -1154,7 +1228,14 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
       :title="title()"
       :turns="turns"
       :progress="turns.at(-1)?.cursor"
-      :disabled="busy || applying || !!pendingRetry || turns.at(-1)?.status === 'UNREACHABLE'"
+      :disabled="
+        connecting ||
+        disconnected ||
+        busy ||
+        applying ||
+        !!pendingRetry ||
+        turns.at(-1)?.status === 'UNREACHABLE'
+      "
       :workspace="calcFieldDraft ? host : host.parentElement"
       :editor-reserve="editorReserve"
       @resize="emit('resize', $event)"
@@ -1282,7 +1363,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           :issue="turn.issue"
           :execution-id="turn.executionId"
           :can-retry="turn.retryEligible && !!turn.attemptId"
-          :disabled="busy || applying"
+          :disabled="busy || applying || connecting || disconnected"
           :no-formula="
             !!calcFieldDraft &&
             turn.status === 'FAILED' &&
@@ -1315,6 +1396,9 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
         <p v-if="failure" role="alert">{{ failure }}</p>
       </template>
       <template #reference="{ locateQuestion }">
+        <p v-if="disconnected" role="alert">
+          {{ tr(turns.length ? 'connection_recovering' : 'connection_failed_unsent') }}
+        </p>
         <AssistantReference
           v-if="!busy"
           :model-value="currentBasis?.fromScratch ? 'none' : selectedBasis"

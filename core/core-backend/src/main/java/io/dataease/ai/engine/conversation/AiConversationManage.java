@@ -21,6 +21,8 @@ import org.springframework.web.context.request.RequestContextHolder;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -42,7 +44,39 @@ public class AiConversationManage implements AiToolConversationFeature {
         }
     }
     private record HistoryTarget(AiConversationScene.Context context, int endExclusive) { }
+    // Each turn freezes its own context. The connection belongs to their shared editor activity.
+    private static final class EditorActivity {
+        volatile EditorBinding binding;
+        long lastConnection;
+    }
+    public static final class EditorBinding implements AutoCloseable {
+        // Order challenges at subscription time. HTTP binds may arrive after a replacement has disconnected.
+        private static final AtomicLong NEXT = new AtomicLong();
+        private final long order = NEXT.incrementAndGet();
+        private final String subscription;
+        private final BooleanSupplier connected;
+        private volatile State state;
+
+        public EditorBinding(String subscription, BooleanSupplier connected) {
+            this.subscription = subscription;
+            this.connected = connected;
+        }
+        public boolean current() { return state == null || state.editor.binding == this && !state.closed; }
+        @Override public void close() {
+            if (state == null) return;
+            synchronized (state.editor) {
+                if (state.editor.binding == this) state.editor.binding = null;
+            }
+        }
+    }
+    private static void requireConnection(State state, String subscription) {
+        if (state.editor == null) return;
+        var binding = state.editor.binding;
+        if (binding == null || !binding.subscription.equals(subscription) || !binding.current() || !binding.connected.getAsBoolean())
+            throw AiErrors.error("editor_disconnected");
+    }
     private static final class State {
+        EditorActivity editor;
         final Session view;
         final AiAccess.Identity owner;
         final AiConversationScene.Context context;
@@ -239,6 +273,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         var view = new Session(id, UUID.randomUUID().toString(), scene.code(), context.resourceId(), context.resourceName(), request.editorId(),
                 source == null ? System.currentTimeMillis() + SESSION_MILLIS : source.view.expiresAt(), context.revision(), draftVersion);
         State created = new State(view, owner, context, single, usage);
+        if (scene.editorConversation() && !single) created.editor = source == null ? new EditorActivity() : source.editor;
         // Resolution reads physical metadata. Only the final idempotency, history and capacity checks share the registry lock.
         State duplicate;
         synchronized (sessions) {
@@ -405,6 +440,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         synchronized (sessions) {
             synchronized (state) {
                 if (state.retired) throw AiErrors.error("scope_changed");
+                requireConnection(state, request.subscription());
                 if (state.toolHistory.isEmpty() && scene(state.view.scene()).editorConversation()
                         && state.stepHistory.answers().stream().anyMatch(answer -> !answer.steps().isEmpty())) {
                     // A stopped execution can have recorded steps before any tool conversation was committed.
@@ -489,6 +525,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 return recordedReplay(prior.task.first, false);
             }
             if (state.retired || state.single && !state.runs.isEmpty()) throw AiErrors.error("unsupported");
+            requireConnection(state, request.subscription());
             if (state.turns >= MAX_TURNS || state.tasks.size() >= 50) throw AiErrors.error("input_limit");
             var task = prepareTask(state, request, availableTools(state), false);
             var binding = bind(state, "task", request.submissionKey(), accepted, task);
@@ -520,6 +557,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             }
             if (!Objects.equals(source.attemptId, request.expectedAttemptId()) || task.latest != source) throw AiErrors.error("conflict");
             if (!retryEligible(source)) throw AiErrors.error("unsupported");
+            requireConnection(state, request.subscription());
             return launch(state, task, request.retryKey());
         }
         }
@@ -587,6 +625,23 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
     public Events events(String id, String execution, long after) {
         return events(owned(id), execution, after, true);
+    }
+
+    /** Only an authenticated HTTP request may attach a socket to an editor and its protected history. */
+    public void bindEditor(String id, String editor, long actor, EditorBinding binding) {
+        State state = owned(id);
+        synchronized (state) {
+            if (state.editor == null || !Objects.equals(state.owner.actor(), actor) || !Objects.equals(state.view.editorId(), editor))
+                throw AiErrors.error("forbidden");
+            check(state);
+            synchronized (state.editor) {
+                if (binding.order < state.editor.lastConnection || binding.state != null && binding != state.editor.binding
+                        || !binding.connected.getAsBoolean()) throw AiErrors.error("editor_disconnected");
+                binding.state = state;
+                state.editor.lastConnection = binding.order;
+                state.editor.binding = binding;
+            }
+        }
     }
 
     public interface Delivery {

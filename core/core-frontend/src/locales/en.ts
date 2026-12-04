@@ -97,6 +97,10 @@ export default {
     preview_draft_changed: 'Draft edited since preview',
     refer_to_preview: 'Ask about the last preview',
     refer_to_suggestion: 'Follow up on this suggestion',
+    connection_recovering:
+      'Connection lost. Trying to restore the conversation. You cannot send new messages yet.',
+    connection_failed_unsent:
+      'Unable to connect to the assistant. Your message has not been sent. You can send it when the connection is restored.',
     history_unavailable: 'Previous messages are no longer available.',
     new_query: 'New query',
     numbered_suggestion: 'Suggestion',

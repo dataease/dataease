@@ -1,10 +1,112 @@
 import {
   bindConversationSubscription,
+  bindEditorSubscription,
   getConversationEvents,
   type AiConversationEvents,
   type AiConversationSession
 } from './aiConversation'
 import { subscribeConversationSocket } from '@/websocket/conversation'
+
+// An editor owns a private subscription independently of each answer's delivery.
+export function createEditorConnection(changed?: (online: boolean, error?: unknown) => void) {
+  let session: AiConversationSession | undefined
+  let socket: ReturnType<typeof subscribeConversationSocket>
+  let pending: Promise<boolean> | undefined
+  let finish: ((ready: boolean) => void) | undefined
+  let challenge: string | undefined
+  let binding: AbortController | undefined
+  let subscription: string | undefined
+  let timer: number | undefined
+  let closed = false
+  let generation = 0
+
+  const drop = (error?: unknown) => {
+    generation++
+    window.clearTimeout(timer)
+    binding?.abort()
+    subscription = challenge = undefined
+    socket?.close()
+    socket = undefined
+    finish?.(false)
+    pending = undefined
+    if (!closed) {
+      timer = window.setTimeout(connect, 2000)
+      changed?.(false, error)
+    }
+  }
+  const bind = async (target: AiConversationSession) => {
+    session = target
+    binding?.abort()
+    subscription = undefined
+    if (!challenge || closed) return false
+    const read = new AbortController()
+    binding = read
+    try {
+      await bindEditorSubscription(target, challenge, read.signal)
+      if (read.signal.aborted) return false
+      subscription = challenge
+      finish?.(true)
+      changed?.(true)
+      return true
+    } catch (error) {
+      if (read.signal.aborted) return false
+      drop(error)
+      throw error
+    }
+  }
+  function connect(): Promise<boolean> {
+    if (closed) return Promise.resolve(false)
+    if (pending) return pending
+    const current = ++generation
+    const ready = new Promise<boolean>(resolve => (finish = resolve))
+    pending = ready
+    window.clearTimeout(timer)
+    timer = window.setTimeout(drop, 10000)
+    socket = subscribeConversationSocket(
+      async body => {
+        if (current !== generation) return
+        try {
+          const frame = JSON.parse(body)
+          if (frame.denied) return drop()
+          window.clearTimeout(timer)
+          timer = window.setTimeout(drop, 12000)
+          if (frame.heartbeat && challenge) return socket?.received(challenge)
+          if (challenge || typeof frame.subscription !== 'string' || !frame.subscription)
+            return drop()
+          challenge = frame.subscription
+          if (session) {
+            await bind(session)
+            return
+          }
+          finish?.(true)
+          changed?.(true)
+        } catch (error) {
+          if (current === generation) drop(error)
+        }
+      },
+      () => {
+        if (current === generation) drop()
+      },
+      '/app/ai/conversation/session'
+    )
+    if (!socket) drop()
+    return ready
+  }
+  return {
+    connect,
+    bind,
+    rejected(key?: string) {
+      if (key && key === subscription) drop()
+    },
+    get subscription() {
+      return subscription
+    },
+    close() {
+      closed = true
+      drop()
+    }
+  }
+}
 
 type Notice = { subscription: string } | { read: true; executionId: string } | { denied: true }
 type Frame = Notice | AiConversationEvents

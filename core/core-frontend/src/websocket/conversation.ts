@@ -27,7 +27,8 @@ export function installConversationSocket(createConnection: typeof socketConnect
 
 export function subscribeConversationSocket(
   receive: (body: string) => void,
-  disconnected: () => void
+  disconnected: () => void,
+  destination = '/app/ai/conversation'
 ) {
   if (!syncSocket) return
   let subscription: Stomp.Subscription | undefined
@@ -36,7 +37,7 @@ export function subscribeConversationSocket(
     subscribe(client) {
       socket = client
       try {
-        subscription = client.subscribe('/app/ai/conversation', message => receive(message.body))
+        subscription = client.subscribe(destination, message => receive(message.body))
       } catch {
         queueMicrotask(disconnected)
       }

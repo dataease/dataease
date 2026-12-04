@@ -228,12 +228,13 @@ export const startConversationExecution = (
   contextVersion: string,
   text: string,
   submissionKey?: string,
-  generationBasis?: AiGenerationBasis
+  generationBasis?: AiGenerationBasis,
+  subscription?: string
 ) =>
   data<AiConversationExecution>(
     request.post({
       url: `/ai/conversations/${id}/executions`,
-      data: { contextVersion, text, submissionKey, generationBasis },
+      data: { contextVersion, text, submissionKey, generationBasis, subscription },
       handleErrorLocally: true
     })
   )
@@ -279,6 +280,18 @@ export const getConversationToolDetail = (
       handleErrorLocally: true
     })
   )
+export const bindEditorSubscription = (
+  session: AiConversationSession,
+  subscription: string,
+  signal: AbortSignal
+) =>
+  request.post({
+    url: `/ai/conversations/${session.sessionId}/subscriptions`,
+    data: { subscription, editorId: session.editorId },
+    signal,
+    handleErrorLocally: true
+  })
+
 export const bindConversationSubscription = (
   session: AiConversationSession,
   execution: string,
@@ -320,12 +333,13 @@ export const retryConversationExecution = (
   id: string,
   execution: string,
   expectedAttemptId: string,
-  retryKey: string
+  retryKey: string,
+  subscription?: string
 ) =>
   data<AiConversationExecution>(
     request.post({
       url: `/ai/conversations/${id}/executions/${execution}/retry`,
-      data: { expectedAttemptId, retryKey },
+      data: { expectedAttemptId, retryKey, subscription },
       handleErrorLocally: true
     })
   )

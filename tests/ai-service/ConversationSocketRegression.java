@@ -95,16 +95,22 @@ public final class ConversationSocketRegression {
             return open(port, client, actor, false);
         }
         static Tab open(int port, WebSocketStompClient client, String actor, boolean acknowledge) throws Exception {
+            return open(port, client, actor, acknowledge, "/app/ai/conversation");
+        }
+        static Tab editor(int port, WebSocketStompClient client, String actor) throws Exception {
+            return open(port, client, actor, true, "/app/ai/conversation/session");
+        }
+        static Tab open(int port, WebSocketStompClient client, String actor, boolean acknowledge, String destination) throws Exception {
             var socket = client.connectAsync("ws://127.0.0.1:" + port + "/websocket/websocket?token=" + actor,
                     new StompSessionHandlerAdapter() {}).get(8, TimeUnit.SECONDS);
             var messages = new LinkedBlockingQueue<JsonNode>();
             var binding = new java.util.concurrent.atomic.AtomicReference<String>();
-            socket.subscribe("/app/ai/conversation", new StompFrameHandler() {
+            socket.subscribe(destination, new StompFrameHandler() {
                 public Type getPayloadType(StompHeaders headers) { return JsonNode.class; }
                 public void handleFrame(StompHeaders headers, Object body) {
                     var frame = (JsonNode) body;
                     if (frame.has("subscription")) binding.set(frame.path("subscription").asText());
-                    if (acknowledge && "RUNNING".equals(frame.path("status").asText()))
+                    if (acknowledge && ("RUNNING".equals(frame.path("status").asText()) || frame.path("heartbeat").asBoolean()))
                         socket.send("/app/ai/conversation/received", Map.of("subscription", binding.get()));
                     messages.add(frame);
                 }
@@ -114,15 +120,21 @@ public final class ConversationSocketRegression {
             return new Tab(socket, messages, ready.path("subscription").asText());
         }
         public void close() { if (socket.isConnected()) socket.disconnect(); }
+        void bind(String session, String editor, boolean allowed) throws Exception {
+            post(session + "/subscriptions", Map.of("subscription", challenge, "editorId", editor), allowed);
+        }
     }
 
     private record Accepted(String session, String execution, String editor, String version) { }
-    private static Accepted start(String base, String editor, String question) throws Exception {
+    private static Accepted start(WebSocketStompClient client, String base, String editor, String question) throws Exception {
         var session = post(base, Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", editor), true);
         String url = base + "/" + session.path("sessionId").asText();
         String version = session.path("contextVersion").asText();
-        var run = post(url + "/executions", Map.of("contextVersion", version, "text", question), true);
-        return new Accepted(url, url + "/executions/" + run.path("executionId").asText(), editor, version);
+        try (var binding = Tab.editor(URI.create(base).getPort(), client, "writer")) {
+            binding.bind(url, editor, true);
+            var run = post(url + "/executions", Map.of("contextVersion", version, "text", question, "subscription", binding.challenge), true);
+            return new Accepted(url, url + "/executions/" + run.path("executionId").asText(), editor, version);
+        }
     }
 
     private static JsonNode read(Accepted run, long cursor) throws Exception {
@@ -152,9 +164,9 @@ public final class ConversationSocketRegression {
                               java.util.concurrent.atomic.AtomicReference<CountDownLatch> release) throws Exception {
         int before = modelRequests.size();
         release.set(new CountDownLatch(1));
-        Accepted expires = start(base, "lost-route", "hold beyond grace");
-        Accepted resumes = start(base, "resumed-route", "hold beyond grace");
-        Accepted live = start(base, "live-route", "hold beyond grace");
+        Accepted expires = start(client, base, "lost-route", "hold beyond grace");
+        Accepted resumes = start(client, base, "resumed-route", "hold beyond grace");
+        Accepted live = start(client, base, "live-route", "hold beyond grace");
         long resumeAfter;
         try (var silent = Tab.open(port, client, "writer"); var liveTab = Tab.open(port, client, "writer", true)) {
             if (!bindAndRead(expires, silent, 0).toString().contains("星河")) throw new AssertionError("first partial answer");
@@ -197,7 +209,7 @@ public final class ConversationSocketRegression {
             int other = Integer.parseInt(Files.readString(ready));
             int before = modelRequests.size();
             release.set(new CountDownLatch(1));
-            Accepted run = start(base, "origin-node-tab", "routed editor");
+            Accepted run = start(client, base, "origin-node-tab", "routed editor");
             long cursor;
             try (var owner = Tab.open(origin, client, "writer"); var misplaced = Tab.open(other, client, "writer")) {
                 cursor = bindAndRead(run, owner, 0).path("cursor").asLong();
@@ -223,7 +235,7 @@ public final class ConversationSocketRegression {
             close(run); close(run);
             if (modelRequests.size() - before != 1) throw new AssertionError("cross-node repair regenerated an answer");
             String peerBase = base.replace(":" + origin + "/", ":" + other + "/");
-            Accepted community = start(peerBase, "community-owner", "community scope");
+            Accepted community = start(client, peerBase, "community-owner", "community scope");
             try (var writer = Tab.open(other, client, "writer")) {
                 if (!bindAndRead(community, writer, 0).toString().contains("星河")) throw new AssertionError("community owner reads own answer");
                 for (String token : List.of("other", "writer")) {
@@ -250,7 +262,7 @@ public final class ConversationSocketRegression {
         int before = modelRequests.size();
         for (String context : List.of("workspace", "proxy")) {
             release.set(new CountDownLatch(1));
-            Accepted run = start(base, "changed-" + context, "context switch");
+            Accepted run = start(client, base, "changed-" + context, "context switch");
             try (var tab = Tab.open(port, client, "writer")) {
                 long cursor = bindAndRead(run, tab, 0).path("cursor").asLong();
                 var request = HttpRequest.newBuilder(URI.create(run.execution + "/events?after=" + cursor))
@@ -325,6 +337,28 @@ public final class ConversationSocketRegression {
                 return;
             }
             String base = "http://127.0.0.1:" + service.getPort() + "/de2api/ai/conversations";
+            var http = new EditorHttp();
+            for (String scene : List.of("dataset-sql", "dataset-calc-field")) {
+                var opening = http.ok("POST", base, Map.of("scene", scene, "resourceId", "11", "editorId", scene));
+                String session = base + "/" + opening.path("sessionId").asText();
+                var question = Map.of("contextVersion", opening.path("contextVersion").asText(), "text", "offline");
+                var response = http.request("POST", session + "/executions", question, "writer", null);
+                if (response.statusCode() != 409 || !response.body().contains("i18n_ai_editor_disconnected") || !modelRequests.isEmpty())
+                    throw new AssertionError(scene + " must refuse an unbound question before model admission");
+                try (var delayed = Tab.editor(service.getPort(), client, "writer");
+                     var editor = Tab.editor(service.getPort(), client, "writer");
+                     var other = Tab.editor(service.getPort(), client, "other")) {
+                    other.bind(session, scene, false);
+                    editor.bind(session, "different-editor", false);
+                    editor.bind(session, scene, true);
+                    delayed.bind(session, scene, false);
+                    var heartbeat = editor.messages.poll(6, TimeUnit.SECONDS);
+                    if (heartbeat == null || !heartbeat.path("heartbeat").asBoolean())
+                        throw new AssertionError("the bound editor stays connected without an active answer");
+                }
+                http.ok("DELETE", session, null);
+            }
+            System.out.println("PASS both editors require an authenticated session binding before admission");
             try (var original = Tab.open(service.getPort(), client, "writer");
                  var sibling = Tab.open(service.getPort(), client, "writer");
                  var other = Tab.open(service.getPort(), client, "other")) {
@@ -371,10 +405,12 @@ public final class ConversationSocketRegression {
             resourceAllowed.set(true);
             release.get().countDown();
             modelMode.accept("unknown-write");
-            try (var toolTab = Tab.open(service.getPort(), client, "writer")) {
+            try (var toolTab = Tab.open(service.getPort(), client, "writer");
+                 var editor = Tab.editor(service.getPort(), client, "writer")) {
                 var session = post(base, Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "tool-tab"), true);
+                editor.bind(base + "/" + session.path("sessionId").asText(), "tool-tab", true);
                 String path = base + "/" + session.path("sessionId").asText() + "/executions";
-                var execution = post(path, Map.of("contextVersion", session.path("contextVersion").asText(), "text", "use tool"), true);
+                var execution = post(path, Map.of("contextVersion", session.path("contextVersion").asText(), "text", "use tool", "subscription", editor.challenge), true);
                 post(path + "/" + execution.path("executionId").asText() + "/subscriptions",
                         Map.of("subscription", toolTab.challenge, "editorId", "tool-tab", "after", 0), true);
                 var statuses = new ArrayList<String>();
@@ -396,7 +432,7 @@ public final class ConversationSocketRegression {
                 String sessionUrl = base + "/" + session.path("sessionId").asText();
                 String version = session.path("contextVersion").asText();
                 int beforeStatus = modelRequests.size();
-                var followup = post(path, Map.of("contextVersion", version, "text", "第 1 步完成了吗"), true);
+                var followup = post(path, Map.of("contextVersion", version, "text", "第 1 步完成了吗", "subscription", editor.challenge), true);
                 var current = new Accepted(sessionUrl, path + "/" + followup.path("executionId").asText(), "tool-tab", version);
                 for (int i = 0; i < 200 && "RUNNING".equals(read(current, 0).path("status").asText()); i++) Thread.sleep(30);
                 var answer = read(current, 0);
@@ -423,7 +459,7 @@ public final class ConversationSocketRegression {
             timeout.accept(5);
             release.set(new CountDownLatch(1));
             int beforeTimeout = modelRequests.size();
-            Accepted limited = start(base, "short-deadline", "hold beyond grace");
+            Accepted limited = start(client, base, "short-deadline", "hold beyond grace");
             try (var tab = Tab.open(service.getPort(), client, "writer")) { bindAndRead(limited, tab, 0); }
             Thread.sleep(5500);
             var timedOut = read(limited, 0);
@@ -438,9 +474,9 @@ public final class ConversationSocketRegression {
                 int before = modelRequests.size();
                 browserSuite(service.getPort(), "dataset-calc-assistant-transport.spec.cjs");
                 int calls = modelRequests.size() - before;
-                if (calls != 11)
-                    throw new AssertionError("ten editor scenarios must make ten initial model requests and one explicit retry; actual: " + calls);
-                System.out.println("PASS both real editors, independent notifications, stream delivery, recovery and cancellation; 10 starts + 1 manual retry = 11 model requests");
+                if (calls != 21)
+                    throw new AssertionError("expected twenty editor starts and one explicit retry; actual: " + calls);
+                System.out.println("PASS both real editors, independent notifications, stream delivery, recovery and cancellation; 20 starts + 1 manual retry = 21 model requests");
             }
             System.out.println("PASS authenticated HTTP/STOMP, ten-second controlled generation, private tabs, foreign user and resource revocation");
         } finally { release.get().countDown(); resourceAllowed.set(true); client.stop(); service.stop(); service.destroy(); manage.destroy(); }

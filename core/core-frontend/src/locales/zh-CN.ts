@@ -83,6 +83,8 @@ export default {
     preview_draft_changed: '草稿已修改',
     refer_to_preview: '基于上次预览追问',
     refer_to_suggestion: '基于此建议追问',
+    connection_recovering: '连接已中断，正在尝试恢复原对话。暂时无法发送新消息。',
+    connection_failed_unsent: '暂时无法连接助手，消息尚未发送。连接恢复后可发送。',
     history_unavailable: '先前对话已不可用。',
     new_query: '另写查询',
     numbered_suggestion: '建议',
