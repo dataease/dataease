@@ -13,6 +13,7 @@ import io.dataease.api.ai.runtime.*;
 import io.dataease.utils.IDUtils;
 import jakarta.annotation.PreDestroy;
 import jakarta.persistence.EntityManager;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -44,9 +45,14 @@ public class AiAuditManage {
     private final AtomicLong droppedGapMarkers = new AtomicLong();
     private final ScheduledExecutorService repair = Executors.newSingleThreadScheduledExecutor(r -> { var t = new Thread(r, "de-ai-audit-gaps"); t.setDaemon(true); return t; });
     public AiAuditManage(EntityManager em, PlatformTransactionManager manager, AiAccess access, ObjectMapper json) {
+        this(em, manager, access, json, null);
+    }
+    @Autowired
+    public AiAuditManage(EntityManager em, PlatformTransactionManager manager, AiAccess access, ObjectMapper json,
+            AiAuditNames names) {
         this.em = em; this.access = access; this.json = json;
         this.evidence = new AiAuditEvidence(em, json);
-        this.query = new AiAuditQuery(em, access, evidence);
+        this.query = new AiAuditQuery(em, access, names, evidence);
         tx = new TransactionTemplate(manager); tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         tx.setTimeout(2);
         repair.scheduleWithFixedDelay(this::repairGaps, 5, 5, TimeUnit.SECONDS);
@@ -399,7 +405,7 @@ public class AiAuditManage {
                     if (expired(row)) continue;
                     try {
                         access.audit(identity, row.getOrganizationId());
-                        var result = summarize(row);
+                        var result = query.namedSummary(identity, row);
                         access.audit(identity, row.getOrganizationId());
                         if (!expired(row)) results.add(result);
                     } catch (AiErrors.Failure denied) {
@@ -470,11 +476,8 @@ public class AiAuditManage {
     }
 
     public Summary summary(String executionId) {
-        return withExecution(executionId, this::summarize);
-    }
-
-    private Summary summarize(CoreAiAuditExecution row) {
-        return AiAuditQuery.summary(row, evidence.usage(List.of(row)).get(row.getId()));
+        var identity = access.capture();
+        return withExecution(identity, executionId, row -> query.namedSummary(identity, row));
     }
 
     public EntryPage entries(String executionId, EntrySearch search) {
@@ -498,7 +501,10 @@ public class AiAuditManage {
     }
 
     private <T> T withExecution(String executionId, Function<CoreAiAuditExecution, T> read) {
-        var identity = access.capture();
+        return withExecution(access.capture(), executionId, read);
+    }
+
+    private <T> T withExecution(AiAccess.Identity identity, String executionId, Function<CoreAiAuditExecution, T> read) {
         access.verify(identity, false);
         if (executionId == null || executionId.length() > 100) throw AiErrors.error("invalid");
         return tx.execute(status -> {

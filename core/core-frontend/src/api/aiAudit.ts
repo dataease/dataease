@@ -1,10 +1,30 @@
 import request from '@/config/axios'
 
-export interface AiAuditSearch {
+export interface AiAuditFilterValues {
+  actorName?: string
+  actorAccount?: string
+  resourceName?: string
+  resourceId?: string
+  organizationId?: string
+  feature?: string
+  modelId?: string
+  status?: string
+}
+
+export interface AiAuditFilterOptions {
+  organizations: Array<{ id: string; label: string | null }>
+  features: string[]
+  models: Array<{ id: string; label: string | null }>
+  statuses: string[]
+}
+
+export interface AiAuditSearch extends AiAuditFilterValues {
   page: number
   pageSize: number
   startedFrom?: number
   startedBefore?: number
+  sortBy?: 'time' | 'duration'
+  sortDirection?: 'asc' | 'desc'
 }
 
 export interface AiAuditSummary {
@@ -31,6 +51,11 @@ export interface AiAuditSummary {
   incomplete: boolean | null
   gapCount: number | null
   lastSequence: number | null
+  actorName: string | null
+  actorAccount: string | null
+  organizationName: string | null
+  resourceId: string | null
+  resourceName: string | null
   durationMillis: number | null
   tokenUsage: AiAuditTokenUsage
 }
@@ -88,6 +113,7 @@ export interface AiAuditPage {
   total: number
   page: number
   pageSize: number
+  options: AiAuditFilterOptions
 }
 
 export const listAiAudit = async (params: AiAuditSearch, signal?: AbortSignal) => {

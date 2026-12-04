@@ -37,17 +37,29 @@ export function useAuditLabels() {
     status && Object.hasOwn(statusTypes, status)
       ? t(`ai_records.status_${status}`)
       : status ?? missing
-  const featureLabel = ({ resourceReference, feature }: AiAuditSummary) => {
-    const scene = resourceReference?.split(':', 1)[0]
-    switch (scene) {
+  const featureName = (feature: string | null) => {
+    switch (feature) {
       case 'dataset-sql':
         return t('ai_records.feature_sql')
       case 'dataset-calc-field':
         return t('ai_records.feature_calc')
       case 'sql':
         return t('ai_records.feature_sql_demo')
+      case 'structure-mutex':
+        return t('ai_records.feature_structure')
+      case 'datasource-semantics':
+        return t('ai_records.feature_semantics')
+      case 'datasource-relations':
+        return t('ai_records.feature_relations')
     }
     return feature ?? missing
+  }
+  const featureLabel = ({ resourceReference, feature }: AiAuditSummary) => {
+    if (feature === 'development-assistant' || feature === 'background-assistance') {
+      const scene = resourceReference?.split(':', 1)[0]
+      if (scene && featureName(scene) !== scene) return featureName(scene)
+    }
+    return featureName(feature)
   }
   return {
     formatTime,
@@ -56,6 +68,7 @@ export function useAuditLabels() {
     statusType,
     statusLabel,
     featureLabel,
+    featureName,
     missing
   }
 }
