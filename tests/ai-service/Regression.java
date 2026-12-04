@@ -279,8 +279,6 @@ public class Regression {
 
             new io.dataease.listener.sql.AiAuditInit(jdbc,factory,em,manager).execute();
             new io.dataease.listener.sql.AiRetentionInit(jdbc,factory,em,manager).execute();
-            if (Boolean.getBoolean("ai.test.retentionOnly")) { RetentionRegression.run(manage, access, permitted, em, manager, jdbc); return; }
-
             rejects(() -> tx.executeWithoutResult(status -> manage.saveSettings(new SettingsChange(0L,false,null,false,60,30000,4096,5,2,null))),"configuration cannot publish before an outer transaction commits");
             Draft draft=manage.draft(); Candidate c=new Candidate();c.setId(draft.id());c.setDraftHandle(draft.draftHandle());c.setName("Model");c.setProvider("OPENAI_COMPATIBLE");c.setBaseUrl("https://mock.invalid/v1");c.setApiKey("synthetic-key");c.setModelIdentifier("general-chat");
             if (Boolean.getBoolean("ai.test.modelSaveOnly")) {
@@ -288,6 +286,10 @@ public class Regression {
             }
             c.setTestProof(manage.testProof(manage.candidate(c,true)));Model saved=manage.save(c,true);
             check(saved.enabled()&&saved.validated(),"tested model enabled on creation");
+            if (Boolean.getBoolean("ai.test.retentionOnly")) {
+                RetentionRegression.run(manage, access, permitted, em, manager, jdbc);
+                return;
+            }
             var sensitive = new io.dataease.ai.configuration.AiSensitiveConfigurationProvider(manage, access, keys);
             check("synthetic-key".equals(JSON.readTree(sensitive.loadAuthorized(saved.id().toString())).get("apiKey").textValue()), "authorized saved model key");
             permitted.set(false);
