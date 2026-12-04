@@ -40,6 +40,7 @@ export interface AiAuditSummary {
   resourceReference: string | null
   deploymentMode: string | null
   modelId: string | null
+  modelCount: number
   modelRevision: number | null
   credentialRevision: number | null
   settingRevision: number | null

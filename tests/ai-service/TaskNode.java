@@ -85,6 +85,10 @@ public final class TaskNode {
             }
             public java.util.List<io.dataease.api.permissions.auth.api.InteractiveAuthApi.AiOrganization> organizations() { return List.of(new io.dataease.api.permissions.auth.api.InteractiveAuthApi.AiOrganization(777L, "Controlled scope A", null), new io.dataease.api.permissions.auth.api.InteractiveAuthApi.AiOrganization(888L, "Controlled scope B", null)); }
             public void audit(Identity identity, Long organization) { verify(identity, true); }
+            public Set<Long> auditOrganizations(Identity identity, Set<Long> candidates) {
+                verify(identity, true);
+                return candidates;
+            }
             public void verify(Identity identity, boolean configuration) {
                 if (configuration && (identity == null || !Objects.equals(identity.actor(), 1L))) throw AiErrors.error("forbidden");
                 if (identity == null || !Set.of(1L, 2L).contains(identity.actor()) || !identity.deployment().equals(mode())

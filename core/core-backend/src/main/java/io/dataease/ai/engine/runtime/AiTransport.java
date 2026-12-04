@@ -175,7 +175,7 @@ public class AiTransport {
                     };
                     if (audit == null) dispatch.run();
                     else capture[0] = audit.begin(new String(bytes, java.nio.charset.StandardCharsets.UTF_8), c.key(), dispatch);
-                    var response = bounded(execution.execute(request, bytes), permit, deadline);
+                    var response = bounded(execution.execute(request, bytes), permit, deadline, capture[0]);
                     if (capture[0] == null) return response;
                     return captured(response, capture[0]);
                 } catch (Throwable e) { permit.close(); throw e; }
@@ -611,7 +611,8 @@ public class AiTransport {
             }
         };
     }
-    private ClientHttpResponse bounded(ClientHttpResponse response, AiAdmission.Permit permit, long deadline) throws IOException {
+    private ClientHttpResponse bounded(ClientHttpResponse response, AiAdmission.Permit permit, long deadline,
+                                       AiAuditManage.Exchange capture) throws IOException {
         return new ClientHttpResponse() {
             private InputStream body;
             public HttpStatusCode getStatusCode() throws IOException { return response.getStatusCode(); }
@@ -622,7 +623,11 @@ public class AiTransport {
                     private long count;
                     private void check(int amount) throws IOException {
                         count += Math.max(0, amount);
-                        if (count > MAX_RESPONSE) throw AiErrors.error("response_invalid");
+                        if (count > MAX_RESPONSE) {
+                            // The audit stream never receives the read that exceeded the transport limit.
+                            if (capture != null) capture.markTruncated();
+                            throw AiErrors.error("response_invalid");
+                        }
                         if (System.currentTimeMillis() >= deadline) throw AiErrors.error("timeout");
                         if (Thread.currentThread().isInterrupted()) throw AiErrors.error("cancelled");
                     }
