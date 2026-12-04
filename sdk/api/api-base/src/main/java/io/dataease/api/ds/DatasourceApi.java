@@ -40,10 +40,12 @@ public interface DatasourceApi {
     @Operation(summary = "保存")
     DatasourceDTO save(@RequestBody BusiDsRequest dataSourceDTO) throws DEException;
 
+    @DePermit({"#p0.id+':manage'"})
     @PostMapping("/update")
     @Operation(summary = "更新")
     DatasourceDTO update(@RequestBody BusiDsRequest dataSourceDTO) throws DEException;
 
+    @DePermit({"#p0.id+':auth'", "#p0.pid+':manage'"})
     @PostMapping("/move")
     @Operation(summary = "移动")
     DatasourceDTO move(@RequestBody BusiCreateFolderRequest dataSourceDTO) throws DEException;
@@ -64,6 +66,7 @@ public interface DatasourceApi {
     @Operation(summary = "数据源类型")
     List<DatasourceConfiguration.DatasourceType> datasourceTypes() throws DEException;
 
+    @DePermit
     @PostMapping("/validate")
     @Operation(summary = "校验")
     DatasourceDTO validate(@RequestBody BusiDsRequest dataSourceDTO) throws DEException;
