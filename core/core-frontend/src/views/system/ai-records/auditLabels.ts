@@ -14,6 +14,12 @@ const statusTypes = {
 export function useAuditLabels() {
   const { t } = useI18n()
   const missing = '—'
+  const modelLabel = (row: AiAuditSummary) => {
+    const model = row.modelIdentifier ?? row.modelId ?? missing
+    return row.modelCount > 1
+      ? t('ai_records.multiple_models', { model, count: row.modelCount })
+      : model
+  }
   const formatTime = (value: number | null) =>
     value == null ? missing : dayjs(value).format('YYYY-MM-DD HH:mm:ss')
   const formatDuration = ({ durationMillis: elapsed }: Pick<AiAuditSummary, 'durationMillis'>) => {
@@ -67,6 +73,7 @@ export function useAuditLabels() {
   }
   return {
     formatTime,
+    modelLabel,
     formatDuration,
     formatTokenUsage,
     statusType,

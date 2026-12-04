@@ -15,8 +15,15 @@ const props = defineProps<{ executionId: string }>()
 const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 const tr = (key: string) => t(`ai_records.${key}`)
-const { formatTime, formatDuration, formatTokenUsage, statusLabel, statusType, featureLabel } =
-  useAuditLabels()
+const {
+  formatTime,
+  formatDuration,
+  formatTokenUsage,
+  modelLabel,
+  statusLabel,
+  statusType,
+  featureLabel
+} = useAuditLabels()
 const visible = ref(true)
 const summary = shallowRef<AiAuditSummary>()
 const summaryId = useId()
@@ -27,7 +34,7 @@ const overviewMetrics = computed(() => {
   const row = summary.value
   if (!row) return []
   return [
-    { key: 'model', value: row.modelIdentifier ?? row.modelId },
+    { key: 'model', value: modelLabel(row) },
     { key: 'duration', value: row.durationMillis != null ? formatDuration(row) : null },
     {
       key: 'tokens',

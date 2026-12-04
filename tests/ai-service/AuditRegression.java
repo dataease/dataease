@@ -82,17 +82,28 @@ public final class AuditRegression {
             }
             if ("partial".equals(mode.get())) body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"unfinished-private\"},\"finish_reason\":null}]}\n\n";
             if ("usage".equals(mode.get())) body = body.replace("data: [DONE]", """
-                    data: {"choices":[],"usage":{"prompt_tokens":0}}
+                    data: {"choices":[],"usage":{"prompt_tokens":0,"prompt_tokens_details":{"cached_tokens":0}}}
 
-                    data: {"choices":[],"usage":{"completion_tokens":3}}
+                    data: {"choices":[],"usage":{"completion_tokens":3,"completion_tokens_details":{"reasoning_tokens":2}}}
 
-                    data: {"choices":[],"usage":{"total_tokens":3}}
+                    data: {"choices":[],"usage":{"total_tokens":3,"completion_tokens_details":{"audio_tokens":0}}}
 
                     data: {"choices":[],"usage":{"prompt_tokens":null}}
 
                     data: {"choices":[],"usage":{}}
 
                     data: [DONE]""");
+            if ("usage-extra".equals(mode.get())) body = body.replace("data: [DONE]",
+                    "data: {\"choices\":[],\"usage\":{\"vendor\":\"synthetic-audit-secret\"}}\n\ndata: [DONE]");
+            if ("usage-large".equals(mode.get())) body = body.replace("data: [DONE]",
+                    "data: {\"choices\":[],\"usage\":{\"total_tokens\":7,\"vendor\":\"" + "x".repeat(4000) + "\"}}\n\ndata: [DONE]");
+            if ("oversized".equals(mode.get())) {
+                byte[] error = ("{\"error\":{\"message\":\"" + "x".repeat(AiAuditManage.MAX_BODY) + "\"}}").getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(400, error.length);
+                try { exchange.getResponseBody().write(error); } finally { exchange.close(); }
+                return;
+            }
             if ("slow".equals(mode.get())) body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"cancelled-partial\"},\"finish_reason\":null}]}\n\n";
             if ("echo".equals(mode.get())) body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello synthetic-audit-\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"secret goodbye\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
             if ("invalid-json".equals(mode.get())) body = "{\"unexpected\":\"invalid-private-payload synthetic-audit-secret\"}";
@@ -469,11 +480,19 @@ public final class AuditRegression {
             if (!capturedCancel) throw new AssertionError("cancelled request audit never finished");
             mode.set("usage");
             var measured = invoke(mvc, json, "audit-usage"); await(mvc, json, measured, "COMPLETED");
-            var measuredAudit = json.readTree(mvc.perform(get("/ai/audit/" + measured.path("executionId").asText())).andReturn().getResponse().getContentAsString());
+            String measuredPath = "/ai/audit/" + measured.path("executionId").asText();
+            var measuredAudit = json.readTree(mvc.perform(get(measuredPath)).andReturn().getResponse().getContentAsString());
             var reported = json.readTree(measuredAudit.path("entries").get(0).path("usageJson").asText());
             if (reported.at("/prompt_tokens").asInt(-1) != 0 || reported.at("/completion_tokens").asInt(-1) != 3
-                    || reported.at("/total_tokens").asInt(-1) != 3)
+                    || reported.at("/total_tokens").asInt(-1) != 3
+                    || reported.at("/prompt_tokens_details/cached_tokens").asInt(-1) != 0
+                    || reported.at("/completion_tokens_details/reasoning_tokens").asInt(-1) != 2
+                    || reported.at("/completion_tokens_details/audio_tokens").asInt(-1) != 0)
                 throw new AssertionError("actual usage across provider frames, including zero, must survive later empty reports: " + reported);
+            var measuredEntry = json.readTree(mvc.perform(get(measuredPath + "/entries/" + measuredAudit.at("/entries/0/id").asText()))
+                    .andReturn().getResponse().getContentAsString());
+            if (!reported.equals(json.readTree(measuredEntry.path("usageJson").asText())))
+                throw new AssertionError("legacy detail and lazy evidence must preserve the same provider breakdown");
             var measuredSummary = json.readTree(mvc.perform(get("/ai/audit/" + measured.path("executionId").asText() + "/summary")).andReturn().getResponse().getContentAsString());
             if (!"COMPLETE".equals(measuredSummary.at("/tokenUsage/coverage").asText()) || measuredSummary.at("/tokenUsage/totalTokens").asLong(-1) != 3)
                 throw new AssertionError("complete usage reflects actual provider total");
@@ -490,6 +509,26 @@ public final class AuditRegression {
                 }
             }
             if (!listedUsage) throw new AssertionError("the filtered audit list must retain actual provider usage");
+            mode.set("usage-extra");
+            var extra = invoke(mvc, json, "audit-usage-extra"); await(mvc, json, extra, "COMPLETED");
+            String extraPath = "/ai/audit/" + extra.path("executionId").asText();
+            var extraAudit = json.readTree(mvc.perform(get(extraPath)).andReturn().getResponse().getContentAsString());
+            var extraSummary = json.readTree(mvc.perform(get(extraPath + "/summary")).andReturn().getResponse().getContentAsString());
+            if (!"[SYSTEM_SECRET_REDACTED]".equals(json.readTree(extraAudit.at("/entries/0/usageJson").asText()).path("vendor").asText())
+                    || !"UNKNOWN".equals(extraSummary.at("/tokenUsage/coverage").asText()))
+                throw new AssertionError("extension-only usage must retain cleaned evidence without inventing a token count");
+            mode.set("usage-large");
+            var large = invoke(mvc, json, "audit-usage-large"); await(mvc, json, large, "COMPLETED");
+            var largeAudit = json.readTree(mvc.perform(get("/ai/audit/" + large.path("executionId").asText())).andReturn().getResponse().getContentAsString());
+            if (json.readTree(largeAudit.at("/entries/0/usageJson").asText()).path("total_tokens").asInt(-1) != 7)
+                throw new AssertionError("provider metadata exceeding the usage column limit must preserve reported counts");
+            mode.set("oversized");
+            var oversized = invoke(mvc, json, "audit-oversized"); await(mvc, json, oversized, "FAILED");
+            String oversizedPath = "/ai/audit/" + oversized.path("executionId").asText() + "/entries";
+            var truncated = json.readTree(mvc.perform(get(oversizedPath)).andReturn().getResponse().getContentAsString()).at("/items/0");
+            if (!truncated.path("captureTruncated").asBoolean() || !truncated.path("incomplete").asBoolean()
+                    || !"FAILED".equals(truncated.path("status").asText()) || !"provider_rejected".equals(truncated.path("errorCode").asText()))
+                throw new AssertionError("transport truncation must be distinct from the provider failure: " + truncated);
             mode.set("invalid-json");
             var invalid = invoke(mvc, json, "audit-invalid-protocol"); await(mvc, json, invalid, "FAILED");
             var invalidAudit = json.readTree(mvc.perform(get("/ai/audit/" + invalid.path("executionId").asText())).andReturn().getResponse().getContentAsString());
@@ -499,6 +538,7 @@ public final class AuditRegression {
             verifyAuditPage(mvc, json, jdbc, decision, restriction, readRevoked);
             verifyLargeNameFilters(mvc, json, jdbc, restriction);
             verifyBulkAuditScope(mvc, json, jdbc, restriction, checkedScopes, afterScope);
+            verifyExpiryDuringRead(mvc, json, jdbc, checkedScopes, afterScope);
             verifyEvidencePages(mvc, json, jdbc, restriction);
             try {
                 verifyBackgroundDiagnostics(mvc, json, mode, tasks, jdbc,
@@ -648,6 +688,30 @@ public final class AuditRegression {
         decision.set(true);
         restriction.set(null);
         System.out.println("PASS AI audit dates, stable pagination, scope, revocation and retention through HTTP");
+    }
+
+    private static void verifyExpiryDuringRead(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
+            JdbcTemplate jdbc, List<AuditScopeCheck> checkedScopes,
+            java.util.concurrent.atomic.AtomicReference<Runnable> afterScope) throws Exception {
+        long now = System.currentTimeMillis();
+        long start = now - java.time.Duration.ofDays(21).toMillis();
+        long expiry = now + 500;
+        insertExecution(jdbc, "expiry-visible", 29L, start + 1, now + 60_000);
+        insertExecution(jdbc, "expiry-off-page", 30L, start, expiry);
+        checkedScopes.clear();
+        // Cross the deadline in the final scope check, after counting the off-page row.
+        afterScope.set(() -> afterScope.set(() -> {
+            while (System.currentTimeMillis() < expiry) java.util.concurrent.locks.LockSupport.parkUntil(expiry);
+        }));
+        var page = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(start))
+                .param("startedBefore", String.valueOf(start + 2)).param("pageSize", "1"))
+                .andReturn().getResponse().getContentAsString());
+        if (!checkedScopes.getFirst().candidates().contains(30L) || page.path("total").asLong() != 1
+                || !"expiry-visible".equals(page.at("/items/0/executionId").asText())
+                || !page.at("/options/organizations").findValuesAsText("id").equals(List.of("29"))) {
+            throw new AssertionError("An off-page expiry must refresh the total and filter options together: " + page);
+        }
+        System.out.println("PASS AI audit list rebuilds totals and options when retention expires during the read");
     }
 
     private static void verifyBulkAuditScope(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,

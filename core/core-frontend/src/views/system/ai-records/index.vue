@@ -27,6 +27,7 @@ const {
   formatTime,
   formatDuration,
   formatTokenUsage,
+  modelLabel,
   statusLabel,
   statusType,
   featureLabel,
@@ -324,8 +325,8 @@ onBeforeUnmount(() => request?.abort())
             <el-table-column prop="modelIdentifier" :label="tr('model')" min-width="142">
               <template #default="{ row }">
                 <div class="ai-records-item">
-                  <span :title="row.modelIdentifier ?? row.modelId ?? undefined">
-                    {{ row.modelIdentifier ?? row.modelId ?? missing }}
+                  <span :title="modelLabel(row)">
+                    {{ modelLabel(row) }}
                   </span>
                   <span class="ai-records-secondary">
                     {{ t('ai_records.list_tokens', { value: formatTokenUsage(row.tokenUsage) }) }}

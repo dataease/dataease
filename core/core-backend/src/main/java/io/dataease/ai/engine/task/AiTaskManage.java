@@ -342,12 +342,19 @@ public class AiTaskManage implements AiToolConversationFeature {
         em.createQuery("delete from CoreAiTaskResource r where r.taskId=:task and r.attemptId=:attempt")
                 .setParameter("task", attempt.getTaskId()).setParameter("attempt", attempt.getId()).executeUpdate();
         wakeAfterCommit();
-        finishBusinessAuditAfterCommit(running.get(attempt.getId()), state, now);
+        finishAuditAfterCommit(running.get(attempt.getId()), state, now);
     }
-    private void finishBusinessAuditAfterCommit(Run run, String state, long finishedAt) {
-        if (run == null || run.work.businessAudit() == null) return;
+    private void finishAuditAfterCommit(Run run, String state, long finishedAt) {
+        if (run == null) return;
         org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() {
-            @Override public void afterCommit() { run.work.businessAudit().end(state, finishedAt); }
+            @Override public void afterCommit() {
+                if (run.work.businessAudit() != null) {
+                    run.work.businessAudit().end(state, finishedAt);
+                } else if (run.stream != null) {
+                    var audit = run.stream.recovery().audit();
+                    if (audit != null) audit.end(state, finishedAt);
+                }
+            }
         });
     }
     private void interrupted(String node) {
@@ -632,7 +639,7 @@ public class AiTaskManage implements AiToolConversationFeature {
             @Override public void afterCommit() {
                 for (Long id : revoked) {
                     Run run = running.remove(id);
-                    if (run != null) { if (run.stream != null) run.stream.finishAudit("CANCELLED"); close(run); }
+                    if (run != null) close(run);
                 }
             }
         });
@@ -957,17 +964,17 @@ public class AiTaskManage implements AiToolConversationFeature {
     }
     private void terminal(Run run, String state, String error, String result) {
         try {
-            boolean saved = Boolean.TRUE.equals(tx.execute(status -> {
+            tx.executeWithoutResult(status -> {
                 // The lock orders terminal commit against cancellation/retry. DB ownership is the final arbiter.
                 coordinate();
                 em.find(CoreAiTask.class, run.work.taskId(), LockModeType.PESSIMISTIC_WRITE);
                 var attempt = em.find(CoreAiTaskAttempt.class, run.work.attemptId(), LockModeType.PESSIMISTIC_WRITE);
-                if (attempt == null) return false;
+                if (attempt == null) return;
                 if (attempt.getFinishedAt() != null) {
-                    finishBusinessAuditAfterCommit(run, attempt.getStatus(), attempt.getFinishedAt());
-                    return false;
+                    finishAuditAfterCommit(run, attempt.getStatus(), attempt.getFinishedAt());
+                    return;
                 }
-                if (!"RUNNING".equals(attempt.getStatus()) || !Objects.equals(attempt.getFence(), run.work.fence()) || !run.work.nodeId().equals(attempt.getNodeId())) return false;
+                if (!"RUNNING".equals(attempt.getStatus()) || !Objects.equals(attempt.getFence(), run.work.fence()) || !run.work.nodeId().equals(attempt.getNodeId())) return;
                 live(attempt);
                 String savedResult = result;
                 if (result != null && "BUSINESS_FAILURE".equals(decode(result, Result.class).type())) {
@@ -976,10 +983,9 @@ public class AiTaskManage implements AiToolConversationFeature {
                     savedResult = encode(new Result("BUSINESS_FAILURE", encode(new BusinessFailure(summary, failure.text())),
                             null, run.work.context().resourceId(), run.work.context().resourceName(), run.work.context().revision(), run.work.input().editorId(), null));
                 }
-                ended(attempt, state, error, savedResult); em.flush(); return true;
-            }));
+                ended(attempt, state, error, savedResult); em.flush();
+            });
             running.remove(run.work.attemptId(), run);
-            if (saved && run.stream != null) run.stream.finishAudit(state);
         } finally { close(run); wakeup.release(); }
     }
     private void close(Run run) { if (run.stream != null) run.stream.close(); }

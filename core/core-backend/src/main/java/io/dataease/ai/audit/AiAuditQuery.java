@@ -9,7 +9,6 @@ import io.dataease.api.ai.audit.AiAuditApi.Option;
 import io.dataease.api.ai.audit.AiAuditApi.Page;
 import io.dataease.api.ai.audit.AiAuditApi.Search;
 import io.dataease.api.ai.audit.AiAuditApi.Summary;
-import io.dataease.api.ai.audit.AiAuditApi.TokenUsage;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
@@ -22,6 +21,7 @@ import jakarta.persistence.criteria.Root;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -35,7 +35,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 final class AiAuditQuery {
-    record ScopedPage(Page page, Set<Long> organizations) { }
+    record ScopedPage(Page page, Set<Long> organizations, long nextExpiry) { }
 
     private static final long DEFAULT_RANGE = Duration.ofDays(7).toMillis();
     private static final int DEFAULT_PAGE_SIZE = 20;
@@ -67,7 +67,11 @@ final class AiAuditQuery {
         access.verify(identity, false);
         var window = Window.of(search);
         var cb = em.getCriteriaBuilder();
-        var organizations = access.auditOrganizations(identity, recordedOrganizations(identity, window, cb));
+        var expiries = firstExpiryByOrganization(identity, window, cb);
+        var organizations = access.auditOrganizations(identity, expiries.keySet());
+        // Filter options cover the entire visible window, including rows outside the requested page.
+        long nextExpiry = organizations.stream().map(expiries::get).filter(Objects::nonNull)
+                .mapToLong(Long::longValue).min().orElse(Long.MAX_VALUE);
         var partitions = partitions(organizations);
         var filters = Filters.of(search);
         BiFunction<CriteriaQuery<?>, Root<CoreAiAuditExecution>, Predicate> selected = (query, row) ->
@@ -107,10 +111,10 @@ final class AiAuditQuery {
         var options = options(cb, window, partitions, organizationNames, identity.deployment().organizations());
         var actorNames = actorMatches == null ? actors(identity, ids(rows, CoreAiAuditExecution::getActorId)) : actors;
         var resourceNames = resourceMatches == null ? resources(ids(rows, AiAuditQuery::resourceId)) : resources;
-        var usage = evidence.usage(rows);
-        var items = rows.stream().map(row -> summary(row, actorNames, organizationNames, resourceNames, usage.get(row.getId()))).toList();
+        var stats = evidence.statistics(rows);
+        var items = rows.stream().map(row -> summary(row, actorNames, organizationNames, resourceNames, stats.get(row.getId()))).toList();
 
-        return new ScopedPage(new Page(items, page.total(), window.page(), window.pageSize(), options), organizations);
+        return new ScopedPage(new Page(items, page.total(), window.page(), window.pageSize(), options), organizations, nextExpiry);
     }
 
     private record NameMatches(Set<Long> actors, Set<String> resources) {
@@ -177,13 +181,20 @@ final class AiAuditQuery {
         return new Results(rows, total);
     }
 
-    private Set<Long> recordedOrganizations(AiAccess.Identity identity, Window window, CriteriaBuilder cb) {
-        if (!identity.deployment().organizations()) return Collections.singleton(null);
-
-        var query = cb.createQuery(Long.class);
+    private Map<Long, Long> firstExpiryByOrganization(AiAccess.Identity identity, Window window, CriteriaBuilder cb) {
+        var query = cb.createTupleQuery();
         var row = query.from(CoreAiAuditExecution.class);
-        query.select(row.get("organizationId")).distinct(true).where(retainedInWindow(cb, row, window));
-        return new HashSet<>(em.createQuery(query).getResultList());
+        Path<Long> organization = row.get("organizationId");
+        var retained = retainedInWindow(cb, row, window);
+        if (!identity.deployment().organizations()) retained = cb.and(retained, cb.isNull(organization));
+        var expiry = cb.<Long>selectCase().when(cb.isNotNull(row.get("finishedAt")), row.<Long>get("retentionExpiresAt"))
+                .otherwise(cb.nullLiteral(Long.class));
+        query.multiselect(organization, cb.min(expiry)).where(retained).groupBy(organization);
+        var result = new HashMap<Long, Long>();
+        for (var item : em.createQuery(query).getResultList()) {
+            result.put(item.get(0, Long.class), item.get(1, Long.class));
+        }
+        return result;
     }
 
     private FilterOptions options(CriteriaBuilder cb, Window window, List<Set<Long>> partitions,
@@ -380,7 +391,7 @@ final class AiAuditQuery {
         var organizations = Collections.singleton(row.getOrganizationId());
         return summary(row, actors(identity, ids(rows, CoreAiAuditExecution::getActorId)),
                 organizationNames(identity, organizations),
-                resources(ids(rows, AiAuditQuery::resourceId)), evidence.usage(rows).get(row.getId()));
+                resources(ids(rows, AiAuditQuery::resourceId)), evidence.statistics(rows).get(row.getId()));
     }
 
     private static boolean matches(String label, String query) {
@@ -392,7 +403,7 @@ final class AiAuditQuery {
     }
 
     private static Summary summary(CoreAiAuditExecution row, Map<Long, AiAuditNames.Actor> actors,
-            Map<Long, String> organizations, Map<String, String> resources, TokenUsage usage) {
+            Map<Long, String> organizations, Map<String, String> resources, AiAuditEvidence.Statistics stats) {
         var actor = lookup(actors, row.getActorId());
         var resourceId = resourceId(row);
         return new Summary(row.getId(), row.getTaskId(), row.getAttemptId(), row.getSourceAttemptId(), row.getAttemptNumber(),
@@ -401,7 +412,8 @@ final class AiAuditQuery {
                 row.getModelIdentifier(), row.getStartedAt(), row.getFinishedAt(), row.getRetentionExpiresAt(), row.getStatus(),
                 row.getIncomplete(), row.getGapCount(), row.getLastSequence(), actor == null ? null : actor.name(),
                 actor == null ? null : actor.account(), lookup(organizations, row.getOrganizationId()), resourceId,
-                lookup(resources, resourceId), AiAuditEvidence.duration(row.getStartedAt(), row.getFinishedAt()), usage);
+                lookup(resources, resourceId), AiAuditEvidence.duration(row.getStartedAt(), row.getFinishedAt()),
+                stats.usage(), stats.modelCount());
     }
 
     private record Filters(String actorName, String actorAccount, String resourceName, String resourceId,

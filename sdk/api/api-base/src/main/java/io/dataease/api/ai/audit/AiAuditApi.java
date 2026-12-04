@@ -36,7 +36,7 @@ public interface AiAuditApi {
             Long startedAt, Long finishedAt, Long retentionExpiresAt, String status,
             Boolean incomplete, Long gapCount, Integer lastSequence,
             String actorName, String actorAccount, String organizationName, String resourceId, String resourceName,
-            Long durationMillis, TokenUsage tokenUsage) {
+            Long durationMillis, TokenUsage tokenUsage, int modelCount) {
         public Summary(String executionId, String taskId, String attemptId, String sourceAttemptId, Integer attemptNumber,
                 Long actorId, Long organizationId, Long proxyOrganizationId, String feature, String resourceReference,
                 String deploymentMode, Long modelId, Long modelRevision, Long credentialRevision, Long settingRevision,
@@ -45,7 +45,8 @@ public interface AiAuditApi {
             this(executionId, taskId, attemptId, sourceAttemptId, attemptNumber, actorId, organizationId,
                     proxyOrganizationId, feature, resourceReference, deploymentMode, modelId, modelRevision,
                     credentialRevision, settingRevision, modelIdentifier, startedAt, finishedAt, retentionExpiresAt,
-                    status, incomplete, gapCount, lastSequence, null, null, null, null, null, null, null);
+                    status, incomplete, gapCount, lastSequence, null, null, null, null, null, null, null,
+                    modelId == null && modelIdentifier == null ? 0 : 1);
         }
     }
     enum UsageCoverage { COMPLETE, PARTIAL, UNKNOWN }

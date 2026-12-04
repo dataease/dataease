@@ -143,8 +143,8 @@ public final class TaskProgressRegression {
         var list = request(port, "/ai/audit", "GET", null);
         if (list.path("total").asInt() != 1 || !success.equals(list.path("items").path(0)) || !taskId.equals(success.path("taskId").asText()))
             throw new AssertionError("two metadata tables must produce one audit execution with their trusted task ID: " + list);
-        if (!"progress-model".equals(success.path("modelIdentifier").asText()))
-            throw new AssertionError("summary must use the first dispatched model");
+        if (!"progress-model".equals(success.path("modelIdentifier").asText()) || success.path("modelCount").asInt() != 2)
+            throw new AssertionError("summary must identify the first dispatched model and count both models");
         verifyMetadataExchanges(port, success, tables, List.of("progress-model", "next-model"), List.of(1L, 2L), Set.of());
         for (String modelId : List.of("42", "43")) {
             var modelPage = request(port, "/ai/audit?modelId=" + modelId, "GET", null);

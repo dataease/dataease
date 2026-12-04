@@ -11,8 +11,10 @@ import jakarta.persistence.Tuple;
 
 import java.math.BigInteger;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Evidence projections used inside the audit authorization and retention checks. */
 final class AiAuditEvidence {
@@ -56,7 +58,7 @@ final class AiAuditEvidence {
         TokenUsage usage = null;
         if ("MODEL".equals(kind)) {
             var count = new UsageCount();
-            count.add(kind, reported(row.get("usageJson", String.class)));
+            count.add(reported(row.get("usageJson", String.class)));
             usage = count.result(end != null);
         }
         return new EntryMetadata(row.get("id", Long.class), row.get("sequence", Integer.class), row.get("stepId", String.class),
@@ -78,28 +80,40 @@ final class AiAuditEvidence {
                         row.get("usageJson", String.class))).orElseThrow(() -> AiErrors.error("forbidden"));
     }
 
-    Map<String, TokenUsage> usage(List<CoreAiAuditExecution> executions) {
+    record Statistics(TokenUsage usage, int modelCount) { }
+    private record Model(Long id, String identifier) { }
+
+    Map<String, Statistics> statistics(List<CoreAiAuditExecution> executions) {
         if (executions.isEmpty()) return Map.of();
         var counts = new HashMap<String, UsageCount>();
-        executions.forEach(execution -> counts.put(execution.getId(), new UsageCount()));
+        for (var execution : executions) {
+            var count = new UsageCount();
+            count.includeModel(execution.getModelId(), execution.getModelIdentifier());
+            counts.put(execution.getId(), count);
+        }
         try (var rows = em.createQuery("""
-                select e.executionId as executionId, e.kind as kind, e.usageJson as usageJson
+                select e.executionId as executionId, e.kind as kind, e.usageJson as usageJson,
+                       e.modelId as modelId, e.modelIdentifier as modelIdentifier
                 from CoreAiAuditEntry e where e.executionId in :executions
                 """, Tuple.class).setParameter("executions", counts.keySet()).getResultStream()) {
             rows.forEach(row -> {
                 String kind = row.get("kind", String.class);
-                var tokens = "MODEL".equals(kind) ? reported(row.get("usageJson", String.class)) : null;
-                counts.get(row.get("executionId", String.class)).add(kind, tokens);
+                var count = counts.get(row.get("executionId", String.class));
+                count.entries++;
+                if ("MODEL".equals(kind)) {
+                    count.includeModel(row.get("modelId", Long.class), row.get("modelIdentifier", String.class));
+                    count.add(reported(row.get("usageJson", String.class)));
+                }
             });
         }
-        var result = new HashMap<String, TokenUsage>();
+        var result = new HashMap<String, Statistics>();
         for (var execution : executions) {
             var count = counts.get(execution.getId());
             boolean settled = execution.getFinishedAt() != null
                     && !"RUNNING".equals(execution.getStatus())
                     && (execution.getGapCount() == null || execution.getGapCount() == 0)
                     && missingEntries(execution, count.entries) == 0;
-            result.put(execution.getId(), count.result(settled));
+            result.put(execution.getId(), new Statistics(count.result(settled), count.models.size()));
         }
         return result;
     }
@@ -136,15 +150,18 @@ final class AiAuditEvidence {
     }
 
     private static final class UsageCount {
+        private final Set<Model> models = new HashSet<>();
         private long entries;
         private long requests;
         private long reports;
         private long complete;
         private BigInteger total = BigInteger.ZERO;
 
-        void add(String kind, ReportedTokens tokens) {
-            entries++;
-            if (!"MODEL".equals(kind)) return;
+        void includeModel(Long id, String identifier) {
+            if (id != null || identifier != null) models.add(new Model(id, identifier));
+        }
+
+        void add(ReportedTokens tokens) {
             requests++;
             if (tokens == null) return;
             reports++;

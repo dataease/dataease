@@ -207,7 +207,12 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             try { stream.start(connection, settings, prompt, context.deadline(), verify, progress, delta, completed, failed, recovery); }
             finally { connection = null; prompt = null; verify = null; }
         }
-        @Override public synchronized void close() { stream.close(); finishAudit("CANCELLED"); connection = null; prompt = null; verify = null; }
+        @Override public synchronized void close() {
+            stream.close();
+            // A background attempt owns its audit outcome, even when transport closes before commit.
+            if (!context.background()) finishAudit("CANCELLED");
+            connection = null; prompt = null; verify = null;
+        }
     }
     public Streaming stream(String feature, AiDataScope scope, Prompt input) {
         return stream((Context) currentConversation(feature, scope), input);
@@ -328,7 +333,12 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                 active.start(selectedConnection, settings, payload, context.deadline(), allocation, budget, recheck, progress, delta, completed, failed, recovery);
             }
         }
-        public synchronized void close() { closed = true; if (active != null) active.close(); active = null; connection = null; finishAudit("CANCELLED"); }
+        public synchronized void close() {
+            closed = true;
+            if (active != null) active.close();
+            active = null; connection = null;
+            if (!context.background()) finishAudit("CANCELLED");
+        }
     }
     public ToolStreaming streamTools(String feature, AiDataScope scope, AiToolProtocol.Input input) {
         return streamTools(feature, scope, input, 1);

@@ -9,6 +9,7 @@ import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.support.AiErrors;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.api.ai.audit.AiAuditApi.*;
 import io.dataease.api.ai.runtime.*;
 import io.dataease.utils.IDUtils;
@@ -237,7 +238,10 @@ public class AiAuditManage {
             } finally { lock.unlock(); }
         }
         public void end(String status) {
-            end(status, System.currentTimeMillis(), false);
+            end(status, System.currentTimeMillis());
+        }
+        public void end(String status, long finishedAt) {
+            end(status, finishedAt, false);
         }
         private void end(String status, long finishedAt, boolean evidenceOnly) {
             lock.lock();
@@ -312,6 +316,9 @@ public class AiAuditManage {
                 return text;
             }
         }
+        public synchronized void markTruncated() {
+            truncated = true;
+        }
         private synchronized void bytes(byte[] bytes, int offset, int length) {
             int amount = Math.min(length, MAX_BODY - response.size());
             if (amount > 0) response.write(bytes, offset, amount);
@@ -376,8 +383,9 @@ public class AiAuditManage {
     private String usage(String body) {
         if (body == null || body.isEmpty()) return null;
         var usage = new AiModelUsage.ProviderReport();
+        var details = json.createObjectNode();
         if (body.stripLeading().startsWith("{")) {
-            captureUsage(usage, body);
+            captureUsage(usage, details, body);
         } else {
             var data = new StringBuilder();
             for (String line : body.split("\\r\\n|\\r|\\n")) {
@@ -385,23 +393,40 @@ public class AiAuditManage {
                     if (!data.isEmpty()) data.append('\n');
                     data.append(line.substring(5).stripLeading());
                 } else if (line.isEmpty() && !data.isEmpty()) {
-                    captureUsage(usage, data.toString());
+                    captureUsage(usage, details, data.toString());
                     data.setLength(0);
                 }
             }
-            if (!data.isEmpty()) captureUsage(usage, data.toString());
+            if (!data.isEmpty()) captureUsage(usage, details, data.toString());
         }
-        var report = usage.json();
-        if (report.isEmpty()) return null;
-        String encoded = report.toString();
-        return encoded.length() <= 4000 ? encoded : null;
+        if (details.isEmpty()) return null;
+        // Keep provider details from the cleaned response. Valid counts survive later null frames.
+        var counts = usage.json();
+        details.setAll(counts);
+        String encoded = details.toString();
+        if (encoded.length() <= 4000) return encoded;
+        String compact = counts.toString();
+        return !counts.isEmpty() && compact.length() <= 4000 ? compact : null;
     }
-    private void captureUsage(AiModelUsage.ProviderReport usage, String body) {
+    private void captureUsage(AiModelUsage.ProviderReport usage, ObjectNode details, String body) {
         try {
             var root = json.readTree(body);
-            if (root != null) usage.capture(root.get("usage"));
+            if (root != null && root.get("usage") instanceof ObjectNode report) {
+                usage.capture(report);
+                mergeUsage(details, report);
+            }
         } catch (IOException ignored) {
             // Invalid frames do not erase valid counts from other frames.
+        }
+    }
+    private static void mergeUsage(ObjectNode target, ObjectNode report) {
+        for (var field : report.properties()) {
+            var previous = target.get(field.getKey());
+            if (previous instanceof ObjectNode nested && field.getValue() instanceof ObjectNode update) {
+                mergeUsage(nested, update);
+            } else if (previous == null || !field.getValue().isNull()) {
+                target.set(field.getKey(), field.getValue());
+            }
         }
     }
     private static String safeCode(Throwable failure) {
@@ -485,13 +510,16 @@ public class AiAuditManage {
     }
     public Page list(Search search) {
         var identity = access.capture();
-        var visible = tx.execute(status -> query.list(identity, search));
-        // Use a new snapshot to recheck the full scope behind the rows, totals and filter options.
-        tx.executeWithoutResult(status -> {
-            var allowed = access.auditOrganizations(identity, visible.organizations());
-            if (!allowed.containsAll(visible.organizations())) throw AiErrors.error("forbidden");
-        });
-        return visible.page();
+        // Rebuild the whole page once if any contributing record expired during the read.
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var visible = tx.execute(status -> query.list(identity, search));
+            tx.executeWithoutResult(status -> {
+                var allowed = access.auditOrganizations(identity, visible.organizations());
+                if (!allowed.containsAll(visible.organizations())) throw AiErrors.error("forbidden");
+            });
+            if (System.currentTimeMillis() < visible.nextExpiry()) return visible.page();
+        }
+        throw AiErrors.error("conflict");
     }
 
     public List<Summary> lookup(String number) {
