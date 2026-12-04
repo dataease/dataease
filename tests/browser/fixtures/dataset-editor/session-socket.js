@@ -25,6 +25,7 @@ installConversationSocket(({ needed, connected, disconnected }) => {
         queueMicrotask(() =>
           receive({ body: JSON.stringify({ subscription }) })
         )
+        window.dropEditorConnection = () => receive({ body: '{"denied":true}' })
         const timer = setInterval(
           () => receive({ body: '{"heartbeat":true}' }),
           4000
