@@ -1077,6 +1077,7 @@ test("new conversation releases a lost opening by its original key", async ({ pa
   await page.goto("/");
   const drawer = await openDrawer(page);
   await ask(drawer, "回执丢失");
+  await expect.poll(() => opens.length).toBeGreaterThan(0);
   await expect(drawer.getByRole("textbox", { name: "消息", exact: true })).toHaveValue("回执丢失");
   await button(drawer, "新对话").click();
   await expect.poll(() => cancelled).toEqual([opens[0]]);
