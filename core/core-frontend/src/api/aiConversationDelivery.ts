@@ -23,9 +23,12 @@ export const uncertainResponse = (error: unknown) => {
     const code = 'transportCode' in error ? error.transportCode : error.code
     return ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT', 'ECONNRESET'].includes(String(code))
   }
-  if ('messageKey' in error && error.messageKey)
+  // A generic server or gateway error cannot settle an earlier submission, even
+  // when it carries a translated message key. Preserve explicit AI decisions.
+  if ('messageKey' in error && error.messageKey?.startsWith('i18n_ai_'))
     return error.messageKey === 'i18n_ai_execution_route_unavailable'
-  return [404, 408, 500, 502, 503, 504].includes(error.response.status)
+  const status = error.response.status
+  return [404, 408, 429].includes(status) || status >= 500
 }
 
 export const lostBinding = (error: unknown) =>
