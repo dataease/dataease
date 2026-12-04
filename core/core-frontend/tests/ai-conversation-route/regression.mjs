@@ -143,6 +143,7 @@ function page(baseUrl, desktop = false, allowSocket = () => true, respond = () =
   return {
     editor: delivery.createEditorConnection,
     submit: delivery.submitEditorExecution,
+    followAnswer: delivery.followConversationSocket,
     api,
     requests,
     bodies,
@@ -579,4 +580,57 @@ test('a missing retry is unconfirmed until a replacement binding excludes a late
     read.abort()
     sql.close()
   }
+})
+
+test('answer delivery orders text, ignores repeats and reads missing tools and the terminal from the original cursor', async () => {
+  const session = { sessionId: 's', editorId: 'sql', contextVersion: 'v' }
+  const frame = { ...session, executionId: 'e', attemptId: 'a', status: 'RUNNING' }
+  const terminal = {
+    ...frame,
+    status: 'COMPLETED',
+    cursor: 4,
+    events: [
+      { sequence: 3, type: 'TOOL', tool: { status: 'SUCCEEDED' } },
+      { sequence: 4, type: 'COMPLETED' }
+    ]
+  }
+  const { followAnswer, sockets, requests } = page(
+    'https://example.invalid/',
+    false,
+    undefined,
+    config => ({ data: config.url.endsWith('/events') ? terminal : {} })
+  )
+  const seen = []
+  let cursor = 0
+  let status
+  const done = followAnswer({
+    session,
+    executionId: 'e',
+    signal: new AbortController().signal,
+    cursor: () => cursor,
+    update: batch => {
+      cursor = batch.cursor
+      status = batch.status
+      seen.push(...batch.events.map(event => event.text ?? event.tool?.status ?? event.type))
+    }
+  })
+  const client = sockets[1].client
+  client.accept()
+  const send = body => client.deliver('/app/ai/conversation', JSON.stringify(body))
+  send({ subscription: 'answer' })
+  const first = { sequence: 1, type: 'TEXT', text: '星河' }
+  const second = { sequence: 2, type: 'TEXT', text: '继续' }
+  send({ ...frame, cursor: 2, events: [second, first, first] })
+  send({ ...frame, cursor: 2, events: [first, second] })
+  send({ ...frame, executionId: 'another', cursor: 3, events: [{ sequence: 3, text: 'other' }] })
+  send({ ...terminal, events: [terminal.events[1]] })
+  assert.equal(await done, true)
+  assert.equal(status, 'COMPLETED')
+  assert.deepEqual(seen, ['星河', '继续', 'SUCCEEDED', 'COMPLETED'])
+  assert.deepEqual(
+    requests
+      .filter(url => url.pathname.endsWith('/events'))
+      .map(url => [url.pathname, url.searchParams.get('after')]),
+    [['/de2api/ai/conversations/s/executions/e/events', '2']]
+  )
 })

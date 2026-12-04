@@ -233,17 +233,15 @@ export function followConversationSocket(options: ConversationDelivery): Promise
           )
             return
           if (frame.cursor < cursor()) return
-          const events = [...frame.events].sort((a, b) => a.sequence - b.sequence)
+          const events: AiConversationEvents['events'] = []
           let last = cursor()
-          let gap = false
-          for (const event of events) {
+          for (const event of [...frame.events].sort((a, b) => a.sequence - b.sequence)) {
             if (event.sequence <= last) continue
-            if (event.sequence !== ++last) {
-              gap = true
-              break
-            }
+            if (event.sequence !== last + 1) break
+            events.push(event)
+            last = event.sequence
           }
-          page = gap || last < frame.cursor ? await catchUp() : { ...frame, events }
+          page = last !== frame.cursor ? await catchUp() : { ...frame, events }
         }
       }
       if (closed || page.cursor < cursor()) return
