@@ -30,6 +30,7 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** Real loopback editor HTTP, platform STOMP and the independently controlled upstream model. */
 public final class ConversationSocketRegression {
@@ -158,6 +159,108 @@ public final class ConversationSocketRegression {
     }
 
     private record Accepted(String session, String execution, String editor, String version) { }
+
+    private static void httpFallback(EditorHttp http, int port) throws Exception {
+        String path = "http://127.0.0.1:" + port + "/websocket/000/" + UUID.randomUUID() + "/";
+        String poll = path + "xhr?token=writer", send = path + "xhr_send?token=writer";
+        if (!http.request("POST", poll, null, "writer", null).body().startsWith("o"))
+            throw new AssertionError("open authenticated SockJS HTTP fallback");
+        http.request("POST", send, List.of("CONNECT\naccept-version:1.2\nhost:localhost\n\n\0"), "writer", null);
+        if (!http.request("POST", poll, null, "writer", null).body().contains("CONNECTED"))
+            throw new AssertionError("ordinary STOMP still connects over HTTP");
+        http.request("POST", send, List.of("SUBSCRIBE\nid:editor\ndestination:/app/ai/conversation/session\n\n\0"), "writer", null);
+        String result = http.request("POST", poll, null, "writer", null).body();
+        if (!result.contains("denied") || result.contains("\\\"subscription\\\""))
+            throw new AssertionError("HTTP fallback cannot maintain a WebSocket editor binding");
+        System.out.println("PASS authenticated SockJS HTTP fallback cannot keep editors online");
+    }
+
+    private static void capacity(EditorHttp http, String base, int port, WebSocketStompClient client, AtomicLong clock) throws Exception {
+        var sockets = new ArrayList<Tab>();
+        var sessions = new ArrayList<String>();
+        try {
+            for (int i = 0; i < 4; i++) {
+                String editor = "occupied-" + i;
+                var opened = http.ok("POST", base, Map.of("scene", i % 2 == 0 ? "dataset-sql" : "dataset-calc-field",
+                        "resourceId", "11", "editorId", editor));
+                String id = base + "/" + opened.path("sessionId").asText();
+                sessions.add(id);
+                var socket = Tab.editor(port, client, "writer");
+                sockets.add(socket);
+                socket.bind(id, editor, true);
+            }
+            disconnect(http, sockets.getFirst(), sessions.getFirst(), "occupied-0");
+            clock.addAndGet(299_999);
+            var fifth = Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "waiting");
+            var full = http.request("POST", base, fifth, "writer", null);
+            if (full.statusCode() != 409 || !full.body().contains("i18n_ai_session_capacity"))
+                throw new AssertionError("the fifth editor must get an explicit capacity error: " + full.body());
+            clock.incrementAndGet();
+            sessions.add(base + "/" + http.ok("POST", base, fifth).path("sessionId").asText());
+            for (int i = 1; i < 4; i++) sockets.get(i).bind(sessions.get(i), "occupied-" + i, true);
+            System.out.println("PASS four occupied editors, fifth refused until exact expiry, siblings remain bound");
+        } finally {
+            sockets.forEach(Tab::close);
+            for (String id : sessions) http.ok("DELETE", id, null);
+        }
+    }
+
+    private static void disconnect(EditorHttp http, Tab tab, String session, String editor) throws Exception {
+        tab.close();
+        var body = Map.of("subscription", tab.challenge, "editorId", editor);
+        // Freeze the test clock until the server has observed the asynchronous STOMP disconnect.
+        for (int i = 0; i < 100; i++) {
+            var reply = http.request("POST", session + "/subscriptions", body, "writer", null);
+            if (reply.statusCode() == 409 && reply.body().contains("i18n_ai_editor_disconnected")) return;
+            Thread.sleep(20);
+        }
+        throw new AssertionError("server did not release the original socket");
+    }
+
+    private static void lifetime(EditorHttp http, String base, int port, WebSocketStompClient client,
+                                 AtomicLong clock, String scene) throws Exception {
+        String first = base + "/" + http.ok("POST", base, Map.of("scene", scene, "resourceId", "11", "editorId", scene))
+                .path("sessionId").asText();
+        var next = Map.of("scene", scene, "resourceId", "11", "editorId", scene, "openKey", "next-" + scene,
+                "previousSessionId", first.substring(base.length() + 1));
+        try (var original = Tab.editor(port, client, "writer")) {
+            original.bind(first, scene, true);
+            var second = http.ok("POST", base, next);
+            String session = base + "/" + second.path("sessionId").asText();
+            original.bind(session, scene, true);
+            disconnect(http, original, session, scene);
+            clock.addAndGet(299_999);
+            try (var restored = Tab.editor(port, client, "writer")) {
+                restored.bind(session, scene, true);
+                try (var replacement = Tab.editor(port, client, "writer")) {
+                    replacement.bind(session, scene, true);
+                    disconnect(http, restored, session, scene);
+                    clock.addAndGet(TimeUnit.MINUTES.toMillis(31));
+                    if (!http.ok("POST", base, next).equals(second)) throw new AssertionError("late disconnect ended replacement");
+                    replacement.bind(first, scene, true);
+                    replacement.bind(session, scene, true);
+                    disconnect(http, replacement, session, scene);
+                }
+            }
+            clock.addAndGet(299_999);
+            if (!http.ok("POST", base, next).equals(second)) throw new AssertionError("lost context before deadline");
+            clock.incrementAndGet();
+            try (var late = Tab.editor(port, client, "writer")) {
+                for (String id : List.of(session, first)) {
+                    var bind = Map.of("subscription", late.challenge, "editorId", scene);
+                    var reply = http.request("POST", id + "/subscriptions", bind, "writer", null);
+                    if (reply.statusCode() != 404 || !reply.body().contains("i18n_ai_editor_ended"))
+                        throw new AssertionError("HTTP reads cannot renew either turn at 300000 ms: " + reply.body());
+                    if (http.request("POST", id + "/subscriptions", bind, "writer", "workspace").statusCode() != 403)
+                        throw new AssertionError("changed workspace cannot obtain the original recovery result");
+                }
+            }
+            var replay = http.request("POST", base, next, "writer", null);
+            if (replay.statusCode() != 404 || !replay.body().contains("i18n_ai_editor_ended"))
+                throw new AssertionError("a late replay must never recreate the original opening");
+        }
+        System.out.println("PASS " + scene + " shared lifetime, late disconnect, 299999 ms reconnect, 300000 ms expiry and HTTP isolation");
+    }
     private static Accepted start(WebSocketStompClient client, String base, String editor, String question) throws Exception {
         var session = post(base, Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", editor), true);
         String url = base + "/" + session.path("sessionId").asText();
@@ -325,7 +428,11 @@ public final class ConversationSocketRegression {
     }
 
     static org.springframework.boot.web.server.WebServer editorServer(AiConversationManage manage) throws Exception {
-        var factory = new TomcatServletWebServerFactory(0);
+        return editorServer(manage, 0);
+    }
+
+    private static org.springframework.boot.web.server.WebServer editorServer(AiConversationManage manage, int port) throws Exception {
+        var factory = new TomcatServletWebServerFactory(port);
         factory.setAddress(InetAddress.getByName("127.0.0.1"));
         factory.addContextCustomizers(ctx -> ctx.addServletContainerInitializer(new WsSci(), Set.of()));
         return factory.getWebServer(servlet -> {
@@ -334,6 +441,7 @@ public final class ConversationSocketRegression {
             context.getBeanFactory().registerSingleton("socketIdentity", (WebSocketAuthService) ConversationSocketRegression::actor);
             new AnnotatedBeanDefinitionReader(context).register(WebConfiguration.class, CorsConfig.class, io.dataease.exception.GlobalExceptionHandler.class, WsConfig.class, AiConversationServer.class, io.dataease.ai.server.AiConversationSocket.class);
             var mvc = servlet.addServlet("editor", new DispatcherServlet(context));
+            mvc.setAsyncSupported(true);
             mvc.setLoadOnStartup(1); mvc.addMapping("/");
             var filter = servlet.addFilter("owned-identities", (Filter) (req, res, chain) -> {
                 String token = ((HttpServletRequest) req).getHeader("X-Test-Identity");
@@ -349,7 +457,42 @@ public final class ConversationSocketRegression {
         });
     }
 
-    static void run(AiConversationManage manage, AtomicBoolean resourceAllowed, List<JsonNode> modelRequests, java.util.concurrent.atomic.AtomicReference<CountDownLatch> release, java.util.function.Consumer<String> modelMode, java.util.function.IntConsumer timeout) throws Exception {
+    private static void restart(java.util.function.Supplier<AiConversationManage> create, WebSocketStompClient client) throws Exception {
+        var http = new EditorHttp();
+        var old = create.get();
+        var service = editorServer(old);
+        int port;
+        String session;
+        try {
+            service.start();
+            port = service.getPort();
+            String base = "http://127.0.0.1:" + port + "/de2api/ai/conversations";
+            session = base + "/" + http.ok("POST", base, Map.of("scene", "dataset-sql", "editorId", "restart", "resourceId", "11"))
+                    .path("sessionId").asText();
+            try (var editor = Tab.editor(port, client, "writer")) { editor.bind(session, "restart", true); }
+        } finally { service.stop(); service.destroy(); old.destroy(); }
+        var fresh = create.get();
+        service = editorServer(fresh, port);
+        try {
+            service.start();
+            try (var editor = Tab.editor(port, client, "writer")) {
+                var bind = Map.of("subscription", editor.challenge, "editorId", "restart");
+                var reply = http.request("POST", session + "/subscriptions", bind, "writer", null);
+                if (reply.statusCode() != 404 || !reply.body().contains("i18n_ai_editor_ended"))
+                    throw new AssertionError("the restarted origin confirms its lost editor: " + reply.body());
+                for (String scope : List.of("workspace", "proxy")) {
+                    if (http.request("POST", session + "/subscriptions", bind, "writer", scope).statusCode() != 403)
+                        throw new AssertionError("restart cannot identify a lost conversation across " + scope);
+                }
+                editor.bind(session, "different", false);
+            }
+            System.out.println("PASS same endpoint restart distinguishes a lost editor from a changed identity");
+        } finally { service.stop(); service.destroy(); fresh.destroy(); }
+    }
+
+    static void run(AiConversationManage manage, java.util.function.Supplier<AiConversationManage> create, AtomicLong editorMillis,
+                    AtomicBoolean resourceAllowed, List<JsonNode> modelRequests, java.util.concurrent.atomic.AtomicReference<CountDownLatch> release,
+                    java.util.function.Consumer<String> modelMode, java.util.function.IntConsumer timeout) throws Exception {
         var service = editorServer(manage);
         var client = new WebSocketStompClient(new StandardWebSocketClient());
         client.setMessageConverter(new MappingJackson2MessageConverter());
@@ -370,8 +513,12 @@ public final class ConversationSocketRegression {
             }
             String base = "http://127.0.0.1:" + service.getPort() + "/de2api/ai/conversations";
             var http = new EditorHttp();
+            httpFallback(http, service.getPort());
+            restart(create, client);
+            capacity(http, base, service.getPort(), client, editorMillis);
             for (String scene : List.of("dataset-sql", "dataset-calc-field")) {
-                var opening = http.ok("POST", base, Map.of("scene", scene, "resourceId", "11", "editorId", scene));
+                var open = Map.of("scene", scene, "resourceId", "11", "editorId", scene, "openKey", scene);
+                var opening = http.ok("POST", base, open);
                 String session = base + "/" + opening.path("sessionId").asText();
                 var question = Map.of("contextVersion", opening.path("contextVersion").asText(), "text", "offline");
                 var response = http.request("POST", session + "/executions", question, "writer", null);
@@ -383,12 +530,16 @@ public final class ConversationSocketRegression {
                     other.bind(session, scene, false);
                     editor.bind(session, "different-editor", false);
                     editor.bind(session, scene, true);
+                    editorMillis.addAndGet(TimeUnit.MINUTES.toMillis(31));
+                    if (opening.path("expiresAt").asLong(-1) != 0 || !http.ok("POST", base, open).equals(opening))
+                        throw new AssertionError("online editor retains its opening beyond 30 minutes without a fixed expiry");
                     delayed.bind(session, scene, false);
                     var heartbeat = editor.messages.poll(6, TimeUnit.SECONDS);
                     if (heartbeat == null || !heartbeat.path("heartbeat").asBoolean())
                         throw new AssertionError("the bound editor stays connected without an active answer");
                 }
                 http.ok("DELETE", session, null);
+                lifetime(http, base, service.getPort(), client, editorMillis, scene);
             }
             System.out.println("PASS both editors require an authenticated session binding before admission");
             try (var original = Tab.open(service.getPort(), client, "writer");

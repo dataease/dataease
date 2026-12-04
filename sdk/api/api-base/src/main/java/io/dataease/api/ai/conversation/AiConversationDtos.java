@@ -54,6 +54,7 @@ public final class AiConversationDtos {
         public Open(String scene, String resourceId, String editorId, String sql, String openKey) { this(scene, resourceId, editorId, sql, openKey, null); }
         public Open(String scene, String resourceId, String editorId, String sql) { this(scene, resourceId, editorId, sql, null, null); }
     }
+    /** expiresAt is zero for editors whose lifetime follows their WebSocket binding. */
     public record Session(String sessionId, String contextVersion, String scene, String resourceId,
                           String resourceName, String editorId, long expiresAt, String resourceVersion, String draftVersion) {
         public Session(String sessionId, String contextVersion, String scene, String resourceId, String resourceName, String editorId, long expiresAt) {

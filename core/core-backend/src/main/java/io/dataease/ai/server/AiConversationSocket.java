@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.ai.engine.conversation.AiConversationManage;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.api.ai.conversation.AiConversationSubscriptionApi;
+import io.dataease.websocket.factory.DeWebSocketHandlerDecorator;
 import io.dataease.websocket.handler.DeHandshakeInterceptor;
 import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -66,8 +67,10 @@ public class AiConversationSocket implements AiConversationSubscriptionApi {
     }
 
     @SubscribeMapping("/ai/conversation/session")
-    public Map<String, String> subscribeEditor(@Header("simpSessionId") String session,
+    public Map<String, ?> subscribeEditor(@Header("simpSessionId") String session,
             @Header("simpSubscriptionId") String subscription, @Header("simpSessionAttributes") Map<String, Object> attributes) {
+        if (!Boolean.TRUE.equals(attributes.get(DeWebSocketHandlerDecorator.WEBSOCKET_TRANSPORT)))
+            return Map.of("denied", true);
         return subscribe(session, subscription, attributes, true);
     }
 
