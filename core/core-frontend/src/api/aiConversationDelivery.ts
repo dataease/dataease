@@ -6,6 +6,16 @@ import {
   type AiConversationSession
 } from './aiConversation'
 import { subscribeConversationSocket } from '@/websocket/conversation'
+import { isRequestError } from '@/config/axios/error'
+
+// A proxy 404 or a different node cannot confirm what happened to the original editor.
+export function editorSessionFailure(error: unknown) {
+  if (!isRequestError(error)) return
+  const key = 'messageKey' in error ? error.messageKey : undefined
+  const status = error.response?.status
+  if (status === 401 || status === 403 || key === 'i18n_ai_scope_changed') return 'denied'
+  if (status === 404 && key === 'i18n_ai_editor_ended') return 'ended'
+}
 
 // An editor owns a private subscription independently of each answer's delivery.
 export function createEditorConnection(changed?: (online: boolean, error?: unknown) => void) {
@@ -30,7 +40,8 @@ export function createEditorConnection(changed?: (online: boolean, error?: unkno
     finish?.(false)
     pending = undefined
     if (!closed) {
-      timer = window.setTimeout(connect, 2000)
+      if (editorSessionFailure(error)) closed = true
+      else timer = window.setTimeout(connect, 2000)
       changed?.(false, error)
     }
   }

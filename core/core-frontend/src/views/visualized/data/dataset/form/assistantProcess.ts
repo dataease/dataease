@@ -6,6 +6,7 @@ export type ProcessEntry =
       kind: 'tool'
       sequence: number
       tool: AiConversationTool
+      displayedResult?: string
       error?: string
       open?: boolean
     }

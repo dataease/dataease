@@ -65,7 +65,7 @@ export interface AiConversationSession {
   resourceId: string
   resourceName: string
   editorId: string
-  expiresAt: number
+  expiresAt: number // 0 for editor sessions retained by a WebSocket binding.
   resourceVersion: string
   draftVersion: string
 }
@@ -99,7 +99,14 @@ export const openConversation = (value: {
   openKey?: string
   previousSessionId?: string
   previousExecutionId?: string
-}) => data<AiConversationSession>(request.post({ url: '/ai/conversations', data: value }))
+}) =>
+  data<AiConversationSession>(
+    request.post({
+      url: '/ai/conversations',
+      data: value,
+      handleErrorLocally: value.scene !== 'sql'
+    })
+  )
 export const sendConversationTurn = (id: string, contextVersion: string, text: string) =>
   data<AiConversationAnswer>(
     request.post({ url: `/ai/conversations/${id}/turns`, data: { contextVersion, text } })

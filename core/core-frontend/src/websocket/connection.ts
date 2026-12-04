@@ -18,6 +18,7 @@ type SocketOptions = {
   connected: (client: Stomp.Client, userId: string | number) => void
   disconnected?: () => void
   needed?: () => boolean
+  transports?: string[]
   params?: () => Record<string, string>
 }
 
@@ -56,7 +57,9 @@ export function socketConnection(options: SocketOptions) {
     else query.set('token', token)
     let client: Stomp.Client
     try {
-      client = Stomp.over(new SockJS(socketUrl(query)))
+      client = Stomp.over(
+        new SockJS(socketUrl(query), undefined, { transports: options.transports })
+      )
     } catch {
       // The browser can reject a transport before its handshake callbacks are registered.
       return false

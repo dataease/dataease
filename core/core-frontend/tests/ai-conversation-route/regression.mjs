@@ -23,7 +23,8 @@ function load(file, dependencies = {}, globals = {}) {
   return module.exports
 }
 
-function page(baseUrl, desktop = false, allowSocket = () => true) {
+const errors = load('config/axios/error', { '@/hooks/web/useI18n': {} })
+function page(baseUrl, desktop = false, allowSocket = () => true, respond = () => ({ data: {} })) {
   const route = load('config/axios/conversationRoute')
   const requests = []
   const bodies = []
@@ -35,7 +36,7 @@ function page(baseUrl, desktop = false, allowSocket = () => true) {
       service: async config => {
         bodies.push(config.data)
         requests.push(new URL(axios.getUri({ ...config, baseURL: baseUrl + 'de2api' })))
-        return { data: {} }
+        return respond(config)
       }
     }
   })
@@ -52,7 +53,8 @@ function page(baseUrl, desktop = false, allowSocket = () => true) {
     ['app.desktop', desktop]
   ])
   class FakeSockJS {
-    constructor(url) {
+    constructor(url, _protocols, options) {
+      this.transports = options?.transports
       this.url = new URL(url)
       if (!allowSocket(this.url)) throw new Error('transport unavailable')
       this.readyState = 0
@@ -131,7 +133,11 @@ function page(baseUrl, desktop = false, allowSocket = () => true) {
   ).default.install()
   const delivery = load(
     'api/aiConversationDelivery',
-    { './aiConversation': api, '@/websocket/conversation': conversation },
+    {
+      './aiConversation': api,
+      '@/websocket/conversation': conversation,
+      '@/config/axios/error': errors
+    },
     { window: { setTimeout, clearTimeout }, AbortController }
   )
   return {
@@ -282,6 +288,14 @@ test('concurrent editors share only the routed socket until the last subscriber 
   assert.equal(sockets.at(-1).readyState, 3)
 })
 
+test('only the AI socket requires WebSocket when HTTP fallback is available', () => {
+  const { sockets, follow } = page('https://example.invalid/')
+  const answer = follow()
+  assert.equal(sockets[0].transports, undefined)
+  assert.deepEqual(Array.from(sockets[1].transports ?? []), ['websocket'])
+  answer.close()
+})
+
 test('an unavailable routed transport immediately leaves HTTP recovery available', () => {
   const { follow, sockets, tick } = page(
     'https://example.invalid/',
@@ -411,5 +425,55 @@ test('a rejected binding reconnects once and a late rejection cannot remove its 
     assert.equal(sockets.length, 3)
   } finally {
     sql.close()
+  }
+})
+
+test('an unavailable route can reconnect, but a confirmed end or lost access retires only the affected binding', async () => {
+  for (const [status, messageKey] of [
+    [404, 'i18n_ai_editor_ended'],
+    [403, 'i18n_ai_forbidden'],
+    [500, 'i18n_ai_scope_changed']
+  ]) {
+    let failure
+    const { editor, sockets } = page('https://example.invalid/', false, undefined, () => {
+      if (failure) throw failure
+      return { data: {} }
+    })
+    const changes = []
+    const sql = editor((online, error) => changes.push([online, error]))
+    const topic = '/app/ai/conversation/session'
+    const open = key => {
+      const ready = sql.connect()
+      const socket = sockets.at(-1).client
+      socket.accept()
+      socket.deliver(topic, JSON.stringify({ subscription: key }))
+      return ready
+    }
+    try {
+      await open('first')
+      await sql.bind({ sessionId: 's', editorId: 'sql' })
+      sockets.at(-1).client.fail()
+      for (const [code, key] of [
+        [502, 'i18n_ai_execution_route_unavailable'],
+        [404, undefined]
+      ]) {
+        failure = new errors.DataEaseError({ status: code, data: { messageKey: key }, headers: {} })
+        assert.equal(await open('unverified'), false)
+        assert.deepEqual(changes.at(-1), [false, failure])
+      }
+      failure = undefined
+      assert.equal(await open('same-editor'), true)
+      assert.equal(sql.subscription, 'same-editor')
+      sockets.at(-1).client.fail()
+      failure = new errors.DataEaseError({ status, data: { messageKey }, headers: {} })
+      assert.equal(await open('terminal'), false)
+      assert.deepEqual(changes.at(-1), [false, failure])
+      const count = sockets.length
+      const again = sql.connect()
+      assert.equal(sockets.length, count)
+      assert.equal(await again, false)
+    } finally {
+      sql.close()
+    }
   }
 })

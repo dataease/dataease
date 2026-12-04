@@ -101,6 +101,11 @@ export default {
       'Connection lost. Trying to restore the conversation. You cannot send new messages yet.',
     connection_failed_unsent:
       'Unable to connect to the assistant. Your message has not been sent. You can send it when the connection is restored.',
+    session_capacity:
+      'The assistant conversation limit has been reached. Close another conversation and try again.',
+    readonly_history: 'Past conversation · Read only',
+    session_ended:
+      'The conversation has ended. You can still read the history. Sending a message will start a new conversation.',
     history_unavailable: 'Previous messages are no longer available.',
     new_query: 'New query',
     numbered_suggestion: 'Suggestion',
