@@ -3,6 +3,7 @@ package io.dataease.api.ai.audit;
 import org.springframework.web.bind.annotation.*;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
+import java.math.BigInteger;
 import java.util.List;
 
 /** Administrator-only execution audit. Task/result APIs expose their own owner-safe projections. */
@@ -19,7 +20,20 @@ public interface AiAuditApi {
             @JsonSerialize(using = ToStringSerializer.class) Long modelId,
             Long modelRevision, Long credentialRevision, Long settingRevision, String modelIdentifier,
             Long startedAt, Long finishedAt, Long retentionExpiresAt, String status,
-            Boolean incomplete, Long gapCount, Integer lastSequence) { }
+            Boolean incomplete, Long gapCount, Integer lastSequence, Long durationMillis, TokenUsage tokenUsage) { }
+    enum UsageCoverage { COMPLETE, PARTIAL, UNKNOWN }
+    record TokenUsage(UsageCoverage coverage, @JsonSerialize(using = ToStringSerializer.class) BigInteger totalTokens,
+            long modelRequests, long reportedRequests) { }
+    record EntrySearch(Integer page, Integer pageSize) { }
+    record EntryPage(List<EntryMetadata> items, long total, int page, int pageSize, long missingEntries) { }
+    record EntryMetadata(@JsonSerialize(using = ToStringSerializer.class) Long id, Integer sequence, String stepId,
+            @JsonSerialize(using = ToStringSerializer.class) Long previousEntryId, Integer previousSequence, String kind, String toolName,
+            Integer technicalRetries, Integer corrections, String recoveryReason, Long startedAt, Long finishedAt, Long durationMillis,
+            String status, String errorCode, Boolean incomplete, Boolean captureTruncated, Boolean validationFailed,
+            @JsonSerialize(using = ToStringSerializer.class) Long modelId, Long modelRevision, Long credentialRevision,
+            Long settingRevision, String modelIdentifier, TokenUsage tokenUsage) { }
+    record EntryEvidence(String requestBody, String responseBody, String usageJson) { }
+
     record Entry(@JsonSerialize(using = ToStringSerializer.class) Long id, Integer sequence, String stepId, @JsonSerialize(using = ToStringSerializer.class) Long previousEntryId, String kind,
             Integer technicalRetries, Integer corrections, String requestBody, String responseBody,
             String usageJson, Long startedAt, Long finishedAt, String status, String errorCode, Boolean incomplete,
@@ -32,6 +46,12 @@ public interface AiAuditApi {
     @GetMapping Page list(@ModelAttribute Search search);
 
     @GetMapping("/{executionId}/summary") Summary summary(@PathVariable("executionId") String executionId);
+
+    @GetMapping("/{executionId}/entries")
+    EntryPage entries(@PathVariable("executionId") String executionId, @ModelAttribute EntrySearch search);
+
+    @GetMapping("/{executionId}/entries/{entryId}")
+    EntryEvidence evidence(@PathVariable("executionId") String executionId, @PathVariable("entryId") long entryId);
 
     @GetMapping("/{executionId}") Detail get(@PathVariable("executionId") String executionId);
 }

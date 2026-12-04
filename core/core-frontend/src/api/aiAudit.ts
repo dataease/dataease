@@ -31,6 +31,56 @@ export interface AiAuditSummary {
   incomplete: boolean | null
   gapCount: number | null
   lastSequence: number | null
+  durationMillis: number | null
+  tokenUsage: AiAuditTokenUsage
+}
+
+export interface AiAuditTokenUsage {
+  coverage: 'COMPLETE' | 'PARTIAL' | 'UNKNOWN'
+  totalTokens: string | null
+  modelRequests: number
+  reportedRequests: number
+}
+
+export interface AiAuditEntry {
+  id: string
+  sequence: number
+  stepId: string | null
+  previousEntryId: string | null
+  previousSequence: number | null
+  kind: 'MODEL' | 'TOOL'
+  toolName: string | null
+  technicalRetries: number | null
+  corrections: number | null
+  recoveryReason: string | null
+  startedAt: number | null
+  finishedAt: number | null
+  durationMillis: number | null
+  status: string | null
+  errorCode: string | null
+  incomplete: boolean | null
+  captureTruncated: boolean | null
+  validationFailed: boolean | null
+  modelId: string | null
+  modelRevision: number | null
+  credentialRevision: number | null
+  settingRevision: number | null
+  modelIdentifier: string | null
+  tokenUsage: AiAuditTokenUsage | null
+}
+
+export interface AiAuditEntryPage {
+  items: AiAuditEntry[]
+  total: number
+  page: number
+  pageSize: number
+  missingEntries: number
+}
+
+export interface AiAuditEntryEvidence {
+  requestBody: string | null
+  responseBody: string | null
+  usageJson: string | null
 }
 
 export interface AiAuditPage {
@@ -53,6 +103,33 @@ export const listAiAudit = async (params: AiAuditSearch, signal?: AbortSignal) =
 export const getAiAuditSummary = async (executionId: string, signal?: AbortSignal) => {
   const { data } = await request.get<Promise<{ data: AiAuditSummary }>>({
     url: `/ai/audit/${encodeURIComponent(executionId)}/summary`,
+    signal,
+    handleErrorLocally: true
+  })
+  return data
+}
+
+export const listAiAuditEntries = async (
+  executionId: string,
+  params: { page: number; pageSize: number },
+  signal?: AbortSignal
+) => {
+  const { data } = await request.get<Promise<{ data: AiAuditEntryPage }>>({
+    url: `/ai/audit/${encodeURIComponent(executionId)}/entries`,
+    params,
+    signal,
+    handleErrorLocally: true
+  })
+  return data
+}
+
+export const getAiAuditEntryEvidence = async (
+  executionId: string,
+  entryId: string,
+  signal?: AbortSignal
+) => {
+  const { data } = await request.get<Promise<{ data: AiAuditEntryEvidence }>>({
+    url: `/ai/audit/${encodeURIComponent(executionId)}/entries/${encodeURIComponent(entryId)}`,
     signal,
     handleErrorLocally: true
   })

@@ -3,6 +3,7 @@ package io.dataease.ai.audit;
 import io.dataease.ai.dao.entity.*;
 import io.dataease.ai.engine.runtime.AiRecovery;
 import io.dataease.ai.engine.runtime.AiRuntimeManage;
+import io.dataease.ai.engine.runtime.AiToolProtocol;
 import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.support.AiErrors;
 
@@ -35,6 +36,7 @@ public class AiAuditManage {
     private final EntityManager em;
     private final TransactionTemplate tx;
     private final AiAccess access;
+    private final AiAuditEvidence evidence;
     private final AiAuditQuery query;
     private final ObjectMapper json;
     private final Map<String, CoreAiAuditExecution> gaps = new LinkedHashMap<>();
@@ -42,7 +44,8 @@ public class AiAuditManage {
     private final ScheduledExecutorService repair = Executors.newSingleThreadScheduledExecutor(r -> { var t = new Thread(r, "de-ai-audit-gaps"); t.setDaemon(true); return t; });
     public AiAuditManage(EntityManager em, PlatformTransactionManager manager, AiAccess access, ObjectMapper json) {
         this.em = em; this.access = access; this.json = json;
-        this.query = new AiAuditQuery(em, access);
+        this.evidence = new AiAuditEvidence(em, json);
+        this.query = new AiAuditQuery(em, access, evidence);
         tx = new TransactionTemplate(manager); tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         tx.setTimeout(2);
         repair.scheduleWithFixedDelay(this::repairGaps, 5, 5, TimeUnit.SECONDS);
@@ -76,18 +79,18 @@ public class AiAuditManage {
             this.row = row; this.recovery = recovery; retentionMillis = TimeUnit.DAYS.toMillis(retentionDays);
         }
         public Exchange begin(String kind, String request, String secret) {
-            return begin(kind, request, secret, null);
+            return begin(kind, request, secret, null, null);
         }
         public Exchange beginModel(String request, String secret, Runnable dispatch) {
-            return begin("MODEL", request, secret, Objects.requireNonNull(dispatch));
+            return begin("MODEL", request, secret, Objects.requireNonNull(dispatch), null);
         }
         private Exchange prepare(String request, String secret) {
             var entry = new CoreAiAuditEntry();
             var exchange = new Exchange(this, entry, secret);
-            entry.setRequestBody(exchange.clean(request));
+            entry.setRequestBody(exchange.limit(exchange.clean(request)));
             return exchange;
         }
-        private Exchange begin(String kind, String request, String secret, Runnable dispatch) {
+        private Exchange begin(String kind, String request, String secret, Runnable dispatch, String toolName) {
             // A stopped request can finish while its model payload is still being redacted.
             var prepared = dispatch == null ? null : prepare(request, secret);
             lock.lock();
@@ -99,6 +102,8 @@ public class AiAuditManage {
                 var p = recovery == null ? null : recovery.progress();
                 String step = p == null || p.stepId() == null ? UUID.randomUUID().toString() : p.stepId();
                 entry.setStepId(step); entry.setKind(kind);
+                entry.setToolName(bounded(row, toolName, 128));
+                entry.setRecoveryReason(p == null ? null : p.reason());
                 entry.setTechnicalRetries(p == null ? 0 : p.technicalRetries()); entry.setCorrections(p == null ? 0 : p.corrections());
                 entry.setModelId(row.getModelId()); entry.setModelRevision(row.getModelRevision()); entry.setCredentialRevision(row.getCredentialRevision());
                 entry.setSettingRevision(row.getSettingRevision()); entry.setModelIdentifier(row.getModelIdentifier());
@@ -128,8 +133,13 @@ public class AiAuditManage {
             String payload;
             try { payload = json.writeValueAsString(Map.of("callId", callId, "name", name, "arguments", arguments)); }
             catch (IOException invalid) { payload = "{\"capture\":\"unavailable\"}"; }
-            var exchange = begin("TOOL", payload, null); boolean success = false; String code = null;
-            try { T result = work.get(); exchange.output(String.valueOf(result)); success = true; return result; }
+            var exchange = begin("TOOL", payload, null, null, name); boolean success = false; String code = null;
+            try {
+                T result = work.get();
+                String output = String.valueOf(result);
+                exchange.entry.setValidationFailed(AiToolProtocol.invalidResult(output));
+                exchange.output(output); success = true; return result;
+            }
             catch (RuntimeException failure) { code = safeCode(failure); throw failure; }
             finally { exchange.finish(success, code); }
         }
@@ -216,9 +226,14 @@ public class AiAuditManage {
                 @Override public int read(byte[] bytes, int offset, int length) throws IOException { int count = in.read(bytes, offset, length); if (count > 0) Exchange.this.bytes(bytes, offset, count); return count; }
             };
         }
+        private String limit(String text) {
+            if (text == null || text.length() <= MAX_BODY) return text;
+            truncated = true;
+            int end = Character.isHighSurrogate(text.charAt(MAX_BODY - 1)) ? MAX_BODY - 1 : MAX_BODY;
+            return text.substring(0, end);
+        }
         public void output(String text) {
-            if (text.length() > MAX_BODY) { text = text.substring(0, MAX_BODY); truncated = true; }
-            byte[] bytes = text.getBytes(StandardCharsets.UTF_8); bytes(bytes, 0, bytes.length);
+            byte[] bytes = limit(text).getBytes(StandardCharsets.UTF_8); bytes(bytes, 0, bytes.length);
         }
         public void finish(boolean success, String code) {
             if (startedWrite != null) startedWrite.join();
@@ -226,8 +241,10 @@ public class AiAuditManage {
             try {
                 synchronized (this) {
                     if (ended) return; ended = true;
-                    String body = clean(response.toString(StandardCharsets.UTF_8)); response.reset(); secret = null;
-                    entry.setResponseBody(body); entry.setUsageJson(usage(body)); entry.setFinishedAt(System.currentTimeMillis());
+                    String body = limit(clean(response.toString(StandardCharsets.UTF_8))); response.reset(); secret = null;
+                    entry.setResponseBody(body); entry.setFinishedAt(System.currentTimeMillis());
+                    entry.setCaptureTruncated(truncated);
+                    if ("MODEL".equals(entry.getKind())) entry.setUsageJson(usage(body));
                     entry.setStatus(success ? "SUCCEEDED" : "cancelled".equals(code) ? "CANCELLED" : "FAILED"); entry.setErrorCode(code);
                     entry.setIncomplete(!success || truncated || redacted);
                 }
@@ -262,7 +279,8 @@ public class AiAuditManage {
     private String usage(String body) {
         if (body == null || body.isEmpty()) return null;
         try {
-            var root = json.readTree(body); if (root != null && root.path("usage").isObject()) return root.path("usage").toString();
+            String report = usageReport(body);
+            if (report != null) return report;
         } catch (IOException ignored) { }
         String found = null;
         // Parse framed payloads only at the completed request boundary, never in the character hot path.
@@ -270,12 +288,22 @@ public class AiAuditManage {
         for (String line : body.split("\\r\\n|\\r|\\n")) {
             if (line.startsWith("data:")) { if (!data.isEmpty()) data.append('\n'); data.append(line.substring(5).stripLeading()); }
             else if (line.isEmpty() && !data.isEmpty()) {
-                try { var root = json.readTree(data.toString()); if (root != null && root.path("usage").isObject()) found = root.path("usage").toString(); }
+                try { String report = usageReport(data.toString()); if (report != null) found = report; }
                 catch (IOException ignored) { }
                 data.setLength(0);
             }
         }
-        return found != null && found.length() <= 4000 ? found : null;
+        if (!data.isEmpty()) {
+            try { String report = usageReport(data.toString()); if (report != null) found = report; }
+            catch (IOException ignored) { }
+        }
+        return found;
+    }
+    private String usageReport(String body) throws IOException {
+        var root = json.readTree(body);
+        if (root == null || !root.path("usage").isObject()) return null;
+        String usage = root.path("usage").toString();
+        return usage.length() <= 4000 ? usage : null;
     }
     private static String safeCode(Throwable failure) {
         return failure instanceof AiErrors.Failure known ? known.safeCode() : "upstream_failed";
@@ -342,7 +370,15 @@ public class AiAuditManage {
     }
 
     public Summary summary(String executionId) {
-        return withExecution(executionId, AiAuditQuery::summary);
+        return withExecution(executionId, row -> AiAuditQuery.summary(row, evidence.usage(List.of(row)).get(row.getId())));
+    }
+
+    public EntryPage entries(String executionId, EntrySearch search) {
+        return withExecution(executionId, row -> evidence.entries(row, search));
+    }
+
+    public EntryEvidence evidence(String executionId, long entryId) {
+        return withExecution(executionId, row -> evidence.evidence(row.getId(), entryId));
     }
 
     public Detail get(String executionId) {
