@@ -17,7 +17,9 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 @Tag(name = "内部资源交互")
 @ApiSupport(order = 998)
@@ -27,6 +29,22 @@ public interface InteractiveAuthApi {
     /** Internal target authorization, deliberately unmapped. Old extensions and null/AOP returns deny. */
     default Boolean checkAiAuditAccess(Long actorId, Long currentOrganizationId, Long proxyOrganizationId, Long auditOrganizationId) {
         return Boolean.FALSE;
+    }
+
+    /** Internal intersection with caller-supplied audit scopes, where null identifies global records. */
+    default Set<Long> aiAuditOrganizations(Long actorId, Long currentOrganizationId, Long proxyOrganizationId,
+            Set<Long> candidates) {
+        var allowed = new HashSet<Long>();
+        for (Long candidate : candidates) {
+            try {
+                if (Boolean.TRUE.equals(checkAiAuditAccess(actorId, currentOrganizationId, proxyOrganizationId, candidate))) {
+                    allowed.add(candidate);
+                }
+            } catch (RuntimeException unavailable) {
+                // An old provider's failed target check grants no access to that target.
+            }
+        }
+        return allowed;
     }
 
     /** Explicit internal AI authorization. Missing capabilities and intercepted null results deny. */

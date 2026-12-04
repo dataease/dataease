@@ -19,6 +19,8 @@ import jakarta.persistence.criteria.Root;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -30,6 +32,8 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 final class AiAuditQuery {
+    record ScopedPage(Page page, Set<Long> organizations) { }
+
     private static final long DEFAULT_RANGE = Duration.ofDays(7).toMillis();
     private static final int DEFAULT_PAGE_SIZE = 20;
     private static final int MAX_PAGE_SIZE = 100;
@@ -54,11 +58,11 @@ final class AiAuditQuery {
         this.evidence = evidence;
     }
 
-    Page list(AiAccess.Identity identity, Search search) {
-        access.audit(identity, identity.organization());
+    ScopedPage list(AiAccess.Identity identity, Search search) {
+        access.verify(identity, false);
         var window = Window.of(search);
         var cb = em.getCriteriaBuilder();
-        var organizations = allowedOrganizations(identity, window, cb);
+        var organizations = access.auditOrganizations(identity, recordedOrganizations(identity, window, cb));
         Function<Root<CoreAiAuditExecution>, Predicate> visible = row ->
                 cb.and(retainedInWindow(cb, row, window), scope(cb, row, organizations));
         var filters = Filters.of(search);
@@ -109,28 +113,16 @@ final class AiAuditQuery {
         var usage = evidence.usage(rows);
         var items = rows.stream().map(row -> summary(row, actorNames, organizationNames, resourceNames, usage.get(row.getId()))).toList();
 
-        // Recheck the full scope because the response contains totals and options beyond this page.
-        access.audit(identity, identity.organization());
-        organizations.forEach(organization -> access.audit(identity, organization));
-        return new Page(items, total, window.page(), window.pageSize(), options);
+        return new ScopedPage(new Page(items, total, window.page(), window.pageSize(), options), organizations);
     }
 
-    private List<Long> allowedOrganizations(AiAccess.Identity identity, Window window, CriteriaBuilder cb) {
-        if (!identity.deployment().organizations()) return java.util.Collections.singletonList(null);
+    private Set<Long> recordedOrganizations(AiAccess.Identity identity, Window window, CriteriaBuilder cb) {
+        if (!identity.deployment().organizations()) return Collections.singleton(null);
 
         var query = cb.createQuery(Long.class);
         var row = query.from(CoreAiAuditExecution.class);
         query.select(row.get("organizationId")).distinct(true).where(retainedInWindow(cb, row, window));
-        var allowed = new ArrayList<Long>();
-        for (Long organization : em.createQuery(query).getResultList()) {
-            try {
-                access.audit(identity, organization);
-                allowed.add(organization);
-            } catch (AiErrors.Failure denied) {
-                if (!"forbidden".equals(denied.safeCode())) throw denied;
-            }
-        }
-        return allowed;
+        return new HashSet<>(em.createQuery(query).getResultList());
     }
 
     private FilterOptions options(CriteriaBuilder cb, Function<Root<CoreAiAuditExecution>, Predicate> visible,
@@ -189,7 +181,7 @@ final class AiAuditQuery {
         return cb.coalesce(row.get("startedAt"), row.get("finishedAt"));
     }
 
-    private static Predicate scope(CriteriaBuilder cb, Root<CoreAiAuditExecution> row, List<Long> organizations) {
+    private static Predicate scope(CriteriaBuilder cb, Root<CoreAiAuditExecution> row, Set<Long> organizations) {
         Path<Long> organization = row.get("organizationId");
         var ids = organizations.stream().filter(Objects::nonNull).toList();
         var scope = in(cb, organization, ids);
@@ -272,7 +264,7 @@ final class AiAuditQuery {
         return names == null ? Map.of() : names.actors(identity, ids);
     }
 
-    private Map<Long, String> organizationNames(AiAccess.Identity identity, List<Long> ids) {
+    private Map<Long, String> organizationNames(AiAccess.Identity identity, Set<Long> ids) {
         return names == null ? Map.of() : names.organizations(identity,
                 ids.stream().filter(Objects::nonNull).collect(Collectors.toSet()));
     }
@@ -283,7 +275,7 @@ final class AiAuditQuery {
 
     Summary namedSummary(AiAccess.Identity identity, CoreAiAuditExecution row) {
         var rows = List.of(row);
-        var organizations = java.util.Collections.singletonList(row.getOrganizationId());
+        var organizations = Collections.singleton(row.getOrganizationId());
         return summary(row, actors(identity, ids(rows, CoreAiAuditExecution::getActorId)),
                 organizationNames(identity, organizations),
                 resources(ids(rows, AiAuditQuery::resourceId)), evidence.usage(rows).get(row.getId()));

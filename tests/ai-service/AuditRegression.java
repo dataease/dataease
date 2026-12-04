@@ -42,6 +42,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 /** Real public dialogue/model HTTP and isolated audit observations; synthetic business resource. */
 public final class AuditRegression {
+    private record AuditScopeCheck(Set<Long> candidates, Object transaction) { }
+
     public static void run(AiConfigurationManage configuration, CoreAiOrgPolicyRepository policies, AiSecrets keys,
             AiAdmission admission, AiAccess access, EntityManager em, PlatformTransactionManager manager,
             JdbcTemplate jdbc, EntityManagerFactory factory) throws Exception {
@@ -123,8 +125,26 @@ public final class AuditRegression {
             var readRevoked = new java.util.concurrent.atomic.AtomicBoolean();
             var checkedTarget = new java.util.concurrent.atomic.AtomicReference<Long>();
             var restriction = new java.util.concurrent.atomic.AtomicReference<Set<Long>>();
+            var checkedScopes = new ArrayList<AuditScopeCheck>();
+            var afterScope = new java.util.concurrent.atomic.AtomicReference<Runnable>();
             var auth = (io.dataease.api.permissions.auth.api.InteractiveAuthApi) java.lang.reflect.Proxy.newProxyInstance(AuditRegression.class.getClassLoader(),
                     new Class[]{io.dataease.api.permissions.auth.api.InteractiveAuthApi.class}, (proxy, method, args) -> {
+                        if (method.getName().equals("aiAuditOrganizations")) {
+                            var candidates = new HashSet<Long>();
+                            var allowed = new HashSet<Long>();
+                            for (var scope : (Set<?>) args[3]) {
+                                Long target = (Long) scope;
+                                candidates.add(target);
+                                if (restriction.get() != null && target != null ? restriction.get().contains(target) : decision.get()) {
+                                    allowed.add(target);
+                                }
+                            }
+                            checkedScopes.add(new AuditScopeCheck(candidates,
+                                    org.springframework.transaction.support.TransactionSynchronizationManager.getResource(factory)));
+                            var revoke = afterScope.getAndSet(null);
+                            if (revoke != null) revoke.run();
+                            return allowed;
+                        }
                         if (method.getName().equals("checkAiAuditAccess")) {
                             Long target = (Long) args[3];
                             checkedTarget.set(target);
@@ -461,6 +481,7 @@ public final class AuditRegression {
 
             verifySynchronousDiagnostic(mvc, json);
             verifyAuditPage(mvc, json, jdbc, decision, restriction, readRevoked);
+            verifyBulkAuditScope(mvc, json, jdbc, restriction, checkedScopes, afterScope);
             verifyEvidencePages(mvc, json, jdbc, restriction);
             try {
                 verifyBackgroundDiagnostics(mvc, json, mode, tasks, jdbc,
@@ -610,6 +631,38 @@ public final class AuditRegression {
         decision.set(true);
         restriction.set(null);
         System.out.println("PASS AI audit dates, stable pagination, scope, revocation and retention through HTTP");
+    }
+
+    private static void verifyBulkAuditScope(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
+            JdbcTemplate jdbc, java.util.concurrent.atomic.AtomicReference<Set<Long>> restriction,
+            List<AuditScopeCheck> checkedScopes, java.util.concurrent.atomic.AtomicReference<Runnable> afterScope) throws Exception {
+        long now = System.currentTimeMillis();
+        long start = now - java.time.Duration.ofDays(20).toMillis();
+        insertExecution(jdbc, "audit-bulk-allowed", 29L, start, now + 60_000);
+        insertExecution(jdbc, "audit-bulk-global", null, start, now + 60_000);
+        for (long organization = 1000; organization < 1600; organization++) {
+            insertExecution(jdbc, "audit-bulk-" + organization, organization, start, now + 60_000);
+        }
+        restriction.set(Set.of(29L));
+        var request = get("/ai/audit").param("startedFrom", String.valueOf(start))
+                .param("startedBefore", String.valueOf(start + 1)).param("pageSize", "1")
+                .header("X-DE-Error-Contract", "2");
+        checkedScopes.clear();
+        var response = json.readTree(mvc.perform(request).andReturn().getResponse().getContentAsString());
+        if (checkedScopes.size() != 2 || checkedScopes.getFirst().candidates().size() != 602
+                || !checkedScopes.getLast().candidates().equals(new HashSet<>(Arrays.asList(null, 29L)))
+                || checkedScopes.getFirst().transaction() == null || checkedScopes.getLast().transaction() == null
+                || checkedScopes.getFirst().transaction() == checkedScopes.getLast().transaction()
+                || response.path("total").asLong(-1) != 2 || response.path("items").size() != 1
+                || !response.at("/options/organizations").findValuesAsText("id").equals(List.of("29", "global"))) {
+            throw new AssertionError("List must use one bulk scope for rows, options and total, then recheck it: " + response);
+        }
+        afterScope.set(() -> restriction.set(Set.of()));
+        if (mvc.perform(request).andReturn().getResponse().getStatus() != 403) {
+            throw new AssertionError("Revocation before the final scope check must deny the full response");
+        }
+        restriction.set(null);
+        System.out.println("PASS AI audit list and options use one bulk decision and one fresh recheck across 602 candidates");
     }
     private static void verifySynchronousDiagnostic(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json) throws Exception {
         var opened = mvc.perform(post("/ai/conversations").contentType("application/json")
