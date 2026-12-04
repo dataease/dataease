@@ -192,8 +192,10 @@ public class AiDatasourceMetadataScenes {
 
     private void runRelations(Long datasourceId, List<String> selectedTables, AiBusinessTaskScene.Execution execution) {
         var snapshot = relationMetadata(datasourceId, selectedTables);
-        var answer = generate(execution, AiDatasourceMetadataPrompts.RELATIONS, snapshot.values(), RelationSuggestions.class);
-        if (answer.relations() == null || answer.relations().size() > 100) throw AiErrors.error("invalid");
+        var answer = generate(execution, AiDatasourceMetadataPrompts.RELATIONS, snapshot.values(), RelationSuggestions.class, result -> {
+            if (result.relations() == null || result.relations().size() > 100) throw AiErrors.error("invalid");
+            return result;
+        });
         execution.check();
         var current = relationMetadata(datasourceId, selectedTables);
         var candidates = answer.relations().stream().filter(candidate -> valid(candidate, snapshot, current))
@@ -246,7 +248,7 @@ public class AiDatasourceMetadataScenes {
                     continue;
                 }
                 var answer = generate(execution, AiDatasourceMetadataPrompts.SEMANTICS, new SemanticInput(snapshot, new TableTarget(description), fields),
-                        SemanticSuggestion.class);
+                        SemanticSuggestion.class, java.util.function.UnaryOperator.identity());
                 var targets = fields.stream().collect(Collectors.toMap(FieldTarget::fieldName, target -> target));
                 var scopedFields = answer.fields() == null ? List.<FieldSuggestion>of()
                         : answer.fields().stream().filter(field -> field != null && targets.containsKey(field.fieldName()))
@@ -280,23 +282,31 @@ public class AiDatasourceMetadataScenes {
         }
     }
 
-    private <T> T generate(AiBusinessTaskScene.Execution execution, String instructions, Object input, Class<T> type) {
+    private <T> T generate(AiBusinessTaskScene.Execution execution, String instructions, Object input, Class<T> type,
+                           java.util.function.UnaryOperator<T> validate) {
+        String data;
         try {
-            String data = json.writeValueAsString(input);
-            var options = new OpenAiChatOptions();
-            options.setResponseFormat(ResponseFormat.builder().type(ResponseFormat.Type.JSON_OBJECT).build());
-            var prompt = new Prompt(List.of(new SystemMessage(instructions), new UserMessage(data)), options);
-            String output = execution.call(prompt).strip();
-            if (output.startsWith("```json") && output.endsWith("```")) {
-                output = output.substring(7, output.length() - 3).strip();
-            }
-            T result = json.readerFor(type).with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-                    .readValue(output);
-            if (result == null) throw AiErrors.error("invalid");
-            return result;
+            data = json.writeValueAsString(input);
         } catch (java.io.IOException invalid) {
             throw AiErrors.error("invalid");
         }
+        var options = new OpenAiChatOptions();
+        options.setResponseFormat(ResponseFormat.builder().type(ResponseFormat.Type.JSON_OBJECT).build());
+        var prompt = new Prompt(List.of(new SystemMessage(instructions), new UserMessage(data)), options);
+        return execution.call(prompt, text -> {
+            String output = text.strip();
+            if (output.startsWith("```json") && output.endsWith("```")) {
+                output = output.substring(7, output.length() - 3).strip();
+            }
+            try {
+                T result = json.readerFor(type).with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                        .readValue(output);
+                if (result == null) throw AiErrors.error("invalid");
+                return validate.apply(result);
+            } catch (java.io.IOException invalid) {
+                throw AiErrors.error("invalid");
+            }
+        });
     }
 
     private String version(io.dataease.dao.auto.entity.CoreDatasource source) {

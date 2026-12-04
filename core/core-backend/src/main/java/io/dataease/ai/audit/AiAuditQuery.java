@@ -1,5 +1,6 @@
 package io.dataease.ai.audit;
 
+import io.dataease.ai.dao.entity.CoreAiAuditEntry;
 import io.dataease.ai.dao.entity.CoreAiAuditExecution;
 import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.support.AiErrors;
@@ -11,6 +12,7 @@ import io.dataease.api.ai.audit.AiAuditApi.Summary;
 import io.dataease.api.ai.audit.AiAuditApi.TokenUsage;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Order;
 import jakarta.persistence.criteria.Path;
@@ -28,6 +30,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -38,6 +41,8 @@ final class AiAuditQuery {
     private static final int DEFAULT_PAGE_SIZE = 20;
     private static final int MAX_PAGE_SIZE = 100;
     private static final int IN_BATCH = 500;
+    // Leave room for the window, fixed predicates and Hibernate's optional IN padding.
+    private static final int SQL_ID_BUDGET = 1000;
     private static final String GLOBAL = "global";
     // Only these trusted capability/scene pairs have a recorded datasource selection.
     private static final Map<String, List<String>> DATASOURCE_SCENES = Map.of(
@@ -63,16 +68,15 @@ final class AiAuditQuery {
         var window = Window.of(search);
         var cb = em.getCriteriaBuilder();
         var organizations = access.auditOrganizations(identity, recordedOrganizations(identity, window, cb));
-        Function<Root<CoreAiAuditExecution>, Predicate> visible = row ->
-                cb.and(retainedInWindow(cb, row, window), scope(cb, row, organizations));
+        var partitions = partitions(organizations);
         var filters = Filters.of(search);
-        Function<Root<CoreAiAuditExecution>, Predicate> selected = row ->
-                cb.and(visible.apply(row), selected(cb, row, filters));
+        BiFunction<CriteriaQuery<?>, Root<CoreAiAuditExecution>, Predicate> selected = (query, row) ->
+                cb.and(retainedInWindow(cb, row, window), selected(cb, query, row, filters));
 
         Set<Long> actorMatches = null;
         Map<Long, AiAuditNames.Actor> actors = Map.of();
         if (filters.actorName() != null || filters.actorAccount() != null) {
-            actors = actors(identity, distinct(Long.class, row -> row.get("actorId"), selected));
+            actors = actors(identity, distinct(Long.class, row -> row.get("actorId"), partitions, selected));
             actorMatches = actors.entrySet().stream()
                     .filter(e -> matches(e.getValue().name(), filters.actorName())
                             && matches(e.getValue().account(), filters.actorAccount()))
@@ -80,40 +84,97 @@ final class AiAuditQuery {
         }
 
         var matchedActors = actorMatches;
-        Function<Root<CoreAiAuditExecution>, Predicate> withActors = row -> matchedActors == null
-                ? selected.apply(row) : cb.and(selected.apply(row), in(cb, row.get("actorId"), matchedActors));
         Set<String> resourceMatches = null;
         Map<String, String> resources = Map.of();
         if (filters.resourceName() != null) {
-            resources = resources(distinct(String.class, row -> resourceId(cb, row), withActors));
+            var resourceScope = selected;
+            if (matchedActors != null && size(matchedActors) + size(organizations) <= SQL_ID_BUDGET) {
+                resourceScope = (query, row) -> cb.and(selected.apply(query, row), in(cb, row.get("actorId"), matchedActors));
+            }
+            resources = resources(distinct(String.class, row -> resourceId(cb, row), partitions, resourceScope));
             resourceMatches = resources.entrySet().stream().filter(e -> matches(e.getValue(), filters.resourceName()))
                     .map(Map.Entry::getKey).collect(Collectors.toSet());
         }
 
-        var matchedResources = resourceMatches;
-        Function<Root<CoreAiAuditExecution>, Predicate> matched = row -> matchedResources == null
-                ? withActors.apply(row) : cb.and(withActors.apply(row), in(cb, resourceId(cb, row), matchedResources));
-        var count = cb.createQuery(Long.class);
-        var counted = count.from(CoreAiAuditExecution.class);
-        count.select(cb.count(counted)).where(matched.apply(counted));
-        long total = em.createQuery(count).getSingleResult();
-
-        List<CoreAiAuditExecution> rows = List.of();
-        if (window.offset() < total) {
-            var query = cb.createQuery(CoreAiAuditExecution.class);
-            var row = query.from(CoreAiAuditExecution.class);
-            query.select(row).where(matched.apply(row)).orderBy(order(cb, row, filters));
-            rows = em.createQuery(query).setFirstResult(window.offset()).setMaxResults(window.pageSize()).getResultList();
-        }
+        var matches = new NameMatches(actorMatches, resourceMatches);
+        var page = matches.empty() || organizations.isEmpty() ? new Results(List.of(), 0)
+                : size(organizations) + size(actorMatches) + size(resourceMatches) <= SQL_ID_BUDGET
+                    ? pageInDatabase(cb, window, filters, selected, organizations, matches)
+                    : scanPage(cb, window, filters, selected, organizations, matches);
+        var rows = page.rows();
 
         var organizationNames = organizationNames(identity, organizations);
-        var options = options(cb, visible, organizationNames, identity.deployment().organizations());
+        var options = options(cb, window, partitions, organizationNames, identity.deployment().organizations());
         var actorNames = actorMatches == null ? actors(identity, ids(rows, CoreAiAuditExecution::getActorId)) : actors;
         var resourceNames = resourceMatches == null ? resources(ids(rows, AiAuditQuery::resourceId)) : resources;
         var usage = evidence.usage(rows);
         var items = rows.stream().map(row -> summary(row, actorNames, organizationNames, resourceNames, usage.get(row.getId()))).toList();
 
-        return new ScopedPage(new Page(items, total, window.page(), window.pageSize(), options), organizations);
+        return new ScopedPage(new Page(items, page.total(), window.page(), window.pageSize(), options), organizations);
+    }
+
+    private record NameMatches(Set<Long> actors, Set<String> resources) {
+        boolean empty() {
+            return actors != null && actors.isEmpty() || resources != null && resources.isEmpty();
+        }
+    }
+
+    private record Results(List<CoreAiAuditExecution> rows, long total) { }
+
+    private Results pageInDatabase(CriteriaBuilder cb, Window window, Filters filters,
+            BiFunction<CriteriaQuery<?>, Root<CoreAiAuditExecution>, Predicate> selected,
+            Set<Long> organizations, NameMatches names) {
+        BiFunction<CriteriaQuery<?>, Root<CoreAiAuditExecution>, Predicate> matched = (query, row) -> {
+            var predicate = cb.and(selected.apply(query, row), scope(cb, row, organizations));
+            if (names.actors() != null) predicate = cb.and(predicate, in(cb, row.get("actorId"), names.actors()));
+            if (names.resources() != null) predicate = cb.and(predicate, in(cb, resourceId(cb, row), names.resources()));
+            return predicate;
+        };
+        var count = cb.createQuery(Long.class);
+        var counted = count.from(CoreAiAuditExecution.class);
+        count.select(cb.count(counted)).where(matched.apply(count, counted));
+        long total = em.createQuery(count).getSingleResult();
+
+        if (window.offset() >= total) return new Results(List.of(), total);
+        var query = cb.createQuery(CoreAiAuditExecution.class);
+        var row = query.from(CoreAiAuditExecution.class);
+        query.select(row).where(matched.apply(query, row)).orderBy(order(cb, row, filters));
+        return new Results(em.createQuery(query).setFirstResult(window.offset()).setMaxResults(window.pageSize()).getResultList(), total);
+    }
+
+    private Results scanPage(CriteriaBuilder cb, Window window, Filters filters,
+            BiFunction<CriteriaQuery<?>, Root<CoreAiAuditExecution>, Predicate> selected,
+            Set<Long> organizations, NameMatches names) {
+        var scan = cb.createTupleQuery();
+        var candidate = scan.from(CoreAiAuditExecution.class);
+        var predicate = selected.apply(scan, candidate);
+        if (organizations.size() <= SQL_ID_BUDGET) predicate = cb.and(predicate, scope(cb, candidate, organizations));
+        scan.multiselect(candidate.get("id"), candidate.get("organizationId"), candidate.get("actorId"),
+                        names.resources() == null ? cb.nullLiteral(String.class) : resourceId(cb, candidate))
+                .where(predicate).orderBy(order(cb, candidate, filters));
+
+        var pageIds = new ArrayList<String>();
+        long total = 0;
+        // Scalar results keep the persistence context bounded and retain the database's exact sort order.
+        try (var stream = em.createQuery(scan).setHint("org.hibernate.fetchSize", IN_BATCH).getResultStream()) {
+            var rows = stream.iterator();
+            while (rows.hasNext()) {
+                var row = rows.next();
+                if (!organizations.contains(row.get(1, Long.class))
+                        || names.actors() != null && !names.actors().contains(row.get(2, Long.class))
+                        || names.resources() != null && !names.resources().contains(row.get(3, String.class))) continue;
+                if (total >= window.offset() && pageIds.size() < window.pageSize()) pageIds.add(row.get(0, String.class));
+                total++;
+            }
+        }
+
+        if (pageIds.isEmpty()) return new Results(List.of(), total);
+        var query = cb.createQuery(CoreAiAuditExecution.class);
+        var row = query.from(CoreAiAuditExecution.class);
+        query.select(row).where(selected.apply(query, row), row.get("id").in(pageIds)).orderBy(order(cb, row, filters));
+        var rows = em.createQuery(query).getResultList().stream()
+                .filter(execution -> organizations.contains(execution.getOrganizationId())).toList();
+        return new Results(rows, total);
     }
 
     private Set<Long> recordedOrganizations(AiAccess.Identity identity, Window window, CriteriaBuilder cb) {
@@ -125,47 +186,64 @@ final class AiAuditQuery {
         return new HashSet<>(em.createQuery(query).getResultList());
     }
 
-    private FilterOptions options(CriteriaBuilder cb, Function<Root<CoreAiAuditExecution>, Predicate> visible,
+    private FilterOptions options(CriteriaBuilder cb, Window window, List<Set<Long>> partitions,
             Map<Long, String> organizationNames, boolean workspaces) {
-        var query = cb.createTupleQuery();
-        var row = query.from(CoreAiAuditExecution.class);
-        query.multiselect(row.get("organizationId"), feature(cb, row), row.get("modelId"),
-                row.get("modelIdentifier"), row.get("status")).distinct(true).where(visible.apply(row));
         var organizations = new TreeMap<String, Option>();
         var models = new TreeMap<String, Option>();
         var features = new TreeSet<String>();
         var statuses = new TreeSet<String>();
-        for (var option : em.createQuery(query).getResultList()) {
-            var organization = option.get(0, Long.class);
-            if (workspaces) {
-                var id = Objects.toString(organization, GLOBAL);
-                organizations.putIfAbsent(id, new Option(id, lookup(organizationNames, organization)));
+        for (var partition : partitions) {
+            var query = cb.createTupleQuery();
+            var row = query.from(CoreAiAuditExecution.class);
+            query.multiselect(row.get("organizationId"), feature(cb, row), row.get("modelId"),
+                    row.get("modelIdentifier"), row.get("status")).distinct(true)
+                    .where(retainedInWindow(cb, row, window), scope(cb, row, partition));
+            for (var option : em.createQuery(query).getResultList()) {
+                var organization = option.get(0, Long.class);
+                if (workspaces) {
+                    var id = Objects.toString(organization, GLOBAL);
+                    organizations.putIfAbsent(id, new Option(id, lookup(organizationNames, organization)));
+                }
+                var feature = option.get(1, String.class);
+                if (feature != null) features.add(feature);
+                addModel(models, option.get(2, Long.class), option.get(3, String.class));
+                var status = option.get(4, String.class);
+                if (status != null) statuses.add(status);
             }
-            var feature = option.get(1, String.class);
-            if (feature != null) features.add(feature);
-            var modelId = option.get(2, Long.class);
-            var identifier = option.get(3, String.class);
-            if (modelId != null) {
-                var model = new Option(modelId.toString(), identifier);
-                models.merge(model.id(), model, (first, second) ->
-                        first.label() == null || second.label() != null && second.label().compareTo(first.label()) < 0
-                                ? second : first);
+            var modelQuery = cb.createTupleQuery();
+            var execution = modelQuery.from(CoreAiAuditExecution.class);
+            var step = modelQuery.from(CoreAiAuditEntry.class);
+            modelQuery.multiselect(step.get("modelId"), step.get("modelIdentifier")).distinct(true)
+                    .where(retainedInWindow(cb, execution, window), scope(cb, execution, partition),
+                            modelStep(cb, step, execution), cb.isNotNull(step.get("modelId")));
+            for (var model : em.createQuery(modelQuery).getResultList()) {
+                addModel(models, model.get(0, Long.class), model.get(1, String.class));
             }
-            var status = option.get(4, String.class);
-            if (status != null) statuses.add(status);
         }
         return new FilterOptions(List.copyOf(organizations.values()), List.copyOf(features),
                 List.copyOf(models.values()), List.copyOf(statuses));
     }
 
+    private static void addModel(Map<String, Option> models, Long modelId, String identifier) {
+        if (modelId == null) return;
+        var model = new Option(modelId.toString(), identifier);
+        models.merge(model.id(), model, (first, second) ->
+                first.label() == null || second.label() != null && second.label().compareTo(first.label()) < 0
+                        ? second : first);
+    }
+
     private <T> Set<T> distinct(Class<T> type, Function<Root<CoreAiAuditExecution>, Expression<T>> field,
-            Function<Root<CoreAiAuditExecution>, Predicate> scope) {
+            List<Set<Long>> partitions, BiFunction<CriteriaQuery<?>, Root<CoreAiAuditExecution>, Predicate> selected) {
         var cb = em.getCriteriaBuilder();
-        var query = cb.createQuery(type);
-        var row = query.from(CoreAiAuditExecution.class);
-        var value = field.apply(row);
-        query.select(value).distinct(true).where(scope.apply(row), cb.isNotNull(value));
-        return Set.copyOf(em.createQuery(query).getResultList());
+        var found = new HashSet<T>();
+        for (var partition : partitions) {
+            var query = cb.createQuery(type);
+            var row = query.from(CoreAiAuditExecution.class);
+            var value = field.apply(row);
+            query.select(value).distinct(true).where(selected.apply(query, row), scope(cb, row, partition), cb.isNotNull(value));
+            found.addAll(em.createQuery(query).getResultList());
+        }
+        return found;
     }
 
     private static Predicate retainedInWindow(CriteriaBuilder cb, Root<CoreAiAuditExecution> row, Window window) {
@@ -197,14 +275,38 @@ final class AiAuditQuery {
         return cb.or(clauses.toArray(Predicate[]::new));
     }
 
-    private static Predicate selected(CriteriaBuilder cb, Root<CoreAiAuditExecution> row, Filters f) {
+    private static int size(Set<?> ids) {
+        return ids == null ? 0 : ids.size();
+    }
+
+    private static List<Set<Long>> partitions(Set<Long> organizations) {
+        if (organizations.isEmpty()) return List.of();
+        if (organizations.size() <= SQL_ID_BUDGET) return List.of(organizations);
+        var values = new ArrayList<>(organizations);
+        var partitions = new ArrayList<Set<Long>>();
+        for (int i = 0; i < values.size(); i += SQL_ID_BUDGET) {
+            partitions.add(new HashSet<>(values.subList(i, Math.min(i + SQL_ID_BUDGET, values.size()))));
+        }
+        return partitions;
+    }
+
+    private static Predicate modelStep(CriteriaBuilder cb, Root<CoreAiAuditEntry> step, Root<CoreAiAuditExecution> row) {
+        return cb.and(cb.equal(step.get("executionId"), row.get("id")), cb.equal(step.get("kind"), "MODEL"));
+    }
+
+    private static Predicate selected(CriteriaBuilder cb, CriteriaQuery<?> query, Root<CoreAiAuditExecution> row, Filters f) {
         var clauses = new ArrayList<Predicate>();
         if (f.organizationId() != null) {
             clauses.add(GLOBAL.equals(f.organizationId()) ? cb.isNull(row.get("organizationId"))
                     : cb.equal(row.get("organizationId"), Long.valueOf(f.organizationId())));
         }
         if (f.feature() != null) clauses.add(cb.equal(feature(cb, row), f.feature()));
-        if (f.modelId() != null) clauses.add(cb.equal(row.get("modelId"), f.modelId()));
+        if (f.modelId() != null) {
+            var models = query.subquery(Integer.class);
+            var step = models.from(CoreAiAuditEntry.class);
+            models.select(cb.literal(1)).where(modelStep(cb, step, row), cb.equal(step.get("modelId"), f.modelId()));
+            clauses.add(cb.or(cb.equal(row.get("modelId"), f.modelId()), cb.exists(models)));
+        }
         if (f.status() != null) clauses.add(cb.equal(row.get("status"), f.status()));
         if (f.resourceId() != null) clauses.add(cb.equal(resourceId(cb, row), f.resourceId()));
         return cb.and(clauses.toArray(Predicate[]::new));

@@ -145,18 +145,33 @@ public final class TaskProgressRegression {
             throw new AssertionError("two metadata tables must produce one audit execution with their trusted task ID: " + list);
         if (!"progress-model".equals(success.path("modelIdentifier").asText()))
             throw new AssertionError("summary must use the first dispatched model");
-        verifyMetadataExchanges(port, success, tables, List.of("progress-model", "next-model"), List.of(1L, 2L), false);
+        verifyMetadataExchanges(port, success, tables, List.of("progress-model", "next-model"), List.of(1L, 2L), Set.of());
+        for (String modelId : List.of("42", "43")) {
+            var modelPage = request(port, "/ai/audit?modelId=" + modelId, "GET", null);
+            if (modelPage.path("total").asInt() != 1 || !success.equals(modelPage.path("items").path(0))
+                    || !modelPage.at("/options/models").findValuesAsText("id").equals(List.of("42", "43")))
+                throw new AssertionError("either actually used model must find the same grouped attempt: " + modelPage);
+        }
 
-        provider.invalidSemantics(true);
+        provider.invalidSemantics(Set.of("Customers"));
+        String partialTask = request(port, semantics, "POST", tables).path("id").asText();
+        var partial = metadataResult(port, semantics, partialTask);
+        if (!"PARTIAL".equals(partial.path("status").asText()) || partial.path("failed").asInt(-1) != 1)
+            throw new AssertionError("one invalid table response must leave the datasource task partial: " + partial);
+        verifyMetadataExchanges(port, auditResult(port, partialTask, "COMPLETED"), tables,
+                List.of("next-model", "next-model"), List.of(2L, 2L), Set.of("Customers"));
+        System.out.println("PASS one table with invalid business output leaves both model exchanges successful and marks only its own evidence");
+
+        provider.invalidSemantics(Set.copyOf(tables));
         String secondTask = request(port, semantics, "POST", tables).path("id").asText();
         if (secondTask.equals(taskId) || !"FAILED".equals(metadataResult(port, semantics, secondTask).path("status").asText()))
             throw new AssertionError("completed submission must release its resource for an independent task");
         var failure = auditResult(port, secondTask, "FAILED");
         if (success.path("executionId").equals(failure.path("executionId")) || !secondTask.equals(failure.path("taskId").asText())
-                || request(port, "/ai/audit", "GET", null).path("total").asInt() != 2)
-            throw new AssertionError("two submissions of the same resource must have distinct execution associations");
-        verifyMetadataExchanges(port, failure, tables, List.of("next-model", "next-model"), List.of(2L, 2L), true);
-        System.out.println("PASS two real datasource submissions have one audit row each, ordered per-table evidence, actual revisions and durable business status despite successful model steps");
+                || request(port, "/ai/audit", "GET", null).path("total").asInt() != 3)
+            throw new AssertionError("separate submissions of the same resource must have distinct execution associations");
+        verifyMetadataExchanges(port, failure, tables, List.of("next-model", "next-model"), List.of(2L, 2L), Set.copyOf(tables));
+        System.out.println("PASS real datasource submissions have one audit row each, ordered per-table evidence, actual revisions and durable business status despite successful model steps");
 
         // Create an aged fixture where the task transaction committed but its audit callback did not.
         long finished = System.currentTimeMillis() - 10_000;
@@ -169,7 +184,7 @@ public final class TaskProgressRegression {
         var recovered = auditResult(port, secondTask, "FAILED");
         if (!failedExecution.equals(recovered.path("executionId").asText()) || recovered.path("finishedAt").asLong() != finished)
             throw new AssertionError("retention recovery must preserve the audit ID and use the durable attempt end time: " + recovered);
-        verifyMetadataExchanges(port, recovered, tables, List.of("next-model", "next-model"), List.of(2L, 2L), true);
+        verifyMetadataExchanges(port, recovered, tables, List.of("next-model", "next-model"), List.of(2L, 2L), Set.copyOf(tables));
         auditAllowed.set(false);
         if (!request(port, "/ai/audit/lookup?number=" + secondTask, "GET", null).isEmpty()
                 || response(port, "/ai/audit/" + failedExecution + "/summary", "GET", null).statusCode() != 403)
@@ -186,7 +201,7 @@ public final class TaskProgressRegression {
         verifyHistoricalAudit(port, jdbc, taskId);
     }
     private static void verifyMetadataExchanges(int port, JsonNode execution, List<String> tables, List<String> models,
-                                                List<Long> revisions, boolean invalidBusinessOutput) throws Exception {
+                                                List<Long> revisions, Set<String> invalidTables) throws Exception {
         String detail = "/ai/audit/" + execution.path("executionId").asText() + "/entries";
         var steps = request(port, detail, "GET", null);
         if (steps.path("total").asInt() != 2 || !"14".equals(execution.path("tokenUsage").path("totalTokens").asText())
@@ -204,7 +219,8 @@ public final class TaskProgressRegression {
                     || !tables.get(i).equals(input.path("metadata").path("name").asText()) || !models.get(i).equals(payload.path("model").asText())
                     || !models.get(i).equals(step.path("modelIdentifier").asText()) || revisions.get(i) != step.path("modelRevision").asLong()
                     || revisions.get(i) != step.path("credentialRevision").asLong() || revisions.get(i) != step.path("settingRevision").asLong()
-                    || answer.isMissingNode() || invalidBusinessOutput != "controlled invalid business JSON".equals(answer.asText()))
+                    || answer.isMissingNode() || invalidTables.contains(tables.get(i)) != "controlled invalid business JSON".equals(answer.asText())
+                    || invalidTables.contains(tables.get(i)) != step.path("validationFailed").asBoolean())
                 throw new AssertionError("expected independent model exchange with actual table order, response and revisions: " + step);
         }
     }
@@ -311,6 +327,10 @@ public final class TaskProgressRegression {
                     verify(identity, false);
                     if (!metadataAudit || !auditAllowed.get() || organization != null) throw AiErrors.error("forbidden");
                 }
+                public Set<Long> auditOrganizations(Identity identity, Set<Long> candidates) {
+                    audit(identity, identity.organization());
+                    return candidates.contains(null) ? Collections.singleton(null) : Set.of();
+                }
                 public void verify(Identity identity, boolean configuration) { if (identity == null || !Objects.equals(identity.actor(), 1L) || !identity.deployment().equals(mode())) throw AiErrors.error("forbidden"); }
             };
             beans.addBean("permission", (InteractiveAuthApi) Proxy.newProxyInstance(TaskProgressRegression.class.getClassLoader(), new Class<?>[]{InteractiveAuthApi.class}, (proxy, method, a) -> {
@@ -362,12 +382,21 @@ public final class TaskProgressRegression {
                     tasks.start();
                     if (metadataAudit) verifyMetadataAudit(port, metadataTasks, jdbc,
                             () -> new TransactionTemplate(manager).executeWithoutResult(status -> {
-                                var model = em.find(CoreAiModel.class, 42L);
+                                var first = em.find(CoreAiModel.class, 42L);
+                                var model = new CoreAiModel();
+                                model.setId(43L);
+                                model.setName("next controlled");
+                                model.setNameKey("next-controlled");
+                                model.setBaseUrl(first.getBaseUrl());
+                                model.setKeyEnvelope(TaskNode.secrets().encrypt("synthetic-next-key", 43L));
                                 model.setModelIdentifier("next-model");
                                 model.setConfigRevision(2L);
                                 model.setValidatedRevision(2L);
                                 model.setCredentialRevision(2L);
-                                em.find(CoreAiSetting.class, 1L).setRevision(2L);
+                                em.persist(model);
+                                var setting = em.find(CoreAiSetting.class, 1L);
+                                setting.setDefaultModelId(model.getId());
+                                setting.setRevision(2L);
                             }), () -> new io.dataease.ai.retention.AiRetentionCleanup(em, manager).clean(), auditAllowed);
                     else metadataTasks.verify(port);
                     return;

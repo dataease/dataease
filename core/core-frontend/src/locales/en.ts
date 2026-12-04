@@ -334,7 +334,7 @@ export default {
     model_revision: 'Model revision',
     credential_revision: 'Credential revision',
     setting_revision: 'Settings revision',
-    validation_failed: 'The tool reported a validation failure.',
+    validation_failed: 'Business validation failed.',
     capture_truncated: 'The body was truncated at the audit capture limit.',
     provider_truncated: 'The provider reported truncated output.',
     entry_incomplete: 'The captured evidence for this step is incomplete.',

@@ -87,6 +87,7 @@ public class AiAuditManage {
         private final long startedAt;
         private final long deadline;
         private Session session;
+        private CoreAiAuditEntry lastModel;
         private boolean finished;
 
         public TaskAttempt(String executionId, AiExecutionLink link, long startedAt, long deadline) {
@@ -112,12 +113,21 @@ public class AiAuditManage {
                     }
                     capture = session;
                 }
-                return capture.begin("MODEL", request, secret, dispatch, null, new ModelCall(model, settingsRevision, retentionDays));
+                var exchange = capture.begin("MODEL", request, secret, dispatch, null, new ModelCall(model, settingsRevision, retentionDays));
+                synchronized (this) {
+                    if (!finished) lastModel = exchange.entry;
+                }
+                return exchange;
             };
+        }
+        public synchronized void validationFailed() {
+            // The business worker validates each successful synchronous response before its next request.
+            if (!finished && lastModel != null) session.validationFailed(lastModel);
         }
         public synchronized void end(String status, long finishedAt) {
             if (finished) return;
             finished = true;
+            lastModel = null;
             if (session != null) session.end(status, finishedAt, true);
         }
     }
@@ -219,6 +229,12 @@ public class AiAuditManage {
             }
             catch (RuntimeException failure) { code = safeCode(failure); throw failure; }
             finally { exchange.finish(success, code); }
+        }
+        private void validationFailed(CoreAiAuditEntry entry) {
+            lock.lock();
+            try {
+                if ("SUCCEEDED".equals(entry.getStatus())) save(this, entry, true);
+            } finally { lock.unlock(); }
         }
         public void end(String status) {
             end(status, System.currentTimeMillis(), false);
@@ -392,9 +408,12 @@ public class AiAuditManage {
         return failure instanceof AiErrors.Failure known ? known.safeCode() : "upstream_failed";
     }
     private void save(Session session, CoreAiAuditEntry entry) {
+        save(session, entry, false);
+    }
+    private void save(Session session, CoreAiAuditEntry entry, boolean flagValidationFailure) {
         var link = session.recovery == null ? null : session.recovery.link();
         if (link != null) session.link(link);
-        if (write(session.row, entry, session.requestId)) {
+        if (write(session.row, entry, session.requestId, flagValidationFailure)) {
             session.requestId = null;
             synchronized (gaps) { gaps.remove(session.row.getId()); }
             return;
@@ -407,7 +426,7 @@ public class AiAuditManage {
         LOG.warn("AI audit gap execution={} count={} pending={} dropped={}", session.row.getId(), session.row.getGapCount(), pendingGapCount(), droppedGapMarkers.get());
     }
     private CoreAiAuditExecution copy(CoreAiAuditExecution row) { return json.convertValue(row, CoreAiAuditExecution.class); }
-    private boolean write(CoreAiAuditExecution snapshot, CoreAiAuditEntry entry, String requestId) {
+    private boolean write(CoreAiAuditExecution snapshot, CoreAiAuditEntry entry, String requestId, boolean flagValidationFailure) {
         // Separate transactions prevent an audit outage from poisoning any suspended task/result transaction.
         boolean interrupted = Thread.interrupted();
         try {
@@ -417,7 +436,9 @@ public class AiAuditManage {
                     if (em.find(CoreAiAuditRetired.class, snapshot.getId()) != null || expired(current) || expired(snapshot)) return;
                     var row = copy(snapshot);
                     CoreAiAuditEntry existing = entry == null ? null : em.find(CoreAiAuditEntry.class, entry.getId());
-                    // A recovered execution cannot acquire new steps; concluded entries are immutable.
+                    if (flagValidationFailure && (existing == null || !"SUCCEEDED".equals(existing.getStatus())
+                            || current != null && current.getRecoveredAt() != null)) return;
+                    // A recovered execution cannot acquire new steps or change recorded transport evidence.
                     if (entry != null && current != null && current.getRecoveredAt() != null && existing == null) return;
                     if (entry != null) {
                         int sequence = existing != null ? existing.getSequence() : (current == null ? 0 : current.getLastSequence()) + 1;
@@ -437,7 +458,11 @@ public class AiAuditManage {
                     }
                     em.merge(row);
                     if (requestId != null) persistRequest(requestId, row.getId(), null, null);
-                    if (entry != null && (existing == null || existing.getFinishedAt() == null)) em.merge(entry);
+                    if (flagValidationFailure) {
+                        existing.setValidationFailed(true);
+                    } else if (entry != null && (existing == null || existing.getFinishedAt() == null)) {
+                        em.merge(entry);
+                    }
                     em.flush();
                 });
                 return true;
@@ -453,7 +478,7 @@ public class AiAuditManage {
     private void repairGaps() {
         List<Gap> pending; synchronized (gaps) { pending = List.copyOf(gaps.values()); }
         for (var gap : pending) {
-            if (write(gap.execution(), null, gap.requestId())) {
+            if (write(gap.execution(), null, gap.requestId(), false)) {
                 synchronized (gaps) { gaps.remove(gap.execution().getId(), gap); }
             }
         }

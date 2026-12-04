@@ -302,7 +302,7 @@ export default {
     model_revision: '模型設定版本',
     credential_revision: '憑證版本',
     setting_revision: '執行設定版本',
-    validation_failed: '工具回傳的業務驗證未通過。',
+    validation_failed: '業務驗證未通過。',
     capture_truncated: '正文達到稽核擷取上限，已截斷。',
     provider_truncated: '供應商回應回報輸出已截斷。',
     entry_incomplete: '該步驟的擷取證據不完整。',

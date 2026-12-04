@@ -302,7 +302,7 @@ export default {
     model_revision: '模型配置版本',
     credential_revision: '凭据版本',
     setting_revision: '执行设置版本',
-    validation_failed: '工具返回的业务校验未通过。',
+    validation_failed: '业务校验未通过。',
     capture_truncated: '正文达到审计采集上限，已截断。',
     provider_truncated: '供应商响应报告输出已截断。',
     entry_incomplete: '该步骤的采集证据不完整。',
