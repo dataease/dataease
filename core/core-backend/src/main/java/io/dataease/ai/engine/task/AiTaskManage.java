@@ -804,7 +804,10 @@ public class AiTaskManage implements AiToolConversationFeature {
         if (acceptedPolicy != null && acceptedPolicy.maxModelRequests() != null) {
             run.maxModelRequests = acceptedPolicy.maxModelRequests();
         }
-        if (scene.controlledEditorOutput()) run.editorTurn = scene.beginTurn(work.context(), work.input().text());
+        if (scene.controlledEditorOutput()) {
+            var context = scene.restoreTaskContext(work.context(), work.input().sql());
+            run.editorTurn = scene.beginTurn(context, work.input().text());
+        }
         var definitions = scene.tools(work.context());
         String draft = AiPromptFingerprint.of(new Prompt(Objects.toString(work.input().sql(), "")));
         String version = work.attemptId() + ":" + work.fence();

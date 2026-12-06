@@ -29,7 +29,6 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     private static final String INSTRUCTION = AiPromptResources.read("editor-dataset-sql.md");
     private static final AiToolProtocol.Definition PROPOSE = AiTool.readOnly("tools/dataset-sql.md", "propose_sql", "sql");
     private final AiQueryDialect dialects;
-    private record SqlBasis(String sql) implements SceneState {}
 
     public AiDatasetSqlScene(AiDatasourceTools metadata, AiQueryDialect dialects, DatasetSqlSemanticTools semantics, DatasourceRelationManage relations) {
         super(metadata, editorTools(metadata, dialects, semantics, relations));
@@ -96,10 +95,14 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         return beginTurn(context, null, List.of());
     }
 
+    @Override public ToolExecution beginTurn(Context context, String question) {
+        return beginTurn(context, question, List.of());
+    }
+
     @Override public ToolExecution beginTurn(Context context, String question, List<AiConversationDtos.Tool> previousResults) {
         var scope = scope(context);
         var tools = beginTurn(context, scope);
-        String basis = context.sceneState() instanceof SqlBasis draft ? draft.sql() : "";
+        String basis = Objects.toString(context.sqlBasis(), "");
         var tables = new DatasetSqlTurnTables(question, basis);
         var proposal = new AiTool<AiDatasourceTools.Scope>(PROPOSE, (authorizedScope, arguments, active, deadline) -> {
             if (context.resourceId().isBlank()) throw AiErrors.error("unsupported");
@@ -171,7 +174,13 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         data.put("systemVariableNames", names);
         if (preview != null) data.put("manualPreview", preview);
         return new Context(context.resourceId(), context.resourceName(), context.revision(), context.instruction() + "\n" + JsonUtil.toJSONString(data),
-                context.selectedTables(), Boolean.TRUE.equals(editor.isCross()), currentEditor, context.sceneState(), context.executionVersion());
+                context.selectedTables(), Boolean.TRUE.equals(editor.isCross()), currentEditor, context.sceneState(), context.executionVersion(), context.sqlBasis());
+    }
+
+    @Override public Context restoreTaskContext(Context context, String input) {
+        if (context.sqlBasis() != null || context.resourceId().isBlank() || input == null) return context;
+        return new Context(context.resourceId(), context.resourceName(), context.revision(), context.instruction(),
+                context.selectedTables(), context.isCross(), context.editorResource(), null, context.executionVersion(), input);
     }
 
     @Override public void authorize(Context context) {
@@ -220,7 +229,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         String guidance = AiDatasourceTools.addEditorDatabaseVersion(context, execution.type(), version);
         String instruction = INSTRUCTION + guidance + "\n" + JsonUtil.toJSONString(context);
         String revision = variableDialect(source.type(), isCross) ? source.revision() + ":" + execution.fingerprint(dialect) : source.revision();
-        return new Context(source.id(), source.name(), revision, instruction, null, isCross, null, new SqlBasis(sql), version);
+        return new Context(source.id(), source.name(), revision, instruction, null, isCross, null, null, version, sql);
     }
 
     @Override public AiConversationDtos.Result result(Context context, String text, List<AiConversationDtos.Tool> tools,
