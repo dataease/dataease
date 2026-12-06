@@ -20,7 +20,6 @@ import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
 import io.dataease.extensions.datasource.vo.DatasourceAiDialect;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration.DatasourceType;
 import io.dataease.extensions.datasource.vo.XpackPluginsDatasourceVO;
-import io.dataease.i18n.Translator;
 import io.dataease.license.utils.JsonUtil;
 import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import org.apache.calcite.adapter.jdbc.JdbcSchema;
@@ -28,7 +27,6 @@ import org.apache.calcite.config.Lex;
 import org.apache.calcite.jdbc.CalciteConnection;
 import org.apache.calcite.sql.parser.SqlParser;
 import org.h2.jdbcx.JdbcDataSource;
-import org.springframework.context.support.StaticMessageSource;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.util.List;
@@ -44,7 +42,7 @@ public final class DatasetSqlDialectRegression {
     private static final Map<String, String> PROPOSAL = Map.of("sql", "SELECT oid FROM orders");
 
     public static void main(String[] args) throws Exception {
-        new Translator().setMessageSource(new StaticMessageSource());
+        Regression.initializeMessages();
         var connector = new AtomicReference<>("mysql");
         var authorized = new AtomicBoolean(true);
         var source = new AiDatasourceTools(null, null, null, null) {
@@ -388,7 +386,7 @@ public final class DatasetSqlDialectRegression {
     }
 
     private static void checkProposal(AiDatasetSqlScene scene, Context editor, boolean supported) throws Exception {
-        var turn = scene.beginTurn(editor, "Check orders", List.of());
+        var turn = scene.beginTurn(editor, "Show oid from orders", List.of());
         var args = PROPOSAL;
         if (supported) {
             String line = editor.instruction().lines().filter(value -> value.startsWith("{") && value.contains("physicalIdentifierExample"))

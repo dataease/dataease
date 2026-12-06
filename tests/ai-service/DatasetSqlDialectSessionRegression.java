@@ -12,16 +12,14 @@ import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.vo.DatasourceAiDialect;
 import io.dataease.extensions.datasource.vo.DatasourceAiTopicCatalog;
 import io.dataease.extensions.datasource.vo.XpackPluginsDatasourceVO;
-import io.dataease.i18n.Translator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
-import org.springframework.context.support.StaticMessageSource;
 
 /** Reauthorization used for SQL editor continuations, historical steps and applying an offered query. */
 public final class DatasetSqlDialectSessionRegression {
     public static void main(String[] args) {
-        new Translator().setMessageSource(new StaticMessageSource());
+        Regression.initializeMessages();
         var mysql = new DatasourceAiDialect("Orders", "mysql", null, null, true);
         var registration = new AtomicReference<>(DatasourceAiTopicCatalog.legacy(mysql));
         var plugins = new PluginManageApi() {
@@ -44,7 +42,7 @@ public final class DatasetSqlDialectSessionRegression {
                 DatasetSqlRelationRegression.registry(List.of()));
         Context single = open(scene, false);
         Context cross = open(scene, true);
-        var turn = scene.beginTurn(single, "Check orders", List.of());
+        var turn = scene.beginTurn(single, "Show the month of created_at from orders", List.of());
         turn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
         var offered = turn.execute("propose_sql", Map.of("sql", "SELECT MONTH(created_at) FROM orders"), () -> {}, Long.MAX_VALUE);
         if (!offered.contains("NOT_RUN")) throw new AssertionError("Expected an unrun MySQL proposal");

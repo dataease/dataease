@@ -152,6 +152,9 @@ public final class DatasetSqlPhysicalRegression {
         if (!"NOT_RUN".equals(verified.path("status").asText())
                 || !List.of("net.amount").equals(json.convertValue(verified.at("/references/order.items"), List.class)))
             throw new AssertionError("Quoted names with dots must remain individual physical identifiers: " + verified);
+        assertStatus(turn, "propose_sql", "sql", qualified + " LIMIT 10", "native_syntax");
+        assertStatus(turn, "propose_sql", "sql", qualified.replace("SELECT", "SELECT TOP 10"), "native_syntax");
+        assertStatus(turn, "propose_sql", "sql", qualified + " FETCH FIRST 10 ROWS ONLY", "NOT_RUN");
     }
 
     private static void verifyDialectBindingAndProjection() throws Exception {
@@ -179,7 +182,7 @@ public final class DatasetSqlPhysicalRegression {
                 new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()),
                 DatasetSqlRelationRegression.registry(List.of()));
         var context = scene.resolve("11", "");
-        var turn = scene.beginTurn(context, "Show active sales with all fields", List.of());
+        var turn = scene.beginTurn(context, "Show active sales with all fields and count the rows", List.of());
         assertStatus(turn, "get_table_fields", "table", "History", "table_outside_task");
         if (!reads.isEmpty()) throw new AssertionError("A read outside task scope reached the driver: " + reads);
         String discovery = call(turn, "search_physical_tables", "terms", "active sales");
@@ -191,6 +194,8 @@ public final class DatasetSqlPhysicalRegression {
         assertStatus(turn, "propose_sql", "sql", "SELECT COUNT(*) FROM \"Sales\".\"Orders\"", "NOT_RUN");
         assertStatus(turn, "propose_sql", "sql", "SELECT NetAmount FROM \"Sales\".\"Orders\"", "column_unchecked");
         assertStatus(turn, "propose_sql", "sql", "SELECT \"NetAmount\" FROM \"Catalog\".\"Sales\".\"Orders\"", "namespace");
+        assertStatus(turn, "propose_sql", "sql", "SELECT \"NetAmount\" FROM \"Sales\".\"Orders\" LIMIT 1, 10", "native_syntax");
+        assertStatus(turn, "propose_sql", "sql", "SELECT \"NetAmount\" FROM \"Sales\".\"Orders\" LIMIT 10 OFFSET 1", "NOT_RUN");
         assertStatus(turn, "propose_sql", "sql", "WITH x AS (SELECT \"NetAmount\" AS \"Total\" FROM \"Sales\".\"Orders\") "
                 + "SELECT x.\"Total\" AS sales FROM x ORDER BY sales", "NOT_RUN");
         assertStatus(turn, "propose_sql", "sql", "SELECT \"NetAmount\" FROM \"Sales\".\"Orders\" "
@@ -199,6 +204,9 @@ public final class DatasetSqlPhysicalRegression {
 
         String draft = "SELECT \"NetAmount\" AS subtotal FROM \"Sales\".\"Orders\"";
         var editing = scene.resolve("11", draft);
+        var cte = scene.resolve("11", "WITH \"History\" AS (SELECT \"NetAmount\" FROM \"Sales\".\"Orders\") SELECT \"NetAmount\" FROM \"History\"");
+        var cteTurn = scene.beginTurn(cte, "Repair this draft", List.of());
+        assertStatus(cteTurn, "get_table_fields", "table", "History", "table_outside_task");
         var revision = scene.beginTurn(editing, "rename subtotal", List.of());
         call(revision, "get_table_fields", "table", "Orders");
         String changed = "SELECT \"NetAmount\" AS total FROM \"Sales\".\"Orders\"";
@@ -215,22 +223,23 @@ public final class DatasetSqlPhysicalRegression {
         assertStatus(confirmed, "propose_sql", "sql", changed.replace(" AS total", " AS another"), "output_change");
 
         source.set("sqlServer");
-        var brackets = scene.beginTurn(scene.resolve("11", ""), "Show Order]Headers", List.of());
+        var brackets = scene.beginTurn(scene.resolve("11", ""), "Show Label]Text in Order]Headers", List.of());
         call(brackets, "get_table_fields", "table", "Order]Headers");
         assertStatus(brackets, "propose_sql", "sql", "SELECT [Label]]Text] FROM [Sales].[Order]]Headers]", "NOT_RUN");
         assertStatus(brackets, "propose_sql", "sql", "SELECT \"Label]Text\" FROM [Sales].[Order]]Headers]", "identifier");
 
         source.set("mysql");
-        var ticks = scene.beginTurn(scene.resolve("11", ""), "Show Order`Headers", List.of());
+        var ticks = scene.beginTurn(scene.resolve("11", ""), "Show Label`Text in Order`Headers", List.of());
         call(ticks, "get_table_fields", "table", "Order`Headers");
         assertStatus(ticks, "propose_sql", "sql", "SELECT `Label``Text` FROM `Sales`.`Order``Headers`", "NOT_RUN");
+        assertStatus(ticks, "propose_sql", "sql", "SELECT `Label``Text` FROM `Sales`.`Order``Headers` LIMIT 10 OFFSET 1", "NOT_RUN");
         var ambiguous = scene.beginTurn(scene.resolve("11", ""), "Show History", List.of());
         ambiguous.execute("get_named_table_fields", Map.of("table", "History", "fields", "NetAmount"), () -> {}, Long.MAX_VALUE);
         assertStatus(ambiguous, "propose_sql", "sql", "SELECT `NetAmount` FROM `Sales`.`History`", "ambiguous");
 
         var cross = scene.resolve(new io.dataease.api.ai.conversation.AiConversationDtos.Open(
                 "dataset-sql", "11", "node", "", null, null, true));
-        var calcite = scene.beginTurn(cross, "Show Orders", List.of());
+        var calcite = scene.beginTurn(cross, "Show NetAmount in Orders", List.of());
         call(calcite, "get_table_fields", "table", "Orders");
         assertStatus(calcite, "propose_sql", "sql", "SELECT `NetAmount` FROM `Orders`", "NOT_RUN");
         assertStatus(calcite, "propose_sql", "sql", "SELECT `NetAmount` FROM `Sales`.`Orders`", "namespace");

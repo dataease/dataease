@@ -168,7 +168,9 @@ final class DatasetSqlPreviewRegression {
         var session = open(mvc, preview, sql);
         var id = session.path("sessionId").asText();
         try {
-            var eventPath = start(mvc, session, "Why did this preview fail?", Locale.US);
+            String question = repaired ? "Why did this preview fail? Repair it using the ID field from AI_PROBE."
+                    : "Why did this preview fail?";
+            var eventPath = start(mvc, session, question, Locale.US);
             var result = terminal(mvc, eventPath);
             if (!result.path("status").asText().equals("COMPLETED") || sent.isEmpty()
                     || !sent.getFirst().at("/messages/0/content").asText().contains("\"outcome\":\"" + outcome + "\""))

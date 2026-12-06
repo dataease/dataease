@@ -25,6 +25,7 @@ final class DatasetSqlDeliveryRegression {
     private static final String DENIED_SQL = "DELETE FROM outside_scope WHERE rejected_value = 1";
     private static final String PROPOSED_SQL = "SELECT `ID` FROM `AI_PROBE`";
     private static final String OUTPUT_CHANGE = "SELECT 1 AS `new value`";
+    private static final String EXPANDED_SQL = "SELECT `ID`, `SALARY` AS `compensation` FROM `AI_PROBE`";
 
     static String respond(String mode, JsonNode request) throws Exception {
         var messages = request.path("messages");
@@ -45,6 +46,19 @@ final class DatasetSqlDeliveryRegression {
             case "sql-delivery-accepted" -> switch (last.path("tool_call_id").asText("")) {
                 case "" -> call("read", "get_table_fields", "{\"table\":\"AI_PROBE\"}");
                 case "read" -> call("checked", "propose_sql", JSON.writeValueAsString(Map.of("sql", PROPOSED_SQL)));
+                default -> chunks();
+            };
+            case "sql-delivery-outside-task", "sql-delivery-business-label", "sql-delivery-ambiguous" -> switch (last.path("tool_call_id").asText("")) {
+                case "" -> call("discovery", "search_physical_tables", JSON.writeValueAsString(Map.of(
+                        "terms", mode.equals("sql-delivery-outside-task") ? "AI_PROBE" : "Probe table")));
+                case "discovery" -> call("read", "get_table_fields", "{\"table\":\"AI_PROBE\"}");
+                case "read" -> call("outside", "propose_sql", JSON.writeValueAsString(Map.of("sql", PROPOSED_SQL)));
+                default -> chunks();
+            };
+            case "sql-delivery-new-output", "sql-delivery-other-output" -> switch (last.path("tool_call_id").asText("")) {
+                case "" -> call("read", "get_table_fields", "{\"table\":\"AI_PROBE\"}");
+                case "read" -> call("proposal", "propose_sql", JSON.writeValueAsString(Map.of("sql",
+                        mode.equals("sql-delivery-new-output") ? EXPANDED_SQL : EXPANDED_SQL.replace("`SALARY`", "`PRIVATE_NOTE`"))));
                 default -> chunks();
             };
             default -> throw new AssertionError(mode);
@@ -120,6 +134,26 @@ final class DatasetSqlDeliveryRegression {
             mode.set("sql-delivery-metadata");
             safe(terminal(mvc, start(mvc, session, "核对 AI_PROBE 的列")));
 
+            mode.set("sql-delivery-outside-task");
+            var outside = terminal(mvc, start(mvc, session, "查询发票的 ID 列"));
+            safe(outside);
+            if (outside.at("/result").hasNonNull("sql") || !outside.path("suggestions").isEmpty()
+                    || !outside.toString().contains("table_outside_task"))
+                throw new AssertionError("A tool search for a model-invented term must not authorize a table: " + outside);
+
+            mode.set("sql-delivery-business-label");
+            var label = terminal(mvc, start(mvc, session, "Show ID from the Probe table", Locale.US));
+            safe(label);
+            if (!PROPOSED_SQL.equals(label.at("/result/sql").asText()))
+                throw new AssertionError("A verified unique business label can ground the physical table: " + label);
+
+            mode.set("sql-delivery-ambiguous");
+            var ambiguous = terminal(mvc, start(mvc, session, "Show ID from the Probe table", Locale.US));
+            safe(ambiguous);
+            if (ambiguous.at("/result").hasNonNull("sql") || !ambiguous.path("suggestions").isEmpty()
+                    || !ambiguous.toString().contains("AI_PROBE2") || !ambiguous.toString().contains("table_outside_task"))
+                throw new AssertionError("Ambiguous grounded candidates must wait for the author's choice: " + ambiguous);
+
             mode.set("sql-delivery-accepted");
             var accepted = terminal(mvc, start(mvc, session, "查询 AI_PROBE 的 ID 列"));
             safe(accepted);
@@ -156,11 +190,67 @@ final class DatasetSqlDeliveryRegression {
             requests.clear();
         }
         verifyUntrustedPreview(mvc, mode, requests);
+        verifyNewOutputs(mvc, mode);
+        verifyExplanation(mvc, mode);
         verifyOutputConfirmation(mvc, mode, "same-draft", Map.of());
         verifyOutputConfirmation(mvc, mode, "changed-draft", Map.of("sql", "SELECT 2 AS `old.column`"));
         verifyOutputConfirmation(mvc, mode, "changed-mode", Map.of("isCross", true));
         requests.clear();
         System.out.println("PASS formal SQL controlled text and locale, rejected steps, reconnect, historical lookup, verified cards and output confirmation");
+    }
+
+    private static void verifyExplanation(MockMvc mvc, AtomicReference<String> mode) throws Exception {
+        mode.set("sql-delivery-text");
+        for (var example : List.of(List.of("", "", "What is a LEFT JOIN?", "every row"),
+                List.of("", "SELECT COUNT(*) AS sales_count FROM orders WHERE amount > 0",
+                        "Explain this SQL", "sales_count"),
+                List.of("11", "SELECT COUNT(*) AS sales_count FROM orders WHERE amount > 0",
+                        "Explain this SQL", "sales_count"))) {
+            var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                    .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", example.get(0),
+                            "editorId", "dataset-sql-explanation", "sql", example.get(1))))).andReturn().getResponse().getContentAsByteArray());
+            try {
+                var answer = terminal(mvc, start(mvc, session, example.get(2), Locale.US));
+                safe(answer);
+                if (answer.at("/result").hasNonNull("sql") || !answer.path("suggestions").isEmpty()
+                        || !answer.at("/result/text").asText().contains(example.get(3)))
+                    throw new AssertionError("Explain the draft or requested concept with controlled text: " + answer);
+            } finally {
+                mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            }
+        }
+        mode.set("general");
+    }
+
+    private static void verifyNewOutputs(MockMvc mvc, AtomicReference<String> mode) throws Exception {
+        for (String confirmationMode : List.of("sql-delivery-new-output", "sql-delivery-other-output")) {
+            var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                    .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11",
+                            "editorId", confirmationMode, "sql", "")))).andReturn().getResponse().getContentAsByteArray());
+            try {
+                mode.set("sql-delivery-new-output");
+                String question = "Show only the ID from AI_PROBE";
+                if ("sql-delivery-other-output".equals(confirmationMode)) question += " where SALARY > 0";
+                var pending = terminal(mvc, start(mvc, session, question, Locale.US));
+                safe(pending);
+                if (pending.at("/result").hasNonNull("sql") || !pending.path("suggestions").isEmpty()
+                        || !pending.at("/result/text").asText().contains("compensation")
+                        || !pending.at("/result/text").asText().contains("SALARY"))
+                    throw new AssertionError("An extra output requires confirmation of its name and physical field: " + pending);
+                mode.set(confirmationMode);
+                var confirmed = terminal(mvc, start(mvc, session, "Confirm output columns", Locale.US));
+                safe(confirmed);
+                if ("sql-delivery-new-output".equals(confirmationMode)) {
+                    if (!EXPANDED_SQL.equals(confirmed.at("/result/sql").asText()))
+                        throw new AssertionError("Author approval must permit the exact pending outputs: " + confirmed);
+                } else if (confirmed.at("/result").hasNonNull("sql") || !confirmed.path("suggestions").isEmpty()) {
+                    throw new AssertionError("Matching aliases cannot transfer approval to another physical field: " + confirmed);
+                }
+            } finally {
+                mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+                mode.set("general");
+            }
+        }
     }
 
     private static void verifyUntrustedPreview(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests) throws Exception {

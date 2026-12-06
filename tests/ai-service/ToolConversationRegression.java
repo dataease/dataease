@@ -167,6 +167,7 @@ public final class ToolConversationRegression {
         DatasetSqlSemanticRegression.main(new String[0]);
         DatasetSqlPhysicalRegression.main(new String[0]);
         DatasetSqlProviderRegression.main(new String[0]);
+        Regression.initializeMessages();
         var sent = new CopyOnWriteArrayList<JsonNode>();
         var reads = new CopyOnWriteArrayList<String>();
         var authorizations = new CopyOnWriteArrayList<String>();
@@ -468,7 +469,12 @@ public final class ToolConversationRegression {
                     if (mode.get().startsWith("dataset-meaning")) {
                         var orders = new DatasetTableDTO(); orders.setTableName("orders"); orders.setName("订单"); yield List.of(orders);
                     }
-                    for (String tableName : Set.of("chain", "chain-retry").contains(mode.get()) ? List.of("AI_PROBE", "AI_PROBE2", "AI_PROBE3", "AI_PROBE4") : List.of("AI_PROBE")) {
+                    var names = switch (mode.get()) {
+                        case "chain", "chain-retry" -> List.of("AI_PROBE", "AI_PROBE2", "AI_PROBE3", "AI_PROBE4");
+                        case "sql-delivery-ambiguous" -> List.of("AI_PROBE", "AI_PROBE2");
+                        default -> List.of("AI_PROBE");
+                    };
+                    for (String tableName : names) {
                         var table = new DatasetTableDTO(); table.setTableName(tableName); table.setName("Probe table"); table.setInfo("connection-secret"); tables.add(table);
                     }
                     yield tables; }
@@ -533,6 +539,11 @@ public final class ToolConversationRegression {
                             fields.add(value);
                         }
                         yield fields;
+                    }
+                    if (Set.of("sql-delivery-new-output", "sql-delivery-other-output").contains(mode.get())) {
+                        yield List.of("ID", "SALARY", "PRIVATE_NOTE").stream().map(name -> {
+                            var field = new TableField(); field.setOriginName(name); field.setType("BIGINT"); return field;
+                        }).toList();
                     }
                     var field = new TableField(); field.setOriginName("ID"); field.setName("Identifier"); field.setType("BIGINT"); field.setValue(List.of("sample-secret")); yield List.of(field);
                 }
@@ -955,7 +966,7 @@ public final class ToolConversationRegression {
                     "sql", "SELECT typoo AS scalar_id FROM AI_PROBE", "preview", failedPreview);
             var repairSession = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(repairOpen))).andReturn().getResponse().getContentAsString());
-            var repair = terminal(mvc, start(mvc, repairSession, "刚才为什么报错"));
+            var repair = terminal(mvc, start(mvc, repairSession, "刚才为什么报错？用 AI_PROBE 的 ID 字段修正，并保留 scalar_id 列名。"));
             if (!repair.path("result").path("type").asText().equals("SQL_SUGGESTION") || sent.isEmpty()
                     || !repair.path("result").path("resourceId").asText().equals("11")
                     || !sent.getFirst().at("/messages/0/content").asText().contains("\"currentResourceId\":\"12\"")
@@ -1073,7 +1084,7 @@ public final class ToolConversationRegression {
             var joinSession = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("scene","dataset-sql","resourceId","11","editorId","join-node","sql",""))))
                     .andReturn().getResponse().getContentAsString());
-            var joined = terminal(mvc, start(mvc, joinSession, "给每笔订单 orders 加上下单客户 customers 名称"));
+            var joined = terminal(mvc, start(mvc, joinSession, "显示每笔订单 orders 的 oid 和下单客户 customers 的 name"));
             if (!"COMPLETED".equals(joined.path("status").asText()) || sent.size() != 7
                     || !joined.path("result").path("sql").asText().equals("SELECT o.oid, c.name FROM orders o LEFT JOIN customers c ON o.tenant_id = c.tenant_id AND o.buyer_id = c.cid ORDER BY o.oid")
                     || !joined.path("result").path("evidence").toString().contains("下单客户"))
@@ -1088,7 +1099,7 @@ public final class ToolConversationRegression {
             if (!"EXPLANATION".equals(clarify.path("type").asText()) || !clarify.path("text").asText().contains("关联角色"))
                 throw new AssertionError("role ambiguity must ask without a suggestion: " + clarify);
             sent.clear();
-            var selected = terminal(mvc, start(mvc, rolesSession, "orders 与 customers 按收货客户")).path("result");
+            var selected = terminal(mvc, start(mvc, rolesSession, "orders 与 customers 按收货客户关联，输出 oid 与 name")).path("result");
             if (!selected.path("sql").asText().contains("o.ship_customer_id = c.cid")
                     || selected.path("evidence").toString().contains("下单客户"))
                 throw new AssertionError("role choice applies to this suggestion: " + selected);

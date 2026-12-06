@@ -280,11 +280,9 @@ export const getDatasetDetails = async (id): Promise<Dataset> => {
 }
 
 export const getPreviewSql = async (data): Promise<IResponse & { previewEvidence?: string }> => {
-  return request
-    .post({ url: '/datasetData/previewSql', data, handleErrorLocally: true })
-    .then(res => {
-      return res?.data
-    })
+  return request.post({ url: '/datasetData/previewSql', data }).then(res => {
+    return res?.data
+  })
 }
 
 export const getDsDetailsWithPerm = async (data): Promise<DatasetDetail[]> => {

@@ -119,7 +119,9 @@ final class DatasetSqlBatchRegression {
                 var session = openEditor(mvc, scenario);
                 try {
                     String executions = "/ai/conversations/" + session.path("sessionId").asText() + "/executions";
-                    var turn = JSON.writeValueAsBytes(Map.of("text", scenario, "contextVersion", session.path("contextVersion").asText(),
+                    String question = Set.of("proposal", "retry-candidate").contains(scenario)
+                            ? scenario + " with the constant output id" : scenario;
+                    var turn = JSON.writeValueAsBytes(Map.of("text", question, "contextVersion", session.path("contextVersion").asText(),
                             "submissionKey", "budget-" + scenario));
                     var accepted = JSON.readTree(mvc.perform(post(executions).contentType(MediaType.APPLICATION_JSON)
                             .content(turn)).andReturn().getResponse().getContentAsString());
@@ -212,7 +214,9 @@ final class DatasetSqlBatchRegression {
         mode.set("batch-twelve-reads");
         sent.clear();
         var manyReads = openEditor(mvc, mode.get());
-        var finalPage = terminal(mvc, start(mvc, manyReads, "核对目录后生成 SQL"));
+        String terms = java.util.stream.IntStream.range(0, 12).mapToObj(index -> "catalog-term-" + index)
+                .collect(java.util.stream.Collectors.joining(", "));
+        var finalPage = terminal(mvc, start(mvc, manyReads, "核对 " + terms + "，再生成常量列 id"));
         var ids = finalPage.path("events").findParents("callId").stream()
                 .filter(tool -> "SUCCEEDED".equals(tool.path("status").asText())).map(tool -> tool.path("callId").asText()).toList();
         var expectedSteps = new ArrayList<String>();

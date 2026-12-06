@@ -161,7 +161,7 @@ final class EditorBudgetAuditRegression {
         try {
             sends.clear();
             blockedReply = new CountDownLatch(1);
-            var run = start(mvc, session, "probe-keep-two-" + ending);
+            var run = start(mvc, session, "probe-keep-two-" + ending + (calc ? "" : " with the constant output id"));
             boolean completed = "completed".equals(ending);
             int expectedSends = completed ? 2 : 3;
             if ("stop".equals(ending) || "lease".equals(ending)) {
