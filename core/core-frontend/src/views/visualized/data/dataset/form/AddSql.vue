@@ -79,11 +79,13 @@ const codeCom = ref()
 const assistantWidth = ref(360)
 const assistantHost = ref<HTMLDivElement>()
 const draftRevision = ref(0)
+const targetRevision = ref(0)
 const readDraft = (): string => codeCom.value.state.doc.toString()
 const replaceDraft = (query: string) => {
   codeCom.value.dispatch({
     changes: { from: 0, to: codeCom.value.state.doc.length, insert: query }
   })
+  invalidatePreview()
 }
 const onDraftChange = () => {
   changeFlagCode.value = true
@@ -115,7 +117,16 @@ const state = reactive({
 })
 
 const datasourceTableData = shallowRef([])
-const isCross = inject<Ref>('isCross')
+const datasetIsCross = inject<Ref<boolean>>('isCross')
+const confirmExecutionMode = inject<(isCrossMode: boolean) => boolean | Promise<boolean>>(
+  'confirmDatasetExecutionMode'
+)
+const draftIsCross = ref<boolean>()
+const isCross = computed(() => draftIsCross.value ?? datasetIsCross.value)
+const changeExecutionMode = (mode: string | number | boolean) => {
+  draftIsCross.value = Boolean(mode)
+  setFlag()
+}
 const singleValData = inject<Ref>('singleVal')
 const currentDsId = inject<Ref>('currentDsId')
 
@@ -487,6 +498,7 @@ const save = () => {
     return
   }
   sqlNode.value.sql = Base64.encode(sql)
+  if (draftIsCross.value !== undefined) datasetIsCross.value = draftIsCross.value
   emits(
     'save',
     {
@@ -546,7 +558,14 @@ const invalidatePreview = () => {
   state.plxTableData = []
   state.fields = []
 }
-watch(() => [sqlNode.value.datasourceId, isCross.value], invalidatePreview, { flush: 'sync' })
+watch(
+  () => [sqlNode.value.datasourceId, isCross.value],
+  () => {
+    targetRevision.value++
+    invalidatePreview()
+  },
+  { flush: 'sync' }
+)
 watch(
   () => [sqlNode.value.id, user.uid, user.oid, user.proxyInfo?.proxyOid],
   () => {
@@ -795,6 +814,7 @@ const mousedownDrag = () => {
         :preview="latestPreview"
         @invalidate-preview="forgetFeedback"
         :draft-revision="draftRevision"
+        :target-revision="targetRevision"
         :resource-label="resourceLabel"
         @apply="replaceDraft"
       />
@@ -870,6 +890,15 @@ const mousedownDrag = () => {
           :props="treeProps"
           :data="state.dataSourceList"
           :render-after-expand="false"
+        />
+        <el-switch
+          v-if="!singleValData && confirmExecutionMode"
+          :model-value="isCross"
+          :before-change="() => confirmExecutionMode(!isCross)"
+          :aria-label="t('ai_conversation.execution_mode')"
+          :active-text="t('common.cross_source')"
+          :inactive-text="t('common.single_source')"
+          @change="changeExecutionMode"
         />
         <p class="select-ds table-num">
           {{ t('datasource.data_table')

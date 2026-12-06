@@ -63,10 +63,10 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     @Override public int maxCallsPerReply() { return 11; }
     @Override public int toolBatchOrder(String tool) { return "search_registered_tables".equals(tool) ? -1 : 0; }
     @Override public boolean editorConversation() { return true; }
-    @Override public void authorizeCopyTarget(String target) {
-        if (!target.matches("[0-9]{1,20}")) throw AiErrors.error("invalid");
+    @Override public void authorizeCopyTarget(String target, boolean isCross) {
+        if (target == null || !target.matches("[0-9]{1,20}")) throw AiErrors.error("invalid");
         var source = metadata.resolve(target);
-        metadata.authorize(AiDatasourceTools.Scope.editor(target, source.revision(), false));
+        metadata.authorize(AiDatasourceTools.Scope.editor(target, source.revision(), isCross));
     }
     @Override protected String proposalStatus() { return "NOT_RUN"; }
 

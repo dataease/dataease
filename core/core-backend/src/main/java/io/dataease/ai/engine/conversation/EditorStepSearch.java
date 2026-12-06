@@ -22,6 +22,7 @@ final class EditorStepSearch {
             result.put("answerNumber", answer);
             result.put("stepNumber", step.number());
             result.put("resourceName", original.context().resourceName());
+            result.put("executionMode", original.context().isCross() ? "Calcite" : "single-source");
             if (step.parameters().containsKey("table")) result.put("table", step.parameters().get("table"));
             if (evidence.containsKey("expression")) result.put("expression", evidence.get("expression"));
             return result;

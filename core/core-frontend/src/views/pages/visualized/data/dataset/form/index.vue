@@ -1995,23 +1995,22 @@ const handleClick = () => {
   })
 }
 
-const sourceChange = val => {
-  if (val) return
-  if (crossDatasources.value) {
-    isCross.value = !val
-    ElMessageBox.confirm(t('common.source_tips'), {
-      confirmButtonText: t('dataset.confirm'),
-      cancelButtonText: t('common.cancel'),
-      showCancelButton: true,
-      confirmButtonType: 'primary',
-      type: 'warning',
-      autofocus: false,
-      showClose: false
-    }).then(() => {
-      isCross.value = val
-    })
-  }
+const confirmExecutionMode = (isCrossMode: boolean) => {
+  if (isCrossMode || !crossDatasources.value) return true
+  return ElMessageBox.confirm(t('common.source_tips'), {
+    confirmButtonText: t('dataset.confirm'),
+    cancelButtonText: t('common.cancel'),
+    showCancelButton: true,
+    confirmButtonType: 'primary',
+    type: 'warning',
+    autofocus: false,
+    showClose: false
+  }).then(
+    () => true,
+    () => false
+  )
 }
+provide('confirmDatasetExecutionMode', confirmExecutionMode)
 
 const finish = res => {
   const { id, pid, name } = res
@@ -2178,7 +2177,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
             style="margin-bottom: 16px"
             v-model="isCross"
             v-if="!singleValData"
-            @change="sourceChange"
+            :before-change="() => confirmExecutionMode(!isCross)"
             :active-text="$t('common.cross_source')"
             :inactive-text="$t('common.single_source')"
           />

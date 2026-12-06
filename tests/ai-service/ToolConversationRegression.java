@@ -867,6 +867,28 @@ public final class ToolConversationRegression {
             }
             var editorContexts = new ArrayList<String>();
             var parentId = editor.path("sessionId").asText();
+            var reference = Map.of("sessionId", parentId, "executionId", editorRun.substring(editorRun.lastIndexOf('/') + 1));
+            var cross = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                    .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11", "isCross", true,
+                            "editorId", "dataset-node", "sql", replacement.path("sql").asText(),
+                            "previousSessionId", parentId, "suggestionReference", reference))))
+                    .andReturn().getResponse().getContentAsString());
+            if (!editor.path("isCross").isBoolean() || editor.path("isCross").asBoolean() || !cross.path("isCross").asBoolean())
+                throw new AssertionError("Historical direct SQL and current Calcite SQL must report their distinct modes");
+            parentId = cross.path("sessionId").asText(); editorContexts.add(parentId);
+            var copiedAcrossModes = JSON.readTree(mvc.perform(post(editorRun + "/check-application").contentType(MediaType.APPLICATION_JSON)
+                    .content(JSON.writeValueAsBytes(Map.of("contextVersion", editor.path("contextVersion").asText(),
+                            "draftVersion", editor.path("draftVersion").asText(), "targetResourceId", "11", "targetIsCross", true))))
+                    .andReturn().getResponse().getContentAsString());
+            if (!replacement.path("sql").equals(copiedAcrossModes.path("sql")))
+                throw new AssertionError("Copy across execution modes must preserve the original SQL");
+            sent.clear();
+            editorProposal.set("SELECT ID FROM AI_PROBE");
+            terminal(mvc, start(mvc, cross, "Continue with the draft in Calcite"));
+            String continuedContext = sent.getFirst().at("/messages/0/content").asText();
+            if (!continuedContext.contains("Calcite") || !continuedContext.contains("suggestionOrigin")
+                    || !continuedContext.contains("single-source"))
+                throw new AssertionError("A copied draft must bind Calcite and retain its direct-mode provenance");
             for (int n = 0; n < 12; n++) {
                 var continued = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                         .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "12", "editorId", "dataset-node",

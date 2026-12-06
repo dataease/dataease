@@ -105,6 +105,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         final Session view;
         final AiAccess.Identity owner;
         final AiConversationScene.Context context;
+        final AiConversationScene.Context suggestionOrigin;
         final List<Message> history = new ArrayList<>();
         final List<AiToolProtocol.Message> toolHistory = new ArrayList<>();
         EditorStepHistory stepHistory = new EditorStepHistory();
@@ -127,8 +128,10 @@ public class AiConversationManage implements AiToolConversationFeature {
         final Map<String, Run> runs = new LinkedHashMap<>();
         Run active;
         final AtomicBoolean executing = new AtomicBoolean();
-        State(Session view, AiAccess.Identity owner, AiConversationScene.Context context, boolean single, AiAccess.AcceptedUsage usage) {
-            this.view = view; this.owner = owner; this.context = context; this.single = single; this.usage = usage;
+        State(Session view, AiAccess.Identity owner, AiConversationScene.Context context, AiConversationScene.Context suggestionOrigin,
+              boolean single, AiAccess.AcceptedUsage usage) {
+            this.view = view; this.owner = owner; this.context = context; this.suggestionOrigin = suggestionOrigin;
+            this.single = single; this.usage = usage;
         }
     }
     private static final class Task {
@@ -309,6 +312,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (request.previousSessionId() == null) throw AiErrors.error("invalid");
             opening = fingerprint("continue-retry", opening, request.previousExecutionId());
         }
+        if (request.suggestionReference() != null) opening = fingerprint("suggestion-reference", opening, request.suggestionReference());
         var priorOpening = operation(owner, "open", request.openKey(), opening);
         if (priorOpening != null) return replayOpening(owner, priorOpening);
         var scene = scene(request.scene());
@@ -329,11 +333,12 @@ public class AiConversationManage implements AiToolConversationFeature {
                 sourceHistory = source.historyVersion;
             }
         }
+        var suggestionOrigin = verifySuggestionReference(source, request.suggestionReference());
         String id = scene.editorConversation() && !single ? editorRoute.create(owner, request.editorId()) : UUID.randomUUID().toString();
         var view = new Session(id, UUID.randomUUID().toString(), scene.code(), context.resourceId(), context.resourceName(), request.editorId(),
                 scene.editorConversation() && !single ? 0 : source == null ? System.currentTimeMillis() + SESSION_MILLIS : source.view.expiresAt(),
-                context.revision(), draftVersion);
-        State created = new State(view, owner, context, single, usage);
+                context.revision(), draftVersion, "dataset-sql".equals(scene.code()) ? context.isCross() : null);
+        State created = new State(view, owner, context, suggestionOrigin, single, usage);
         if (scene.editorConversation() && !single) created.editor = source == null ? new EditorActivity() : source.editor;
         // Resolution reads physical metadata. Only the final idempotency, history and capacity checks share the registry lock.
         OperationBinding duplicate;
@@ -348,7 +353,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                         throw AiErrors.error("scope_changed");
                     if (source.executing.get() || source.historyVersion != sourceHistory) throw AiErrors.error("concurrency");
                     created.stepHistory = source.stepHistory;
-                    created.selectedSuggestion = source.selectedSuggestion;
+                    if (source.context.resourceId().equals(context.resourceId()) && source.context.isCross() == context.isCross())
+                        created.selectedSuggestion = source.selectedSuggestion;
                     created.history.addAll(source.history); created.toolHistory.addAll(source.toolHistory);
                     var targets = new ArrayList<>(source.historyTargets);
                     int size = source.toolHistory.isEmpty() ? source.history.size() : source.toolHistory.size();
@@ -849,30 +855,48 @@ public class AiConversationManage implements AiToolConversationFeature {
         State state = owned(id);
         synchronized (state) {
             authorized(state, () -> { check(state); return null; });
-            Run run = run(state, execution);
-            run.stream.verifyDelivery();
             if (request == null || !Objects.equals(request.contextVersion(), state.view.contextVersion())
                     || !Objects.equals(request.draftVersion(), state.view.draftVersion())) throw AiErrors.error("scope_changed");
-            Result result;
-            if (request.candidateId() == null) {
-                if (!"COMPLETED".equals(run.status) || run.result == null || !scene(state.view.scene()).applicable(run.result))
-                    throw AiErrors.error("invalid");
-                result = run.result;
-            } else {
-                if ("RUNNING".equals(run.status)) throw AiErrors.error("invalid");
-                result = run.suggestions.entrySet().stream()
-                        .filter(entry -> entry.getValue().id().equals(request.candidateId()))
-                        .findFirst()
-                        .map(entry -> entry.getKey().asCandidate(entry.getValue().id(), ""))
-                        .orElseThrow(() -> AiErrors.error("invalid"));
-            }
-            if (request.targetResourceId() != null && !request.targetResourceId().equals(state.context.resourceId())) {
+            Result result = applicationResult(state, execution, request.candidateId());
+            if (request.targetResourceId() == null && request.targetIsCross() != null) throw AiErrors.error("invalid");
+            boolean differentSource = request.targetResourceId() != null && !request.targetResourceId().equals(state.context.resourceId());
+            boolean targetCross = request.targetIsCross() == null ? !differentSource && state.context.isCross() : request.targetIsCross();
+            if (differentSource || targetCross != state.context.isCross()) {
                 authorized(state, () -> {
-                    scene(state.view.scene()).authorizeCopyTarget(request.targetResourceId());
+                    scene(state.view.scene()).authorizeCopyTarget(request.targetResourceId(), targetCross);
                     return null;
                 });
             }
             return result;
+        }
+    }
+    private Result applicationResult(State state, String execution, String candidateId) {
+        Run run = run(state, execution);
+        run.stream.verifyDelivery();
+        if (candidateId == null) {
+            if (!"COMPLETED".equals(run.status) || run.result == null || !scene(state.view.scene()).applicable(run.result))
+                throw AiErrors.error("invalid");
+            return run.result;
+        }
+        if ("RUNNING".equals(run.status)) throw AiErrors.error("invalid");
+        return run.suggestions.entrySet().stream()
+                .filter(entry -> entry.getValue().id().equals(candidateId))
+                .findFirst()
+                .map(entry -> entry.getKey().asCandidate(entry.getValue().id(), ""))
+                .orElseThrow(() -> AiErrors.error("invalid"));
+    }
+    private AiConversationScene.Context verifySuggestionReference(State continuation, SuggestionReference reference) {
+        if (reference == null) return null;
+        if (continuation == null || !"dataset-sql".equals(continuation.view.scene())
+                || reference.sessionId() == null || reference.sessionId().isBlank()
+                || reference.executionId() == null || reference.executionId().isBlank()) throw AiErrors.error("invalid");
+        var original = owned(reference.sessionId(), continuation.view.editorId(), null);
+        synchronized (original) {
+            if (original.editor != continuation.editor) throw AiErrors.error("forbidden");
+            check(original);
+            if (applicationResult(original, reference.executionId(), reference.candidateId()).sql() == null)
+                throw AiErrors.error("invalid");
+            return original.context;
         }
     }
     /** Parsing only fills a bounded private buffer; event delivery/history commit always verify current authority. */
@@ -956,6 +980,8 @@ public class AiConversationManage implements AiToolConversationFeature {
             instructions = EDITOR_INSTRUCTION + "\n"
                     + AiPromptResources.section("conversation.md", "editorLocale").formatted(locale) + "\n\n" + instructions;
         }
+        if (state.suggestionOrigin != null)
+            instructions += "\n" + AiToolProtocol.result(Map.of("suggestionOrigin", targetData(state.suggestionOrigin)));
         if (state.historyTargets.isEmpty()) return instructions;
         var ranges = new ArrayList<Map<String, Object>>();
         int start = 0;
@@ -974,10 +1000,11 @@ public class AiConversationManage implements AiToolConversationFeature {
                 AiToolProtocol.result(ranges), AiToolProtocol.result(targetData(state.context)),
                 AiPromptResources.section("conversation.md", stateSection));
     }
-    private Map<String, String> targetData(AiConversationScene.Context context) {
+    private static Map<String, String> targetData(AiConversationScene.Context context) {
         var target = new LinkedHashMap<>(Map.of("selection", context.resourceId().isBlank() ? "NONE" : "SELECTED",
                 "resourceId", context.resourceId(), "resourceName", Objects.toString(context.resourceName(), ""),
-                "resourceVersion", Objects.toString(context.revision(), "")));
+                "resourceVersion", Objects.toString(context.revision(), ""),
+                "executionMode", context.isCross() ? "Calcite" : "single-source"));
         if (context.editorResource() != null) {
             target.put("basis", "MANUAL_PREVIEW");
             target.put("editorResourceId", context.editorResource().id());
@@ -1010,7 +1037,9 @@ public class AiConversationManage implements AiToolConversationFeature {
         var selected = new LinkedHashMap<String, Object>();
         selected.put("number", basis.number());
         if (basis.candidateNumber() != null) selected.put("candidateNumber", basis.candidateNumber());
-        selected.put("resourceId", state.context.resourceId());
+        var origin = state.suggestionOrigin == null ? state.context : state.suggestionOrigin;
+        selected.put("resourceId", origin.resourceId());
+        if ("dataset-sql".equals(state.view.scene())) selected.put("target", targetData(origin));
         String text = Objects.toString(state.opening.sql(), "");
         // Very large suggestions remain selectable in full as the current basis.
         if (text.length() <= 2048) selected.put("text", text);
@@ -1417,6 +1446,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 if (!same(access.capture(), state.owner)) throw AiErrors.error("forbidden");
                 var scopes = new LinkedHashMap<String, AiConversationScene.Context>();
                 scopes.put(scopeKey(state.context), state.context);
+                if (state.suggestionOrigin != null) scopes.putIfAbsent(scopeKey(state.suggestionOrigin), state.suggestionOrigin);
                 for (var target : state.historyTargets) scopes.putIfAbsent(scopeKey(target.context()), target.context());
                 for (var answer : state.stepHistory.answers()) scopes.putIfAbsent(scopeKey(answer.context()), answer.context());
                 for (var context : scopes.values()) scene(state.view.scene()).authorize(context);

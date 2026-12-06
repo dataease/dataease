@@ -74,7 +74,7 @@ public interface AiConversationScene {
     /** A failed business validation may be delivered as a reference-only suggestion. */
     default boolean retainToolFailure(String name, String result) { return false; }
     default boolean applicable(AiConversationDtos.Result result) { return "SQL_SUGGESTION".equals(result.type()); }
-    default void authorizeCopyTarget(String target) { throw AiErrors.error("invalid"); }
+    default void authorizeCopyTarget(String target, boolean isCross) { throw AiErrors.error("invalid"); }
     /** Trusted execution strategy; a task-only business cannot be invoked through foreground routes. */
     default boolean backgroundOnly() { return false; }
     default String capability() { return code() + ".assist"; }
