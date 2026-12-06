@@ -122,10 +122,25 @@ public final class DatasetSqlProviderRegression {
                         throw new AssertionError("Full authorized structure must reveal the real spelling after an exact-name miss: " + discovery);
                 }
                 System.out.println("PASS explicit refresh read the authorized table through the ordinary catalog and zero-row type queries; projected only requested fields");
-                if (!mysql) executeCheckedCrossProposal(scene, calcite);
+                if (!mysql) {
+                    executeCheckedCrossProposal(scene, calcite);
+                    statement.execute("CREATE TABLE \"CaseColumns\"(\"NetAmount\" INT, \"netamount\" VARCHAR(12))");
+                    verifyCaseDistinctFields(provider.openCatalog(schema, (name, label) -> true));
+                }
             }
         }
     }
+
+    private static void verifyCaseDistinctFields(PhysicalTableCatalog catalog) {
+        List<TableField> fields = catalog.fields("CaseColumns");
+        var names = fields.stream().map(TableField::getOriginName).toList();
+        var types = fields.stream().map(TableField::getTypeNumber).toList();
+        if (!names.equals(List.of("NetAmount", "netamount")) || !types.equals(List.of(Types.INTEGER, Types.VARCHAR))) {
+            throw new AssertionError("Expected both physical fields in column order with their own JDBC types: " + names + " " + types);
+        }
+        System.out.println("PASS physical catalog preserves case-distinct column names, order and JDBC types");
+    }
+
     private static void executeCheckedCrossProposal(AiDatasetSqlScene scene, CalciteConnection calcite) throws Exception {
         var editor = scene.resolve(new io.dataease.api.ai.conversation.AiConversationDtos.Open(
                 "dataset-sql", "11", "node", "", null, null, true));
