@@ -1,5 +1,6 @@
 package io.dataease.ai.engine.conversation;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.dataease.ai.engine.runtime.AiToolProtocol;
 import io.dataease.ai.support.AiErrors;
@@ -17,10 +18,16 @@ public interface AiConversationScene {
     record ResourceClaim(String datasourceId, String table, String operation) { }
     default List<ResourceClaim> resourceClaims(Context context) { return List.of(); }
     record ResourceRevision(String id, String revision, boolean isCross) {}
+    /** In-memory editor state. Persistent tasks use concrete fields in the context snapshot. */
     interface SceneState { }
     record Context(String resourceId, String resourceName, String revision, String instruction, List<String> selectedTables,
-                   boolean isCross, ResourceRevision editorResource, SceneState sceneState,
-                   @JsonInclude(JsonInclude.Include.NON_NULL) DatasourceExecutionVersion executionVersion) {
+                   boolean isCross, ResourceRevision editorResource, @JsonIgnore SceneState sceneState,
+                   @JsonInclude(JsonInclude.Include.NON_NULL) DatasourceExecutionVersion executionVersion,
+                   @JsonInclude(JsonInclude.Include.NON_NULL) String sqlBasis) {
+        public Context(String resourceId, String resourceName, String revision, String instruction, List<String> selectedTables,
+                       boolean isCross, ResourceRevision editorResource, SceneState sceneState, DatasourceExecutionVersion executionVersion) {
+            this(resourceId, resourceName, revision, instruction, selectedTables, isCross, editorResource, sceneState, executionVersion, null);
+        }
         public Context(String resourceId, String resourceName, String revision, String instruction, List<String> selectedTables,
                        boolean isCross, ResourceRevision editorResource, SceneState sceneState) {
             this(resourceId, resourceName, revision, instruction, selectedTables, isCross, editorResource, sceneState, null);
@@ -46,6 +53,8 @@ public interface AiConversationScene {
         if (selectedTables != null && !selectedTables.isEmpty()) throw AiErrors.error("unsupported");
         return resolve(resourceId, input);
     }
+    /** Recover optional context added after an accepted task was saved, from its original accepted input. */
+    default Context restoreTaskContext(Context context, String input) { return context; }
     default List<AiToolProtocol.Definition> tools() { return List.of(); }
     default List<AiToolProtocol.Definition> tools(Context context) { return tools(); }
     default int maxCallsPerReply() { return 1; }

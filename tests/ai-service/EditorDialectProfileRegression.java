@@ -258,6 +258,7 @@ public final class EditorDialectProfileRegression {
                 var restored = JSON.readValue(JSON.writeValueAsString(imported.context()), Context.class);
                 check(imported.article("compatibility").equals(new Editor(scene, restored, imported.dialect()).article("compatibility")),
                         "Restored SQL context lost its engine or observed version");
+                if (type == DatasourceType.API) verifyTaskSqlBasis(scene);
             } else {
                 var result = JSON.readTree(scene.beginTurn(imported.context()).execute("propose_calc_field",
                         Map.of("name", "Double margin", "expression", "[Margin (%)] * 2", "deType", "2", "groupType", "q"),
@@ -291,6 +292,31 @@ public final class EditorDialectProfileRegression {
             source.engineConfigured = true;
         }
         System.out.println("PASS " + scene.code() + " API/local/remote imports, versioned SQL Server and PostgreSQL articles, Calcite, engine replacement and unconfigured engine");
+    }
+
+    private static void verifyTaskSqlBasis(AiConversationScene scene) throws Exception {
+        String sql = "SELECT 1 AS [Original.Label]";
+        var context = scene.resolveTask("11", sql, null);
+        record EditorState(String privateMarker) implements AiConversationScene.SceneState { }
+        var runtime = new Context(context.resourceId(), context.resourceName(), context.revision(), context.instruction(),
+                context.selectedTables(), context.isCross(), context.editorResource(), new EditorState("transient-only"), context.executionVersion(), context.sqlBasis());
+        var snapshot = (com.fasterxml.jackson.databind.node.ObjectNode) JSON.valueToTree(runtime);
+        check(sql.equals(snapshot.path("sqlBasis").asText()) && !snapshot.has("sceneState")
+                        && !snapshot.toString().contains("transient-only"), "Persist SQL basis without the editor runtime state");
+
+        var restored = JSON.treeToValue(snapshot, Context.class);
+        check(sql.equals(restored.sqlBasis()) && restored.sceneState() == null, "Restore a typed SQL basis from the saved context");
+        snapshot.remove("sqlBasis");
+        snapshot.putNull("sceneState");
+        var legacy = JSON.treeToValue(snapshot, Context.class);
+        check(legacy.sqlBasis() == null && legacy.sceneState() == null, "Read a task written before SQL basis was persisted");
+        for (var task : List.of(restored, scene.restoreTaskContext(legacy, sql))) {
+            var verdict = JSON.readTree(scene.beginTurn(task, "Update the expression").execute("propose_sql",
+                    Map.of("sql", "SELECT 2 AS [Changed.Label]"), () -> {}, Long.MAX_VALUE));
+            check("output_change".equals(verdict.path("code").asText())
+                            && "Original.Label".equals(verdict.at("/previousOutput/0").asText()),
+                    "Restored tasks must preserve the original output label: " + verdict);
+        }
     }
 
     private static void checkImportedScope(Source source, AiConversationScene scene) throws Exception {
