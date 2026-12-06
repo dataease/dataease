@@ -1739,8 +1739,6 @@ const init = (queryId: string) => {
   renameInput.value = []
   activeConditionForRename.id = ''
   handleCondition({ id: queryId })
-  // 以 handleCondition 内生成的 token 为准，避免 init 异步回写打到已切换的条件
-  const initToken = conditionSwitchToken
   cascadeArr = cloneDeep(queryElement.value.cascade || [])
   dialogVisible.value = true
   const datasetFieldIdList = datasetFieldList.value.map(ele => ele.tableId)
@@ -1776,31 +1774,34 @@ const init = (queryId: string) => {
         ele.fields.quotaList = (ele.fields.quotaList || []).filter(itx => !itx.params?.length)
         datasetMap[ele.id] = ele
       })
-      // fields 是弹窗级共享状态，必须始终刷新；仅 activelist 依赖当前条件
-      const tokenMatched = conditionSwitchToken === initToken
+      // fields 是弹窗级共享状态，必须始终刷新；activelist 按「当前」条件计算
       fields.value = datasetFieldList.value
         .map(ele => {
           if (!datasetMap[ele.tableId]) return null
           const activeCom = datasetMap[ele.tableId].fields || {}
-          const activelist =
-            tokenMatched && curComponent.value
-              ? setActiveSelectTab(
-                  [activeCom.dimensionList, activeCom.quotaList, activeCom.parameterList],
-                  curComponent.value?.checkedFieldsMap?.[ele.id]
-                )
-              : 'dimensionList'
+          const activelist = curComponent.value
+            ? setActiveSelectTab(
+                [activeCom.dimensionList, activeCom.quotaList, activeCom.parameterList],
+                curComponent.value?.checkedFieldsMap?.[ele.id]
+              )
+            : 'dimensionList'
           return { ...datasetMap[ele.tableId], componentId: ele.id, activelist }
         })
         .filter(ele => !!ele)
+      // datasetMap 就绪后，把仍是占位名的条件升级为按 field.id 解析的字段名
+      conditions.value.forEach((ele, index) => normalizeConditionName(ele, index))
     })
     .catch(() => {})
     .finally(() => {
-      // 打开弹窗后用户可能已切换条件，避免把字段变更写到错误条件上
-      if (conditionSwitchToken !== initToken || !curComponent.value) return
+      // 只写当前选中条件；请求被取消时 fields 可能仍为空，避免 TypeError
+      if (!curComponent.value || !fields.value) return
+      const tokenAtFinally = conditionSwitchToken
       if (!curComponent.value.treeDatasetId) {
         nextTick(() => {
-          if (conditionSwitchToken !== initToken) return
-          setTreeDefault()
+          if (conditionSwitchToken !== tokenAtFinally || !curComponent.value) return
+          if (!curComponent.value.treeDatasetId) {
+            setTreeDefault()
+          }
         })
       }
       handleCheckedFieldsChange(curComponent.value.checkedFields)
