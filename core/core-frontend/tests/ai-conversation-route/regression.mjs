@@ -24,7 +24,13 @@ function load(file, dependencies = {}, globals = {}) {
 }
 
 const errors = load('config/axios/error', { '@/hooks/web/useI18n': {} })
-function page(baseUrl, desktop = false, allowSocket = () => true, respond = () => ({ data: {} })) {
+function page(
+  baseUrl,
+  desktop = false,
+  allowSocket = () => true,
+  respond = () => ({ data: {} }),
+  timers = { setTimeout, clearTimeout }
+) {
   const route = load('config/axios/conversationRoute')
   const requests = []
   const bodies = []
@@ -138,7 +144,7 @@ function page(baseUrl, desktop = false, allowSocket = () => true, respond = () =
       '@/websocket/conversation': conversation,
       '@/config/axios/error': errors
     },
-    { window: { setTimeout, clearTimeout }, AbortController }
+    { window: timers, AbortController }
   )
   return {
     editor: delivery.createEditorConnection,
@@ -373,6 +379,110 @@ test('each editor binds and acknowledges its own session while answer subscripti
     calc.close()
   }
   assert.equal(socket.ws.readyState, 3)
+})
+
+test('token rotation promptly rebinds active editors on one authenticated socket', async () => {
+  const { editor, sockets, requests, bodies, cache, tick } = page('https://example.invalid/')
+  const changes = []
+  const sql = editor(online => changes.push(online))
+  const calc = editor()
+  const topic = '/app/ai/conversation/session'
+  try {
+    const ready = Promise.all([sql.connect(), calc.connect()])
+    const old = sockets[1].client
+    old.accept()
+    const [oldSql, oldCalc] = old.topics.get(topic)
+    oldSql({ body: '{"subscription":"old-sql"}' })
+    oldCalc({ body: '{"subscription":"old-calc"}' })
+    await ready
+    await sql.bind({ sessionId: 's', editorId: 'sql' })
+    await calc.bind({ sessionId: 'c', editorId: 'calc' })
+    cache.set('user.token', 'renewed')
+    tick()
+    assert.equal(old.connected, false)
+    assert.equal(changes.at(-1), false)
+    assert.equal(sql.subscription, undefined)
+    assert.equal(calc.subscription, undefined)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const replacements = sockets.slice(2)
+    assert.equal(replacements.length, 2, 'notification and assistant sockets should both renew')
+    const fresh = replacements.find(socket => socket.url.searchParams.has('de_ai_route'))
+    assert.equal(fresh.url.searchParams.get('token'), 'renewed')
+    assert.equal(
+      fresh.url.searchParams.get('de_ai_route'),
+      old.ws.url.searchParams.get('de_ai_route')
+    )
+    fresh.client.accept()
+    const [first, second] = fresh.client.topics.get(topic)
+    first({ body: '{"subscription":"new-sql"}' })
+    second({ body: '{"subscription":"new-calc"}' })
+    old.deliver(topic, '{"denied":true}')
+    assert.equal(sql.subscription, undefined)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(sql.subscription, 'new-sql')
+    assert.equal(calc.subscription, 'new-calc')
+    assert.equal(changes.at(-1), true)
+    assert.deepEqual(
+      requests.slice(2).map(url => url.pathname),
+      ['/de2api/ai/conversations/s/subscriptions', '/de2api/ai/conversations/c/subscriptions']
+    )
+    assert.deepEqual(
+      bodies.slice(2).map(body => [body.editorId, body.subscription]),
+      [
+        ['sql', 'new-sql'],
+        ['calc', 'new-calc']
+      ]
+    )
+  } finally {
+    sql.close()
+    calc.close()
+  }
+})
+
+test('closing cancels renewal and failed handshakes or changed users keep the retry delay', async () => {
+  const pending = new Set()
+  const timers = {
+    setTimeout(callback, delay) {
+      const timer = { callback, delay }
+      pending.add(timer)
+      return timer
+    },
+    clearTimeout: timer => pending.delete(timer)
+  }
+  const retry = delay => {
+    assert.equal(pending.size, 1)
+    const [timer] = pending
+    assert.equal(timer.delay, delay)
+    pending.delete(timer)
+    timer.callback()
+  }
+  const { editor, sockets, cache, tick } = page(
+    'https://example.invalid/',
+    false,
+    undefined,
+    undefined,
+    timers
+  )
+  const sql = editor()
+  const ready = sql.connect()
+  sockets[1].client.accept()
+  sockets[1].client.deliver('/app/ai/conversation/session', '{"subscription":"original"}')
+  await ready
+  cache.set('user.token', 'renewed')
+  tick()
+  retry(0)
+  sockets.at(-1).client.fail()
+  retry(2000)
+  cache.set('user.uid', '43')
+  cache.set('user.token', 'other')
+  tick()
+  retry(2000)
+  cache.set('user.token', 'next')
+  tick()
+  assert.equal(pending.size, 1)
+  assert.equal([...pending][0].delay, 0)
+  sql.close()
+  assert.equal(pending.size, 0)
 })
 
 test('a restored editor uses its new challenge for admission and ignores the old socket', async () => {
