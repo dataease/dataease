@@ -118,8 +118,12 @@ final class PluginTopicEditorRegression {
             @Override public TableFields fields(Scope scope, String table, boolean nativeType) {
                 return new TableFields(table, List.of(new Field("ID", "INTEGER", "")));
             }
+            @Override public TableFields editorFields(Scope scope, String table) {
+                check("AI_PROBE".equals(table), "Unexpected physical table " + table);
+                return fields(scope, table, true);
+            }
         };
-        var sql = new AiDatasetSqlScene(metadata, dialects, new DatasetSqlSemanticTools(metadata, null), null);
+        var sql = new AiDatasetSqlScene(metadata, dialects, new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), null);
         var calcFixture = new CalcFieldRegression();
         var calc = calcFixture.scene(metadata, dialects);
         var revisions = new java.util.ArrayList<String>();
@@ -134,7 +138,7 @@ final class PluginTopicEditorRegression {
                     check("NO_DIALECT_REFERENCE".equals(catalog.path("status").asText()) && directory.isArray()
                             && directory.isEmpty() && "NO_DIALECT_REFERENCE".equals(article.path("status").asText())
                             && !article.has("date") && !article.has("body"), "Undocumented plugin received a dialect article: " + catalog + article);
-                    checkDraft(scene, direct, turn, calcFixture);
+                    checkUndocumentedPluginDraft(scene, direct, turn, calcFixture);
                     if (scene == calc) {
                         calcFixture.writable.set(false);
                         denied("forbidden", () -> scene.authorize(direct));
@@ -179,7 +183,7 @@ final class PluginTopicEditorRegression {
                 var cross = scene.beginTurn(crossContext);
                 check("Apache Calcite".equals(list(cross, "*").path("dialect").asText())
                         && "UNKNOWN_TOPIC".equals(read(cross, "order-pages").path("status").asText()), "Cross-source leaked plugin topics");
-                if (undocumented) checkDraft(scene, crossContext, cross, calcFixture);
+                if (undocumented) checkUndocumentedPluginDraft(scene, crossContext, cross, calcFixture);
                 allowed.set(false);
                 denied("forbidden", () -> list(turn, "*"));
                 if (undocumented) denied("forbidden", () -> propose(scene, turn));
@@ -204,15 +208,23 @@ final class PluginTopicEditorRegression {
         return new Tool("proposal", tool, "SUCCEEDED", args, payload);
     }
 
-    private static void checkDraft(AiConversationScene scene, AiConversationScene.Context context,
-                                   AiConversationScene.ToolExecution turn, CalcFieldRegression fixture) throws Exception {
+    private static void checkUndocumentedPluginDraft(AiConversationScene scene, AiConversationScene.Context context,
+                                                       AiConversationScene.ToolExecution turn, CalcFieldRegression fixture) throws Exception {
         int before = fixture.previews.get();
+        boolean sql = "dataset-sql".equals(scene.code());
+        if (sql && context.isCross()) turn.execute("get_table_fields", Map.of("table", "AI_PROBE"), () -> {}, Long.MAX_VALUE);
         var tool = propose(scene, turn);
         var result = scene.result(context, "", List.of(tool), "node", "draft");
         String status = JSON.readTree(tool.result()).path("status").asText();
         scene.authorize(context);
+        if (sql && !context.isCross()) {
+            check("UNSUPPORTED_DIALECT".equals(status) && "EXPLANATION".equals(result.type()) && result.sql() == null,
+                    "The native plugin needs a known identifier grammar before proposing SQL: " + tool.result());
+            System.out.println("PASS dataset-sql undocumented native plugin explains without a suggestion");
+            return;
+        }
         check(scene.applicable(result), "The author must be able to apply the suggestion to the draft");
-        if ("dataset-sql".equals(scene.code())) {
+        if (sql) {
             check("NOT_RUN".equals(status) && "SQL_SUGGESTION".equals(result.type()) && tool.parameters().get("sql").equals(result.sql()),
                     "Expected an unexecuted SQL draft: " + result);
         } else {
