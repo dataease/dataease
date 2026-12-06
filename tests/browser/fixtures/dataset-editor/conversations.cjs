@@ -84,6 +84,13 @@ module.exports = { usePriceDataset, test, expect, expectConversationRoute };
 module.exports.expireEditor = async function expireEditor(page) {
   const draft = page.getByRole("textbox", { name: "消息", exact: true });
   await draft.fill("保留这条草稿");
+  const layout = () =>
+    draft.evaluate(input => {
+      const panel = input.closest("aside");
+      const log = panel.querySelector('[role="log"]');
+      return [log.clientHeight, log.scrollTop, input.getBoundingClientRect().top];
+    });
+  const onlineLayout = await layout();
   const bind = /\/ai\/conversations\/[^/]+\/subscriptions(?:\?|$)/;
   let gone = false;
   const missingNode = page.waitForResponse(r => bind.test(r.url()) && r.status() === 502);
@@ -96,12 +103,17 @@ module.exports.expireEditor = async function expireEditor(page) {
     })
   );
   await page.evaluate(() => window.dropEditorConnection());
-  await expect(page.getByText("连接已中断，正在尝试恢复原对话。暂时无法发送新消息。")).toBeVisible();
+  const reconnecting = page.getByText("正在重连，暂时无法发送", { exact: true });
+  await expect(reconnecting).toBeVisible();
+  expect(await layout()).toEqual(onlineLayout);
+  await reconnecting.hover();
+  await expect(page.getByRole("tooltip")).toContainText("正在尝试恢复原对话");
   await expect(page.getByRole("button", { name: "发送", exact: true })).toBeDisabled();
   await expect(draft).toHaveValue("保留这条草稿");
   await missingNode;
   gone = true;
   await expect(page.getByText("原对话已结束。历史问答仍可查看，发送新消息将开始新对话。")).toBeVisible({ timeout: 10000 });
+  await expect(reconnecting).toHaveCount(0);
   await expect(draft).toHaveValue("保留这条草稿");
   await page.unroute(bind);
 };

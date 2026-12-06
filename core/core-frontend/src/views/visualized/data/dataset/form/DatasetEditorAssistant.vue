@@ -134,6 +134,26 @@ const connecting = ref(false)
 const disconnected = ref(false)
 const submissionUnknown = ref(false)
 const openingInterrupted = ref(false)
+// Block sends immediately, but avoid flashing a warning during a quick authenticated rebind.
+const reconnecting = computed(
+  () =>
+    disconnected.value &&
+    turns.value.length > 0 &&
+    !submissionUnknown.value &&
+    !openingInterrupted.value
+)
+const showReconnect = ref(false)
+watch(reconnecting, (active, _, onCleanup) => {
+  showReconnect.value = false
+  if (!active) return
+  const timer = window.setTimeout(() => (showReconnect.value = true), 800)
+  onCleanup(() => window.clearTimeout(timer))
+})
+const sendStatus = computed(() =>
+  reconnecting.value && showReconnect.value
+    ? { text: tr('reconnecting_short'), detail: tr('connection_recovering') }
+    : undefined
+)
 let cancelOpening: (() => void) | undefined
 let restorePendingInput: (() => void) | undefined
 let recoveryTimer: number | undefined
@@ -1299,8 +1319,10 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
       "
       :workspace="calcFieldDraft ? host : host.parentElement"
       :editor-reserve="editorReserve"
+      :send-status="sendStatus"
       @resize="emit('resize', $event)"
       @send="send"
+      @send-blocked="showReconnect = reconnecting"
     >
       <template #header-actions>
         <el-button text @click="newConversation">{{ tr('new_conversation') }}</el-button>
@@ -1468,8 +1490,10 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
       </template>
       <template #reference="{ locateQuestion }">
         <p v-if="submissionUnknown" role="status">{{ tr('submission_unknown') }}</p>
-        <p v-else-if="disconnected || openingInterrupted" role="alert">
-          {{ tr(turns.length ? 'connection_recovering' : 'connection_failed_unsent') }}
+        <p v-else-if="openingInterrupted || (disconnected && !turns.length)" role="alert">
+          {{
+            tr(openingInterrupted && turns.length ? 'opening_unsent' : 'connection_failed_unsent')
+          }}
         </p>
         <p v-else-if="capacityReached" role="alert">{{ tr('session_capacity') }}</p>
         <p v-else-if="ended" role="status">{{ tr('session_ended') }}</p>

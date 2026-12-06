@@ -542,7 +542,7 @@ for (const editor of ["SQL", "计算字段"]) {
       await expect(panel).toContainText("星河", { timeout: 9000 });
       disconnect();
       await expect(panel).toContainText(
-        "连接已中断，正在尝试恢复原对话。暂时无法发送新消息。"
+        "正在重连，暂时无法发送"
       );
       await input.fill("只保存在本页");
       await expect(panel).toContainText("星河继续", { timeout: 17000 });
