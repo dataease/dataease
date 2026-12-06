@@ -15,12 +15,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.ResourceBundle;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Controlled author-facing facts for the formal SQL editor. Tool transcripts remain available to the model. */
 final class DatasetSqlAuthorOutput {
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final Pattern SIMPLE_NAME = Pattern.compile("[\\p{L}\\p{N}_$@#-]{1,256}");
+    private static final Pattern METADATA_NAME = Pattern.compile("[\\p{L}\\p{M}\\p{N}_$@#,.\\p{Zs}-]{1,256}");
+    private static final Pattern NAME_SPACE = Pattern.compile("\\p{Zs}");
     private static final Pattern FIELD_TYPE = Pattern.compile("[A-Z][A-Z0-9_]{0,63}(\\([0-9]{1,9}(,[0-9]{1,9})?\\))?");
     private static final Set<String> STEP_STATES = Set.of("STARTED", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED");
     private static final Set<String> SEARCH_STATES = Set.of("MATCHED", "NO_MATCH", "EMPTY_CATALOG");
@@ -64,10 +66,10 @@ final class DatasetSqlAuthorOutput {
                 case "search_registered_tables", "search_physical_tables" -> {
                     if ("EMPTY_CATALOG".equals(data.path("status").asText())) return text(messages, "catalog_empty");
                     if ("NO_MATCH".equals(data.path("status").asText())) return text(messages, "search_missing");
-                    var names = simpleNames(data.path("tables"));
+                    var names = labels(data.path("tables"));
                     if (!names.isEmpty()) {
                         var options = new ArrayList<String>();
-                        for (int index = 0; index < names.size(); index++) options.add((index + 1) + ". " + names.get(index));
+                        for (int index = 0; index < names.size(); index++) options.add((index + 1) + ". " + proseName(names.get(index)));
                         return text(messages, "table_choices") + "\n" + String.join("\n", options);
                     }
                 }
@@ -103,7 +105,7 @@ final class DatasetSqlAuthorOutput {
             case "get_table_fields", "get_named_table_fields" -> {
                 choice(data, visible, "status", Set.of("NO_MATCH", "INVALID"));
                 if ("table_outside_task".equals(data.path("code").asText())) visible.put("code", "table_outside_task");
-                simpleName(data, visible, "table");
+                copyMetadataName(data, visible, "table");
                 fields(data, visible);
             }
             case "search_physical_tables" -> {
@@ -141,8 +143,8 @@ final class DatasetSqlAuthorOutput {
                 String message = text(messages, known ? "rejected_" + code : "rejected");
                 if (known) visible.put("code", code);
                 if ("output_change".equals(code)) {
-                    var previous = outputNames(data.path("previousOutput"));
-                    var proposed = outputNames(data.path("proposedOutput"));
+                    var previous = labels(data.path("previousOutput"));
+                    var proposed = labels(data.path("proposedOutput"));
                     if (!previous.isEmpty() && !proposed.isEmpty()) {
                         var shownPrevious = previous.stream().map(DatasetSqlAuthorOutput::displayName).toList();
                         var shownProposed = proposed.stream().map(DatasetSqlAuthorOutput::displayName).toList();
@@ -164,14 +166,14 @@ final class DatasetSqlAuthorOutput {
         var decision = read(result);
         if (!"INVALID".equals(decision.path("status").asText()) || !"output_change".equals(decision.path("code").asText()))
             return null;
-        var previous = outputNames(decision.path("previousOutput"));
-        var proposed = outputNames(decision.path("proposedOutput"));
+        var previous = labels(decision.path("previousOutput"));
+        var proposed = labels(decision.path("proposedOutput"));
         if (previous.isEmpty() || proposed.isEmpty()) return null;
         return AiToolProtocol.result(Map.of("status", "INVALID", "code", "output_change",
                 "previousOutput", previous, "proposedOutput", proposed));
     }
 
-    private static List<String> outputNames(JsonNode names) {
+    private static List<String> labels(JsonNode names) {
         if (!names.isArray()) return List.of();
         var labels = new ArrayList<String>();
         for (var name : names) {
@@ -209,14 +211,18 @@ final class DatasetSqlAuthorOutput {
         number(data, visible, "answerNumber");
         number(data, visible, "stepNumber");
         choice(data, visible, "status", STEP_STATES);
-        simpleName(data, visible, "table");
+        copyMetadataName(data, visible, "table");
         var evidence = data.path("evidence");
         choice(evidence, visible, "coverage", Set.of("COMPLETE", "PARTIAL"));
         String outcome = evidence.path("status").asText();
         if (HISTORICAL_OUTCOMES.contains(outcome)) visible.put("outcome", outcome);
         number(evidence, visible, "fieldCount");
         fields(evidence, visible);
-        var names = simpleNames(evidence.path("fieldNames"));
+        var names = new ArrayList<String>();
+        for (var field : evidence.path("fieldNames")) {
+            String name = metadataName(field.asText(""));
+            if (name != null) names.add(name);
+        }
         if (!names.isEmpty()) visible.put("fieldNames", names);
         if ("AMBIGUOUS".equals(visible.get("lookup")) && data.path("candidates").isArray()) {
             var locations = new ArrayList<Map<String, Object>>();
@@ -235,11 +241,11 @@ final class DatasetSqlAuthorOutput {
         var fields = new ArrayList<String>();
         for (var field : projected.path("fields")) {
             String type = field.path("type").asText();
-            fields.add(field.path("name").asText() + (type.isEmpty() ? "" : " " + type));
+            fields.add(proseName(field.path("name").asText()) + (type.isEmpty() ? "" : " " + type));
         }
         if (!fields.isEmpty()) return String.join(", ", fields);
-        var names = simpleNames(projected.path("fieldNames"));
-        if (!names.isEmpty()) return String.join("、", names);
+        var names = labels(projected.path("fieldNames"));
+        if (!names.isEmpty()) return String.join("、", names.stream().map(DatasetSqlAuthorOutput::proseName).toList());
         if (projected.path("fieldCount").isInt())
             return text(messages, "history_field_count", projected.path("fieldCount").asText());
         String status = projected.path("status").asText();
@@ -252,7 +258,7 @@ final class DatasetSqlAuthorOutput {
         var fields = new ArrayList<Map<String, Object>>();
         for (var row : list) {
             var field = new LinkedHashMap<String, Object>();
-            simpleName(row, field, "name");
+            copyMetadataName(row, field, "name");
             if (field.isEmpty()) continue;
             String type = row.path("type").asText("");
             if (FIELD_TYPE.matcher(type).matches()) field.put("type", type);
@@ -266,22 +272,25 @@ final class DatasetSqlAuthorOutput {
         if (!rows.isArray()) return;
         var names = new ArrayList<String>();
         for (var row : rows) {
-            String table = row.path("table").asText("");
-            if (SIMPLE_NAME.matcher(table).matches()) names.add(table);
+            String table = metadataName(row.path("table").asText(""));
+            if (table != null) names.add(table);
         }
         if (!names.isEmpty()) visible.put("tables", names);
     }
 
-    private static List<String> simpleNames(JsonNode names) {
-        var safe = new ArrayList<String>();
-        if (names.isArray()) for (var name : names)
-            if (name.isTextual() && SIMPLE_NAME.matcher(name.textValue()).matches()) safe.add(name.textValue());
-        return safe;
+    private static String metadataName(String name) {
+        if (name.isBlank() || !METADATA_NAME.matcher(name).matches()) return null;
+        return NAME_SPACE.matcher(name).replaceAll(space ->
+                Matcher.quoteReplacement("\\u%04x".formatted((int) space.group().charAt(0))));
     }
 
-    private static void simpleName(JsonNode source, Map<String, Object> target, String key) {
-        String name = source.path(key).asText("");
-        if (SIMPLE_NAME.matcher(name).matches()) target.put(key, name);
+    private static String proseName(String name) {
+        return name.indexOf(',') >= 0 ? '"' + name + '"' : name;
+    }
+
+    private static void copyMetadataName(JsonNode source, Map<String, Object> target, String key) {
+        String name = metadataName(source.path(key).asText(""));
+        if (name != null) target.put(key, name);
     }
 
     private static void number(JsonNode source, Map<String, Object> target, String key) {
