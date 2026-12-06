@@ -489,7 +489,8 @@ public class CalciteProvider extends Provider {
         return fieldList;
     }
 
-    private Map<String, Integer> getTableTypeMap(DatasourceRequest datasourceRequest, DatasourceConfiguration datasourceConfiguration, String tableName) throws DEException {
+    private Map<String, Integer> getTableTypeMap(DatasourceRequest datasourceRequest, DatasourceConfiguration datasourceConfiguration,
+                                                 String tableName, boolean physicalCatalog) throws DEException {
         Map<String, Integer> map = new HashMap<>();
         String schemaTable = StringUtils.isNotBlank(datasourceConfiguration.getSchema())
                 ? quoteName(datasourceConfiguration.getSchema(), '`') + "." + quoteName(tableName, '`')
@@ -503,9 +504,9 @@ public class CalciteProvider extends Provider {
             ResultSetMetaData metaData = resultSet.getMetaData();
             int columnCount = metaData.getColumnCount();
             for (int j = 0; j < columnCount; j++) {
-                String name = StringUtils.lowerCase(metaData.getColumnName(j + 1));
+                String name = metaData.getColumnName(j + 1);
                 Integer type = metaData.getColumnType(j + 1);
-                map.put(name, type);
+                map.put(physicalCatalog ? name : StringUtils.lowerCase(name), type);
             }
         } catch (Exception e) {
             LogUtil.error(e);
@@ -535,7 +536,7 @@ public class CalciteProvider extends Provider {
             request.setDsList(Map.of(schema.getId(), schema));
             request.setTable(name);
             // PhysicalTableCatalog.fields verified the exact name in this source's enumeration.
-            return fetchFields(request);
+            return fetchFields(request, true);
         });
     }
 
@@ -545,10 +546,10 @@ public class CalciteProvider extends Provider {
             datasourceRequest.setDatasource(datasourceRequest.getDsList().values().iterator().next());
             validateTable(datasourceRequest);
         }
-        return fetchFields(datasourceRequest);
+        return fetchFields(datasourceRequest, false);
     }
 
-    private List<TableField> fetchFields(DatasourceRequest datasourceRequest) {
+    private List<TableField> fetchFields(DatasourceRequest datasourceRequest, boolean physicalCatalog) {
         if (datasourceRequest.getIsCross() != null && datasourceRequest.getIsCross()) {
             try {
                 return executeCrossQuery(datasourceRequest, rows -> crossFields(rows, datasourceRequest));
@@ -608,18 +609,13 @@ public class CalciteProvider extends Provider {
                     resultSet = preparedStatement.executeQuery();
                 }
 
-                Map<String, Integer> tableTypeMap = getTableTypeMap(datasourceRequest, datasourceConfiguration, table);
+                Map<String, Integer> tableTypeMap = getTableTypeMap(datasourceRequest, datasourceConfiguration, table, physicalCatalog);
 
                 while (resultSet.next()) {
-                    TableField tableFieldDesc = getTableFieldDesc(datasourceRequest, resultSet, 3, tableTypeMap);
-                    boolean repeat = false;
-                    for (TableField ele : datasetTableFields) {
-                        if (StringUtils.equalsIgnoreCase(ele.getOriginName(), tableFieldDesc.getOriginName())) {
-                            repeat = true;
-                            break;
-                        }
-                    }
-                    if (!repeat) {
+                    TableField tableFieldDesc = getTableFieldDesc(datasourceRequest, resultSet, 3);
+                    String name = tableFieldDesc.getOriginName();
+                    tableFieldDesc.setTypeNumber(tableTypeMap.get(physicalCatalog ? name : StringUtils.lowerCase(name)));
+                    if (physicalCatalog || datasetTableFields.stream().noneMatch(f -> StringUtils.equalsIgnoreCase(f.getOriginName(), name))) {
                         datasetTableFields.add(tableFieldDesc);
                     }
                 }
@@ -1304,7 +1300,7 @@ public class CalciteProvider extends Provider {
         }
     }
 
-    private TableField getTableFieldDesc(DatasourceRequest datasourceRequest, ResultSet resultSet, int commentIndex, Map<String, Integer> tableTypeMap) throws SQLException {
+    private TableField getTableFieldDesc(DatasourceRequest datasourceRequest, ResultSet resultSet, int commentIndex) throws SQLException {
         TableField tableField = new TableField();
         tableField.setOriginName(resultSet.getString(1));
         tableField.setType(resultSet.getString(2).toUpperCase());
@@ -1325,10 +1321,6 @@ public class CalciteProvider extends Provider {
             } else {
                 tableField.setAutoIncrement(resultSet.getInt(5) > 0);
             }
-        } catch (Exception e) {
-        }
-        try {
-            tableField.setTypeNumber(tableTypeMap.get(StringUtils.lowerCase(tableField.getOriginName())));
         } catch (Exception e) {
         }
         return tableField;
@@ -2008,8 +2000,23 @@ public class CalciteProvider extends Provider {
                         """, bindParams, configuration.getSchema(), datasourceRequest.getTable());
                 break;
             case redshift:
-                configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), CK.class);
-                sql = bindQuery("SELECT\n" + "    a.attname AS ColumnName,\n" + "    t.typname,\n" + "    b.description AS ColumnDescription,\n" + "    0, 0\n" + "FROM\n" + "    pg_class c\n" + "    JOIN pg_attribute a ON a.attrelid = c.oid\n" + "    LEFT JOIN pg_description b ON a.attrelid = b.objoid AND a.attnum = b.objsubid\n" + "    JOIN pg_type t ON a.atttypid = t.oid\n" + "WHERE\n" + "    c.relname = %s\n" + "    AND a.attnum > 0\n" + "    AND NOT a.attisdropped\n" + "ORDER BY\n" + "    a.attnum\n" + "   ", bindParams, datasourceRequest.getTable());
+                configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Redshift.class);
+                sql = bindQuery("""
+                        SELECT a.attname AS ColumnName,
+                               t.typname,
+                               b.description AS ColumnDescription,
+                               0, 0
+                        FROM pg_class c
+                                 JOIN pg_namespace n ON n.oid = c.relnamespace
+                                 JOIN pg_attribute a ON a.attrelid = c.oid
+                                 LEFT JOIN pg_description b ON a.attrelid = b.objoid AND a.attnum = b.objsubid
+                                 JOIN pg_type t ON a.atttypid = t.oid
+                        WHERE n.nspname = %s
+                          AND c.relname = %s
+                          AND a.attnum > 0
+                          AND NOT a.attisdropped
+                        ORDER BY a.attnum
+                        """, bindParams, configuration.getSchema(), datasourceRequest.getTable());
                 break;
             case ck:
                 configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), CK.class);
@@ -2029,7 +2036,7 @@ public class CalciteProvider extends Provider {
                 sql = "DESCRIBE " + quoteName(datasourceRequest.getTable(), '`');
                 break;
             case h2:
-                sql = bindQuery("SELECT COLUMN_NAME, DATA_TYPE, REMARKS, 0, 0 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = CURRENT_SCHEMA AND TABLE_NAME = %s", bindParams, datasourceRequest.getTable());
+                sql = bindQuery("SELECT COLUMN_NAME, DATA_TYPE, REMARKS, 0, 0 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = CURRENT_SCHEMA AND TABLE_NAME = %s ORDER BY ORDINAL_POSITION", bindParams, datasourceRequest.getTable());
                 break;
             default:
                 break;
