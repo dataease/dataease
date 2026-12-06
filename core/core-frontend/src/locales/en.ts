@@ -97,6 +97,9 @@ export default {
     preview_draft_changed: 'Draft edited since preview',
     refer_to_preview: 'Ask about the last preview',
     refer_to_suggestion: 'Follow up on this suggestion',
+    reconnecting_short: 'Reconnecting. Sending paused.',
+    opening_unsent:
+      'Checking the conversation. Your message has not been sent. Send it once the conversation is restored.',
     connection_recovering:
       'Connection lost. Trying to restore the conversation. You cannot send new messages yet.',
     connection_failed_unsent:

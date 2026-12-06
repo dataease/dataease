@@ -83,6 +83,8 @@ export default {
     preview_draft_changed: '草稿已修改',
     refer_to_preview: '基於上次預覽追問',
     refer_to_suggestion: '依據此建議追問',
+    reconnecting_short: '正在重新連線，暫時無法傳送',
+    opening_unsent: '正在確認原對話，訊息尚未傳送。恢復後請手動傳送。',
     connection_recovering: '連線已中斷，正在嘗試恢復原對話。暫時無法傳送新訊息。',
     connection_failed_unsent: '暫時無法連線至助手，訊息尚未傳送。連線恢復後即可傳送。',
     session_capacity: '助手會話已達上限，無法開始新對話。請關閉其他對話後重試。',
