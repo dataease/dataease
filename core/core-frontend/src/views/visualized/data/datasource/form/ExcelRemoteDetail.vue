@@ -23,7 +23,15 @@ import Cron from '@/components/cron/src/Cron.vue'
 import { hasInvalidCronWeekdayW } from '@/components/cron/src/validation'
 import { boolean } from 'mathjs'
 import SheetTabs from '@/views/visualized/data/datasource/SheetTabs.vue'
-import { loadRemoteFile, save, update } from '@/api/datasource'
+import {
+  loadRemoteFile,
+  save,
+  update,
+  previewAppend,
+  validateAppend,
+  saveAppendRule
+} from '@/api/datasource'
+import FieldMappingTable from './FieldMappingTable.vue'
 import { Base64 } from 'js-base64'
 import { useEmitt } from '@/hooks/web/useEmitt'
 import { CustomPassword } from '@/components/custom-password'
@@ -140,8 +148,89 @@ const defaultRule = {
 
 const rule = ref<FormRules>(cloneDeep(defaultRule))
 const activeTab = ref('')
+// 追加规则（syncSetting.updateType === 'add_scope' 时使用）
+const appendRule = reactive({
+  fileKey: '',
+  fileFingerprint: '',
+  sheets: [] as any[],
+  mappings: {} as Record<string, Record<string, string>>,
+  dedupChecked: false,
+  dedupKeys: [] as string[],
+  incrementalConfirmed: true,
+  notify: true,
+  missingFields: 0,
+  loaded: false
+})
+const advancedVisible = ref(false)
+const remoteMappingTab = ref<'preview' | 'mapping'>('preview')
+const appendValidateSuccess = ref(false)
+const currentAppendRuleVersion = computed(() => {
+  try {
+    const config = form.value.configuration || {}
+    const rule =
+      typeof config.excelAppendRule === 'string'
+        ? JSON.parse(config.excelAppendRule)
+        : config.excelAppendRule
+    return rule?.version || 1
+  } catch (e) {
+    return 1
+  }
+})
+watch(
+  () => form.value.configuration?.url,
+  () => {
+    appendValidateSuccess.value = false
+  }
+)
+const activeTargetSheetIndex = computed(() => {
+  const index = tabList.value.findIndex(tab => tab.value === activeTab.value)
+  return index >= 0 ? index : 0
+})
+const activeTargetSheet = computed(() => appendRule.sheets[activeTargetSheetIndex.value] || null)
+const sourceSheetByTarget = reactive<Record<string, string>>({})
+const activeSourceSheetName = computed(() => {
+  const target = activeTargetSheet.value
+  if (!target) return ''
+  return sourceSheetByTarget[target.sheetName] || target.sheetName
+})
+const activeSourceSheet = computed(
+  () => appendRule.sheets.find(sheet => sheet.sheetName === activeSourceSheetName.value) || null
+)
+const remoteDiffNotice = computed(() => {
+  const targetSheet = activeTargetSheet.value
+  const sourceSheet = activeSourceSheet.value || targetSheet
+  if (!targetSheet) return ''
+  const mapping = appendRule.mappings[targetSheet.sheetName] || {}
+  const missing = (targetSheet.targetFields || []).filter(field => !mapping[field]).length
+  const mappedSources = new Set(Object.values(mapping).filter(Boolean))
+  const news = (sourceSheet?.sourceColumns || []).filter(
+    col => !(targetSheet.targetFields || []).includes(col) && !mappedSources.has(col)
+  ).length
+  return t('data_source.append_missing_hint', { missing, news })
+})
+const activeSheetHasMissing = computed(() => {
+  const sheet = activeTargetSheet.value
+  if (!sheet) return false
+  const mapping = appendRule.mappings[sheet.sheetName] || {}
+  return (sheet.targetFields || []).some(field => !mapping[field])
+})
+
 let time
 const initForm = type => {
+  appendValidateSuccess.value = false
+  remoteMappingTab.value = 'preview'
+  Object.assign(appendRule, {
+    fileKey: '',
+    fileFingerprint: '',
+    sheets: [],
+    mappings: {},
+    dedupChecked: false,
+    dedupKeys: [],
+    incrementalConfirmed: true,
+    notify: true,
+    missingFields: 0,
+    loaded: false
+  })
   form.value.configuration = {
     url: '',
     userName: '',
@@ -151,8 +240,8 @@ const initForm = type => {
     transferTimeoutSeconds: 120
   }
   form.value.syncSetting = {
-    updateType: 'all_scope',
-    syncRate: 'SIMPLE_CRON',
+    updateType: 'add_scope',
+    syncRate: 'RIGHTNOW',
     simpleCronValue: '1',
     simpleCronType: 'minute',
     startTime: '',
@@ -425,11 +514,13 @@ const loadData = () => {
       request.copySourceId = form.value.copySourceId
       request.datasourceId = form.value.id || 0
       request.editType = form.value.editType
+      request.persist = true
       loading.value = true
       return loadRemoteFile(request)
         .then(res => {
           loading.value = false
           uploadSuccess(res)
+          loadAppendPreview(res)
           loading.value = false
         })
         .catch(error => {
@@ -494,6 +585,51 @@ const uploadSuccess = response => {
   state.excelData = [response.data]
   const [sheet] = tabList.value
   sheet && handleTabClick(sheet)
+}
+
+const loadAppendPreview = response => {
+  if (!response?.data?.path) return
+  appendRule.fileKey = response.data.path
+  previewAppend({ datasourceId: form.value.id || 0, fileKey: response.data.path }).then(pr => {
+    if (pr?.code !== 0) return
+    const sheetList = pr.data?.sheets || []
+    appendRule.fileFingerprint = pr.data?.fileFingerprint || ''
+    appendRule.sheets = sheetList
+    for (const sheet of sheetList) {
+      sourceSheetByTarget[sheet.sheetName] = sheet.sheetName
+    }
+    appendRule.mappings = {}
+    let missing = 0
+    for (const sheet of sheetList) {
+      appendRule.mappings[sheet.sheetName] = {}
+      for (const m of sheet.mappings || []) {
+        appendRule.mappings[sheet.sheetName][m.targetField] = m.sourceColumn
+      }
+      missing += (sheet.missingFields || []).length
+    }
+    appendRule.missingFields = missing
+    appendRule.dedupChecked = false
+    appendRule.dedupKeys = sheetList[0]?.primaryKeys?.length ? [...sheetList[0].primaryKeys] : []
+    appendRule.loaded = true
+  })
+}
+
+const setAppendMapping = (sheetName: string, target: string, source: string) => {
+  appendRule.mappings[sheetName][target] = source
+  let missing = 0
+  for (const sheet of appendRule.sheets) {
+    const mapping = appendRule.mappings[sheet.sheetName] || {}
+    missing += (sheet.targetFields || []).filter(field => !mapping[field]).length
+  }
+  appendRule.missingFields = missing
+  appendValidateSuccess.value = false
+}
+
+const onSourceSheetChange = (sheetName: string) => {
+  const target = activeTargetSheet.value
+  if (target) {
+    sourceSheetByTarget[target.sheetName] = sheetName
+  }
 }
 
 const changeCurrentMode = val => {
@@ -707,6 +843,77 @@ const fieldTypeToStr = {
   2: 'LONG',
   3: 'DOUBLE'
 }
+const buildAppendRuleSheets = () => {
+  return Object.keys(appendRule.mappings).map(sheetName => ({
+    sheetName,
+    mappings: Object.keys(appendRule.mappings[sheetName]).map(targetField => ({
+      targetField,
+      sourceColumn: appendRule.mappings[sheetName][targetField]
+    }))
+  }))
+}
+
+const saveAppendRuleData = (datasourceId: string | number) => {
+  if (!appendRule.loaded) return Promise.resolve(null)
+  if (!appendRule.dedupChecked && !appendRule.incrementalConfirmed) {
+    ElMessage.warning(t('data_source.append_incremental_confirm'))
+    return Promise.resolve(null)
+  }
+  return saveAppendRule({
+    datasourceId,
+    cron: form.value.syncSetting.cron,
+    dedupRule:
+      appendRule.dedupChecked && appendRule.dedupKeys.length
+        ? { keys: appendRule.dedupKeys }
+        : null,
+    sheets: buildAppendRuleSheets()
+  })
+}
+
+const validateAppendRuleData = () => {
+  if (!appendRule.loaded || !appendRule.fileKey) {
+    ElMessage.warning(t('datasource.load_data'))
+    return Promise.resolve(false)
+  }
+  const diffIndex = appendRule.sheets.findIndex(sheet => {
+    const mapping = appendRule.mappings[sheet.sheetName] || {}
+    return (sheet.targetFields || []).some(field => !mapping[field])
+  })
+  if (diffIndex >= 0) {
+    const sheet = appendRule.sheets[diffIndex]
+    const mapping = appendRule.mappings[sheet.sheetName] || {}
+    const missing = (sheet.targetFields || []).filter(field => !mapping[field]).length
+    const mappedSources = new Set(Object.values(mapping).filter(Boolean))
+    const news = (sheet.newColumns || []).filter(col => !mappedSources.has(col)).length
+    ElMessage.warning(t('data_source.append_missing_hint', { missing, news }))
+    appendValidateSuccess.value = false
+    remoteMappingTab.value = 'mapping'
+    if (tabList.value[diffIndex]) {
+      handleTabClick(tabList.value[diffIndex])
+    }
+    return Promise.resolve(false)
+  }
+  return validateAppend({
+    datasourceId: form.value.id || 0,
+    fileKey: appendRule.fileKey,
+    fileFingerprint: appendRule.fileFingerprint,
+    force: false,
+    sheets: buildAppendRuleSheets()
+  }).then(res => {
+    if (res?.code !== 0) return false
+    const failed = (res.data?.sheets || []).some(
+      sheet => sheet.status === 'FAILED' || (sheet.errorRows || 0) > 0
+    )
+    if (failed) {
+      appendValidateSuccess.value = false
+      ElMessage.error(t('data_source.append_validation_failed'))
+      return false
+    }
+    appendValidateSuccess.value = true
+    return true
+  })
+}
+
 const saveExcelData = (sheetFileMd5, table, params, successCb, finallyCb) => {
   for (let i = 0; i < table.configuration.sheets.length; i++) {
     table.configuration.sheets[i].data = []
@@ -728,10 +935,17 @@ const saveExcelData = (sheetFileMd5, table, params, successCb, finallyCb) => {
     .then(res => {
       emitter.emit('showFinishPage', res)
       successCb?.()
-      ElMessage({
-        message: t('commons.save_success'),
-        type: 'success'
-      })
+      if (form.value.syncSetting.updateType === 'add_scope') {
+        saveAppendRuleData(table.id || form.value.id).then(ruleRes => {
+          const version = ruleRes?.data?.version || 1
+          ElMessage.success(t('data_source.append_rule_saved', { version }))
+        })
+      } else {
+        ElMessage({
+          message: t('commons.save_success'),
+          type: 'success'
+        })
+      }
     })
     .finally(() => {
       finallyCb?.()
@@ -746,13 +960,21 @@ defineExpose({
   clearForm,
   submitSyncSettingForm,
   validateExcel,
-  saveExcelDs
+  saveExcelDs,
+  validateAppendRuleData
 })
 </script>
 
 <template>
   <div class="editor-detail">
     <div class="detail-inner create-dialog">
+      <div v-if="appendValidateSuccess" class="append-validate-success global-validate-success">
+        {{
+          t('data_source.append_validate_full_success') +
+          '；' +
+          t('data_source.append_rule_saved', { version: currentAppendRuleVersion + 1 })
+        }}
+      </div>
       <div class="info-update">
         <div :class="activeStep === 1 && 'active'" class="info-text">
           {{ t('data_source.source_configuration_information') }}
@@ -849,6 +1071,74 @@ defineExpose({
           :tab-list="tabList"
         ></SheetTabs>
 
+        <div
+          v-if="appendRule.loaded && appendRule.sheets.length && form.editType !== 0"
+          class="remote-mapping-tabs"
+          v-show="activeStep !== 2"
+        >
+          <div class="preview-actions">
+            <div class="inline-tabs">
+              <button
+                :class="remoteMappingTab === 'preview' ? 'active' : ''"
+                @click="remoteMappingTab = 'preview'"
+              >
+                {{ t('chart.data_preview') }}
+              </button>
+              <button
+                :class="remoteMappingTab === 'mapping' ? 'active' : ''"
+                @click="remoteMappingTab = 'mapping'"
+              >
+                {{ t('data_source.append_field_mapping') }}
+                <span v-if="activeSheetHasMissing" class="small-error">1</span>
+              </button>
+            </div>
+            <span class="spacer" />
+            <span class="muted">{{ t('data_source.append_mapping_saved_hint') }}</span>
+          </div>
+          <div v-if="activeSheetHasMissing" class="append-notice error">
+            <span>{{ remoteDiffNotice }}</span>
+            <el-button link class="handle-diff" @click="remoteMappingTab = 'mapping'">
+              {{ t('data_source.append_handle_diff') }}
+            </el-button>
+          </div>
+          <div
+            v-if="remoteMappingTab === 'mapping' && activeTargetSheet"
+            class="append-mapping-block"
+          >
+            <div class="remote-sheet-map">
+              <span
+                >{{ t('data_source.append_target_table') }}{{ activeTargetSheet.sheetName }}</span
+              >
+              <span class="muted">{{ t('data_source.append_source_sheet') }}</span>
+              <el-select
+                :model-value="activeSourceSheet?.sheetName"
+                class="sheet-select"
+                @change="onSourceSheetChange"
+              >
+                <el-option
+                  v-for="s in appendRule.sheets"
+                  :key="s.sheetName"
+                  :label="s.sheetName"
+                  :value="s.sheetName"
+                />
+              </el-select>
+            </div>
+            <div class="append-mapping-sheet">
+              <FieldMappingTable
+                :target-fields="activeTargetSheet.targetFields"
+                :source-columns="
+                  activeSourceSheet?.sourceColumns || activeTargetSheet.sourceColumns
+                "
+                :mapping="appendRule.mappings[activeTargetSheet.sheetName]"
+                :field-types="activeTargetSheet.targetFieldTypes"
+                @change="
+                  (target, source) => setAppendMapping(activeTargetSheet.sheetName, target, source)
+                "
+              />
+            </div>
+          </div>
+        </div>
+
         <div class="table-select_mode" v-if="form.editType === 0" v-show="activeStep !== 2">
           <div class="btn-select">
             <el-button
@@ -871,7 +1161,7 @@ defineExpose({
           class="info-table"
           :class="form.editType === 0 && 'info-table_height'"
           v-if="isResize"
-          v-show="activeStep !== 2"
+          v-show="activeStep !== 2 && (form.editType === 0 || remoteMappingTab === 'preview')"
         >
           <el-auto-resizer v-if="currentMode === 'preview'">
             <template #default="{ height, width }">
@@ -1105,6 +1395,24 @@ defineExpose({
             </div>
           </el-form-item>
         </div>
+        <template v-if="activeStep === 2 && form.syncSetting.updateType === 'add_scope'">
+          <el-form-item :label="t('data_source.append_process_title')">
+            <div class="append-rule-text">{{ t('data_source.append_rule_text') }}</div>
+          </el-form-item>
+          <el-form-item>
+            <el-checkbox v-if="!appendRule.dedupChecked" v-model="appendRule.incrementalConfirmed">
+              {{ t('data_source.append_incremental_confirm') }}
+            </el-checkbox>
+          </el-form-item>
+          <el-form-item :label="t('data_source.append_notify_title')">
+            <el-checkbox v-model="appendRule.notify">
+              {{ t('data_source.append_notify_text') }}
+            </el-checkbox>
+          </el-form-item>
+          <div class="append-rule-text muted append-shared-note">
+            {{ t('data_source.append_shared_rule_note') }}
+          </div>
+        </template>
       </el-form>
     </div>
   </div>
@@ -1128,6 +1436,133 @@ defineExpose({
   .execute-rate-cont {
     border-radius: 6px;
     margin-top: -8px;
+  }
+
+  .remote-mapping-tabs {
+    margin-top: 12px;
+  }
+
+  .append-notice {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    border-radius: 4px;
+    font-size: 13px;
+    line-height: 22px;
+    margin-bottom: 12px;
+
+    &.error {
+      background: #fff1f0;
+      color: #a83630;
+    }
+  }
+
+  .handle-diff {
+    padding: 0;
+    font-size: 13px;
+    color: #3370ff;
+  }
+
+  .preview-actions {
+    display: flex;
+    align-items: center;
+    min-height: 48px;
+    gap: 16px;
+  }
+
+  .inline-tabs {
+    display: flex;
+    align-items: center;
+  }
+
+  .inline-tabs button {
+    font-size: 14px;
+    color: #646a73;
+    padding: 0 12px;
+    border: 0;
+    border-right: 1px solid #dee0e3;
+    background: transparent;
+    line-height: 18px;
+    height: 18px;
+    cursor: pointer;
+  }
+
+  .inline-tabs button:first-child {
+    padding-left: 0;
+  }
+
+  .inline-tabs button:last-child {
+    border-right: 0;
+  }
+
+  .inline-tabs button.active {
+    color: #3370ff;
+  }
+
+  .small-error {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 16px;
+    height: 16px;
+    margin-left: 4px;
+    border-radius: 9px;
+    background: #fff0ef;
+    color: #d83931;
+    font-size: 11px;
+  }
+
+  .append-validate-success {
+    margin-bottom: 16px;
+    padding: 9px 12px;
+    border-radius: 4px;
+    background: #edf9f2;
+    color: #277751;
+    font-size: 13px;
+    line-height: 22px;
+  }
+
+  .append-rule-text {
+    font-size: 13px;
+    color: #646a73;
+    line-height: 22px;
+  }
+  .append-rule-text.muted {
+    color: #8f959e;
+  }
+  .append-shared-note {
+    margin-top: 16px;
+  }
+  .append-dedup-select {
+    width: 240px;
+    margin-left: 12px;
+  }
+  .append-mapping-block {
+    width: 100%;
+  }
+
+  .remote-sheet-map {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-height: 40px;
+    margin-bottom: 12px;
+    font-size: 14px;
+  }
+
+  .sheet-select {
+    width: 200px;
+  }
+
+  .append-mapping-sheet {
+    margin-bottom: 16px;
+  }
+
+  .remote-mapping-tabs .muted {
+    font-size: 12px;
+    line-height: 20px;
+    color: #8f959e;
   }
 
   .de-select {

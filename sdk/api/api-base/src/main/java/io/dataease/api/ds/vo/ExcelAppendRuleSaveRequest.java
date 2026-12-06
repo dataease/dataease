@@ -11,4 +11,8 @@ public class ExcelAppendRuleSaveRequest {
     private String cron;
     private ExcelDedupRule dedupRule;
     private List<ExcelSheetAppendConfirm> sheets;
+    /** 规则版本，保存时用于乐观并发校验；服务端保存后自增。 */
+    private Integer version;
+    /** 规则最近一次保存时间戳（毫秒）。 */
+    private Long savedAt;
 }

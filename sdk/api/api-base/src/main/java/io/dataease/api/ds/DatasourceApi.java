@@ -204,14 +204,17 @@ public interface DatasourceApi {
     @PostMapping("/append/preview")
     @Operation(summary = "Excel 追加预览")
     @DePermit({"#p0.datasourceId+':read'"})
-    @ConfigurationSecurity(encryptedRequest = true, maskedResponse = {"errors"})
     ExcelAppendPreviewVO previewAppend(@RequestBody ExcelAppendPreviewRequest request) throws DEException;
 
     @PostMapping("/append/confirm")
     @Operation(summary = "Excel 追加确认")
     @DePermit({"#p0.datasourceId+':manage'"})
-    @ConfigurationSecurity(encryptedRequest = true)
     ExcelAppendBatchResult confirmAppend(@RequestBody ExcelAppendConfirmRequest request) throws DEException;
+
+    @PostMapping("/append/validate")
+    @Operation(summary = "Excel 追加完整校验（不写入）")
+    @DePermit({"#p0.datasourceId+':read'"})
+    ExcelAppendBatchResult validateAppend(@RequestBody ExcelAppendConfirmRequest request) throws DEException;
 
     @GetMapping("/append/errors/{batchId}")
     @Operation(summary = "Excel 追加错误明细下载")
@@ -221,7 +224,6 @@ public interface DatasourceApi {
     @PostMapping("/append/rule/save")
     @Operation(summary = "保存远程 Excel 追加规则")
     @DePermit({"#p0.datasourceId+':manage'"})
-    @ConfigurationSecurity(encryptedRequest = true)
     ExcelAppendRuleSaveRequest saveAppendRule(@RequestBody ExcelAppendRuleSaveRequest request) throws DEException;
 
     @GetMapping("/append/rule/{datasourceId}")

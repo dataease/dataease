@@ -10,7 +10,9 @@ public class ExcelSheetAppendResult {
     /** SUCCESS / FAILED / DUPLICATE / EMPTY */
     private String status;
     private int readRows;
+    private int blankRows;
     private int insertedRows;
+    private int updatedRows;
     private int skippedRows;
     private int errorRows;
     private List<ExcelAppendError> errors;
