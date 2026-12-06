@@ -27,6 +27,20 @@ export const shouldApplyAsyncResult = (
   return currentToken === requestToken && !!targetId && activeId === targetId
 }
 
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** 空名，或「未命名」「未命名N」占位名（可在字段就绪后升级为真实字段名） */
+export const isPlaceholderConditionName = (
+  name: string | null | undefined,
+  unnamedLabel = '未命名'
+) => {
+  if (name == null || typeof name !== 'string') return true
+  const trimmed = name.trim()
+  if (!trimmed) return true
+  if (trimmed === unnamedLabel) return true
+  return new RegExp(`^${escapeRegExp(unnamedLabel)}\\d+$`).test(trimmed)
+}
+
 /** 按 field.id 从数据集字段中解析名称，避免 field.name 与 id 脱节 */
 export const resolveFieldNameById = (
   ele?: ConditionNameSource | null,
@@ -64,8 +78,11 @@ export const buildUnnamedConditionName = (unnamedLabel: string, index = 0) => {
 }
 
 /**
- * 清洗空/空白条件名：
- * 优先按 field.id 解析字段名，无法解析时回填「未命名N」
+ * 清洗条件名：
+ * - 自定义名称只做 trim
+ * - 空名/占位名优先按 field.id 解析字段名
+ * - 仍无法解析时：空名回填「未命名N」，已有占位名保持不变
+ * - dataset.fields 异步返回后再次调用，可将「未命名N」升级为真实字段名
  */
 export const normalizeConditionName = (
   ele: ConditionNameSource | null | undefined,
@@ -74,9 +91,21 @@ export const normalizeConditionName = (
   extraFieldLists: Array<ConditionNameField[] | DatasetFieldBucket | null | undefined> = []
 ) => {
   if (!ele) return ele
+
+  const placeholder = isPlaceholderConditionName(ele.name, unnamedLabel)
+  if (!placeholder) {
+    ele.name = (ele.name as string).trim()
+    return ele
+  }
+
+  const resolved = resolveFieldNameById(ele, extraFieldLists)
+  if (resolved) {
+    ele.name = resolved
+    return ele
+  }
+
   if (ele.name == null || typeof ele.name !== 'string' || !ele.name.trim()) {
-    ele.name =
-      resolveFieldNameById(ele, extraFieldLists) || buildUnnamedConditionName(unnamedLabel, index)
+    ele.name = buildUnnamedConditionName(unnamedLabel, index)
   } else {
     ele.name = ele.name.trim()
   }
