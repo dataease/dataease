@@ -29,7 +29,7 @@ abstract class AbstractSqlConversationScene implements AiConversationScene {
         for (var tool : tools) if ("propose_sql".equals(tool.name()) && "SUCCEEDED".equals(tool.status())) {
             try {
                 var verdict = new com.fasterxml.jackson.databind.ObjectMapper().readTree(tool.result());
-                sql = proposalStatus().equals(verdict.path("status").asText()) ? tool.parameters().get("sql") : null;
+                sql = acceptsProposal(verdict) ? tool.parameters().get("sql") : null;
             } catch (java.io.IOException invalid) { throw AiErrors.error("response_invalid"); }
         }
         return new AiConversationDtos.Result(sql == null ? "EXPLANATION" : "SQL_SUGGESTION", text, sql,
@@ -42,7 +42,10 @@ abstract class AbstractSqlConversationScene implements AiConversationScene {
         return beginTurn(context).execute(name, arguments, active, deadline);
     }
     @Override public ToolExecution beginTurn(Context context) {
-        var scope = scope(context);
+        return beginTurn(context, scope(context));
+    }
+
+    protected ToolExecution beginTurn(Context context, AiDatasourceTools.Scope scope) {
         return (name, arguments, active, deadline) -> {
             if (context.resourceId().isBlank()) throw AiErrors.error("unsupported");
             return AiTool.execute(tools, scope, name, arguments, active, deadline);
@@ -63,6 +66,10 @@ abstract class AbstractSqlConversationScene implements AiConversationScene {
     }
     protected abstract Context boundContext(AiDatasourceTools.Datasource resource, String sql, boolean isCross);
     protected abstract String proposalStatus();
+
+    protected boolean acceptsProposal(com.fasterxml.jackson.databind.JsonNode verdict) {
+        return proposalStatus().equals(verdict.path("status").asText());
+    }
     @Override public void authorize(Context context) {
         if (context.resourceId().isBlank()) metadata.authorizeUnbound();
         else metadata.authorize(scope(context));

@@ -69,6 +69,7 @@ public class AiTaskManage implements AiToolConversationFeature {
     private static final class Run {
         final Work work;
         volatile AiRuntimeManage.StreamHandle stream;
+        AiConversationScene.ToolExecution editorTurn;
         final StringBuilder text = new StringBuilder();
         final List<AiToolProtocol.Message> transcript = new ArrayList<>();
         final List<Tool> tools = new ArrayList<>();
@@ -106,6 +107,7 @@ public class AiTaskManage implements AiToolConversationFeature {
     }
 
     private record BusinessFailure(String summary, String stackTrace) { }
+    private record ControlledEditorTaskResult(Result controlledEditorResult) { }
     public record BusinessStatus(String id, String status, String summary, String errorCode, String stackTrace) { }
 
     public BusinessStatus submitBusiness(String code, String resourceId, List<String> tables) {
@@ -476,11 +478,25 @@ public class AiTaskManage implements AiToolConversationFeature {
         var input = input(task); var context = context(task);
         var projection = new Task(task.getId(), attempt.getId(), attempt.getAttemptNumber(), attempt.getStatus(), input.scene(), context.resourceId(), context.resourceName(),
                 task.getCreatedAt(), attempt.getStartedAt(), attempt.getFinishedAt(), attempt.getErrorCode(), attempt.getModelId(), attempt.getModelRevision(), attempt.getModelIdentifier(),
-                attempt.getResultJson() == null ? null : decode(attempt.getResultJson(), io.dataease.api.ai.conversation.AiConversationDtos.Result.class),
+                deliveredResult(scene(input.scene()), context, input, attempt.getResultJson()),
                 attempt.getExecutionId(), attempt.getSourceAttemptId(), retryEligible(attempt),
                 attempt.getRecoveryJson() == null ? null : decode(attempt.getRecoveryJson(), RecoverySnapshot.class).progress());
         deliverable(attempt); return projection;
     }
+    private Result deliveredResult(AiConversationScene scene, AiConversationScene.Context context, Submit input, String stored) {
+        if (stored == null || !scene.controlledEditorOutput()) return stored == null ? null : decode(stored, Result.class);
+        try {
+            var payload = json.readTree(stored).path("controlledEditorResult");
+            if (payload.isObject()) return json.treeToValue(payload, Result.class);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+            throw AiErrors.error("scope_changed");
+        }
+        // Earlier workers did not certify persisted results from the formal SQL scene.
+        String draft = AiPromptFingerprint.of(new Prompt(Objects.toString(input.sql(), "")));
+        return new Result("EXPLANATION", scene.editorAnswer(context, false, List.of(), Locale.getDefault()), null,
+                context.resourceId(), context.resourceName(), context.revision(), input.editorId(), draft);
+    }
+
     private void deliverable(CoreAiTaskAttempt attempt) {
         if (attempt == null || !Set.of("QUEUED", "RUNNING").contains(attempt.getStatus())
                 && (attempt.getFinishedAt() == null || attempt.getDeliveryPurgedAt() != null || System.currentTimeMillis() >= expires(attempt)))
@@ -788,6 +804,7 @@ public class AiTaskManage implements AiToolConversationFeature {
         if (acceptedPolicy != null && acceptedPolicy.maxModelRequests() != null) {
             run.maxModelRequests = acceptedPolicy.maxModelRequests();
         }
+        if (scene.controlledEditorOutput()) run.editorTurn = scene.beginTurn(work.context(), work.input().text());
         var definitions = scene.tools(work.context());
         String draft = AiPromptFingerprint.of(new Prompt(Objects.toString(work.input().sql(), "")));
         String version = work.attemptId() + ":" + work.fence();
@@ -899,7 +916,9 @@ public class AiTaskManage implements AiToolConversationFeature {
             run.ids.add(call.id());
             java.util.function.Supplier<String> execute = () -> authorized(run.work.owner(), () -> {
                 check(run); stream.verifyStep();
-                String value = scene.execute(run.work.context(), call.name(), arguments, () -> progress(run), stream.deadline());
+                String value = run.editorTurn == null
+                        ? scene.execute(run.work.context(), call.name(), arguments, () -> progress(run), stream.deadline())
+                        : run.editorTurn.execute(call.name(), arguments, () -> progress(run), stream.deadline());
                 check(run); stream.verifyStep(); return value;
             });
             if (definition.retrySafety() == AiToolProtocol.RetrySafety.UNKNOWN) {
@@ -926,9 +945,12 @@ public class AiTaskManage implements AiToolConversationFeature {
             check(run); run.stream.verifyDelivery();
             if (!requireCandidate && run.text.toString().isBlank()) throw AiErrors.error("response_invalid");
             var scene = scene(run.work.input().scene());
-            Result result = scene.result(run.work.context(), run.text.toString(), run.tools, run.work.input().editorId(), draft);
+            boolean controlled = scene.controlledEditorOutput();
+            Result result = scene.result(run.work.context(), controlled ? "" : run.text.toString(),
+                    run.tools, run.work.input().editorId(), draft);
             if (requireCandidate && !scene.applicable(result)) { fail(run, "step_limit"); return; }
-            String encoded = encode(result);
+            if (controlled) result = result.asCandidate(null, scene.editorAnswer(run.work.context(), scene.applicable(result), run.tools, Locale.getDefault()));
+            String encoded = encode(controlled ? new ControlledEditorTaskResult(result) : result);
             if (encoded.getBytes(StandardCharsets.UTF_8).length > 1048576) throw AiErrors.error("output_limit");
             terminal(run, "COMPLETED", null, encoded);
         } catch (RuntimeException failure) { fail(run, failure); }
@@ -977,7 +999,8 @@ public class AiTaskManage implements AiToolConversationFeature {
                 if (!"RUNNING".equals(attempt.getStatus()) || !Objects.equals(attempt.getFence(), run.work.fence()) || !run.work.nodeId().equals(attempt.getNodeId())) return;
                 live(attempt);
                 String savedResult = result;
-                if (result != null && "BUSINESS_FAILURE".equals(decode(result, Result.class).type())) {
+                if (result != null && scene(run.work.input().scene()) instanceof AiBusinessTaskScene
+                        && "BUSINESS_FAILURE".equals(decode(result, Result.class).type())) {
                     var failure = decode(result, Result.class);
                     String summary = attempt.getResultJson() == null ? null : decode(attempt.getResultJson(), Result.class).text();
                     savedResult = encode(new Result("BUSINESS_FAILURE", encode(new BusinessFailure(summary, failure.text())),

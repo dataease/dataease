@@ -262,7 +262,7 @@ public final class DatasetSqlDialectRegression {
         if (!date.equals(guide.path("date").asText()) || !identifiers.equals(guide.path("identifiers").asText())
                 || guide.has("example"))
             throw new AssertionError("An independent reference must supply both topics without a built-in monthly query: " + guide);
-        checkProposal(scene, direct, true);
+        checkProposal(scene, direct, false);
         checkBinding(scene, true, name, "Apache Calcite", calcite);
 
         active.set(new DatasourceAiDialect(name, "mysql", null, date, true));
@@ -369,8 +369,8 @@ public final class DatasetSqlDialectRegression {
         if (!editor.instruction().contains("\"sourceConnector\":" + JSON.writeValueAsString(connectorName))
                 || !editor.instruction().contains("\"resourceName\":\"orders\"")
                 || !editor.instruction().contains("\"dialectReferenceAvailable\":false")
-                || !editor.instruction().contains("\"sqlGenerationSupported\":true"))
-            throw new AssertionError("An authorized legacy connector must allow drafts by name without a dialect reference");
+                || !editor.instruction().contains("\"sqlGenerationSupported\":false"))
+            throw new AssertionError("A legacy connector without declared identifier rules cannot produce checked SQL");
         for (var topic : List.of("monthly", "identifiers", "date", "parameters")) {
             var guide = JSON.readTree(scene.execute(editor, "read_sql_guide", Map.of("topic", topic)));
             if (!"NO_DIALECT_REFERENCE".equals(guide.path("status").asText()) || !connectorName.equals(guide.path("dialect").asText())
@@ -379,19 +379,7 @@ public final class DatasetSqlDialectRegression {
             if ("parameters".equals(topic) && !guide.path("example").asText().contains("$DE_PARAM{"))
                 throw new AssertionError("DataEase parameter syntax must remain available: " + guide);
         }
-        var fields = Map.of("table", "orders");
-        var read = scene.execute(editor, "get_table_fields", fields);
-        var offer = scene.execute(editor, "propose_sql", PROPOSAL);
-        var result = scene.result(editor, "", List.of(
-                new AiConversationDtos.Tool("read", "get_table_fields", "SUCCEEDED", fields, read),
-                new AiConversationDtos.Tool("offer", "propose_sql", "SUCCEEDED", PROPOSAL, offer)), "node", "draft");
-        if (!"NOT_RUN".equals(JSON.readTree(offer).path("status").asText()) || !PROPOSAL.get("sql").equals(result.sql())
-                || result.evidence().size() != 1 || !result.evidence().getFirst().inspected()
-                || !result.evidence().getFirst().fields().stream().map(AiConversationDtos.FieldEvidence::name).toList().equals(List.of("oid")))
-            throw new AssertionError("A model-only proposal must remain an unrun draft with authorized field evidence: " + result);
-        var invalid = scene.execute(editor, "propose_sql", Map.of("sql", "UPDATE orders SET oid = 1"));
-        if (!"INVALID".equals(JSON.readTree(invalid).path("status").asText()))
-            throw new AssertionError("A model-only proposal must still pass the single-read rule: " + invalid);
+        checkProposal(scene, editor, false);
     }
 
     private static void checkUnsupportedGuide(JsonNode guide) {
@@ -400,12 +388,23 @@ public final class DatasetSqlDialectRegression {
     }
 
     private static void checkProposal(AiDatasetSqlScene scene, Context editor, boolean supported) throws Exception {
-        var payload = scene.execute(editor, "propose_sql", PROPOSAL);
+        var turn = scene.beginTurn(editor, "Check orders", List.of());
+        var args = PROPOSAL;
+        if (supported) {
+            String line = editor.instruction().lines().filter(value -> value.startsWith("{") && value.contains("physicalIdentifierExample"))
+                    .findFirst().orElseThrow();
+            String example = JSON.readTree(line).path("physicalIdentifierExample").asText();
+            char open = example.charAt(0);
+            char close = example.charAt(example.length() - 1);
+            args = Map.of("sql", "SELECT " + open + "oid" + close + " FROM " + open + "orders" + close);
+            turn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
+        }
+        var payload = turn.execute("propose_sql", args, () -> {}, Long.MAX_VALUE);
         var proposal = JSON.readTree(payload);
-        var tool = new AiConversationDtos.Tool("offer", "propose_sql", "SUCCEEDED", PROPOSAL, payload);
+        var tool = new AiConversationDtos.Tool("offer", "propose_sql", "SUCCEEDED", args, payload);
         var result = scene.result(editor, "", List.of(tool), "node", "draft");
         if (supported) {
-            if (!"NOT_RUN".equals(proposal.path("status").asText()) || !PROPOSAL.get("sql").equals(result.sql()))
+            if (!"NOT_RUN".equals(proposal.path("status").asText()) || !args.get("sql").equals(result.sql()))
                 throw new AssertionError("Adapted engines must still offer a complete unrun query: " + proposal);
         } else {
             var step = new HistoricalStep(1, "offer", "propose_sql", "SUCCEEDED", PROPOSAL, payload, null);

@@ -26,6 +26,7 @@ final class DatasetSqlBatchRegression {
     private static final Call INVALID_FIELDS = new Call(FIELDS.id(), FIELDS.name(), "wrong_key", "per_user");
     private static final Call GUIDE = new Call("guide", "read_sql_guide", "topic", "projection");
     private static final Call OFFER = new Call("early", "propose_sql", "sql", "SELECT id FROM per_user");
+    private static final Call CONSTANT = new Call("constant", "propose_sql", "sql", "SELECT 1 AS id");
 
     private static String fragments(List<Call> calls) throws Exception {
         var starts = new ArrayList<Map<String, Object>>();
@@ -66,7 +67,7 @@ final class DatasetSqlBatchRegression {
                 return call(FIELDS.id(), FIELDS.name(), FIELDS.arguments());
             return frame(Map.of("content", "已核对当前数据源的字段。"), "stop");
         }
-        if (Set.of("batch-budget-proposal", "batch-budget-retry-candidate").contains(mode)) return call(OFFER.id(), OFFER.name(), OFFER.arguments());
+        if (Set.of("batch-budget-proposal", "batch-budget-retry-candidate").contains(mode)) return call(CONSTANT.id(), CONSTANT.name(), CONSTANT.arguments());
         if ("batch-budget-read".equals(mode)) return fragments(List.of(GUIDE));
         if (mode.startsWith("batch-budget-")) return frame(Map.of("content", "已完成。"), "stop");
         if ("batch-twelve-reads".equals(mode)) {
@@ -77,7 +78,7 @@ final class DatasetSqlBatchRegression {
                     searches.add(new Call("read-" + i, "search_registered_tables", "terms", "catalog-term-" + i));
                 return fragments(searches);
             }
-            if (prior == 12) return call(OFFER.id(), OFFER.name(), OFFER.arguments());
+            if (prior == 12) return call(CONSTANT.id(), CONSTANT.name(), CONSTANT.arguments());
             return frame(Map.of("content", "SQL 已准备好。"), "stop");
         }
         if ("user".equals(last.path("role").asText())) {
@@ -134,7 +135,7 @@ final class DatasetSqlBatchRegression {
                             || end.path("maxModelRequests").asInt() != limit
                             || !(expectedError == null ? "COMPLETED" : "FAILED").equals(end.path("type").asText())
                             || !Objects.equals(expectedError, end.path("error").asText(null))
-                            || scenario.equals("proposal") && !OFFER.value().equals(page.at("/result/sql").asText())
+                            || scenario.equals("proposal") && !CONSTANT.value().equals(page.at("/result/sql").asText())
                             || scenario.equals("read") && events.findParents("callId").stream().noneMatch(tool -> "SUCCEEDED".equals(tool.path("status").asText())))
                         throw new AssertionError("Incorrect terminal delivery or request count for " + scenario + ": " + page);
                     if (scenario.equals("retry-candidate")) {
@@ -146,7 +147,7 @@ final class DatasetSqlBatchRegression {
                                         "draftVersion", session.path("draftVersion").asText(),
                                         "candidateId", candidates.get(0).path("candidateId").asText())))).andReturn().getResponse();
                         if (checked.getStatus() != 200 || sent.size() != 2
-                                || !OFFER.value().equals(JSON.readTree(checked.getContentAsByteArray()).path("sql").asText()))
+                                || !CONSTANT.value().equals(JSON.readTree(checked.getContentAsByteArray()).path("sql").asText()))
                             throw new AssertionError("Earlier SQL candidate must remain applicable without another model send");
                     }
                     if (scenario.equals("read")) {
@@ -214,8 +215,8 @@ final class DatasetSqlBatchRegression {
                 .filter(tool -> "SUCCEEDED".equals(tool.path("status").asText())).map(tool -> tool.path("callId").asText()).toList();
         var expectedIds = new ArrayList<String>();
         for (int index = 0; index < 12; index++) expectedIds.add("read-" + index);
-        expectedIds.add(OFFER.id());
-        if (sent.size() != 4 || !expectedIds.equals(ids) || !OFFER.value().equals(finalPage.at("/result/sql").asText()))
+        expectedIds.add(CONSTANT.id());
+        if (sent.size() != 4 || !expectedIds.equals(ids) || !CONSTANT.value().equals(finalPage.at("/result/sql").asText()))
             throw new AssertionError("Twelve distinct metadata reads and the candidate should require only four sends: " + finalPage);
         mvc.perform(delete("/ai/conversations/" + manyReads.path("sessionId").asText()));
         for (String scenario : List.of("batch-discover", "batch-reversed", "batch-read", "batch-early", "batch-resubmit", "batch-duplicate-id")) {
@@ -261,7 +262,7 @@ final class DatasetSqlBatchRegression {
             if ("batch-resubmit".equals(scenario)) {
                 mode.set("batch-table-scope");
                 sent.clear(); reads.clear();
-                var repaired = terminal(mvc, start(mvc, session, "再核对一次表字段"));
+                var repaired = terminal(mvc, start(mvc, session, "再核对一次 per_user 的表字段"));
                 if (!"COMPLETED".equals(repaired.path("status").asText()) || sent.size() != 3
                         || !reads.equals(List.of("tables", "per_user")))
                     throw new AssertionError("An out-of-scope table name must allow a corrected read in the same turn");

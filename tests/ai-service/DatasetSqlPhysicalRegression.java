@@ -17,6 +17,8 @@ import java.util.*;
 public final class DatasetSqlPhysicalRegression {
     public static void main(String[] args) throws Exception {
         new io.dataease.i18n.Translator().setMessageSource(new org.springframework.context.support.StaticMessageSource());
+        verifyOracleProposal();
+        verifyDialectBindingAndProjection();
         var reads = new ArrayList<String>();
         var allowed = new AtomicBoolean(true);
         var empty = new AtomicBoolean(false);
@@ -92,7 +94,7 @@ public final class DatasetSqlPhysicalRegression {
         }
         var names = Map.of("table", qualified, "fields", "channel_id");
         var detail = turn.execute("get_named_table_fields", names, () -> {}, Long.MAX_VALUE);
-        String sql = "SELECT c.channel_id FROM " + qualified + " c";
+        String sql = "SELECT c.channel_id FROM `sales-test`.`Channel_Live` c";
         var proposal = call(turn, "propose_sql", "sql", sql);
         var context = scene.resolve("11", "");
         var evidence = scene.result(context, "", List.of(
@@ -114,6 +116,138 @@ public final class DatasetSqlPhysicalRegression {
                 || !reads.equals(List.of("directory", "Channel_Live", "T300", "T304", "Channel_Live", "directory"))) throw new AssertionError(reads);
         verifyQuotedNames();
         for (int size : List.of(591, 10_000, 100_000)) verifyBusinessAndPhysicalNames(size);
+    }
+
+    private static void verifyOracleProposal() throws Exception {
+        var metadata = new AiDatasourceTools(null, null, null, null) {
+            @Override public Datasource resolve(String id) { return new Datasource(id, "fixture", "1", "oracle"); }
+            @Override public Datasource authorize(Scope scope) { return resolve(scope.resourceId()); }
+            @Override protected PhysicalTableCatalog openCatalog(long id) {
+                var table = new DatasetTableDTO();
+                table.setTableName("order.items");
+                return new PhysicalTableCatalog("Sales", List.of(table), name -> {
+                    var field = new TableField();
+                    field.setOriginName("net.amount");
+                    field.setFieldType("INTEGER");
+                    return List.of(field);
+                });
+            }
+        };
+        var scene = new AiDatasetSqlScene(metadata, new AiQueryDialect(new EngineManage(), null),
+                new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()),
+                DatasetSqlRelationRegression.registry(List.of()));
+        var turn = scene.beginTurn(scene.resolve("11", ""));
+        var json = new ObjectMapper();
+        String qualified = "SELECT o.\"net.amount\" FROM \"Sales\".\"order.items\" o";
+        if ("NOT_RUN".equals(json.readTree(call(turn, "propose_sql", "sql", qualified)).path("status").asText()))
+            throw new AssertionError("Proposal cannot use physical columns missing this turn's checks");
+        call(turn, "get_table_fields", "table", "order.items");
+        for (String risky : List.of("SELECT o.\"net.amount\" FROM \"Other\".\"order.items\" o",
+                "SELECT o.\"net.amount\" FROM \"order.items\" o", "SELECT o.missing FROM \"Sales\".\"order.items\" o",
+                "SELECT broken FROM", "SELECT * FROM \"Sales\".\"order.items\"")) {
+            if ("NOT_RUN".equals(json.readTree(call(turn, "propose_sql", "sql", risky)).path("status").asText()))
+                throw new AssertionError("Unverified proposal became applicable: " + risky);
+        }
+        var verified = json.readTree(call(turn, "propose_sql", "sql", qualified));
+        if (!"NOT_RUN".equals(verified.path("status").asText())
+                || !List.of("net.amount").equals(json.convertValue(verified.at("/references/order.items"), List.class)))
+            throw new AssertionError("Quoted names with dots must remain individual physical identifiers: " + verified);
+    }
+
+    private static void verifyDialectBindingAndProjection() throws Exception {
+        var source = new java.util.concurrent.atomic.AtomicReference<>("pg");
+        var reads = new ArrayList<String>();
+        var metadata = new AiDatasourceTools(null, null, null, null) {
+            @Override public Datasource resolve(String id) { return new Datasource(id, "fixture", "1", source.get()); }
+            @Override public Datasource authorize(Scope scope) { return resolve(scope.resourceId()); }
+            @Override protected PhysicalTableCatalog openCatalog(long id) {
+                var tables = new ArrayList<DatasetTableDTO>();
+                for (String name : List.of("Orders", "History", "Order]Headers", "Order`Headers")) {
+                    var table = new DatasetTableDTO();
+                    table.setTableName(name);
+                    table.setName("Orders".equals(name) ? "Active sales" : "");
+                    tables.add(table);
+                }
+                return new PhysicalTableCatalog("Sales", tables, name -> {
+                    reads.add(name);
+                    if ("History".equals(name)) return List.of(field("NetAmount"), field("netamount"));
+                    return List.of(field("NetAmount"), field("Label]Text"), field("Label`Text"));
+                });
+            }
+        };
+        var scene = new AiDatasetSqlScene(metadata, new AiQueryDialect(new EngineManage(), null),
+                new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()),
+                DatasetSqlRelationRegression.registry(List.of()));
+        var context = scene.resolve("11", "");
+        var turn = scene.beginTurn(context, "Show active sales with all fields", List.of());
+        assertStatus(turn, "get_table_fields", "table", "History", "table_outside_task");
+        if (!reads.isEmpty()) throw new AssertionError("A read outside task scope reached the driver: " + reads);
+        String discovery = call(turn, "search_physical_tables", "terms", "active sales");
+        if (!discovery.contains("Orders")) throw new AssertionError(discovery);
+        turn.execute("get_named_table_fields", Map.of("table", "Orders", "fields", "NetAmount"), () -> {}, Long.MAX_VALUE);
+        assertStatus(turn, "propose_sql", "sql", "SELECT o.* FROM \"Sales\".\"Orders\" o", "wildcard_scope");
+        call(turn, "get_table_fields", "table", "Orders");
+        assertStatus(turn, "propose_sql", "sql", "SELECT o.* FROM \"Sales\".\"Orders\" o", "NOT_RUN");
+        assertStatus(turn, "propose_sql", "sql", "SELECT COUNT(*) FROM \"Sales\".\"Orders\"", "NOT_RUN");
+        assertStatus(turn, "propose_sql", "sql", "SELECT NetAmount FROM \"Sales\".\"Orders\"", "column_unchecked");
+        assertStatus(turn, "propose_sql", "sql", "SELECT \"NetAmount\" FROM \"Catalog\".\"Sales\".\"Orders\"", "namespace");
+        assertStatus(turn, "propose_sql", "sql", "WITH x AS (SELECT \"NetAmount\" AS \"Total\" FROM \"Sales\".\"Orders\") "
+                + "SELECT x.\"Total\" AS sales FROM x ORDER BY sales", "NOT_RUN");
+        assertStatus(turn, "propose_sql", "sql", "SELECT \"NetAmount\" FROM \"Sales\".\"Orders\" "
+                + "WHERE $DE_PARAM{\"NetAmount\" = $[amount]} AND \"NetAmount\" > ${minimum} "
+                + "AND \"NetAmount\" <> $f2cde[visible]", "NOT_RUN");
+
+        String draft = "SELECT \"NetAmount\" AS subtotal FROM \"Sales\".\"Orders\"";
+        var editing = scene.resolve("11", draft);
+        var revision = scene.beginTurn(editing, "rename subtotal", List.of());
+        call(revision, "get_table_fields", "table", "Orders");
+        String changed = "SELECT \"NetAmount\" AS total FROM \"Sales\".\"Orders\"";
+        String pending = call(revision, "propose_sql", "sql", changed);
+        var json = new ObjectMapper();
+        if (!"output_change".equals(json.readTree(pending).path("code").asText())
+                || !json.readTree(pending).at("/previousOutput/0").asText().equals("subtotal")
+                || !json.readTree(pending).at("/proposedOutput/0").asText().equals("total"))
+            throw new AssertionError("A rename must wait for confirmation with its actual names: " + pending);
+        var result = new io.dataease.api.ai.conversation.AiConversationDtos.Tool("prior", "propose_sql", "SUCCEEDED", Map.of(), pending);
+        var confirmed = scene.beginTurn(editing, "确认输出列", List.of(result));
+        call(confirmed, "get_table_fields", "table", "Orders");
+        assertStatus(confirmed, "propose_sql", "sql", changed, "NOT_RUN");
+        assertStatus(confirmed, "propose_sql", "sql", changed.replace(" AS total", " AS another"), "output_change");
+
+        source.set("sqlServer");
+        var brackets = scene.beginTurn(scene.resolve("11", ""), "Show Order]Headers", List.of());
+        call(brackets, "get_table_fields", "table", "Order]Headers");
+        assertStatus(brackets, "propose_sql", "sql", "SELECT [Label]]Text] FROM [Sales].[Order]]Headers]", "NOT_RUN");
+        assertStatus(brackets, "propose_sql", "sql", "SELECT \"Label]Text\" FROM [Sales].[Order]]Headers]", "identifier");
+
+        source.set("mysql");
+        var ticks = scene.beginTurn(scene.resolve("11", ""), "Show Order`Headers", List.of());
+        call(ticks, "get_table_fields", "table", "Order`Headers");
+        assertStatus(ticks, "propose_sql", "sql", "SELECT `Label``Text` FROM `Sales`.`Order``Headers`", "NOT_RUN");
+        var ambiguous = scene.beginTurn(scene.resolve("11", ""), "Show History", List.of());
+        ambiguous.execute("get_named_table_fields", Map.of("table", "History", "fields", "NetAmount"), () -> {}, Long.MAX_VALUE);
+        assertStatus(ambiguous, "propose_sql", "sql", "SELECT `NetAmount` FROM `Sales`.`History`", "ambiguous");
+
+        var cross = scene.resolve(new io.dataease.api.ai.conversation.AiConversationDtos.Open(
+                "dataset-sql", "11", "node", "", null, null, true));
+        var calcite = scene.beginTurn(cross, "Show Orders", List.of());
+        call(calcite, "get_table_fields", "table", "Orders");
+        assertStatus(calcite, "propose_sql", "sql", "SELECT `NetAmount` FROM `Orders`", "NOT_RUN");
+        assertStatus(calcite, "propose_sql", "sql", "SELECT `NetAmount` FROM `Sales`.`Orders`", "namespace");
+    }
+
+    private static TableField field(String name) {
+        var field = new TableField();
+        field.setOriginName(name);
+        field.setFieldType("INTEGER");
+        return field;
+    }
+
+    private static void assertStatus(AiConversationScene.ToolExecution turn, String name, String key, String value, String expected)
+            throws Exception {
+        var result = new ObjectMapper().readTree(call(turn, name, key, value));
+        String actual = result.path("code").asText(result.path("status").asText());
+        if (!expected.equals(actual)) throw new AssertionError(value + " expected " + expected + " but got " + result);
     }
 
     private static void verifyQuotedNames() {

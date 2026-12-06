@@ -72,3 +72,51 @@
 ## propose_sql.invalid
 
 请提交一条以 SELECT 或 WITH 开头的完整只读查询。
+
+## propose_sql.read_query
+
+建议需要是单条只读查询。请检查语句类型和查询边界。
+
+## propose_sql.parse
+
+当前执行模式无法完整解析这条查询。请简化写法并重新核对引用。
+
+## propose_sql.unsupported_shape
+
+当前执行模式无法静态核对这种查询结构、函数或语法。可以说明受限部分，或改用能核对的写法。
+
+## propose_sql.identifier
+
+当前执行链无法准确表示该物理标识符。核对原始名称与执行方言的定界符。
+
+## propose_sql.namespace
+
+物理表的限定名必须匹配当前节点核对的命名空间。跨源模式由 DataEase 绑定节点的数据源，SQL 中使用该源内的表原名。
+
+## propose_sql.table_unchecked
+
+建议引用了本轮尚未核对的物理表。请在当前节点的数据源内按需核对相关表。
+
+## propose_sql.column_unchecked
+
+建议中有列无法映射到本轮核对的物理字段或已定义的查询别名。请核对原名、大小写和作用域。
+
+## propose_sql.ambiguous
+
+当前元数据或查询作用域无法唯一识别引用。请确认对象或明确引用限定。
+
+## propose_sql.wildcard_intent
+
+查询默认显式选择任务需要的字段。作者明确要求全部字段时才能使用投影通配符。COUNT(*) 用于计数。
+
+## propose_sql.wildcard_scope
+
+通配符的完整字段范围尚未核对。请核对完整表结构或改为显式投影。
+
+## propose_sql.output_change
+
+这条改写需要确认输出列。请先核对前后列名，明确接受时发送「确认输出列」。为保持原输出列，可要求助手继续改写并保留列名。
+
+## propose_sql.table_outside_task
+
+该表尚未进入本轮任务范围。只能核对作者本轮提到、草稿已引用或当前数据源检索返回的相关表。需要其他对象时先请作者确认。
