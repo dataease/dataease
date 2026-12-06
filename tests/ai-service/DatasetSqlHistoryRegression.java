@@ -35,7 +35,8 @@ final class DatasetSqlHistoryRegression extends ConversationSocketRegression.Con
         }
         if (!"orders".equals(table)) throw new AssertionError(table);
         var fields = new ArrayList<TableField>();
-        var names = List.of("paid_at", "created_at", "type", "step", "date", "id", "and", "include", "present", "temporal", "column,part", "#count");
+        var names = List.of("paid_at", "created_at", "type", "step", "date", "id", "and", "include", "present", "temporal",
+                "column,part", "#count", "metric.rate", "other name");
         for (int i = 0; i < 80; i++) {
             var field = new TableField();
             field.setOriginName(i < names.size() ? names.get(i) : "other_column_" + i);
@@ -322,8 +323,12 @@ final class DatasetSqlHistoryRegression extends ConversationSocketRegression.Con
                     .filter(t -> t.path("stepNumber").asInt() == 1 && "SUCCEEDED".equals(t.path("status").asText())).findFirst().orElseThrow();
             String detail = original + "/tools/" + originalStep.path("resultSequence").asLong();
             String visible = ok("GET", detail, null).path("result").asText();
-            if (JSON.readTree(visible).path("fields").size() != 80 || visible.contains(marker(79)) || sent.size() != 2
-                    || !sent.getLast().toString().contains(marker(79)))
+            var projection = JSON.readTree(visible);
+            var visibleNames = projection.path("fields").findValuesAsText("name");
+            if (projection.path("fieldCount").asInt() != 80 || visibleNames.size() != 80
+                    || !visibleNames.containsAll(List.of("paid_at", "column,part", "#count", "metric.rate", "other\\u0020name", "other_column_79"))
+                    || visible.contains(marker(79))
+                    || sent.size() != 2 || !sent.getLast().toString().contains(marker(79)))
                 throw new AssertionError("Keep complete model evidence and expose only controlled name/type facts in author details");
             int checks = authorizationChecks.get(), snapshots = selectedSnapshots.get(), count = reads.size(), first = sent.size();
             var answered = finish(startTurn(session, version, QUESTION));

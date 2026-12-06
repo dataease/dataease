@@ -155,14 +155,17 @@ final class DatasetSqlDeliveryRegression {
             mode.set("general");
             requests.clear();
         }
-        verifyOutputConfirmation(mvc, mode);
+        verifyOutputConfirmation(mvc, mode, "same-draft", Map.of());
+        verifyOutputConfirmation(mvc, mode, "changed-draft", Map.of("sql", "SELECT 2 AS `old.column`"));
+        verifyOutputConfirmation(mvc, mode, "changed-mode", Map.of("isCross", true));
         requests.clear();
         System.out.println("PASS formal SQL controlled text and locale, rejected steps, reconnect, historical lookup, verified cards and output confirmation");
     }
 
-    private static void verifyOutputConfirmation(MockMvc mvc, AtomicReference<String> mode) throws Exception {
-        var opening = new java.util.LinkedHashMap<>(Map.of("scene", "dataset-sql", "resourceId", "11",
-                "editorId", "output-confirmation", "sql", "SELECT 1 AS `old.column`"));
+    private static void verifyOutputConfirmation(MockMvc mvc, AtomicReference<String> mode, String scenario,
+                                                 Map<String, Object> targetChanges) throws Exception {
+        var opening = new java.util.LinkedHashMap<String, Object>(Map.of("scene", "dataset-sql", "resourceId", "11",
+                "editorId", "output-confirmation-" + scenario, "sql", "SELECT 1 AS `old.column`"));
         var source = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                 .content(JSON.writeValueAsBytes(opening))).andReturn().getResponse().getContentAsByteArray());
         String originalId = source.path("sessionId").asText();
@@ -176,12 +179,18 @@ final class DatasetSqlDeliveryRegression {
                 throw new AssertionError("The exact displayed output change must await author approval: " + pending);
 
             opening.put("previousSessionId", originalId);
+            opening.putAll(targetChanges);
             var continued = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(opening))).andReturn().getResponse().getContentAsByteArray());
             continuedId = continued.path("sessionId").asText();
             var confirmed = terminal(mvc, start(mvc, continued, "Confirm output columns", Locale.US));
-            if (!OUTPUT_CHANGE.equals(confirmed.at("/result/sql").asText()))
-                throw new AssertionError("Approval in the same draft must match the exact original column labels: " + confirmed);
+            if (targetChanges.isEmpty()) {
+                if (!OUTPUT_CHANGE.equals(confirmed.at("/result/sql").asText()))
+                    throw new AssertionError("Approval in the same draft must match the exact original column labels: " + confirmed);
+            } else if (confirmed.at("/result").hasNonNull("sql") || !confirmed.path("suggestions").isEmpty()
+                    || !confirmed.at("/result/text").asText().contains("Confirm output columns")) {
+                throw new AssertionError("The " + scenario + " target must request fresh approval: " + confirmed);
+            }
         } finally {
             if (continuedId != null) mvc.perform(delete("/ai/conversations/" + continuedId));
             mvc.perform(delete("/ai/conversations/" + originalId));

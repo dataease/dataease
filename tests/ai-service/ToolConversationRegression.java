@@ -51,6 +51,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 /** Public dialogue -> controlled model HTTP -> actual SQL scene -> existing DE metadata API seam. */
 public final class ToolConversationRegression {
+    private static final String DETAIL_COMMENT = "private field detail marker";
+
     // These MockMvc model/permission fixtures have no STOMP server. Supply a connected transport
     // at the editor boundary. The real HTTP/STOMP suite exercises the challenge and disconnection.
     @org.springframework.web.bind.annotation.RestController
@@ -518,8 +520,16 @@ public final class ToolConversationRegression {
                     }
                     if (Set.of("input-results", "dataset-tool-detail").contains(mode.get())) {
                         var fields = new ArrayList<TableField>();
-                        int limit = mode.get().equals("dataset-tool-detail") ? 96 : 16;
-                        for (int index = 0; index < limit; index++) { var value = new TableField(); value.setOriginName("ID" + index); value.setName("c".repeat(200)); value.setType("BIGINT"); fields.add(value); }
+                        boolean authorDetails = mode.get().equals("dataset-tool-detail");
+                        int limit = authorDetails ? 96 : 16;
+                        String comment = authorDetails ? DETAIL_COMMENT : "c".repeat(200);
+                        for (int index = 0; index < limit; index++) {
+                            var value = new TableField();
+                            value.setOriginName("ID" + index);
+                            value.setName(comment);
+                            value.setType("BIGINT");
+                            fields.add(value);
+                        }
                         yield fields;
                     }
                     var field = new TableField(); field.setOriginName("ID"); field.setName("Identifier"); field.setType("BIGINT"); field.setValue(List.of("sample-secret")); yield List.of(field);
@@ -678,7 +688,8 @@ public final class ToolConversationRegression {
                 mode.set("general"); sent.clear();
                 terminal(mvc, start(mvc, continued, "Option 2"));
                 String history = sent.getFirst().path("messages").toString();
-                if (!history.contains("Clarify the column") || !history.contains("Explain SELECT") || !history.contains("您想查询哪些数据？")
+                String reply = resource.isEmpty() ? "请先选择当前自定义 SQL 节点的数据源，再说明要查询的数据。" : "您想查询哪些数据？";
+                if (!history.contains("Clarify the column") || !history.contains("Explain SELECT") || !history.contains(reply)
                         || history.contains("UNRELATED B QUESTION") || history.contains("previousAttemptDiagnostics"))
                     throw new AssertionError("answering a retry must preserve its original conversation and the retried answer: " + history);
                 mvc.perform(delete("/ai/conversations/" + unrelated.path("sessionId").asText()));
@@ -729,7 +740,7 @@ public final class ToolConversationRegression {
             if (succeeded.path("resultSequence").asLong() <= 0 || !succeeded.path("result").isNull()
                     || detailEvents.toString().contains("Reading the fields.")
                     || !detailPage.at("/result/text").asText().contains("96 个字段"))
-                throw new AssertionError("Large safe field details must be available separately from the controlled answer");
+                throw new AssertionError("Large safe field details must be available separately from the controlled answer: " + detailPage);
             if (detailEvents.findParents("callId").stream().anyMatch(tool -> tool.path("stepNumber").asInt() != 1)
                     || succeeded.path("fieldCount").asInt() != 96)
                 throw new AssertionError("The editor must receive one stable step number and field count across tool transitions");
@@ -767,10 +778,9 @@ public final class ToolConversationRegression {
             var modelMessages = originalMessages;
             var authorFields = JSON.readTree(detail.path("result").asText());
             var modelFields = JSON.readTree(modelMessages.get(modelMessages.size() - 1).path("content").asText());
-            String rawComment = "c".repeat(200);
             if (authorFields.path("fields").size() != 96 || !authorFields.path("table").asText().equals("AI_PROBE")
-                    || !detail.path("parameters").isEmpty() || detail.toString().contains(rawComment)
-                    || !modelFields.toString().contains(rawComment))
+                    || !detail.path("parameters").isEmpty() || detail.toString().contains(DETAIL_COMMENT)
+                    || !modelFields.toString().contains(DETAIL_COMMENT))
                 throw new AssertionError("Author details must retain the verified names and types without echoing parameter values or raw metadata prose");
             V3UserUtil.clear(); V3UserUtil.setUid(2L);
             try {

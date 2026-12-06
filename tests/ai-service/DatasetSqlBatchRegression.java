@@ -62,8 +62,10 @@ final class DatasetSqlBatchRegression {
         var last = messages.get(messages.size() - 1);
         if ("batch-table-scope".equals(mode)) {
             if ("user".equals(last.path("role").asText()))
-                return call("outside", FIELDS.name(), JSON.writeValueAsString(Map.of("table", "\"other\".\"per_user\"")));
+                return call("outside", FIELDS.name(), JSON.writeValueAsString(Map.of("table", "irrelevant_table")));
             if ("outside".equals(last.path("tool_call_id").asText()))
+                return call("foreign-namespace", FIELDS.name(), JSON.writeValueAsString(Map.of("table", "\"other\".\"per_user\"")));
+            if ("foreign-namespace".equals(last.path("tool_call_id").asText()))
                 return call(FIELDS.id(), FIELDS.name(), FIELDS.arguments());
             return frame(Map.of("content", "已核对当前数据源的字段。"), "stop");
         }
@@ -213,10 +215,16 @@ final class DatasetSqlBatchRegression {
         var finalPage = terminal(mvc, start(mvc, manyReads, "核对目录后生成 SQL"));
         var ids = finalPage.path("events").findParents("callId").stream()
                 .filter(tool -> "SUCCEEDED".equals(tool.path("status").asText())).map(tool -> tool.path("callId").asText()).toList();
-        var expectedIds = new ArrayList<String>();
-        for (int index = 0; index < 12; index++) expectedIds.add("read-" + index);
-        expectedIds.add(CONSTANT.id());
-        if (sent.size() != 4 || !expectedIds.equals(ids) || !CONSTANT.value().equals(finalPage.at("/result/sql").asText()))
+        var expectedSteps = new ArrayList<String>();
+        var expectedProviderIds = new ArrayList<String>();
+        for (int index = 0; index < 12; index++) {
+            expectedSteps.add(Integer.toString(index + 1));
+            expectedProviderIds.add("read-" + index);
+        }
+        expectedSteps.add("13");
+        expectedProviderIds.add(CONSTANT.id());
+        if (sent.size() != 4 || !expectedSteps.equals(ids) || !CONSTANT.value().equals(finalPage.at("/result/sql").asText())
+                || !expectedProviderIds.equals(sent.getLast().path("messages").findValuesAsText("tool_call_id")))
             throw new AssertionError("Twelve distinct metadata reads and the candidate should require only four sends: " + finalPage);
         mvc.perform(delete("/ai/conversations/" + manyReads.path("sessionId").asText()));
         for (String scenario : List.of("batch-discover", "batch-reversed", "batch-read", "batch-early", "batch-resubmit", "batch-duplicate-id")) {
@@ -246,8 +254,8 @@ final class DatasetSqlBatchRegression {
                     if (!"per_user".equals(results.get("registered").at("/tables/0/table").asText())
                             || !"per_user".equals(results.get("physical").at("/candidates/0/table").asText())
                             || !reads.equals(List.of("tables")) || completed.size() != 2
-                            || !completed.get(0).path("callId").asText().equals("registered") || completed.get(0).path("stepNumber").asInt() != 1
-                            || !completed.get(1).path("callId").asText().equals("physical") || completed.get(1).path("stepNumber").asInt() != 2)
+                            || !REGISTERED.name().equals(completed.get(0).path("name").asText()) || !numberedStep(completed.get(0), 1)
+                            || !PHYSICAL.name().equals(completed.get(1).path("name").asText()) || !numberedStep(completed.get(1), 2))
                         throw new AssertionError("Registered and physical candidates must retain their source and execution order: " + results + " " + completed);
                 } else {
                     if (!"id".equals(results.get("fields").at("/fields/0/name").asText()) || !reads.equals(List.of("tables", "per_user")))
@@ -263,14 +271,15 @@ final class DatasetSqlBatchRegression {
                 mode.set("batch-table-scope");
                 sent.clear(); reads.clear();
                 var repaired = terminal(mvc, start(mvc, session, "再核对一次 per_user 的表字段"));
-                if (!"COMPLETED".equals(repaired.path("status").asText()) || sent.size() != 3
+                if (!"COMPLETED".equals(repaired.path("status").asText()) || sent.size() != 4
                         || !reads.equals(List.of("tables", "per_user")))
                     throw new AssertionError("An out-of-scope table name must allow a corrected read in the same turn");
-                var correctionMessages = sent.get(1).path("messages");
-                var miss = JSON.readTree(correctionMessages.get(correctionMessages.size() - 1).path("content").asText());
-                if (!"table_not_found".equals(miss.path("code").asText()) || miss.has("fields")
+                var outsideTask = lastToolResult(sent.get(1));
+                var missingTable = lastToolResult(sent.get(2));
+                if (!"table_outside_task".equals(outsideTask.path("code").asText()) || outsideTask.has("fields")
+                        || !"table_not_found".equals(missingTable.path("code").asText()) || missingTable.has("fields")
                         || !OFFER.value().equals(terminal(mvc, run).at("/result/sql").asText()))
-                    throw new AssertionError("A catalog miss must not disclose fields or discard the previous SQL suggestion");
+                    throw new AssertionError("An out-of-scope read must leave fields private and preserve the previous SQL suggestion");
             }
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
         }
@@ -284,9 +293,9 @@ final class DatasetSqlBatchRegression {
                 throw new AssertionError("Only the valid field read should execute: " + scenario + " " + reads + " " + page);
             var first = results(sent.get(1), calls(scenario)).get(FIELDS.id());
             var executed = page.path("events").findParents("callId").stream()
-                    .filter(t -> FIELDS.id().equals(t.path("callId").asText()) && "STARTED".equals(t.path("status").asText())).toList();
-            if (executed.size() != 1 || !FIELDS.name().equals(executed.getFirst().path("name").asText()))
-                throw new AssertionError("This ID must identify exactly one real execution: " + executed);
+                    .filter(t -> FIELDS.name().equals(t.path("name").asText()) && "STARTED".equals(t.path("status").asText())).toList();
+            if (executed.size() != 1 || !numberedStep(executed.getFirst(), correction ? 2 : 1))
+                throw new AssertionError("The author must see exactly one numbered field read: " + executed);
             if (correction) {
                 var messages = sent.getLast().path("messages");
                 var corrected = messages.get(messages.size() - 1);
@@ -312,9 +321,11 @@ final class DatasetSqlBatchRegression {
         var stopped = terminal(mvc, run);
         var steps = stopped.path("events").findParents("callId");
         if (!"CANCELLED".equals(stopped.path("status").asText()) || sent.size() != 1
-                || steps.stream().noneMatch(t -> "registered".equals(t.path("callId").asText()) && "SUCCEEDED".equals(t.path("status").asText()))
-                || steps.stream().noneMatch(t -> "physical".equals(t.path("callId").asText()) && "CANCELLED".equals(t.path("status").asText()))
-                || steps.stream().anyMatch(t -> "guide".equals(t.path("callId").asText())))
+                || steps.stream().noneMatch(t -> numberedStep(t, 1) && REGISTERED.name().equals(t.path("name").asText())
+                        && "SUCCEEDED".equals(t.path("status").asText()))
+                || steps.stream().noneMatch(t -> numberedStep(t, 2) && PHYSICAL.name().equals(t.path("name").asText())
+                        && "CANCELLED".equals(t.path("status").asText()))
+                || steps.stream().anyMatch(t -> GUIDE.name().equals(t.path("name").asText())))
             throw new AssertionError("Stop must preserve completed steps and suppress the rest of the batch: " + stopped);
         sent.clear(); reads.clear(); mode.set("batch-history");
         var history = terminal(mvc, start(mvc, session, "第一次回答的步骤 1 完成了吗？"));
@@ -326,5 +337,14 @@ final class DatasetSqlBatchRegression {
         mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
         sent.clear(); reads.clear();
         System.out.println("PASS multi-call dataset SQL discovery, named-table fields and guide, serial steps, correlated continuations, same-ID correction and deferred proposals, executed-ID rejection, stop and history");
+    }
+
+    private static boolean numberedStep(JsonNode tool, int step) {
+        return tool.path("stepNumber").asInt() == step && Integer.toString(step).equals(tool.path("callId").asText());
+    }
+
+    private static JsonNode lastToolResult(JsonNode request) throws Exception {
+        var messages = request.path("messages");
+        return JSON.readTree(messages.get(messages.size() - 1).path("content").asText());
     }
 }
