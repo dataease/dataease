@@ -40,7 +40,8 @@ import {
   type AiConversationEvents,
   type AiSqlPreview,
   type AiConversationSession,
-  type AiGenerationBasis
+  type AiGenerationBasis,
+  type AiSuggestionReference
 } from '@/api/aiConversation'
 
 const props = defineProps<{
@@ -51,6 +52,7 @@ const props = defineProps<{
   resourceId: string
   resourceLabel: string
   draftRevision: number
+  targetRevision?: number
   preview?: AiSqlPreview & { sql: string; sourceLabel: string }
   calcFieldDraft?: () => AiCalcFieldDraft
   readDraft: () => string
@@ -94,6 +96,8 @@ interface Turn {
   preview?: Parameters<typeof openConversation>[0]['preview']
   calcScope?: string
   draftRevision: number
+  targetRevision?: number
+  isCross: boolean
   question: string
   answer: string
   choices?: string[]
@@ -129,6 +133,7 @@ const capacityReached = ref(false)
 type SuggestionSource = number | `${number}.${number}`
 type BasisSource = SuggestionSource | 'draft' | 'preview' | 'none'
 const selectedBasis = ref<BasisSource | 'auto'>('auto')
+const copiedSuggestion = ref<{ reference: AiSuggestionReference; afterTurn: number }>()
 const busy = ref(false)
 const connecting = ref(false)
 const disconnected = ref(false)
@@ -193,6 +198,7 @@ const releaseConnection = () => {
   connecting.value = disconnected.value = false
 }
 const clearSession = () => {
+  copiedSuggestion.value = undefined
   sessions.clear()
   boundaryIssue.value = undefined
   pendingRetry.value = undefined
@@ -423,6 +429,24 @@ const suggestionLabel = (turn: Turn, result: AiAssistanceResult) => {
   const title = result.calcField ? result.calcField.name : questionExcerpt(turn.question)
   return title ? number + ' · ' + title : number
 }
+const originalMode = (turn: Turn) => turn.session?.isCross ?? turn.isCross
+const onCurrentTarget = (turn: Turn) =>
+  turn.session?.resourceId === props.resourceId &&
+  (!!props.calcFieldDraft || originalMode(turn) === props.isCross)
+const sameTargetRevision = (turn: Turn) =>
+  onCurrentTarget(turn) && turn.targetRevision === props.targetRevision
+const targetLabel = (id: string, name: string, isCross: boolean) =>
+  (name ? `${name} (${id})` : id || tr('no_resource')) +
+  ' · ' +
+  (isCross ? `${t('common.cross_source')} (Calcite)` : t('common.single_source'))
+const sourceDescription = (turn: Turn) =>
+  targetLabel(turn.session?.resourceId ?? '', turn.session?.resourceName ?? '', originalMode(turn))
+const currentDescription = () => targetLabel(props.resourceId, props.resourceLabel, props.isCross)
+const suggestionReference = (turn: Turn, result: AiAssistanceResult): AiSuggestionReference => ({
+  sessionId: turn.session!.sessionId,
+  executionId: turn.executionId!,
+  candidateId: result.candidateId
+})
 const selectedChoice = (turn: Turn, question: string) =>
   turn.choices?.find((choice, i) => question === choice || question === String(i + 1))
 const chooseBasis = (inputText: string, selection?: BasisSource) => {
@@ -494,7 +518,7 @@ const chooseBasis = (inputText: string, selection?: BasisSource) => {
   if (requested === undefined && last?.isRetry && last.choices) {
     if (
       last.draftRevision === revision &&
-      last.session?.resourceId === props.resourceId &&
+      sameTargetRevision(last) &&
       (!last.preview ||
         (last.preview.currentResourceId === props.resourceId &&
           last.preview.currentIsCross === props.isCross))
@@ -521,7 +545,9 @@ const chooseBasis = (inputText: string, selection?: BasisSource) => {
     result &&
     sql &&
     (requested !== undefined ||
-      (turn.session?.resourceId === props.resourceId && turn.draftRevision === revision))
+      ((!copiedSuggestion.value || turn.number > copiedSuggestion.value.afterTurn) &&
+        sameTargetRevision(turn) &&
+        turn.draftRevision === revision))
   ) {
     const source = suggestionSource(turn, result)
     return {
@@ -613,6 +639,7 @@ const checkedSuggestion = async (
   turn: Turn,
   result: AiAssistanceResult,
   target: string,
+  targetIsCross: boolean,
   referenceOnly = false
 ) => {
   const session = turn.session!
@@ -647,8 +674,9 @@ const checkedSuggestion = async (
       turn.executionId!,
       session.contextVersion,
       session.draftVersion,
-      target,
-      result.candidateId
+      target || undefined,
+      result.candidateId,
+      !props.calcFieldDraft && target ? targetIsCross : undefined
     )
   }
   if (
@@ -856,6 +884,14 @@ const send = async () => {
   const source = props.resourceId
   const calcField = props.calcFieldDraft?.()
   const isCross = props.isCross
+  const targetRevision = props.targetRevision
+  const draftRevision = props.draftRevision
+  const origin =
+    !calcField && basis.prior
+      ? suggestionReference(basis.prior.turn, basis.prior.result)
+      : !calcField && generationBasis.kind === 'DRAFT'
+      ? copiedSuggestion.value?.reference
+      : undefined
   const previous = turns.value.at(-1)
   if (previous?.choices) {
     previous.selectedChoice = selectedChoice(previous, question)
@@ -871,7 +907,9 @@ const send = async () => {
       generationBasis,
       preview: basis.preview,
       calcScope: calcScope(calcField),
-      draftRevision: props.draftRevision,
+      draftRevision,
+      targetRevision,
+      isCross: basis.preview?.isCross ?? isCross,
       process: { entries: [] },
       answer: '',
       status: 'RUNNING'
@@ -893,9 +931,21 @@ const send = async () => {
   }
   try {
     const sql = basis.prior
-      ? suggestionText(await checkedSuggestion(basis.prior.turn, basis.prior.result, source, true))!
+      ? suggestionText(
+          await checkedSuggestion(basis.prior.turn, basis.prior.result, source, isCross, true)
+        )!
       : basis.sql
     if (!current() || openingInterrupted.value) return
+    if (
+      source !== props.resourceId ||
+      isCross !== props.isCross ||
+      targetRevision !== props.targetRevision ||
+      draftRevision !== props.draftRevision ||
+      draft !== props.readDraft()
+    ) {
+      failure.value = tr('stale_draft')
+      return unsent()
+    }
     let opening = {
       scene: calcField ? ('dataset-calc-field' as const) : ('dataset-sql' as const),
       calcField:
@@ -916,7 +966,8 @@ const send = async () => {
       sql,
       openKey: uuid.v4(),
       previousSessionId: latestSession?.sessionId,
-      previousExecutionId: latestRetryExecution
+      previousExecutionId: latestRetryExecution,
+      suggestionReference: origin
     }
     const owner = identityScope()
     const submissionKey = uuid.v4()
@@ -963,6 +1014,7 @@ const send = async () => {
         turn.stopRequested ||
         opening.previousExecutionId ||
         previous?.selectedChoice ||
+        origin ||
         /步[骤驟]|第.{1,8}步|第.{1,10}(?:回答|答[复覆]|回[复覆])|(?:刚才|剛才|之前|当时|當時|上一[次轮輪]).*(?:表|字段|欄位|校[验驗]|公式)|\b(?:step|earlier|previous|last (?:validation|formula|table|answer))\b/i.test(
           question
         ) ||
@@ -1101,6 +1153,8 @@ const retryAnswer = async (source: Turn) => {
         generationBasis: source.generationBasis,
         preview: source.preview,
         draftRevision: source.draftRevision,
+        targetRevision: source.targetRevision,
+        isCross: source.isCross,
         calcScope: source.calcScope,
         session,
         executionId: run.executionId,
@@ -1208,7 +1262,7 @@ const copySuggestion = async (turn: Turn, result: AiAssistanceResult) => {
   const token = version
   applying.value = true
   try {
-    const checked = await checkedSuggestion(turn, result, props.resourceId, true)
+    const checked = await checkedSuggestion(turn, result, props.resourceId, props.isCross, true)
     const text = suggestionText(checked)
     if (token !== version || !text) return
     await toClipboard(text)
@@ -1227,33 +1281,37 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
     applying.value ||
     !session ||
     !executionId ||
+    (result.sql && !props.resourceId) ||
     !suggestionText(result)
   )
     return
   const token = version
   const draft = props.readDraft()
   const source = props.resourceId
+  const isCross = props.isCross
+  const targetRevision = props.targetRevision
   const revision = props.draftRevision
+  const historical = !!result.sql && !onCurrentTarget(turn)
+  const unchanged = () =>
+    draft === props.readDraft() &&
+    source === props.resourceId &&
+    isCross === props.isCross &&
+    targetRevision === props.targetRevision &&
+    revision === props.draftRevision &&
+    (!props.calcFieldDraft || turn.calcScope === calcScope(props.calcFieldDraft()))
   applying.value = true
   failure.value = ''
   try {
     const warnings = []
-    if (source !== session.resourceId) {
+    if (historical)
       warnings.push(
-        tr('source_copy') +
-          ' ' +
-          session.resourceName +
-          ' (' +
-          session.resourceId +
-          ') → ' +
-          (props.resourceLabel || source) +
-          ' (' +
-          source +
-          ')'
+        t('ai_conversation.source_copy', {
+          source: sourceDescription(turn),
+          target: currentDescription()
+        })
       )
-    }
     if (revision !== turn.draftRevision) warnings.push(tr('overwrite_edits'))
-    else if (draft.trim() && draft !== suggestionText(result))
+    else if (!historical && draft.trim() && draft !== suggestionText(result))
       warnings.push(tr(props.calcFieldDraft ? 'replace_formula' : 'replace_draft'))
     if (warnings.length) {
       try {
@@ -1267,19 +1325,23 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
       }
     }
     if (token !== version) return
-    const checked = await checkedSuggestion(turn, result, source)
+    if (!unchanged()) {
+      failure.value = tr('stale_draft')
+      return
+    }
+    const checked = await checkedSuggestion(turn, result, source, isCross)
     if (token !== version) return
-    if (
-      draft !== props.readDraft() ||
-      source !== props.resourceId ||
-      revision !== props.draftRevision ||
-      (props.calcFieldDraft && turn.calcScope !== calcScope(props.calcFieldDraft()))
-    ) {
+    if (!unchanged()) {
       failure.value = tr('stale_draft')
       return
     }
     if (checked.calcField) emit('apply-formula', checked.calcField)
-    else if (checked.sql) emit('apply', checked.sql)
+    else if (checked.sql) {
+      copiedSuggestion.value = historical
+        ? { reference: suggestionReference(turn, result), afterTurn: turns.value.length }
+        : undefined
+      emit('apply', checked.sql)
+    }
   } catch (error) {
     if (token === version) fail(error)
   } finally {
@@ -1347,6 +1409,12 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           {{ tr('technical_retries') }} {{ turn.recovery.technicalRetries }} ·
           {{ tr('corrections') }} {{ turn.recovery.corrections }}
         </p>
+        <p v-if="!calcFieldDraft && turn.session" class="answer-target">
+          {{ tr('original_target') }} · {{ sourceDescription(turn) }}
+        </p>
+        <p v-if="!calcFieldDraft && turn.session && !onCurrentTarget(turn)" class="answer-target">
+          {{ tr('current_target') }} · {{ currentDescription() }}
+        </p>
         <div
           v-if="turn.baseSql.trim() || turn.process.entries.length || singleSqlSuggestion(turn)"
           class="answer-details"
@@ -1356,7 +1424,9 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
             <div class="basis-snapshot">
               <div class="basis-heading">
                 <strong>{{ tr(calcFieldDraft ? 'referenced_formula' : 'referenced_sql') }}</strong>
-                <small v-if="turn.session?.resourceName || turn.session?.resourceId">
+                <small
+                  v-if="calcFieldDraft && (turn.session?.resourceName || turn.session?.resourceId)"
+                >
                   {{ tr('resource') }} · {{ turn.session.resourceName }}
                   <span v-if="turn.session.resourceId">({{ turn.session.resourceId }})</span>
                 </small>
@@ -1436,10 +1506,11 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
               :disabled="
                 busy ||
                 applying ||
+                (!!result.sql && !resourceId) ||
                 (!!result.calcField && !canApplyCalcField(result.calcField.validation))
               "
               @click="apply(turn, result)"
-              >{{ tr('apply') }}</el-button
+              >{{ tr(result.sql && !onCurrentTarget(turn) ? 'copy_to_draft' : 'apply') }}</el-button
             >
             <el-button
               text
@@ -1618,6 +1689,10 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
 .suggestion,
 .suggestion-code {
   min-width: 0;
+}
+.answer-target {
+  margin: 4px 0 0;
+  font-size: 12px;
 }
 .suggestion-code {
   border: 1px solid var(--ed-border-color);

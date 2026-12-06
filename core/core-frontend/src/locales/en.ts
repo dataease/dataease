@@ -116,7 +116,11 @@ export default {
     generated_from: 'Generated from',
     referenced_sql: 'Referenced SQL',
     referenced_formula: 'Referenced formula',
-    source_copy: 'Copy from datasource to current datasource',
+    source_copy:
+      'Copy the original SQL from {source} into the draft for {target}? Verify it on the current target.',
+    copy_to_draft: 'Copy to draft',
+    current_target: 'Current target',
+    execution_mode: 'Execution mode',
     overwrite_edits: 'This will overwrite edits made after this suggestion was requested.',
     unavailable_reference: 'The referenced suggestion is unavailable.',
     editor_title: 'SQL assistant',
@@ -204,8 +208,7 @@ export default {
     interrupt: 'Confirm interruption',
     keep_running: 'Keep generating',
 
-    stale_draft:
-      'The target or draft has changed. Return to the original target and generate a new suggestion.',
+    stale_draft: 'The target or draft has changed. Review the current draft and try again.',
     original_target: 'Original target',
     no_resource: 'No datasource selected',
     suggestion: 'SQL suggestion (not saved)',

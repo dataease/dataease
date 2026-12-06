@@ -68,6 +68,12 @@ export interface AiConversationSession {
   expiresAt: number // 0 for editor sessions retained by a WebSocket binding.
   resourceVersion: string
   draftVersion: string
+  isCross?: boolean
+}
+export interface AiSuggestionReference {
+  sessionId: string
+  executionId: string
+  candidateId?: string
 }
 export interface AiConversationAnswer {
   sessionId: string
@@ -99,6 +105,7 @@ export const openConversation = (value: {
   openKey?: string
   previousSessionId?: string
   previousExecutionId?: string
+  suggestionReference?: AiSuggestionReference
 }) =>
   data<AiConversationSession>(
     request.post({
@@ -331,12 +338,13 @@ export const checkSqlApplication = (
   contextVersion: string,
   draftVersion: string,
   targetResourceId?: string,
-  candidateId?: string
+  candidateId?: string,
+  targetIsCross?: boolean
 ) =>
   data<AiAssistanceResult>(
     request.post({
       url: `/ai/conversations/${id}/executions/${execution}/check-application`,
-      data: { contextVersion, draftVersion, targetResourceId, candidateId },
+      data: { contextVersion, draftVersion, targetResourceId, candidateId, targetIsCross },
       handleErrorLocally: true
     })
   )
