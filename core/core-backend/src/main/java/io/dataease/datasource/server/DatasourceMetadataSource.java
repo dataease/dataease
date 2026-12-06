@@ -98,7 +98,8 @@ public class DatasourceMetadataSource {
             return provider.openCatalog(schema, (name, label) -> !oracle
                     || !(DatasourceServer.isOracleRecycleBinName(name) || DatasourceServer.isOracleRecycleBinName(label)));
         }
-        var namespace = PhysicalTableCatalog.configuredNamespace(source.getType(), source.getConfiguration());
+        var execution = DatasourceConfiguration.usesDeEngine(source.getType()) ? engines.deEngine() : source;
+        var namespace = execution == null ? null : PhysicalTableCatalog.configuredNamespace(execution.getType(), execution.getConfiguration());
         return new PhysicalTableCatalog(namespace, datasource.listPhysicalTables(id, source), name -> fields(source, name));
     }
 

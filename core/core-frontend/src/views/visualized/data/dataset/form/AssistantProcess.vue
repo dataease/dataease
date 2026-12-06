@@ -113,7 +113,7 @@ const toggleTool = (entry: ProcessEntry) => {
               <code>{{ entry.tool.name }}</code>
             </dd>
           </div>
-          <div>
+          <div v-if="Object.keys(entry.tool.parameters).length">
             <dt>{{ tr('tool_parameters') }}</dt>
             <dd class="tool-value">
               <pre>{{ format(entry.tool.parameters) }}</pre>

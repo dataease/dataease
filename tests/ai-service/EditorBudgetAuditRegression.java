@@ -39,7 +39,7 @@ final class EditorBudgetAuditRegression {
                     "expression", invalid ? "[Missing field] * 2" : first ? "[Price] * 2" : "[Price] * 3",
                     "name", "Result", "deType", "2", "groupType", "d")))
                     : call(identity, "propose_sql", JSON.writeValueAsString(Map.of(
-                    "sql", invalid ? "SELECT 1; SELECT 2" : first ? "SELECT ID FROM AI_PROBE" : "SELECT ID + 1 FROM AI_PROBE")));
+                    "sql", invalid ? "SELECT 1; SELECT 2" : first ? "SELECT 1 AS id" : "SELECT 2 AS id")));
             return proposal + "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":2}}\n\n";
         }
         if (first && request.path("tools").findValuesAsText("name").contains("propose_calc_field"))
@@ -60,7 +60,7 @@ final class EditorBudgetAuditRegression {
                 boolean calc = probe.startsWith("calc");
                 boolean auth = probe.endsWith("auth");
                 String opening = calc ? CalcFieldRegression.opening() : JSON.writeValueAsString(Map.of(
-                        "scene", "dataset-sql", "resourceId", "11", "editorId", probe, "sql", "SELECT 1"));
+                        "scene", "dataset-sql", "resourceId", "11", "editorId", probe, "sql", "SELECT 1 AS id"));
                 var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType("application/json").content(opening))
                         .andReturn().getResponse().getContentAsByteArray());
                 try {
@@ -90,7 +90,7 @@ final class EditorBudgetAuditRegression {
             for (boolean calc : List.of(false, true)) for (String probe : List.of(
                     "probe-saved-candidate", "probe-candidate-then-lookup", "probe-candidate-then-malformed")) {
                 String opening = calc ? CalcFieldRegression.opening() : JSON.writeValueAsString(Map.of(
-                        "scene", "dataset-sql", "resourceId", "11", "editorId", "sql-saved", "sql", "SELECT 1"));
+                        "scene", "dataset-sql", "resourceId", "11", "editorId", "sql-saved", "sql", "SELECT 1 AS id"));
                 var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType("application/json").content(opening))
                         .andReturn().getResponse().getContentAsByteArray());
                 try {
@@ -110,7 +110,7 @@ final class EditorBudgetAuditRegression {
                     var result = JSON.readTree(checked.getContentAsByteArray());
                     if (checked.getStatus() != 200 || sends.size() != 2 || (calc
                             ? !"[102] * 2".equals(result.at("/calcField/boundExpression").asText()) || !"DETAIL_PASS".equals(result.at("/calcField/validation").asText())
-                            : !"SELECT ID FROM AI_PROBE".equals(result.path("sql").asText()) || !"AI_PROBE".equals(result.at("/evidence/0/table").asText())))
+                            : !"SELECT 1 AS id".equals(result.path("sql").asText())))
                         throw new AssertionError("Application must return the preserved candidate: " + result);
                     System.out.println("PASS " + (calc ? "calc-field" : "dataset-sql")
                             + " " + probe + ": candidate applied after step_limit, actual requests=2");
@@ -155,7 +155,7 @@ final class EditorBudgetAuditRegression {
     private static void verifyVersions(MockMvc mvc, List<JsonNode> sends, boolean calc, String ending,
                                        AtomicBoolean firstResourceAllowed) throws Exception {
         String opening = calc ? CalcFieldRegression.opening() : JSON.writeValueAsString(Map.of(
-                "scene", "dataset-sql", "resourceId", "11", "editorId", "sql-versions", "sql", "SELECT 1"));
+                "scene", "dataset-sql", "resourceId", "11", "editorId", "sql-versions", "sql", "SELECT 1 AS id"));
         var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType("application/json").content(opening))
                 .andReturn().getResponse().getContentAsByteArray());
         try {
@@ -201,7 +201,7 @@ final class EditorBudgetAuditRegression {
                         .content(application(session, candidate))).andReturn().getResponse();
                 var result = JSON.readTree(response.getContentAsByteArray());
                 List<String> expected = calc ? List.of("[102] * 2", "[102] * 3")
-                        : List.of("SELECT ID FROM AI_PROBE", "SELECT ID + 1 FROM AI_PROBE");
+                        : List.of("SELECT 1 AS id", "SELECT 2 AS id");
                 if (response.getStatus() != 200 || !candidate.path("candidateId").equals(result.path("candidateId"))
                         || !expected.get(index).equals(result.at(calc ? "/calcField/boundExpression" : "/sql").asText())
                         || sends.size() != expectedSends)

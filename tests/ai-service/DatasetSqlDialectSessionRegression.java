@@ -31,6 +31,9 @@ public final class DatasetSqlDialectSessionRegression {
             }
         };
         var metadata = new AiDatasourceTools(null, null, null, null) {
+            @Override public TableFields editorFields(Scope scope, String table) {
+                return new TableFields(table, List.of(new Field("created_at", "DATE", "")));
+            }
             @Override public Datasource resolve(String id) {
                 return new Datasource(id, "orders", "same-source-revision", "orders_fixture");
             }
@@ -41,7 +44,9 @@ public final class DatasetSqlDialectSessionRegression {
                 DatasetSqlRelationRegression.registry(List.of()));
         Context single = open(scene, false);
         Context cross = open(scene, true);
-        var offered = scene.execute(single, "propose_sql", Map.of("sql", "SELECT MONTH(created_at) FROM orders"));
+        var turn = scene.beginTurn(single, "Check orders", List.of());
+        turn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
+        var offered = turn.execute("propose_sql", Map.of("sql", "SELECT MONTH(created_at) FROM orders"), () -> {}, Long.MAX_VALUE);
         if (!offered.contains("NOT_RUN")) throw new AssertionError("Expected an unrun MySQL proposal");
         scene.authorize(single);
 

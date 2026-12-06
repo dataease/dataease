@@ -15,7 +15,7 @@ import static io.dataease.ai.ToolConversationRegression.*;
 final class DatasetSqlHistoryRegression extends ConversationSocketRegression.ConnectedEditorHttp {
     private static final String INSPECT = "先读取 orders 再读取 items";
     private static final String QUESTION = "步骤 1 里的 paid_at 和 created_at 各是什么类型？";
-    private static final String OUTCOMES = "核对 SQL 建议、表关联和表搜索";
+    private static final String OUTCOMES = "核对 SQL 建议、orders 与 items 的关联和表搜索";
     final AtomicInteger authorizationChecks = new AtomicInteger();
     final AtomicInteger selectedSnapshots = new AtomicInteger();
     private volatile int snapshotsBeforeNaturalLookup;
@@ -322,8 +322,9 @@ final class DatasetSqlHistoryRegression extends ConversationSocketRegression.Con
                     .filter(t -> t.path("stepNumber").asInt() == 1 && "SUCCEEDED".equals(t.path("status").asText())).findFirst().orElseThrow();
             String detail = original + "/tools/" + originalStep.path("resultSequence").asLong();
             String visible = ok("GET", detail, null).path("result").asText();
-            if (JSON.readTree(visible).path("fields").size() != 80 || !visible.contains(marker(79)) || sent.size() != 2
-                    || !sent.getLast().toString().contains(marker(79))) throw new AssertionError("Full current-turn protocol and editor detail required");
+            if (JSON.readTree(visible).path("fields").size() != 80 || visible.contains(marker(79)) || sent.size() != 2
+                    || !sent.getLast().toString().contains(marker(79)))
+                throw new AssertionError("Keep complete model evidence and expose only controlled name/type facts in author details");
             int checks = authorizationChecks.get(), snapshots = selectedSnapshots.get(), count = reads.size(), first = sent.size();
             var answered = finish(startTurn(session, version, QUESTION));
             verifyRequests("http", List.copyOf(sent.subList(first, sent.size())), reads.size() - count,
