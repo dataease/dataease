@@ -33,6 +33,10 @@ public final class H2DialectRegression {
             @Override public TableFields fields(Scope scope, String table, boolean nativeType) {
                 return new TableFields(table, List.of(new Field("ID", "DECIMAL", "")));
             }
+            @Override public TableFields editorFields(Scope scope, String table) {
+                require("orders".equals(table), "Unexpected physical table " + table);
+                return new TableFields(table, List.of(new Field("sold", "DATE", ""), new Field("price", "DECIMAL", "")));
+            }
         };
         var dialects = new AiQueryDialect(new EngineManage() {
             @Override public CoreDatasource deEngine() {
@@ -41,7 +45,7 @@ public final class H2DialectRegression {
                 return engine;
             }
         }, null);
-        var sql = new AiDatasetSqlScene(metadata, dialects, new DatasetSqlSemanticTools(metadata, null), null);
+        var sql = new AiDatasetSqlScene(metadata, dialects, new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), null);
         var fixture = new CalcFieldRegression();
         // Permission and draft preview are fixture boundaries. Execute the returned expression on H2 below.
         fixture.previewMode = "calc-column-policy";
@@ -78,11 +82,15 @@ public final class H2DialectRegression {
                         String template = JSON.readTree(turn.execute("read_sql_guide", Map.of("topic", "monthly"), () -> {}, Long.MAX_VALUE)).path("example").asText();
                         String expression = "DATE_TRUNC(MONTH, date_column)";
                         require(template.contains(expression), template);
-                        String bucket = expression.replace("date_column", "sold");
-                        String query = "WITH monthly AS (SELECT " + bucket + " AS period, SUM(price) AS total FROM orders GROUP BY "
+                        String bucket = expression.replace("date_column", "\"sold\"");
+                        String query = "WITH monthly AS (SELECT " + bucket + " AS period, SUM(\"price\") AS total FROM \"orders\" GROUP BY "
                                 + bucket + ") SELECT period, SUM(total) OVER (ORDER BY period) AS running FROM monthly ORDER BY period";
+                        turn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
                         var result = JSON.readTree(turn.execute("propose_sql", Map.of("sql", query), () -> {}, Long.MAX_VALUE));
                         require("NOT_RUN".equals(result.path("status").asText()), result.toString());
+                        var unproved = JSON.readTree(turn.execute("propose_sql", Map.of("sql", query.replace("\"sold\"", "\"missing_date\"")),
+                                () -> {}, Long.MAX_VALUE));
+                        require("column_unchecked".equals(unproved.path("code").asText()), unproved.toString());
                         var values = new ArrayList<String>();
                         try (var rows = statement.executeQuery(query)) {
                             while (rows.next()) values.add(rows.getDate(1) + "=" + rows.getBigDecimal(2));

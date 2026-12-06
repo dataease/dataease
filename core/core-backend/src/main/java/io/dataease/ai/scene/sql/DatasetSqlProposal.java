@@ -19,6 +19,7 @@ import java.util.regex.Pattern;
 
 /** Fail closed for an editor draft whose physical lineage cannot be established from this turn's reads. */
 final class DatasetSqlProposal {
+    private static final Set<String> H2_TRUNC_UNITS = Set.of("YEAR", "QUARTER", "MONTH", "WEEK", "DAY", "HOUR", "MINUTE", "SECOND");
     private static final Pattern VALUE_PARAMETER = Pattern.compile(
             "\\$\\{[^{}\\r\\n]+}|\\$\\[[^\\[\\]\\r\\n]+]|\\$f2cde\\[[^\\[\\]\\r\\n]+]");
     private static final Pattern OPTIONAL_PREDICATE = Pattern.compile("\\$DE_PARAM\\{([^{}\\r\\n]+)}");
@@ -484,8 +485,13 @@ final class DatasetSqlProposal {
         if (function.getMultipartName().size() != 1 || !BUILT_IN_FUNCTIONS.contains(name)
                 || function.getNamedParameters() != null || function.getAttribute() != null || function.getKeep() != null)
             throw reject("unsupported_shape");
-        if (function.getParameters() != null) for (var argument : function.getParameters()) {
-            if ("COUNT".equals(name) && argument.getClass() == AllColumns.class && function.getParameters().size() == 1) continue;
+        var arguments = function.getParameters();
+        if (arguments != null) for (int index = 0; index < arguments.size(); index++) {
+            var argument = arguments.get(index);
+            if ("COUNT".equals(name) && argument.getClass() == AllColumns.class && arguments.size() == 1) continue;
+            if (index == 0 && arguments.size() == 2 && "DATE_TRUNC".equals(name) && "h2".equals(identifiers.engine())
+                    && argument instanceof Column unit && unit.getTable() == null
+                    && H2_TRUNC_UNITS.contains(unit.getColumnName().toUpperCase(Locale.ROOT))) continue; // H2 treats this token as a date unit.
             expression(argument, query);
         }
         order(function.getOrderByElements(), query, false);
