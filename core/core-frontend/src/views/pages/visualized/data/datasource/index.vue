@@ -89,6 +89,7 @@ import {
 } from '@/api/datasource'
 import type { SyncSetting, Node } from '@/views/visualized/data/datasource/form/option'
 import EditorDatasource from '@/views/pages/visualized/data/datasource/form/index.vue'
+import ExcelAppend from '@/views/visualized/data/datasource/form/ExcelAppend.vue'
 import ExcelInfoBase from '@/views/visualized/data/datasource/ExcelInfoBase.vue'
 import SheetTabs from '@/views/visualized/data/datasource/SheetTabs.vue'
 import BaseInfoItem from '@/views/visualized/data/datasource/BaseInfoItem.vue'
@@ -181,6 +182,8 @@ const rawDatasourceList = ref([])
 const showPriority = ref(false)
 const showSSH = ref(true)
 const datasourceEditor = ref()
+const excelAppend = ref()
+const appendUpload = ref()
 const activeTab = ref('')
 const menuList = [
   {
@@ -352,8 +355,8 @@ const validateDS = () => {
     })
 }
 
-const dialogErrorInfo = ref(false)
-const dialogMsg = ref('')
+const dialogRecordInfo = ref(false)
+const recordDetail = ref<any>(null)
 
 const formatSimpleCron = (info?: SyncSetting) => {
   const { syncRate, simpleCronValue, simpleCronType, startTime, endTime, cron } = info
@@ -392,9 +395,36 @@ const formatSimpleCron = (info?: SyncSetting) => {
   return strArr
 }
 
-const showErrorInfo = info => {
-  dialogMsg.value = info
-  dialogErrorInfo.value = true
+const showRecordDetail = row => {
+  recordDetail.value = row
+  dialogRecordInfo.value = true
+}
+
+const recordTriggerText = triggerType => {
+  if (nodeInfo.type === 'Excel') {
+    return t('data_source.local_upload')
+  }
+  switch (triggerType) {
+    case 'CRON':
+      return t('datasource.cron_config')
+    case 'RIGHTNOW':
+      return t('datasource.execute_once')
+    case 'SIMPLE_CRON':
+      return t('datasource.simple_cron')
+    case 'MANUAL':
+      return t('datasource.manual')
+    default:
+      return triggerType || '-'
+  }
+}
+
+const recordResultText = row => {
+  if (row?.taskStatus === 'Completed') return t('data_source.append_status_success')
+  if (row?.taskStatus === 'Error' || row?.taskStatus === 'Warning') {
+    return t('data_source.append_status_failed')
+  }
+  if (row?.taskStatus === 'UnderExecution') return t('dataset.underway')
+  return row?.taskStatus || '-'
 }
 
 const pluginDs = ref([])
@@ -1060,6 +1090,15 @@ const onChange = file => {
 const replaceLoading = ref(false)
 const addLoading = ref(false)
 
+const handleAppendReupload = () => {
+  nextTick(() => {
+    const input =
+      appendUpload.value?.$el?.querySelector('input[type=file]') ||
+      document.querySelector('.append-upload input[type=file]')
+    input?.click()
+  })
+}
+
 const uploadExcel = editType => {
   const formData = new FormData()
   formData.append('file', fileList.raw)
@@ -1073,8 +1112,12 @@ const uploadExcel = editType => {
       if (res?.code !== 0) {
         return
       }
-      nodeInfo.editType = editType
-      datasourceEditor.value.init(nodeInfo, nodeInfo.id, res, isSupportSetKey.value)
+      if (editType === 1) {
+        excelAppend.value.open(nodeInfo, res.data)
+      } else {
+        nodeInfo.editType = editType
+        datasourceEditor.value.init(nodeInfo, nodeInfo.id, res, isSupportSetKey.value)
+      }
     })
     .finally(() => {
       replaceLoading.value = false
@@ -1096,6 +1139,22 @@ const showTableRelations = (tableName: string) => {
   activeName.value = 'relations'
 }
 const hasPhysicalTables = computed(() => !!nodeInfo.type && !/^folder$/i.test(nodeInfo.type))
+const remoteAppendRuleVersion = computed(() => {
+  if (nodeInfo.type !== 'ExcelRemote') return 1
+  try {
+    const config =
+      typeof nodeInfo.configuration === 'string'
+        ? JSON.parse(nodeInfo.configuration)
+        : nodeInfo.configuration || {}
+    const rule =
+      typeof config?.excelAppendRule === 'string'
+        ? JSON.parse(config.excelAppendRule)
+        : config?.excelAppendRule
+    return rule?.version || 1
+  } catch (e) {
+    return 1
+  }
+})
 const defaultProps = {
   children: 'children',
   label: 'name',
@@ -1476,7 +1535,8 @@ const getMenuList = (val: boolean, data?: any) => {
                   v-if="nodeInfo.weight >= 7"
                   action=""
                   :multiple="false"
-                  ref="uploadAgain"
+                  ref="appendUpload"
+                  class="append-upload"
                   :show-file-list="false"
                   accept=".xls,.xlsx,.csv"
                   :on-change="onChange"
@@ -1947,6 +2007,16 @@ const getMenuList = (val: boolean, data?: any) => {
                 </div>
               </div>
             </template>
+            <div class="update-actions">
+              <el-button @click="getRecord" class="update-records" text>
+                <template #icon>
+                  <icon name="icon_describe_outlined"
+                    ><icon_describe_outlined class="svg-icon"
+                  /></icon>
+                </template>
+                {{ t('dataset.update_records') }}
+              </el-button>
+            </div>
           </BaseInfoContent>
           <BaseInfoContent
             v-if="
@@ -1960,9 +2030,15 @@ const getMenuList = (val: boolean, data?: any) => {
             <template v-if="slotProps.active">
               <el-row :gutter="24">
                 <el-col :span="12">
-                  <BaseInfoItem :label="t('dataset.update_type')">{{
-                    t(`dataset.${nodeInfo.syncSetting.updateType}`)
-                  }}</BaseInfoItem>
+                  <BaseInfoItem :label="t('dataset.update_type')">
+                    {{
+                      nodeInfo.type === 'ExcelRemote'
+                        ? nodeInfo.syncSetting.updateType === 'add_scope'
+                          ? t('data_source.append_data')
+                          : t('data_source.replace_data')
+                        : t(`dataset.${nodeInfo.syncSetting.updateType}`)
+                    }}
+                  </BaseInfoItem>
                 </el-col>
                 <el-col :span="12">
                   <BaseInfoItem :label="t('dataset.execute_rate')">
@@ -1976,6 +2052,15 @@ const getMenuList = (val: boolean, data?: any) => {
                   </BaseInfoItem>
                 </el-col>
               </el-row>
+              <div v-if="nodeInfo.type === 'ExcelRemote'" class="update-policy">
+                <span>{{ t('data_source.append_policy_text') }}</span>
+                <el-button link class="view-mapping" @click="editDatasource()">
+                  {{ t('data_source.view_field_mapping') }}
+                </el-button>
+                <span class="muted">{{
+                  t('data_source.rule_version', { version: remoteAppendRuleVersion })
+                }}</span>
+              </div>
             </template>
             <div class="update-actions">
               <el-button
@@ -1992,7 +2077,12 @@ const getMenuList = (val: boolean, data?: any) => {
                 </template>
                 {{ t('datasource.execute_once') }}
               </el-button>
-              <el-button @click="getRecord" class="update-records" text>
+              <el-button
+                v-if="nodeInfo.type.startsWith('API')"
+                @click="getRecord"
+                class="update-records"
+                text
+              >
                 <template #icon>
                   <icon name="icon_describe_outlined"
                     ><icon_describe_outlined class="svg-icon"
@@ -2009,6 +2099,11 @@ const getMenuList = (val: boolean, data?: any) => {
       </template>
     </div>
     <EditorDatasource @refresh="refresh" ref="datasourceEditor"></EditorDatasource>
+    <ExcelAppend
+      @refresh="refresh"
+      @reupload="handleAppendReupload"
+      ref="excelAppend"
+    ></ExcelAppend>
     <el-dialog
       :title="t('common.detail')"
       v-model="userDrawer"
@@ -2088,21 +2183,30 @@ const getMenuList = (val: boolean, data?: any) => {
         @size-change="handleRecordSizeChange"
         @current-change="handleRecordCurrentChange"
       >
-        <el-table-column prop="name" :label="t('datasource.data_table')"></el-table-column>
+        <el-table-column :label="t('datasource.data_table')">
+          <template #default="scope">
+            <span>{{ scope.row.name || scope.row.tableName }}</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="triggerType" :label="t('datasource.sync_rate')">
           <template #default="scope">
             <div class="flex-align-center">
-              <template v-if="scope.row.triggerType === 'CRON'">
-                {{ t('datasource.cron_config') }}
+              <template v-if="nodeInfo.type === 'Excel'">
+                {{ t('data_source.local_upload') }}
               </template>
-              <template v-if="scope.row.triggerType === 'RIGHTNOW'">
-                {{ t('datasource.execute_once') }}
-              </template>
-              <template v-if="scope.row.triggerType === 'SIMPLE_CRON'">
-                {{ t('datasource.simple_cron') }}
-              </template>
-              <template v-if="scope.row.triggerType === 'MANUAL'">
-                {{ t('datasource.manual') }}
+              <template v-else>
+                <template v-if="scope.row.triggerType === 'CRON'">
+                  {{ t('datasource.cron_config') }}
+                </template>
+                <template v-if="scope.row.triggerType === 'RIGHTNOW'">
+                  {{ t('datasource.execute_once') }}
+                </template>
+                <template v-if="scope.row.triggerType === 'SIMPLE_CRON'">
+                  {{ t('datasource.simple_cron') }}
+                </template>
+                <template v-if="scope.row.triggerType === 'MANUAL'">
+                  {{ t('datasource.manual') }}
+                </template>
               </template>
             </div>
           </template>
@@ -2115,6 +2219,16 @@ const getMenuList = (val: boolean, data?: any) => {
         <el-table-column prop="endTime" :label="t('datasource.end_time')">
           <template v-slot:default="scope">
             <span>{{ timestampFormatDate(scope.row.endTime) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('data_source.append_add_skip')">
+          <template #default="scope">
+            <span v-if="nodeInfo.type === 'Excel'">
+              {{ scope.row.insertedRows ?? 0 }} / {{ scope.row.updatedRows ?? 0 }}
+            </span>
+            <span v-else>
+              {{ scope.row.insertedRows ?? 0 }} / {{ scope.row.skippedRows ?? 0 }}
+            </span>
           </template>
         </el-table-column>
         <el-table-column prop="taskStatus" :label="t('data_source.update_result')">
@@ -2139,26 +2253,92 @@ const getMenuList = (val: boolean, data?: any) => {
                   /></icon>
                 </el-icon>
                 {{ t('dataset.error') }}
-                <el-icon @click="showErrorInfo(scope.row.info)" class="error-info">
-                  <icon name="icon-maybe_outlined"><iconMaybe_outlined class="svg-icon" /></icon>
-                </el-icon>
               </template>
+              <el-icon class="record-info" @click="showRecordDetail(scope.row)">
+                <icon name="icon-maybe_outlined"><iconMaybe_outlined class="svg-icon" /></icon>
+              </el-icon>
             </div>
           </template>
         </el-table-column>
       </grid-table>
     </el-drawer>
     <el-dialog
-      v-model="dialogErrorInfo"
+      v-model="dialogRecordInfo"
       :close-on-press-escape="false"
       :close-on-click-modal="false"
-      :title="t('data_source.failure_details')"
+      :title="
+        recordDetail?.taskStatus === 'Error' || recordDetail?.taskStatus === 'Warning'
+          ? t('data_source.failure_details')
+          : t('data_source.update_details')
+      "
       width="600px"
     >
-      <span>{{ dialogMsg }}</span>
+      <div class="record-detail">
+        <p class="record-task-line">
+          {{ recordDetail?.name || recordDetail?.tableName }} ·
+          {{ recordTriggerText(recordDetail?.triggerType) }}
+        </p>
+        <div
+          class="record-notice"
+          :class="
+            recordDetail?.taskStatus === 'Error' || recordDetail?.taskStatus === 'Warning'
+              ? 'error'
+              : 'info'
+          "
+        >
+          <component
+            :is="
+              recordDetail?.taskStatus === 'Error' || recordDetail?.taskStatus === 'Warning'
+                ? icon_close_filled
+                : icon_info_outlined
+            "
+            class="record-notice-icon"
+          />
+          <span>
+            {{
+              recordDetail?.taskStatus === 'Error' || recordDetail?.taskStatus === 'Warning'
+                ? recordDetail?.info || t('data_source.append_failed')
+                : t('data_source.append_detail_success')
+            }}
+          </span>
+        </div>
+        <table class="data-table record-detail-table">
+          <thead>
+            <tr>
+              <th>{{ t('data_source.append_table') }}</th>
+              <th>{{ t('data_source.append_check_result') }}</th>
+              <th>{{ t('data_source.append_result_added') }}</th>
+              <th>{{ t('data_source.append_result_updated') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>{{ recordDetail?.name || recordDetail?.tableName }}</td>
+              <td
+                :class="{
+                  'error-text':
+                    recordDetail?.taskStatus === 'Error' || recordDetail?.taskStatus === 'Warning'
+                }"
+              >
+                {{ recordResultText(recordDetail) }}
+              </td>
+              <td>{{ recordDetail?.insertedRows ?? 0 }}</td>
+              <td>{{ recordDetail?.updatedRows ?? 0 }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="record-audit">
+          <span
+            >{{ t('datasource.start_time') }}：{{
+              timestampFormatDate(recordDetail?.startTime)
+            }}</span
+          >
+          <span v-if="recordDetail?.id">批次：{{ recordDetail.id }}</span>
+        </div>
+      </div>
       <template #footer>
         <span class="dialog-footer">
-          <el-button secondary @click="dialogErrorInfo = false">
+          <el-button secondary @click="dialogRecordInfo = false">
             {{ t('chart.close') }}
           </el-button>
         </span>
@@ -2268,6 +2448,23 @@ const getMenuList = (val: boolean, data?: any) => {
         padding-bottom: 10px;
         width: calc(100% - 40px);
       }
+    }
+  }
+
+  .update-policy {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding-top: 16px;
+    margin-top: 16px;
+    border-top: 1px solid #eff0f1;
+    font-size: 13px;
+    color: #646a73;
+    flex-wrap: wrap;
+
+    .view-mapping {
+      padding: 0;
+      font-size: 13px;
     }
   }
 
@@ -2595,9 +2792,81 @@ const getMenuList = (val: boolean, data?: any) => {
       margin: 0 4px;
     }
 
-    .error-info {
+    .error-info,
+    .record-info {
       cursor: pointer;
     }
+  }
+}
+
+.record-detail {
+  font-size: 14px;
+  line-height: 22px;
+
+  .record-task-line {
+    margin-bottom: 16px;
+    color: #646a73;
+    font-size: 13px;
+  }
+
+  .record-notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 12px 14px;
+    border-radius: 4px;
+    line-height: 22px;
+    font-size: 13px;
+    margin-bottom: 16px;
+
+    .record-notice-icon {
+      display: block;
+      width: 16px;
+      height: 16px;
+      margin-top: 2px;
+      flex-shrink: 0;
+    }
+
+    &.info {
+      background: #f0f5ff;
+      color: #526681;
+    }
+
+    &.error {
+      background: #fff1f0;
+      color: #a83630;
+    }
+  }
+
+  .record-detail-table {
+    border-collapse: separate;
+    border-spacing: 0;
+    width: 100%;
+    font-size: 13px;
+    text-align: left;
+    margin-bottom: 16px;
+
+    th {
+      background: #f5f6f7;
+      color: #646a73;
+      font-weight: 400;
+      padding: 10px 12px;
+      border-bottom: 1px solid #dee0e3;
+    }
+
+    td {
+      padding: 10px 12px;
+      border-bottom: 1px solid #dee0e3;
+    }
+  }
+
+  .record-audit {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 16px;
+    color: #8f959e;
+    font-size: 11px;
   }
 }
 .ds-table-drawer {

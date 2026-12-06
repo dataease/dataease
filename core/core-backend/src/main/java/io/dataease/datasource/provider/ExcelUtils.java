@@ -718,7 +718,9 @@ public class ExcelUtils {
             DEException.throwException(e);
             return null;
         } finally {
-            FileUtils.deleteFile(path + fileNames.get("tranName"));
+            if (!Boolean.TRUE.equals(remoteExcelRequest.getPersist())) {
+                FileUtils.deleteFile(path + fileNames.get("tranName"));
+            }
         }
     }
 

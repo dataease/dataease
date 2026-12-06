@@ -1140,6 +1140,8 @@ public class DatasourceServer implements DatasourceApi {
                 .map(Map.Entry::getKey).collect(Collectors.toList());
         preview.setDuplicateColumns(duplicateColumns);
         preview.setEstimatedRows(sourceSheet.getData() == null ? 0 : sourceSheet.getData().size());
+        preview.setData(sourceSheet.getData() == null ? new ArrayList<>()
+                : sourceSheet.getData().stream().limit(9).collect(Collectors.toList()));
         DatasetTableDTO matched = null;
         for (DatasetTableDTO target : targetTables) {
             boolean singleCsvTable = fileData.getSheets().size() == 1
@@ -1164,9 +1166,19 @@ public class DatasourceServer implements DatasourceApi {
             return preview;
         }
         targetRequest.setTable(matched.getTableName());
-        List<String> targetFields = ExcelUtils.getTableFields(targetRequest).stream()
+        List<TableField> targetTableFields = ExcelUtils.getTableFields(targetRequest);
+        List<String> targetFields = targetTableFields.stream()
                 .map(TableField::getName).collect(Collectors.toList());
         preview.setTargetFields(targetFields);
+        Map<String, String> targetFieldTypes = new HashMap<>();
+        for (TableField field : targetTableFields) {
+            targetFieldTypes.put(field.getName(), fieldTypeDisplay(field));
+        }
+        preview.setTargetFieldTypes(targetFieldTypes);
+        preview.setPrimaryKeys(targetTableFields.stream()
+                .filter(TableField::isPrimaryKey)
+                .map(TableField::getName)
+                .collect(Collectors.toList()));
         List<String> missingFields = new ArrayList<>();
         List<String> newColumns = new ArrayList<>();
         List<ExcelFieldMapping> mappings = new ArrayList<>();
@@ -1214,7 +1226,54 @@ public class DatasourceServer implements DatasourceApi {
         return name.replace("\uFEFF", "");
     }
 
+    private String fieldTypeDisplay(TableField field) {
+        String type = StringUtils.defaultIfBlank(field.getFieldType(), field.getType());
+        if ("TEXT".equalsIgnoreCase(type)) {
+            return field.getSize() > 0 ? "文本（" + field.getSize() + "）" : "文本";
+        }
+        if ("LONG".equalsIgnoreCase(type)) {
+            return "数值";
+        }
+        if ("DOUBLE".equalsIgnoreCase(type)) {
+            return "数值（小数）";
+        }
+        if ("DATETIME".equalsIgnoreCase(type)) {
+            return "时间";
+        }
+        return type == null ? "" : type;
+    }
+
     public ExcelAppendBatchResult confirmAppend(ExcelAppendConfirmRequest request) throws DEException {
+        if (request == null || request.getDatasourceId() == null || StringUtils.isBlank(request.getFileKey())) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
+        CoreDatasource ds = dataSourceManage.getCoreDatasource(request.getDatasourceId());
+        if (ds == null || (!DatasourceConfiguration.DatasourceType.Excel.name().equals(ds.getType())
+                && !DatasourceConfiguration.DatasourceType.ExcelRemote.name().equals(ds.getType()))) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
+        Long batchId = IDUtils.snowID();
+        commonThreadPool.addTask(() -> {
+            try {
+                String fileKey = request.getFileKey();
+                String fileName = StringUtils.substringAfterLast(fileKey.replace('\\', '/'), '/');
+                ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName);
+                datasourceSyncManage.appendUploadedExcel(ds, fileData, request, false);
+            } catch (IllegalStateException e) {
+                LogUtil.error("async append failed: " + e.getMessage(), e);
+            } catch (Exception e) {
+                LogUtil.error("async append failed: " + e.getMessage(), e);
+            }
+        });
+        ExcelAppendBatchResult pending = new ExcelAppendBatchResult();
+        pending.setBatchId(batchId);
+        pending.setStatus("PENDING");
+        pending.setSheets(new ArrayList<>());
+        pending.setCreatedAt(System.currentTimeMillis());
+        return pending;
+    }
+
+    public ExcelAppendBatchResult validateAppend(ExcelAppendConfirmRequest request) throws DEException {
         if (request == null || request.getDatasourceId() == null || StringUtils.isBlank(request.getFileKey())) {
             throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
@@ -1227,7 +1286,7 @@ public class DatasourceServer implements DatasourceApi {
         String fileName = StringUtils.substringAfterLast(fileKey.replace('\\', '/'), '/');
         ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName);
         try {
-            return datasourceSyncManage.appendUploadedExcel(ds, fileData, request);
+            return datasourceSyncManage.appendUploadedExcel(ds, fileData, request, true);
         } catch (IllegalStateException e) {
             throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT, e.getMessage());
         } catch (Exception e) {
@@ -1271,6 +1330,15 @@ public class DatasourceServer implements DatasourceApi {
         if (config == null) {
             config = new ExcelConfiguration();
         }
+        ExcelAppendRuleSaveRequest existing = StringUtils.isBlank(config.getExcelAppendRule()) ? null
+                : JsonUtil.parseObject(config.getExcelAppendRule(), ExcelAppendRuleSaveRequest.class);
+        int existingVersion = existing == null || existing.getVersion() == null ? 0 : existing.getVersion();
+        int requestVersion = request.getVersion() == null ? 0 : request.getVersion();
+        if (existing != null && requestVersion < existingVersion) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT, "i18n_error_append_rule_version_conflict");
+        }
+        request.setVersion(existingVersion + 1);
+        request.setSavedAt(System.currentTimeMillis());
         config.setExcelAppendRule(JsonUtil.toJSONString(request).toString());
         ds.setConfiguration(JsonUtil.toJSONString(config).toString());
         coreDatasourceRepository.saveAndFlush(ds);

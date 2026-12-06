@@ -196,6 +196,10 @@ export const confirmAppend = async (data = {}) => {
   return request.post({ url: '/datasource/append/confirm', data })
 }
 
+export const validateAppend = async (data = {}) => {
+  return request.post({ url: '/datasource/append/validate', data })
+}
+
 export const saveAppendRule = async (data = {}) => {
   return request.post({ url: '/datasource/append/rule/save', data })
 }
@@ -207,7 +211,7 @@ export const appendNotifications = (datasourceId: number | string) =>
   request.get({ url: '/datasource/append/notifications/' + datasourceId })
 
 export const exportAppendErrors = (batchId: number | string) =>
-  request.get({ url: '/datasource/append/errors/' + batchId })
+  request.get({ url: '/datasource/append/errors/' + batchId, responseType: 'blob' })
 
 export const listSyncRecord = (page: number, limit: number, dsId: number | string) =>
   request.post({ url: '/datasource/listSyncRecord/' + dsId + '/' + page + '/' + limit })

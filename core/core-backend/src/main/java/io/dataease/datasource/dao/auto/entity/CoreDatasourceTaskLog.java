@@ -55,6 +55,23 @@ public class CoreDatasourceTaskLog {
     @Column(name = "info", length = 16777216)
     private String info;
 
+    @Size(max = 64)
+    @Comment("文件内容指纹")
+    @Column(name = "file_fingerprint", length = 64)
+    private String fileFingerprint;
+
+    @Comment("新增行数")
+    @Column(name = "inserted_rows")
+    private Integer insertedRows;
+
+    @Comment("更新行数")
+    @Column(name = "updated_rows")
+    private Integer updatedRows;
+
+    @Comment("跳过行数")
+    @Column(name = "skipped_rows")
+    private Integer skippedRows;
+
     @Comment("创建时间")
     @Column(name = "create_time")
     private Long createTime;
