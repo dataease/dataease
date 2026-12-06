@@ -90,7 +90,11 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     @Override public int toolBatchOrder(String tool) { return "search_registered_tables".equals(tool) ? -1 : 0; }
     @Override public boolean editorConversation() { return true; }
     @Override public boolean controlledEditorOutput() { return true; }
-    @Override public String editorAnswer(Context context, boolean hasSuggestion, List<AiConversationDtos.Tool> tools, Locale locale) {
+    @Override public String editorAnswer(Context context, String question, boolean hasSuggestion, List<AiConversationDtos.Tool> tools, Locale locale) {
+        if (preview(context) == null && !hasSuggestion && tools.stream().noneMatch(tool -> "find_historical_step".equals(tool.name()))) {
+            var explanation = DatasetSqlDraftExplanation.describe(question, context.sqlBasis());
+            if (explanation != null) return DatasetSqlAuthorOutput.explanation(explanation, locale);
+        }
         return DatasetSqlAuthorOutput.answer(context, preview(context), hasSuggestion, tools, locale);
     }
     @Override public String visibleToolResult(String name, String result, Locale locale) {
@@ -128,7 +132,8 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         var tools = beginTurn(context, scope);
         String basis = Objects.toString(context.sqlBasis(), "");
         var preview = preview(context);
-        var tables = new DatasetSqlTurnTables(question, basis);
+        var confirmed = DatasetSqlAuthorOutput.confirmedOutput(question, previousResults);
+        var tables = new DatasetSqlTurnTables(question, basis, confirmed.tables());
         var proposal = new AiTool<AiDatasourceTools.Scope>(PROPOSE, (authorizedScope, arguments, active, deadline) -> {
             if (context.resourceId().isBlank()) throw AiErrors.error("unsupported");
             var source = metadata.authorize(authorizedScope);
@@ -136,8 +141,8 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             var identifiers = DatasetSqlIdentifiers.forDialect(dialect.adapter(), scope.isCross(), source.type());
             if (!dialect.canGenerateDraft() || identifiers == null)
                 return AiToolProtocol.result(DatasetSqlGuide.unsupported(dialect));
-            var previous = confirmedOutput(question, previousResults);
-            var verdict = DatasetSqlProposal.verify(arguments.get("sql"), basis, question, previous, identifiers, authorizedScope, active, deadline);
+            var verdict = DatasetSqlProposal.verify(arguments.get("sql"), basis, question, confirmed.fingerprint(),
+                    identifiers, authorizedScope, active, deadline);
             metadata.authorize(authorizedScope);
             return AiToolProtocol.result(verdict);
         });
@@ -147,7 +152,18 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
                     "read_sql_guide").contains(name))) {
                 return AiToolProtocol.result(DatasetSqlProposal.rejected("preview_unconfirmed"));
             }
-            if (PROPOSE.name().equals(name)) return proposal.execute(scope, arguments, active, deadline);
+            if (PROPOSE.name().equals(name)) {
+                if (preview == null && DatasetSqlDraftExplanation.requested(question))
+                    return AiToolProtocol.result(DatasetSqlProposal.rejected("explanation_only"));
+                return proposal.execute(scope, arguments, active, deadline);
+            }
+            if ("search_registered_tables".equals(name) || "search_physical_tables".equals(name)) {
+                String grounded = tables.groundedTerms(arguments.get("terms"));
+                if (grounded != null) {
+                    if (grounded.isBlank()) return AiToolProtocol.result(DatasetSqlProposal.rejected("table_outside_task"));
+                    arguments = Map.of("terms", grounded);
+                }
+            }
             var references = switch (name) {
                 case "get_table_fields", "get_named_table_fields" -> List.of("table");
                 case "read_relations" -> List.of("fromTable", "toTable");
@@ -164,29 +180,6 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             tables.record(name, result);
             return result;
         };
-    }
-
-    private static List<String> confirmedOutput(String question, List<AiConversationDtos.Tool> previous) {
-        if (question == null || !List.of("确认输出列", "確認輸出列", "確認輸出欄位", "confirm output columns").contains(question.strip().toLowerCase(java.util.Locale.ROOT)))
-            return List.of();
-        var json = new com.fasterxml.jackson.databind.ObjectMapper();
-        for (var tool : previous.reversed()) {
-            if (!"propose_sql".equals(tool.name()) || !"SUCCEEDED".equals(tool.status())) continue;
-            try {
-                var verdict = json.readTree(tool.result());
-                if (!"output_change".equals(verdict.path("code").asText())) continue;
-                if (!verdict.path("proposedOutput").isArray() || !verdict.path("previousOutput").isArray()) return List.of();
-                var names = new ArrayList<String>();
-                for (var name : verdict.path("proposedOutput")) {
-                    if (!name.isTextual()) return List.of();
-                    names.add(name.asText());
-                }
-                return names;
-            } catch (java.io.IOException ignored) {
-                return List.of();
-            }
-        }
-        return List.of();
     }
 
     @Override public Context resolve(AiConversationDtos.Open editor) {
@@ -259,6 +252,12 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
 
     @Override protected String unboundInstruction(String sql) {
         return INSTRUCTION + "\n" + JsonUtil.toJSONString(Map.of("selection", "NONE", "sqlGenerationSupported", false, "sqlBasis", sql));
+    }
+
+    @Override protected Context resolve(String resourceId, String sql, boolean isCross) {
+        if (resourceId.isBlank())
+            return new Context("", "", "unbound", unboundInstruction(sql), null, isCross, null, null, null, sql);
+        return super.resolve(resourceId, sql, isCross);
     }
 
     // Native built-ins and cross-source Calcite already have a fixed dialect in this resource scope.

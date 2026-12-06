@@ -23,6 +23,7 @@ import io.dataease.extensions.datasource.dto.DatasourceDTO;
 import io.dataease.extensions.datasource.dto.DatasetTableDTO;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldRequest;
 import io.dataease.api.ai.runtime.AiPromptFingerprint;
+import io.dataease.api.ai.conversation.AiConversationDtos.FieldEvidence;
 import io.dataease.model.BusiNodeRequest;
 import io.dataease.model.BusiNodeVO;
 import io.dataease.result.ResultCode;
@@ -70,14 +71,23 @@ public class AiDatasourceTools {
         @Nullable public DatasourceExecutionVersion executionVersion() { return executionVersion; }
 
         /** A physical object only enters proposal scope after an authorized, current-turn field read. */
-        public void recordChecked(TableFields physical, boolean full, List<String> requested) {
+        public void recordChecked(TableFields physical, boolean full, List<String> requested, List<FieldEvidence> evidence) {
             var previous = turnCatalog.checked.get(physical.table());
             var known = new LinkedHashMap<String, Field>();
+            var businessNames = new HashMap<String, String>();
             if (!full && previous != null) previous.fields().forEach(field -> known.put(field.name(), field));
+            if (!full && previous != null) businessNames.putAll(previous.businessNames());
             var observed = physical.fields().stream().map(Field::name).collect(java.util.stream.Collectors.toSet());
-            requested.stream().filter(name -> !observed.contains(name)).forEach(known::remove);
+            requested.stream().filter(name -> !observed.contains(name)).forEach(name -> {
+                known.remove(name);
+                businessNames.remove(name);
+            });
             boolean unique = physical.fields().stream().map(Field::name).distinct().count() == physical.fields().size();
             physical.fields().forEach(field -> known.put(field.name(), field));
+            evidence.forEach(field -> {
+                if (field.businessName() == null || field.businessName().isBlank()) businessNames.remove(field.name());
+                else businessNames.put(field.name(), field.businessName());
+            });
             boolean complete = full || previous != null && previous.complete()
                     && previous.fields().stream().map(Field::name).toList().equals(List.copyOf(known.keySet()));
             var directory = turnCatalog.directory;
@@ -86,7 +96,7 @@ public class AiDatasourceTools {
             boolean foldedAmbiguous = ambiguous || directory != null && directory.ambiguous(physical.table(), true);
             turnCatalog.checked.put(physical.table(), new CheckedTable(directory == null ? null : directory.namespace(),
                     complete, ambiguous, foldedAmbiguous, turnCatalog.ambiguousFields.getOrDefault(physical.table(), Set.of()),
-                    List.copyOf(known.values())));
+                    List.copyOf(known.values()), Map.copyOf(businessNames)));
         }
 
         public CheckedTable checkedTable(String name) {
@@ -111,7 +121,7 @@ public class AiDatasourceTools {
         private final Map<String, Set<String>> ambiguousFields = new HashMap<>();
     }
     public record CheckedTable(String namespace, boolean complete, boolean ambiguous, boolean foldedAmbiguous,
-                               Set<String> ambiguousFields, List<Field> fields) {}
+                               Set<String> ambiguousFields, List<Field> fields, Map<String, String> businessNames) {}
     public record Datasource(String id, String name, String revision, String type) { }
     public record Table(String name, String comment) { }
     public record Field(String name, String type, String comment) { }

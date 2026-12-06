@@ -65,7 +65,7 @@ public final class DatasetSqlSemanticRegression {
         if (suggested.size() != 1 || !"orders".equals(suggested.get(0).path("table").asText())
                 || !suggested.get(0).path("matchedTerms").equals(json.valueToTree(List.of("销售订单", "待结算说明"))))
             throw new AssertionError("Both generated table and field descriptions must be searchable: " + suggested);
-        var fullTurn = scene.beginTurn(context, "Query orders with all columns", List.of());
+        var fullTurn = scene.beginTurn(context, "Query orders with all columns and a constant column quoted", List.of());
         var details = fullTurn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
         if (!details.contains("实付金额") || !details.contains("已支付") || !details.contains("每订单一行")
                 || !details.contains("销售订单") || !details.contains("待结算说明")
@@ -85,7 +85,7 @@ public final class DatasetSqlSemanticRegression {
                 || evidence.contains("due_amt") || evidence.contains("changed") || evidence.contains("待结算说明"))
             throw new AssertionError("wrong proposal evidence: " + result);
         var namedArgs = Map.of("table", "orders", "fields", "actual_amt");
-        var namedTurn = scene.beginTurn(context, "Read orders amount", List.of());
+        var namedTurn = scene.beginTurn(context, "Read orders actual_amt", List.of());
         var named = new Tool("named", "get_named_table_fields", "SUCCEEDED", namedArgs,
                 namedTurn.execute("get_named_table_fields", namedArgs, () -> {}, Long.MAX_VALUE));
         String selectedSql = "SELECT actual_amt FROM orders";

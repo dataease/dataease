@@ -56,7 +56,7 @@ public final class DatasetSqlRelationRegression {
         var scene = new AiDatasetSqlScene(source, new AiQueryDialect(new EngineManage(), null), new DatasetSqlSemanticTools(source, DatasetSqlSemanticRegression.registry()), registry(registered));
         var context = scene.resolve("11", "");
         var argsMap = Map.of("fromTable", "orders", "toTable", "customers");
-        var turn = scene.beginTurn(context, "Check orders, customers and items", List.of());
+        var turn = scene.beginTurn(context, "Show orders oid and customers name, checking orders, customers and items", List.of());
         for (String table : List.of("orders", "customers", "items"))
             turn.execute("get_table_fields", Map.of("table", table), () -> {}, Long.MAX_VALUE);
         var json = new ObjectMapper();

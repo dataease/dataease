@@ -365,8 +365,11 @@ public class AiConversationManage implements AiToolConversationFeature {
                     created.stepHistory = source.stepHistory;
                     if (source.context.resourceId().equals(context.resourceId()) && source.context.isCross() == context.isCross())
                         created.selectedSuggestion = source.selectedSuggestion;
-                    if (context.resourceId().equals(source.context.resourceId()) && context.revision().equals(source.context.revision())
-                            && context.isCross() == source.context.isCross() && view.draftVersion().equals(source.view.draftVersion()))
+                    if (!source.retired && context.resourceId().equals(source.context.resourceId())
+                            && context.revision().equals(source.context.revision()) && context.isCross() == source.context.isCross()
+                            && view.draftVersion().equals(source.view.draftVersion())
+                            && Objects.equals(context.sceneState(), source.context.sceneState())
+                            && Objects.equals(context.editorResource(), source.context.editorResource()))
                         created.previousTurnResults = source.previousTurnResults;
                     created.history.addAll(source.history); created.toolHistory.addAll(source.toolHistory);
                     var targets = new ArrayList<>(source.historyTargets);
@@ -581,7 +584,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (text == null || text.isBlank()) throw AiErrors.error("response_invalid");
             if (state.retired) throw AiErrors.error("scope_changed");
             var scene = scene(state.view.scene());
-            if (scene.controlledEditorOutput()) text = scene.editorAnswer(state.context, false, List.of(),
+            if (scene.controlledEditorOutput()) text = scene.editorAnswer(state.context, request.text(), false, List.of(),
                     EditorDialogue.replyLocale(dialogue, request.text(), LocaleContextHolder.getLocale()));
             state.previousTurnResults = List.of();
             state.history.add(new UserMessage(request.text())); state.history.add(new AssistantMessage(text)); state.turns++; state.historyVersion++;
@@ -955,7 +958,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                 var result = scene.result(run.state.context, answer, run.resultTools, target.editorId(), target.draftVersion());
                 var confirmed = run.suggestions.get(result.asCandidate(null, ""));
                 if (run.controlledOutput) {
-                    answer = scene.editorAnswer(run.state.context, scene.applicable(result), run.resultTools, run.task.editorLocale);
+                    answer = scene.editorAnswer(run.state.context, run.task.request.text(),
+                            scene.applicable(result), run.resultTools, run.task.editorLocale);
                     result = result.asCandidate(result.candidateId(), answer);
                 }
                 if (source == AnswerSource.REQUEST_LIMIT && (!scene.applicable(result) || scene.editorConversation()
@@ -992,7 +996,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                         run.state.history.add(new AssistantMessage(run.controlledOutput ? answer : run.text.toString()));
                     }
                     run.state.selectedSuggestion = run.task.selectedSuggestion;
-                    if (run.controlledOutput) run.state.previousTurnResults = lastProposalDecision(scene, run.resultTools);
+                    if (run.controlledOutput)
+                        run.state.previousTurnResults = run.state.retired ? List.of() : lastProposalDecision(scene, run.resultTools);
                     run.state.retryContinuation = editorRetry ? run.stream.executionId() : null;
                     run.task.historyVersion = ++run.state.historyVersion;
                 }

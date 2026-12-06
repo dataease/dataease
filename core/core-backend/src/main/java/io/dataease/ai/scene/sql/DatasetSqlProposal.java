@@ -1,7 +1,9 @@
 package io.dataease.ai.scene.sql;
 
 import io.dataease.ai.support.AiPromptResources;
+import io.dataease.ai.engine.runtime.AiToolProtocol;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
+import io.dataease.api.ai.runtime.AiPromptFingerprint;
 import io.dataease.extensions.datasource.utils.SqlUtil;
 import net.sf.jsqlparser.JSQLParserException;
 import net.sf.jsqlparser.expression.*;
@@ -13,6 +15,7 @@ import net.sf.jsqlparser.statement.select.*;
 import org.apache.calcite.config.Lex;
 import org.apache.calcite.sql.parser.SqlParser;
 import org.apache.calcite.sql.parser.SqlParseException;
+import org.springframework.ai.chat.prompt.Prompt;
 
 import java.util.*;
 import java.util.regex.Pattern;
@@ -29,6 +32,12 @@ final class DatasetSqlProposal {
             "(?iu)(?:所有(?:的)?(?:字段|列)|全部(?:的)?(?:字段|列)|全(?:部)?列|每个字段|\\b(?:all|every)\\s+(?:the\\s+)?(?:fields|columns)\\b)");
     private static final Pattern EXCLUDED_FIELDS = Pattern.compile(
             "(?iu)(?:不要|禁止|除外|排除|除了|仅|不需要|\\b(?:except|exclude|without|not|only|avoid|don.t)\\b)");
+    private static final Pattern COUNT_INTENT = Pattern.compile(
+            "(?iu)(?:数量|數量|计数|計數|多少|几条|幾筆|总数|總數|总量|總量|条数|筆數|人数|人數|订单量|訂單量|\\b(?:count|how many|number of)\\b)");
+    private static final Pattern NEGATED_FIELDS = Pattern.compile(
+            "(?iu)(?:不要|禁止|除外|排除|除了|不需要|\\b(?:except|exclude|without|not|avoid|don.t)\\b)");
+    private static final Pattern NON_OUTPUT_CLAUSE = Pattern.compile(
+            "(?iu)(?:筛选|篩選|过滤|過濾|条件为|條件為|按.{0,40}排序|\\b(?:where|whose|filter(?:ed)? by|order(?:ed)? by|sort(?:ed)? by|having)\\b)");
     private static final Set<String> BUILT_IN_FUNCTIONS = Set.of(
             "ABS", "ADD_MONTHS", "AVG", "CEIL", "CEILING", "CHAR_LENGTH", "COALESCE", "CONCAT", "CONCAT_WS", "COUNT",
             "CURRENT_DATE", "CURRENT_TIMESTAMP", "DATE", "DATEADD", "DATEDIFF", "DATENAME", "DATEPART", "DATE_FORMAT",
@@ -41,12 +50,15 @@ final class DatasetSqlProposal {
             "BIGINT", "BOOLEAN", "CHAR", "DATE", "DECIMAL", "DOUBLE", "DOUBLE PRECISION", "FLOAT", "INT", "INTEGER", "NCHAR",
             "NUMBER", "NUMERIC", "NVARCHAR", "REAL", "SIGNED", "SMALLINT", "TEXT", "TIME", "TIMESTAMP", "UNSIGNED", "VARCHAR", "VARCHAR2");
     private static final List<String> UNKNOWN_OUTPUT = List.of();
+    private static final Set<String> NO_TOP = Set.of("oracle", "pg", "mysql", "tidb");
+    private static final Set<String> NO_LIMIT = Set.of("oracle", "sqlserver");
 
     private final DatasetSqlIdentifiers identifiers;
     private final AiDatasourceTools.Scope scope;
     private final boolean allFields;
     private final Runnable active;
     private final Map<String, Set<String>> references = new LinkedHashMap<>();
+    private Set<PhysicalField> projectedFields;
     private int visited;
 
     private DatasetSqlProposal(DatasetSqlIdentifiers identifiers, AiDatasourceTools.Scope scope, boolean allFields, Runnable active) {
@@ -69,24 +81,33 @@ final class DatasetSqlProposal {
                 "message", AiPromptResources.section("tools/dataset-sql.md", "propose_sql." + code));
     }
 
-    static Map<String, Object> verify(String sql, String basis, String question, List<String> confirmedOutput,
+    static Map<String, Object> verify(String sql, String basis, String question, String confirmedOutput,
                                       DatasetSqlIdentifiers identifiers, AiDatasourceTools.Scope scope,
                                       Runnable active, long deadline) {
-        boolean allFields = question != null && ALL_FIELDS.matcher(question).find() && !EXCLUDED_FIELDS.matcher(question).find();
+        String outputsRequested = outputRequest(question);
+        boolean allFields = outputsRequested != null && ALL_FIELDS.matcher(outputsRequested).find()
+                && !EXCLUDED_FIELDS.matcher(outputsRequested).find();
         var verifier = new DatasetSqlProposal(identifiers, scope, allFields, active);
         try {
             var statement = parse(sql, identifiers, deadline);
-            var outputs = verifier.select(statement, Map.of(), null);
+            var projections = verifier.select(statement, Map.of(), null);
             active.run();
-            if (basis != null && !basis.isBlank()) {
-                var previous = previousOutput(basis, identifiers, scope, active, deadline);
-                if ((!knownOutput(outputs) || !previous.equals(outputs)) && !sameExplicitProjection(basis, statement, identifiers, deadline)) {
-                    if (!knownOutput(outputs) || !outputs.equals(confirmedOutput)) {
-                        var verdict = new LinkedHashMap<>(rejected("output_change"));
-                        verdict.put("previousOutput", previous);
-                        verdict.put("proposedOutput", knownOutput(outputs) ? outputs : UNKNOWN_OUTPUT);
-                        return verdict;
-                    }
+            var previous = previousOutput(basis, identifiers, scope, active, deadline);
+            var outputs = projections.stream().map(Projection::name).toList();
+            boolean unchanged = projections.equals(previous.projections());
+            boolean grounded = outputsRequested == null || verifier.grounded(outputsRequested, projections);
+            boolean changesOutputNames = !basis.isBlank() && (!knownOutput(outputs) || !outputs.equals(previous.names()));
+            if (!unchanged && (changesOutputNames || !grounded)) {
+                String decision = verifier.projectionDecision(basis, projections);
+                if (!knownOutput(outputs) || !decision.equals(confirmedOutput)) {
+                    var verdict = new LinkedHashMap<>(rejected("output_change"));
+                    verdict.put("previousOutput", previous.names());
+                    verdict.put("proposedOutput", knownOutput(outputs) ? outputs : UNKNOWN_OUTPUT);
+                    verdict.put("outputFields", projections.stream().map(projection -> projection.origins().stream()
+                            .map(field -> field.table() + "." + field.name()).sorted().toList()).toList());
+                    verdict.put("outputDecision", decision);
+                    verdict.put("outputTables", List.copyOf(verifier.references.keySet()));
+                    return verdict;
                 }
             }
             return Map.of("status", "NOT_RUN", "referencesVerified", true, "references", verifier.references,
@@ -98,66 +119,99 @@ final class DatasetSqlProposal {
 
     static Set<String> draftTables(String basis, DatasetSqlIdentifiers identifiers, long deadline) {
         if (basis.isBlank()) return Set.of();
-        var names = new HashSet<String>();
+        var names = new HashMap<String, String>();
         try {
-            new net.sf.jsqlparser.util.TablesNamesFinder() {
-                @Override public void visit(Table table) {
+            var physical = new net.sf.jsqlparser.util.TablesNamesFinder() {
+                @Override protected String extractTableName(Table table) {
+                    String qualified = super.extractTableName(table);
                     var parts = identifiers.parts(table);
-                    if (!parts.isEmpty()) names.add(parts.getLast());
-                    super.visit(table);
+                    if (!parts.isEmpty()) names.put(qualified, parts.getLast());
+                    return qualified;
                 }
             }.getTables((net.sf.jsqlparser.statement.Statement) parse(basis, identifiers, deadline));
+            return physical.stream().map(names::get).filter(Objects::nonNull).collect(java.util.stream.Collectors.toSet());
         } catch (Rejected unknown) {
             return Set.of();
         }
-        return names;
     }
 
-    private static List<String> previousOutput(String basis, DatasetSqlIdentifiers names, AiDatasourceTools.Scope scope,
+    private record DraftOutput(List<String> names, List<Projection> projections) { }
+
+    private static DraftOutput previousOutput(String basis, DatasetSqlIdentifiers names, AiDatasourceTools.Scope scope,
                                                Runnable active, long deadline) {
+        if (basis.isBlank()) return new DraftOutput(UNKNOWN_OUTPUT, List.of());
         var verifier = new DatasetSqlProposal(names, scope, true, active);
         try {
-            return verifier.outputNames(parse(basis, names, deadline));
+            var statement = parse(basis, names, deadline);
+            try {
+                var projections = verifier.select(statement, Map.of(), null);
+                return new DraftOutput(projections.stream().map(Projection::name).toList(), projections);
+            } catch (Rejected unchecked) {
+                return new DraftOutput(verifier.outputNames(statement), List.of());
+            }
         } catch (Rejected unknown) {
-            return UNKNOWN_OUTPUT;
+            return new DraftOutput(UNKNOWN_OUTPUT, List.of());
         }
     }
 
-    private static boolean sameExplicitProjection(String basis, Select candidate, DatasetSqlIdentifiers names, long deadline) {
-        try {
-            var output = projectionSignature(candidate);
-            return !output.isEmpty() && output.equals(projectionSignature(parse(basis, names, deadline)));
-        } catch (Rejected unknown) {
-            return false;
-        }
+    private String projectionDecision(String basis, List<Projection> projections) {
+        var fields = projections.stream().map(projection -> List.of(projection.name(), projection.expression(),
+                projection.origins().stream().map(field -> List.of(field.table(), field.name()))
+                        .sorted(Comparator.comparing((List<String> field) -> field.getFirst()).thenComparing(List::getLast)).toList())).toList();
+        return AiPromptFingerprint.of(new Prompt(AiToolProtocol.result(Map.of("scope", List.of(scope.resourceId(), scope.revision(),
+                identifiers.engine(), Boolean.toString(scope.isCross()), basis), "projection", fields,
+                "tables", references.keySet().stream().sorted().toList()))));
     }
 
-    private static List<String> projectionSignature(Select select) {
-        return switch (select) {
-            case PlainSelect plain -> plain.getSelectItems().stream().anyMatch(item -> item.getExpression() instanceof AllColumns)
-                    ? List.of() : plain.getSelectItems().stream().map(Object::toString).toList();
-            case ParenthesedSelect nested -> projectionSignature(nested.getSelect());
-            case SetOperationList set -> projectionSignature(set.getSelect(0));
-            default -> List.of();
-        };
+    private static String outputRequest(String question) {
+        if (question == null) return null;
+        var clause = NON_OUTPUT_CLAUSE.matcher(question);
+        return clause.find() ? question.substring(0, clause.start()) : question;
+    }
+
+    private boolean grounded(String outputRequest, List<Projection> projections) {
+        if (DatasetSqlAuthorIntent.confirmsOutput(outputRequest) || NEGATED_FIELDS.matcher(outputRequest).find()) return false;
+        return projections.stream().allMatch(projection -> {
+            if (!projection.origins().isEmpty())
+                return allFields || projection.origins().stream().allMatch(field -> requestedField(outputRequest, field));
+            if (projection.countAll()) return COUNT_INTENT.matcher(outputRequest).find();
+            return DatasetSqlAuthorIntent.mentions(outputRequest, projection.name());
+        });
+    }
+
+    private boolean requestedField(String question, PhysicalField field) {
+        var table = scope.checkedTable(field.table());
+        boolean exactCase = !table.complete() || table.fields().stream().map(AiDatasourceTools.Field::name)
+                .filter(name -> name.equalsIgnoreCase(field.name())).count() > 1;
+        if (DatasetSqlAuthorIntent.mentions(question, field.name(), !exactCase)) return true;
+        if (!table.complete()) return false;
+        var labels = table.fields().stream().filter(candidate -> candidate.name().equals(field.name()))
+                .flatMap(candidate -> java.util.stream.Stream.of(candidate.comment(), table.businessNames().get(field.name())));
+        return labels.filter(label -> label != null && DatasetSqlAuthorIntent.mentions(question, label))
+                .anyMatch(label -> table.fields().stream().filter(candidate -> label.equalsIgnoreCase(candidate.comment())
+                                || label.equalsIgnoreCase(table.businessNames().get(candidate.name())))
+                        .count() == 1);
     }
 
     private List<String> outputNames(Select select) {
         // A repair may be correcting an unrecognized table or filter. These details do not change an explicit output alias.
+        var simple = firstOutputSelect(select);
+        if (simple == null) return UNKNOWN_OUTPUT;
+        var output = new ArrayList<String>();
+        for (var item : simple.getSelectItems()) {
+            if (item.getAlias() != null) output.add(identifiers.name(item.getAlias().getName()));
+            else if (item.getExpression() instanceof Column column) output.add(identifiers.name(column.getColumnName()));
+            else return UNKNOWN_OUTPUT;
+        }
+        return output;
+    }
+
+    static PlainSelect firstOutputSelect(Select select) {
         return switch (select) {
-            case PlainSelect simple -> {
-                var output = new ArrayList<String>();
-                for (var item : simple.getSelectItems()) {
-                    if (item.getAlias() != null) output.add(identifiers.name(item.getAlias().getName()));
-                    else if (item.getExpression() instanceof Column column) output.add(identifiers.name(column.getColumnName()));
-                    else if (item.getExpression() instanceof AllColumns) yield select(select, Map.of(), null);
-                    else yield UNKNOWN_OUTPUT;
-                }
-                yield output;
-            }
-            case ParenthesedSelect nested -> outputNames(nested.getSelect());
-            case SetOperationList sets -> outputNames(sets.getSelect(0));
-            default -> UNKNOWN_OUTPUT;
+            case PlainSelect plain -> plain;
+            case ParenthesedSelect nested -> firstOutputSelect(nested.getSelect());
+            case SetOperationList set -> firstOutputSelect(set.getSelect(0));
+            default -> null;
         };
     }
 
@@ -187,7 +241,7 @@ final class DatasetSqlProposal {
         throw reject("parse");
     }
 
-    private static String parameters(String sql) {
+    static String parameters(String sql) {
         return OPTIONAL_PREDICATE.matcher(VALUE_PARAMETER.matcher(sql).replaceAll("?")).replaceAll("($1)");
     }
 
@@ -196,8 +250,19 @@ final class DatasetSqlProposal {
         if (++visited > 3000) throw reject("unsupported_shape");
     }
 
-    private List<String> select(Select select, Map<String, List<String>> inherited, Query outer) {
+    private List<Projection> select(Select select, Map<String, List<Projection>> inherited, Query outer) {
+        var enclosingProjection = projectedFields;
+        projectedFields = null;
+        try {
+            return verifySelect(select, inherited, outer);
+        } finally {
+            projectedFields = enclosingProjection;
+        }
+    }
+
+    private List<Projection> verifySelect(Select select, Map<String, List<Projection>> inherited, Query outer) {
         check();
+        verifyPagination(select);
         if (select.getForClause() != null || select.getIsolation() != null || select.getLimitBy() != null || select.isOracleSiblings())
             throw reject("unsupported_shape");
         var ctes = new LinkedHashMap<>(inherited);
@@ -208,28 +273,30 @@ final class DatasetSqlProposal {
             for (var item : select.getWithItemsList()) {
                 String alias = identifiers.name(item.getAlias().getName());
                 if (item.isRecursive() || !local.add(alias)) throw reject("unsupported_shape");
-                var names = select(item.getSelect(), ctes, null);
+                var columns = select(item.getSelect(), ctes, null);
                 if (item.getWithItemList() != null) {
-                    var aliases = new ArrayList<String>();
+                    if (columns.size() != item.getWithItemList().size()) throw reject("unsupported_shape");
+                    var aliases = new ArrayList<Projection>();
                     for (var column : item.getWithItemList()) {
                         if (!(column.getExpression() instanceof Column field)) throw reject("unsupported_shape");
-                        aliases.add(identifiers.name(field.getColumnName()));
+                        var original = columns.get(aliases.size());
+                        aliases.add(new Projection(identifiers.name(field.getColumnName()), original.origins(),
+                                original.expression(), original.countAll()));
                     }
-                    if (names.size() != aliases.size()) throw reject("unsupported_shape");
-                    names = aliases;
+                    columns = aliases;
                 }
-                ctes.put(alias, names);
+                ctes.put(alias, columns);
             }
         }
         var query = new Query(ctes, outer);
-        List<String> outputs = switch (select) {
+        List<Projection> outputs = switch (select) {
             case PlainSelect plain -> plain(plain, query);
             case ParenthesedSelect nested -> select(nested.getSelect(), ctes, outer);
             case SetOperationList set -> set(set, ctes, outer);
             default -> throw reject("unsupported_shape");
         };
         if (!(select instanceof PlainSelect)) {
-            query.outputs.addAll(outputs);
+            outputs.forEach(output -> query.outputs.add(output.name()));
             order(select.getOrderByElements(), query, true);
         }
         if (select.getLimit() != null) {
@@ -242,17 +309,38 @@ final class DatasetSqlProposal {
         return outputs;
     }
 
-    private List<String> set(SetOperationList set, Map<String, List<String>> ctes, Query outer) {
-        List<String> outputs = null;
-        for (var branch : set.getSelects()) {
-            var branchOutputs = select(branch, ctes, outer);
-            if (outputs == null) outputs = branchOutputs;
-            else if (outputs.size() != branchOutputs.size()) throw reject("unsupported_shape");
-        }
-        return outputs == null ? UNKNOWN_OUTPUT : outputs;
+    private void verifyPagination(Select select) {
+        String engine = identifiers.engine();
+        if (select.getLimit() != null && NO_LIMIT.contains(engine)
+                || select instanceof PlainSelect plain && plain.getTop() != null && NO_TOP.contains(engine)
+                || "pg".equals(engine) && select.getLimit() != null && select.getLimit().getOffset() != null
+                || ("mysql".equals(engine) || "tidb".equals(engine))
+                        && (select.getFetch() != null || select.getOffset() != null && select.getLimit() == null))
+            throw reject("native_syntax");
     }
 
-    private List<String> plain(PlainSelect select, Query query) {
+    private List<Projection> set(SetOperationList set, Map<String, List<Projection>> ctes, Query outer) {
+        var outputs = new ArrayList<Projection>();
+        for (var branch : set.getSelects()) {
+            var branchOutputs = select(branch, ctes, outer);
+            if (outputs.isEmpty()) {
+                outputs.addAll(branchOutputs);
+                continue;
+            }
+            if (outputs.size() != branchOutputs.size()) throw reject("unsupported_shape");
+            for (int index = 0; index < outputs.size(); index++) {
+                var output = outputs.get(index);
+                var other = branchOutputs.get(index);
+                var origins = new LinkedHashSet<>(output.origins());
+                origins.addAll(other.origins());
+                outputs.set(index, new Projection(output.name(), Set.copyOf(origins),
+                        output.expression() + "\n" + other.expression(), output.countAll() && other.countAll()));
+            }
+        }
+        return outputs;
+    }
+
+    private List<Projection> plain(PlainSelect select, Query query) {
         if (select.getIntoTables() != null || select.getIntoTempTable() != null || select.isUseWithNoLog()
                 || select.getForMode() != null || select.getForUpdateTable() != null || select.isSkipLocked()
                 || select.getWait() != null || select.isNoWait() || select.getLateralViews() != null
@@ -270,17 +358,19 @@ final class DatasetSqlProposal {
         }
         if (select.getDistinct() != null && select.getDistinct().getOnSelectItems() != null)
             for (var distinct : select.getDistinct().getOnSelectItems()) expression(distinct.getExpression(), query);
-        var outputs = new ArrayList<String>();
+        var outputs = new ArrayList<Projection>();
         for (var item : select.getSelectItems()) {
             var value = item.getExpression();
             if (value instanceof AllColumns wildcard) {
                 if (item.getAlias() != null) throw reject("unsupported_shape");
                 outputs.addAll(expand(wildcard, query));
             } else {
-                expression(value, query);
                 String name = item.getAlias() != null ? identifiers.name(item.getAlias().getName())
                         : value instanceof Column column ? identifiers.name(column.getColumnName()) : "";
-                outputs.add(name);
+                projectedFields = new LinkedHashSet<>();
+                expression(value, query);
+                outputs.add(new Projection(name, Set.copyOf(projectedFields), value.toString(), countAll(value)));
+                projectedFields = null;
             }
         }
         expression(select.getWhere(), query);
@@ -291,7 +381,7 @@ final class DatasetSqlProposal {
         }
         expression(select.getHaving(), query);
         if (select.getTop() != null) expression(select.getTop().getExpression(), query);
-        query.outputs.addAll(outputs);
+        outputs.forEach(output -> query.outputs.add(output.name()));
         order(select.getOrderByElements(), query, true);
         return outputs;
     }
@@ -322,7 +412,8 @@ final class DatasetSqlProposal {
                     throw reject("namespace");
                 }
                 if (identifiers.cross() && name.contains(".")) throw reject("identifier");
-                var fields = checked.fields().stream().map(AiDatasourceTools.Field::name).toList();
+                var fields = checked.fields().stream().map(field -> new Projection(field.name(),
+                        Set.of(new PhysicalField(name, field.name())), field.name(), false)).toList();
                 references.computeIfAbsent(name, ignored -> new LinkedHashSet<>());
                 binding = new Binding(alias == null ? parts : qualifier, name, fields, checked.complete());
             }
@@ -336,19 +427,31 @@ final class DatasetSqlProposal {
         query.sources.add(binding);
     }
 
-    private record Binding(List<String> qualifier, String table, List<String> fields, boolean complete) {
+    private record PhysicalField(String table, String name) { }
+
+    private record Projection(String name, Set<PhysicalField> origins, String expression, boolean countAll) { }
+
+    private static boolean countAll(Expression expression) {
+        return expression instanceof Function function && "COUNT".equalsIgnoreCase(function.getName())
+                && function.getParameters() != null && function.getParameters().size() == 1
+                && function.getParameters().getFirst().getClass() == AllColumns.class;
+    }
+
+    private record Binding(List<String> qualifier, String table, List<Projection> projections, boolean complete) {
         boolean qualifiedBy(List<String> parts) {
             return qualifier.equals(parts) || parts.size() == 1 && qualifier.getLast().equals(parts.getFirst());
         }
+
+        List<String> fields() { return projections.stream().map(Projection::name).toList(); }
     }
 
     private static final class Query {
-        private final Map<String, List<String>> ctes;
+        private final Map<String, List<Projection>> ctes;
         private final Query outer;
         private final List<Binding> sources = new ArrayList<>();
         private final List<String> outputs = new ArrayList<>();
 
-        private Query(Map<String, List<String>> ctes, Query outer) {
+        private Query(Map<String, List<Projection>> ctes, Query outer) {
             this.ctes = ctes;
             this.outer = outer;
         }
@@ -362,7 +465,7 @@ final class DatasetSqlProposal {
         bindField(name, qualifier, query);
     }
 
-    private void bindField(String name, List<String> qualifier, Query query) {
+    private Projection bindField(String name, List<String> qualifier, Query query) {
         var candidates = qualifier.isEmpty() ? query.sources : query.sources.stream().filter(s -> s.qualifiedBy(qualifier)).toList();
         var matching = candidates.stream().filter(source -> source.fields().contains(name)).toList();
         if (matching.size() > 1 || candidates.size() > 1 && candidates.stream().anyMatch(other -> !other.complete()))
@@ -375,17 +478,18 @@ final class DatasetSqlProposal {
                     && scope.checkedTable(source.table()).ambiguousFields().contains(name))
                 throw reject("ambiguous");
             if (source.table() != null) references.get(source.table()).add(name);
-            return;
+            var projection = source.projections().stream().filter(output -> output.name().equals(name)).findFirst().orElseThrow();
+            if (projectedFields != null) projectedFields.addAll(projection.origins());
+            return projection;
         }
         if (query.outer != null && (qualifier.isEmpty()
                 ? candidates.stream().allMatch(Binding::complete) : candidates.isEmpty())) {
-            bindField(name, qualifier, query.outer);
-            return;
+            return bindField(name, qualifier, query.outer);
         }
         throw reject("column_unchecked");
     }
 
-    private List<String> expand(AllColumns wildcard, Query query) {
+    private List<Projection> expand(AllColumns wildcard, Query query) {
         if (!allFields) throw reject("wildcard_intent");
         if (wildcard.getExceptColumns() != null || wildcard.getReplaceExpressions() != null)
             throw reject("unsupported_shape");
@@ -394,11 +498,10 @@ final class DatasetSqlProposal {
         if (sources.isEmpty() || sources.stream().anyMatch(source -> !source.complete() || !knownOutput(source.fields())
                 || source.table() != null && !identifiers.canProveWildcard()))
             throw reject("wildcard_scope");
-        var outputs = new ArrayList<String>();
+        var outputs = new ArrayList<Projection>();
         for (var source : sources) {
             for (var name : source.fields()) {
-                bindField(name, source.qualifier(), query);
-                outputs.add(name);
+                outputs.add(bindField(name, source.qualifier(), query));
             }
         }
         return outputs;
@@ -449,7 +552,8 @@ final class DatasetSqlProposal {
             }
             case Select subquery -> {
                 if (identifiers.cross()) throw reject("unsupported_shape");
-                select(subquery, query.ctes, query);
+                var outputs = select(subquery, query.ctes, query);
+                if (projectedFields != null) outputs.forEach(output -> projectedFields.addAll(output.origins()));
             }
             case LongValue ignored -> { }
             case DoubleValue ignored -> { }

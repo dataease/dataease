@@ -15,7 +15,8 @@ import static io.dataease.ai.ToolConversationRegression.*;
 final class DatasetSqlHistoryRegression extends ConversationSocketRegression.ConnectedEditorHttp {
     private static final String INSPECT = "先读取 orders 再读取 items";
     private static final String QUESTION = "步骤 1 里的 paid_at 和 created_at 各是什么类型？";
-    private static final String OUTCOMES = "核对 SQL 建议、orders 与 items 的关联和表搜索";
+    private static final String OUTCOMES = "生成常量列 result_tag，核对 orders 与 items 的关联并搜索虚构测试表";
+    private static final String OUTCOME_SQL = "SELECT 'original_projection_marker' AS result_tag";
     final AtomicInteger authorizationChecks = new AtomicInteger();
     final AtomicInteger selectedSnapshots = new AtomicInteger();
     private volatile int snapshotsBeforeNaturalLookup;
@@ -92,9 +93,9 @@ final class DatasetSqlHistoryRegression extends ConversationSocketRegression.Con
         if (OUTCOMES.equals(question)) {
             return switch (last.path("tool_call_id").asText("")) {
                 case "" -> call("invalid-query", "propose_sql", "{\"sql\":\"not a query\"}");
-                case "invalid-query" -> call("valid-query", "propose_sql", "{\"sql\":\"SELECT 1 AS original_projection_marker\"}");
+                case "invalid-query" -> call("valid-query", "propose_sql", JSON.writeValueAsString(Map.of("sql", OUTCOME_SQL)));
                 case "valid-query" -> call("relation", "read_relations", "{\"fromTable\":\"orders\",\"toTable\":\"items\"}");
-                case "relation" -> call("search", "search_physical_tables", "{\"terms\":\"unknown_search_marker\"}");
+                case "relation" -> call("search", "search_physical_tables", "{\"terms\":\"虚构测试表,unknown_search_marker\"}");
                 default -> frame(Map.of("content", "已完成核对"), "stop");
             };
         }
@@ -289,7 +290,7 @@ final class DatasetSqlHistoryRegression extends ConversationSocketRegression.Con
         String session = base + "/" + opened.path("sessionId").asText();
         String version = opened.path("contextVersion").asText();
         var original = finish(startTurn(session, version, OUTCOMES));
-        if (!"SELECT 1 AS original_projection_marker".equals(original.at("/result/sql").asText()))
+        if (!OUTCOME_SQL.equals(original.at("/result/sql").asText()))
             throw new AssertionError("The corrected proposal must remain available to the editor: " + original);
         int readsBefore = reads.size();
         var expected = List.of("INVALID", "NOT_RUN", "NO_REGISTERED_PATH", "NO_MATCH");

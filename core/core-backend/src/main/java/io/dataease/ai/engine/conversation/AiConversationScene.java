@@ -67,7 +67,9 @@ public interface AiConversationScene {
     default boolean editorConversation() { return false; }
     /** Author text and step details are rendered from trusted scene outcomes. */
     default boolean controlledEditorOutput() { return false; }
-    default String editorAnswer(Context context, boolean hasSuggestion, List<AiConversationDtos.Tool> tools, Locale locale) { return ""; }
+    default String editorAnswer(Context context, String question, boolean hasSuggestion, List<AiConversationDtos.Tool> tools, Locale locale) {
+        return "";
+    }
     /** Internal immutable snapshot. Parameters and raw results are never serialized into model history by default. */
     record HistoricalStep(int number, String callId, String name, String status, Map<String, String> parameters,
                           String result, String error) {

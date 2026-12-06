@@ -106,8 +106,8 @@ SQL 追问选取相关字段。计算字段追问返回原步骤提交的公式�
 
 每条建议标明本轮采用的 SQL 版本、数据源和执行模式。作者可沿用尚未应用的上一版、改写手动编辑后的草稿，或选回指定的建议。当前数据源或执行模式与建议原目标不同时，作者可确认「复制为草稿」。后端复核原建议与当前目标的访问权限，编辑器确认目标和草稿版本后写入建议原文。续改按当前目标重新授权并读取元数据，历史建议和步骤保留原目标。作者手动点击「运行」才会预览，点击「保存」才会写回节点。
 
-正式入口的场景码为 `dataset-sql`。作者点名表或改写已有 SQL 时沿用相应引用。按业务问题找表时，助手先查询已登记的表与字段说明，匹配不足时用业务词和可能的物理命名搜索目录，一次最多返回五个物理候选。
-AI 生成和人工保存的表说明、字段说明都可以参与检索。助手读取候选表的实时字段，核对访问权限、登记状态和可用性。整表读取和按名读取都只附加名称、物理类型仍匹配的字段说明。业务名称、说明和明确的取值含义可用于判断口径，别名和样例只用于寻找候选。口径仍有歧义时请作者澄清。
+正式入口的场景码为 `dataset-sql`。本轮表范围来自作者点名、当前草稿引用，或作者本轮原词在当前数据源内得到的唯一匹配。助手先查询已登记的表与字段说明，匹配不足时用原词搜索物理目录，一次最多返回五个物理候选。多个候选无法消歧时，作者可以提供确切表名或更具体的业务名称。
+AI 生成和人工保存的表说明、字段说明都可以参与检索。助手在本轮范围内读取表的实时字段，核对访问权限、登记状态和可用性。整表读取和按名读取都只附加名称、物理类型仍匹配的字段说明。业务名称、说明和明确的取值含义可用于判断口径。
 每条 SQL 建议的「用表与字段依据」只展示本条建议实际用到的依据。字段说明可能来自 AI 或人工，界面统一标为「字段说明」。
 
 同源 JOIN 可以使用有效的登记关联，包括 AI 生成的关联。工具核对两端表和每一对物理键。只有一条可用路径时返回 `REGISTERED`，存在多种角色时返回 `CLARIFY_ROLE` 并请作者选择。没有可用路径时返回 `NO_REGISTERED_PATH`，需要推断连接键时先请作者确认。追问历史步骤时，服务端将旧结果 `CONFIRMED`、`NO_CONFIRMED_PATH` 分别映射到对应的新名称，保留原始记录。状态只描述当时的读取结果。
@@ -134,10 +134,10 @@ flowchart TD
     Intent -->|生成或修改 SQL| Propose["模型通过 propose_sql 提交整条 SQL"]
     Propose --> Ready{"支持生成建议？"}
     Ready -->|否| Unsupported["返回 UNSUPPORTED_DIALECT"]
-    Ready -->|是| ReadOnly{"通过单条只读查询规则？"}
-    ReadOnly -->|否| Invalid["返回 INVALID，模型可按反馈修正"]
+    Ready -->|是| ReadOnly{"通过只读、方言、引用和输出核对？"}
+    ReadOnly -->|否| Invalid["返回 INVALID，按原因修正或等待作者确认"]
     Invalid --> Propose
-    ReadOnly -->|是| Suggest["返回 NOT_RUN<br/>展示 SQL 建议和可提取的依据"]
+    ReadOnly -->|是| Suggest["返回 NOT_RUN<br/>展示 SQL 建议和已核对的表列依据"]
     Suggest -->|继续修改建议| Ask
     Suggest -->|作者点击应用| Apply["如需覆盖草稿或跨数据源复制，先请作者确认"]
     Apply --> Verify["后端复核权限，前端核对草稿版本"]
@@ -168,19 +168,19 @@ sequenceDiagram
         C->>M: 将工具结果加入会话，继续生成
     end
     alt 需要澄清或只需解释
-        M-->>C: 返回问题或解释
-        C-->>E: EXPLANATION
+        M-->>C: 结束本轮模型生成
+        C-->>E: 展示受控澄清或解释
     else 生成 SQL 建议
         M->>C: 调用 propose_sql，参数为完整 SQL
         C->>S: 复核权限并检查执行方言是否支持生成
         alt 方言未适配
             S-->>C: UNSUPPORTED_DIALECT
             C->>M: 返回方言限制
-        else 未通过 SqlUtil.isSingleReadQuery
+        else 未通过只读、方言、引用或输出核对
             S-->>C: INVALID
             C->>M: 返回原因，模型可修改后重新提交
-        else 通过单条只读查询规则
-            S-->>C: NOT_RUN，附可提取的表、字段和 JOIN 引用
+        else 通过本轮核对
+            S-->>C: NOT_RUN，附已核对的表、字段和可提取的 JOIN 引用
             opt 本轮继续请求模型
                 C->>M: 回传工具结果
                 M-->>C: 解释本次建议
@@ -210,7 +210,9 @@ sequenceDiagram
 
 新增内置方言或插件专题时，开发验收分别核对检索命中、参照专题后的实库结果，以及真实模型面对自然提问时的查阅行为。[助手方言专题验收](../development/validation.md#助手方言专题验收)
 
-图中的 `propose_sql` 属于正式编辑器的 `dataset-sql` 场景。`NOT_RUN` 表示候选 SQL 已通过单条只读规则，可供作者应用。提取表、字段和 JOIN 引用失败时也会返回 `NOT_RUN`，用表依据为空。实际数据预览由作者点击「运行」触发。通用 `sql` 场景注册了另一个同名工具，使用静态校验器的 `PASS` 作为可应用条件。[建议结果组装](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/AbstractSqlConversationScene.java) · [依据提取](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlEvidence.java) · [通用 SQL 工具定义](../../core/core-backend/src/main/java/io/dataease/ai/tool/sql/AiSqlTools.java)
+图中的 `propose_sql` 属于正式编辑器的 `dataset-sql` 场景。`NOT_RUN` 表示建议已通过单条只读规则、当前执行方言的静态检查、本轮物理引用和输出范围核对，可以应用到草稿。出现未核对、无法解析或歧义的引用时返回 `INVALID`。更改已有输出或无法从作者要求可靠判断新查询输出时，作者确认列名及来源字段后，服务端在相同数据源版本、执行模式和草稿下复核待确认的输出。作者点击「运行」时才会执行预览。通用 `sql` 场景注册了另一个同名工具，使用静态校验器的 `PASS` 作为可应用条件。[建议核对](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlProposal.java) · [依据提取](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlEvidence.java) · [通用 SQL 工具定义](../../core/core-backend/src/main/java/io/dataease/ai/tool/sql/AiSqlTools.java)
+
+后台旧任务结果沿用原有保留期限。若其 SQL 建议缺少服务端已核对的结果标记，历史任务提示结果不可用。作者可重新提问，使用当前草稿和数据源重新核对。
 
 ## 数据集计算字段助手
 

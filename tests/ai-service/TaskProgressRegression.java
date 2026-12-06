@@ -4,6 +4,7 @@ import io.dataease.ai.audit.AiAuditManage;
 import io.dataease.ai.configuration.AiConfigurationManage;
 import io.dataease.ai.dao.entity.*;
 import io.dataease.ai.dao.repository.*;
+import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.engine.conversation.AiConversationManage;
 import io.dataease.ai.engine.conversation.AiConversationScene;
 import io.dataease.ai.engine.runtime.AiAdmission;
@@ -11,8 +12,10 @@ import io.dataease.ai.engine.runtime.AiOutboundPolicy;
 import io.dataease.ai.engine.runtime.AiRuntimeManage;
 import io.dataease.ai.engine.runtime.AiTransport;
 import io.dataease.ai.engine.task.AiTaskManage;
+import io.dataease.ai.scene.sql.AiDatasetSqlScene;
 import io.dataease.ai.scene.sql.AiSqlConversationScene;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
+import io.dataease.ai.tool.datasource.DatasetSqlSemanticTools;
 import io.dataease.ai.tool.sql.AiSqlTools;
 import io.dataease.ai.scene.structure.AiStructureMutexScene;
 import io.dataease.ai.security.identity.AiDeploymentMode;
@@ -26,8 +29,8 @@ import com.sun.net.httpserver.HttpServer;
 import io.dataease.api.ai.runtime.AiFeature;
 import io.dataease.api.ds.DatasourceApi;
 import io.dataease.api.permissions.auth.api.InteractiveAuthApi;
+import io.dataease.datasource.manage.EngineManage;
 import io.dataease.extensions.datasource.dto.*;
-import io.dataease.i18n.Translator;
 import io.dataease.listener.sql.*;
 import io.dataease.datasource.server.MetadataTaskRegression;
 import io.dataease.model.BusiNodeVO;
@@ -36,7 +39,6 @@ import io.dataease.system.manage.CorePermissionManage;
 import io.dataease.utils.*;
 import org.hibernate.cfg.Configuration;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
-import org.springframework.context.support.StaticMessageSource;
 import org.springframework.data.jpa.repository.support.JpaRepositoryFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.*;
@@ -85,6 +87,45 @@ public final class TaskProgressRegression {
         var response = response(port, path, method, body);
         if (response.statusCode() != 200) throw new AssertionError("public task request failed: " + response.statusCode());
         return response.body().isEmpty() ? null : TaskNode.JSON.readTree(response.body());
+    }
+    private static JsonNode request(MockMvc mvc, org.springframework.test.web.servlet.RequestBuilder request) throws Exception {
+        var response = mvc.perform(request).andReturn().getResponse();
+        if (response.getStatus() != 200) throw new AssertionError("public task request failed: " + response.getStatus());
+        return TaskNode.JSON.readTree(response.getContentAsByteArray());
+    }
+    private static void verifyEditorTaskLanguage(MockMvc mvc, JdbcTemplate jdbc) throws Exception {
+        var input = Map.of("submissionKey", "editor-language", "capability", "dataset-sql.assist", "scene", "dataset-sql",
+                "resourceId", "", "editorId", "editor-language", "sql", "", "text", "Show some data");
+        byte[] body = TaskNode.JSON.writeValueAsBytes(input);
+        var accepted = request(mvc, post("/ai/tasks").locale(Locale.US).contentType("application/json").content(body));
+        var repeated = request(mvc, post("/ai/tasks").locale(Locale.TAIWAN).contentType("application/json").content(body));
+        long taskId = accepted.path("taskId").asLong();
+        if (taskId <= 0 || repeated.path("taskId").asLong() != taskId)
+            throw new AssertionError("changing locale must preserve the accepted submission");
+        String path = "/ai/tasks/" + taskId;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(7);
+        JsonNode terminal = accepted;
+        while (Set.of("QUEUED", "RUNNING").contains(terminal.path("status").asText()) && System.nanoTime() < deadline) {
+            Thread.sleep(25);
+            terminal = request(mvc, get(path).locale(Locale.TAIWAN));
+        }
+        if (!"COMPLETED".equals(terminal.path("status").asText())
+                || !terminal.at("/result/text").asText().startsWith("Choose a data source")
+                || terminal.at("/result").hasNonNull("sql"))
+            throw new AssertionError("the background result must use the accepted locale and controlled text: " + terminal);
+
+        var saved = (com.fasterxml.jackson.databind.node.ObjectNode) TaskNode.JSON.readTree(
+                jdbc.queryForObject("select input_json from core_ai_task where id=?", String.class, taskId));
+        saved.remove("editorLanguageTag");
+        jdbc.update("update core_ai_task set input_json=? where id=?", saved.toString(), taskId);
+        jdbc.update("update core_ai_task_attempt set result_json=? where id=?",
+                "{\"type\":\"SQL_SUGGESTION\",\"text\":\"legacy_raw_text\",\"sql\":\"SELECT legacy_raw_sql\"}",
+                terminal.path("attemptId").asLong());
+        var legacy = request(mvc, get(path).locale(Locale.TAIWAN));
+        if (!legacy.at("/result/text").asText().contains("這次舊任務的結果無法使用")
+                || legacy.at("/result").hasNonNull("sql") || legacy.toString().contains("legacy_raw"))
+            throw new AssertionError("old unverified task content must be replaced with a localized revalidation prompt: " + legacy);
+        System.out.println("PASS controlled SQL task freezes the accepted locale and gives older unchecked results a localized revalidation prompt");
     }
     private static HttpServer api(MockMvc mvc) throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -265,7 +306,7 @@ public final class TaskProgressRegression {
         int latency = args.length > 2 ? Integer.parseInt(args[2]) : 2;
         int privateChars = args.length > 3 ? Integer.parseInt(args[3]) : 4096;
         delayScope = args.length > 4 ? args[4] : "all";
-        new Translator().setMessageSource(new StaticMessageSource()); new IDUtils().setSnowFlake(new SnowFlake()); V3UserUtil.setUid(1L);
+        Regression.initializeMessages(); new IDUtils().setSnowFlake(new SnowFlake()); V3UserUtil.setUid(1L);
         var upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         var providerWorkers = Executors.newCachedThreadPool(); upstream.setExecutor(providerWorkers);
         var currentCase = new AtomicReference<String>(); var lastSent = new AtomicReference<JsonNode>(); var sent = new AtomicInteger(); var ended = new AtomicLong();
@@ -364,6 +405,8 @@ public final class TaskProgressRegression {
             var admission = new AiAdmission("ehcache", "standalone", beans.getBeanProvider(org.springframework.data.redis.connection.RedisConnectionFactory.class), settings, "progress", manager);
             var transport = new AiTransport(new AiOutboundPolicy(), admission, TaskNode.JSON);
             if (metadataTasks != null) metadataTasks.register(beans, access, metadata, em, manager);
+            else if (only.equals("all")) beans.addBean("datasetSql", new AiDatasetSqlScene(metadata,
+                    new AiQueryDialect(new EngineManage(), null), new DatasetSqlSemanticTools(metadata, null), null));
             var conversations = new AiConversationManage(beans.getBeanProvider(AiConversationScene.class), beans.getBeanProvider(AiRuntimeManage.class), access); beans.addBean("conversations", conversations);
             var tasks = new AiTaskManage(em, manager, beans.getBeanProvider(AiConversationScene.class), beans.getBeanProvider(AiRuntimeManage.class), access, TaskNode.JSON); beans.addBean("tasks", tasks);
             var audit = new AiAuditManage(em, manager, access, TaskNode.JSON);
@@ -454,6 +497,11 @@ public final class TaskProgressRegression {
                     String summary = kind + " status=" + terminal.path("status").asText() + " error=" + terminal.path("errorCode").asText() + " elapsed_ms=" + elapsed + " after_upstream_ms=" + afterUpstream + " model_sends=" + sent.get() + " frames=" + (kind.endsWith("burst") ? frames : 0) + " private_chars=" + (kind.endsWith("burst") ? privateChars : 0) + " jdbc_delay_ms=" + latency + " delay_scope=" + delayScope;
                     if (!"COMPLETED".equals(terminal.path("status").asText()) || afterUpstream < 0 || !terminal.path("result").path("text").asText().equals("Short complete answer")) failures.add(summary);
                     System.out.println("DIAG task progress " + summary);
+                }
+                if (only.equals("all")) {
+                    DELAY.set(0);
+                    currentCase.set("editor-language");
+                    verifyEditorTaskLanguage(mvc, jdbc);
                 }
             } finally { DELAY.set(0); tasks.destroy(); conversations.destroy(); transport.close(); audit.close(); sqlTools.close(); api.stop(0); }
             if (!failures.isEmpty()) throw new AssertionError("already-finished legal model output must complete promptly without consuming the 5-second deadline: " + failures);
