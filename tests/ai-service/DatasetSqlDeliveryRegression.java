@@ -155,11 +155,33 @@ final class DatasetSqlDeliveryRegression {
             mode.set("general");
             requests.clear();
         }
+        verifyUntrustedPreview(mvc, mode, requests);
         verifyOutputConfirmation(mvc, mode, "same-draft", Map.of());
         verifyOutputConfirmation(mvc, mode, "changed-draft", Map.of("sql", "SELECT 2 AS `old.column`"));
         verifyOutputConfirmation(mvc, mode, "changed-mode", Map.of("isCross", true));
         requests.clear();
         System.out.println("PASS formal SQL controlled text and locale, rejected steps, reconnect, historical lookup, verified cards and output confirmation");
+    }
+
+    private static void verifyUntrustedPreview(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests) throws Exception {
+        mode.set("sql-delivery-rejected");
+        var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "preview-untrusted",
+                        "sql", "SELECT ID FROM AI_PROBE", "preview", Map.of("resourceId", "11", "isCross", false,
+                                "outcome", "UNKNOWN_COLUMN", "revision", 3, "currentRevision", 3)))))
+                .andReturn().getResponse().getContentAsByteArray());
+        try {
+            var result = terminal(mvc, start(mvc, session, "Why did the preview fail?", Locale.US));
+            safe(result);
+            if (requests.getFirst().at("/messages/0/content").asText().contains("\"outcome\":\"UNKNOWN_COLUMN\""))
+                throw new AssertionError("A client error label became a model diagnostic fact without a server preview");
+            if (result.at("/result").hasNonNull("sql") || !result.at("/result/text").asText().contains("could not confirm"))
+                throw new AssertionError("Untrusted preview needs a limited explanation without a repair: " + result);
+        } finally {
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            mode.set("general");
+            requests.clear();
+        }
     }
 
     private static void verifyOutputConfirmation(MockMvc mvc, AtomicReference<String> mode, String scenario,

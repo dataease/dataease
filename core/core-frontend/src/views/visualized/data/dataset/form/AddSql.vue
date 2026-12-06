@@ -12,7 +12,10 @@ import icon_copy_outlined from '@/assets/svg/icon_copy_outlined.svg'
 import icon_info_colorful from '@/assets/svg/icon_info_colorful.svg'
 import icon_playRound_outlined from '@/assets/svg/icon_play-round_outlined.svg'
 import { useUserStoreWithOut } from '@/store/modules/user'
-import type { AiSqlPreview, SqlPreviewOutcome } from '@/api/aiConversation'
+import type { AiSqlPreview } from '@/api/aiConversation'
+import { isRequestError, type ErrorBody } from '@/config/axios/error'
+import { presentError } from '@/config/axios/errorPresenter'
+import { uuid } from 'vue-uuid'
 import { searchVariableApi } from '@/api/variable'
 import {
   ref,
@@ -90,6 +93,7 @@ const replaceDraft = (query: string) => {
 const onDraftChange = () => {
   changeFlagCode.value = true
   draftRevision.value++
+  invalidatePreview()
 }
 const dialogTitle = t('sql_variable.variable_mgm') + ' '
 const tabActive = ref('result')
@@ -545,7 +549,9 @@ const handleClose = () => {
 }
 
 const dataPreviewLoading = ref(false)
-const latestPreview = shallowRef<AiSqlPreview & { sql: string; sourceLabel: string }>()
+const latestPreview = shallowRef<
+  AiSqlPreview & { sql: string; executedSql: string; sourceLabel: string }
+>()
 let previewSequence = 0
 let feedbackGeneration = 0
 const forgetFeedback = () => {
@@ -576,35 +582,16 @@ watch(
 )
 onBeforeUnmount(invalidatePreview)
 
-// Driver errors can include expanded SQL, connection information and bound values.
-// Only a known classification ever leaves this editor.
-const previewFailure = (error: unknown): SqlPreviewOutcome => {
-  const message = error instanceof Error ? error.message : ''
-  if (/ambiguous column|column .*ambiguous/i.test(message)) return 'AMBIGUOUS_COLUMN'
-  if (
-    /unknown column|invalid identifier|column .*?(?:not found|does not exist)|no such column/i.test(
-      message
-    )
-  )
-    return 'UNKNOWN_COLUMN'
-  if (
-    /unknown table|table .*?(?:not found|doesn't exist|does not exist)|no such table|relation .*does not exist/i.test(
-      message
-    )
-  )
-    return 'UNKNOWN_TABLE'
-  if (/syntax error|sql syntax|parse error/i.test(message)) return 'SYNTAX'
-  if (/timeout|timed out/i.test(message)) return 'TIMEOUT'
-  return 'FAILED'
-}
-
 const getSQLPreview = async () => {
   if (!validateVariableNames()) return
   parseVariable()
   const generation = feedbackGeneration
   const sequence = ++previewSequence
+  const sql = readDraft()
   const snapshot = {
-    sql: readDraft(),
+    sql,
+    executedSql: setNameIdTrans('name', 'id', sql),
+    runId: uuid.v4(),
     sourceLabel: resourceLabel.value,
     revision: draftRevision.value,
     resourceId: String(sqlNode.value.datasourceId ?? ''),
@@ -615,18 +602,34 @@ const getSQLPreview = async () => {
   try {
     const res = await getPreviewSql({
       isCross: snapshot.isCross,
-      sql: Base64.encode(setNameIdTrans('name', 'id', snapshot.sql)),
-      datasourceId: sqlNode.value.datasourceId,
-      sqlVariableDetails: JSON.stringify(state.variables)
+      sql: Base64.encode(snapshot.executedSql),
+      datasourceId: snapshot.resourceId,
+      sqlVariableDetails: JSON.stringify(state.variables),
+      draftRevision: snapshot.revision,
+      previewRunId: snapshot.runId
     })
     if (sequence !== previewSequence) return
     state.plxTableData = res.data.data
     state.fields = generateColumns(res.data.fields)
-    if (generation === feedbackGeneration) latestPreview.value = { ...snapshot, outcome: 'SUCCESS' }
+    if (generation === feedbackGeneration) {
+      latestPreview.value = { ...snapshot, outcome: 'SUCCESS', evidence: res.previewEvidence }
+    }
   } catch (error) {
-    if (sequence !== previewSequence || generation !== feedbackGeneration) return
-    // The HTTP interceptor presents the original error to the author.
-    latestPreview.value = { ...snapshot, outcome: previewFailure(error) }
+    if (sequence !== previewSequence) return
+    presentError(error)
+    if (generation !== feedbackGeneration) return
+    const details = isRequestError(error)
+      ? (error.response?.data as ErrorBody | undefined)?.data
+      : undefined
+    const token =
+      details && typeof details === 'object' && 'previewEvidence' in details
+        ? details.previewEvidence
+        : undefined
+    latestPreview.value = {
+      ...snapshot,
+      outcome: 'FAILED',
+      evidence: typeof token === 'string' ? token : undefined
+    }
   } finally {
     if (sequence === previewSequence) dataPreviewLoading.value = false
   }
@@ -788,7 +791,12 @@ const parseVariable = () => {
 }
 
 const saveVariable = () => {
-  state.variables = JSON.parse(JSON.stringify(state.variablesTmp))
+  const parameters = JSON.stringify(state.variablesTmp)
+  if (parameters !== JSON.stringify(state.variables)) {
+    draftRevision.value++
+    invalidatePreview()
+  }
+  state.variables = JSON.parse(parameters)
   showVariableMgm.value = false
   changeFlagCode.value = true
   ElMessage.success(t('data_set.parameters_set_successfully'))

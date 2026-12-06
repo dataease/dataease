@@ -14,10 +14,15 @@ import java.util.Map;
 public final class AiConversationDtos {
     private AiConversationDtos() { }
     public record Resource(String id, String name) { }
-    /** Finite projection of an editor's manual preview; SQL is the unexpanded Open.sql basis. */
+    /** A manual preview reference. The server derives the outcome from evidence. */
     public enum PreviewOutcome { SUCCESS, UNKNOWN_COLUMN, UNKNOWN_TABLE, AMBIGUOUS_COLUMN, SYNTAX, TIMEOUT, FAILED }
     public record SqlPreview(String resourceId, Boolean isCross, PreviewOutcome outcome, Integer revision, Integer currentRevision,
-                             String currentResourceId, Boolean currentIsCross) { }
+                             String currentResourceId, Boolean currentIsCross, @Size(max = 36) String runId, @Size(max = 8192) String evidence) {
+        public SqlPreview(String resourceId, Boolean isCross, PreviewOutcome outcome, Integer revision, Integer currentRevision,
+                          String currentResourceId, Boolean currentIsCross) {
+            this(resourceId, isCross, outcome, revision, currentRevision, currentResourceId, currentIsCross, null, null);
+        }
+    }
     /** currentExpression freezes the editor's visible text when it differs from the selected Open.sql basis. */
     public record CalcFieldDraft(Long fieldId, DatasetGroupInfoDTO dataset, Boolean preserveType, String currentExpression,
                                  @JsonInclude(JsonInclude.Include.NON_NULL) Map<Long, SqlOutputFields.Evidence> sqlOutputEvidence) {
@@ -36,7 +41,7 @@ public final class AiConversationDtos {
                        @NotBlank @Size(max = 100) String editorId,
                        @Size(max = 30000) String sql, @Size(max = 100) String openKey,
                        @Size(max = 100) String previousSessionId, Boolean isCross,
-                       @Size(max = 64) java.util.List<@NotBlank @Size(max = 256) String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField,
+                       @Size(max = 64) java.util.List<@NotBlank @Size(max = 256) String> systemVariableNames, @Valid SqlPreview preview, CalcFieldDraft calcField,
                        @Size(max = 100) String previousExecutionId, @Valid SuggestionReference suggestionReference) {
         public Open(String scene, String resourceId, String editorId, String sql, String openKey, String previousSessionId, Boolean isCross,
                     java.util.List<String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField, String previousExecutionId) {

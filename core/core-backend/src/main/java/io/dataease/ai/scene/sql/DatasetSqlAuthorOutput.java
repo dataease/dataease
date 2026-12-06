@@ -34,12 +34,13 @@ final class DatasetSqlAuthorOutput {
     private static final Set<String> GUIDANCE = Set.of("projection", "aggregate", "join", "monthly", "parameters");
     private static final Set<String> REJECTION_REASONS = Set.of(
             "read_query", "parse", "unsupported_shape", "identifier", "namespace", "table_unchecked", "column_unchecked",
-            "ambiguous", "wildcard_intent", "wildcard_scope", "output_change");
+            "ambiguous", "wildcard_intent", "wildcard_scope", "output_change", "preview_unconfirmed");
 
     private DatasetSqlAuthorOutput() { }
 
-    static String answer(Context context, boolean hasSuggestion, List<Tool> tools, Locale locale) {
+    static String answer(Context context, AiDatasetSqlScene.PreviewTurn preview, boolean hasSuggestion, List<Tool> tools, Locale locale) {
         var messages = messages(locale);
+        if (preview != null) return previewAnswer(preview, hasSuggestion, tools, messages);
         if (hasSuggestion) return text(messages, "verified");
         if (context.resourceId().isBlank()) return text(messages, "unbound");
         for (var tool : tools.reversed()) {
@@ -91,6 +92,26 @@ final class DatasetSqlAuthorOutput {
             }
         }
         return text(messages, "clarify");
+    }
+
+    private static String previewAnswer(AiDatasetSqlScene.PreviewTurn preview, boolean hasSuggestion, List<Tool> tools,
+                                        ResourceBundle messages) {
+        var outcome = preview.outcome();
+        String answer = text(messages, "preview_" + (outcome == null ? "unverified" : outcome.name().toLowerCase(Locale.ROOT)));
+        if (preview.changed()) answer += "\n\n" + text(messages, "preview_historical");
+        if (hasSuggestion) return answer + "\n\n" + text(messages, "verified");
+        if (!preview.mayCheckObjects()) return answer;
+        for (var tool : tools.reversed()) {
+            if ("propose_sql".equals(tool.name())) {
+                var verdict = read(toolResult(tool.name(), tool.result(), messages));
+                if (verdict.path("message").isTextual()) return answer + "\n\n" + verdict.path("message").asText();
+            }
+        }
+        if (tools.stream().filter(tool -> Set.of("get_table_fields", "get_named_table_fields").contains(tool.name()))
+                .map(tool -> read(tool.result())).anyMatch(result -> result.path("fields").isArray()
+                        && !result.path("fields").isEmpty()))
+            return answer + "\n\n" + text(messages, "preview_fields_checked");
+        return answer + "\n\n" + text(messages, "preview_confirm_objects");
     }
 
     static String toolResult(String name, String result, Locale locale) {

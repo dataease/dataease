@@ -12,6 +12,7 @@ import io.dataease.datasource.security.JdbcUrlSecurityPolicy;
 import io.dataease.datasource.utils.JdbcParameterUtils;
 import io.dataease.datasource.type.*;
 import io.dataease.exception.DEException;
+import io.dataease.result.ResultCode;
 import io.dataease.extensions.datasource.dto.*;
 import io.dataease.extensions.datasource.factory.ProviderFactory;
 import io.dataease.extensions.datasource.provider.DriverShim;
@@ -381,8 +382,13 @@ public class CalciteProvider extends Provider {
             if (e.getCause() != null && e.getCause().getCause() != null) {
                 msg += " [" + e.getCause().getCause().getMessage() + "]";
             }
-            throw DEException.getException(Translator.get("i18n_fetch_error") + msg);
+            throw queryFailure(datasourceRequest, Translator.get("i18n_fetch_error") + msg, e);
         }
+    }
+
+    private static DEException queryFailure(DatasourceRequest request, String message, Throwable cause) {
+        var failure = new DEException(ResultCode.SYSTEM_INNER_ERROR.code(), message);
+        return request.isRetainSqlFailureCause() ? failure.causedBy(cause) : failure;
     }
 
     @FunctionalInterface
@@ -554,7 +560,7 @@ public class CalciteProvider extends Provider {
             try {
                 return executeCrossQuery(datasourceRequest, rows -> crossFields(rows, datasourceRequest));
             } catch (Exception e) {
-                throw DEException.getException(e.getMessage());
+                throw queryFailure(datasourceRequest, e.getMessage(), e);
             }
         }
         List<TableField> datasetTableFields = new ArrayList<>();
@@ -574,7 +580,7 @@ public class CalciteProvider extends Provider {
                 resultSet = executeQuery(statement, datasourceRequest.getQuery());
                 datasetTableFields.addAll(getField(resultSet, datasourceRequest));
             } catch (Exception e) {
-                DEException.throwException(e.getMessage());
+                throw queryFailure(datasourceRequest, e.getMessage(), e);
             } finally {
                 if (resultSet != null) {
                     try {
@@ -852,11 +858,11 @@ public class CalciteProvider extends Provider {
             if (datasourceRequest.getExecutionDeadline() != null)
                 throw DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(e);
             LogUtil.error(e);
-            DEException.throwException("SQL ERROR: " + e.getMessage());
+            throw queryFailure(datasourceRequest, "SQL ERROR: " + e.getMessage(), e);
         } catch (Exception e) {
             if (datasourceRequest.getExecutionDeadline() != null)
                 throw DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(e);
-            DEException.throwException("Datasource connection exception: " + e.getMessage());
+            throw queryFailure(datasourceRequest, "Datasource connection exception: " + e.getMessage(), e);
         } finally {
             if (resultSet != null) {
                 try {

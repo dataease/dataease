@@ -235,6 +235,8 @@ public final class ToolConversationRegression {
                                 JSON.writeValueAsString(Map.of("topic", result.at("/topics/0/id").asText())))
                                 : frame(Map.of("content", "字符长度按码点计算。"), "stop");
                     }
+                } else if (mode.get().equals("sql-preview-diagnostic")) {
+                    content = DatasetSqlPreviewRegression.respond(body);
                 } else if (mode.get().startsWith("sql-delivery-")) {
                     content = DatasetSqlDeliveryRegression.respond(mode.get(), body);
                 } else if (mode.get().startsWith("batch-")) {
@@ -594,12 +596,17 @@ public final class ToolConversationRegression {
                     new AiQueryDialect(calculated.engine(), null), JSON);
             beans.addBean("calcField", calculated.scene(metadata, null, sqlOutputProof));
             var joinPaths = new ArrayList<>(List.of(DatasetSqlRelationRegression.buyer()));
-            beans.addBean("datasetSql", new io.dataease.ai.scene.sql.AiDatasetSqlScene(metadata, new AiQueryDialect(calculated.engine(), null), new io.dataease.ai.tool.datasource.DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), DatasetSqlRelationRegression.registry(joinPaths)) {
+            var previewEvidence = new io.dataease.ai.scene.sql.DatasetSqlPreviewEvidence(dialogueAccess, keys, metadata,
+                    new AiQueryDialect(calculated.engine(), null));
+            var previewMvc = DatasetSqlPreviewRegression.previewMvc(previewEvidence);
+            var datasetSql = new io.dataease.ai.scene.sql.AiDatasetSqlScene(metadata, new AiQueryDialect(calculated.engine(), null), new io.dataease.ai.tool.datasource.DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), DatasetSqlRelationRegression.registry(joinPaths)) {
                 @Override public Map<String, Object> historicalEvidence(Context context, HistoricalStep step, HistoricalFields fields) {
                     if ("sql-field-history".equals(mode.get())) fieldHistory.selectedSnapshots.incrementAndGet();
                     return super.historicalEvidence(context, step, fields);
                 }
-            });
+            };
+            org.springframework.test.util.ReflectionTestUtils.setField(datasetSql, "previews", previewEvidence);
+            beans.addBean("datasetSql", datasetSql);
             var editorMillis = new AtomicLong();
             manage = new AiConversationManage(beans.getBeanProvider(AiConversationScene.class),
                     beans.getBeanProvider(AiRuntimeManage.class), dialogueAccess, 1, editorMillis::get);
@@ -610,6 +617,7 @@ public final class ToolConversationRegression {
                 var probeMvc = MockMvcBuilders.standaloneSetup(new ConnectedEditor(manage), new io.dataease.ai.server.AiAuditServer(audit),
                         new io.dataease.ai.server.AiConfigurationServer(config, null)).build();
                 DatasetSqlDeliveryRegression.verify(probeMvc, manage, mode, sent);
+                DatasetSqlPreviewRegression.verify(probeMvc, previewMvc, keys, calculated, mode, sent, sourceRevision, firstResourceAllowed);
                 if (Boolean.getBoolean("ai.test.datasetSqlDeliveryOnly")) return;
                 mode.set("editor-budget-audit");
                 EditorBudgetAuditRegression.verify(probeMvc, manage, sent, calculated, firstResourceAllowed);
@@ -939,8 +947,10 @@ public final class ToolConversationRegression {
             editorProposal.set("SELECT ID AS scalar_id FROM AI_PROBE");
             mode.set("dataset-suggest");
             sent.clear();
-            var failedPreview = Map.of("resourceId", "11", "isCross", false, "outcome", "UNKNOWN_COLUMN",
-                    "revision", 3, "currentRevision", 4, "currentResourceId", "12", "currentIsCross", true);
+            var failedPreview = DatasetSqlPreviewRegression.run(previewMvc, "SELECT typoo AS scalar_id FROM AI_PROBE", 3, false);
+            failedPreview.put("currentRevision", 4);
+            failedPreview.put("currentResourceId", "12");
+            failedPreview.put("currentIsCross", true);
             var repairOpen = Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "preview-node",
                     "sql", "SELECT typoo AS scalar_id FROM AI_PROBE", "preview", failedPreview);
             var repairSession = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
@@ -970,8 +980,10 @@ public final class ToolConversationRegression {
             if (!"SELECT ID AS scalar_id FROM AI_PROBE".equals(repairedSql)) throw new AssertionError("expected a separate repair suggestion");
             mode.set("preview-duplicates");
             sent.clear();
-            var success = Map.of("resourceId", "11", "isCross", false, "outcome", "SUCCESS", "revision", 5, "currentRevision", 5,
-                    "rows", List.of(Map.of("id", "private-row-value")), "expandedSql", "private-variable-value", "message", "private-driver-password");
+            var success = DatasetSqlPreviewRegression.run(previewMvc, repairedSql, 5, true);
+            success.put("rows", List.of(Map.of("id", "private-row-value")));
+            success.put("expandedSql", "private-variable-value");
+            success.put("message", "private-driver-password");
             var successfulOpen = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "preview-node",
                             "sql", repairedSql, "preview", success, "previousSessionId", repairSession.path("sessionId").asText()))))

@@ -143,6 +143,7 @@ def main():
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/dto/DatasourceRequest.java',
             'sdk/api/api-base/src/main/java/io/dataease/api/dataset/DatasetDataApi.java',
             'sdk/api/api-base/src/main/java/io/dataease/api/dataset/dto/SqlOutputFields.java',
+            'sdk/api/api-base/src/main/java/io/dataease/api/dataset/dto/PreviewSqlDTO.java',
             'sdk/api/api-base/src/main/java/io/dataease/api/dataset/union/DatasetGroupInfoDTO.java',
             'sdk/api/api-base/src/main/java/io/dataease/api/dataset/union/UnionDTO.java',
             'core/core-backend/src/main/java/io/dataease/dataset/server/DatasetDataServer.java',

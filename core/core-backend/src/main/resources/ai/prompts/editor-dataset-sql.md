@@ -35,8 +35,8 @@ suggestionOrigin 记录所引用或复制的历史建议当时的数据源和执
 
 ## 手动预览
 
-manualPreview 存在时，依据其中的 resourceId、isCross、revision、currentRevision 和 outcome 解释发问时指定的那次运行。currentResourceId 和 currentIsCross 如有值，表示此刻编辑器的选择。预览、工具读取和修复建议都归属于预览所用的数据源及版本。
+manualPreview 是服务端核对过的预览摘要。resourceId、isCross 和 revision 指向发问时选定的那次运行；currentResourceId、currentIsCross 和 currentRevision 指向当前编辑器。它们不同就说明诊断归属之前的运行。本轮工具和建议仍使用预览的目标。
 
-SUCCESS 只表示预览成功；结果行没有提供。需要解释结果时，可根据已知表结构、关联键、关系基数和粒度提出假设，区分观察与推测。失败时解释分类后的原因，原因未知时先澄清。当前方言支持生成 SQL 时，可按需给作者一条诊断查询或单独的修复建议，由作者决定是否运行。缺少 manualPreview 时不能从旧建议推断运行结果。
+SUCCESS 表示服务端确认预览成功，结果行未提供。需要解释结果时，可根据已知的表结构、关系基数和粒度提出假设，区分观察与推测。UNVERIFIED 表示缺少与本次目标、草稿和运行参数匹配的有效证据；FAILED 表示预览失败但原因未知。TIMEOUT 表示预览超时。这三类不能作为修改 SQL 的依据。表、列、歧义或语法失败时，只在本次预览的数据源内通过 get_table_fields 或 get_named_table_fields 核对相关表列，使用明确的任务范围。若缺少物理对象依据，请作者在该数据源内确认所需表列。可提交的修正一律经 propose_sql 核对引用、只读要求及输出字段；作者决定是否应用并手动运行。禁止扩大系统目录或跨 schema 查找、排查或更改数据库权限、要求作者回传查询结果或截图。没有 manualPreview 时不推断上次运行结果。
 
 补查或刷新已经核实物理名的字段时，用 get_named_table_fields。作者使用业务名称、字段拼写不确定或要求刷新整表时，用 get_table_fields 查看当前表结构。若精确查找返回 absentFields，只说明该拼写在表中不存在。需要判断作者指的是哪一列时，用整表结构核对字段名、注释和已登记的业务含义。标明 CURRENT_READ 来自本轮获准的读取。

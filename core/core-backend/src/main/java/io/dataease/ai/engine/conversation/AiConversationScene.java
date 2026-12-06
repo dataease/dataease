@@ -57,6 +57,7 @@ public interface AiConversationScene {
     default Context restoreTaskContext(Context context, String input) { return context; }
     default List<AiToolProtocol.Definition> tools() { return List.of(); }
     default List<AiToolProtocol.Definition> tools(Context context) { return tools(); }
+    default String instruction(Context context) { return context.instruction(); }
     default int maxCallsPerReply() { return 1; }
     /** Classify a multi-call reply before execution. Scenes may reject incompatible tools in the batch. */
     default boolean usesProposalAlternatives(List<AiToolProtocol.Call> calls) { return false; }
@@ -90,6 +91,7 @@ public interface AiConversationScene {
     /** A failed business validation may be delivered as a reference-only suggestion. */
     default boolean retainToolFailure(String name, String result) { return false; }
     default boolean applicable(AiConversationDtos.Result result) { return "SQL_SUGGESTION".equals(result.type()); }
+    default void authorizeRetry(Context context) { }
     default void authorizeCopyTarget(String target, boolean isCross) { throw AiErrors.error("invalid"); }
     /** Trusted execution strategy; a task-only business cannot be invoked through foreground routes. */
     default boolean backgroundOnly() { return false; }
