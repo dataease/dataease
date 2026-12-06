@@ -83,7 +83,7 @@ export function createEditorConnection(changed?: (online: boolean, error?: unkno
   let closed = false
   let generation = 0
 
-  const drop = (error?: unknown) => {
+  const drop = (error?: unknown, tokenRenewed = false) => {
     generation++
     window.clearTimeout(timer)
     binding?.abort()
@@ -93,8 +93,9 @@ export function createEditorConnection(changed?: (online: boolean, error?: unkno
     finish?.(false)
     pending = undefined
     if (!closed) {
+      // Let the shared socket finish detaching all editors before any of them subscribes again.
       if (editorSessionFailure(error)) closed = true
-      else timer = window.setTimeout(connect, 2000)
+      else timer = window.setTimeout(connect, tokenRenewed ? 0 : 2000)
       changed?.(false, error)
     }
   }
@@ -148,8 +149,8 @@ export function createEditorConnection(changed?: (online: boolean, error?: unkno
           if (current === generation) drop(error)
         }
       },
-      () => {
-        if (current === generation) drop()
+      tokenRenewed => {
+        if (current === generation) drop(undefined, tokenRenewed)
       },
       '/app/ai/conversation/session'
     )
