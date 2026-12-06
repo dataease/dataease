@@ -53,7 +53,7 @@ const props = defineProps<{
   resourceLabel: string
   draftRevision: number
   targetRevision?: number
-  preview?: AiSqlPreview & { sql: string; sourceLabel: string }
+  preview?: AiSqlPreview & { sql: string; executedSql: string; sourceLabel: string }
   calcFieldDraft?: () => AiCalcFieldDraft
   readDraft: () => string
 }>()
@@ -92,6 +92,7 @@ interface Turn {
   questionId: string
   basis: string
   baseSql: string
+  previewSql?: string
   generationBasis: AiGenerationBasis
   preview?: Parameters<typeof openConversation>[0]['preview']
   calcScope?: string
@@ -491,7 +492,7 @@ const chooseBasis = (inputText: string, selection?: BasisSource) => {
       (preview.resourceId === props.resourceId && preview.isCross === props.isCross)) &&
     (requested === 'preview' || (requested === undefined && asksAboutPreview))
   ) {
-    const { sql, sourceLabel, ...facts } = preview
+    const { sql, executedSql, sourceLabel, ...facts } = preview
     const label =
       tr(preview.outcome === 'SUCCESS' ? 'successful_preview' : 'failed_preview') +
       ' · ' +
@@ -506,6 +507,7 @@ const chooseBasis = (inputText: string, selection?: BasisSource) => {
     return {
       label,
       sql,
+      previewSql: executedSql,
       preview: {
         ...facts,
         currentResourceId: props.resourceId,
@@ -526,6 +528,7 @@ const chooseBasis = (inputText: string, selection?: BasisSource) => {
       return {
         label: last.basis,
         sql: last.baseSql,
+        previewSql: last.previewSql,
         frozenBasis: last.generationBasis,
         preview: last.preview
       }
@@ -904,6 +907,7 @@ const send = async () => {
       question,
       basis: basis.label,
       baseSql: basis.sql,
+      previewSql: basis.previewSql,
       generationBasis,
       preview: basis.preview,
       calcScope: calcScope(calcField),
@@ -934,7 +938,7 @@ const send = async () => {
       ? suggestionText(
           await checkedSuggestion(basis.prior.turn, basis.prior.result, source, isCross, true)
         )!
-      : basis.sql
+      : basis.previewSql ?? basis.sql
     if (!current() || openingInterrupted.value) return
     if (
       source !== props.resourceId ||
@@ -1150,6 +1154,7 @@ const retryAnswer = async (source: Turn) => {
         question: source.question,
         basis: source.basis,
         baseSql: source.baseSql,
+        previewSql: source.previewSql,
         generationBasis: source.generationBasis,
         preview: source.preview,
         draftRevision: source.draftRevision,

@@ -1,5 +1,6 @@
 package io.dataease.dataset.server;
 
+import io.dataease.ai.scene.sql.DatasetSqlPreviewEvidence;
 import io.dataease.ai.tool.datasource.SqlOutputFieldProof;
 import io.dataease.api.dataset.DatasetDataApi;
 import io.dataease.exception.DEException;
@@ -14,6 +15,7 @@ import jakarta.annotation.Resource;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -27,6 +29,8 @@ public class DatasetDataServer implements DatasetDataApi {
     private DatasetDataManage datasetDataManage;
     @Resource
     private SqlOutputFieldProof sqlOutputProof;
+    @Resource
+    private DatasetSqlPreviewEvidence sqlPreviewEvidence;
 
     @Override
     public Map<String, Object> previewData(DatasetGroupInfoDTO datasetGroupInfoDTO) throws Exception {
@@ -50,7 +54,18 @@ public class DatasetDataServer implements DatasetDataApi {
 
     @Override
     public Map<String, Object> previewSql(PreviewSqlDTO dto) throws Exception {
-        return datasetDataManage.previewSqlWithLog(dto);
+        var scope = dto == null || dto.getDraftRevision() == null ? null : sqlPreviewEvidence.capture(dto);
+        if (scope == null) return datasetDataManage.previewSqlWithLog(dto);
+        var preview = datasetDataManage.previewSqlWithLog(dto, failure -> {
+            String evidence = sqlPreviewEvidence.issue(dto, scope, failure);
+            return evidence == null ? null : Map.of("previewEvidence", evidence);
+        });
+        if (preview == null) return null;
+        String evidence = sqlPreviewEvidence.issue(dto, scope, null);
+        if (evidence == null) return preview;
+        var response = new LinkedHashMap<>(preview);
+        response.put("previewEvidence", evidence);
+        return response;
     }
 
     // @Override

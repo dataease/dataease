@@ -677,6 +677,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (!Objects.equals(source.attemptId, request.expectedAttemptId()) || task.latest != source) throw AiErrors.error("conflict");
             if (!retryEligible(source)) throw AiErrors.error("unsupported");
             requireConnection(state, request.subscription());
+            scene(state.view.scene()).authorizeRetry(state.context);
             return launch(state, task, request.retryKey());
         }
         }
@@ -1013,7 +1014,7 @@ public class AiConversationManage implements AiToolConversationFeature {
 
     /** Attribute historical messages without promoting stale metadata to the current tool scope. */
     private String instruction(State state, int omitted) {
-        String instructions = state.context.instruction();
+        String instructions = scene(state.view.scene()).instruction(state.context);
         if (scene(state.view.scene()).editorConversation()) {
             String locale = LocaleContextHolder.getLocale().toLanguageTag();
             instructions = EDITOR_INSTRUCTION + "\n"

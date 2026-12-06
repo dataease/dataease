@@ -31,6 +31,7 @@ import io.dataease.engine.trans.*;
 import io.dataease.engine.utils.SQLUtils;
 import io.dataease.engine.utils.Utils;
 import io.dataease.exception.DEException;
+import io.dataease.result.ResultCode;
 import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.constant.SqlPlaceholderConstants;
 import io.dataease.extensions.datasource.dto.*;
@@ -60,6 +61,7 @@ import org.springframework.util.CollectionUtils;
 
 import java.math.BigDecimal;
 import java.util.*;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static io.dataease.chart.manage.ChartDataManage.START_END_SEPARATOR;
@@ -453,6 +455,10 @@ public class DatasetDataManage {
     }
 
     public Map<String, Object> previewSqlWithLog(PreviewSqlDTO dto) {
+        return previewSqlWithLog(dto, null);
+    }
+
+    public Map<String, Object> previewSqlWithLog(PreviewSqlDTO dto, Function<Exception, Map<String, String>> failureDetails) {
         if (dto == null) {
             return null;
         }
@@ -469,7 +475,9 @@ public class DatasetDataManage {
         } catch (Exception e) {
             LogUtil.error(e);
             sqlLogDTO.setStatus("Error");
-            DEException.throwException(e.getMessage());
+            var previewError = new DEException(ResultCode.SYSTEM_INNER_ERROR.code(), e.getMessage());
+            if (failureDetails != null) previewError.setErrorData(failureDetails.apply(e));
+            throw previewError;
         }
         return map;
     }
@@ -517,6 +525,7 @@ public class DatasetDataManage {
         DatasourceRequest datasourceRequest = new DatasourceRequest();
         datasourceRequest.setDsList(dsMap);
         datasourceRequest.setIsCross(dto.getIsCross());
+        datasourceRequest.setRetainSqlFailureCause(dto.getDraftRevision() != null);
         Provider provider = ProviderFactory.getProvider(datasourceSchemaDTO.getType());
 
         // parser sql params and replace default value
@@ -547,7 +556,7 @@ public class DatasetDataManage {
                 datasourceRequest.setQuery(sqlField);
 
                 // 获取数据源表的原始字段
-                List<TableField> list = provider.fetchTableField(datasourceRequest);
+                List<TableField> list = previewQuery(datasourceRequest, provider::fetchTableField);
                 if (ObjectUtils.isEmpty(list)) {
                     return null;
                 }
@@ -566,7 +575,7 @@ public class DatasetDataManage {
                 datasourceRequest.setQuery(sqlField);
 
                 // 获取数据源表的原始字段
-                List<TableField> list = provider.fetchTableField(datasourceRequest);
+                List<TableField> list = previewQuery(datasourceRequest, provider::fetchTableField);
                 if (ObjectUtils.isEmpty(list)) {
                     return null;
                 }
@@ -583,7 +592,7 @@ public class DatasetDataManage {
 
         logger.debug("calcite data preview sql: " + sql);
         datasourceRequest.setQuery(sql);
-        Map<String, Object> data = provider.fetchResultField(datasourceRequest);
+        Map<String, Object> data = previewQuery(datasourceRequest, provider::fetchResultField);
         // 重新构造data
         List<TableField> fList = (List<TableField>) data.get("fields");
         List<DatasetTableFieldDTO> fields = transFields(fList, false);
@@ -592,6 +601,22 @@ public class DatasetDataManage {
         map.put("data", previewData);
         map.put("sql", Base64.getEncoder().encodeToString(sql.getBytes()));
         return map;
+    }
+
+    /** Distinguishes the provider query from parameter preparation and result formatting. */
+    public static final class PreviewQueryFailure extends RuntimeException {
+        public PreviewQueryFailure(RuntimeException cause) {
+            super(cause.getMessage(), cause);
+        }
+    }
+
+    private <T> T previewQuery(DatasourceRequest request, Function<DatasourceRequest, T> query) {
+        try {
+            return query.apply(request);
+        } catch (RuntimeException failure) {
+            if (request.isRetainSqlFailureCause()) throw new PreviewQueryFailure(failure);
+            throw failure;
+        }
     }
 
     public Map<String, Object> buildPreviewData(Map<String, Object> data, List<DatasetTableFieldDTO> fields, Map<String, ColumnPermissionItem> desensitizationList, boolean isEncode) {

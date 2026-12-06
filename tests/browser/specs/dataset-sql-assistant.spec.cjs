@@ -60,9 +60,11 @@ async function backend(page, options = {}) {
   const sessions = new Map();
   const completedResults = new Map();
   await page.route("**/fixture-api/dataset/previewSql", async (route) => {
-    state.previews.push(route.request().postDataJSON());
+    const request = route.request().postDataJSON();
+    state.previews.push(request);
     return route.fulfill({
       json: {
+        previewEvidence: "fixture-success-" + request.previewRunId,
         data: {
           data: [{ total: state.previewTotals?.shift() ?? "200" }],
           fields: [{ originName: "total", deType: 2 }],
@@ -1107,6 +1109,7 @@ test("a manual preview failure can be repaired after editing and manually rerun"
       status: 400,
       json: {
         msg: "Unknown column 'misspelled_amt' in 'field list'; password=error-private",
+        data: { previewEvidence: "fixture-failed-" + request.previewRunId },
       },
     });
   });
@@ -1114,13 +1117,13 @@ test("a manual preview failure can be repaired after editing and manually rerun"
   const draft = editor(page).locator(".cm-content");
   await draft.fill(failedSql);
   const run = editor(page).getByRole("button", { name: "运行", exact: true });
-  await run.click();
-  await expect.poll(() => state.previews.length).toBe(1);
-  await draft.fill("SELECT 99");
   await expand(page);
   const panel = control(page, "panel");
-  await panel.getByRole("textbox").fill("刚才为什么报错");
   const selected = panel.getByRole("combobox", { name: "本轮引用来源" });
+  await run.click();
+  await expect(selected.getByRole("option", { name: /预览.*失败/ })).toBeAttached();
+  await draft.fill("SELECT 99");
+  await panel.getByRole("textbox").fill("刚才为什么报错");
   await expect(selected.locator("option:checked")).toContainText("失败");
   await expect(panel.locator("footer code.reference-line")).toContainText(
     failedSql
@@ -1130,7 +1133,9 @@ test("a manual preview failure can be repaired after editing and manually rerun"
   expect(state.opens[0]).toMatchObject({
     sql: failedSql,
     preview: {
-      outcome: "UNKNOWN_COLUMN",
+      outcome: "FAILED",
+      runId: state.previews[0].previewRunId,
+      evidence: "fixture-failed-" + state.previews[0].previewRunId,
       resourceId: "source",
       isCross: false,
     },
@@ -1160,7 +1165,7 @@ test("a manual preview failure can be repaired after editing and manually rerun"
   await expect.poll(() => state.opens.length).toBe(2);
   expect(state.opens[1]).toMatchObject({
     sql: proposal,
-    preview: { outcome: "SUCCESS" },
+    preview: { outcome: "SUCCESS", evidence: "fixture-success-" + state.previews[1].previewRunId },
   });
   expect(JSON.stringify(state.opens[1])).not.toContain("200");
   expect(state.previews).toHaveLength(2);
@@ -1257,22 +1262,23 @@ test("old failed preview is repaired on its own source after switching the edito
   await page.route("**/fixture-api/dataset/previewSql", (route) =>
     route.fulfill({
       status: 400,
-      json: { msg: "Unknown column 'missing_col'" },
+      json: { msg: "Unknown column 'missing_col'", data: { previewEvidence: "fixture-old-evidence" } },
     })
   );
   await enter(page);
   const draft = editor(page).locator(".cm-content");
   await draft.fill("SELECT missing_col FROM orders");
+  await expand(page);
   await editor(page).getByRole("button", { name: "运行", exact: true }).click();
+  await expect(control(page, "panel").getByRole("option", { name: /预览.*失败/ })).toBeAttached();
   await editor(page).locator(".ds-list").click();
   await page.getByRole("treeitem", { name: "Warehouse B" }).click();
   await draft.fill("SELECT 2");
-  await expand(page);
   await ask(page, "刚才为什么报错");
   await expect(control(page, "apply")).toBeVisible();
   expect(state.opens[0]).toMatchObject({
     sql: "SELECT missing_col FROM orders",
-    preview: { outcome: "UNKNOWN_COLUMN", currentResourceId: "second" },
+    preview: { outcome: "FAILED", evidence: "fixture-old-evidence", currentResourceId: "second" },
   });
   expect(state.opens[0].resourceId).toBe(state.opens[0].preview.resourceId);
   await control(page, "apply").click();

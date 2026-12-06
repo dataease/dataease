@@ -5,19 +5,13 @@ export interface AiConversationResource {
   id: string
   name: string
 }
-export type SqlPreviewOutcome =
-  | 'SUCCESS'
-  | 'UNKNOWN_COLUMN'
-  | 'UNKNOWN_TABLE'
-  | 'AMBIGUOUS_COLUMN'
-  | 'SYNTAX'
-  | 'TIMEOUT'
-  | 'FAILED'
 export interface AiSqlPreview {
   resourceId: string
   isCross: boolean
-  outcome: SqlPreviewOutcome
+  outcome: 'SUCCESS' | 'FAILED'
   revision: number
+  runId: string
+  evidence?: string
 }
 export interface AiCalcFieldDraft {
   currentExpression?: string
