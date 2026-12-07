@@ -50,6 +50,7 @@ const fixture = community => {
     listDataFillingForms: load,
     getDatasetTree: load,
     ElMessage: { success: () => undefined },
+    ElMessageBox: { confirm: async () => 'confirm' },
     presentError: () => undefined,
     DataEaseError: Error
   }

@@ -1,5 +1,19 @@
 export default {
   resource_move: {
+    search: 'Search',
+    sort: 'Sort',
+    original_order: 'Original order',
+    current_position: 'Current location',
+    load_failed: 'The destination folders could not be loaded. Reopen the dialog to try again.',
+    hidden_target:
+      'The selected folder is hidden by the search. Clear the search or select another folder.',
+    confirm_cross_org: 'Move to another organization?',
+    keep_user_tip:
+      'Keep permissions granted directly to users. Inherited permissions from the old location expire and are recalculated after the move.',
+    keep_role_tip:
+      'Keep permissions granted directly to roles. Inherited permissions from the old location expire and are recalculated after the move.',
+    cascade_tip:
+      'Apply both choices to all subfolders and resources. Subfolders and resources always move with the selected folder.',
     keep_user: 'Keep direct user permissions',
     keep_role: 'Keep direct role permissions',
     cascade: 'Apply these choices to all descendants',

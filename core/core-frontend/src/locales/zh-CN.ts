@@ -1,5 +1,16 @@
 export default {
   resource_move: {
+    search: '搜索',
+    sort: '排序',
+    original_order: '原始顺序',
+    current_position: '当前位置',
+    load_failed: '目标目录加载失败，请重新打开后重试。',
+    hidden_target: '已选目录不在搜索结果中，请清除搜索或选择其他目录。',
+    confirm_cross_org: '是否跨组织移动？',
+    keep_user_tip: '勾选后，保留直接授予用户的权限。旧路径继承的权限失效，移动后按新路径重新计算。',
+    keep_role_tip: '勾选后，保留直接授予角色的权限。旧路径继承的权限失效，移动后按新路径重新计算。',
+    cascade_tip:
+      '勾选后，前两项设置同时应用到所有下级目录和资源。下级目录和资源始终随所选目录一并移动。',
     keep_user: '保留原用户授权',
     keep_role: '保留原角色授权',
     cascade: '同步处理下级目录及资源',
