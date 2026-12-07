@@ -1,5 +1,17 @@
 export default {
   resource_move: {
+    search: '搜尋',
+    sort: '排序',
+    original_order: '原始順序',
+    current_position: '目前位置',
+    load_failed: '目標目錄載入失敗，請重新開啟後再試。',
+    hidden_target: '所選目錄不在搜尋結果中，請清除搜尋或選擇其他目錄。',
+    confirm_cross_org: '是否跨組織移動？',
+    keep_user_tip:
+      '勾選後，保留直接授予使用者的權限。舊路徑繼承的權限失效，移動後依新路徑重新計算。',
+    keep_role_tip: '勾選後，保留直接授予角色的權限。舊路徑繼承的權限失效，移動後依新路徑重新計算。',
+    cascade_tip:
+      '勾選後，前兩項設定同時套用到所有下級目錄和資源。下級目錄和資源一律隨所選目錄一併移動。',
     keep_user: '保留原使用者授權',
     keep_role: '保留原角色授權',
     cascade: '同步處理下級目錄及資源',
