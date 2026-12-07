@@ -1,6 +1,6 @@
 import io.dataease.dao.auto.entity.CoreDatasource;
 import io.dataease.datasource.dao.auto.repository.CoreDatasourceRepository;
-import io.dataease.datasource.manage.EngineManage;
+import io.dataease.datasource.manage.EngineConfigManage;
 import io.dataease.datasource.provider.CalciteProvider;
 import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
 import io.dataease.extensions.datasource.factory.ProviderFactory;
@@ -13,6 +13,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -34,6 +35,7 @@ public class Regression {
         emptyPool();
         mixedDatasources();
         builtinEngine();
+        engineFirst();
         missingPlugin();
         System.out.println("PASS: " + scenarios + " datasource pool routing scenarios");
     }
@@ -87,6 +89,26 @@ public class Regression {
         }
     }
 
+    private static void engineFirst() throws Exception {
+        try (Fixture fixture = new Fixture(List.of(datasource(3L, "mysql")), datasource(2L, "mysql"))) {
+            fixture.provider.initConnectionPool();
+            int engineSchema = fixture.events.indexOf("schema:s_a_2");
+            int otherTask = fixture.events.indexOf("task");
+            if (engineSchema < 0) {
+                throw new AssertionError("Engine schema was not created");
+            }
+            if (otherTask < 0) {
+                throw new AssertionError("Other datasource task was not submitted");
+            }
+            if (engineSchema > otherTask) {
+                throw new AssertionError("Engine pool must be initialized before other datasources");
+            }
+            verify(fixture.provider, times(2)).take();
+            verify(fixture.root).add(eq("s_a_2"), any(JdbcSchema.class));
+            scenarios++;
+        }
+    }
+
     private static void missingPlugin() throws Exception {
         try (Fixture fixture = new Fixture(List.of(datasource(5L, "missing-plugin"), datasource(3L, "mysql")), null)) {
             fixture.provider.initConnectionPool();
@@ -115,27 +137,34 @@ public class Regression {
         final CalciteProvider provider = spy(new CalciteProvider());
         final CommonThreadPool threadPool = mock(CommonThreadPool.class);
         final SchemaPlus root = mock(SchemaPlus.class);
+        final List<String> events = new ArrayList<>();
         final MockedStatic<EncryptUtils> decrypt = mockStatic(EncryptUtils.class);
         final MockedStatic<JdbcSchema> schemas = mockStatic(JdbcSchema.class);
 
         Fixture(List<CoreDatasource> datasources, CoreDatasource engine) throws Exception {
             CoreDatasourceRepository repository = mock(CoreDatasourceRepository.class);
             when(repository.findAll()).thenReturn(datasources);
-            EngineManage engineManage = mock(EngineManage.class);
+            EngineConfigManage engineManage = mock(EngineConfigManage.class);
             when(engineManage.deEngine()).thenReturn(engine);
             inject(provider, "coreDatasourceRepository", repository);
-            inject(provider, "engineManage", engineManage);
+            inject(provider, "engineConfigManage", engineManage);
             inject(provider, "commonThreadPool", threadPool);
             CalciteConnection connection = mock(CalciteConnection.class);
             when(connection.unwrap(CalciteConnection.class)).thenReturn(connection);
             when(connection.getRootSchema()).thenReturn(root);
             doReturn(connection).when(provider).take();
             doReturn(connection).when(provider).initConnection(anyMap());
-            doAnswer(invocation -> { invocation.getArgument(0, Runnable.class).run(); return null; })
-                    .when(threadPool).addTask(any(Runnable.class));
+            doAnswer(invocation -> {
+                events.add("task");
+                invocation.getArgument(0, Runnable.class).run();
+                return null;
+            }).when(threadPool).addTask(any(Runnable.class));
             decrypt.when(() -> EncryptUtils.aesDecrypt(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
             schemas.when(() -> JdbcSchema.create(any(), anyString(), any(), any(), any()))
-                    .thenReturn(mock(JdbcSchema.class));
+                    .thenAnswer(invocation -> {
+                        events.add("schema:" + invocation.getArgument(1));
+                        return mock(JdbcSchema.class);
+                    });
         }
 
         @Override

@@ -2255,38 +2255,43 @@ public class CalciteProvider extends Provider {
         take();
         List<CoreDatasource> coreDatasources = coreDatasourceRepository.findAll().stream().filter(coreDatasource -> !Arrays.asList("folder", "API", "Excel", "ExcelRemote").contains(coreDatasource.getType())).collect(Collectors.toList());
         CoreDatasource engine = engineConfigManage.deEngine();
-        if (engine != null) {
-            coreDatasources.add(engine);
+
+        // 第一阶段：先同步初始化引擎连接池，保证其他数据源初始化时引擎已就绪。
+        if (engine != null && ProviderFactory.isCalciteDatasource(engine.getType())) {
+            DatasourceSchemaDTO engineSchema = toSchema(engine);
+            try {
+                initEngineSchema(engineSchema);
+            } catch (Exception e) {
+                LogUtil.error("Fail to init engine connection: " + e.getMessage(), e);
+            }
         }
 
+        // 第二阶段：其余内置 Calcite 数据源异步建池，不阻塞启动完成。
         for (CoreDatasource coreDatasource : coreDatasources) {
             // 插件 Provider 依赖请求许可上下文，启动线程只初始化内置 Calcite 数据源。
             if (!ProviderFactory.isCalciteDatasource(coreDatasource.getType())) {
                 continue;
             }
-            coreDatasource.setConfiguration((String) EncryptUtils.aesDecrypt(coreDatasource.getConfiguration()));
+            DatasourceSchemaDTO datasourceSchemaDTO = toSchema(coreDatasource);
             Map<Long, DatasourceSchemaDTO> dsMap = new HashMap<>();
-            DatasourceSchemaDTO datasourceSchemaDTO = new DatasourceSchemaDTO();
-            BeanUtils.copyBean(datasourceSchemaDTO, coreDatasource);
-            datasourceSchemaDTO.setSchemaAlias(String.format(SQLConstants.SCHEMA, datasourceSchemaDTO.getId()));
             dsMap.put(datasourceSchemaDTO.getId(), datasourceSchemaDTO);
-            if (engine != null && coreDatasource.getId().equals(engine.getId())) {
+            commonThreadPool.addTask(() -> {
                 try {
-                    initEngineSchema(datasourceSchemaDTO);
-                } catch (Exception e) {
-                    LogUtil.error("Fail to init engine connection: " + e.getMessage(), e);
+                    connection = initConnection(dsMap);
+                } catch (Exception ignore) {
                 }
-            } else {
-                commonThreadPool.addTask(() -> {
-                    try {
-                        connection = initConnection(dsMap);
-                    } catch (Exception ignore) {
-                    }
-                });
-            }
+            });
         }
         LogUtil.info("dsMap size..." + coreDatasources.size());
 
+    }
+
+    private DatasourceSchemaDTO toSchema(CoreDatasource coreDatasource) {
+        coreDatasource.setConfiguration((String) EncryptUtils.aesDecrypt(coreDatasource.getConfiguration()));
+        DatasourceSchemaDTO datasourceSchemaDTO = new DatasourceSchemaDTO();
+        BeanUtils.copyBean(datasourceSchemaDTO, coreDatasource);
+        datasourceSchemaDTO.setSchemaAlias(String.format(SQLConstants.SCHEMA, datasourceSchemaDTO.getId()));
+        return datasourceSchemaDTO;
     }
 
     private void initEngineSchema(DatasourceSchemaDTO datasourceSchemaDTO) throws Exception {
