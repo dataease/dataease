@@ -6195,6 +6195,8 @@ export default {
     search_by_commit_name: '根据操作人名称搜索'
   },
   threshold: {
+    show_failure_reason: '查看检测失败原因',
+    check_failed: '检测失败',
     drawer_title: '设置阈值告警',
     table_name: '阈值告警名称',
     status: '数据状态',

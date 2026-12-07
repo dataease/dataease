@@ -6176,6 +6176,8 @@ export default {
     search_by_commit_name: '根據操作人名稱搜尋'
   },
   threshold: {
+    show_failure_reason: '查看檢測失敗原因',
+    check_failed: '檢測失敗',
     drawer_title: '設定閾值警報',
     table_name: '閾值警報名稱',
     status: '資料狀態',
