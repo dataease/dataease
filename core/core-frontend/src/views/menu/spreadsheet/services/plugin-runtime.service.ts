@@ -3,7 +3,11 @@ import type { PluginConfig } from '../types/plugin'
 
 export interface SpreadsheetPluginRuntime<T extends PluginConfig = PluginConfig> {
   type: T['type']
-  ensureFieldOwnerId?(ctx: { univerApi: FUniver; config: T }): string | undefined
+  copyField?(ctx: {
+    univerApi: FUniver
+    config: T
+    fieldId: string | number
+  }): Promise<string | undefined>
   refreshData?(ctx: { univerApi: FUniver; config: T }): Promise<boolean | void>
   applyStyle?(ctx: { univerApi: FUniver; config: T }): Promise<boolean | void>
   validateConfigUpdate?(ctx: {
