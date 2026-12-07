@@ -6516,6 +6516,8 @@ export default {
     search_by_commit_name: 'Search by operator name'
   },
   threshold: {
+    show_failure_reason: 'View check failure reason',
+    check_failed: 'Check failed',
     drawer_title: 'Set threshold alarm',
     table_name: 'Threshold alarm name',
     status: 'Data status',
