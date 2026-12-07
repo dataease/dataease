@@ -5,6 +5,7 @@ import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.engine.task.AiBusinessTaskScene;
 import io.dataease.ai.engine.task.AiTaskManage;
 import io.dataease.ai.support.AiErrors;
+import io.dataease.utils.LogUtil;
 import io.dataease.api.ds.DatasourceMetadataAiApi.*;
 import io.dataease.api.ds.DatasourceRelationApi.*;
 import io.dataease.api.ds.DatasourceSemanticApi.TableSemantic;
@@ -32,7 +33,7 @@ import java.util.stream.Collectors;
 
 @Component
 public class AiDatasourceMetadataScenes {
-    private static final int MAX_TABLES = 50;
+    private static final int MAX_TABLES = 30;
     private final ObjectProvider<AiTaskManage> tasks;
     private final AiAccess access;
     private final ObjectProvider<InteractiveAuthApi> authorization;
@@ -78,7 +79,9 @@ public class AiDatasourceMetadataScenes {
         return kind == Kind.RELATION ? "datasource-relations" : "datasource-semantics";
     }
 
-    private record Summary(int written, int skipped, int failed) {}
+    private record Summary(int written, int skipped, int failed, String errorCode, String stackTrace) {
+        Summary(int written, int skipped, int failed) { this(written, skipped, failed, null, null); }
+    }
 
     private Task view(AiTaskManage.BusinessStatus task) {
         if (task == null) return null;
@@ -92,9 +95,12 @@ public class AiDatasourceMetadataScenes {
             case "QUEUED" -> Status.QUEUED;
             case "RUNNING" -> Status.RUNNING;
             case "COMPLETED" -> summary.failed() == 0 ? Status.SUCCESS : Status.PARTIAL;
+            case "CANCELLED" -> Status.CANCELLED;
             default -> summary.written() > 0 || summary.skipped() > 0 ? Status.PARTIAL : Status.FAILED;
         };
-        return new Task(task.id(), status, summary.written(), summary.skipped(), summary.failed());
+        String errorCode = task.errorCode() != null ? task.errorCode() : summary.errorCode();
+        return new Task(task.id(), status, summary.written(), summary.skipped(), summary.failed(), errorCode,
+                errorCode == null ? null : AiErrors.error(errorCode).getMessage(), task.stackTrace() != null ? task.stackTrace() : summary.stackTrace());
     }
 
     private final class MetadataScene implements AiBusinessTaskScene {
@@ -186,8 +192,10 @@ public class AiDatasourceMetadataScenes {
 
     private void runRelations(Long datasourceId, List<String> selectedTables, AiBusinessTaskScene.Execution execution) {
         var snapshot = relationMetadata(datasourceId, selectedTables);
-        var answer = generate(execution, AiDatasourceMetadataPrompts.RELATIONS, snapshot.values(), RelationSuggestions.class);
-        if (answer.relations() == null || answer.relations().size() > 100) throw AiErrors.error("invalid");
+        var answer = generate(execution, AiDatasourceMetadataPrompts.RELATIONS, snapshot.values(), RelationSuggestions.class, result -> {
+            if (result.relations() == null || result.relations().size() > 100) throw AiErrors.error("invalid");
+            return result;
+        });
         execution.check();
         var current = relationMetadata(datasourceId, selectedTables);
         var candidates = answer.relations().stream().filter(candidate -> valid(candidate, snapshot, current))
@@ -236,11 +244,11 @@ public class AiDatasourceMetadataScenes {
                         .map(field -> new FieldTarget(field.fieldName(), true, true, true)).toList();
                 boolean description = !table.confirmed();
                 if (!description && fields.isEmpty()) {
-                    summary = execution.write(() -> new Summary(previous.written(), previous.skipped() + 1, previous.failed()));
+                    summary = execution.write(() -> new Summary(previous.written(), previous.skipped() + 1, previous.failed(), previous.errorCode(), previous.stackTrace()));
                     continue;
                 }
                 var answer = generate(execution, AiDatasourceMetadataPrompts.SEMANTICS, new SemanticInput(snapshot, new TableTarget(description), fields),
-                        SemanticSuggestion.class);
+                        SemanticSuggestion.class, java.util.function.UnaryOperator.identity());
                 var targets = fields.stream().collect(Collectors.toMap(FieldTarget::fieldName, target -> target));
                 var scopedFields = answer.fields() == null ? List.<FieldSuggestion>of()
                         : answer.fields().stream().filter(field -> field != null && targets.containsKey(field.fieldName()))
@@ -255,39 +263,50 @@ public class AiDatasourceMetadataScenes {
                 execution.check();
                 var current = metadata(datasourceId, name);
                 if (!snapshot.equals(current)) {
-                    summary = execution.write(() -> new Summary(previous.written(), previous.skipped() + 1, previous.failed()));
+                    summary = execution.write(() -> new Summary(previous.written(), previous.skipped() + 1, previous.failed(), previous.errorCode(), previous.stackTrace()));
                     continue;
                 }
                 summary = execution.write(() -> {
                     int written = semantics.applySuggestion(datasourceId, table, scoped, names(current));
                     return new Summary(previous.written() + written,
-                            previous.skipped() + (written == 0 ? 1 : 0), previous.failed());
+                            previous.skipped() + (written == 0 ? 1 : 0), previous.failed(), previous.errorCode(), previous.stackTrace());
                 });
             } catch (RuntimeException failure) {
+                LogUtil.error("AI datasource semantic item failed: datasourceId=" + datasourceId
+                        + ", itemIndex=" + selectedTables.indexOf(name)
+                        + ", errorCode=" + AiErrors.code(failure), failure);
                 execution.check();
-                summary = execution.write(() -> new Summary(previous.written(), previous.skipped(), previous.failed() + 1));
+                summary = execution.write(() -> new Summary(previous.written(), previous.skipped(), previous.failed() + 1, AiErrors.code(failure), io.dataease.ai.support.AiFailureTrace.format(failure)));
                 if (summary.failed() == selectedTables.size()) throw failure;
             }
         }
     }
 
-    private <T> T generate(AiBusinessTaskScene.Execution execution, String instructions, Object input, Class<T> type) {
+    private <T> T generate(AiBusinessTaskScene.Execution execution, String instructions, Object input, Class<T> type,
+                           java.util.function.UnaryOperator<T> validate) {
+        String data;
         try {
-            String data = json.writeValueAsString(input);
-            var options = new OpenAiChatOptions();
-            options.setResponseFormat(ResponseFormat.builder().type(ResponseFormat.Type.JSON_OBJECT).build());
-            var prompt = new Prompt(List.of(new SystemMessage(instructions), new UserMessage(data)), options);
-            String output = execution.call(prompt).strip();
-            if (output.startsWith("```json") && output.endsWith("```")) {
-                output = output.substring(7, output.length() - 3).strip();
-            }
-            T result = json.readerFor(type).with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-                    .readValue(output);
-            if (result == null) throw AiErrors.error("invalid");
-            return result;
+            data = json.writeValueAsString(input);
         } catch (java.io.IOException invalid) {
             throw AiErrors.error("invalid");
         }
+        var options = new OpenAiChatOptions();
+        options.setResponseFormat(ResponseFormat.builder().type(ResponseFormat.Type.JSON_OBJECT).build());
+        var prompt = new Prompt(List.of(new SystemMessage(instructions), new UserMessage(data)), options);
+        return execution.call(prompt, text -> {
+            String output = text.strip();
+            if (output.startsWith("```json") && output.endsWith("```")) {
+                output = output.substring(7, output.length() - 3).strip();
+            }
+            try {
+                T result = json.readerFor(type).with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                        .readValue(output);
+                if (result == null) throw AiErrors.error("invalid");
+                return validate.apply(result);
+            } catch (java.io.IOException invalid) {
+                throw AiErrors.error("invalid");
+            }
+        });
     }
 
     private String version(io.dataease.dao.auto.entity.CoreDatasource source) {

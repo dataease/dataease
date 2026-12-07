@@ -4,6 +4,7 @@ export type Cardinality = 'ONE_TO_ONE' | 'ONE_TO_MANY' | 'MANY_TO_ONE' | 'MANY_T
 export type JoinType = 'LEFT' | 'INNER' | 'RIGHT' | 'FULL'
 
 export interface Relation {
+  updateTime?: number | null
   id?: string
   name: string
   leftTable: string
@@ -24,12 +25,6 @@ export const listDatasourceRelations = (id: string) =>
 
 export const saveDatasourceRelation = (id: string, data: Relation) =>
   request.post({ url: `${path(id)}/relation`, data })
-
-export const setDatasourceRelationConfirmed = (
-  id: string,
-  relationId: string,
-  confirmed: boolean
-) => request.post({ url: `${path(id)}/relation/${relationId}/confirmation`, data: { confirmed } })
 
 export const removeDatasourceRelation = (id: string, relationId: string) =>
   request.delete({ url: `${path(id)}/relation/${relationId}` })

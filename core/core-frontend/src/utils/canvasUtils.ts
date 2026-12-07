@@ -44,6 +44,7 @@ import {
 } from '@/views/chart/components/editor/util/chart'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import { deepCopy, nameTrim } from '@/utils/utils'
+import { mergeReportFilterWithLive } from '@/utils/CanvasInfoTransUtils'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { guid } from '@/views/visualized/data/dataset/form/util'
 import { ShorthandMode } from '@/components/visualization/component-background/Types'
@@ -361,7 +362,7 @@ export function historyItemAdaptor(
   if (componentItem.component === 'VQuery') {
     componentItem['freeze'] = componentItem['freeze'] || false // 冻结字段适配
   }
-  // 定时报告过滤组件适配 如果当前是定时报告默认切有设置对应的过滤组件默认值，则替换过滤组件
+  // 定时报告沿用任务筛选值，图表/字段关联以当前画布为准。
   if (
     componentItem.component === 'VQuery' &&
     attachInfo?.source === 'report' &&
@@ -370,7 +371,10 @@ export function historyItemAdaptor(
   ) {
     componentItem.propValue?.forEach((filterItem, index) => {
       if (reportFilterInfo[filterItem.id]) {
-        componentItem.propValue[index] = JSON.parse(reportFilterInfo[filterItem.id].filterInfo)
+        componentItem.propValue[index] = mergeReportFilterWithLive(
+          filterItem,
+          reportFilterInfo[filterItem.id].filterInfo
+        )
       }
     })
   }
@@ -762,7 +766,12 @@ export async function backCanvasData(dvId, mobileViewInfo, busiFlag, callBack) {
         }
       })
       Object.keys(canvasViewInfoPreview).forEach(key => {
-        if (canvasViewInfo.value[key] && canvasViewInfoPreview[key]) {
+        if (
+          canvasViewInfo.value[key] &&
+          canvasViewInfoPreview[key] &&
+          !canvasViewInfo.value[key].configError &&
+          !canvasViewInfoPreview[key].configError
+        ) {
           const { customAttrMobile, customStyleMobile } = canvasViewInfoPreview[key]
           // 此处作为还原移动设计使用
           canvasViewInfo.value[key]['customStyleMobile'] = customStyleMobile
@@ -838,6 +847,7 @@ export function initCanvasDataMobile(dvId, params, callBack) {
       if (!!canvasViewInfoPreview) {
         Object.keys(canvasViewInfoPreview).forEach(key => {
           const viewInfo = canvasViewInfoPreview[key]
+          if (viewInfo.configError) return
           const { customAttrMobile, customStyleMobile } = viewInfo
           viewInfo['customAttr'] = customAttrMobile || viewInfo['customAttr']
           viewInfo['customStyle'] = customStyleMobile || viewInfo['customStyle']
@@ -1547,6 +1557,7 @@ export function onInitReady(params, eventName = 'canvas_init_ready') {
 export function mobileViewStyleSwitch(component) {
   if (component) {
     const viewInfo = canvasViewInfo.value[component.id]
+    if (viewInfo.configError) return
     viewInfo.customStyle = component.customStyle
     viewInfo.customAttr = component.customAttr
     viewInfo.title = component.title
@@ -1556,6 +1567,8 @@ export function mobileViewStyleSwitch(component) {
 
 export function syncViewTitle(element) {
   if (element && canvasViewInfo.value[element.id]) {
+    // 图层名称可以修改，但错误占位没有可同步的图表或查询组件配置
+    if (canvasViewInfo.value[element.id].configError) return
     if (['UserView'].includes(element.component)) {
       canvasViewInfo.value[element.id].title = element.name
     } else if (['VQuery'].includes(element.component)) {

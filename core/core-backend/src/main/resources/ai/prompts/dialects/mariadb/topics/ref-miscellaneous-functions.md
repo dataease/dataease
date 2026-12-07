@@ -1,6 +1,6 @@
 # Miscellaneous Functions · INET6_ATON 至 UUID_SHORT
 
-> 在 MariaDB 13.0.2 查 Miscellaneous Functions 的参数、写法或返回结果时读。
+> 需要转换 IP 地址、查询命名锁是否被占用、生成 UUID 或核对标识格式时读。
 
 ### INET6_ATON
 
@@ -36,7 +36,7 @@
 
 ### IS_FREE_LOCK
 
-`IS_FREE_LOCK(str)`
+`IS_FREE_LOCK(str)` 查询指定锁名，空闲时为 1，被占用为 0。查询状态不会获得锁。
 
 ### IS_IPV4
 
@@ -72,7 +72,7 @@
 
 ### IS_USED_LOCK
 
-`IS_USED_LOCK(str)`
+`IS_USED_LOCK(str)` 返回持有该锁的连接编号，未被占用时为 NULL。获取、释放命名锁会改变会话状态。
 
 ### NAME_CONST
 
@@ -86,7 +86,7 @@
 
 `SYS_GUID()`
 
-该示例返回 `2C574E45BA2811EBB265F859713E4BE4`。
+返回不带连字符的 UUID，具体值随求值而变。
 
 示例 `SELECT SYS_GUID()`
 
@@ -94,7 +94,7 @@
 
 `UUID()`
 
-该示例返回 `cd41294a-afb0-11df-bc9b-00241dd75637`。
+返回带连字符的 UUID，具体值随求值而变。
 
 示例 `SELECT UUID()`
 
@@ -102,6 +102,6 @@
 
 `UUID_SHORT()`
 
-该示例返回 `21517162376069120`。
+返回 64 位整数标识，唯一性取决于实例配置、启动时间及生成速率。
 
 示例 `SELECT UUID_SHORT()`

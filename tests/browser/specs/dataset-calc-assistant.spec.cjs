@@ -10,6 +10,7 @@ async function backend(page, options = {}) {
   await page.route("**/fixture-api/ai/**", async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
+    if (/\/conversations\/[^/]+\/subscriptions$/.test(path)) return route.fulfill({ json: {} });
     const json = (value) => route.fulfill({ json: value });
     if (path.endsWith("/availability"))
       return json({ available: options.available ?? true });
@@ -33,7 +34,7 @@ async function backend(page, options = {}) {
         contextVersion: "v1",
         resourceVersion: "r1",
         draftVersion: "d1",
-        expiresAt: Date.now() + 60000,
+        expiresAt: 0,
       });
     }
     if (path.endsWith("/executions"))
@@ -176,9 +177,7 @@ test("an aggregate placeholder explains chart verification and allows explicit a
   await expect(
     drawer.getByText("聚合结果需在图表中验证", { exact: true })
   ).toBeVisible();
-  await expect(drawer.getByText("预览校验通过", { exact: true })).toHaveCount(
-    0
-  );
+  await expect(drawer.getByText("预览校验通过", { exact: true })).toHaveCount(0);
   await expect(drawer.locator(".cm-content")).toHaveText("");
   await drawer
     .getByRole("button", { name: "应用到当前草稿", exact: true })
@@ -221,7 +220,9 @@ test("an unverified plugin formula can be applied to the draft and manually vali
   await expect(drawer.locator(".suggestion-heading")).toContainText(label);
   await drawer.locator(".assistant-process > summary").click();
   await expect(drawer.locator(".tool-step > summary")).toContainText(label);
-  await expect(drawer.getByText("预览校验通过", { exact: true })).toHaveCount(0);
+  await expect(drawer.getByText("预览校验通过", { exact: true })).toHaveCount(
+    0
+  );
   await expect(drawer.locator(".cm-content")).toHaveText("");
   await drawer.getByRole("button", { name: "应用到当前草稿" }).click();
   await expect(drawer.locator(".cm-content")).toHaveText(expression);
@@ -240,6 +241,133 @@ test("an unverified plugin formula can be applied to the draft and manually vali
   expect(
     preview.allFields.find((f) => f.id === preview.previewFieldId).originName
   ).toBe(boundExpression);
+  expect(await page.evaluate(() => window.saved)).toBeUndefined();
+});
+
+test("an unsaved SQL node supplies its output fields for a formula draft", async ({
+  page,
+}) => {
+  const query = "SELECT id FROM orders";
+  const expression = "[id] + 1";
+  const state = await backend(page, {
+    expression,
+    validation: "MANUAL_VALIDATION_REQUIRED",
+  });
+  const sqlPreviews = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.endsWith("/previewSql"))
+      sqlPreviews.push(request.postDataJSON());
+  });
+  await page.goto("/?create=1&draftSql=1");
+  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
+  await page
+    .locator(".table-checkbox-list .list-item_primary")
+    .filter({ hasText: /^自定义SQL$/ })
+    .dispatchEvent("dragstart", { dataTransfer });
+  await page
+    .locator(".drag-mask_dataset")
+    .dispatchEvent("drop", { dataTransfer });
+  const sqlDrawer = page.locator(".sql-drawer-fullscreen");
+  await sqlDrawer.locator(".add-sql-name input").fill("order_sql");
+  await sqlDrawer.locator(".cm-content").fill(query);
+  await page.evaluate(() => {
+    window.fixturePhysicalTables = {
+      order_sql: [
+        {
+          id: "",
+          name: "id",
+          originName: "id",
+          type: "BIGINT",
+          deType: 2,
+          deExtractType: 2,
+          extField: 0,
+          groupType: "q",
+          checked: true,
+        },
+      ],
+    };
+  });
+  await sqlDrawer.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page.getByText("保存成功", { exact: true })).toBeVisible();
+  await expect(page.locator(".node-fields .ed-table__body tr")).toContainText(
+    "id"
+  );
+  const activity = () =>
+    page.evaluate(() => ({
+      fields: window.fieldRequestDetails?.length ?? 0,
+      previews: window.previewRequests?.length ?? 0,
+    }));
+  const beforeClose = await activity();
+  await page.evaluate(() => {
+    const [field] = window.fixturePhysicalTables.order_sql;
+    window.fixturePhysicalTables.order_sql = [
+      { ...field, description: "刷新后的订单字段" },
+    ];
+  });
+  await sqlDrawer.locator(".save-or-cancel > .hover-icon").click();
+  await expect(sqlDrawer).toBeHidden();
+  await expect
+    .poll(async () => (await activity()).fields)
+    .toBe(beforeClose.fields + 1);
+  await expect(page.locator(".node-fields .field-remark")).toHaveText(
+    "刷新后的订单字段"
+  );
+  await page.getByRole("button", { name: "下一步，数据处理" }).click();
+  await expect(page.locator(".sql-result .preview-data")).toContainText(
+    "order_sql:id"
+  );
+  const baseline = await activity();
+
+  await page.getByRole("button", { name: "新建计算字段", exact: true }).click();
+  const drawer = page.locator(".calc-field-drawer");
+  await drawer.getByRole("button", { name: "计算字段助手" }).click();
+  await ask(drawer.getByRole("complementary"), "订单 id 加一");
+  const { dataset: draft, sqlOutputEvidence } = state.opens[0].calcField;
+  expect(draft.id).toBeNull();
+  const [node] = draft.union;
+  expect(node.currentDs.type).toBe("sql");
+  expect(
+    Buffer.from(JSON.parse(node.currentDs.info).sql, "base64").toString()
+  ).toBe(query);
+  expect(node.currentDsFields).toMatchObject([
+    {
+      originName: "id",
+      datasetTableId: node.currentDs.id,
+      datasourceId: node.currentDs.datasourceId,
+    },
+  ]);
+  expect(node.sqlOutputEvidence).toBeUndefined();
+  expect(sqlOutputEvidence).toEqual({
+    [node.currentDs.id]: {
+      columns: [{ name: "id", type: "BIGINT", extractedType: 2 }],
+      token: "fixture-sql-output",
+    },
+  });
+  await expect(drawer.locator(".suggestion-heading")).toContainText(
+    "公式尚未校验。应用到草稿后，请点击「校验」。"
+  );
+  await drawer.getByRole("button", { name: "应用到当前草稿" }).click();
+  await expect(drawer.locator(".cm-content")).toHaveText(expression);
+  expect(state.checks).toBe(1);
+  expect(await activity()).toEqual(baseline);
+  expect(sqlPreviews).toHaveLength(0);
+
+  await page.evaluate(() => {
+    window.manualPreviewValidation = "DETAIL_PASS";
+  });
+  await drawer.getByRole("button", { name: "校验", exact: true }).click();
+  await expect(page.getByText("字段表达式校验成功")).toBeVisible();
+  expect(await activity()).toEqual({
+    ...baseline,
+    previews: baseline.previews + 1,
+  });
+  const preview = await page.evaluate(() => window.previewRequests.at(-1));
+  expect(preview.sqlOutputEvidence).toBeUndefined();
+  expect(preview.union[0].sqlOutputEvidence).toBeUndefined();
+  expect(
+    preview.allFields.find((field) => field.id === preview.previewFieldId)
+      .originName
+  ).toBe("[" + node.currentDsFields[0].id + "] + 1");
   expect(await page.evaluate(() => window.saved)).toBeUndefined();
 });
 
@@ -598,7 +726,7 @@ for (const search of ["nonMysql", "cross=1&sqlNode"]) {
     async ({ page }) => {
       const sql = search.includes("sqlNode");
       const message = sql
-        ? "请先保存自定义 SQL 节点及其参数，或使用计算字段编辑器的手动校验。"
+        ? "请重新取得自定义 SQL 节点的输出字段或先保存节点，再使用计算字段助手。"
         : "当前执行方言暂不支持计算字段自动校验。请在计算字段编辑器中手动校验。";
       const state = await backend(page, {
         openError: {

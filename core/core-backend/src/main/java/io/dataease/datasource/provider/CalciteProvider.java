@@ -12,6 +12,7 @@ import io.dataease.datasource.security.JdbcUrlSecurityPolicy;
 import io.dataease.datasource.utils.JdbcParameterUtils;
 import io.dataease.datasource.type.*;
 import io.dataease.exception.DEException;
+import io.dataease.result.ResultCode;
 import io.dataease.extensions.datasource.dto.*;
 import io.dataease.extensions.datasource.factory.ProviderFactory;
 import io.dataease.extensions.datasource.provider.DriverShim;
@@ -381,8 +382,13 @@ public class CalciteProvider extends Provider {
             if (e.getCause() != null && e.getCause().getCause() != null) {
                 msg += " [" + e.getCause().getCause().getMessage() + "]";
             }
-            throw DEException.getException(Translator.get("i18n_fetch_error") + msg);
+            throw queryFailure(datasourceRequest, Translator.get("i18n_fetch_error") + msg, e);
         }
+    }
+
+    private static DEException queryFailure(DatasourceRequest request, String message, Throwable cause) {
+        var failure = new DEException(ResultCode.SYSTEM_INNER_ERROR.code(), message);
+        return request.isRetainSqlFailureCause() ? failure.causedBy(cause) : failure;
     }
 
     @FunctionalInterface
@@ -489,7 +495,8 @@ public class CalciteProvider extends Provider {
         return fieldList;
     }
 
-    private Map<String, Integer> getTableTypeMap(DatasourceRequest datasourceRequest, DatasourceConfiguration datasourceConfiguration, String tableName) throws DEException {
+    private Map<String, Integer> getTableTypeMap(DatasourceRequest datasourceRequest, DatasourceConfiguration datasourceConfiguration,
+                                                 String tableName, boolean physicalCatalog) throws DEException {
         Map<String, Integer> map = new HashMap<>();
         String schemaTable = StringUtils.isNotBlank(datasourceConfiguration.getSchema())
                 ? quoteName(datasourceConfiguration.getSchema(), '`') + "." + quoteName(tableName, '`')
@@ -503,9 +510,9 @@ public class CalciteProvider extends Provider {
             ResultSetMetaData metaData = resultSet.getMetaData();
             int columnCount = metaData.getColumnCount();
             for (int j = 0; j < columnCount; j++) {
-                String name = StringUtils.lowerCase(metaData.getColumnName(j + 1));
+                String name = metaData.getColumnName(j + 1);
                 Integer type = metaData.getColumnType(j + 1);
-                map.put(name, type);
+                map.put(physicalCatalog ? name : StringUtils.lowerCase(name), type);
             }
         } catch (Exception e) {
             LogUtil.error(e);
@@ -535,7 +542,7 @@ public class CalciteProvider extends Provider {
             request.setDsList(Map.of(schema.getId(), schema));
             request.setTable(name);
             // PhysicalTableCatalog.fields verified the exact name in this source's enumeration.
-            return fetchFields(request);
+            return fetchFields(request, true);
         });
     }
 
@@ -545,15 +552,15 @@ public class CalciteProvider extends Provider {
             datasourceRequest.setDatasource(datasourceRequest.getDsList().values().iterator().next());
             validateTable(datasourceRequest);
         }
-        return fetchFields(datasourceRequest);
+        return fetchFields(datasourceRequest, false);
     }
 
-    private List<TableField> fetchFields(DatasourceRequest datasourceRequest) {
+    private List<TableField> fetchFields(DatasourceRequest datasourceRequest, boolean physicalCatalog) {
         if (datasourceRequest.getIsCross() != null && datasourceRequest.getIsCross()) {
             try {
                 return executeCrossQuery(datasourceRequest, rows -> crossFields(rows, datasourceRequest));
             } catch (Exception e) {
-                throw DEException.getException(e.getMessage());
+                throw queryFailure(datasourceRequest, e.getMessage(), e);
             }
         }
         List<TableField> datasetTableFields = new ArrayList<>();
@@ -573,7 +580,7 @@ public class CalciteProvider extends Provider {
                 resultSet = executeQuery(statement, datasourceRequest.getQuery());
                 datasetTableFields.addAll(getField(resultSet, datasourceRequest));
             } catch (Exception e) {
-                DEException.throwException(e.getMessage());
+                throw queryFailure(datasourceRequest, e.getMessage(), e);
             } finally {
                 if (resultSet != null) {
                     try {
@@ -608,18 +615,13 @@ public class CalciteProvider extends Provider {
                     resultSet = preparedStatement.executeQuery();
                 }
 
-                Map<String, Integer> tableTypeMap = getTableTypeMap(datasourceRequest, datasourceConfiguration, table);
+                Map<String, Integer> tableTypeMap = getTableTypeMap(datasourceRequest, datasourceConfiguration, table, physicalCatalog);
 
                 while (resultSet.next()) {
-                    TableField tableFieldDesc = getTableFieldDesc(datasourceRequest, resultSet, 3, tableTypeMap);
-                    boolean repeat = false;
-                    for (TableField ele : datasetTableFields) {
-                        if (StringUtils.equalsIgnoreCase(ele.getOriginName(), tableFieldDesc.getOriginName())) {
-                            repeat = true;
-                            break;
-                        }
-                    }
-                    if (!repeat) {
+                    TableField tableFieldDesc = getTableFieldDesc(datasourceRequest, resultSet, 3);
+                    String name = tableFieldDesc.getOriginName();
+                    tableFieldDesc.setTypeNumber(tableTypeMap.get(physicalCatalog ? name : StringUtils.lowerCase(name)));
+                    if (physicalCatalog || datasetTableFields.stream().noneMatch(f -> StringUtils.equalsIgnoreCase(f.getOriginName(), name))) {
                         datasetTableFields.add(tableFieldDesc);
                     }
                 }
@@ -856,11 +858,11 @@ public class CalciteProvider extends Provider {
             if (datasourceRequest.getExecutionDeadline() != null)
                 throw DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(e);
             LogUtil.error(e);
-            DEException.throwException("SQL ERROR: " + e.getMessage());
+            throw queryFailure(datasourceRequest, "SQL ERROR: " + e.getMessage(), e);
         } catch (Exception e) {
             if (datasourceRequest.getExecutionDeadline() != null)
                 throw DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(e);
-            DEException.throwException("Datasource connection exception: " + e.getMessage());
+            throw queryFailure(datasourceRequest, "Datasource connection exception: " + e.getMessage(), e);
         } finally {
             if (resultSet != null) {
                 try {
@@ -1304,7 +1306,7 @@ public class CalciteProvider extends Provider {
         }
     }
 
-    private TableField getTableFieldDesc(DatasourceRequest datasourceRequest, ResultSet resultSet, int commentIndex, Map<String, Integer> tableTypeMap) throws SQLException {
+    private TableField getTableFieldDesc(DatasourceRequest datasourceRequest, ResultSet resultSet, int commentIndex) throws SQLException {
         TableField tableField = new TableField();
         tableField.setOriginName(resultSet.getString(1));
         tableField.setType(resultSet.getString(2).toUpperCase());
@@ -1325,10 +1327,6 @@ public class CalciteProvider extends Provider {
             } else {
                 tableField.setAutoIncrement(resultSet.getInt(5) > 0);
             }
-        } catch (Exception e) {
-        }
-        try {
-            tableField.setTypeNumber(tableTypeMap.get(StringUtils.lowerCase(tableField.getOriginName())));
         } catch (Exception e) {
         }
         return tableField;
@@ -2008,8 +2006,23 @@ public class CalciteProvider extends Provider {
                         """, bindParams, configuration.getSchema(), datasourceRequest.getTable());
                 break;
             case redshift:
-                configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), CK.class);
-                sql = bindQuery("SELECT\n" + "    a.attname AS ColumnName,\n" + "    t.typname,\n" + "    b.description AS ColumnDescription,\n" + "    0, 0\n" + "FROM\n" + "    pg_class c\n" + "    JOIN pg_attribute a ON a.attrelid = c.oid\n" + "    LEFT JOIN pg_description b ON a.attrelid = b.objoid AND a.attnum = b.objsubid\n" + "    JOIN pg_type t ON a.atttypid = t.oid\n" + "WHERE\n" + "    c.relname = %s\n" + "    AND a.attnum > 0\n" + "    AND NOT a.attisdropped\n" + "ORDER BY\n" + "    a.attnum\n" + "   ", bindParams, datasourceRequest.getTable());
+                configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Redshift.class);
+                sql = bindQuery("""
+                        SELECT a.attname AS ColumnName,
+                               t.typname,
+                               b.description AS ColumnDescription,
+                               0, 0
+                        FROM pg_class c
+                                 JOIN pg_namespace n ON n.oid = c.relnamespace
+                                 JOIN pg_attribute a ON a.attrelid = c.oid
+                                 LEFT JOIN pg_description b ON a.attrelid = b.objoid AND a.attnum = b.objsubid
+                                 JOIN pg_type t ON a.atttypid = t.oid
+                        WHERE n.nspname = %s
+                          AND c.relname = %s
+                          AND a.attnum > 0
+                          AND NOT a.attisdropped
+                        ORDER BY a.attnum
+                        """, bindParams, configuration.getSchema(), datasourceRequest.getTable());
                 break;
             case ck:
                 configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), CK.class);
@@ -2029,7 +2042,7 @@ public class CalciteProvider extends Provider {
                 sql = "DESCRIBE " + quoteName(datasourceRequest.getTable(), '`');
                 break;
             case h2:
-                sql = bindQuery("SELECT COLUMN_NAME, DATA_TYPE, REMARKS, 0, 0 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = CURRENT_SCHEMA AND TABLE_NAME = %s", bindParams, datasourceRequest.getTable());
+                sql = bindQuery("SELECT COLUMN_NAME, DATA_TYPE, REMARKS, 0, 0 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = CURRENT_SCHEMA AND TABLE_NAME = %s ORDER BY ORDINAL_POSITION", bindParams, datasourceRequest.getTable());
                 break;
             default:
                 break;
@@ -2255,38 +2268,43 @@ public class CalciteProvider extends Provider {
         take();
         List<CoreDatasource> coreDatasources = coreDatasourceRepository.findAll().stream().filter(coreDatasource -> !Arrays.asList("folder", "API", "Excel", "ExcelRemote").contains(coreDatasource.getType())).collect(Collectors.toList());
         CoreDatasource engine = engineConfigManage.deEngine();
-        if (engine != null) {
-            coreDatasources.add(engine);
+
+        // 第一阶段：先同步初始化引擎连接池，保证其他数据源初始化时引擎已就绪。
+        if (engine != null && ProviderFactory.isCalciteDatasource(engine.getType())) {
+            DatasourceSchemaDTO engineSchema = toSchema(engine);
+            try {
+                initEngineSchema(engineSchema);
+            } catch (Exception e) {
+                LogUtil.error("Fail to init engine connection: " + e.getMessage(), e);
+            }
         }
 
+        // 第二阶段：其余内置 Calcite 数据源异步建池，不阻塞启动完成。
         for (CoreDatasource coreDatasource : coreDatasources) {
             // 插件 Provider 依赖请求许可上下文，启动线程只初始化内置 Calcite 数据源。
             if (!ProviderFactory.isCalciteDatasource(coreDatasource.getType())) {
                 continue;
             }
-            coreDatasource.setConfiguration((String) EncryptUtils.aesDecrypt(coreDatasource.getConfiguration()));
+            DatasourceSchemaDTO datasourceSchemaDTO = toSchema(coreDatasource);
             Map<Long, DatasourceSchemaDTO> dsMap = new HashMap<>();
-            DatasourceSchemaDTO datasourceSchemaDTO = new DatasourceSchemaDTO();
-            BeanUtils.copyBean(datasourceSchemaDTO, coreDatasource);
-            datasourceSchemaDTO.setSchemaAlias(String.format(SQLConstants.SCHEMA, datasourceSchemaDTO.getId()));
             dsMap.put(datasourceSchemaDTO.getId(), datasourceSchemaDTO);
-            if (engine != null && coreDatasource.getId().equals(engine.getId())) {
+            commonThreadPool.addTask(() -> {
                 try {
-                    initEngineSchema(datasourceSchemaDTO);
-                } catch (Exception e) {
-                    LogUtil.error("Fail to init engine connection: " + e.getMessage(), e);
+                    connection = initConnection(dsMap);
+                } catch (Exception ignore) {
                 }
-            } else {
-                commonThreadPool.addTask(() -> {
-                    try {
-                        connection = initConnection(dsMap);
-                    } catch (Exception ignore) {
-                    }
-                });
-            }
+            });
         }
         LogUtil.info("dsMap size..." + coreDatasources.size());
 
+    }
+
+    private DatasourceSchemaDTO toSchema(CoreDatasource coreDatasource) {
+        coreDatasource.setConfiguration((String) EncryptUtils.aesDecrypt(coreDatasource.getConfiguration()));
+        DatasourceSchemaDTO datasourceSchemaDTO = new DatasourceSchemaDTO();
+        BeanUtils.copyBean(datasourceSchemaDTO, coreDatasource);
+        datasourceSchemaDTO.setSchemaAlias(String.format(SQLConstants.SCHEMA, datasourceSchemaDTO.getId()));
+        return datasourceSchemaDTO;
     }
 
     private void initEngineSchema(DatasourceSchemaDTO datasourceSchemaDTO) throws Exception {
@@ -2406,7 +2424,40 @@ public class CalciteProvider extends Provider {
         return connection;
     }
 
-    /** Pin the configured pool so subsequent create/import/cleanup cannot switch engines with this alias. */
+    /** Repair a missing or stale engine pool only from the current persisted creation snapshot. */
+    public javax.sql.DataSource captureCreationEngineDataSource(DatasourceDTO expected) throws Exception {
+        String alias = String.format(SQLConstants.SCHEMA, expected.getId());
+        try (var access = new SchemaAccess()) {
+            access.acquire(sourceLock(alias).asWriteLock());
+            var configured = engineConfigManage.info();
+            if (!Objects.equals(expected.getId(), configured.getId())
+                    || !Objects.equals(expected.getType(), configured.getType())
+                    || !Objects.equals(expected.getConfiguration(), configured.getConfiguration())) {
+                throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT, "i18n_error_conflict");
+            }
+            var root = take().unwrap(CalciteConnection.class).getRootSchema();
+            var source = registeredSchema(root, alias);
+            if (source != null && source.unwrap(JdbcSchema.class).getDataSource() instanceof RegisteredPool pool
+                    && pool.matches(expected)) {
+                return pool;
+            }
+            var ds = new DatasourceSchemaDTO();
+            BeanUtils.copyBean(ds, expected);
+            ds.setSchemaAlias(alias);
+            // A previous tunnel belongs to the old pool configuration as well.
+            releaseCreatedTunnel(expected.getId(), Provider.getSessions().get(expected.getId()),
+                    Provider.getLPorts().get(expected.getId()));
+            try {
+                return replaceSchema(ds, root).getDataSource();
+            } catch (Exception | Error failure) {
+                releaseCreatedTunnel(expected.getId(), Provider.getSessions().get(expected.getId()),
+                        Provider.getLPorts().get(expected.getId()));
+                throw failure;
+            }
+        }
+    }
+
+    /** Pin the exact registered pool; callers holding an old snapshot must not silently switch engines. */
     public javax.sql.DataSource captureEngineDataSource(DatasourceDTO expected) throws SQLException {
         String alias = String.format(SQLConstants.SCHEMA, expected.getId());
         try (var access = new SchemaAccess()) {

@@ -21,6 +21,8 @@ export async function getPreviewSql(data) {
     body: JSON.stringify(data),
   });
   const body = await response.json();
-  if (!response.ok) throw new Error(body.msg);
+  if (!response.ok) {
+    throw Object.assign(new Error(body.msg), { response: { data: body, status: response.status } });
+  }
   return body;
 }

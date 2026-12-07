@@ -1,6 +1,6 @@
 # date types · DATE 至 DATETIME
 
-> 在 StarRocks 3.5 查询 date types 的参数、写法或返回值时读。
+> 在 StarRocks 3.5 核对日期类型 DATE 或 DATETIME 的取值范围时读。
 
 ### DATE
 

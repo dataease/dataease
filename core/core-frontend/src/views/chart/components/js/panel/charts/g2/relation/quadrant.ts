@@ -111,6 +111,8 @@ export class Quadrant extends G2ChartView {
   ]
   axisConfig: AxisConfig = {
     extColor: {
+      // 亮度绑定原始数值指标，不将该限制用于全部指标候选或其他轴
+      fieldFilter: { deTypes: [2, 3], excludeCount: true, errorMessage: 'chart.error_not_number' },
       name: `${t('chart.lightness')} / ${t('chart.quota')}`,
       type: 'q',
       limit: 1,

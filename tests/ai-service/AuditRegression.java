@@ -1,6 +1,7 @@
 package io.dataease.ai;
 
 import io.dataease.ai.audit.AiAuditManage;
+import io.dataease.ai.audit.AiAuditNames;
 import io.dataease.ai.configuration.AiConfigurationManage;
 import io.dataease.ai.dao.repository.CoreAiOrgPolicyRepository;
 import io.dataease.ai.engine.conversation.AiConversationManage;
@@ -9,16 +10,26 @@ import io.dataease.ai.engine.runtime.AiAdmission;
 import io.dataease.ai.engine.runtime.AiOutboundPolicy;
 import io.dataease.ai.engine.runtime.AiRuntimeManage;
 import io.dataease.ai.engine.runtime.AiTransport;
+import io.dataease.ai.engine.runtime.AiToolProtocol;
 import io.dataease.ai.security.credential.AiSecrets;
 import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.security.identity.AiDeploymentMode;
 import io.dataease.ai.server.AiConversationServer;
 import io.dataease.ai.support.AiErrors;
+import io.dataease.ai.tool.datasource.AiDatasourceTools;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import io.dataease.api.ai.config.AiConfigDtos.*;
 import io.dataease.api.ai.runtime.AiFeature;
+import io.dataease.api.ds.DatasourceApi;
+import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
+import io.dataease.api.permissions.org.api.OrgApi;
+import io.dataease.api.permissions.org.vo.MountedVO;
+import io.dataease.api.permissions.user.api.UserApi;
+import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
+import io.dataease.model.BusiNodeVO;
 import jakarta.persistence.*;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -31,6 +42,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 /** Real public dialogue/model HTTP and isolated audit observations; synthetic business resource. */
 public final class AuditRegression {
+    private static final long BATCH_NAME_BASE = 10000L;
+    private static final int BATCH_NAME_ROWS = 2205;
+    private record AuditScopeCheck(Set<Long> candidates, Object transaction) { }
+
     public static void run(AiConfigurationManage configuration, CoreAiOrgPolicyRepository policies, AiSecrets keys,
             AiAdmission admission, AiAccess access, EntityManager em, PlatformTransactionManager manager,
             JdbcTemplate jdbc, EntityManagerFactory factory) throws Exception {
@@ -47,7 +62,7 @@ public final class AuditRegression {
         var received = new java.util.concurrent.CountDownLatch(1);
         var allowResponse = new java.util.concurrent.CountDownLatch(1);
         server.createContext("/v1/chat/completions", exchange -> {
-            exchange.getRequestBody().readAllBytes(); sends.incrementAndGet();
+            var request = json.readTree(exchange.getRequestBody()); sends.incrementAndGet();
             if ("held-audit-write".equals(mode.get())) {
                 received.countDown();
                 waitFor(allowResponse);
@@ -58,8 +73,37 @@ public final class AuditRegression {
                 try { exchange.getResponseBody().write(body); } finally { exchange.close(); } return;
             }
             String body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"internal-process\",\"content\":\"audit-answer\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+            if ("tool".equals(mode.get())) {
+                var messages = request.path("messages");
+                if (!"tool".equals(messages.path(messages.size() - 1).path("role").asText())) {
+                    body = ToolConversationRegression.call("audit-tool-result", "read_synthetic", "{}") + "data: [DONE]\n\n";
+                }
+                body = body.replace("data: [DONE]", "data: {\"choices\":[],\"usage\":{\"total_tokens\":5}}\n\ndata: [DONE]");
+            }
             if ("partial".equals(mode.get())) body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"unfinished-private\"},\"finish_reason\":null}]}\n\n";
-            if ("usage".equals(mode.get())) body = body.replace("data: [DONE]", "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,\"total_tokens\":10}}\n\ndata: [DONE]");
+            if ("usage".equals(mode.get())) body = body.replace("data: [DONE]", """
+                    data: {"choices":[],"usage":{"prompt_tokens":0,"prompt_tokens_details":{"cached_tokens":0}}}
+
+                    data: {"choices":[],"usage":{"completion_tokens":3,"completion_tokens_details":{"reasoning_tokens":2}}}
+
+                    data: {"choices":[],"usage":{"total_tokens":3,"completion_tokens_details":{"audio_tokens":0}}}
+
+                    data: {"choices":[],"usage":{"prompt_tokens":null}}
+
+                    data: {"choices":[],"usage":{}}
+
+                    data: [DONE]""");
+            if ("usage-extra".equals(mode.get())) body = body.replace("data: [DONE]",
+                    "data: {\"choices\":[],\"usage\":{\"vendor\":\"synthetic-audit-secret\"}}\n\ndata: [DONE]");
+            if ("usage-large".equals(mode.get())) body = body.replace("data: [DONE]",
+                    "data: {\"choices\":[],\"usage\":{\"total_tokens\":7,\"vendor\":\"" + "x".repeat(4000) + "\"}}\n\ndata: [DONE]");
+            if ("oversized".equals(mode.get())) {
+                byte[] error = ("{\"error\":{\"message\":\"" + "x".repeat(AiAuditManage.MAX_BODY) + "\"}}").getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(400, error.length);
+                try { exchange.getResponseBody().write(error); } finally { exchange.close(); }
+                return;
+            }
             if ("slow".equals(mode.get())) body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"cancelled-partial\"},\"finish_reason\":null}]}\n\n";
             if ("echo".equals(mode.get())) body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello synthetic-audit-\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"secret goodbye\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
             if ("invalid-json".equals(mode.get())) body = "{\"unexpected\":\"invalid-private-payload synthetic-audit-secret\"}";
@@ -86,6 +130,12 @@ public final class AuditRegression {
                 public List<Resource> resources() { return List.of(new Resource("11", "Synthetic")); }
                 public Context resolve(String id, String sql) { return new Context(id, "Synthetic", "v1", "trusted-context:" + sql); }
                 public void authorize(Context context) { }
+                public List<AiToolProtocol.Definition> tools() {
+                    return List.of(new AiToolProtocol.Definition("read_synthetic", "Read a synthetic business result", Map.of()));
+                }
+                public String execute(Context context, String name, Map<String, String> arguments) {
+                    return "{\"status\":\"INVALID\",\"code\":\"audit-invalid-input\"}";
+                }
             };
             var beans = new StaticListableBeanFactory(); beans.addBean("scene", scene);
             beans.addBean("nativeAudit", new AiFeature() {
@@ -96,10 +146,42 @@ public final class AuditRegression {
             var conversations = new AiConversationManage(beans.getBeanProvider(AiConversationScene.class), beans.getBeanProvider(AiRuntimeManage.class), access);
             beans.addBean("conversation", conversations);
             var decision = new java.util.concurrent.atomic.AtomicReference<Boolean>(true);
+            var readRevoked = new java.util.concurrent.atomic.AtomicBoolean();
             var checkedTarget = new java.util.concurrent.atomic.AtomicReference<Long>();
+            var restriction = new java.util.concurrent.atomic.AtomicReference<Set<Long>>();
+            var checkedScopes = new ArrayList<AuditScopeCheck>();
+            var afterScope = new java.util.concurrent.atomic.AtomicReference<Runnable>();
             var auth = (io.dataease.api.permissions.auth.api.InteractiveAuthApi) java.lang.reflect.Proxy.newProxyInstance(AuditRegression.class.getClassLoader(),
                     new Class[]{io.dataease.api.permissions.auth.api.InteractiveAuthApi.class}, (proxy, method, args) -> {
-                        if (method.getName().equals("checkAiAuditAccess")) { checkedTarget.set((Long) args[3]); return decision.get(); }
+                        if (method.getName().equals("aiAuditOrganizations")) {
+                            var candidates = new HashSet<Long>();
+                            var allowed = new HashSet<Long>();
+                            for (var scope : (Set<?>) args[3]) {
+                                Long target = (Long) scope;
+                                candidates.add(target);
+                                if (restriction.get() != null && target != null ? restriction.get().contains(target) : decision.get()) {
+                                    allowed.add(target);
+                                }
+                            }
+                            checkedScopes.add(new AuditScopeCheck(candidates,
+                                    org.springframework.transaction.support.TransactionSynchronizationManager.getResource(factory)));
+                            var revoke = afterScope.getAndSet(null);
+                            if (revoke != null) revoke.run();
+                            return allowed;
+                        }
+                        if (method.getName().equals("checkAiAuditAccess")) {
+                            Long target = (Long) args[3];
+                            checkedTarget.set(target);
+                            return restriction.get() != null && target != null ? restriction.get().contains(target) : decision.get();
+                        }
+                        if (method.getName().equals("checkAuth")) {
+                            var request = (BusiPerCheckDTO) args[0];
+                            if (readRevoked.get() && request.getId().equals(11L)) {
+                                throw new DEException(50001, "Legacy resource authorization error").causedBy(
+                                        DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden"));
+                            }
+                            return null;
+                        }
                         if (method.isDefault()) return java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, args);
                         return null;
                     });
@@ -132,11 +214,18 @@ public final class AuditRegression {
                     return super.readTree(payload);
                 }
             };
-            var audit = new AiAuditManage(em, auditManager, auditAccess, auditJson);
+            var audit = new AiAuditManage(em, auditManager, auditAccess, auditJson, auditNames(auditAccess, authorization));
             var migration = new io.dataease.listener.sql.AiAuditInit(jdbc, factory, em, manager); migration.execute(); migration.execute();
+            var tasks = new io.dataease.ai.engine.task.AiTaskManage(em, manager,
+                    beans.getBeanProvider(AiConversationScene.class), beans.getBeanProvider(AiRuntimeManage.class), access, json);
+            beans.addBean("tasks", tasks);
             var runtime = new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), configuration, policies, keys, transport, json, access, audit);
             beans.addBean("runtime", runtime);
-            var mvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(conversations), new io.dataease.ai.server.AiAuditServer(audit), new io.dataease.ai.server.AiConfigurationServer(configuration,null)).build();
+            var mvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(conversations),
+                            new io.dataease.ai.server.AiAuditServer(audit), new io.dataease.ai.server.AiConfigurationServer(configuration, null),
+                            new io.dataease.ai.server.AiTaskServer(tasks))
+                    .setControllerAdvice(new io.dataease.exception.GlobalExceptionHandler())
+                    .addFilters(new io.dataease.filter.RequestIdFilter(), new io.dataease.ai.audit.AiDiagnosticRequest()).build();
             var retention = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
             retention.put("expectedVersion",retention.path("rowVersion").asLong()); retention.putObject("retention").put("auditDays",45).put("deliveryDays",7);
             if (mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(retention))).andReturn().getResponse().getStatus() != 200) throw new AssertionError("configured audit retention through public settings API");
@@ -237,6 +326,17 @@ public final class AuditRegression {
             if (!"sql:11@v1".equals(evidence.path("resourceReference").asText())) throw new AssertionError("audit preserves actual authorized business resource, not a session lookup key");
             if (!evidence.path("taskId").equals(response.path("taskId")) || !evidence.path("attemptId").equals(response.path("attemptId"))
                     || evidence.path("entries").size() != 1 || !evidence.path("entries").get(0).path("usageJson").isNull()) throw new AssertionError("trusted attempt coordinates and unknown provider usage");
+            var list = mvc.perform(get("/ai/audit")).andReturn().getResponse();
+            if (list.getStatus() != 200) throw new AssertionError("Administrator can browse recent AI audit executions through HTTP");
+            var pageOfExecutions = json.readTree(list.getContentAsString());
+            if (!pageOfExecutions.path("items").findValuesAsText("executionId").contains(execution)
+                    || pageOfExecutions.toString().contains("audit-question"))
+                throw new AssertionError("Recent audit list must contain the actual attempt without request evidence: " + pageOfExecutions);
+            assertDiagnosticMatch(mvc, json, execution, execution);
+            var summary = json.readTree(mvc.perform(get("/ai/audit/" + execution + "/summary")).andReturn().getResponse().getContentAsString());
+            if (!execution.equals(summary.path("executionId").asText()) || !"COMPLETED".equals(summary.path("status").asText())
+                    || !"sql:11@v1".equals(summary.path("resourceReference").asText()) || !summary.path("entries").isMissingNode())
+                throw new AssertionError("Execution summary contains contextual metadata without body evidence: " + summary);
             mvc.perform(delete("/ai/conversations/" + response.path("sessionId").asText()));
             if (mvc.perform(get("/ai/audit/" + execution)).andReturn().getResponse().getStatus() != 200) throw new AssertionError("closing a chat preserves audit without recovering chat");
             var off = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
@@ -244,13 +344,29 @@ public final class AuditRegression {
             off.put("impactToken", json.readTree(mvc.perform(get("/ai/settings/impact").param("defaultModelId", off.path("defaultModelId").asText()).param("enabled", "false")).andReturn().getResponse().getContentAsString()).path("token").asText());
             if (mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(off))).andReturn().getResponse().getStatus() != 200) throw new AssertionError("public AI shutdown accepted");
             if (mvc.perform(get("/ai/audit/" + execution)).andReturn().getResponse().getStatus() != 200) throw new AssertionError("AI shutdown must preserve independent authorized administrator audit detail");
+            var disabledList = json.readTree(mvc.perform(get("/ai/audit")).andReturn().getResponse().getContentAsString());
+            if (!disabledList.path("items").findValuesAsText("executionId").contains(execution)
+                    || mvc.perform(get("/ai/audit/" + execution + "/summary")).andReturn().getResponse().getStatus() != 200)
+                throw new AssertionError("AI shutdown must preserve authorized list and summary");
             var on = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
             on.put("expectedVersion", on.path("rowVersion").asLong()); on.put("enabled", true);
             if (mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(on))).andReturn().getResponse().getStatus() != 200) throw new AssertionError("public AI reopen accepted");
 
             mode.set("partial");
-            var partial = json.readTree(mvc.perform(post("/ai/conversations/capabilities/sql.assist").contentType("application/json")
-                    .content("{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"audit-partial\",\"sql\":\"select 1\",\"text\":\"partial-question\"}")).andReturn().getResponse().getContentAsString());
+            var prefixed = MockMvcBuilders.standaloneSetup(new AiConversationServer(conversations))
+                    .setCustomHandlerMapping(() -> {
+                        var mapping = new org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping();
+                        mapping.setPathPrefixes(Map.of("/de2api", type -> true));
+                        return mapping;
+                    })
+                    .addFilters(new io.dataease.filter.RequestIdFilter(), new io.dataease.ai.audit.AiDiagnosticRequest()).build();
+            String suppliedId = "1234567890abcdef1234567890abcdef";
+            var partialResponse = prefixed.perform(post("/de2api/ai/conversations/capabilities/sql.assist")
+                    .header("X-DE-Request-ID", suppliedId).contentType("application/json")
+                    .content("{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"audit-partial\",\"sql\":\"select 1\",\"text\":\"partial-question\"}")).andReturn().getResponse();
+            var partial = json.readTree(partialResponse.getContentAsString());
+            String diagnosticId = partialResponse.getHeader("X-DE-Request-ID");
+            requireIssuedId(diagnosticId, suppliedId);
             String partialId = partial.path("executionId").asText();
             for (int index = 0; index < 200; index++) {
                 var progress = json.readTree(mvc.perform(get("/ai/conversations/" + partial.path("sessionId").asText() + "/executions/" + partialId + "/events").param("after", "0")).andReturn().getResponse().getContentAsString());
@@ -263,18 +379,82 @@ public final class AuditRegression {
                 if (index == 199) throw new AssertionError("failed partial audit never completed");
                 Thread.sleep(20);
             }
+            assertDiagnosticMatch(mvc, json, partialId, partialId);
+            assertDiagnosticMatch(mvc, json, diagnosticId, partialId);
+            assertDiagnosticMatch(mvc, json, suppliedId, null);
             decision.set(null); denied(mvc, "/ai/audit/" + execution);
             decision.set(false); denied(mvc, "/ai/audit/" + execution);
+            assertDiagnosticMatch(mvc, json, diagnosticId, null);
             decision.set(true);
             if (checkedTarget.get() != null) throw new AssertionError("audit authorization uses persisted global scope");
-            failures.set(1); mode.set("normal");
+            mode.set("normal");
+            String manualRetryPath = "/ai/conversations/" + partial.path("sessionId").asText() + "/executions/" + partialId + "/retry";
+            byte[] manualRetryBody = json.writeValueAsBytes(Map.of("retryKey", "audit-manual-retry", "expectedAttemptId", partial.path("attemptId").asText()));
+            var retriedResponse = mvc.perform(post(manualRetryPath).contentType("application/json").content(manualRetryBody))
+                    .andReturn().getResponse();
+            var replayResponse = mvc.perform(post(manualRetryPath).contentType("application/json").content(manualRetryBody))
+                    .andReturn().getResponse();
+            var repeated = json.readTree(retriedResponse.getContentAsString());
+            var replay = json.readTree(replayResponse.getContentAsString());
+            String retryDiagnosticId = retriedResponse.getHeader("X-DE-Request-ID");
+            requireIssuedId(retryDiagnosticId, diagnosticId);
+            var refused = mvc.perform(post(manualRetryPath).header("X-DE-Request-ID", diagnosticId)
+                    .header("X-DE-Error-Contract", "2").contentType("application/json")
+                    .content(json.writeValueAsBytes(Map.of("retryKey", "audit-stale-retry", "expectedAttemptId", partial.path("attemptId").asText()))))
+                    .andReturn().getResponse();
+            String refusedId = refused.getHeader("X-DE-Request-ID");
+            requireIssuedId(refusedId, diagnosticId);
+            if (refused.getStatus() != 409 || !refusedId.equals(json.readTree(refused.getContentAsString()).path("requestId").asText()))
+                throw new AssertionError("A rejected retry echoes the server-issued request ID through the public error contract");
+            await(mvc, json, repeated, "COMPLETED");
+            var attemptIds = json.readTree(mvc.perform(get("/ai/audit")).andReturn().getResponse().getContentAsString()).path("items").findValuesAsText("executionId");
+            String repeatedId = repeated.path("executionId").asText();
+            if (partialId.equals(repeatedId) || !repeated.path("executionId").equals(replay.path("executionId"))
+                    || Collections.frequency(attemptIds, partialId) != 1 || Collections.frequency(attemptIds, repeatedId) != 1)
+                throw new AssertionError("Manual retry adds one audit row and idempotent replay preserves its execution");
+            assertDiagnosticMatch(mvc, json, retryDiagnosticId, repeatedId);
+            assertDiagnosticMatch(mvc, json, replayResponse.getHeader("X-DE-Request-ID"), repeatedId);
+            assertDiagnosticMatch(mvc, json, refusedId, null);
+            assertDiagnosticMatch(mvc, json, diagnosticId, partialId);
+            var taskMatches = json.readTree(mvc.perform(get("/ai/audit/lookup").param("number", partial.path("taskId").asText()))
+                    .andReturn().getResponse().getContentAsString());
+            if (!taskMatches.findValuesAsText("executionId").equals(List.of(repeatedId, partialId)))
+                throw new AssertionError("Foreground task ID must locate both trusted attempts in retry order");
+            System.out.println("PASS AI audit resolves a failed assistant execution and successful manual retry, including replay, and never maps a refused retry to its source");
+
+            failures.set(1); mode.set("tool");
             var retry = invoke(mvc, json, "audit-retry"); await(mvc, json, retry, "COMPLETED");
             var retried = json.readTree(mvc.perform(get("/ai/audit/" + retry.path("executionId").asText())).andReturn().getResponse().getContentAsString());
-            if (retried.path("entries").size() != 2 || !retried.path("entries").get(0).path("responseBody").asText().contains("retry-failure-body"))
+            if (retried.path("entries").size() != 4 || !retried.path("entries").get(0).path("responseBody").asText().contains("retry-failure-body"))
                 throw new AssertionError("each real technical resend preserves its intermediate upstream failure body");
             var first = retried.path("entries").get(0); var second = retried.path("entries").get(1);
             if (!first.path("stepId").equals(second.path("stepId")) || !first.path("id").equals(second.path("previousEntryId")) || retried.toString().contains("synthetic-audit-secret"))
                 throw new AssertionError("technical sends share the logical step, predecessor and credential redaction");
+            String retryPath = "/ai/audit/" + retry.path("executionId").asText();
+            var retrySteps = json.readTree(mvc.perform(get(retryPath + "/entries")).andReturn().getResponse().getContentAsString());
+            if (retrySteps.path("total").asInt() != 4 || !"MODEL".equals(retrySteps.at("/items/0/kind").asText())
+                    || !"provider_unavailable".equals(retrySteps.at("/items/0/errorCode").asText())
+                    || !retrySteps.at("/items/0/id").equals(retrySteps.at("/items/1/previousEntryId"))
+                    || !"provider_unavailable".equals(retrySteps.at("/items/1/recoveryReason").asText())
+                    || !"TOOL".equals(retrySteps.at("/items/2/kind").asText())
+                    || !"read_synthetic".equals(retrySteps.at("/items/2/toolName").asText())
+                    || !retrySteps.at("/items/2/validationFailed").asBoolean()
+                    || !"MODEL".equals(retrySteps.at("/items/3/kind").asText())
+                    || retrySteps.toString().contains("requestBody") || retrySteps.toString().contains("responseBody"))
+                throw new AssertionError("entries metadata must order actual model, retry and validation calls: " + retrySteps);
+            var toolBodies = json.readTree(mvc.perform(get(retryPath + "/entries/" + retrySteps.at("/items/2/id").asText())).andReturn().getResponse().getContentAsString());
+            var legacyTool = retried.at("/entries/2");
+            if (!toolBodies.path("requestBody").equals(legacyTool.path("requestBody"))
+                    || !toolBodies.path("responseBody").equals(legacyTool.path("responseBody"))
+                    || !toolBodies.path("responseBody").asText().contains("audit-invalid-input"))
+                throw new AssertionError("lazy tool evidence must be identical to retained evidence");
+            var retrySummary = json.readTree(mvc.perform(get(retryPath + "/summary")).andReturn().getResponse().getContentAsString());
+            if (retrySummary.path("durationMillis").asLong(-1) != retrySummary.path("finishedAt").asLong() - retrySummary.path("startedAt").asLong()
+                    || !"PARTIAL".equals(retrySummary.at("/tokenUsage/coverage").asText())
+                    || retrySummary.at("/tokenUsage/totalTokens").asLong(-1) != 10
+                    || retrySummary.at("/tokenUsage/modelRequests").asInt(-1) != 3)
+                throw new AssertionError("usage must aggregate actual reports and preserve failed attempts with unknown use: " + retrySummary);
+
             mode.set("echo");
             var echo = invoke(mvc, json, "audit-echo"); await(mvc, json, echo, "COMPLETED");
             var echoEvidence = json.readTree(mvc.perform(get("/ai/audit/" + echo.path("executionId").asText())).andReturn().getResponse().getContentAsString());
@@ -300,12 +480,72 @@ public final class AuditRegression {
             if (!capturedCancel) throw new AssertionError("cancelled request audit never finished");
             mode.set("usage");
             var measured = invoke(mvc, json, "audit-usage"); await(mvc, json, measured, "COMPLETED");
-            var measuredAudit = json.readTree(mvc.perform(get("/ai/audit/" + measured.path("executionId").asText())).andReturn().getResponse().getContentAsString());
-            if (json.readTree(measuredAudit.path("entries").get(0).path("usageJson").asText()).path("total_tokens").asInt() != 10) throw new AssertionError("only actual provider usage is recorded");
+            String measuredPath = "/ai/audit/" + measured.path("executionId").asText();
+            var measuredAudit = json.readTree(mvc.perform(get(measuredPath)).andReturn().getResponse().getContentAsString());
+            var reported = json.readTree(measuredAudit.path("entries").get(0).path("usageJson").asText());
+            if (reported.at("/prompt_tokens").asInt(-1) != 0 || reported.at("/completion_tokens").asInt(-1) != 3
+                    || reported.at("/total_tokens").asInt(-1) != 3
+                    || reported.at("/prompt_tokens_details/cached_tokens").asInt(-1) != 0
+                    || reported.at("/completion_tokens_details/reasoning_tokens").asInt(-1) != 2
+                    || reported.at("/completion_tokens_details/audio_tokens").asInt(-1) != 0)
+                throw new AssertionError("actual usage across provider frames, including zero, must survive later empty reports: " + reported);
+            var measuredEntry = json.readTree(mvc.perform(get(measuredPath + "/entries/" + measuredAudit.at("/entries/0/id").asText()))
+                    .andReturn().getResponse().getContentAsString());
+            if (!reported.equals(json.readTree(measuredEntry.path("usageJson").asText())))
+                throw new AssertionError("legacy detail and lazy evidence must preserve the same provider breakdown");
+            var measuredSummary = json.readTree(mvc.perform(get("/ai/audit/" + measured.path("executionId").asText() + "/summary")).andReturn().getResponse().getContentAsString());
+            if (!"COMPLETE".equals(measuredSummary.at("/tokenUsage/coverage").asText()) || measuredSummary.at("/tokenUsage/totalTokens").asLong(-1) != 3)
+                throw new AssertionError("complete usage reflects actual provider total");
+            var measuredLookup = json.readTree(mvc.perform(get("/ai/audit/lookup").param("number", measured.path("executionId").asText()))
+                    .andReturn().getResponse().getContentAsString());
+            if (measuredLookup.size() != 1 || !measuredSummary.path("tokenUsage").equals(measuredLookup.at("/0/tokenUsage")))
+                throw new AssertionError("diagnostic lookup and execution summary expose the same retained usage");
+            var completed = json.readTree(mvc.perform(get("/ai/audit").param("status", "COMPLETED").param("pageSize", "100"))
+                    .andReturn().getResponse().getContentAsString());
+            boolean listedUsage = false;
+            for (var item : completed.path("items")) {
+                if (measured.path("executionId").equals(item.path("executionId"))) {
+                    listedUsage = measuredSummary.path("tokenUsage").equals(item.path("tokenUsage"));
+                }
+            }
+            if (!listedUsage) throw new AssertionError("the filtered audit list must retain actual provider usage");
+            mode.set("usage-extra");
+            var extra = invoke(mvc, json, "audit-usage-extra"); await(mvc, json, extra, "COMPLETED");
+            String extraPath = "/ai/audit/" + extra.path("executionId").asText();
+            var extraAudit = json.readTree(mvc.perform(get(extraPath)).andReturn().getResponse().getContentAsString());
+            var extraSummary = json.readTree(mvc.perform(get(extraPath + "/summary")).andReturn().getResponse().getContentAsString());
+            if (!"[SYSTEM_SECRET_REDACTED]".equals(json.readTree(extraAudit.at("/entries/0/usageJson").asText()).path("vendor").asText())
+                    || !"UNKNOWN".equals(extraSummary.at("/tokenUsage/coverage").asText()))
+                throw new AssertionError("extension-only usage must retain cleaned evidence without inventing a token count");
+            mode.set("usage-large");
+            var large = invoke(mvc, json, "audit-usage-large"); await(mvc, json, large, "COMPLETED");
+            var largeAudit = json.readTree(mvc.perform(get("/ai/audit/" + large.path("executionId").asText())).andReturn().getResponse().getContentAsString());
+            if (json.readTree(largeAudit.at("/entries/0/usageJson").asText()).path("total_tokens").asInt(-1) != 7)
+                throw new AssertionError("provider metadata exceeding the usage column limit must preserve reported counts");
+            mode.set("oversized");
+            var oversized = invoke(mvc, json, "audit-oversized"); await(mvc, json, oversized, "FAILED");
+            String oversizedPath = "/ai/audit/" + oversized.path("executionId").asText() + "/entries";
+            var truncated = json.readTree(mvc.perform(get(oversizedPath)).andReturn().getResponse().getContentAsString()).at("/items/0");
+            if (!truncated.path("captureTruncated").asBoolean() || !truncated.path("incomplete").asBoolean()
+                    || !"FAILED".equals(truncated.path("status").asText()) || !"provider_rejected".equals(truncated.path("errorCode").asText()))
+                throw new AssertionError("transport truncation must be distinct from the provider failure: " + truncated);
             mode.set("invalid-json");
             var invalid = invoke(mvc, json, "audit-invalid-protocol"); await(mvc, json, invalid, "FAILED");
             var invalidAudit = json.readTree(mvc.perform(get("/ai/audit/" + invalid.path("executionId").asText())).andReturn().getResponse().getContentAsString());
             if (!invalidAudit.toString().contains("invalid-private-payload") || invalidAudit.toString().contains("synthetic-audit-secret")) throw new AssertionError("invalid upstream protocol body is preserved safely as incomplete evidence");
+
+            verifySynchronousDiagnostic(mvc, json);
+            verifyAuditPage(mvc, json, jdbc, decision, restriction, readRevoked);
+            verifyLargeNameFilters(mvc, json, jdbc, restriction);
+            verifyBulkAuditScope(mvc, json, jdbc, restriction, checkedScopes, afterScope);
+            verifyExpiryDuringRead(mvc, json, jdbc, checkedScopes, afterScope);
+            verifyEvidencePages(mvc, json, jdbc, restriction);
+            try {
+                verifyBackgroundDiagnostics(mvc, json, mode, tasks, jdbc,
+                        new io.dataease.ai.retention.AiRetentionCleanup(em, manager));
+            } finally {
+                tasks.destroy();
+            }
             mode.set("normal");
             jdbc.execute("drop table core_ai_audit_entry");
             var degraded = invoke(mvc, json, "audit-degraded"); await(mvc, json, degraded, "COMPLETED");
@@ -323,6 +563,366 @@ public final class AuditRegression {
             audit.close();
             System.out.println("PASS AI public HTTP actual execution input/output, unknown usage, partial failure and persistent audit after chat close");
         } finally { releasePartial.countDown(); transport.close(); server.stop(0); }
+    }
+    private static void verifyEvidencePages(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json, JdbcTemplate jdbc,
+            java.util.concurrent.atomic.AtomicReference<Set<Long>> restriction) throws Exception {
+        long now = System.currentTimeMillis();
+        insertExecution(jdbc, "audit-many-steps", 29L, now - 2000, now + 60_000);
+        jdbc.update("update core_ai_audit_execution set last_sequence=107,gap_count=1,started_at=null where id='audit-many-steps'");
+        for (int sequence = 1; sequence <= 107; sequence++) {
+            if (sequence == 103) continue;
+            jdbc.update("insert into core_ai_audit_entry (id,execution_id,sequence,kind,request_body,response_body,usage_json) values (?,'audit-many-steps',?,'MODEL','request-evidence','response-evidence',?)",
+                    70000L + sequence, sequence, sequence == 101 ? "{\"total_tokens\":2}" : null);
+        }
+        restriction.set(Set.of(29L));
+        String path = "/ai/audit/audit-many-steps";
+        for (int page = 1; page <= 2; page++) {
+            var result = json.readTree(mvc.perform(get(path + "/entries").param("page", String.valueOf(page)).param("pageSize", "100"))
+                    .andReturn().getResponse().getContentAsString());
+            if (result.path("total").asLong() != 106 || result.path("missingEntries").asLong() != 1
+                    || result.at("/items/0/sequence").asInt(-1) != (page == 1 ? 1 : 101)
+                    || result.path("items").size() != (page == 1 ? 100 : 6)
+                    || result.toString().contains("response-evidence"))
+                throw new AssertionError("retained entries after the old 100-entry limit must remain pageable without bodies: " + result);
+        }
+        var summary = json.readTree(mvc.perform(get(path + "/summary")).andReturn().getResponse().getContentAsString());
+        if (!summary.path("durationMillis").isNull() || !"PARTIAL".equals(summary.at("/tokenUsage/coverage").asText())
+                || summary.at("/tokenUsage/totalTokens").asLong(-1) != 2 || summary.at("/tokenUsage/modelRequests").asLong(-1) != 106)
+            throw new AssertionError("execution token usage covers all pages and duration needs both timestamps: " + summary);
+        String last = path + "/entries/70107";
+        var body = json.readTree(mvc.perform(get(last)).andReturn().getResponse().getContentAsString());
+        if (!"response-evidence".equals(body.path("responseBody").asText()))
+            throw new AssertionError("last retained body remains readable beyond the first 100");
+        denied(mvc, path + "/entries/70103");
+        denied(mvc, "/ai/audit/audit-page-a/entries/70107");
+        restriction.set(Set.of());
+        denied(mvc, path + "/entries");
+        denied(mvc, last);
+        restriction.set(Set.of(29L));
+        jdbc.update("update core_ai_audit_execution set retention_expires_at=? where id='audit-many-steps'", now - 1);
+        denied(mvc, path + "/entries");
+        denied(mvc, last);
+        restriction.set(null);
+        System.out.println("PASS real model, retry and tool evidence; 106 paged steps, exact lazy bodies, aggregate usage, expiration and revocation through HTTP");
+    }
+    private static void verifyAuditPage(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json, JdbcTemplate jdbc,
+            java.util.concurrent.atomic.AtomicReference<Boolean> decision,
+            java.util.concurrent.atomic.AtomicReference<Set<Long>> restriction,
+            java.util.concurrent.atomic.AtomicBoolean readRevoked) throws Exception {
+        long now = System.currentTimeMillis();
+        long old = now - java.time.Duration.ofDays(14).toMillis();
+        long expires = now + 60_000;
+        insertExecution(jdbc, "audit-page-a", 29L, old, expires);
+        insertExecution(jdbc, "audit-page-b", 29L, old, expires);
+        insertExecution(jdbc, "audit-page-other", 30L, old, expires);
+        insertExecution(jdbc, "audit-page-expired", 29L, old, now - 1);
+        jdbc.update("update core_ai_audit_execution set actor_id=101, finished_at=finished_at+1, feature='development-assistant', resource_reference='sql:11@v1', model_id=9007199254740993, model_identifier='historical-model' where id='audit-page-a'");
+        jdbc.update("update core_ai_audit_execution set actor_id=102, feature='development-assistant', resource_reference='sql:110@v1', model_id=9007199254740993, model_identifier='historical-model' where id='audit-page-b'");
+        jdbc.update("update core_ai_audit_execution set actor_id=103, feature='development-assistant', resource_reference='sql:12@v1', model_id=9007199254740994, model_identifier='out-of-scope-model' where id in ('audit-page-other','audit-page-expired')");
+        restriction.set(Set.of(29L));
+        var filtered = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(old))
+                .param("startedBefore", String.valueOf(old + 1)).param("organizationId", "29")
+                .param("feature", "sql").param("status", "COMPLETED").param("modelId", "9007199254740993")
+                .param("resourceId", "11")).andReturn().getResponse().getContentAsString());
+        if (filtered.path("total").asLong(-1) != 1 || !"audit-page-a".equals(filtered.at("/items/0/executionId").asText())
+                || !"11".equals(filtered.at("/items/0/resourceId").asText())
+                || !filtered.at("/options/models").findValuesAsText("id").equals(List.of("9007199254740993")))
+            throw new AssertionError("Combined audit filters must match exact selected resource ID and expose only in-scope, retained models: " + filtered);
+        var named = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(old))
+                .param("startedBefore", String.valueOf(old + 1)).param("actorName", "TIONS %")
+                .param("actorAccount", "ICE.OP").param("resourceName", "ER _ LED")).andReturn().getResponse().getContentAsString());
+        if (named.path("total").asLong(-1) != 1 || !"audit-page-a".equals(named.at("/items/0/executionId").asText())
+                || !"Operations % Primary".equals(named.at("/items/0/actorName").asText())
+                || !"alice.ops".equals(named.at("/items/0/actorAccount").asText())
+                || !"Operations workspace".equals(named.at("/items/0/organizationName").asText())
+                || !"Order _ ledger".equals(named.at("/items/0/resourceName").asText()))
+            throw new AssertionError("Current visible names and account match literal, case-insensitive substrings: " + named);
+        readRevoked.set(true);
+        var hiddenName = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(old))
+                .param("startedBefore", String.valueOf(old + 1)).param("resourceName", "ER _ LED"))
+                .andReturn().getResponse().getContentAsString());
+        var byId = json.readTree(mvc.perform(get("/ai/audit/audit-page-a/summary")).andReturn().getResponse().getContentAsString());
+        var byLookup = json.readTree(mvc.perform(get("/ai/audit/lookup").param("number", "audit-page-a"))
+                .andReturn().getResponse().getContentAsString());
+        if (hiddenName.path("total").asLong(-1) != 0 || !byId.path("resourceName").isNull()
+                || !"11".equals(byId.path("resourceId").asText()) || !byId.equals(byLookup.at("/0")))
+            throw new AssertionError("Revoked datasource name must stop matching and fall back to the recorded ID: " + byId);
+        readRevoked.set(false);
+        var longest = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(old))
+                .param("startedBefore", String.valueOf(old + 1)).param("sortBy", "duration")
+                .param("sortDirection", "desc").param("pageSize", "1")).andReturn().getResponse().getContentAsString());
+        if (!"audit-page-a".equals(longest.at("/items/0/executionId").asText())) {
+            throw new AssertionError("Duration sorting precedes the stable timestamp and ID tie-breakers: " + longest);
+        }
+        var recent = json.readTree(mvc.perform(get("/ai/audit")).andReturn().getResponse().getContentAsString());
+        if (recent.path("items").findValuesAsText("executionId").stream().anyMatch(id -> id.startsWith("audit-page-")))
+            throw new AssertionError("Default week includes an older execution: " + recent);
+
+        assertDiagnosticMatch(mvc, json, "audit-page-a", "audit-page-a");
+        assertDiagnosticMatch(mvc, json, "audit-page", null);
+        assertDiagnosticMatch(mvc, json, "audit-page-other", null);
+        assertDiagnosticMatch(mvc, json, "audit-page-expired", null);
+        assertDiagnosticMatch(mvc, json, "audit-page-unknown", null);
+
+        for (int page = 1; page <= 2; page++) {
+            var response = mvc.perform(get("/ai/audit").param("page", String.valueOf(page)).param("pageSize", "1")
+                    .param("startedFrom", String.valueOf(old)).param("startedBefore", String.valueOf(old + 1))).andReturn().getResponse();
+            var result = json.readTree(response.getContentAsString());
+            String expected = page == 1 ? "audit-page-b" : "audit-page-a";
+            if (result.path("total").asLong(-1) != 2 || !expected.equals(result.at("/items/0/executionId").asText()))
+                throw new AssertionError("Pagination must use stable order and count only authorized, retained items: " + result);
+        }
+        denied(mvc, "/ai/audit/audit-page-other/summary");
+        denied(mvc, "/ai/audit/audit-page-expired/summary");
+        restriction.set(Set.of());
+        denied(mvc, "/ai/audit/audit-page-a/summary");
+        assertDiagnosticMatch(mvc, json, "audit-page-a", null);
+        var revoked = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(old))
+                .param("startedBefore", String.valueOf(old + 1))).andReturn().getResponse().getContentAsString());
+        if (revoked.path("total").asLong(-1) != 0 || !revoked.path("items").isEmpty()
+                || !revoked.at("/options/organizations").isArray() || !revoked.at("/options/organizations").isEmpty()
+                || !revoked.at("/options/models").isEmpty())
+            throw new AssertionError("Revoked organization must disappear from results and total: " + revoked);
+        decision.set(false);
+        denied(mvc, "/ai/audit");
+        decision.set(true);
+        restriction.set(null);
+        System.out.println("PASS AI audit dates, stable pagination, scope, revocation and retention through HTTP");
+    }
+
+    private static void verifyExpiryDuringRead(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
+            JdbcTemplate jdbc, List<AuditScopeCheck> checkedScopes,
+            java.util.concurrent.atomic.AtomicReference<Runnable> afterScope) throws Exception {
+        long now = System.currentTimeMillis();
+        long start = now - java.time.Duration.ofDays(21).toMillis();
+        long expiry = now + 500;
+        insertExecution(jdbc, "expiry-visible", 29L, start + 1, now + 60_000);
+        insertExecution(jdbc, "expiry-off-page", 30L, start, expiry);
+        checkedScopes.clear();
+        // Cross the deadline in the final scope check, after counting the off-page row.
+        afterScope.set(() -> afterScope.set(() -> {
+            while (System.currentTimeMillis() < expiry) java.util.concurrent.locks.LockSupport.parkUntil(expiry);
+        }));
+        var page = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(start))
+                .param("startedBefore", String.valueOf(start + 2)).param("pageSize", "1"))
+                .andReturn().getResponse().getContentAsString());
+        if (!checkedScopes.getFirst().candidates().contains(30L) || page.path("total").asLong() != 1
+                || !"expiry-visible".equals(page.at("/items/0/executionId").asText())
+                || !page.at("/options/organizations").findValuesAsText("id").equals(List.of("29"))) {
+            throw new AssertionError("An off-page expiry must refresh the total and filter options together: " + page);
+        }
+        System.out.println("PASS AI audit list rebuilds totals and options when retention expires during the read");
+    }
+
+    private static void verifyBulkAuditScope(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
+            JdbcTemplate jdbc, java.util.concurrent.atomic.AtomicReference<Set<Long>> restriction,
+            List<AuditScopeCheck> checkedScopes, java.util.concurrent.atomic.AtomicReference<Runnable> afterScope) throws Exception {
+        long now = System.currentTimeMillis();
+        long start = now - java.time.Duration.ofDays(20).toMillis();
+        insertExecution(jdbc, "audit-bulk-allowed", 29L, start, now + 60_000);
+        insertExecution(jdbc, "audit-bulk-global", null, start, now + 60_000);
+        for (long organization = 1000; organization < 2100; organization++) {
+            insertExecution(jdbc, "audit-bulk-" + organization, organization, start, now + 60_000);
+        }
+        restriction.set(Set.of(29L));
+        var request = get("/ai/audit").param("startedFrom", String.valueOf(start))
+                .param("startedBefore", String.valueOf(start + 1)).param("pageSize", "1")
+                .header("X-DE-Error-Contract", "2");
+        checkedScopes.clear();
+        var response = json.readTree(mvc.perform(request).andReturn().getResponse().getContentAsString());
+        if (checkedScopes.size() != 2 || checkedScopes.getFirst().candidates().size() != 1102
+                || !checkedScopes.getLast().candidates().equals(new HashSet<>(Arrays.asList(null, 29L)))
+                || checkedScopes.getFirst().transaction() == null || checkedScopes.getLast().transaction() == null
+                || checkedScopes.getFirst().transaction() == checkedScopes.getLast().transaction()
+                || response.path("total").asLong(-1) != 2 || response.path("items").size() != 1
+                || !response.at("/options/organizations").findValuesAsText("id").equals(List.of("29", "global"))) {
+            throw new AssertionError("List must use one bulk scope for rows, options and total, then recheck it: " + response);
+        }
+        afterScope.set(() -> restriction.set(Set.of()));
+        if (mvc.perform(request).andReturn().getResponse().getStatus() != 403) {
+            throw new AssertionError("Revocation before the final scope check must deny the full response");
+        }
+        restriction.set(null);
+        var wide = json.readTree(mvc.perform(request).andReturn().getResponse().getContentAsString());
+        if (wide.path("total").asLong(-1) != 1102 || wide.at("/options/organizations").size() != 1102
+                || !"audit-bulk-global".equals(wide.at("/items/0/executionId").asText())) {
+            throw new AssertionError("Large authorized scope must keep exact options, total and page: " + wide);
+        }
+        System.out.println("PASS AI audit list and options use one bulk decision and one fresh recheck across 1102 candidates");
+    }
+
+    private static void verifyLargeNameFilters(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
+            JdbcTemplate jdbc, java.util.concurrent.atomic.AtomicReference<Set<Long>> restriction) throws Exception {
+        long now = System.currentTimeMillis();
+        long start = now - java.time.Duration.ofDays(12).toMillis();
+        var rows = new ArrayList<Object[]>();
+        for (int index = 0; index < BATCH_NAME_ROWS; index++) {
+            long id = BATCH_NAME_BASE + index;
+            rows.add(new Object[]{"audit-names-" + id, index == 2204 ? 30L : 29L, id,
+                    "sql:" + id + "@v1", start, start + 1, index == 2202 ? now - 1 : now + 60_000});
+        }
+        jdbc.batchUpdate("insert into core_ai_audit_execution (id,organization_id,actor_id,feature,resource_reference,"
+                + "started_at,finished_at,retention_expires_at,status,last_sequence) "
+                + "values (?,?,?,'development-assistant',?,?,?,?,'COMPLETED',0)", rows);
+        restriction.set(Set.of(29L));
+        for (int page : List.of(2, 551)) {
+            var result = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(start))
+                    .param("startedBefore", String.valueOf(start + 1)).param("actorName", "large roster")
+                    .param("actorAccount", "batch-user").param("resourceName", "included source")
+                    .param("sortBy", "duration").param("page", String.valueOf(page)).param("pageSize", "2"))
+                    .andReturn().getResponse().getContentAsString());
+            var expectedIds = page == 2 ? List.of("audit-names-12194", "audit-names-12192") : List.of();
+            if (result.path("total").asLong(-1) != 1100 || !expectedIds.equals(result.path("items").findValuesAsText("executionId")))
+                throw new AssertionError("large name filters must preserve exact intersection, stable page order and authorized total: " + result);
+        }
+        restriction.set(null);
+        System.out.println("PASS audit list keeps exact total and later pages with more than 2100 authorized actor-name matches");
+    }
+    private static void verifySynchronousDiagnostic(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json) throws Exception {
+        var opened = mvc.perform(post("/ai/conversations").contentType("application/json")
+                .content(json.writeValueAsBytes(Map.of("scene", "sql", "resourceId", "11", "editorId", "diag-sync", "sql", "select 1"))))
+                .andReturn().getResponse();
+        var session = json.readTree(opened.getContentAsString());
+        String sessionPath = "/ai/conversations/" + session.path("sessionId").asText();
+        String question = "fixture synchronous request failure";
+        var failed = mvc.perform(post(sessionPath + "/turns").header("X-DE-Error-Contract", "2")
+                .contentType("application/json").content(json.writeValueAsBytes(
+                        Map.of("contextVersion", session.path("contextVersion").asText(), "text", question))))
+                .andReturn().getResponse();
+        String id = json.readTree(failed.getContentAsString()).path("requestId").asText();
+        requireIssuedId(id, null);
+        if (failed.getStatus() < 400 || !id.equals(failed.getHeader("X-DE-Request-ID")))
+            throw new AssertionError("The public assistant error must display the issued diagnostic ID");
+        var matches = json.readTree(mvc.perform(get("/ai/audit/lookup").param("number", id)).andReturn().getResponse().getContentAsString());
+        if (!matches.isArray() || matches.size() != 1 || !"FAILED".equals(matches.at("/0/status").asText()))
+            throw new AssertionError("The assistant error ID must resolve its actual failed execution");
+        String execution = matches.at("/0/executionId").asText();
+        var detail = json.readTree(mvc.perform(get("/ai/audit/" + execution)).andReturn().getResponse().getContentAsString());
+        if (!detail.at("/entries/0/requestBody").asText().contains(question))
+            throw new AssertionError("The ID must lead to the recorded model request associated with that error");
+        mvc.perform(delete(sessionPath));
+        System.out.println("PASS AI audit resolves a real assistant HTTP error number to the model step captured for that request");
+    }
+
+    private static void verifyBackgroundDiagnostics(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
+            java.util.concurrent.atomic.AtomicReference<String> mode, io.dataease.ai.engine.task.AiTaskManage tasks,
+            JdbcTemplate jdbc, io.dataease.ai.retention.AiRetentionCleanup cleanup) throws Exception {
+        mode.set("partial");
+        var submitted = mvc.perform(post("/ai/tasks").contentType("application/json")
+                .content(json.writeValueAsBytes(Map.of("capability", "sql.assist", "scene", "sql", "resourceId", "11",
+                        "editorId", "background-diagnostics", "submissionKey", "background-diagnostics", "text", "failed first"))))
+                .andReturn().getResponse();
+        var task = json.readTree(submitted.getContentAsString());
+        String originalReceipt = submitted.getHeader("X-DE-Request-ID");
+        requireIssuedId(originalReceipt, null);
+        if (!"QUEUED".equals(task.path("status").asText())) throw new AssertionError("The background request must first be queued");
+        assertDiagnosticMatch(mvc, json, originalReceipt, null);
+        tasks.start();
+        String path = "/ai/tasks/" + task.path("taskId").asText();
+        var original = awaitTask(mvc, json, path, "FAILED");
+        String originalExecution = original.path("executionId").asText();
+        assertDiagnosticMatch(mvc, json, originalReceipt, originalExecution);
+
+        mode.set("normal");
+        var retry = mvc.perform(post(path + "/retry").contentType("application/json").content(json.writeValueAsBytes(
+                Map.of("retryKey", "background-diagnostics-retry", "expectedAttemptId", original.path("attemptId").asText()))))
+                .andReturn().getResponse();
+        String retryReceipt = retry.getHeader("X-DE-Request-ID");
+        requireIssuedId(retryReceipt, originalReceipt);
+        var next = awaitTask(mvc, json, path, "COMPLETED");
+        String nextExecution = next.path("executionId").asText();
+        if (nextExecution.isBlank() || nextExecution.equals(originalExecution)) throw new AssertionError("A task retry needs its own execution");
+        assertDiagnosticMatch(mvc, json, retryReceipt, nextExecution);
+        long expired = System.currentTimeMillis() - 1;
+        jdbc.update("update core_ai_task_attempt set delivery_expires_at=? where id=?", expired, original.path("attemptId").asLong());
+        cleanup.clean();
+        assertDiagnosticMatch(mvc, json, originalReceipt, originalExecution);
+        jdbc.update("update core_ai_audit_execution set retention_expires_at=? where id=?", expired, originalExecution);
+        assertDiagnosticMatch(mvc, json, originalReceipt, null);
+        cleanup.clean();
+        assertDiagnosticMatch(mvc, json, retryReceipt, nextExecution);
+        System.out.println("PASS AI background request ID follows the admitted attempt through delivery expiry and stops resolving at audit expiry");
+    }
+
+    private static com.fasterxml.jackson.databind.JsonNode awaitTask(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
+            String path, String status) throws Exception {
+        for (int attempt = 0; attempt < 300; attempt++) {
+            var result = json.readTree(mvc.perform(get(path)).andReturn().getResponse().getContentAsString());
+            if (status.equals(result.path("status").asText())) return result;
+            Thread.sleep(20);
+        }
+        throw new AssertionError("Background task did not reach " + status);
+    }
+
+    private static void requireIssuedId(String id, String supplied) {
+        if (id == null || !id.matches("[0-9a-f]{32}") || id.equals(supplied))
+            throw new AssertionError("AI HTTP requests use a new server-issued ID");
+    }
+
+    private static void assertDiagnosticMatch(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
+            String number, String expectedExecution) throws Exception {
+        var response = mvc.perform(get("/ai/audit/lookup").param("number", number)).andReturn().getResponse();
+        var result = json.readTree(response.getContentAsString());
+        if (response.getStatus() != 200 || !result.isArray()
+                || !result.findValuesAsText("executionId").equals(expectedExecution == null ? List.of() : List.of(expectedExecution)))
+            throw new AssertionError("Diagnostic ID must resolve only its retained and authorized execution: " + result);
+    }
+
+    private static AiAuditNames auditNames(AiAccess auditAccess, StaticListableBeanFactory beans) {
+        var users = (UserApi) java.lang.reflect.Proxy.newProxyInstance(AuditRegression.class.getClassLoader(),
+                new Class<?>[]{UserApi.class}, (proxy, method, args) -> {
+                    if (!method.getName().equals("listUserInfosByIds")) return null;
+                    var profiles = Map.of(101L, Map.of("id", 101L, "name", "Operations % Primary", "account", "alice.ops"),
+                            102L, Map.of("id", 102L, "name", "Operations Primary", "account", "bob.ops"),
+                            103L, Map.of("id", 103L, "name", "Operations % Primary", "account", "alice.ops"));
+                    return ((List<?>) args[0]).stream().map(id -> {
+                        if (id instanceof Long actor && actor >= BATCH_NAME_BASE && actor < BATCH_NAME_BASE + BATCH_NAME_ROWS
+                                && actor != BATCH_NAME_BASE + 2200) {
+                            return Map.of("id", actor, "name", "Large roster", "account", "batch-user-" + actor);
+                        }
+                        return profiles.get(id);
+                    }).filter(Objects::nonNull).toList();
+                });
+        var organizations = (OrgApi) java.lang.reflect.Proxy.newProxyInstance(AuditRegression.class.getClassLoader(),
+                new Class<?>[]{OrgApi.class}, (proxy, method, args) -> {
+                    if (!method.getName().equals("mounted")) return null;
+                    var visible = new MountedVO();
+                    visible.setId(29L);
+                    visible.setName("Operations workspace");
+                    var hidden = new MountedVO();
+                    hidden.setId(30L);
+                    hidden.setName("Other workspace");
+                    return List.of(visible, hidden);
+                });
+        var datasources = (DatasourceApi) java.lang.reflect.Proxy.newProxyInstance(AuditRegression.class.getClassLoader(),
+                new Class<?>[]{DatasourceApi.class}, (proxy, method, args) -> {
+                    if (!method.getName().equals("tree")) return null;
+                    var sources = new ArrayList<>(List.of(datasource(11L, "Order _ ledger"), datasource(110L, "Order archive"),
+                            datasource(12L, "Order _ ledger")));
+                    for (long id = BATCH_NAME_BASE; id < BATCH_NAME_BASE + BATCH_NAME_ROWS; id++) {
+                        sources.add(datasource(id, id % 2 == 0 ? "Included source " + id : "Other source " + id));
+                    }
+                    return sources;
+                });
+        beans.addBean("auditUsers", users);
+        beans.addBean("auditOrganizations", organizations);
+        beans.addBean("auditDatasources", new AiDatasourceTools(datasources,
+                beans.getBeanProvider(io.dataease.api.permissions.auth.api.InteractiveAuthApi.class), auditAccess, null));
+        return new AiAuditNames(beans.getBeanProvider(UserApi.class), beans.getBeanProvider(OrgApi.class),
+                beans.getBeanProvider(AiDatasourceTools.class));
+    }
+
+    private static BusiNodeVO datasource(long id, String name) {
+        var source = new BusiNodeVO();
+        source.setId(id);
+        source.setName(name);
+        source.setLeaf(true);
+        return source;
+    }
+
+    private static void insertExecution(JdbcTemplate jdbc, String execution, Long organization, long start, long expires) {
+        jdbc.update("insert into core_ai_audit_execution (id,organization_id,started_at,finished_at,retention_expires_at,status,last_sequence) values (?,?,?,?,?,'COMPLETED',0)",
+                execution, organization, start, start + 1, expires);
     }
     private static com.fasterxml.jackson.databind.JsonNode invoke(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json, String editor) throws Exception {
         return json.readTree(mvc.perform(post("/ai/conversations/capabilities/sql.assist").contentType("application/json")

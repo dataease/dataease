@@ -1,6 +1,6 @@
 # binary functions · from_binary 至 to_binary
 
-> 在 StarRocks 3.5 查询 binary functions 的参数、写法或返回值时读。
+> 在 StarRocks 3.5 查询二进制编码，需要在 VARBINARY 与 Hex、Base64 或 UTF-8 文本之间转换时读。
 
 ### from_binary
 

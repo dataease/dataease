@@ -21,7 +21,7 @@
 
 ### tz_offset
 
-- `tz_offset('time_zone_name' | '(+/-)hh:mi' | SESSIONTIMEZONE | DBTIMEZONE)` → text。关联设置 a_format_dev_version, a_format_version。
+- `tz_offset('time_zone_name' | '(+/-)hh:mi' | SESSIONTIMEZONE | DBTIMEZONE)` → text。返回指定时区的 UTC 偏移量。要求 A 模式、`a_format_version=10c`、`a_format_dev_version=s2`。
 
 ### unix_timestamp
 

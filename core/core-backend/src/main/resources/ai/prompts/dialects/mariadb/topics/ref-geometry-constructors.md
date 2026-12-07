@@ -1,6 +1,6 @@
 # Geometry Constructors · BUFFER 至 ST_UNION
 
-> 在 MariaDB 13.0.2 查 Geometry Constructors 的参数、写法或返回结果时读。
+> 在 MariaDB 13.0.2 从坐标、点或闭合线环构造几何，或需要缓冲区、交集、并集时读。
 
 ### BUFFER
 
@@ -38,7 +38,7 @@
 
 `Polygon(ls1,ls2,...)`
 
-示例 `SELECT ST_NumInteriorRings(ST_PolyFromText('POLYGON((0 0,10 0,10 10,0 10,0 0), (-1 -1,-5 -1,-5 -5,-1 -5,-1 -1))')) AS NumInteriorRings`
+外环和孔均为闭合线环，孔位于外环内。例如 `SELECT ST_NumInteriorRings(ST_PolyFromText('POLYGON((0 0,4 0,4 4,0 4,0 0),(1 1,1 2,2 2,2 1,1 1))'))` 返回 1。
 
 ### PointOnSurface
 

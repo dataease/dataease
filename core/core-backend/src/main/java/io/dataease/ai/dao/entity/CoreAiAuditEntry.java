@@ -32,6 +32,18 @@ public class CoreAiAuditEntry {
     @Column(name = "kind", length = 16)
     @Comment("MODEL or TOOL")
     private String kind;
+    @Column(name = "tool_name", length = 128)
+    @Comment("Registered tool name at invocation, null for models and legacy steps")
+    private String toolName;
+    @Column(name = "recovery_reason", length = 64)
+    @Comment("Safe category of automatic retry or model correction")
+    private String recoveryReason;
+    @Column(name = "capture_truncated")
+    @Comment("Audit capture limit reached; null where this fact was not recorded")
+    private Boolean captureTruncated;
+    @Column(name = "validation_failed")
+    @Comment("Business validation failure recorded for this model or tool result")
+    private Boolean validationFailed;
     @Column(name = "technical_retries")
     @Comment("Attempt technical retry count at invocation")
     private Integer technicalRetries;

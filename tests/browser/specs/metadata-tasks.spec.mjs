@@ -48,14 +48,14 @@ test('English datasource page submits independent background tasks alongside an 
   await editor.getByTestId('dataset-sql-assistant-send').click()
   await expect(editor.getByText('Bien compris.', { exact: true })).toBeVisible()
   await page.goto('/?language=en')
-  await page.getByRole('button', { name: 'Complete with AI' }).click()
+  await page.getByRole('button', { name: 'Complete descriptions with AI' }).click()
   const drawer = page.getByRole('dialog')
   await drawer.getByRole('checkbox', { name: /Orders/ }).check()
   await drawer.getByRole('checkbox', { name: /Customers/ }).check()
   await drawer.getByRole('button', { name: 'Start task' }).click()
   await expect(
     drawer.getByText(
-      'Added details to 2 records for review. 0 tables required no writes and 0 failed.'
+      'Added AI-generated content to 2 records. 0 tables required no writes and 0 failed.'
     )
   ).toBeVisible()
   const tables = (await (await request.get(backend + root + '/semantics')).json()).tables
@@ -84,7 +84,7 @@ test('English datasource page submits independent background tasks alongside an 
     await drawer.getByRole('button', { name: 'Select all' }).click()
     await drawer.getByRole('button', { name: 'Discover joins' }).click()
     await expect(
-      drawer.getByText(`Added ${written} joins for review. Skipped ${skipped}.`)
+      drawer.getByText(`Added ${written} AI-generated relationships. Skipped ${skipped}.`)
     ).toBeVisible()
   }
   const relations = await (await request.get(backend + root + '/relations')).json()

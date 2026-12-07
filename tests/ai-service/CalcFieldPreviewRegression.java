@@ -53,7 +53,14 @@ public final class CalcFieldPreviewRegression {
                 throw new AssertionError("Independent plugin month syntax lost its field binding: " + bound);
         }
         assertRejectedFormula("VENDOR_MONTH([Order date])", "plugin", "unsupported_formula_function");
-        assertRejectedFormula("MONTH([Order date], 1)", "plugin", "invalid_formula");
+        for (String formula : List.of("TO_CHAR([Order date])", "TO_CHAR([Order date], 'YYYY', 'NLS_DATE_LANGUAGE=American')",
+                "MONTH([Order date], 1)")) {
+            assertRejectedFormula(formula, "oracle", "unsupported_formula_function");
+        }
+        assertRejectedFormula("TO_CHAR([Order date], )", "oracle", "invalid_formula");
+        assertRejectedFormula("TO_CHAR([Order date], 'YYYY', [Hidden])", "oracle", "invalid_formula");
+        assertRejectedFormula("MONTH([Order date], 1)", "plugin", "unsupported_formula_function");
+        assertRejectedFormula("MONTH([Order date], )", "plugin", "invalid_formula");
         assertRejectedFormula("FROM_UNIXTIME([Order date])", "plugin", "unsupported_formula_function");
         verifyEsPreviewProjection();
         boolean mysql = List.of(args).contains("--mysql");
@@ -196,12 +203,40 @@ public final class CalcFieldPreviewRegression {
             verifyEpochTimestamps(data, schema);
             verifyPhoneMask(data, schema);
             verifyTextPreviews(data, schema);
+            verifyTemporalFormatting(data, schema, mysql);
             System.out.println("PASS " + (mysql ? "MySQL" : "H2 MySQL mode") + " and Calcite return months 2 and 11");
             System.out.println("PASS manual and assistant previews convert Unix seconds and milliseconds on the single-source MySQL path");
             System.out.println("PASS " + (mysql ? "MySQL" : "H2 MySQL mode") + " and Calcite preview the expected masked phone");
             System.out.println("PASS JDBC and Calcite distinguish NULL, empty text, zero rows and query errors in both preview paths");
             System.out.println("PASS JDBC preview distinguishes direct/indirect aggregates, ordinary dash and failed query");
         }
+    }
+
+    private static void verifyTemporalFormatting(DatasetDataManage data, DatasourceSchemaDTO schema, boolean mysql) throws Exception {
+        var source = field(101, 0, "created_at");
+        source.setDataeaseName("created_at");
+        source.setDeType(1);
+        source.setDeExtractType(1);
+        ReflectionTestUtils.setField(data, "datasetSQLManage", new DatasetSQLManage() {
+            @Override public Map<String, Object> getUnionSQLForEdit(DatasetGroupInfoDTO dto, ChartExtRequest request) {
+                return Map.of("sql", "SELECT TIMESTAMP '2026-02-22 14:30:59' AS created_at",
+                        "field", List.of(source), "dsMap", Map.of(11L, schema), "isFullJoin", false);
+            }
+        });
+        var target = field(202, 2, "");
+        target.setDeType(0);
+        var draft = new DatasetGroupInfoDTO();
+        draft.setPreviewFieldId(target.getId());
+        draft.setAllFields(List.of(source, target));
+        for (boolean cross : mysql ? List.of(true) : List.of(true, false)) {
+            draft.setIsCross(cross);
+            for (String formula : List.of("TO_CHAR([created_at], 'YYYY-MM-DD HH24:MI:SS')",
+                    "CONCAT(CAST([created_at] AS DATE), ' ', CAST([created_at] AS TIME))")) {
+                target.setOriginName(CalcFieldExpression.bind(formula, dialect(cross), name -> "created_at".equals(name) ? "101" : null));
+                verifyPreviewRows(data, draft, target, "DETAIL_PASS", List.of("2026-02-22 14:30:59"));
+            }
+        }
+        System.out.println("PASS " + (mysql ? "Calcite" : "H2 MySQL mode and Calcite") + " TO_CHAR and nested temporal CAST in manual and assistant previews");
     }
 
     private static void verifyTextPreviews(DatasetDataManage data, DatasourceSchemaDTO schema) throws Exception {
@@ -337,7 +372,10 @@ public final class CalcFieldPreviewRegression {
 
     private static void assertRejectedFormula(String formula, String adapter, String expectedCode) {
         try {
-            CalcFieldExpression.bind(formula, adapter, name -> "101");
+            CalcFieldExpression.bind(formula, adapter, name -> switch (name) {
+                case "Order date", "标签", "秒" -> "101";
+                default -> null;
+            });
             throw new AssertionError("Invalid formula passed binding for " + adapter + ": " + formula);
         } catch (IllegalArgumentException expected) {
             if (!expectedCode.equals(expected.getMessage())) throw expected;
@@ -359,7 +397,9 @@ public final class CalcFieldPreviewRegression {
         for (boolean cross : List.of(false, true)) {
             var draft = new DatasetGroupInfoDTO();
             draft.setIsCross(cross);
-            var month = field(202, 2, cross ? "EXTRACT(MONTH FROM [101])" : "MONTH([101])");
+            String bound = CalcFieldExpression.bind("EXTRACT(MONTH FROM [Order date])", dialect(cross),
+                    label -> "Order date".equals(label) ? "101" : null);
+            var month = field(202, 2, bound);
             draft.setAllFields(List.of(date, month));
             assertVerdict(data, draft, 202, "DETAIL_PASS");
             var result = data.previewDataWithLimit(draft, 0, 100, false, false);

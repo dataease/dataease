@@ -26,7 +26,9 @@ import io.dataease.utils.SnowFlake;
 import jakarta.persistence.*;
 import org.hibernate.cfg.Configuration;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
-import org.springframework.context.support.StaticMessageSource;
+import io.dataease.i18n.DeI18nMessageConfig;
+import io.dataease.i18n.DynamicI18nUtils;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.data.jpa.repository.support.JpaRepositoryFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -51,14 +53,21 @@ public class Regression {
             messages.load(input);
         }
         check("AI 服务".equals(messages.getProperty("i18n_menu.ai-service")), "AI menu survives default properties encoding");
-        new Translator().setMessageSource(new StaticMessageSource());
+        initializeMessages();
         new IDUtils().setSnowFlake(new SnowFlake()); V3UserUtil.setUid(1L);
         if (Boolean.getBoolean("ai.test.modelSaveOnly")) { persistence(); return; }
         if (Boolean.getBoolean("ai.test.identityScopeOnly")) { ModeRegression.run(); return; }
         if (Boolean.getBoolean("ai.test.auditRecoveryOnly")) { TaskClusterRegression.run(); return; }
-        if (Boolean.getBoolean("ai.test.modelLimitsOnly") || Boolean.getBoolean("ai.test.conversationOnly") || Boolean.getBoolean("ai.test.runtimeOnly") || Boolean.getBoolean("ai.test.retentionOnly") || Boolean.getBoolean("ai.test.auditOnly") || Boolean.getBoolean("ai.test.recoveryOnly") || Boolean.getBoolean("ai.test.recoveryToolsOnly")) { persistence(); return; }
+        if (Boolean.getBoolean("ai.test.communityOnly") || Boolean.getBoolean("ai.test.modelLimitsOnly") || Boolean.getBoolean("ai.test.conversationOnly") || Boolean.getBoolean("ai.test.runtimeOnly") || Boolean.getBoolean("ai.test.retentionOnly") || Boolean.getBoolean("ai.test.auditOnly") || Boolean.getBoolean("ai.test.recoveryOnly") || Boolean.getBoolean("ai.test.recoveryToolsOnly")) { persistence(); return; }
         SqlStaticValidationRegression.run(); ModeRegression.run(); ConversationPermissionRegression.run(); ApiRoutingRegression.run(); crypto(); prompt(); TaskSchemaRegression.run(); persistence(); if (!Boolean.getBoolean("ai.test.taskContractsOnly")) { TaskProgressRegression.main(new String[0]); TaskStructureNodeRegression.main(new String[0]); TaskClusterRegression.run(); } if (!Boolean.getBoolean("ai.test.onlyTasks")) KeyringRegression.run();
         System.out.println("PASS AI regression " + checks + " assertions (in-memory H2, no application or provider)");
+    }
+    static void initializeMessages() {
+        var config = new DeI18nMessageConfig();
+        ReflectionTestUtils.setField(config, "messageBaseName", "i18n/core");
+        var source = config.messageSource();
+        new Translator().setMessageSource(source);
+        new DynamicI18nUtils().setMessageSource(source);
     }
     private static Candidate editing(Model model) {
         Candidate c = new Candidate();
@@ -66,8 +75,35 @@ public class Regression {
         c.setName(model.name()); c.setProvider(model.provider()); c.setBaseUrl(model.baseUrl());
         c.setModelIdentifier(model.modelIdentifier()); return c;
     }
+    private static SettingsChange enableService(AiConfigurationManage manage) {
+        return new SettingsChange(manage.setting().getRowVersion(), true, null, false, 60, 30000, 4096, 5, 2, null);
+    }
+    private static void rejectsEmptyEnable(AiConfigurationManage manage) {
+        var change = enableService(manage);
+        try {
+            manage.saveSettings(change);
+            throw new AssertionError("enabled service with no live model");
+        } catch (AiErrors.Failure failure) {
+            check("model_required".equals(failure.safeCode()), "empty enable returns model guidance");
+        }
+        var after = manage.setting();
+        check(!after.getEnabled() && change.expectedVersion().equals(after.getRowVersion()), "failed enable rolls back");
+    }
+    private static void rejectsWith(String code, Runnable work) {
+        try {
+            work.run();
+        } catch (AiErrors.Failure failure) {
+            if ("draft_expired".equals(code)) {
+                check("i18n_ai_draft_expired".equals(failure.getMessageKey()), "draft expiry exposes a stable recovery key");
+            }
+            check(code.equals(failure.safeCode()), "expected " + code + " but got " + failure.safeCode());
+            return;
+        }
+        throw new AssertionError("expected " + code);
+    }
     private static void modelSave(AiConfigurationManage manage, CoreAiModelRepository models, AiSecrets keys,
                                   AiAccess access, java.util.concurrent.atomic.AtomicBoolean permitted, Candidate c) {
+        rejectsEmptyEnable(manage);
         c.setApiKey(""); rejects(() -> manage.save(c, true), "new model requires key");
         c.setApiKey("synthetic-key"); c.setBaseUrl("https://mock.invalid/v1?query=synthetic");
         rejects(() -> new AiOutboundPolicy().normalize(c.getBaseUrl()), "invalid address rejected without testing");
@@ -76,6 +112,10 @@ public class Regression {
         permitted.set(false);
         try { rejects(() -> manage.save(c, true), "unauthorized save denied"); } finally { permitted.set(true); }
         Model saved = manage.save(c, true);
+        permitted.set(false);
+        try { rejects(() -> manage.saveSettings(enableService(manage)), "enable requires configuration permission"); }
+        finally { permitted.set(true); }
+        check(manage.saveSettings(enableService(manage)).enabled(), "untested model permits global enable");
         check(!saved.validated() && "UNTESTED".equals(saved.lastTestStatus()) && saved.lastTestTime() == null, "save without test does not claim success");
         check("synthetic-key".equals(keys.decrypt(models.findById(saved.id()).orElseThrow().getKeyEnvelope(), saved.id())), "untested key encrypted");
         rejects(() -> manage.available(saved.id()), "untested model unavailable");
@@ -115,12 +155,27 @@ public class Regression {
         check(!newKey.validated() && "MAX_TOKENS".equals(newKey.outputTokenParameter()), "untested new key resets capability");
         check("changed-synthetic-key".equals(keys.decrypt(models.findById(saved.id()).orElseThrow().getKeyEnvelope(), saved.id())), "new key encrypted");
         Draft draft = manage.draft(); c.setId(draft.id()); c.setName("Other model");
+        c.setDraftHandle(draft.draftHandle());
+        var connection = manage.candidate(c, true);
         c.setDraftHandle(keys.sign("draft", Map.of("actor", access.identity(), "id", draft.id()), -1));
-        rejects(() -> manage.save(c, true), "expired draft rejected"); c.setDraftHandle(draft.draftHandle());
+        rejectsWith("draft_expired", () -> manage.candidate(c, false));
+        rejectsWith("draft_expired", manage.maintenanceCheck(connection, c));
+        permitted.set(false);
+        try { rejectsWith("forbidden", () -> manage.candidate(c, true)); } finally { permitted.set(true); }
+        rejectsWith("draft_expired", () -> manage.save(c, true)); c.setDraftHandle(draft.draftHandle());
         c.setTestProof(keys.sign("test", Map.of("actor", access.identity(), "id", draft.id()), -1));
-        rejects(() -> manage.save(c, true), "expired supplied test proof rejected"); c.setTestProof(null);
-        c.setDraftHandle(keys.sign("draft", Map.of("actor", "other-identity", "id", draft.id()), 600000));
-        rejects(() -> manage.save(c, true), "draft identity binding retained");
+        rejectsWith("proof_invalid", () -> manage.save(c, true)); c.setTestProof(null);
+        c.setDraftHandle(keys.sign("draft", Map.of("actor", "other-identity", "id", draft.id()), -1));
+        rejectsWith("proof_invalid", () -> manage.save(c, true));
+        c.setDraftHandle(keys.sign("draft", Map.of("actor", access.identity(), "id", saved.id()), -1));
+        rejectsWith("proof_invalid", () -> manage.save(c, true));
+        c.setId(saved.id());
+        rejectsWith("conflict", () -> manage.save(c, true));
+        manage.action(newKey.id(), new ModelAction(newKey.rowVersion(), null, null), true);
+        check(manage.saveSettings(enableService(manage)).enabled(), "last deletion preserves enabled settings");
+        var off = manage.impact("SETTINGS", "null:false");
+        manage.saveSettings(new SettingsChange(manage.setting().getRowVersion(), false, null, false, 60, 30000, 4096, 5, 2, off.token()));
+        rejectsEmptyEnable(manage);
         System.out.println("PASS model-save regression " + checks + " assertions (isolated H2, no model requests)");
     }
     private static void crypto() {
@@ -167,7 +222,7 @@ public class Regression {
         String url="jdbc:h2:mem:ai_regression;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=2000";
         Configuration hibernate=new Configuration().addAnnotatedClass(CoreAiSetting.class).addAnnotatedClass(CoreAiModel.class)
                 .addAnnotatedClass(CoreAiOrgPolicy.class).addAnnotatedClass(CoreMenu.class)
-                .addAnnotatedClass(CoreAiAuditRetired.class).addAnnotatedClass(CoreAiAuditExecution.class).addAnnotatedClass(CoreAiAuditEntry.class)
+                .addAnnotatedClass(CoreAiAuditRequest.class).addAnnotatedClass(CoreAiAuditRetired.class).addAnnotatedClass(CoreAiAuditExecution.class).addAnnotatedClass(CoreAiAuditEntry.class)
                 .addAnnotatedClass(CoreAiTask.class).addAnnotatedClass(CoreAiTaskAttempt.class).addAnnotatedClass(CoreAiTaskNode.class).addAnnotatedClass(CoreAiTaskSchedule.class).addAnnotatedClass(CoreAiTaskResource.class)
                 .setProperty("hibernate.connection.url",url).setProperty("hibernate.connection.driver_class","org.h2.Driver")
                 .setProperty("hibernate.connection.username","sa").setProperty("hibernate.connection.password","")
@@ -232,9 +287,8 @@ public class Regression {
             inject(manage,"access",access);inject(manage,"secrets",keys);inject(manage,"admission",limiter);inject(manage,"outbound",outbound);
 
             new io.dataease.listener.sql.AiAuditInit(jdbc,factory,em,manager).execute();
+            new io.dataease.listener.sql.AiAuditRequestInit(jdbc,factory,em,manager).execute();
             new io.dataease.listener.sql.AiRetentionInit(jdbc,factory,em,manager).execute();
-            if (Boolean.getBoolean("ai.test.retentionOnly")) { RetentionRegression.run(manage, access, permitted, em, manager, jdbc); return; }
-
             rejects(() -> tx.executeWithoutResult(status -> manage.saveSettings(new SettingsChange(0L,false,null,false,60,30000,4096,5,2,null))),"configuration cannot publish before an outer transaction commits");
             Draft draft=manage.draft(); Candidate c=new Candidate();c.setId(draft.id());c.setDraftHandle(draft.draftHandle());c.setName("Model");c.setProvider("OPENAI_COMPATIBLE");c.setBaseUrl("https://mock.invalid/v1");c.setApiKey("synthetic-key");c.setModelIdentifier("general-chat");
             if (Boolean.getBoolean("ai.test.modelSaveOnly")) {
@@ -242,6 +296,10 @@ public class Regression {
             }
             c.setTestProof(manage.testProof(manage.candidate(c,true)));Model saved=manage.save(c,true);
             check(saved.enabled()&&saved.validated(),"tested model enabled on creation");
+            if (Boolean.getBoolean("ai.test.retentionOnly")) {
+                RetentionRegression.run(manage, access, permitted, em, manager, jdbc);
+                return;
+            }
             var sensitive = new io.dataease.ai.configuration.AiSensitiveConfigurationProvider(manage, access, keys);
             check("synthetic-key".equals(JSON.readTree(sensitive.loadAuthorized(saved.id().toString())).get("apiKey").textValue()), "authorized saved model key");
             permitted.set(false);
@@ -285,6 +343,18 @@ public class Regression {
             CoreAiSetting runtimeSetting=manage.setting();
             String runtimeImpact=manage.impact("SETTINGS",next.id()+":true").token();
             manage.saveSettings(new SettingsChange(runtimeSetting.getRowVersion(),true,next.id(),false,60,30000,4096,5,2,runtimeImpact));
+            if (Boolean.getBoolean("ai.test.communityOnly")) {
+                var historicDraft = manage.draft();
+                var historicCandidate = new Candidate();
+                historicCandidate.setId(historicDraft.id()); historicCandidate.setDraftHandle(historicDraft.draftHandle());
+                historicCandidate.setName("Historical enterprise model"); historicCandidate.setProvider("OPENAI_COMPATIBLE");
+                historicCandidate.setBaseUrl("https://mock.invalid/v1"); historicCandidate.setModelIdentifier("historical-chat");
+                historicCandidate.setApiKey("synthetic-key");
+                historicCandidate.setTestProof(manage.testProof(manage.candidate(historicCandidate, true)));
+                manage.save(historicCandidate, true);
+                CommunityRuntimeRegression.run(manage, models, policies, keys, limiter, em, manager, access);
+                return;
+            }
             if (Boolean.getBoolean("ai.test.modelLimitsOnly")) { ModelLimitsRegression.run(manage, limiter, permitted); return; }
             if (Boolean.getBoolean("ai.test.conversationOnly")) { ConversationRegression.run(manage, policies, keys, limiter, access); return; }
             if (Boolean.getBoolean("ai.test.runtimeOnly")) { RuntimeRegression.run(manage, policies, keys, limiter, access); return; }

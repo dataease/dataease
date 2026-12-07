@@ -1,6 +1,8 @@
 # KingbaseES V8 线性回归与 MySQL 兼容截取
 
-> 求斜率、截距、配对数或按位置截取字符串时读。
+> 求线性预测、回归斜率、截距、配对数或按位置截取字符串时读。
+
+{{shared:pg/regression}}
 
 ### REGR_SLOPE
 
@@ -60,4 +62,6 @@
 
 `MID(str, pos [, count])`
 
-MySQL 模式。SELECT MID('orders', 2, 3) 返回 'rde'。
+{{shared:pg/substring}}
+
+MID 是 V8 手册另列的 MySQL 模式写法。只有 PostgreSQL 写法及其等价式不能满足当前需求时，才核对实际模式和版本后选用。

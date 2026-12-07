@@ -1,6 +1,6 @@
 # MySQL 版本、SQL mode 与只读范围
 
-> 确认当前连接是否适用 MySQL 8.0 语法，或判断模式、引号、只读权限和引擎差异时读。
+> 确认当前连接是否适用 MySQL 8.0 语法，或判断会话模式（sql_mode）、引号、只读权限和引擎差异时读。
 
 先用
 `SELECT VERSION(), @@SESSION.sql_mode, @@lower_case_table_names,

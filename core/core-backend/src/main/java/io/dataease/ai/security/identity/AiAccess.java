@@ -3,10 +3,14 @@ package io.dataease.ai.security.identity;
 import io.dataease.ai.support.AiErrors;
 
 import io.dataease.api.permissions.auth.api.InteractiveAuthApi;
+import io.dataease.license.utils.CommunityIdentityPolicy;
 import io.dataease.permission.util.V3UserUtil;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Supplier;
 
 @Component
@@ -53,28 +57,44 @@ public class AiAccess {
         if (V3UserUtil.getUid() == null || V3UserUtil.getLink() != null) throw AiErrors.error("forbidden");
         AiDeploymentMode.State state = mode();
         Long proxy = V3UserUtil.getProxy().isProxy() ? V3UserUtil.getProxy().getProxyOid() : null;
-        if (!state.organizations() && proxy != null) throw AiErrors.error("forbidden");
+        if (!state.organizations()) requireCommunityAdmin(V3UserUtil.getUid(), proxy != null);
         Long org = !state.organizations() ? null : proxy != null ? proxy : V3UserUtil.isSysAdmin() ? null : V3UserUtil.getUser().getOid();
         return new Identity(V3UserUtil.getUid(), org, proxy, state);
     }
     public void verify(Identity identity, boolean configuration) {
         if (identity == null || !Objects.equals(identity.deployment(), mode())) throw AiErrors.error("conflict");
-        if (!configuration && identity.equals(verifiedUsage.get())) return;
-        InteractiveAuthApi api = authorization.getIfAvailable();
+        boolean accepted = !configuration && identity.equals(verifiedUsage.get());
         if (!identity.deployment().organizations()) {
-            if (identity.organization() != null || identity.proxy() != null) throw AiErrors.error("forbidden");
-            if (api != null) {
-                try { if (!Boolean.TRUE.equals(api.checkAiCommunityAllowed(identity.actor()))) throw AiErrors.error("forbidden"); }
-                catch (RuntimeException failure) { throw AiErrors.error("forbidden"); }
-            } else if (!deployment.substitute() || !Objects.equals(identity.actor(), 1L)) throw AiErrors.error("forbidden");
+            requireCommunityAdmin(identity.actor(), identity.proxy() != null);
+            // Reuse the authenticated single-admin identity; workers install it through AiIdentityScope.
+            // An installed XPack does not introduce enterprise account or permission queries here.
+            boolean actorInstalled = Objects.equals(V3UserUtil.getUid(), identity.actor());
+            // An unforgeable accepted-use proof can cross to a worker before its identity scope is installed.
+            boolean acceptedWorker = accepted && V3UserUtil.getUid() == null;
+            if (identity.organization() != null
+                    || (!actorInstalled && !acceptedWorker) || V3UserUtil.getLink() != null
+                    || V3UserUtil.getProxy().isProxy()) throw AiErrors.error("forbidden");
             return;
         }
+        if (accepted) return;
+        InteractiveAuthApi api = authorization.getIfAvailable();
         if (api != null) {
-            try { if (!Boolean.TRUE.equals(api.checkAiAllowed(identity.actor(), identity.organization(), identity.proxy(), configuration))) throw AiErrors.error("forbidden"); }
-            catch (RuntimeException e) { throw AiErrors.error("forbidden"); }
+            final boolean allowed;
+            try {
+                allowed = Boolean.TRUE.equals(api.checkAiAllowed(identity.actor(), identity.organization(), identity.proxy(), configuration));
+            } catch (RuntimeException cause) {
+                var denied = AiErrors.error("forbidden");
+                denied.initCause(cause);
+                throw denied;
+            }
+            if (!allowed) throw AiErrors.error("forbidden");
             return;
         }
         throw AiErrors.error("forbidden");
+    }
+    private void requireCommunityAdmin(Long actor, boolean proxy) {
+        try { CommunityIdentityPolicy.requireCommunityAdmin(actor, proxy); }
+        catch (io.dataease.exception.DEException denied) { throw AiErrors.error("forbidden"); }
     }
     public void audit(Identity identity, Long targetOrganization) {
         verify(identity, false);
@@ -89,6 +109,29 @@ public class AiAccess {
                 throw AiErrors.error("forbidden");
         } catch (RuntimeException unavailable) { throw AiErrors.error("forbidden"); }
         verify(identity, false);
+    }
+    public Set<Long> auditOrganizations(Identity identity, Set<Long> candidates) {
+        verify(identity, false);
+        var visible = new HashSet<>(candidates);
+        if (!identity.deployment().organizations()) {
+            visible.retainAll(Collections.singleton(null));
+            return visible;
+        }
+        var requested = new HashSet<>(visible);
+        // The current scope must itself be authorized, even if it has no retained audit rows.
+        requested.add(identity.organization());
+        final Set<Long> allowed;
+        try {
+            var api = authorization.getIfAvailable();
+            var result = api == null ? null : api.aiAuditOrganizations(identity.actor(), identity.organization(), identity.proxy(),
+                    Collections.unmodifiableSet(requested));
+            allowed = result == null ? Collections.emptySet() : new HashSet<>(result);
+        } catch (RuntimeException unavailable) { throw AiErrors.error("forbidden"); }
+        if (!allowed.contains(identity.organization())) throw AiErrors.error("forbidden");
+        verify(identity, false);
+        // Intersect with the observed audit scopes even if a provider returns wider authority.
+        visible.retainAll(allowed);
+        return visible;
     }
     public String identity() { return binding(configurationIdentity()); }
     public Identity configurationIdentity() { Identity identity = capture(); verify(identity, true); return identity; }

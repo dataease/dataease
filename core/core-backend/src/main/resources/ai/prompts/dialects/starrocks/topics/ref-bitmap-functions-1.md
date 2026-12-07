@@ -1,6 +1,6 @@
 # bitmap functions · base64_to_bitmap 至 sub_bitmap
 
-> 在 StarRocks 3.5 查询 bitmap functions 的参数、写法或返回值时读。
+> 在 StarRocks 3.5 做位图集合交并差、判断是否包含成员或求去重基数时读。
 
 ### base64_to_bitmap
 
@@ -30,9 +30,9 @@
 
 ### bitmap_contains
 
-`B00LEAN BITMAP_CONTAINS(BITMAP bitmap, BIGINT input)`
+`BOOLEAN BITMAP_CONTAINS(BITMAP bitmap, BIGINT input)`
 
-计算输入值是否在 Bitmap 列中。
+检查一个整数是否属于位图集合。例如 `BITMAP_FROM_STRING('2,2,7')` 只有两个成员，查询 9 返回 0。
 
 ### bitmap_count
 
@@ -64,7 +64,7 @@
 
 ### bitmap_has_any
 
-`B00LEAN BITMAP_HAS_ANY(BITMAP lhs, BITMAP rhs)`
+`BOOLEAN BITMAP_HAS_ANY(BITMAP lhs, BITMAP rhs)`
 
 计算两个 Bitmap 列是否存在相交元素，返回值是 Boolean 值。
 

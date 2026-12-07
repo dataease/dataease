@@ -1,8 +1,10 @@
 # 数组与下标 · array_append 至 trim_array
 
-> 构造、展开、计数或修改数组值时读。
+> 查数组下标、上下界、维数、空数组的长度、元素位置或总数时读。
 
-空数组用 ARRAY[]::integer[] 明确元素类型。查询从 array_lower 取得真实下界再选择下标。
+{{shared:pg/array-bounds}}
+
+上例越界下标 2 得 SQL NULL。空数组用 ARRAY[]::integer[] 明确元素类型。`array_length(ARRAY[]::int[],1)` 为 NULL，`cardinality(ARRAY[]::int[])` 为 0。
 
 ## array_append
 

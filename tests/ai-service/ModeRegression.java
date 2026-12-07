@@ -40,11 +40,11 @@ public final class ModeRegression {
             var api = (InteractiveAuthApi) Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{InteractiveAuthApi.class},(p,m,a)-> {
                 switch(m.getName()) {
                     case "checkAiCommunityAllowed":
-                        return !authorizationNull.get() && enabled.get() && Objects.equals(a[0],1L);
+                        communities.incrementAndGet(); throw new AssertionError("community AI must not query XPack authorization");
                     case "checkAiAllowed":
                         menus.incrementAndGet(); return authorizationNull.get() ? null : enabled.get() && (!Boolean.TRUE.equals(a[3]) || configurationAllowed.get());
                     case "checkAiCommunityAccess":
-                        communities.incrementAndGet(); if(!enabled.get()||!Objects.equals(a[0],1L)) throw new IllegalStateException("identity rejected"); return null;
+                        communities.incrementAndGet(); throw new AssertionError("community AI must not query legacy XPack authorization");
                     case "checkAiAccess":
                         menus.incrementAndGet(); if(!enabled.get())throw new IllegalStateException("identity rejected");return null;
                     case "aiOrganizations":
@@ -159,18 +159,46 @@ public final class ModeRegression {
         f.status.set(F2CLicResult.Status.valid);denied(f.mode::current,"missing record with valid result is inconsistent");
         f.nullRecord.set(false);f.status.set(F2CLicResult.Status.no_record);
         var identity = f.access.capture();f.access.verify(identity,true);
-        f.authorizationNull.set(true); denied(() -> f.access.verify(identity, false), "null authorization result must not signal successful community authorization"); f.authorizationNull.set(false);
+        f.authorizationNull.set(true); f.access.verify(identity, false); f.authorizationNull.set(false);
+        require(f.communities.get() == 0, "community admin does not depend on an XPack authorization response");
         f.access.audit(identity, null);
         denied(() -> f.access.audit(identity, 9001L), "community does not invent workspace audit authority");
-        f.enabled.set(false); denied(() -> f.access.audit(identity, null), "disabled community administrator cannot read audit"); f.enabled.set(true);
+        f.enabled.set(false); f.access.audit(identity, null); f.enabled.set(true);
+        require(f.communities.get() == 0, "community reuses authenticated admin rather than querying enterprise account state");
         require(!identity.deployment().organizations()&&identity.organization()==null&&f.menus.get()==0,"unlicensed configuration does not check matrix");
         require(f.access.organizations()==null&&f.directories.get()==0,"unlicensed does not load organizations");
         AtomicReference<Throwable> workerFailure = new AtomicReference<>();
         Thread worker = new Thread(()->{try{f.access.verify(identity,true);}catch(Throwable e){workerFailure.set(e);}});
-        worker.start();worker.join();require(workerFailure.get()==null,"worker uses source instead of empty request ThreadLocal");
+        worker.start();worker.join();require(workerFailure.get() instanceof AiErrors.Failure,"unscoped worker cannot use a captured community actor");
+        workerFailure.set(null);
+        Thread scopedWorker = new Thread(() -> { try { new AiIdentityScope(f.access).call(identity, () -> { f.access.verify(identity, true); return null; }); } catch (Throwable e) { workerFailure.set(e); } });
+        scopedWorker.start(); scopedWorker.join(); require(workerFailure.get() == null, "trusted worker restores community admin identity");
+        require(f.communities.get() == 0, "worker does not query community XPack authorization");
+        require(f.access.auditOrganizations(identity, new HashSet<>(Arrays.asList(null, 9001L))).equals(Collections.singleton(null)),
+                "community audit exposes global evidence only");
+        var communityAccepted = f.access.acceptUsage(identity);
+        workerFailure.set(null);
+        Thread acceptedWorker = new Thread(() -> { try {
+            f.access.withAcceptedUsage(communityAccepted, () -> new AiIdentityScope(f.access).call(identity, () -> null));
+        } catch (Throwable e) { workerFailure.set(e); } });
+        acceptedWorker.start(); acceptedWorker.join(); require(workerFailure.get() == null, "accepted community question crosses into worker scope");
+        f.access.withAcceptedUsage(communityAccepted, () -> {
+            V3UserUtil.setUid(2L);
+            try { denied(() -> f.access.verify(identity, false), "accepted community usage cannot override another logged-in actor"); }
+            finally { V3UserUtil.setUid(1L); }
+            return null;
+        });
         V3UserUtil.setProxy(9001L);denied(f.access::capture,"community proxy rejected before normalization");V3UserUtil.clear();V3UserUtil.setUid(1L);
         denied(()->f.access.verify(new AiAccess.Identity(1L,9001L,null,f.mode.current()),false),"community task org rejected");
-        V3UserUtil.setUid(2L);denied(()->f.access.configuration(),"community does not grant ordinary enterprise actor");V3UserUtil.setUid(1L);
+        V3UserUtil.clear(); denied(f.access::capture, "anonymous community request rejected");
+        denied(() -> f.access.verify(identity, true), "captured community identity cannot authorize anonymous request");
+        V3UserUtil.setLink(new io.dataease.permission.model.LinkIdentity(7L, 1L, 11L, null));
+        denied(f.access::capture, "share credential cannot use community model");
+        denied(() -> f.access.verify(identity, false), "share identity cannot reuse admin model context");
+        V3UserUtil.clear();
+        V3UserUtil.setUid(2L);denied(()->f.access.configuration(),"community does not grant ordinary enterprise actor");
+        denied(() -> f.access.verify(identity, true), "other authenticated actor cannot reuse admin context");
+        V3UserUtil.setUid(1L);
         f.status.set(F2CLicResult.Status.valid);denied(()->f.access.verify(identity,true),"mode change rejects captured operation");
         var freshLicensed=f.access.capture();
         f.authorizationNull.set(true); denied(() -> f.access.verify(freshLicensed, true), "null licensed authorization result cannot signal success"); f.authorizationNull.set(false);
@@ -182,14 +210,33 @@ public final class ModeRegression {
                 (proxy, method, arguments) -> method.isDefault() ? java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, arguments) : null);
         require(Boolean.FALSE.equals(oldExtension.checkAiAllowed(1L, null, null, false)) && Boolean.FALSE.equals(oldExtension.checkAiCommunityAllowed(1L)), "old extension cannot authorize new explicit AI capabilities");
         require(Boolean.FALSE.equals(oldExtension.checkAiAuditAccess(1L, null, null, null)), "old extension default explicitly denies rather than signaling success with void/null");
-f.access.verify(freshLicensed,true);require(f.menus.get()>0,"licensed matrix retained");
+        var candidates = new HashSet<>(Arrays.asList(null, 29L, 30L, 31L));
+        require(oldExtension.aiAuditOrganizations(1L, null, null, candidates).isEmpty(), "missing audit provider cannot authorize any candidate");
+        var exactOnly = (InteractiveAuthApi) Proxy.newProxyInstance(ModeRegression.class.getClassLoader(), new Class<?>[]{InteractiveAuthApi.class},
+                (proxy, method, arguments) -> {
+                    if (method.getName().equals("checkAiAuditAccess")) {
+                        if (Objects.equals(arguments[3], 31L)) throw new IllegalStateException("synthetic failed check");
+                        return arguments[3] == null || Objects.equals(arguments[3], 29L) ? Boolean.TRUE : null;
+                    }
+                    return method.isDefault() ? java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, arguments) : null;
+                });
+        require(exactOnly.aiAuditOrganizations(1L, null, null, candidates).equals(new HashSet<>(Arrays.asList(null, 29L))),
+                "an exact-only provider must explicitly authorize each candidate, including global evidence");
+        f.access.verify(freshLicensed,true);require(f.menus.get()>0,"licensed matrix retained");
+        f.configurationAllowed.set(false);
+        f.access.verify(freshLicensed, false);
+        denied(() -> f.access.verify(freshLicensed, true), "enterprise model usage does not grant configuration menu access");
+        f.configurationAllowed.set(true);
+        f.access.verify(freshLicensed, true);
+        require(f.communities.get() == 0, "enterprise mode never falls back to community checker");
         var licensed=freshLicensed;f.record.setUpdateTime(2L);denied(()->f.access.verify(licensed,true),"same-mode license record renewal rejects old context");
         f.failure.set(true);denied(f.mode::current,"source error is not community");f.failure.set(false);
         f.status.set(null);denied(f.mode::current,"unknown result rejected");
         f.status.set(F2CLicResult.Status.expired);require(!f.mode.current().organizations(),"expired follows product community mode");
         f.status.set(F2CLicResult.Status.invalid);require(!f.mode.current().organizations(),"invalid follows product community mode");
         f.race.set(true);denied(f.mode::current,"record changed during validation");
-        f.enabled.set(false);denied(f.access::configuration,"disabled account rejected");
+        f.status.set(F2CLicResult.Status.valid); f.enabled.set(false);denied(f.access::configuration,"disabled enterprise account rejected");
+        f.status.set(F2CLicResult.Status.no_record); f.enabled.set(true);
         var empty=new StaticListableBeanFactory();var local=new StaticApplicationContext();local.getBeanFactory().registerSingleton("substituleLoginServer",new Object());
         var substitute=new AiDeploymentMode(empty.getBeanProvider(F2CLicManage.class),empty.getBeanProvider(InteractiveAuthApi.class),local);
         var substituteAccess=new AiAccess(empty.getBeanProvider(InteractiveAuthApi.class),substitute);substituteAccess.configuration();

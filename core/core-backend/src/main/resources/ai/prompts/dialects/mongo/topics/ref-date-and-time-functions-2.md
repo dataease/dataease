@@ -1,6 +1,6 @@
 # Date and Time Functions · TIMESTAMPDIFF() 至 YEARWEEK()
 
-> 在 MongoDB Connector for BI 2.x 查 Date and Time Functions 的参数、写法或返回结果时读。
+> 在 MongoDB Connector for BI 的 SQL 接口计算日期差、查 UTC 时区的当前时间或跨年周次时读。函数范围以 2.2 支持清单为基线。
 
 ### TIMESTAMPDIFF()
 

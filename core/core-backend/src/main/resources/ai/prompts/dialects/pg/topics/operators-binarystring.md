@@ -2,7 +2,7 @@
 
 > 按符号和左右操作数类型选择字节串处理与摘要操作符时读。
 
-bytea 表示字节，用 encode/decode 在展示文本与字节间转换。例如 `encode(substring(decode('001122','hex') from 2 for 1),'hex')` 为 11。
+{{shared:pg/bytes}}
 
 ## !~~
 

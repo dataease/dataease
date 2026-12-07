@@ -917,7 +917,7 @@ public class DatasourceSyncManage {
             dialect = ProviderUtil.getEngineProvider(engine.getType());
             provider = ProviderFactory.getProvider(engine.getType());
             pool = provider instanceof CalciteProvider calcite
-                    ? Objects.requireNonNull(calcite.captureEngineDataSource(target), "Engine pool unavailable") : null;
+                    ? Objects.requireNonNull(calcite.captureCreationEngineDataSource(target), "Engine pool unavailable") : null;
             timeout = JsonUtil.parseObject(engine.getConfiguration(), DatasourceConfiguration.class).getQueryTimeout();
         }
 

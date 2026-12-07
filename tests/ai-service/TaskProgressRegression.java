@@ -84,7 +84,7 @@ public final class TaskProgressRegression {
     private static JsonNode request(int port, String path, String method, Object body) throws Exception {
         var response = response(port, path, method, body);
         if (response.statusCode() != 200) throw new AssertionError("public task request failed: " + response.statusCode());
-        return TaskNode.JSON.readTree(response.body());
+        return response.body().isEmpty() ? null : TaskNode.JSON.readTree(response.body());
     }
     private static HttpServer api(MockMvc mvc) throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -109,9 +109,158 @@ public final class TaskProgressRegression {
         });
         server.start(); return server;
     }
+    private static JsonNode metadataResult(int port, String path, String taskId) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        JsonNode result;
+        do {
+            result = request(port, path + "/status", "POST", Map.of("taskId", taskId));
+            if (!Set.of("QUEUED", "RUNNING").contains(result.path("status").asText())) return result;
+            Thread.sleep(25);
+        } while (System.nanoTime() < deadline);
+        throw new AssertionError("metadata task did not finish: " + result);
+    }
+    private static JsonNode auditResult(int port, String number, String status) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        JsonNode execution;
+        do {
+            execution = request(port, "/ai/audit/lookup?number=" + number, "GET", null).path(0);
+            if (status.equals(execution.path("status").asText())) return execution;
+            Thread.sleep(25);
+        } while (System.nanoTime() < deadline);
+        throw new AssertionError("audit lookup did not find the expected terminal execution: " + execution);
+    }
+    private static void verifyMetadataAudit(int port, MetadataTaskRegression provider, JdbcTemplate jdbc,
+                                            Runnable changeModel, Runnable cleanRetention, AtomicBoolean auditAllowed) throws Exception {
+        String datasource = "/datasource/metadata/11";
+        String semantics = datasource + "/ai/SEMANTIC";
+        var tables = List.of("Orders", "Customers");
+        request(port, datasource + "/tables/add", "POST", tables);
+        provider.beforeCustomers(changeModel);
+        String taskId = request(port, semantics, "POST", tables).path("id").asText();
+        var result = metadataResult(port, semantics, taskId);
+        if (!"SUCCESS".equals(result.path("status").asText())) throw new AssertionError("metadata task did not complete: " + result);
+        var success = auditResult(port, taskId, "COMPLETED");
+        var list = request(port, "/ai/audit", "GET", null);
+        if (list.path("total").asInt() != 1 || !success.equals(list.path("items").path(0)) || !taskId.equals(success.path("taskId").asText()))
+            throw new AssertionError("two metadata tables must produce one audit execution with their trusted task ID: " + list);
+        if (!"progress-model".equals(success.path("modelIdentifier").asText()) || success.path("modelCount").asInt() != 2)
+            throw new AssertionError("summary must identify the first dispatched model and count both models");
+        verifyMetadataExchanges(port, success, tables, List.of("progress-model", "next-model"), List.of(1L, 2L), Set.of());
+        for (String modelId : List.of("42", "43")) {
+            var modelPage = request(port, "/ai/audit?modelId=" + modelId, "GET", null);
+            if (modelPage.path("total").asInt() != 1 || !success.equals(modelPage.path("items").path(0))
+                    || !modelPage.at("/options/models").findValuesAsText("id").equals(List.of("42", "43")))
+                throw new AssertionError("either actually used model must find the same grouped attempt: " + modelPage);
+        }
+
+        provider.invalidSemantics(Set.of("Customers"));
+        String partialTask = request(port, semantics, "POST", tables).path("id").asText();
+        var partial = metadataResult(port, semantics, partialTask);
+        if (!"PARTIAL".equals(partial.path("status").asText()) || partial.path("failed").asInt(-1) != 1)
+            throw new AssertionError("one invalid table response must leave the datasource task partial: " + partial);
+        verifyMetadataExchanges(port, auditResult(port, partialTask, "COMPLETED"), tables,
+                List.of("next-model", "next-model"), List.of(2L, 2L), Set.of("Customers"));
+        System.out.println("PASS one table with invalid business output leaves both model exchanges successful and marks only its own evidence");
+
+        provider.invalidSemantics(Set.copyOf(tables));
+        String secondTask = request(port, semantics, "POST", tables).path("id").asText();
+        if (secondTask.equals(taskId) || !"FAILED".equals(metadataResult(port, semantics, secondTask).path("status").asText()))
+            throw new AssertionError("completed submission must release its resource for an independent task");
+        var failure = auditResult(port, secondTask, "FAILED");
+        if (success.path("executionId").equals(failure.path("executionId")) || !secondTask.equals(failure.path("taskId").asText())
+                || request(port, "/ai/audit", "GET", null).path("total").asInt() != 3)
+            throw new AssertionError("separate submissions of the same resource must have distinct execution associations");
+        verifyMetadataExchanges(port, failure, tables, List.of("next-model", "next-model"), List.of(2L, 2L), Set.copyOf(tables));
+        System.out.println("PASS real datasource submissions have one audit row each, ordered per-table evidence, actual revisions and durable business status despite successful model steps");
+
+        // Create an aged fixture where the task transaction committed but its audit callback did not.
+        long finished = System.currentTimeMillis() - 10_000;
+        String failedExecution = failure.path("executionId").asText();
+        jdbc.update("update core_ai_task_attempt set finished_at=?, delivery_expires_at=? where task_id=?", finished, finished, Long.valueOf(secondTask));
+        jdbc.update("update core_ai_audit_execution set status='RUNNING',finished_at=null,retention_expires_at=null where id=?", failedExecution);
+        cleanRetention.run();
+        if (request(port, semantics + "/status", "POST", Map.of("taskId", secondTask)) != null)
+            throw new AssertionError("expired metadata delivery must be unavailable");
+        var recovered = auditResult(port, secondTask, "FAILED");
+        if (!failedExecution.equals(recovered.path("executionId").asText()) || recovered.path("finishedAt").asLong() != finished)
+            throw new AssertionError("retention recovery must preserve the audit ID and use the durable attempt end time: " + recovered);
+        verifyMetadataExchanges(port, recovered, tables, List.of("next-model", "next-model"), List.of(2L, 2L), Set.copyOf(tables));
+        auditAllowed.set(false);
+        if (!request(port, "/ai/audit/lookup?number=" + secondTask, "GET", null).isEmpty()
+                || response(port, "/ai/audit/" + failedExecution + "/summary", "GET", null).statusCode() != 403)
+            throw new AssertionError("revoked permissions must prevent task lookup and direct reads");
+        auditAllowed.set(true);
+        jdbc.update("update core_ai_audit_execution set retention_expires_at=? where id=?", finished, failedExecution);
+        cleanRetention.run();
+        if (!request(port, "/ai/audit/lookup?number=" + secondTask, "GET", null).isEmpty()
+                || response(port, "/ai/audit/" + failedExecution + "/summary", "GET", null).statusCode() != 403)
+            throw new AssertionError("expired audits must be unavailable by task and execution ID");
+        System.out.println("PASS missing terminal callback is recovered, and task lookup survives delivery expiry with evidence until audit expiry or revocation");
+
+        verifyTaskRetryAudit(port, provider);
+        verifyHistoricalAudit(port, jdbc, taskId);
+    }
+    private static void verifyMetadataExchanges(int port, JsonNode execution, List<String> tables, List<String> models,
+                                                List<Long> revisions, Set<String> invalidTables) throws Exception {
+        String detail = "/ai/audit/" + execution.path("executionId").asText() + "/entries";
+        var steps = request(port, detail, "GET", null);
+        if (steps.path("total").asInt() != 2 || !"14".equals(execution.path("tokenUsage").path("totalTokens").asText())
+                || !"COMPLETE".equals(execution.path("tokenUsage").path("coverage").asText()))
+            throw new AssertionError("expected two model steps and actual usage from both model responses: " + steps);
+        var stepIds = new HashSet<String>();
+        for (int i = 0; i < tables.size(); i++) {
+            var step = steps.path("items").path(i);
+            var raw = request(port, detail + "/" + step.path("id").asText(), "GET", null);
+            var payload = TaskNode.JSON.readTree(raw.path("requestBody").asText());
+            var input = TaskNode.JSON.readTree(payload.path("messages").path(1).path("content").asText());
+            var answer = TaskNode.JSON.readTree(raw.path("responseBody").asText()).path("choices").path(0).path("message").path("content");
+            if (step.path("sequence").asInt() != i + 1 || !"MODEL".equals(step.path("kind").asText()) || !"SUCCEEDED".equals(step.path("status").asText())
+                    || !stepIds.add(step.path("stepId").asText()) || !step.path("previousEntryId").isNull()
+                    || !tables.get(i).equals(input.path("metadata").path("name").asText()) || !models.get(i).equals(payload.path("model").asText())
+                    || !models.get(i).equals(step.path("modelIdentifier").asText()) || revisions.get(i) != step.path("modelRevision").asLong()
+                    || revisions.get(i) != step.path("credentialRevision").asLong() || revisions.get(i) != step.path("settingRevision").asLong()
+                    || answer.isMissingNode() || invalidTables.contains(tables.get(i)) != "controlled invalid business JSON".equals(answer.asText())
+                    || invalidTables.contains(tables.get(i)) != step.path("validationFailed").asBoolean())
+                throw new AssertionError("expected independent model exchange with actual table order, response and revisions: " + step);
+        }
+    }
+    private static void verifyTaskRetryAudit(int port, MetadataTaskRegression provider) throws Exception {
+        provider.rejectStreaming(true);
+        var accepted = request(port, "/ai/tasks", "POST", Map.of("submissionKey", "ordinary-with-manual-retry", "capability", "sql.assist",
+                "scene", "sql", "resourceId", "", "editorId", "audit-retry", "sql", "", "text", "Explain this SQL"));
+        String taskId = accepted.path("taskId").asText();
+        var first = auditResult(port, taskId, "FAILED");
+        provider.rejectStreaming(false);
+        var retried = request(port, "/ai/tasks/" + taskId + "/retry", "POST", Map.of("retryKey", "audit-manual-retry",
+                "expectedAttemptId", first.path("attemptId").asText()));
+        var second = auditResult(port, taskId, "COMPLETED");
+        var all = request(port, "/ai/audit/lookup?number=" + taskId, "GET", null);
+        if (all.size() != 2 || !all.path(0).equals(second) || !all.path(1).equals(first)
+                || !retried.path("attemptId").equals(second.path("attemptId")) || !first.path("attemptId").equals(second.path("sourceAttemptId"))
+                || !first.equals(request(port, "/ai/audit/lookup?number=" + first.path("executionId").asText(), "GET", null).path(0)))
+            throw new AssertionError("ordinary background task lookup must return both independently auditable attempts: " + all);
+        System.out.println("PASS ordinary background retry adds an independently auditable attempt to the same task number and preserves the original execution");
+    }
+    private static void verifyHistoricalAudit(int port, JdbcTemplate jdbc, String taskId) throws Exception {
+        String id = "historical-datasource-audit";
+        String payload = "{\"legacy\":\"metadata body\"}";
+        long start = System.currentTimeMillis() - 1000;
+        jdbc.update("insert into core_ai_audit_execution(id,actor_id,feature,resource_reference,status,started_at,finished_at,retention_expires_at,last_sequence,gap_count) values(?,?,?,?,?,?,?,?,?,?)",
+                id, 1L, "background-assistance", "datasource-semantics:11@mysql:1:tables=[Orders, Customers]", "COMPLETED", start, start + 10, start + 100_000, 1, 0);
+        jdbc.update("insert into core_ai_audit_entry(id,execution_id,sequence,kind,status,request_body,started_at,finished_at) values(?,?,?,?,?,?,?,?)",
+                900L, id, 1, "MODEL", "SUCCEEDED", payload, start, start + 10);
+        var historical = request(port, "/ai/audit/lookup?number=" + id, "GET", null).path(0);
+        var detail = request(port, "/ai/audit/" + id, "GET", null);
+        if (!id.equals(historical.path("executionId").asText()) || !historical.path("taskId").isNull()
+                || !payload.equals(detail.path("entries").path(0).path("requestBody").asText())
+                || request(port, "/ai/audit/lookup?number=" + taskId, "GET", null).size() != 1)
+            throw new AssertionError("historical audit must keep the original execution ID and evidence without inferred task association");
+        System.out.println("PASS unlinked datasource audit preserves original execution lookup and evidence without inferring an association");
+    }
     public static void main(String[] args) throws Exception {
         String only = args.length > 0 ? args[0] : "all";
-        var metadataTasks = only.equals("metadata") ? new MetadataTaskRegression() : null;
+        boolean metadataAudit = only.equals("metadata-audit");
+        var metadataTasks = metadataAudit || only.equals("metadata") ? new MetadataTaskRegression() : null;
         int frames = args.length > 1 ? Integer.parseInt(args[1]) : 512;
         int latency = args.length > 2 ? Integer.parseInt(args[2]) : 2;
         int privateChars = args.length > 3 ? Integer.parseInt(args[3]) : 4096;
@@ -149,7 +298,7 @@ public final class TaskProgressRegression {
             public Connection getConnection(String user, String password) throws SQLException { return delayed(delegate.getConnection(user, password)); }
         };
         var mapping = new Configuration().addAnnotatedClass(CoreAiSetting.class).addAnnotatedClass(CoreAiModel.class).addAnnotatedClass(CoreAiOrgPolicy.class)
-                .addAnnotatedClass(CoreAiAuditRetired.class).addAnnotatedClass(CoreAiAuditExecution.class).addAnnotatedClass(CoreAiAuditEntry.class)
+                .addAnnotatedClass(CoreAiAuditRequest.class).addAnnotatedClass(CoreAiAuditRetired.class).addAnnotatedClass(CoreAiAuditExecution.class).addAnnotatedClass(CoreAiAuditEntry.class)
                 .addAnnotatedClass(CoreAiTask.class).addAnnotatedClass(CoreAiTaskAttempt.class).addAnnotatedClass(CoreAiTaskNode.class).addAnnotatedClass(CoreAiTaskSchedule.class).addAnnotatedClass(CoreAiTaskResource.class)
                 .setProperty("hibernate.hbm2ddl.auto", "none").setProperty("hibernate.show_sql", "false");
         mapping.getProperties().put("hibernate.connection.datasource", dataSource);
@@ -160,6 +309,8 @@ public final class TaskProgressRegression {
             new AiConfigurationInit(jdbc, factory, em, manager).execute(); new AiTaskInit(jdbc, factory, em, manager).execute(); new AiTaskSchedulingInit(jdbc, factory, em, manager).execute(); new AiTaskResourceInit(jdbc, factory, em, manager).execute();
             new io.dataease.listener.sql.AiAuditInit(jdbc, factory, em, manager).execute();
             new io.dataease.listener.sql.AiRetentionInit(jdbc, factory, em, manager).execute();
+            new AiAuditEvidenceInit(jdbc, factory).execute();
+            new AiAuditRequestInit(jdbc, factory, em, manager).execute();
             new io.dataease.listener.sql.AiUsageEpochInit(jdbc, factory).execute();
             new TransactionTemplate(manager).executeWithoutResult(status -> {
                 var model = new CoreAiModel(); model.setId(42L); model.setName("progress controlled"); model.setNameKey("progress-controlled");
@@ -168,9 +319,18 @@ public final class TaskProgressRegression {
                 var setting = em.find(CoreAiSetting.class, 1L); setting.setEnabled(true); setting.setDefaultModelId(42L); setting.setRequestTimeoutSeconds(5); em.flush();
             });
             var beans = new StaticListableBeanFactory();
+            var auditAllowed = new AtomicBoolean(true);
             var access = new SyntheticAccess(null, null) {
                 public AiDeploymentMode.State mode() { return new AiDeploymentMode.State(AiDeploymentMode.Mode.LICENSED, "progress-identity"); }
                 public Identity capture() { return new Identity(V3UserUtil.getUid(), null, null, mode()); }
+                public void audit(Identity identity, Long organization) {
+                    verify(identity, false);
+                    if (!metadataAudit || !auditAllowed.get() || organization != null) throw AiErrors.error("forbidden");
+                }
+                public Set<Long> auditOrganizations(Identity identity, Set<Long> candidates) {
+                    audit(identity, identity.organization());
+                    return candidates.contains(null) ? Collections.singleton(null) : Set.of();
+                }
                 public void verify(Identity identity, boolean configuration) { if (identity == null || !Objects.equals(identity.actor(), 1L) || !identity.deployment().equals(mode())) throw AiErrors.error("forbidden"); }
             };
             beans.addBean("permission", (InteractiveAuthApi) Proxy.newProxyInstance(TaskProgressRegression.class.getClassLoader(), new Class<?>[]{InteractiveAuthApi.class}, (proxy, method, a) -> {
@@ -213,13 +373,32 @@ public final class TaskProgressRegression {
                 controllers.add(new AiAvailabilityServer(access, beans.getBean(AiRuntimeManage.class)));
                 controllers.addAll(metadataTasks.controllers());
             }
+            if (metadataAudit) controllers.add(new io.dataease.ai.server.AiAuditServer(audit));
             var mvc = MockMvcBuilders.standaloneSetup(controllers.toArray()).build();
             var api = api(mvc); int port = api.getAddress().getPort();
             List<String> failures = new ArrayList<>();
             try {
                 if (metadataTasks != null) {
                     tasks.start();
-                    metadataTasks.verify(port);
+                    if (metadataAudit) verifyMetadataAudit(port, metadataTasks, jdbc,
+                            () -> new TransactionTemplate(manager).executeWithoutResult(status -> {
+                                var first = em.find(CoreAiModel.class, 42L);
+                                var model = new CoreAiModel();
+                                model.setId(43L);
+                                model.setName("next controlled");
+                                model.setNameKey("next-controlled");
+                                model.setBaseUrl(first.getBaseUrl());
+                                model.setKeyEnvelope(TaskNode.secrets().encrypt("synthetic-next-key", 43L));
+                                model.setModelIdentifier("next-model");
+                                model.setConfigRevision(2L);
+                                model.setValidatedRevision(2L);
+                                model.setCredentialRevision(2L);
+                                em.persist(model);
+                                var setting = em.find(CoreAiSetting.class, 1L);
+                                setting.setDefaultModelId(model.getId());
+                                setting.setRevision(2L);
+                            }), () -> new io.dataease.ai.retention.AiRetentionCleanup(em, manager).clean(), auditAllowed);
+                    else metadataTasks.verify(port);
                     return;
                 }
                 if (only.equals("mutex")) {

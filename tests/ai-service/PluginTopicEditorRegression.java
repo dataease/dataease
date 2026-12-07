@@ -84,6 +84,7 @@ final class PluginTopicEditorRegression {
         boolean undocumented = "undocumented".equals(release) || "legacy-no-guide".equals(release);
         boolean externalJar = "legacy".equals(release) || "legacy-no-guide".equals(release);
         String type = externalJar ? args[2] : TYPE;
+        String registeredSql;
         var expected = new HashMap<String, String>();
         if (externalJar) {
             try (var loader = new URLClassLoader(new URL[]{jar.toUri().toURL()}, PluginTopicEditorRegression.class.getClassLoader());
@@ -92,8 +93,13 @@ final class PluginTopicEditorRegression {
                 check(plugin.getClass().getClassLoader() == loader && type.equals(plugin.getConfig().getType())
                         && Path.of(plugin.getClass().getProtectionDomain().getCodeSource().getLocation().toURI()).toRealPath().equals(jar.toRealPath()), "Wrong plugin artifact");
                 ProviderFactory.loadPlugin(type, plugin);
+                var config = plugin.getConfig();
+                String prefix = config.getPrefix();
+                String suffix = config.getSuffix();
+                registeredSql = prefix == null || suffix == null ? null
+                        : "SELECT " + prefix + "ID" + suffix + " FROM " + prefix + "AI_PROBE" + suffix;
                 if (undocumented) {
-                    check(plugin.getConfig().getAiSqlBaseDialect() == null && archive.stream().noneMatch(
+                    check(config.getAiSqlBaseDialect() == null && archive.stream().noneMatch(
                             entry -> entry.getName().startsWith("plugin/ai-dialect/")), "Expected an original plugin without dialect metadata or articles");
                 } else {
                     for (String id : List.of("date", "identifiers")) {
@@ -105,6 +111,7 @@ final class PluginTopicEditorRegression {
             }
         } else {
             PluginJarDialectRegression.register(jar);
+            registeredSql = null;
         }
         var visible = new AtomicBoolean(true);
         var allowed = new AtomicBoolean(true);
@@ -118,13 +125,18 @@ final class PluginTopicEditorRegression {
             @Override public TableFields fields(Scope scope, String table, boolean nativeType) {
                 return new TableFields(table, List.of(new Field("ID", "INTEGER", "")));
             }
+            @Override public TableFields editorFields(Scope scope, String table) {
+                check("AI_PROBE".equals(table), "Unexpected physical table " + table);
+                return fields(scope, table, true);
+            }
         };
-        var sql = new AiDatasetSqlScene(metadata, dialects, new DatasetSqlSemanticTools(metadata, null), null);
+        var sql = new AiDatasetSqlScene(metadata, dialects, new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), null);
         var calcFixture = new CalcFieldRegression();
         var calc = calcFixture.scene(metadata, dialects);
         var revisions = new java.util.ArrayList<String>();
         try {
             for (var scene : List.<AiConversationScene>of(sql, calc)) {
+                boolean checkDraft = undocumented || externalJar && scene == sql;
                 var direct = open(scene, false);
                 var turn = scene.beginTurn(direct);
                 var catalog = list(turn, "*");
@@ -134,11 +146,10 @@ final class PluginTopicEditorRegression {
                     check("NO_DIALECT_REFERENCE".equals(catalog.path("status").asText()) && directory.isArray()
                             && directory.isEmpty() && "NO_DIALECT_REFERENCE".equals(article.path("status").asText())
                             && !article.has("date") && !article.has("body"), "Undocumented plugin received a dialect article: " + catalog + article);
-                    checkDraft(scene, direct, turn, calcFixture);
                     if (scene == calc) {
                         calcFixture.writable.set(false);
                         denied("forbidden", () -> scene.authorize(direct));
-                        denied("forbidden", () -> propose(scene, turn));
+                        denied("forbidden", () -> propose(scene, turn, null));
                         calcFixture.writable.set(true);
                     }
                 } else if (externalJar) {
@@ -173,16 +184,17 @@ final class PluginTopicEditorRegression {
                         check(!read(turn, "identifiers").path("body").asText().isBlank(), "Missing inherited identifier topic");
                     }
                 }
+                if (checkDraft) checkPluginDraft(scene, direct, turn, calcFixture, registeredSql);
                 var crossContext = open(scene, true);
                 revisions.add(direct.revision());
                 revisions.add(crossContext.revision());
                 var cross = scene.beginTurn(crossContext);
                 check("Apache Calcite".equals(list(cross, "*").path("dialect").asText())
                         && "UNKNOWN_TOPIC".equals(read(cross, "order-pages").path("status").asText()), "Cross-source leaked plugin topics");
-                if (undocumented) checkDraft(scene, crossContext, cross, calcFixture);
+                if (checkDraft) checkPluginDraft(scene, crossContext, cross, calcFixture, null);
                 allowed.set(false);
                 denied("forbidden", () -> list(turn, "*"));
-                if (undocumented) denied("forbidden", () -> propose(scene, turn));
+                if (checkDraft) denied("forbidden", () -> propose(scene, turn, registeredSql));
                 allowed.set(true);
                 visible.set(false);
                 denied("scope_changed", () -> scene.authorize(direct));
@@ -195,33 +207,42 @@ final class PluginTopicEditorRegression {
         }
     }
 
-    private static Tool propose(AiConversationScene scene, AiConversationScene.ToolExecution turn) {
+    private static Tool propose(AiConversationScene scene, AiConversationScene.ToolExecution turn, String nativeSql) {
         boolean sql = "dataset-sql".equals(scene.code());
         String tool = sql ? "propose_sql" : "propose_calc_field";
-        var args = sql ? Map.of("sql", "SELECT ID FROM AI_PROBE")
+        var args = sql ? Map.of("sql", nativeSql == null ? "SELECT ID FROM AI_PROBE" : nativeSql)
                 : Map.of("expression", "[Price] * 2", "name", "Double price", "groupType", "q", "deType", "2");
         String payload = turn.execute(tool, args, () -> {}, Long.MAX_VALUE);
         return new Tool("proposal", tool, "SUCCEEDED", args, payload);
     }
 
-    private static void checkDraft(AiConversationScene scene, AiConversationScene.Context context,
-                                   AiConversationScene.ToolExecution turn, CalcFieldRegression fixture) throws Exception {
+    private static void checkPluginDraft(AiConversationScene scene, AiConversationScene.Context context,
+                                         AiConversationScene.ToolExecution turn, CalcFieldRegression fixture, String nativeSql) throws Exception {
         int before = fixture.previews.get();
-        var tool = propose(scene, turn);
+        boolean sql = "dataset-sql".equals(scene.code());
+        boolean supported = !sql || context.isCross() || nativeSql != null;
+        if (sql && supported) turn.execute("get_table_fields", Map.of("table", "AI_PROBE"), () -> {}, Long.MAX_VALUE);
+        var tool = propose(scene, turn, nativeSql);
         var result = scene.result(context, "", List.of(tool), "node", "draft");
         String status = JSON.readTree(tool.result()).path("status").asText();
         scene.authorize(context);
+        if (!supported) {
+            check("UNSUPPORTED_DIALECT".equals(status) && "EXPLANATION".equals(result.type()) && result.sql() == null,
+                    "The native plugin needs a known identifier grammar before proposing SQL: " + tool.result());
+            System.out.println("PASS dataset-sql undocumented native plugin explains without a suggestion");
+            return;
+        }
         check(scene.applicable(result), "The author must be able to apply the suggestion to the draft");
-        if ("dataset-sql".equals(scene.code())) {
+        if (sql) {
             check("NOT_RUN".equals(status) && "SQL_SUGGESTION".equals(result.type()) && tool.parameters().get("sql").equals(result.sql()),
                     "Expected an unexecuted SQL draft: " + result);
         } else {
-            String expected = context.isCross() ? "DETAIL_PASS" : "MANUAL_VALIDATION_REQUIRED";
+            String expected = "DETAIL_PASS";
             var field = result.calcField();
             check("CALC_FIELD_SUGGESTION".equals(result.type()) && expected.equals(status) && expected.equals(field.validation())
                             && "[Price] * 2".equals(field.expression()) && "[102] * 2".equals(field.boundExpression()),
                     "Wrong calculated-field draft: " + result);
-            check(fixture.previews.get() - before == (context.isCross() ? 1 : 0), "Wrong number of automatic previews");
+            check(fixture.previews.get() - before == 1, "Wrong number of automatic previews");
         }
         System.out.println("PASS " + scene.code() + (context.isCross() ? " cross" : " native") + " draft=" + status);
     }

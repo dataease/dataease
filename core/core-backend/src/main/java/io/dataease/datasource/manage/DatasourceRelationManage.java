@@ -86,6 +86,7 @@ public class DatasourceRelationManage {
         row.setJoinType(relation.joinType());
         row.setDescription(relation.description());
         row.setConfirmed(confirmed);
+        row.setUpdateTime(System.currentTimeMillis());
         row.setValid(true);
         row.setLeftTableMissing(false);
         row.setRightTableMissing(false);
@@ -112,15 +113,6 @@ public class DatasourceRelationManage {
         }
     }
 
-    @Transactional
-    public void setConfirmed(Long datasourceId, Long id, boolean confirmed) {
-        access.lock(datasourceId);
-        var row = relation(datasourceId, id);
-        if (confirmed && !row.isValid()) {
-            DEException.throwException(Translator.get("i18n_datasource_metadata_invalid_relation"));
-        }
-        row.setConfirmed(confirmed);
-    }
 
     @Transactional
     public void removeRelation(Long datasourceId, Long id) {
@@ -164,7 +156,7 @@ public class DatasourceRelationManage {
         return new Relation(row.getId(), row.getName(), row.getLeftTable(), row.getRightTable(),
                 row.getConditions().stream().map(c -> new Condition(c.getLeftField(), c.getRightField())).toList(),
                 row.getCardinality(), row.getJoinType(), row.getDescription(), row.isConfirmed(),
-                row.isValid(), List.copyOf(missing));
+                row.isValid(), List.copyOf(missing), row.getUpdateTime());
     }
 
     private CoreDatasourceRelation relation(Long datasourceId, Long id) {

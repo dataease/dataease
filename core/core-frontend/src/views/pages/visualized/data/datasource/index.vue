@@ -1127,6 +1127,11 @@ const uploadExcel = editType => {
 const activeName = ref('table')
 const relationTableFilter = ref('')
 const semanticSelectedTable = ref('')
+watch(activeName, (tab, previousTab) => {
+  if (previousTab === 'relations' && tab !== 'relations') {
+    relationTableFilter.value = ''
+  }
+})
 watch(
   () => nodeInfo.id,
   () => {

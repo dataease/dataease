@@ -2,6 +2,10 @@
 
 > 按 XMLTYPE 处理节点、文本或结构转换时读。
 
+处理普通 XML 的路径提取先用 PostgreSQL 的 xpath、xpath_exists 和 XMLSERIALIZE。
+若原生 PostgreSQL 写法及其等价式无法满足 XMLTYPE 专有接口需要，再核实当前版本、兼容模式及函数条件。
+计算字段要用原生节点结果时，可在数据集 SQL 中先把它转为标量列。
+
 例如 `createxml('<sale>8</sale>'::varchar2)` 用单个文本参数创建 XMLTYPE 值。
 
 ### createxml
@@ -16,7 +20,9 @@
 
 ### extractvalue
 
-- `extractvalue(xmltype | xml, varchar2[, varchar2])` → varchar2。关联设置 a_format_dev_version, a_format_version。
+- `extractvalue(xmltype | xml, varchar2[, varchar2])` → varchar2。
+  要求 XPath 1.0 的节点值唯一，可取元素的单个文本子节点或属性值。
+  集中式手册示例的 a_format_version 为 10c、a_format_dev_version 为 s5。
 
 ### extractxml
 

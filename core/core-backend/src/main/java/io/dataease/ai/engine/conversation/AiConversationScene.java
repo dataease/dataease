@@ -1,11 +1,13 @@
 package io.dataease.ai.engine.conversation;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.dataease.ai.engine.runtime.AiToolProtocol;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.datasource.provider.DatasourceExecutionVersion;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import io.dataease.api.ai.conversation.AiConversationDtos;
 
@@ -16,10 +18,16 @@ public interface AiConversationScene {
     record ResourceClaim(String datasourceId, String table, String operation) { }
     default List<ResourceClaim> resourceClaims(Context context) { return List.of(); }
     record ResourceRevision(String id, String revision, boolean isCross) {}
+    /** In-memory editor state. */
     interface SceneState { }
     record Context(String resourceId, String resourceName, String revision, String instruction, List<String> selectedTables,
-                   boolean isCross, ResourceRevision editorResource, SceneState sceneState,
-                   @JsonInclude(JsonInclude.Include.NON_NULL) DatasourceExecutionVersion executionVersion) {
+                   boolean isCross, ResourceRevision editorResource, @JsonIgnore SceneState sceneState,
+                   @JsonInclude(JsonInclude.Include.NON_NULL) DatasourceExecutionVersion executionVersion,
+                   @JsonIgnore String sqlBasis) {
+        public Context(String resourceId, String resourceName, String revision, String instruction, List<String> selectedTables,
+                       boolean isCross, ResourceRevision editorResource, SceneState sceneState, DatasourceExecutionVersion executionVersion) {
+            this(resourceId, resourceName, revision, instruction, selectedTables, isCross, editorResource, sceneState, executionVersion, null);
+        }
         public Context(String resourceId, String resourceName, String revision, String instruction, List<String> selectedTables,
                        boolean isCross, ResourceRevision editorResource, SceneState sceneState) {
             this(resourceId, resourceName, revision, instruction, selectedTables, isCross, editorResource, sceneState, null);
@@ -47,6 +55,7 @@ public interface AiConversationScene {
     }
     default List<AiToolProtocol.Definition> tools() { return List.of(); }
     default List<AiToolProtocol.Definition> tools(Context context) { return tools(); }
+    default String instruction(Context context) { return context.instruction(); }
     default int maxCallsPerReply() { return 1; }
     /** Classify a multi-call reply before execution. Scenes may reject incompatible tools in the batch. */
     default boolean usesProposalAlternatives(List<AiToolProtocol.Call> calls) { return false; }
@@ -54,6 +63,11 @@ public interface AiConversationScene {
     default int toolBatchOrder(String tool) { return 0; }
     /** A formal editor presents and retains each answer and its author-visible process. */
     default boolean editorConversation() { return false; }
+    /** Author text and step details are rendered from trusted scene outcomes. */
+    default boolean controlledEditorOutput() { return false; }
+    default String editorAnswer(Context context, String question, boolean hasSuggestion, List<AiConversationDtos.Tool> tools, Locale locale) {
+        return "";
+    }
     /** Internal immutable snapshot. Parameters and raw results are never serialized into model history by default. */
     record HistoricalStep(int number, String callId, String name, String status, Map<String, String> parameters,
                           String result, String error) {
@@ -71,10 +85,12 @@ public interface AiConversationScene {
     default String modelToolResult(String name, String result) { return result; }
     /** Author-visible projection, excluding any internal application bindings. */
     default String visibleToolResult(String name, String result) { return result; }
+    default String visibleToolResult(String name, String result, Locale locale) { return visibleToolResult(name, result); }
     /** A failed business validation may be delivered as a reference-only suggestion. */
     default boolean retainToolFailure(String name, String result) { return false; }
     default boolean applicable(AiConversationDtos.Result result) { return "SQL_SUGGESTION".equals(result.type()); }
-    default void authorizeCopyTarget(String target) { throw AiErrors.error("invalid"); }
+    default void authorizeRetry(Context context) { }
+    default void authorizeCopyTarget(String target, boolean isCross) { throw AiErrors.error("invalid"); }
     /** Trusted execution strategy; a task-only business cannot be invoked through foreground routes. */
     default boolean backgroundOnly() { return false; }
     default String capability() { return code() + ".assist"; }
@@ -94,6 +110,10 @@ public interface AiConversationScene {
     }
     default ToolExecution beginTurn(Context context) {
         return (name, arguments, active, deadline) -> execute(context, name, arguments, active, deadline);
+    }
+    /** Initialize tool scope with the author's current question. */
+    default ToolExecution beginTurn(Context context, String question) {
+        return beginTurn(context);
     }
     String code();
     List<Resource> resources();

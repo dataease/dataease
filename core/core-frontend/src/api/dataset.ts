@@ -6,6 +6,7 @@ import {
   originNameHandleBackWithArr
 } from '@/utils/CalculateFields'
 import { type Field } from '@/api/chart'
+import type { Field as DatasetField } from '@/views/visualized/data/dataset/form/util'
 import { cloneDeep } from 'lodash-es'
 import type { BusiTreeNode, BusiTreeRequest } from '@/models/tree/TreeNode'
 import { filterFreeFolder, nameTrim } from '@/utils/utils'
@@ -211,6 +212,28 @@ export const getTableField = async (data, queryRequest?: QueryRequest): Promise<
   return request.post({ url: '/datasetData/tableField', data, queryRequest }).then(res => res?.data)
 }
 
+export interface SqlOutputEvidence {
+  columns: { name: string; type: string | null; extractedType: number | null }[]
+  token: string
+}
+
+export const getSqlOutputFields = async (
+  data: {
+    datasourceId: string
+    id: string
+    info: string
+    tableName: string
+    type: 'sql'
+    sqlVariableDetails?: string | null
+    isCross: boolean
+  },
+  queryRequest?: QueryRequest
+): Promise<{ fields: DatasetField[]; evidence?: SqlOutputEvidence | null }> => {
+  return request
+    .post({ url: '/datasetData/sqlOutputFields', data, queryRequest })
+    .then(res => res?.data)
+}
+
 export const getPreviewData = async (
   data,
   queryRequest?: QueryRequest
@@ -256,7 +279,7 @@ export const getDatasetDetails = async (id): Promise<Dataset> => {
   })
 }
 
-export const getPreviewSql = async (data): Promise<IResponse> => {
+export const getPreviewSql = async (data): Promise<IResponse & { previewEvidence?: string }> => {
   return request.post({ url: '/datasetData/previewSql', data }).then(res => {
     return res?.data
   })

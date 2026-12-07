@@ -1,6 +1,6 @@
 # utility functions · bar 至 version
 
-> 在 StarRocks 3.5 查询 utility functions 的参数、写法或返回值时读。
+> 区分 StarRocks 产品版本与 MySQL 协议兼容号、查看当前数据库、目录、角色或最近查询 ID 时读。
 
 ### bar
 
@@ -12,7 +12,7 @@
 
 `catalog()`
 
-Returns the name of the current catalog as a string.
+返回当前目录名，类型为字符串。
 
 示例 `select catalog()`
 
@@ -40,7 +40,7 @@ Returns the name of the current catalog as a string.
 
 `database()`
 
-查询当前会话所在的数据库。如果未选定数据库，返回空值。
+查询当前会话所在的数据库。3.5.21 上未选定数据库时返回空字符串，LENGTH(DATABASE()) 为 0。
 
 示例 `select database()`
 
@@ -104,6 +104,9 @@ Returns the name of the current catalog as a string.
 
 `VERSION()`
 
-返回面向 MySQL 协议客户端的兼容版本，查询当前 StarRocks 版本使用 CURRENT_VERSION()。
+返回面向 MySQL 客户端的协议兼容号。判断 StarRocks 特性需核实 CURRENT_VERSION() 或 @@version_comment 的产品版本；只知道兼容号时保留版本条件。
 
 示例 `SELECT CURRENT_VERSION()`
+
+例如用 `SELECT VERSION(), CURRENT_VERSION(), @@version_comment` 同时查看兼容号、产品版本和版本说明。
+会话诊断属于原生 SQL。计算字段需要使用抽屉接受的公式。

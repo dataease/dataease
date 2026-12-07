@@ -112,6 +112,22 @@ const normalizeCustomAttr = (customAttr: CustomAttr): ChartAttr => {
 }
 
 export class BoxPlot extends Bar {
+  // 分位数基于原始样本，指标菜单不提供再次汇总
+  summary = false
+  // 原始样本字段不展示 sum 等汇总后缀
+  showSummary = false
+  // 原始样本不开放基于汇总结果的快速计算
+  quickCalc = false
+  /**
+   * 候选列表与值轴共用的条件：仅整数、小数指标，排除 COUNT(*) 记录数
+   * 布尔指标仍可用于其他图表，不把此限制扩大为全部图表的公共数值规则
+   */
+  quotaFilter: AxisFieldFilter = {
+    deTypes: [2, 3],
+    excludeCount: true,
+    errorMessage: 'chart.error_not_number'
+  }
+
   properties: EditorProperty[] = [
     'background-overall-component',
     'border-style',
@@ -176,6 +192,8 @@ export class BoxPlot extends Bar {
       type: 'q',
       limit: 1,
       allowEmpty: false,
+      // 分位数计算需要原始数值样本，候选列表与拖入校验共用这组条件
+      fieldFilter: this.quotaFilter,
       tooltip: t('chart.box_plot_value_tip')
     }
   }
@@ -860,6 +878,16 @@ export class BoxPlot extends Bar {
         boxPlotSeries: true
       }
     })
+  }
+
+  /**
+   * 离开箱线图时将样本系列配色还原为其他图表使用的类别键
+   */
+  onTypeLeave(chart: ChartObj) {
+    const basicStyle = chart.customAttr.basicStyle
+    if (basicStyle.seriesColor) {
+      basicStyle.seriesColor = restoreBoxPlotSeriesColors(basicStyle.seriesColor)
+    }
   }
 
   setupDefaultOptions(chart: ChartObj): ChartObj {

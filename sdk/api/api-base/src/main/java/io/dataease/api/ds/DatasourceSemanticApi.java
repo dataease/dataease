@@ -50,24 +50,12 @@ public interface DatasourceSemanticApi {
 
     @DePermit({"#p0+':manage'"})
     @PostMapping("/{datasourceId}/field")
-    @Operation(summary = "保存并确认字段语义")
+    @Operation(summary = "保存字段语义")
     void saveField(@PathVariable("datasourceId") Long datasourceId, @RequestBody FieldSemantic field);
 
-    @DePermit({"#p0+':manage'"})
-    @PostMapping("/{datasourceId}/table/confirmation")
-    @Operation(summary = "更新表语义确认状态")
-    void setTableConfirmed(@PathVariable("datasourceId") Long datasourceId,
-                           @RequestBody TableConfirmation confirmation);
 
-    @DePermit({"#p0+':manage'"})
-    @PostMapping("/{datasourceId}/field/confirmation")
-    @Operation(summary = "更新字段语义确认状态")
-    void setFieldConfirmed(@PathVariable("datasourceId") Long datasourceId,
-                           @RequestBody FieldConfirmation confirmation);
 
-    record TableConfirmation(String tableName, boolean confirmed) {}
 
-    record FieldConfirmation(String tableName, String fieldName, boolean confirmed) {}
 
     @Schema(description = "数据源语义管理数据")
     record Semantics(
@@ -100,8 +88,14 @@ public interface DatasourceSemanticApi {
             @Schema(description = "最近一次同步时物理表是否存在") boolean available,
             boolean confirmed,
             @Schema(description = "字段总数") long fieldCount,
-            @Schema(description = "已确认字段数") long confirmedFieldCount
-    ) {}
+            @Schema(description = "已确认字段数") long confirmedFieldCount,
+            @Schema(description = "最近更新时间，Unix 毫秒时间戳") Long updateTime
+    ) {
+        public TableSemantic(Long id, String tableName, String description, String grain, boolean active,
+                             String physicalLabel, boolean available, boolean confirmed, long fieldCount, long confirmedFieldCount) {
+            this(id, tableName, description, grain, active, physicalLabel, available, confirmed, fieldCount, confirmedFieldCount, null);
+        }
+    }
 
     record ValueReference(String value, String meaning) {}
 

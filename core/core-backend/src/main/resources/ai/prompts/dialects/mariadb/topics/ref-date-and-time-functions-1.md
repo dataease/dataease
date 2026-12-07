@@ -1,6 +1,6 @@
 # Date and Time Functions · ADDDATE 至 TIMESTAMP FUNCTION
 
-> 在 MariaDB 13.0.2 查 Date and Time Functions 的参数、写法或返回结果时读。
+> 在 MariaDB 13.0.2 做日期运算、转换时区、格式化日期或提取月份时读。
 
 ### ADDDATE
 
@@ -38,7 +38,7 @@
 
 `CURDATE() CURRENT_DATE CURRENT_DATE()`
 
-该示例返回 `2019-03-05`。
+返回会话时区的当前日期。
 
 示例 `SELECT CURDATE()`
 
@@ -58,7 +58,7 @@
 
 `CURTIME([precision])`
 
-该示例返回 `12:45:39`。
+返回会话时区的当前时间。
 
 示例 `SELECT CURTIME()`
 
@@ -170,7 +170,7 @@
 
 `FROM_UNIXTIME(unix_timestamp), FROM_UNIXTIME(unix_timestamp,format)`
 
-该示例返回 `2007-11-30 11:30:19`。
+把 Unix 时间戳的秒数转换为会话时区的日期时间。下面的示例在 UTC 返回 `2007-11-30 16:30:19`。
 
 示例 `SELECT FROM_UNIXTIME(1196440219)`
 
@@ -264,7 +264,7 @@
 
 `NOW([precision]) CURRENT_TIMESTAMP CURRENT_TIMESTAMP([precision]) LOCALTIME, LOCALTIME([precision]) LOCALTIMESTAMP LOCALTIMESTAMP([precision])`
 
-该示例返回 `2010-03-27 13:13:25`。
+返回语句开始时在会话时区的日期时间。
 
 示例 `SELECT NOW()`
 

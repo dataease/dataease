@@ -71,6 +71,8 @@ public final class DatasetSqlProviderRegression {
                     statement.execute("CREATE TABLE \"ZZ_Channel_Archive\"(CHANNEL_ID INT)");
                     statement.execute("CREATE SCHEMA OTHER_SCOPE");
                     statement.execute("CREATE TABLE OTHER_SCOPE.\"ZZ_Channel_Live\"(OUTSIDE_SCOPE INT)");
+                    statement.execute("INSERT INTO \"ZZ_Channel_Live\" VALUES (42)");
+                    statement.execute("INSERT INTO OTHER_SCOPE.\"ZZ_Channel_Live\" VALUES (7)");
                 }
                 var root = calcite.getRootSchema();
                 root.add("s_a_11", JdbcSchema.create(root, "s_a_11", pool, null, null));
@@ -120,7 +122,41 @@ public final class DatasetSqlProviderRegression {
                         throw new AssertionError("Full authorized structure must reveal the real spelling after an exact-name miss: " + discovery);
                 }
                 System.out.println("PASS explicit refresh read the authorized table through the ordinary catalog and zero-row type queries; projected only requested fields");
+                if (!mysql) {
+                    executeCheckedCrossProposal(scene, calcite);
+                    statement.execute("CREATE TABLE \"CaseColumns\"(\"NetAmount\" INT, \"netamount\" VARCHAR(12))");
+                    verifyCaseDistinctFields(provider.openCatalog(schema, (name, label) -> true));
+                }
             }
         }
+    }
+
+    private static void verifyCaseDistinctFields(PhysicalTableCatalog catalog) {
+        List<TableField> fields = catalog.fields("CaseColumns");
+        var names = fields.stream().map(TableField::getOriginName).toList();
+        var types = fields.stream().map(TableField::getTypeNumber).toList();
+        if (!names.equals(List.of("NetAmount", "netamount")) || !types.equals(List.of(Types.INTEGER, Types.VARCHAR))) {
+            throw new AssertionError("Expected both physical fields in column order with their own JDBC types: " + names + " " + types);
+        }
+        System.out.println("PASS physical catalog preserves case-distinct column names, order and JDBC types");
+    }
+
+    private static void executeCheckedCrossProposal(AiDatasetSqlScene scene, CalciteConnection calcite) throws Exception {
+        var editor = scene.resolve(new io.dataease.api.ai.conversation.AiConversationDtos.Open(
+                "dataset-sql", "11", "node", "", null, null, true));
+        var turn = scene.beginTurn(editor, "Show CHANNEL_ID from ZZ_Channel_Live");
+        turn.execute("get_table_fields", Map.of("table", "ZZ_Channel_Live"), () -> {}, Long.MAX_VALUE);
+        String sql = "SELECT `CHANNEL_ID` FROM `ZZ_Channel_Live`";
+        var verdict = ToolConversationRegression.JSON.readTree(
+                turn.execute("propose_sql", Map.of("sql", sql), () -> {}, Long.MAX_VALUE));
+        if (!"NOT_RUN".equals(verdict.path("status").asText())
+                || !"CHANNEL_ID".equals(verdict.at("/references/ZZ_Channel_Live/0").asText()))
+            throw new AssertionError("Expected a verified Calcite proposal: " + verdict);
+        try (var query = calcite.createStatement();
+             var rows = query.executeQuery(io.dataease.dataset.utils.SqlUtils.addSchema(sql, "s_a_11"))) {
+            if (!rows.next() || rows.getInt(1) != 42 || !"CHANNEL_ID".equals(rows.getMetaData().getColumnLabel(1)) || rows.next())
+                throw new AssertionError("Cross-source schema insertion must preserve the checked target, label and result");
+        }
+        System.out.println("PASS checked cross-source proposal binds the selected Calcite schema and returns CHANNEL_ID=42");
     }
 }

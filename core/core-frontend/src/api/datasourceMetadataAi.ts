@@ -4,9 +4,12 @@ export type MetadataAiKind = 'RELATION' | 'SEMANTIC'
 
 export interface MetadataAiTask {
   id: string
-  status: 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'PARTIAL' | 'FAILED'
+  status: 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'PARTIAL' | 'FAILED' | 'CANCELLED'
   written: number
   skipped: number
+  stackTrace?: string | null
+  errorCode?: string | null
+  errorMessage?: string | null
   failed: number
 }
 

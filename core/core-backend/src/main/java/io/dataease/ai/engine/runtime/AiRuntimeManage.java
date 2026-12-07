@@ -6,6 +6,7 @@ import io.dataease.ai.dao.entity.*;
 import io.dataease.ai.dao.repository.CoreAiOrgPolicyRepository;
 import io.dataease.ai.security.credential.AiSecrets;
 import io.dataease.ai.security.identity.AiAccess;
+import io.dataease.ai.security.identity.AiIdentityScope;
 import io.dataease.ai.security.identity.AiDeploymentMode;
 import io.dataease.ai.support.AiErrors;
 
@@ -95,6 +96,13 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
     }
     @Override public ChatModel current(AiExecutionContext value) {
         if (!(value instanceof Context context)) throw AiErrors.error("forbidden");
+        return current(context, null);
+    }
+    public ChatResponse callBusinessTask(String feature, AiDataScope scope, Prompt prompt, AiAuditManage.TaskAttempt attempt) {
+        var context = (Context) task(feature, attempt.taskId(), scope, attempt.deadline());
+        return current(context, attempt).call(prompt);
+    }
+    private ChatModel current(Context context, AiAuditManage.TaskAttempt attempt) {
         caller(context);
         return new ChatModel() {
             @Override public ChatResponse call(Prompt prompt) {
@@ -109,7 +117,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                 var connection = new AiConfigurationManage.Connection(model.getId(), model.getConfigRevision(), model.getProvider(),
                         model.getBaseUrl(), secrets.decrypt(model.getKeyEnvelope(), model.getId()), model.getModelIdentifier());
                 CoreAiSetting admissionSettings = json.convertValue(s, CoreAiSetting.class);
-                Runnable recheck = () -> {
+                Runnable verifyPolicy = () -> {
                     inspect(context, finalPrompt);
                     if (context.snapshot() != null) { resolve(context, s); return; }
                     CoreAiSetting latest = settings(context);
@@ -119,13 +127,27 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                             || !Objects.equals(current.getCredentialRevision(), model.getCredentialRevision())) throw AiErrors.error("conflict");
                     updateAdmission(admissionSettings, latest);
                 };
-                var capture = audit == null ? null : auditSession(context, new ModelSnapshot(model.getId(), model.getConfigRevision(), model.getCredentialRevision(), model.getModelIdentifier()), s.getRevision(), null, s.getAuditRetentionDays());
+                // Transport runs policy rechecks on its own HTTP worker; install the trusted task identity there.
+                Runnable recheck = !context.background() ? verifyPolicy : () ->
+                        new AiIdentityScope(access).call(new AiAccess.Identity(context.actorId(), context.organizationId(),
+                                context.proxyOrganizationId(), context.deployment()), () -> {
+                            verifyPolicy.run();
+                            return null;
+                        });
+                var snapshot = new ModelSnapshot(model.getId(), model.getConfigRevision(), model.getCredentialRevision(), model.getModelIdentifier());
+                var capture = audit == null || attempt != null ? null : auditSession(context, snapshot, s.getRevision(), null, s.getAuditRetentionDays());
+                if (capture != null && !context.background()) capture.acceptRequest();
                 try {
-                    ChatResponse response = context.snapshot() != null
-                            ? transport.call(connection, admissionSettings, finalPrompt, context.background(), deadline, recheck, capture, true)
-                            : capture == null
-                            ? transport.call(connection, admissionSettings, finalPrompt, context.background(), deadline, recheck)
-                            : transport.call(connection, admissionSettings, finalPrompt, context.background(), deadline, recheck, capture);
+                    ChatResponse response;
+                    if (audit != null && attempt != null) {
+                        var modelCapture = attempt.model(audit, context, snapshot, s.getRevision(),
+                                feature(context.feature()).auditReference(context), s.getAuditRetentionDays());
+                        response = transport.callCaptured(connection, admissionSettings, finalPrompt, true, deadline, recheck, modelCapture, false);
+                    } else if (context.snapshot() != null || capture != null) {
+                        response = transport.call(connection, admissionSettings, finalPrompt, context.background(), deadline, recheck, capture, context.snapshot() != null);
+                    } else {
+                        response = transport.call(connection, admissionSettings, finalPrompt, context.background(), deadline, recheck);
+                    }
                     caller(context); recheck.run();
                     if (System.currentTimeMillis() >= deadline) throw AiErrors.error("timeout");
                     if (capture != null) capture.end("COMPLETED");
@@ -136,6 +158,14 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             @Override public ChatOptions getDefaultOptions() { return ChatOptions.builder().build(); }
         };
     }
+    public void recordExecutionRequest(String executionId) {
+        if (audit != null) audit.recordRequest(executionId, null, null);
+    }
+
+    public void recordTaskRequest(Long taskId, Long attemptId) {
+        if (audit != null) audit.recordRequest(null, taskId.toString(), attemptId == null ? null : attemptId.toString());
+    }
+
     private AiAuditManage.Session auditSession(Context context, ModelSnapshot model, Long settingsRevision, AiRecovery recovery, int retentionDays) {
         return audit.session(context, model, settingsRevision, recovery, feature(context.feature()).auditReference(context), retentionDays);
     }
@@ -177,7 +207,12 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             try { stream.start(connection, settings, prompt, context.deadline(), verify, progress, delta, completed, failed, recovery); }
             finally { connection = null; prompt = null; verify = null; }
         }
-        @Override public synchronized void close() { stream.close(); finishAudit("CANCELLED"); connection = null; prompt = null; verify = null; }
+        @Override public synchronized void close() {
+            stream.close();
+            // A background attempt owns its audit outcome, even when transport closes before commit.
+            if (!context.background()) finishAudit("CANCELLED");
+            connection = null; prompt = null; verify = null;
+        }
     }
     public Streaming stream(String feature, AiDataScope scope, Prompt input) {
         return stream((Context) currentConversation(feature, scope), input);
@@ -298,7 +333,12 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                 active.start(selectedConnection, settings, payload, context.deadline(), allocation, budget, recheck, progress, delta, completed, failed, recovery);
             }
         }
-        public synchronized void close() { closed = true; if (active != null) active.close(); active = null; connection = null; finishAudit("CANCELLED"); }
+        public synchronized void close() {
+            closed = true;
+            if (active != null) active.close();
+            active = null; connection = null;
+            if (!context.background()) finishAudit("CANCELLED");
+        }
     }
     public ToolStreaming streamTools(String feature, AiDataScope scope, AiToolProtocol.Input input) {
         return streamTools(feature, scope, input, 1);

@@ -1,6 +1,6 @@
 # WKB · AsBinary 至 Well-Known Binary (WKB) Format
 
-> 在 MariaDB 13.0.2 查 WKB 的参数、写法或返回结果时读。
+> 在 MariaDB 13.0.2 读取或输出 WKB 几何二进制，以字节串交换点、折线和多边形时读。
 
 ### AsBinary
 

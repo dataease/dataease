@@ -37,7 +37,9 @@
 | tstzrange | timestamp with time zone |
 | daterange | date |
 
-`int4range(2,5) @> 5` 为假；`int4range(2,5,'[]') @> 5` 为真。离散子类型 integer、bigint、date 可将闭合的上界规范化成下一值的开界。
+{{shared:pg/range-bounds}}
+
+离散子类型 integer、bigint、date 可将闭合的上界规范化成下一值的开界。
 
 ### upper
 

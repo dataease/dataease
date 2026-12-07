@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus-secondary'
 import { listDatasourceTables } from '@/api/datasource'
 import {
   getMetadataAiTask,
@@ -18,7 +19,10 @@ const props = defineProps<{
 const emit = defineEmits<{ refresh: [] }>()
 const { t: tr } = useI18n('datasourceMetadata')
 const open = ref(false)
-const busy = ref(false)
+const taskLoading = ref(false)
+const tablesLoading = ref(false)
+const submitting = ref(false)
+const busy = computed(() => taskLoading.value || tablesLoading.value || submitting.value)
 const failed = ref(false)
 const task = ref<MetadataAiTask | null>(null)
 const selected = ref<string[]>([])
@@ -26,16 +30,28 @@ const options = ref<{ tableName: string; name?: string | null }[]>([])
 const title = computed(() => tr(props.kind === 'RELATION' ? 'discover' : 'complete'))
 const tableComment = (table: { tableName: string; name?: string | null }) =>
   table.name?.trim() && table.name !== table.tableName ? table.name : '-'
-const selectionLimit = 50
+const selectionLimit = 30
+const search = ref('')
+const filteredOptions = computed(() => {
+  const keyword = search.value.trim().toLowerCase()
+  return options.value.filter(table => table.tableName.toLowerCase().includes(keyword))
+})
 const selectionTarget = computed(() => Math.min(selectionLimit, options.value.length))
-const selectionFull = computed(() => selected.value.length === selectionTarget.value)
+const selectionFull = computed(
+  () =>
+    filteredOptions.value.length > 0 &&
+    (filteredOptions.value.every(table => selected.value.includes(table.tableName)) ||
+      (selected.value.length >= selectionLimit &&
+        filteredOptions.value.some(table => selected.value.includes(table.tableName))))
+)
 const toggleAll = () => {
   if (selectionFull.value) {
-    selected.value = []
+    const visible = new Set(filteredOptions.value.map(table => table.tableName))
+    selected.value = selected.value.filter(name => !visible.has(name))
     return
   }
   selected.value = Array.from(
-    new Set([...selected.value, ...options.value.map(table => table.tableName)])
+    new Set([...selected.value, ...filteredOptions.value.map(table => table.tableName)])
   ).slice(0, selectionLimit)
 }
 const min = computed(() => (props.kind === 'RELATION' ? 2 : 1))
@@ -44,74 +60,125 @@ const refreshKey = ref(0)
 let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 
+const finish = (data: MetadataAiTask | null) => {
+  emit('refresh')
+  if (!data) return
+  const message =
+    tr('aiStatus' + data.status) +
+    '：' +
+    (data.status === 'SUCCESS' && data.written === 0 && data.skipped === 0
+      ? tr('aiNoResults')
+      : tr(props.kind === 'RELATION' ? 'aiRelationResult' : 'aiSemanticResult', { ...data }))
+  ElMessage({
+    message: data.errorMessage ? `${message} · ${data.errorMessage} (${data.errorCode})` : message,
+    type:
+      data.status === 'FAILED'
+        ? 'error'
+        : ['PARTIAL', 'CANCELLED'].includes(data.status)
+        ? 'warning'
+        : 'success',
+    showClose: true,
+    duration: 6000
+  })
+}
 const poll = (key: number) => {
+  clearTimeout(timer)
   timer = setTimeout(async () => {
-    const id = task.value?.id
     try {
-      const { data } = await getMetadataAiTask(props.datasourceId, props.kind, id)
+      const { data } = await getMetadataAiTask(props.datasourceId, props.kind, task.value?.id)
       if (key !== generation) return
       task.value = data
       if (running.value) poll(key)
-      else {
-        emit('refresh')
-        if (!data) refreshKey.value++
-      }
+      else finish(data)
     } catch {
-      if (key === generation) failed.value = true
+      if (key === generation) poll(key)
     }
   }, 1800)
 }
 
-watch([open, () => props.datasourceId, refreshKey], async ([visible], _, onCleanup) => {
-  const key = ++generation
+watch(
+  [() => props.datasourceId, () => props.kind, refreshKey],
+  async (_, __, onCleanup) => {
+    const key = ++generation
+    onCleanup(() => {
+      ++generation
+      clearTimeout(timer)
+    })
+    submitting.value = false
+    taskLoading.value = true
+    failed.value = false
+    task.value = null
+    try {
+      const { data } = await getMetadataAiTask(props.datasourceId, props.kind)
+      if (key !== generation) return
+      task.value = data
+      if (running.value) poll(key)
+    } catch {
+      if (key === generation) failed.value = true
+    } finally {
+      if (key === generation) taskLoading.value = false
+    }
+  },
+  { immediate: true }
+)
+
+watch([open, refreshKey], async ([visible], _, onCleanup) => {
+  let cancelled = false
   onCleanup(() => {
-    ++generation
-    clearTimeout(timer)
+    cancelled = true
+    tablesLoading.value = false
   })
   if (!visible) return
-  const previous = task.value
-  task.value = null
   selected.value = []
+  search.value = ''
   options.value = []
+  tablesLoading.value = true
   failed.value = false
-  busy.value = true
   try {
-    const { data } = await getMetadataAiTask(props.datasourceId, props.kind)
-    if (key !== generation) return
-    task.value = data
-    if (data) poll(key)
-    else if (props.kind === 'RELATION') {
-      const { data: tables } = await listDatasourceTables({ datasourceId: props.datasourceId })
-      if (key === generation) options.value = tables
+    if (props.kind === 'RELATION') {
+      const { data } = await listDatasourceTables({ datasourceId: props.datasourceId })
+      if (!cancelled) options.value = data
     } else options.value = props.semanticTables ?? []
-    if (!data && previous && key === generation) emit('refresh')
   } catch {
-    if (key === generation) failed.value = true
+    if (!cancelled) failed.value = true
   } finally {
-    if (key === generation) busy.value = false
+    if (!cancelled) tablesLoading.value = false
   }
 })
 
 const submit = async () => {
-  if (busy.value || selected.value.length < min.value || selected.value.length > selectionLimit)
+  if (
+    busy.value ||
+    running.value ||
+    selected.value.length < min.value ||
+    selected.value.length > selectionLimit
+  )
     return
   const key = generation
-  busy.value = true
+  submitting.value = true
   try {
     const { data } = await submitMetadataAiTask(props.datasourceId, props.kind, selected.value)
     if (key !== generation) return
     task.value = data
+    open.value = false
     if (running.value) poll(key)
+    else finish(data)
   } catch {
     // The shared interceptor displays request errors.
   } finally {
-    if (key === generation) busy.value = false
+    if (key === generation) submitting.value = false
   }
 }
 </script>
 
 <template>
-  <el-button type="primary" @click="open = true">{{ title }}</el-button>
+  <el-tooltip :content="tr('aiTaskRunning', { name: title })" :disabled="!running">
+    <span class="metadata-ai-trigger"
+      ><el-button type="primary" :disabled="busy || running" @click="open = true">{{
+        title
+      }}</el-button></span
+    >
+  </el-tooltip>
   <el-drawer
     v-model="open"
     :title="title"
@@ -128,20 +195,21 @@ const submit = async () => {
       </div>
     </template>
     <div v-loading="busy" class="metadata-ai-content">
+      <el-alert
+        v-if="task?.errorMessage && !running"
+        :title="tr('aiStatus' + task.status)"
+        :description="`${task.errorMessage} (${task.errorCode})`"
+        type="warning"
+        :closable="false"
+        show-icon
+      />
+      <details v-if="task?.stackTrace && !running" class="metadata-ai-error-trace">
+        <summary>{{ tr('aiStackTrace') }}</summary>
+        <pre>{{ task.stackTrace }}</pre>
+      </details>
       <template v-if="failed">
         <p>{{ tr('loadFailed') }}</p>
         <el-button @click="refreshKey++">{{ tr('retry') }}</el-button>
-      </template>
-      <template v-else-if="task">
-        <p>{{ tr('aiStatus' + task.status) }}</p>
-        <p v-if="!running">
-          {{
-            task.status === 'SUCCESS' && task.written === 0 && task.skipped === 0
-              ? tr('aiNoResults')
-              : tr(kind === 'RELATION' ? 'aiRelationResult' : 'aiSemanticResult', { ...task })
-          }}
-        </p>
-        <el-button v-if="!running" @click="open = false">{{ tr('aiBackToList') }}</el-button>
       </template>
       <section v-else-if="!busy" class="metadata-ai-selection">
         <h3 class="metadata-ai-heading">{{ tr('aiSelectTables') }}</h3>
@@ -157,12 +225,12 @@ const submit = async () => {
             <span aria-live="polite">
               {{ tr('aiSelectedCount', { count: selected.length, limit: selectionTarget }) }}
             </span>
-            <el-button link type="primary" @click="toggleAll">
+            <el-button link type="primary" :disabled="!filteredOptions.length" @click="toggleAll">
               {{
                 tr(
                   selectionFull
                     ? 'aiClearSelection'
-                    : options.length > selectionLimit
+                    : filteredOptions.length > selectionLimit
                     ? 'aiSelectUpToLimit'
                     : 'aiSelectAll',
                   { limit: selectionLimit }
@@ -171,9 +239,20 @@ const submit = async () => {
             </el-button>
           </div>
         </div>
-        <div v-if="options.length" class="metadata-ai-table-list">
+        <el-input
+          v-model="search"
+          :placeholder="tr('searchPhysicalTableName')"
+          :aria-label="tr('searchPhysicalTableName')"
+          clearable
+          class="metadata-ai-search"
+        />
+        <div v-if="filteredOptions.length" class="metadata-ai-table-list">
           <div class="metadata-ai-table-grid">
-            <label v-for="table in options" :key="table.tableName" class="metadata-ai-table">
+            <label
+              v-for="table in filteredOptions"
+              :key="table.tableName"
+              class="metadata-ai-table"
+            >
               <input
                 v-model="selected"
                 type="checkbox"
@@ -191,13 +270,16 @@ const submit = async () => {
             </label>
           </div>
         </div>
-        <el-empty v-else :description="tr('aiNoTables')" />
+        <el-empty
+          v-else
+          :description="tr(options.length ? 'noMatchingPhysicalTables' : 'aiNoTables')"
+        />
       </section>
     </div>
     <template #footer>
-      <el-button v-if="!task" @click="open = false">{{ tr('aiClose') }}</el-button>
+      <el-button @click="open = false">{{ tr('aiClose') }}</el-button>
       <el-button
-        v-if="!task && !failed"
+        v-if="!failed"
         type="primary"
         :loading="busy"
         :disabled="selected.length < min"
@@ -210,6 +292,27 @@ const submit = async () => {
 </template>
 
 <style scoped>
+.metadata-ai-search {
+  flex-shrink: 0;
+  margin-bottom: 12px;
+}
+
+.metadata-ai-error-trace {
+  flex-shrink: 0;
+  margin: 12px 0;
+}
+
+.metadata-ai-error-trace pre {
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.metadata-ai-trigger {
+  display: inline-flex;
+}
+
 .metadata-ai-content,
 .metadata-ai-selection {
   height: 100%;

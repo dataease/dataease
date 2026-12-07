@@ -30,7 +30,7 @@ const expanded = computed(
 const format = (value: unknown) =>
   typeof value === 'string' ? value : JSON.stringify(value, null, 2)
 const verdict = (tool: AiConversationTool) => {
-  if (active(tool)) return tr('tool_running')
+  if (active(tool)) return tr(props.sessionId ? 'tool_running' : 'incomplete')
   if (tool.status === 'CANCELLED') return tr('tool_cancelled')
   if (tool.status === 'FAILED') return tr('tool_failed')
   switch (toolOutcome(tool)) {
@@ -113,16 +113,16 @@ const toggleTool = (entry: ProcessEntry) => {
               <code>{{ entry.tool.name }}</code>
             </dd>
           </div>
-          <div>
+          <div v-if="Object.keys(entry.tool.parameters).length">
             <dt>{{ tr('tool_parameters') }}</dt>
             <dd class="tool-value">
               <pre>{{ format(entry.tool.parameters) }}</pre>
             </dd>
           </div>
-          <div v-if="entry.tool.result">
+          <div v-if="entry.tool.result || (!sessionId && entry.displayedResult)">
             <dt>{{ tr('tool_result') }}</dt>
             <dd class="tool-value">
-              <AssistantToolResult :result="entry.tool.result" />
+              <AssistantToolResult :result="entry.tool.result || entry.displayedResult" />
             </dd>
           </div>
           <div
@@ -134,6 +134,7 @@ const toggleTool = (entry: ProcessEntry) => {
                 :session-id="sessionId"
                 :execution-id="executionId"
                 :sequence="entry.tool.resultSequence"
+                @loaded="entry.displayedResult = $event"
                 @detail-error="emit('detail-error', $event)"
               />
             </dd>

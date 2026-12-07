@@ -441,7 +441,8 @@ public final class TaskClusterRegression {
         settings.putObject("retention").put("auditDays", 90).put("deliveryDays", 7);
         call(accepting, "/ai/settings", "POST", settings.toString());
         worker.destroyForcibly().waitFor();
-        node("audit-recovery", true); int recovered = port("audit-recovery");
+        var recoveryWorker = node("audit-recovery", true);
+        int recovered = port("audit-recovery");
         var interrupted = await(recovered, taskPath, "INTERRUPTED");
         var cleanup = new io.dataease.ai.retention.AiRetentionCleanup(em, manager);
         cleanup.clean(); cleanup.clean();
@@ -462,6 +463,22 @@ public final class TaskClusterRegression {
                 && jdbc.queryForObject("select count(*) from core_ai_audit_entry where execution_id=?", Long.class, execution) == 0,
                 "recovered audit expires independently and cleanup removes its bodies");
         System.out.println("PASS audit recovery after hard-killed JVM: durable state, frozen retention, preserved partial evidence and no model replay");
+
+        var stopping = call(accepting, "/ai/tasks", "POST", body("slow-audit-shutdown"));
+        String stoppingPath = "/ai/tasks/" + stopping.path("taskId").asText();
+        awaitSend(accepting, stoppingPath, "slow-audit-shutdown");
+        String stoppingExecution = call(accepting, stoppingPath, "GET", "").path("executionId").asText();
+        recoveryWorker.destroy();
+        check(recoveryWorker.waitFor(20, TimeUnit.SECONDS), "worker exits through its shutdown hook");
+        var stopped = await(accepting, stoppingPath, "INTERRUPTED");
+        var summary = call(accepting, "/ai/audit/" + stoppingExecution + "/summary", "GET", "");
+        check("INTERRUPTED".equals(summary.path("status").asText())
+                        && summary.path("finishedAt").equals(stopped.path("finishedAt")),
+                "graceful shutdown records the committed attempt status and finish time before cleanup");
+        var rows = call(accepting, "/ai/audit?status=INTERRUPTED", "GET", "");
+        check(rows.path("items").findValuesAsText("executionId").contains(stoppingExecution),
+                "interrupted audit filter includes the gracefully stopped task");
+        System.out.println("PASS graceful shutdown preserves the interrupted attempt in audit summary and list");
     }
     private static void idleWindow(JdbcTemplate jdbc, String label) throws Exception {
         // H2 measures executed SQL in the owned database, including transactions from the other JVM.
@@ -655,6 +672,7 @@ public final class TaskClusterRegression {
             new AiTaskResourceInit(jdbc, factory, em, manager).execute();
             if (Boolean.getBoolean("ai.test.auditRecoveryOnly")) {
                 new io.dataease.listener.sql.AiAuditInit(jdbc, factory, em, manager).execute();
+                new io.dataease.listener.sql.AiAuditRequestInit(jdbc, factory, em, manager).execute();
                 new io.dataease.listener.sql.AiRetentionInit(jdbc, factory, em, manager).execute();
             }
             new TransactionTemplate(manager).executeWithoutResult(status -> {

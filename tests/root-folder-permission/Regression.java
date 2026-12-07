@@ -59,12 +59,16 @@ public class Regression {
 
     public static void main(String[] args) throws Exception {
         new Translator().setMessageSource(new StaticMessageSource());
+        var sdkContext = new org.springframework.context.support.StaticApplicationContext();
+        new io.dataease.license.utils.CommonBeanFactory().setApplicationContext(sdkContext);
         RootFolderCreatePermissionManage guard = new RootFolderCreatePermissionManage();
         InteractiveAuthApi auth = mock(InteractiveAuthApi.class);
         V3AdminProxy proxy = mock(V3AdminProxy.class);
         try (var users = mockStatic(V3UserUtil.class);
              var beans = mockStatic(CommonBeanFactory.class);
-             var ids = mockStatic(IDUtils.class)) {
+             var ids = mockStatic(IDUtils.class);
+             var license = mockStatic(io.dataease.license.utils.LicenseUtil.class)) {
+            license.when(io.dataease.license.utils.LicenseUtil::licenseValid).thenReturn(true);
             ids.when(IDUtils::snowID).thenReturn(123L);
             users.when(V3UserUtil::getUid).thenReturn(11L);
             users.when(V3UserUtil::getProxy).thenReturn(proxy);
@@ -107,13 +111,13 @@ public class Regression {
             users.when(V3UserUtil::getUid).thenReturn(1L);
             denied(() -> guard.check(0L, BusiResourceEnum.DATASET), "enterprise missing service denied even for uid 1");
             beans.when(() -> CommonBeanFactory.getBean("substituleLoginServer")).thenReturn(new Object());
+            license.when(io.dataease.license.utils.LicenseUtil::licenseValid).thenReturn(false);
             guard.check(0L, BusiResourceEnum.DATASET);
             check(true, "actual single-user substitute mode allowed");
-            when(proxy.isProxy()).thenReturn(true);
-            denied(() -> guard.check(0L, BusiResourceEnum.DATASET), "proxy cannot use community fallback");
-            when(proxy.isProxy()).thenReturn(false);
             beans.when(() -> CommonBeanFactory.getBean("loginServer")).thenReturn(new Object());
-            denied(() -> guard.check(0L, BusiResourceEnum.DATASET), "enterprise login prevents community fallback");
+            guard.check(0L, BusiResourceEnum.DATASET);
+            check(true, "loaded enterprise login does not activate community permission queries");
+            license.when(io.dataease.license.utils.LicenseUtil::licenseValid).thenReturn(true);
             beans.when(() -> CommonBeanFactory.getBean(InteractiveAuthApi.class)).thenReturn(auth);
             users.when(V3UserUtil::getUid).thenReturn(11L);
             doThrow(DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden")).when(auth).checkWriteDestination(any());

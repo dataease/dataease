@@ -1,6 +1,6 @@
 # hash functions · murmur_hash3_32 至 xx_hash3_64
 
-> 在 StarRocks 3.5 查询 hash functions 的参数、写法或返回值时读。
+> 在 StarRocks 3.5 计算字符串哈希值，选择 Murmur3 或 xxHash3 的整数位宽时读。
 
 ### murmur_hash3_32
 

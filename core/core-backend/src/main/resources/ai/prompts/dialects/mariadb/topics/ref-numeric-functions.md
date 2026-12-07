@@ -1,14 +1,12 @@
 # Numeric Functions · ABS 至 TRUNCATE
 
-> 在 MariaDB 13.0.2 查 Numeric Functions 的参数、写法或返回结果时读。
+> 计算绝对值、金额舍入、整除或 CRC32 校验和时读。
 
 ### ABS
 
 `ABS(X)`
 
-该示例返回 `42`。
-
-示例 `SELECT ABS(42)`
+返回绝对值。例如 `ABS(-7)` 得 7；对有符号 BIGINT 最小值取绝对值会溢出。
 
 ### ACOS
 
@@ -80,11 +78,10 @@
 
 ### CRC32
 
-`<= MariaDB 10.7`
+`CRC32([par,]expr)` 返回 32 位无符号校验值。单参数形式对整个字符串计算，输入 NULL 返回 NULL。
+10.8 起可用前一段的校验值作首参继续计算。
 
-该示例返回 `4227209140`。
-
-示例 `SELECT CRC32('MariaDB')`
+示例 `SELECT CRC32('MariaDB'), CRC32(CRC32('Maria'),'DB')`，两列均为 4227209140。
 
 ### CRC32C
 
@@ -212,9 +209,8 @@
 
 `ROUND(X), ROUND(X,D)`
 
-该示例返回 `-1`。
-
-示例 `SELECT ROUND(-1.23)`
+精确数半值向远离零的方向舍入，浮点数的舍入取决于平台数学库。
+例如 13.0.2 的 Linux 实例中，`ROUND(2.5)` 得定点数 3，`ROUND(25E-1)` 得浮点数 2。
 
 ### SIGN
 

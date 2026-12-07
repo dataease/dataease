@@ -1,14 +1,14 @@
 # 版本扩展与别名 · ST_MULTIPOLYGONFROMTEXT 至 VEC_TOTEXT
 
-> 在 MariaDB 13.0.2 查 版本扩展与别名 的参数、写法或返回结果时读。
+> 在 MariaDB 13.0.2 查版本扩展、别名，或计算向量距离（欧氏或余弦）时读。
 
 ### ST_MULTIPOLYGONFROMTEXT
 
-`ST_GeomFromText(wkt[,srid]) ST_GeometryFromText(wkt[,srid]) GeomFromText(wkt[,srid]) GeometryFromText(wkt[,srid]) ST_MultiLineStringFromText(wkt[,srid]) ST_MLineFromText(wkt[,srid]) ST_MPointFromText(wkt[,srid]) ST_MultiPointFromText(wkt[,srid])`
+`ST_MultiPolygonFromText(wkt[,srid])`
 
 ### ST_MULTIPOLYGONFROMWKB
 
-`ST_GeomFromWKB(wkb[,srid]) ST_GeometryFromWKB(wkb[,srid]) GeomFromWKB(wkb[,srid]) GeometryFromWKB(wkb[,srid])`
+`ST_MultiPolygonFromWKB(wkb[,srid])`
 
 ### ST_POINTFROMGEOHASH
 
@@ -35,6 +35,8 @@
 Oracle 兼容的子串提取，位置按字符解释。
 
 ### SYS.EXTRACT_SCHEMA_FROM_FILE_NAME
+
+本节及下面的 `sys.*` 函数需要实例提供相应例程，并允许账号执行。监测结果还取决于 Performance Schema 数据可见性。
 
 `sys.extract_schema_from_file_name(path)`
 
@@ -156,7 +158,7 @@ Oracle 兼容的子串提取，位置按字符解释。
 
 ### TRIM_ORACLE
 
-`TRIM_ORACLE([{BOTH | LEADING | TRAILING} [remstr] FROM] str), TRIM_ORACLE([remstr FROM] str)`
+`TRIM_ORACLE([{BOTH | LEADING | TRAILING} [remstr] FROM] str)`
 
 Oracle 兼容语义，特别留意空字符串与 NULL。
 
@@ -168,11 +170,11 @@ Oracle 兼容语义，特别留意空字符串与 NULL。
 
 ### UUIDV4
 
-`UUID_v4()`
+手册条目 UUIDv4 的 SQL 调用名为 `UUID_v4()`，从 MariaDB 11.7 起可用。
 
 ### UUIDV7
 
-`UUID_v7()`
+手册条目 UUIDv7 的 SQL 调用名为 `UUID_v7()`，从 MariaDB 11.7 起可用。
 
 ### UUID_V4
 
@@ -188,7 +190,7 @@ Oracle 兼容语义，特别留意空字符串与 NULL。
 
 ### VALUES OR VALUE
 
-`VALUE(col_name)`
+`VALUE(col_name)` 属于 INSERT ... ON DUPLICATE KEY UPDATE 的取值上下文。只读分析直接使用已有列。
 
 ### VEC_DISTANCE
 
@@ -202,7 +204,7 @@ Oracle 兼容语义，特别留意空字符串与 NULL。
 
 `VEC_DISTANCE_COSINE(a,b)`
 
-计算等长向量的余弦距离。
+计算等长非零向量的余弦距离，值越小方向越相近。正交单位向量的距离为 1。13.0.2 对 [1,0] 与零向量 [0,0] 返回 0，应在排名前过滤零向量。
 
 示例 `SELECT VEC_DISTANCE_COSINE(vec_fromtext('[1,2,3]'), vec_fromtext('[3,5,7]'))`
 
@@ -210,7 +212,7 @@ Oracle 兼容语义，特别留意空字符串与 NULL。
 
 `VEC_DISTANCE_EUCLIDEAN(a,b)`
 
-计算等长向量的欧氏距离；[1,0] 与 [1,1] 的结果为 1。
+计算等长向量的欧氏距离；[1,0] 与 [1,1] 的结果为 1。13.0.2 的异维输入 [1] 与 [0,1] 返回 NULL。
 
 ### VEC_FROMTEXT
 

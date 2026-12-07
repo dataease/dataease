@@ -1,27 +1,23 @@
 import request from '@/config/axios'
+import type { SqlOutputEvidence } from '@/api/dataset'
 
 export interface AiConversationResource {
   id: string
   name: string
 }
-export type SqlPreviewOutcome =
-  | 'SUCCESS'
-  | 'UNKNOWN_COLUMN'
-  | 'UNKNOWN_TABLE'
-  | 'AMBIGUOUS_COLUMN'
-  | 'SYNTAX'
-  | 'TIMEOUT'
-  | 'FAILED'
 export interface AiSqlPreview {
   resourceId: string
   isCross: boolean
-  outcome: SqlPreviewOutcome
+  outcome: 'SUCCESS' | 'FAILED'
   revision: number
+  runId: string
+  evidence?: string
 }
 export interface AiCalcFieldDraft {
   currentExpression?: string
   preserveType?: boolean
   fieldId: string
+  sqlOutputEvidence?: Record<string, SqlOutputEvidence>
   dataset: {
     id: string | null
     pid: string
@@ -63,9 +59,15 @@ export interface AiConversationSession {
   resourceId: string
   resourceName: string
   editorId: string
-  expiresAt: number
+  expiresAt: number // 0 for editor sessions retained by a WebSocket binding.
   resourceVersion: string
   draftVersion: string
+  isCross?: boolean
+}
+export interface AiSuggestionReference {
+  sessionId: string
+  executionId: string
+  candidateId?: string
 }
 export interface AiConversationAnswer {
   sessionId: string
@@ -97,11 +99,24 @@ export const openConversation = (value: {
   openKey?: string
   previousSessionId?: string
   previousExecutionId?: string
-}) => data<AiConversationSession>(request.post({ url: '/ai/conversations', data: value }))
+  suggestionReference?: AiSuggestionReference
+}) =>
+  data<AiConversationSession>(
+    request.post({
+      url: '/ai/conversations',
+      data: value,
+      handleErrorLocally: value.scene !== 'sql'
+    })
+  )
 export const sendConversationTurn = (id: string, contextVersion: string, text: string) =>
   data<AiConversationAnswer>(
     request.post({ url: `/ai/conversations/${id}/turns`, data: { contextVersion, text } })
   )
+export const cancelConversationOpening = (openKey: string) =>
+  request.delete({
+    url: `/ai/conversations/openings/${encodeURIComponent(openKey)}`,
+    handleErrorLocally: true
+  })
 export const closeConversation = (id: string) =>
   request.delete({ url: `/ai/conversations/${id}`, handleErrorLocally: true })
 
@@ -172,6 +187,7 @@ export interface AiSqlTableEvidence {
   }[]
 }
 export interface AiAssistanceResult {
+  candidateId?: string
   evidence?: AiSqlTableEvidence[] | null
   calcField?: AiCalcFieldSuggestion
   type: 'EXPLANATION' | 'SQL_SUGGESTION' | 'CALC_FIELD_SUGGESTION'
@@ -197,6 +213,7 @@ export interface AiConversationEvents {
   status: AiConversationExecution['status']
   cursor: number
   result?: AiAssistanceResult
+  suggestions?: AiAssistanceResult[]
   taskId?: string
   attemptId?: string
   attemptNumber?: number
@@ -216,6 +233,7 @@ export interface AiConversationEvents {
 export interface AiGenerationBasis {
   kind: 'DRAFT' | 'SUGGESTION' | 'MANUAL_PREVIEW' | 'NONE'
   number?: number
+  candidateNumber?: number
   matchesDraft: boolean
 }
 export const startConversationExecution = (
@@ -223,12 +241,13 @@ export const startConversationExecution = (
   contextVersion: string,
   text: string,
   submissionKey?: string,
-  generationBasis?: AiGenerationBasis
+  generationBasis?: AiGenerationBasis,
+  subscription?: string
 ) =>
   data<AiConversationExecution>(
     request.post({
       url: `/ai/conversations/${id}/executions`,
-      data: { contextVersion, text, submissionKey, generationBasis },
+      data: { contextVersion, text, submissionKey, generationBasis, subscription },
       handleErrorLocally: true
     })
   )
@@ -274,6 +293,18 @@ export const getConversationToolDetail = (
       handleErrorLocally: true
     })
   )
+export const bindEditorSubscription = (
+  session: AiConversationSession,
+  subscription: string,
+  signal: AbortSignal
+) =>
+  request.post({
+    url: `/ai/conversations/${session.sessionId}/subscriptions`,
+    data: { subscription, editorId: session.editorId },
+    signal,
+    handleErrorLocally: true
+  })
+
 export const bindConversationSubscription = (
   session: AiConversationSession,
   execution: string,
@@ -300,12 +331,14 @@ export const checkSqlApplication = (
   execution: string,
   contextVersion: string,
   draftVersion: string,
-  targetResourceId?: string
+  targetResourceId?: string,
+  candidateId?: string,
+  targetIsCross?: boolean
 ) =>
   data<AiAssistanceResult>(
     request.post({
       url: `/ai/conversations/${id}/executions/${execution}/check-application`,
-      data: { contextVersion, draftVersion, targetResourceId },
+      data: { contextVersion, draftVersion, targetResourceId, candidateId, targetIsCross },
       handleErrorLocally: true
     })
   )
@@ -314,12 +347,13 @@ export const retryConversationExecution = (
   id: string,
   execution: string,
   expectedAttemptId: string,
-  retryKey: string
+  retryKey: string,
+  subscription?: string
 ) =>
   data<AiConversationExecution>(
     request.post({
       url: `/ai/conversations/${id}/executions/${execution}/retry`,
-      data: { expectedAttemptId, retryKey },
+      data: { expectedAttemptId, retryKey, subscription },
       handleErrorLocally: true
     })
   )

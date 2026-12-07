@@ -1,6 +1,6 @@
 # math functions · abs 至 rand, random
 
-> 在 StarRocks 3.5 查询 math functions 的参数、写法或返回值时读。
+> 在 StarRocks 3.5 查询数学函数，或用余弦计算向量相似度并排序时读。
 
 ### abs
 
@@ -90,13 +90,13 @@
 
 `cosine_similarity(a, b)`
 
-计算两个向量的余弦夹角来评估向量之间的相似度。
+计算等维非零向量的余弦相似度，值越大方向越接近，查最相似项按结果降序。两个 [1,0] 的相似度为 1，[1,0] 与 [0,1] 为 0。
 
 ### cosine_similarity_norm
 
 `cosine_similarity_norm(a, b)`
 
-计算两个归一化向量的余弦夹角来评估向量之间的相似度。该函数假设向量已经做过归一化。如果您需要在计算前对向量做归一化处理，可以使用 cosine_similarity 函数。
+计算两个已归一化向量的余弦相似度。输入尚未归一化时用 cosine_similarity。
 
 ### cot
 

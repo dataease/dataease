@@ -1,12 +1,18 @@
 # Functions and Modifiers for Use with GROUP BY · AVG 至 VAR_SAMP
 
-> 在 MariaDB 13.0.2 查 Functions and Modifiers for Use with GROUP BY 的参数、写法或返回结果时读。
+> 在 MariaDB 13.0.2 需要每组一行、去重人数、合计、方差或 GROUP_CONCAT 时读。
+
+### COUNT
+
+{{shared:mysql/counts}}
+
+需要保留每笔明细时查窗口函数专题。
 
 ### AVG
 
 `AVG([DISTINCT] expr)`
 
-该示例返回 `22.5000`。
+对组内非空数值求平均。
 
 示例 `SELECT AVG(sales_value) FROM sales`
 
@@ -28,25 +34,15 @@
 
 示例 `SELECT BIT_AND(x), BIT_OR(x), BIT_XOR(x) FROM vals`
 
-### COUNT
-
-`COUNT(expr)`
-
-该示例返回 `8`。
-
-示例 `SELECT COUNT(*) FROM student`
-
 ### COUNT DISTINCT
 
-`COUNT(DISTINCT expr,[expr...])`
-
-该示例返回 `8`。
-
-示例 `SELECT COUNT(*) FROM student`
+`COUNT(DISTINCT expr[,expr...])` 传多个表达式时，省略含 NULL 的组合。
 
 ### GROUP_CONCAT
 
-`GROUP_CONCAT(expr)`
+`GROUP_CONCAT([DISTINCT] expr [ORDER BY key] [SEPARATOR sep] [LIMIT n])`
+
+组内按 key 排序后最多拼接 n 项，NULL 值不参与拼接。
 
 ### MAX
 
@@ -86,21 +82,19 @@
 
 `SUM([DISTINCT] expr)`
 
-该示例返回 `90`。
+求非空值的总和，整个分组没有非空输入时返回 NULL。
 
 示例 `SELECT SUM(sales_value) FROM sales`
 
 ### Stored Aggregate Functions
 
-`Stored Aggregate Functions`
-
-示例 `SELECT * FROM marks`
+自定义聚合函数依赖数据库实际安装的定义。生成业务查询时，先核实已有函数的名称、参数与结果类型。
 
 ### VARIANCE
 
 `VARIANCE(expr)`
 
-该示例返回 `1.0000`。
+求总体方差。
 
 示例 `SELECT VARIANCE(i) FROM v`
 
@@ -108,7 +102,7 @@
 
 `VAR_POP(expr)`
 
-该示例返回 `1.0000`。
+求总体方差。
 
 示例 `SELECT VAR_POP(i) FROM v`
 

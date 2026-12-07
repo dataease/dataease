@@ -1,6 +1,6 @@
 # crytographic functions · aes_decrypt 至 to_base64
 
-> 在 StarRocks 3.5 查询 crytographic functions 的参数、写法或返回值时读。
+> 在 StarRocks 3.5 比较 AES 加密解密、摘要、Base64 解码为文本或二进制的结果时读。
 
 ### aes_decrypt
 

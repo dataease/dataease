@@ -13,7 +13,7 @@ final class CalcFieldInputs {
     private final Map<String, DatasetTableFieldDTO> available = new LinkedHashMap<>();
     private static final java.util.regex.Pattern BOUND_REFERENCE = java.util.regex.Pattern.compile("\\[([^\\]]+)]");
     private final Set<Long> hidden;
-    private final AiQueryDialect.Dialect dialect;
+    private final String adapter;
     private final Map<String, Set<String>> parameterOwners = new HashMap<>();
     private final Map<String, Integer> nameCounts = new HashMap<>();
     private final Map<String, List<String>> choices = new HashMap<>();
@@ -23,7 +23,7 @@ final class CalcFieldInputs {
     CalcFieldInputs(DatasetGroupInfoDTO dataset, Long targetId, CalcFieldAccess.Grant grant,
                     Map<Long, CalcFieldAccess.Column> physical, AiQueryDialect.Dialect dialect, CalcFieldSemantics semantics) {
         hidden = grant.hidden();
-        this.dialect = dialect;
+        this.adapter = dialect.adapter();
         var fields = dataset.getAllFields();
         if (fields == null || fields.isEmpty() || fields.size() > 256) throw AiErrors.error("input_limit");
         var seen = new HashSet<Long>();
@@ -123,7 +123,7 @@ final class CalcFieldInputs {
         var f = available.get(id);
         if (f == null || path.size() >= 8 || ++expanded[0] > 128 || !path.add(id)) throw CalcFieldExpression.invalid();
         if (Objects.equals(f.getExtField(), 2)) {
-            CalcFieldExpression.bindSibling(f.getOriginName(), dialect, ref -> {
+            CalcFieldExpression.bindSibling(f.getOriginName(), adapter, ref -> {
                 if (!ownsParameter(id, ref)) dependencies(ref, path, expanded);
                 return ref;
             });
@@ -131,10 +131,12 @@ final class CalcFieldInputs {
         path.remove(id);
     }
 
-    String candidate(String expression, int deType, boolean preserveType) {
+    record Candidate(String display, boolean needsManualValidation) {}
+
+    Candidate candidate(String expression, int deType, boolean preserveType) {
         var expanded = new int[]{0};
         var displayNames = new HashMap<String, String>();
-        String binding = CalcFieldExpression.bind(expression, dialect, label -> {
+        var binding = CalcFieldExpression.bindCandidate(expression, adapter, label -> {
             var id = labels.get(label);
             if (id == null && choices.getOrDefault(label, List.of()).size() > 1) throw new Ambiguous(choices.get(label));
             if (id == null) throw CalcFieldExpression.invalid();
@@ -142,15 +144,16 @@ final class CalcFieldInputs {
             displayNames.put(id, label);
             return id;
         });
-        target.setOriginName(binding);
+        target.setOriginName(binding.sql());
         if (!preserveType) {
             target.setDeType(deType);
             target.setDeExtractType(deType);
         }
         target.setChecked(true);
         // Render the editor expression from the very same parse used by the Provider.
-        return BOUND_REFERENCE.matcher(binding)
+        String display = BOUND_REFERENCE.matcher(binding.sql())
                 .replaceAll(match -> java.util.regex.Matcher.quoteReplacement("[" + displayNames.get(match.group(1)) + "]"));
+        return new Candidate(display, binding.needsManualValidation());
     }
 
     /** Do not claim success if a sibling was dropped, or execute unchecked sibling SQL. */
@@ -167,7 +170,7 @@ final class CalcFieldInputs {
                 dependencies(field.getId().toString(), new HashSet<>(), new int[]{0});
                 if (Objects.equals(field.getExtField(), 2)) {
                     // dependencies already checked every reference, including private parameters.
-                    field.setOriginName(CalcFieldExpression.bindSibling(field.getOriginName(), dialect, ref -> ref));
+                    field.setOriginName(CalcFieldExpression.bindSibling(field.getOriginName(), adapter, ref -> ref));
                 }
             } catch (IllegalArgumentException unsupportedSibling) { return false; }
         }

@@ -16,6 +16,8 @@ public class DatasourceRequest implements Serializable {
     /** Optional server-side deadline for an automatic preview. */
     @com.fasterxml.jackson.annotation.JsonIgnore
     private Long executionDeadline;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private boolean retainSqlFailureCause;
     protected String query;
     protected String table;
     protected DatasourceDTO datasource;

@@ -22,12 +22,14 @@ public class SpreadsheetVO implements Serializable {
     @Schema(description = "名称")
     private String name;
 
+    @JsonSerialize(using = ToStringSerializer.class)
     @Schema(description = "父目录ID")
     private Long pid;
 
     @Schema(description = "节点类型: folder/sheet")
     private String nodeType;
 
+    @JsonSerialize(using = ToStringSerializer.class)
     @Schema(description = "所属组织ID")
     private Long orgId;
 

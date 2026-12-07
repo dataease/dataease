@@ -1,6 +1,6 @@
 # like predicate functions · like 至 regexp_replace
 
-> 在 StarRocks 3.5 查询 like predicate functions 的参数、写法或返回值时读。
+> 在 StarRocks 3.5 做模式匹配、用正则提取匹配组或替换匹配文本时读。
 
 ### like
 

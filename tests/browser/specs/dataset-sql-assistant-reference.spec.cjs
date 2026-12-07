@@ -223,7 +223,7 @@ test("select the last manual SQL preview with its success or failure status", as
     await ask(panel, "解释依据");
     expect(openings[i]).toMatchObject({
       sql: sql[i],
-      preview: { outcome: i === 0 ? "SUCCESS" : "UNKNOWN_COLUMN" },
+      preview: { outcome: i === 0 ? "SUCCESS" : "FAILED" },
     });
     expect(JSON.stringify(openings[i])).not.toContain("row-secret");
   }

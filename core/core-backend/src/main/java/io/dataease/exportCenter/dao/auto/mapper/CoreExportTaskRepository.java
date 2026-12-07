@@ -18,6 +18,18 @@ import java.util.Optional;
 
 public interface CoreExportTaskRepository extends JpaRepository<CoreExportTask, String>, JpaSpecificationExecutor<CoreExportTask> {
 
+    String RUNNING_SPREADSHEET_ATTEMPT = " from CoreExportTask t where t.id = :id and t.userId = :uid"
+            + " and t.exportMachineName = :machine and t.exportTime = :accepted and t.exportFromType = 'spreadsheet'"
+            + " and t.exportStatus = 'IN_PROGRESS' and (t.cancelFlag is null or t.cancelFlag = false)";
+
+    @Query("select t" + RUNNING_SPREADSHEET_ATTEMPT)
+    Optional<CoreExportTask> findRunningSpreadsheetAttempt(@Param("id") String id, @Param("uid") Long uid,
+            @Param("machine") String machine, @Param("accepted") Long accepted);
+
+    @Query("select count(t)" + RUNNING_SPREADSHEET_ATTEMPT)
+    long countRunningSpreadsheetAttempt(@Param("id") String id, @Param("uid") Long uid,
+            @Param("machine") String machine, @Param("accepted") Long accepted);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select t from CoreExportTask t where t.id = :id and t.userId = :uid")
     Optional<CoreExportTask> lockOwnedTask(@Param("id") String id, @Param("uid") Long uid);

@@ -3,11 +3,65 @@ package io.dataease.api.ai.audit;
 import org.springframework.web.bind.annotation.*;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
+import java.math.BigInteger;
 import java.util.List;
 
-/** Bounded administrator-only detail. Task/result APIs continue to expose only owner-safe projections. */
+/** Administrator-only execution audit. Task/result APIs expose their own owner-safe projections. */
 @RequestMapping("/ai/audit")
 public interface AiAuditApi {
+    /** One-based page and exclusive upper timestamp bound, in epoch milliseconds. */
+    record Search(Integer page, Integer pageSize, Long startedFrom, Long startedBefore,
+            String actorName, String actorAccount, String resourceName, String resourceId,
+            String organizationId, String feature, String modelId, String status,
+            String sortBy, String sortDirection) {
+        public Search(Integer page, Integer pageSize, Long startedFrom, Long startedBefore) {
+            this(page, pageSize, startedFrom, startedBefore, null, null, null, null,
+                    null, null, null, null, null, null);
+        }
+    }
+    record Option(String id, String label) { }
+    record FilterOptions(List<Option> organizations, List<String> features, List<Option> models, List<String> statuses) { }
+    record Page(List<Summary> items, long total, int page, int pageSize, FilterOptions options) {
+        public Page(List<Summary> items, long total, int page, int pageSize) {
+            this(items, total, page, pageSize, new FilterOptions(List.of(), List.of(), List.of(), List.of()));
+        }
+    }
+    record Summary(String executionId, String taskId, String attemptId, String sourceAttemptId, Integer attemptNumber,
+            @JsonSerialize(using = ToStringSerializer.class) Long actorId,
+            @JsonSerialize(using = ToStringSerializer.class) Long organizationId,
+            @JsonSerialize(using = ToStringSerializer.class) Long proxyOrganizationId,
+            String feature, String resourceReference, String deploymentMode,
+            @JsonSerialize(using = ToStringSerializer.class) Long modelId,
+            Long modelRevision, Long credentialRevision, Long settingRevision, String modelIdentifier,
+            Long startedAt, Long finishedAt, Long retentionExpiresAt, String status,
+            Boolean incomplete, Long gapCount, Integer lastSequence,
+            String actorName, String actorAccount, String organizationName, String resourceId, String resourceName,
+            Long durationMillis, TokenUsage tokenUsage, int modelCount) {
+        public Summary(String executionId, String taskId, String attemptId, String sourceAttemptId, Integer attemptNumber,
+                Long actorId, Long organizationId, Long proxyOrganizationId, String feature, String resourceReference,
+                String deploymentMode, Long modelId, Long modelRevision, Long credentialRevision, Long settingRevision,
+                String modelIdentifier, Long startedAt, Long finishedAt, Long retentionExpiresAt, String status,
+                Boolean incomplete, Long gapCount, Integer lastSequence) {
+            this(executionId, taskId, attemptId, sourceAttemptId, attemptNumber, actorId, organizationId,
+                    proxyOrganizationId, feature, resourceReference, deploymentMode, modelId, modelRevision,
+                    credentialRevision, settingRevision, modelIdentifier, startedAt, finishedAt, retentionExpiresAt,
+                    status, incomplete, gapCount, lastSequence, null, null, null, null, null, null, null,
+                    modelId == null && modelIdentifier == null ? 0 : 1);
+        }
+    }
+    enum UsageCoverage { COMPLETE, PARTIAL, UNKNOWN }
+    record TokenUsage(UsageCoverage coverage, @JsonSerialize(using = ToStringSerializer.class) BigInteger totalTokens,
+            long modelRequests, long reportedRequests) { }
+    record EntrySearch(Integer page, Integer pageSize) { }
+    record EntryPage(List<EntryMetadata> items, long total, int page, int pageSize, long missingEntries) { }
+    record EntryMetadata(@JsonSerialize(using = ToStringSerializer.class) Long id, Integer sequence, String stepId,
+            @JsonSerialize(using = ToStringSerializer.class) Long previousEntryId, Integer previousSequence, String kind, String toolName,
+            Integer technicalRetries, Integer corrections, String recoveryReason, Long startedAt, Long finishedAt, Long durationMillis,
+            String status, String errorCode, Boolean incomplete, Boolean captureTruncated, Boolean validationFailed,
+            @JsonSerialize(using = ToStringSerializer.class) Long modelId, Long modelRevision, Long credentialRevision,
+            Long settingRevision, String modelIdentifier, TokenUsage tokenUsage) { }
+    record EntryEvidence(String requestBody, String responseBody, String usageJson) { }
+
     record Entry(@JsonSerialize(using = ToStringSerializer.class) Long id, Integer sequence, String stepId, @JsonSerialize(using = ToStringSerializer.class) Long previousEntryId, String kind,
             Integer technicalRetries, Integer corrections, String requestBody, String responseBody,
             String usageJson, Long startedAt, Long finishedAt, String status, String errorCode, Boolean incomplete,
@@ -17,5 +71,18 @@ public interface AiAuditApi {
             String deploymentMode, @JsonSerialize(using = ToStringSerializer.class) Long modelId, Long modelRevision, Long credentialRevision, Long settingRevision,
             String modelIdentifier, Long startedAt, Long finishedAt, Long retentionExpiresAt, String status,
             Boolean incomplete, Long gapCount, Integer lastSequence, boolean entriesTruncated, List<Entry> entries) { }
-    @GetMapping("/{executionId}") Detail get(@PathVariable String executionId);
+    @GetMapping Page list(@ModelAttribute Search search);
+
+    /** Exact diagnostic lookup over retained executions, independent of list filters. */
+    @GetMapping("/lookup") List<Summary> lookup(@RequestParam("number") String number);
+
+    @GetMapping("/{executionId}/summary") Summary summary(@PathVariable("executionId") String executionId);
+
+    @GetMapping("/{executionId}/entries")
+    EntryPage entries(@PathVariable("executionId") String executionId, @ModelAttribute EntrySearch search);
+
+    @GetMapping("/{executionId}/entries/{entryId}")
+    EntryEvidence evidence(@PathVariable("executionId") String executionId, @PathVariable("entryId") long entryId);
+
+    @GetMapping("/{executionId}") Detail get(@PathVariable("executionId") String executionId);
 }

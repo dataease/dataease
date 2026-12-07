@@ -8,7 +8,7 @@ import io.dataease.datasource.manage.DatasourceRelationManage;
 import java.util.*;
 import java.util.stream.Collectors;
 
-/** Project confirmed relationships in the requested orientation, checking every physical key. */
+/** Project valid registered relationships in the requested orientation, checking every physical key. */
 final class DatasetSqlRelations {
     private record Path(String name, String description, String leftTable, String rightTable,
                         List<Condition> conditions, Cardinality cardinality, JoinType joinType) {}
@@ -21,7 +21,7 @@ final class DatasetSqlRelations {
             var paths = new ArrayList<Path>();
             if (metadata.hasPhysicalTable(scope, from) && metadata.hasPhysicalTable(scope, to)) {
                 var registered = registry.list(Long.valueOf(scope.resourceId())).stream()
-                        .filter(r -> r.confirmed() && r.valid() && !r.conditions().isEmpty())
+                        .filter(r -> r.valid() && !r.conditions().isEmpty())
                         .filter(r -> (r.leftTable().equals(from) && r.rightTable().equals(to))
                                 || (r.leftTable().equals(to) && r.rightTable().equals(from))).toList();
                 if (!registered.isEmpty()) {
@@ -37,8 +37,8 @@ final class DatasetSqlRelations {
             }
             active.run();
             metadata.authorize(scope);
-            return AiToolProtocol.result(Map.of("relations", paths, "status", paths.isEmpty() ? "NO_CONFIRMED_PATH"
-                    : paths.size() == 1 ? "CONFIRMED" : "CLARIFY_ROLE"));
+            return AiToolProtocol.result(Map.of("relations", paths, "status", paths.isEmpty() ? "NO_REGISTERED_PATH"
+                    : paths.size() == 1 ? "REGISTERED" : "CLARIFY_ROLE"));
         });
     }
 

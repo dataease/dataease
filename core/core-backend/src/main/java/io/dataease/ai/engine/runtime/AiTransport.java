@@ -1,6 +1,7 @@
 package io.dataease.ai.engine.runtime;
 
 import io.dataease.ai.configuration.AiConfigurationManage.Connection;
+import io.dataease.ai.audit.AiAuditManage;
 import io.dataease.ai.dao.entity.CoreAiSetting;
 import io.dataease.ai.support.AiErrors;
 
@@ -65,6 +66,15 @@ public class AiTransport {
     }
     public ChatResponse call(Connection connection, CoreAiSetting settings, Prompt prompt, boolean background, long deadline, Runnable recheck,
                              io.dataease.ai.audit.AiAuditManage.Session audit, boolean acceptedConversation) {
+        AiAuditManage.ModelCapture capture = audit == null ? null : (input, key, dispatch) -> {
+            var exchange = audit.begin("MODEL", input, key);
+            dispatch.run();
+            return exchange;
+        };
+        return callCaptured(connection, settings, prompt, background, deadline, recheck, capture, acceptedConversation);
+    }
+    ChatResponse callCaptured(Connection connection, CoreAiSetting settings, Prompt prompt, boolean background, long deadline, Runnable recheck,
+                              AiAuditManage.ModelCapture capture, boolean acceptedConversation) {
         return execute(connection, settings, background, deadline, recheck, (client, ignored) -> {
             OpenAiApi api = OpenAiApi.builder().baseUrl(connection.url()).apiKey(connection.key())
                     .completionsPath(outbound.completionPath(connection.url())).restClientBuilder(client).responseErrorHandler(new org.springframework.web.client.DefaultResponseErrorHandler() {
@@ -81,7 +91,7 @@ public class AiTransport {
             if (response.getResult().getOutput().getText() == null || response.getResult().getOutput().getText().isBlank())
                 throw AiErrors.error("response_invalid");
             return response;
-        }, audit, acceptedConversation);
+        }, capture, acceptedConversation);
     }
     public List<String> discover(Connection connection, CoreAiSetting settings, long deadline, Runnable recheck) {
         return execute(connection, settings, false, deadline, recheck, (builder, ignored) -> {
@@ -101,7 +111,7 @@ public class AiTransport {
         return execute(c, s, background, deadline, recheck, work, null, false);
     }
     private <T> T execute(Connection c, CoreAiSetting s, boolean background, long deadline, Runnable recheck, Work<T> work,
-                          io.dataease.ai.audit.AiAuditManage.Session audit, boolean acceptedConversation) {
+                          AiAuditManage.ModelCapture audit, boolean acceptedConversation) {
         long remaining = deadline - System.currentTimeMillis();
         if (remaining <= 0) throw AiErrors.error("timeout");
         Future<T> future;
@@ -131,7 +141,7 @@ public class AiTransport {
         }
     }
     private <T> T perform(Connection c, CoreAiSetting s, boolean background, long deadline, Runnable recheck,
-                          RequestCancellation cancellation, Work<T> work, io.dataease.ai.audit.AiAuditManage.Session audit,
+                          RequestCancellation cancellation, Work<T> work, AiAuditManage.ModelCapture audit,
                           boolean acceptedConversation, AiModelUsage.Request usage) {
         recheck.run();
         outbound.normalize(c.url());
@@ -164,15 +174,8 @@ public class AiTransport {
                         if (usage != null) usage.sent();
                     };
                     if (audit == null) dispatch.run();
-                    else {
-                        String input = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
-                        if (usage != null) capture[0] = audit.beginModel(input, c.key(), dispatch);
-                        else {
-                            capture[0] = audit.begin("MODEL", input, c.key());
-                            dispatch.run();
-                        }
-                    }
-                    var response = bounded(execution.execute(request, bytes), permit, deadline);
+                    else capture[0] = audit.begin(new String(bytes, java.nio.charset.StandardCharsets.UTF_8), c.key(), dispatch);
+                    var response = bounded(execution.execute(request, bytes), permit, deadline, capture[0]);
                     if (capture[0] == null) return response;
                     return captured(response, capture[0]);
                 } catch (Throwable e) { permit.close(); throw e; }
@@ -257,7 +260,7 @@ public class AiTransport {
                                         readEvents(response.getBody(), options.getMaxTokens() != null ? options.getMaxTokens() : options.getMaxCompletionTokens() != null ? options.getMaxCompletionTokens() : 0, guard, text -> { delivered.set(true); delta.accept(text); }, budget, usage);
                                         return Boolean.TRUE;
                                     });
-                        }, recovery.audit(), acceptedConversation, recovery.usage().new Request()));
+                        }, modelCapture(recovery), acceptedConversation, recovery.usage().new Request()));
                         if (!cancellation.cancelled()) completed.run();
                     } catch (Throwable failure) {
                         if (!cancellation.cancelled()) failed.accept(safeFailure(failure, deadline));
@@ -302,7 +305,7 @@ public class AiTransport {
                                     if (type == null || !MediaType.TEXT_EVENT_STREAM.isCompatibleWith(type)) throw AiErrors.error("unsupported");
                                     return readToolEvents(response.getBody(), allocation, budget, guard, text -> { delivered.set(true); delta.accept(text); }, usage);
                                 });
-                        }, recovery.audit(), acceptedConversation, recovery.usage().new Request()));
+                        }, modelCapture(recovery), acceptedConversation, recovery.usage().new Request()));
                         guard.run(); if (!cancellation.cancelled()) completed.accept(result);
                     } catch (Throwable failure) { if (!cancellation.cancelled()) failed.accept(safeFailure(failure, deadline)); }
                     finally { clearWorker(); }
@@ -314,6 +317,10 @@ public class AiTransport {
         }
     }
     public ToolStream toolStream() { return new ToolStream(false, false); }
+    private static AiAuditManage.ModelCapture modelCapture(AiRecovery recovery) {
+        var audit = recovery.audit();
+        return audit == null ? null : audit::beginModel;
+    }
     public ToolStream toolStream(boolean background, boolean acceptedConversation) { return new ToolStream(background, acceptedConversation); }
     public ToolStream toolStream(boolean background) { return new ToolStream(background, false); }
     private AiToolProtocol.Step readToolEvents(InputStream input, int allocation, AiToolProtocol.Budget budget, Runnable guard,
@@ -604,7 +611,8 @@ public class AiTransport {
             }
         };
     }
-    private ClientHttpResponse bounded(ClientHttpResponse response, AiAdmission.Permit permit, long deadline) throws IOException {
+    private ClientHttpResponse bounded(ClientHttpResponse response, AiAdmission.Permit permit, long deadline,
+                                       AiAuditManage.Exchange capture) throws IOException {
         return new ClientHttpResponse() {
             private InputStream body;
             public HttpStatusCode getStatusCode() throws IOException { return response.getStatusCode(); }
@@ -615,7 +623,11 @@ public class AiTransport {
                     private long count;
                     private void check(int amount) throws IOException {
                         count += Math.max(0, amount);
-                        if (count > MAX_RESPONSE) throw AiErrors.error("response_invalid");
+                        if (count > MAX_RESPONSE) {
+                            // The audit stream never receives the read that exceeded the transport limit.
+                            if (capture != null) capture.markTruncated();
+                            throw AiErrors.error("response_invalid");
+                        }
                         if (System.currentTimeMillis() >= deadline) throw AiErrors.error("timeout");
                         if (Thread.currentThread().isInterrupted()) throw AiErrors.error("cancelled");
                     }

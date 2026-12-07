@@ -27,6 +27,7 @@ final class EditorStepHistory {
         selected.put("answerNumber", answerNumber);
         selected.put("stepNumber", original.number());
         selected.put("resourceName", context.resourceName());
+        selected.put("executionMode", context.isCross() ? "Calcite" : "single-source");
         selected.put("lookup", "FOUND");
         selected.put("action", original.name());
         selected.put("status", original.status());

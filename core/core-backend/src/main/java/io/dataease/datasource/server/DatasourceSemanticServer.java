@@ -98,7 +98,7 @@ public class DatasourceSemanticServer implements DatasourceSemanticApi {
     public void saveField(Long datasourceId, FieldSemantic field) {
         requireText(field.tableName(), 512);
         requireText(field.fieldName(), 512);
-        requireText(field.businessName(), 255);
+        limit(field.businessName(), 255);
         limit(field.description(), 4000);
         limit(field.aliases(), 1000);
         if (field.valueReferences() != null) {
@@ -115,16 +115,5 @@ public class DatasourceSemanticServer implements DatasourceSemanticApi {
         metadata.saveField(datasourceId, field);
     }
 
-    @Override
-    public void setTableConfirmed(Long datasourceId, TableConfirmation confirmation) {
-        requireText(confirmation.tableName(), 512);
-        metadata.setTableConfirmed(datasourceId, confirmation.tableName(), confirmation.confirmed());
-    }
 
-    @Override
-    public void setFieldConfirmed(Long datasourceId, FieldConfirmation confirmation) {
-        requireText(confirmation.tableName(), 512);
-        requireText(confirmation.fieldName(), 512);
-        metadata.setFieldConfirmed(datasourceId, confirmation.tableName(), confirmation.fieldName(), confirmation.confirmed());
-    }
 }

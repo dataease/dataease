@@ -27,9 +27,9 @@ import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import ViewTrackBar from '@/components/visualization/ViewTrackBar.vue'
 import { storeToRefs } from 'pinia'
 import { getColorFormAlphaColor, hexColorToRGBA, parseJson } from '@/views/chart/components/js/util'
-import { defaultsDeep, cloneDeep, concat } from 'lodash-es'
+import { cloneDeep, concat } from 'lodash-es'
 import ChartError from '@/views/chart/components/views/components/ChartError.vue'
-import { BASE_VIEW_CONFIG } from '../../editor/util/chart'
+import { normalizeChartConfig } from '@/views/chart/components/js/panel/common/config'
 import { customAttrTrans, customStyleTrans, recursionTransObj } from '@/utils/canvasStyle'
 import { deepCopy, isMobile } from '@/utils/utils'
 import { isDashboard, trackBarStyleCheck } from '@/utils/canvasUtils'
@@ -634,10 +634,9 @@ const renderChart = async (view, callback?, autoRefresh = false) => {
     return
   }
   curView = view
-  // view 为引用对象 需要存库 view.data 直接赋值会导致保存不必要的数据
-  // 与默认图表对象合并，方便增加配置项
+  // 与 Store 共用缺失项补齐；渲染数据和缩放只作用于副本，不写回保存配置
   const chart = deepCopy({
-    ...defaultsDeep(view, cloneDeep(BASE_VIEW_CONFIG)),
+    ...normalizeChartConfig(view),
     data: chartData.value,
     ...(props.fontFamily && props.fontFamily !== 'inherit' ? { fontFamily: props.fontFamily } : {})
   })

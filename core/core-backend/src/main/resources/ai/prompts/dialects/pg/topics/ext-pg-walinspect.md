@@ -2,7 +2,8 @@
 
 > 目标库启用了 pg_walinspect，需要WAL 记录与区块统计时读。
 
-需要在本数据库启用 pg_walinspect 1.1，并可解析扩展所在模式。需要有效 LSN 区间、仍在本机的 WAL 和监控读取权限。已回收日志无法查询。
+需要在本数据库启用 pg_walinspect 1.1，并可解析扩展所在模式。
+需要有效 LSN 区间和仍在本机的 WAL。默认由超级用户或具有 `pg_read_server_files` 权限的角色读取。已回收日志无法查询。
 
 
 示例使用一行已授权的观察区间 demo_wal_window(lo pg_lsn,hi pg_lsn)，其中 lo < hi，区间内的日志仍在本机。可在观察开始和结束时分别读取 pg_current_wal_lsn() 作为边界。

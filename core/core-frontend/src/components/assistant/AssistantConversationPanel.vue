@@ -16,9 +16,14 @@ const props = defineProps<{
   editorReserve?: number
   inputTestId?: string
   sendTestId?: string
+  sendStatus?: { text: string; detail: string }
 }>()
 const input = defineModel<string>({ default: '' })
-const emit = defineEmits<{ (event: 'send'): void; (event: 'resize', width: number): void }>()
+const emit = defineEmits<{
+  (event: 'send'): void
+  (event: 'send-blocked'): void
+  (event: 'resize', width: number): void
+}>()
 const { t } = useI18n()
 const composing = ref(false)
 const groups = computed(() => {
@@ -31,7 +36,9 @@ const groups = computed(() => {
   return [...groups.values()]
 })
 const send = () => {
-  if (input.value.trim() && !props.disabled) emit('send')
+  if (!input.value.trim()) return
+  if (props.disabled) emit('send-blocked')
+  else emit('send')
 }
 const keydown = (event: KeyboardEvent) => {
   if (
@@ -216,7 +223,19 @@ const resizeKey = (event: KeyboardEvent) => {
         @keydown="keydown"
       />
       <div class="composer-actions">
-        <small>{{ t('ai_conversation.send_shortcut') }}</small>
+        <small class="send-hint">
+          <el-tooltip
+            v-if="sendStatus"
+            :content="sendStatus.detail"
+            :trigger="['hover', 'focus']"
+            placement="top"
+          >
+            <span class="send-status" role="status" tabindex="0" :aria-label="sendStatus.detail">
+              {{ sendStatus.text }}
+            </span>
+          </el-tooltip>
+          <template v-else>{{ t('ai_conversation.send_shortcut') }}</template>
+        </small>
         <slot name="actions">
           <el-button
             :data-testid="sendTestId"
@@ -330,8 +349,27 @@ article + article {
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
-.composer-actions > small {
-  margin-right: auto;
+.send-hint {
+  flex: 1 1 7em;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.send-status {
+  color: var(--ed-text-color-regular);
+  cursor: help;
+
+  &::before {
+    content: '';
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-inline-end: 6px;
+    border-radius: 50%;
+    background: var(--ed-color-warning);
+    vertical-align: 1px;
+  }
 }
 .width-grip {
   position: absolute;

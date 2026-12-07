@@ -2,7 +2,7 @@
 
 > 拼接、定位或覆盖字节串时读。
 
-例如 `octet_length(decode('03ac','hex'))` 的结果是 2 个字节。
+{{shared:pg/bytes}}
 
 ### octet_length
 

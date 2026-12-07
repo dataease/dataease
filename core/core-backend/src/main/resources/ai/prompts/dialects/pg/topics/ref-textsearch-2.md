@@ -1,8 +1,8 @@
 # 全文检索与相关度 · ts_filter 至 tsvector_to_array
 
-> 分词、检索、权重、短语或匹配评分时读。
+> 按命中相关度排序、生成摘要、诊断词典或重写检索条件时读。
 
-显式指定文本搜索配置可固定分词行为。例如 `to_tsvector('simple','red pen') @@ plainto_tsquery('simple','pen')` 为 true。
+{{shared:pg/text-search}}
 
 ## ts_filter
 

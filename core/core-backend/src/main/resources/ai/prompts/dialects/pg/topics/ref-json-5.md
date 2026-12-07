@@ -4,11 +4,16 @@
 
 SQL NULL、JSON null 和缺失字段有不同含义。数组按零起始。-> 保持 JSON，->> 变成 text。JSONPath 使用 $ 指根，@ 指过滤项。例如 `jsonb_path_query_array('[2,8,10]', '$[*] ? (@ > 5)')` 得 [8,10]。SQL/JSON 的 ON EMPTY、ON ERROR、包装数组及引号选项按各函数选择。
 
+## SQL 谓词
+
+在 SQL 表达式上使用下列条件检查文本是否构成 JSON，以及是否满足指定类型和键唯一性。
+
+- `expression IS [ NOT ] JSON [ { VALUE | SCALAR | ARRAY | OBJECT } ] [ { WITH | WITHOUT } UNIQUE [ KEYS ] ]`
+
 ## jsonpath 方法
 
 这些形式在 jsonpath 路径内部使用。比较或过滤返回三值逻辑。路径方法可转换类型、计算大小或返回对象各键值。
 
-- `expression IS [ NOT ] JSON [ { VALUE | SCALAR | ARRAY | OBJECT } ] [ { WITH | WITHOUT } UNIQUE [ KEYS ] ]`
 - `number + number → number`
 - `+ number → number`
 - `number - number → number`
@@ -39,7 +44,8 @@ SQL NULL、JSON null 和缺失字段有不同含义。数组按零起始。-> �
 - `string . timestamp(precision) → timestamp without time zone`
 - `string . timestamp_tz() → timestamp with time zone`
 - `string . timestamp_tz(precision) → timestamp with time zone`
-- `object . keyvalue() → array`
+- `object . keyvalue()` 产生对象序列，每个成员对应一个带 key、value 和 id 的对象。
+  `jsonb_path_query_array` 可把该序列收为 JSON 数组。
 
 例如 `jsonb_path_query_array('[8,12]','$[*] ? (@ >= 10)')`。该样例得到 `[12]`。
 

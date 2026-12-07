@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import ChartError from '@/views/chart/components/views/components/ChartError.vue'
 import { useQueryScope } from '@/hooks/web/useQueryScope'
 const queryScope = useQueryScope()
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
@@ -628,6 +629,8 @@ const updateQueryCriteria = () => {
 }
 
 onMounted(() => {
+  // 查询组件也由画布配置加载，损坏时不注册或触发查询
+  if (view.value?.configError) return
   emitter.on(`addQueryCriteria${element.value.id}`, addCriteriaConfigOut)
   emitter.on(`editQueryCriteria${element.value.id}`, editQueryCriteria)
   emitter.on(`updateQueryCriteria${element.value.id}`, updateQueryCriteria)
@@ -834,6 +837,7 @@ const boxHeight = computed(() => {
 })
 
 const queryData = () => {
+  if (view.value?.configError) return
   let requiredName = ''
   let numName = ''
   const emitterList = (element.value.propValue || []).reduce((pre, next) => {
@@ -977,7 +981,15 @@ const autoStyle = computed(() => {
 </script>
 
 <template>
-  <div class="v-query-container" ref="vQueryRef" :style="autoStyle" @keydown.stop @keyup.stop>
+  <chart-error v-if="view?.configError" :err-msg="view.configError" />
+  <div
+    v-else
+    class="v-query-container"
+    ref="vQueryRef"
+    :style="autoStyle"
+    @keydown.stop
+    @keyup.stop
+  >
     <p v-if="customStyle.titleShow" class="title" :style="titleStyle">
       {{ customStyle.title }}
     </p>

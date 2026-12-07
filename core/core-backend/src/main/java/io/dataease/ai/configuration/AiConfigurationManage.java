@@ -7,6 +7,7 @@ import io.dataease.ai.engine.runtime.AiOutboundPolicy;
 import io.dataease.ai.engine.task.AiTaskManage;
 import io.dataease.ai.security.credential.AiSecrets;
 import io.dataease.ai.security.identity.AiAccess;
+import io.dataease.ai.security.identity.AiIdentityScope;
 import io.dataease.ai.support.AiErrors;
 
 import io.dataease.api.ai.config.AiConfigDtos.*;
@@ -72,6 +73,7 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 admission.assertUpdateOwner(owner, s);
                 // coordinate 已递增行版本；客户端对照的是递增前版本。
                 if (!Objects.equals(c.expectedVersion() + 1, s.getRowVersion())) throw AiErrors.error("conflict");
+                if (!s.getEnabled() && c.enabled() && !models.existsByDeletedAtIsNull()) throw AiErrors.error("model_required");
                 if ((!Objects.equals(c.defaultModelId(), s.getDefaultModelId())) || (s.getEnabled() && !c.enabled())) {
                     verifyImpact(c.impactToken(), "SETTINGS", "" + c.defaultModelId() + ":" + c.enabled(), s.getRowVersion() - 1);
                 }
@@ -187,9 +189,10 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
         if (c.getId() == null || !"OPENAI_COMPATIBLE".equals(c.getProvider())) throw AiErrors.error("invalid");
         CoreAiModel old = null;
         if (c.getDraftHandle() != null) {
-            Map<String, Object> proof = secrets.verify(c.getDraftHandle(), "draft");
-            binding(proof, c.getId());
-            if (models.existsById(c.getId())) throw AiErrors.error("conflict");
+            secrets.verifyDraft(c.getDraftHandle(), proof -> {
+                binding(proof, c.getId());
+                if (models.existsById(c.getId())) throw AiErrors.error("conflict");
+            });
         } else {
             old = live(c.getId());
             if (!Objects.equals(old.getRowVersion(), c.getExpectedVersion())
@@ -215,17 +218,18 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
     public Runnable maintenanceCheck(Connection c, Candidate candidate, AiAccess.Identity identity) {
         String handle = candidate.getDraftHandle();
         Long expected = candidate.getExpectedVersion();
-        return () -> {
-            access.verify(identity, true);
+        AiIdentityScope scope = new AiIdentityScope(access);
+        return () -> scope.runConfiguration(identity, () -> {
             if (handle != null) {
-                var proof = secrets.verify(handle, "draft");
-                if (!Objects.equals(proof.get("actor"), AiAccess.binding(identity))
-                        || ((Number) proof.get("id")).longValue() != c.id() || models.existsById(c.id())) throw AiErrors.error("conflict");
+                secrets.verifyDraft(handle, proof -> {
+                    if (!Objects.equals(proof.get("actor"), AiAccess.binding(identity))
+                            || ((Number) proof.get("id")).longValue() != c.id() || models.existsById(c.id())) throw AiErrors.error("conflict");
+                });
             } else {
                 CoreAiModel current = live(c.id());
                 if (!Objects.equals(current.getRowVersion(), expected) || current.getConfigRevision() != c.baseline()) throw AiErrors.error("conflict");
             }
-        };
+        });
     }
     public String testProof(Connection c) { return testProof(c, "MAX_TOKENS"); }
     public String testProof(Connection c, String parameter) { return testProof(c, parameter, access.configurationIdentity()); }

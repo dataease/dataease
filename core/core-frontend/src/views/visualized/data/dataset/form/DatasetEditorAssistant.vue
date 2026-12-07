@@ -14,9 +14,17 @@ import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { isRequestError } from '@/config/axios/error'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useUserStoreWithOut } from '@/store/modules/user'
-import { followConversation } from '@/api/aiConversationDelivery'
+import {
+  createEditorConnection,
+  editorSessionFailure,
+  followConversation,
+  lostBinding,
+  submitEditorExecution,
+  uncertainResponse
+} from '@/api/aiConversationDelivery'
 import { aiFailureKey } from '@/api/aiService'
 import {
+  cancelConversationOpening,
   checkSqlApplication,
   closeConversation,
   getAiAvailability,
@@ -32,7 +40,8 @@ import {
   type AiConversationEvents,
   type AiSqlPreview,
   type AiConversationSession,
-  type AiGenerationBasis
+  type AiGenerationBasis,
+  type AiSuggestionReference
 } from '@/api/aiConversation'
 
 const props = defineProps<{
@@ -43,7 +52,8 @@ const props = defineProps<{
   resourceId: string
   resourceLabel: string
   draftRevision: number
-  preview?: AiSqlPreview & { sql: string; sourceLabel: string }
+  targetRevision?: number
+  preview?: AiSqlPreview & { sql: string; executedSql: string; sourceLabel: string }
   calcFieldDraft?: () => AiCalcFieldDraft
   readDraft: () => string
 }>()
@@ -76,13 +86,19 @@ const { toClipboard } = useClipboard()
 const user = useUserStoreWithOut()
 let editorId = uuid.v4()
 interface Turn {
+  number: number
+  archived?: boolean
+  unsentInput?: string
   questionId: string
   basis: string
   baseSql: string
+  previewSql?: string
   generationBasis: AiGenerationBasis
   preview?: Parameters<typeof openConversation>[0]['preview']
   calcScope?: string
   draftRevision: number
+  targetRevision?: number
+  isCross: boolean
   question: string
   answer: string
   choices?: string[]
@@ -96,13 +112,12 @@ interface Turn {
   executionId?: string
   attemptId?: string
   retryEligible?: boolean
-  admit?: (read: AbortController) => Promise<void>
   stopRequested?: boolean
-  retryKey?: string
   isRetry?: boolean
   issue?: AnswerFailure
   recovery?: AiConversationEvents['recovery']
   result?: AiAssistanceResult
+  suggestions?: AiAssistanceResult[]
   status: string
 }
 const available = ref(false)
@@ -110,11 +125,45 @@ const expanded = ref(false)
 const input = ref('')
 const failure = ref('')
 const boundaryIssue = ref<AnswerFailure>()
+// Only live turns participate in generation, references and attempt recovery.
 const turns = ref<Turn[]>([])
-// Positive numbers identify displayed turns.
-type BasisSource = number | 'draft' | 'preview' | 'none'
+const history = ref<Turn[]>([])
+const displayedTurns = computed(() => [...history.value, ...turns.value])
+const ended = ref(false)
+const capacityReached = ref(false)
+type SuggestionSource = number | `${number}.${number}`
+type BasisSource = SuggestionSource | 'draft' | 'preview' | 'none'
 const selectedBasis = ref<BasisSource | 'auto'>('auto')
+const copiedSuggestion = ref<{ reference: AiSuggestionReference; afterTurn: number }>()
 const busy = ref(false)
+const connecting = ref(false)
+const disconnected = ref(false)
+const submissionUnknown = ref(false)
+const openingInterrupted = ref(false)
+// Block sends immediately, but avoid flashing a warning during a quick authenticated rebind.
+const reconnecting = computed(
+  () =>
+    disconnected.value &&
+    turns.value.length > 0 &&
+    !submissionUnknown.value &&
+    !openingInterrupted.value
+)
+const showReconnect = ref(false)
+watch(reconnecting, (active, _, onCleanup) => {
+  showReconnect.value = false
+  if (!active) return
+  const timer = window.setTimeout(() => (showReconnect.value = true), 800)
+  onCleanup(() => window.clearTimeout(timer))
+})
+const sendStatus = computed(() =>
+  reconnecting.value && showReconnect.value
+    ? { text: tr('reconnecting_short'), detail: tr('connection_recovering') }
+    : undefined
+)
+let cancelOpening: (() => void) | undefined
+let restorePendingInput: (() => void) | undefined
+let recoveryTimer: number | undefined
+let connection: ReturnType<typeof createEditorConnection> | undefined
 const applying = ref(false)
 let latestSession: AiConversationSession | undefined
 const pendingRetry = ref<Turn>()
@@ -122,23 +171,12 @@ let latestRetryExecution: string | undefined
 let request: AbortController | undefined
 let availabilityRead: AbortController | undefined
 let availabilityTimer: number | undefined
-let expiryTimer: number | undefined
 let version = 0
 let disposed = false
 
 const identityScope = () =>
   JSON.stringify([user.uid, user.oid, user.proxyInfo?.proxy, user.proxyInfo?.proxyOid])
 const sessions = new Map<string, ReturnType<typeof identityScope>>()
-const uncertainResponse = (error: unknown) => {
-  if (!isRequestError(error)) return false
-  if (!error.response) {
-    const code = 'transportCode' in error ? error.transportCode : error.code
-    return ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT', 'ECONNRESET'].includes(String(code))
-  }
-  if ('messageKey' in error && error.messageKey)
-    return error.messageKey === 'i18n_ai_execution_route_unavailable'
-  return [502, 503, 504].includes(error.response.status)
-}
 async function replayOperation<T>(operation: () => Promise<T>, current: () => boolean): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -150,14 +188,18 @@ async function replayOperation<T>(operation: () => Promise<T>, current: () => bo
     }
   }
 }
-const close = (id: string, owner = identityScope()) => {
+const release = (owner: string, operation: () => Promise<unknown>) => {
   const sameOwner = () => owner === identityScope()
-  if (sameOwner())
-    void replayOperation(() => closeConversation(id), sameOwner).catch(() => undefined)
+  if (sameOwner()) void replayOperation(operation, sameOwner).catch(() => undefined)
 }
-const clearHistory = () => {
-  window.clearTimeout(expiryTimer)
-  sessions.forEach((owner, id) => close(id, owner))
+const close = (id: string, owner: string) => release(owner, () => closeConversation(id))
+const releaseConnection = () => {
+  connection?.close()
+  connection = undefined
+  connecting.value = disconnected.value = false
+}
+const clearSession = () => {
+  copiedSuggestion.value = undefined
   sessions.clear()
   boundaryIssue.value = undefined
   pendingRetry.value = undefined
@@ -166,16 +208,51 @@ const clearHistory = () => {
   selectedBasis.value = 'auto'
   turns.value = []
 }
-const newConversation = () => {
+const clearHistory = () => {
+  sessions.forEach((owner, id) => close(id, owner))
+  clearSession()
+  history.value = []
+  ended.value = false
+}
+const endSession = (keepHistory: boolean) => {
   version++
   // A delayed open for the old editorId must never retire the new conversation on the server.
   editorId = uuid.v4()
+  cancelOpening?.()
+  cancelOpening = undefined
   request?.abort()
   request = undefined
-  clearHistory()
+  releaseConnection()
+  window.clearTimeout(recoveryTimer)
+  restorePendingInput = undefined
+  submissionUnknown.value = openingInterrupted.value = false
+  if (keepHistory) {
+    const last = turns.value.at(-1)
+    if (last?.unsentInput) {
+      input.value = input.value ? last.unsentInput + '\n' + input.value : last.unsentInput
+      turns.value.pop()
+    }
+    for (const turn of turns.value) {
+      turn.archived = true
+      turn.recovering = turn.retryEligible = false
+      if (['RUNNING', 'STOPPING', 'UNREACHABLE'].includes(turn.status)) {
+        turn.status = 'CANCELLED'
+        turn.issue = undefined
+      }
+      history.value.push(turn)
+    }
+    clearSession()
+    ended.value = true
+    emit('invalidate-preview')
+  } else {
+    clearHistory()
+    input.value = ''
+  }
+  capacityReached.value = false
   busy.value = applying.value = false
-  input.value = failure.value = ''
+  failure.value = ''
 }
+const newConversation = () => endSession(false)
 const reset = () => {
   newConversation()
   expanded.value = false
@@ -239,10 +316,7 @@ onBeforeUnmount(() => {
   reset()
 })
 
-const accessLost = (error: unknown) =>
-  isRequestError(error) &&
-  ([401, 403, 404].includes(error.response?.status) ||
-    ('messageKey' in error && error.messageKey === 'i18n_ai_scope_changed'))
+const accessLost = (error: unknown) => editorSessionFailure(error) === 'denied'
 const publicFailure = (error: unknown, fallback: string) => {
   if (!isRequestError(error)) return { reason: fallback, requestId: undefined }
   const body = error.response?.data
@@ -266,9 +340,10 @@ const publicFailure = (error: unknown, fallback: string) => {
   return { reason, requestId: id && /^[a-f0-9]{32}$/i.test(id) ? id : undefined }
 }
 const fail = (error: unknown, turn?: Turn) => {
+  if (editorSessionFailure(error) === 'ended') return endSession(true)
   if (accessLost(error) || (error instanceof Error && error.message === 'scope_changed')) {
     emit('invalidate-preview')
-    clearHistory()
+    endSession(false)
   }
   let message = turn ? tr('unknown_failure') : tr('failed')
   if (isRequestError(error) && error.response?.status === 403)
@@ -298,9 +373,12 @@ const referencedTurn = (question: string, latest: number) => {
     ''
   )
   const digits = question.match(
-    /(?:建议|建議|suggestion|proposal)\s*#?\s*(\d+)|第\s*(\d+)\s*[轮輪版条條]/i
+    /(?:建议|建議|suggestion|proposal)\s*#?\s*(\d+(?:\.\d+)?)|第\s*(\d+)\s*[轮輪版条條]/i
   )
-  if (digits) return Number(digits[1] ?? digits[2])
+  if (digits) {
+    const value = digits[1] ?? digits[2]
+    return value.includes('.') ? (value as SuggestionSource) : Number(value)
+  }
   const ordinal = question.match(/第([一二三四五六七八九十]+)[轮輪版条條]/)?.[1]
   if (ordinal) {
     const numbers = '零一二三四五六七八九'
@@ -314,7 +392,29 @@ const referencedTurn = (question: string, latest: number) => {
 }
 const draftLabel = () => tr(props.calcFieldDraft ? 'current_formula' : 'current_sql')
 const noneLabel = () => tr(props.calcFieldDraft ? 'no_formula_reference' : 'no_sql_reference')
-const suggestionNumber = (index: number) => tr('numbered_suggestion') + ' #' + (index + 1)
+const suggestionNumber = (source: SuggestionSource) => tr('numbered_suggestion') + ' #' + source
+const turnSuggestions = (turn: Turn) => {
+  const suggestions = turn.suggestions ?? []
+  if (
+    turn.result &&
+    suggestionText(turn.result) &&
+    !suggestions.some(result => result.candidateId === turn.result?.candidateId)
+  ) {
+    return [...suggestions, turn.result]
+  }
+  return suggestions
+}
+const singleSqlSuggestion = (turn: Turn) => {
+  const suggestions = turnSuggestions(turn)
+  if (suggestions.length === 1 && suggestions[0].sql) return suggestions[0]
+}
+const primarySuggestion = (turn?: Turn) =>
+  turn && (suggestionText(turn.result) ? turn.result : turn.suggestions?.at(-1))
+const suggestionSource = (turn: Turn, result: AiAssistanceResult): SuggestionSource =>
+  result === primarySuggestion(turn) ||
+  (!!result.candidateId && result.candidateId === primarySuggestion(turn)?.candidateId)
+    ? turn.number
+    : `${turn.number}.${turnSuggestions(turn).indexOf(result) + 1}`
 const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : undefined
 const questionExcerpt = (question: string) => {
   const line = question.trim().replace(/\s+/g, ' ')
@@ -325,17 +425,38 @@ const questionExcerpt = (question: string) => {
     ? line
     : characters.slice(0, 8).join('') + '…' + characters.slice(-11).join('')
 }
-const suggestionLabel = (index: number) => {
-  const turn = turns.value[index]
-  const number = suggestionNumber(index)
-  const title = turn.result?.calcField ? turn.result.calcField.name : questionExcerpt(turn.question)
+const suggestionLabel = (turn: Turn, result: AiAssistanceResult) => {
+  const number = suggestionNumber(suggestionSource(turn, result))
+  const title = result.calcField ? result.calcField.name : questionExcerpt(turn.question)
   return title ? number + ' · ' + title : number
 }
+const originalMode = (turn: Turn) => turn.session?.isCross ?? turn.isCross
+const onCurrentTarget = (turn: Turn) =>
+  turn.session?.resourceId === props.resourceId &&
+  (!!props.calcFieldDraft || originalMode(turn) === props.isCross)
+const sameTargetRevision = (turn: Turn) =>
+  onCurrentTarget(turn) && turn.targetRevision === props.targetRevision
+const targetLabel = (id: string, name: string, isCross: boolean) =>
+  (name ? `${name} (${id})` : id || tr('no_resource')) +
+  ' · ' +
+  (isCross ? `${t('common.cross_source')} (Calcite)` : t('common.single_source'))
+const sourceDescription = (turn: Turn) =>
+  targetLabel(turn.session?.resourceId ?? '', turn.session?.resourceName ?? '', originalMode(turn))
+const currentDescription = () => targetLabel(props.resourceId, props.resourceLabel, props.isCross)
+const suggestionReference = (turn: Turn, result: AiAssistanceResult): AiSuggestionReference => ({
+  sessionId: turn.session!.sessionId,
+  executionId: turn.executionId!,
+  candidateId: result.candidateId
+})
 const selectedChoice = (turn: Turn, question: string) =>
   turn.choices?.find((choice, i) => question === choice || question === String(i + 1))
 const chooseBasis = (inputText: string, selection?: BasisSource) => {
   const revision = props.draftRevision
   const last = turns.value.at(-1)
+  if (ended.value && selection === undefined) {
+    const sql = props.readDraft()
+    return { label: sql ? draftLabel() : noneLabel(), sql }
+  }
   // A retry choice may itself say "preview". Its label does not select the latest preview.
   const question = last?.isRetry && selectedChoice(last, inputText) ? '' : inputText
   if (
@@ -347,10 +468,7 @@ const chooseBasis = (inputText: string, selection?: BasisSource) => {
   }
   if (selection === 'none') return { label: noneLabel(), sql: '' }
   if (selection === 'draft') return { label: draftLabel(), sql: props.readDraft() }
-  const latest = turns.value.reduce(
-    (last, turn, i) => (suggestionText(turn.result) ? i + 1 : last),
-    0
-  )
+  const latest = turns.value.reduce((last, turn, i) => (primarySuggestion(turn) ? i + 1 : last), 0)
   if (
     selection === undefined &&
     /(?:重新|再次|再|重)[新做]?\s*(?:校[验驗]|[验驗][证證]|檢查|检查).*?(?:当前|當前|草稿)|(?:revalidate|recheck|validate|check)\s+(?:the\s+)?(?:current|edited|draft)\b/i.test(
@@ -374,7 +492,7 @@ const chooseBasis = (inputText: string, selection?: BasisSource) => {
       (preview.resourceId === props.resourceId && preview.isCross === props.isCross)) &&
     (requested === 'preview' || (requested === undefined && asksAboutPreview))
   ) {
-    const { sql, sourceLabel, ...facts } = preview
+    const { sql, executedSql, sourceLabel, ...facts } = preview
     const label =
       tr(preview.outcome === 'SUCCESS' ? 'successful_preview' : 'failed_preview') +
       ' · ' +
@@ -389,6 +507,7 @@ const chooseBasis = (inputText: string, selection?: BasisSource) => {
     return {
       label,
       sql,
+      previewSql: executedSql,
       preview: {
         ...facts,
         currentResourceId: props.resourceId,
@@ -401,7 +520,7 @@ const chooseBasis = (inputText: string, selection?: BasisSource) => {
   if (requested === undefined && last?.isRetry && last.choices) {
     if (
       last.draftRevision === revision &&
-      last.session?.resourceId === props.resourceId &&
+      sameTargetRevision(last) &&
       (!last.preview ||
         (last.preview.currentResourceId === props.resourceId &&
           last.preview.currentIsCross === props.isCross))
@@ -409,6 +528,7 @@ const chooseBasis = (inputText: string, selection?: BasisSource) => {
       return {
         label: last.basis,
         sql: last.baseSql,
+        previewSql: last.previewSql,
         frozenBasis: last.generationBasis,
         preview: last.preview
       }
@@ -416,22 +536,37 @@ const chooseBasis = (inputText: string, selection?: BasisSource) => {
     const sql = props.readDraft()
     return { label: sql ? draftLabel() : noneLabel(), sql }
   }
-  const index = (requested ?? latest) - 1
-  const prior = turns.value[index]
-  if (requested !== undefined && !suggestionText(prior?.result)) return
+  const [number, alternate] = String(requested ?? latest)
+    .split('.')
+    .map(Number)
+  const index = number - 1
+  const turn = turns.value[index]
+  const result = alternate && turn ? turnSuggestions(turn)[alternate - 1] : primarySuggestion(turn)
+  const sql = suggestionText(result)
+  if (requested !== undefined && !sql) return
   if (
-    suggestionText(prior?.result) &&
+    result &&
+    sql &&
     (requested !== undefined ||
-      (prior.session?.resourceId === props.resourceId && prior.draftRevision === revision))
+      ((!copiedSuggestion.value || turn.number > copiedSuggestion.value.afterTurn) &&
+        sameTargetRevision(turn) &&
+        turn.draftRevision === revision))
   ) {
+    const source = suggestionSource(turn, result)
     return {
-      label: suggestionLabel(index),
-      sql: suggestionText(prior.result)!,
-      prior
+      label: suggestionLabel(turn, result),
+      sql,
+      prior: {
+        turn,
+        result,
+        source,
+        number,
+        candidateNumber: typeof source === 'string' ? alternate : undefined
+      }
     }
   }
-  const sql = props.readDraft()
-  return { label: sql ? draftLabel() : noneLabel(), sql }
+  const draft = props.readDraft()
+  return { label: draft ? draftLabel() : noneLabel(), sql: draft }
 }
 const automaticBasis = computed(() => chooseBasis(input.value.trim()))
 const currentBasis = computed(() =>
@@ -445,15 +580,23 @@ const referenceHint = computed(() => {
 })
 const referenceOrigin = computed(() => {
   const basis = currentBasis.value
-  const index = basis?.prior
-    ? turns.value.indexOf(basis.prior)
-    : (basis?.frozenBasis?.number ?? 0) - 1
-  const turn = turns.value[index]
-  return turn && { numberLabel: suggestionNumber(index), questionId: turn.questionId }
+  if (basis?.prior)
+    return {
+      numberLabel: suggestionNumber(basis.prior.source),
+      questionId: basis.prior.turn.questionId
+    }
+  const { number, candidateNumber } = basis?.frozenBasis ?? {}
+  if (!number) return
+  const turn = turns.value[number - 1]
+  const source = candidateNumber ? (`${number}.${candidateNumber}` as const) : number
+  return turn && { numberLabel: suggestionNumber(source), questionId: turn.questionId }
 })
 const suggestionOptions = computed(() =>
-  turns.value.flatMap((turn, index) =>
-    suggestionText(turn.result) ? [{ value: index + 1, label: suggestionLabel(index) }] : []
+  turns.value.flatMap(turn =>
+    turnSuggestions(turn).map(result => ({
+      value: suggestionSource(turn, result),
+      label: suggestionLabel(turn, result)
+    }))
   )
 )
 const referenceOptions = computed(() => [
@@ -495,13 +638,19 @@ const calcScope = (draft?: AiCalcFieldDraft) => {
     )
   ])
 }
-const checkedSuggestion = async (turn: Turn, target: string, referenceOnly = false) => {
+const checkedSuggestion = async (
+  turn: Turn,
+  result: AiAssistanceResult,
+  target: string,
+  targetIsCross: boolean,
+  referenceOnly = false
+) => {
   const session = turn.session!
   if (props.calcFieldDraft && turn.calcScope !== calcScope(props.calcFieldDraft())) {
     throw new Error('scope_changed')
   }
   let checked: AiAssistanceResult
-  if (referenceOnly && failedFormula(turn.result)) {
+  if (referenceOnly && failedFormula(result)) {
     const page = await getConversationEvents(
       session.sessionId,
       turn.executionId!,
@@ -528,13 +677,16 @@ const checkedSuggestion = async (turn: Turn, target: string, referenceOnly = fal
       turn.executionId!,
       session.contextVersion,
       session.draftVersion,
-      target
+      target || undefined,
+      result.candidateId,
+      !props.calcFieldDraft && target ? targetIsCross : undefined
     )
   }
   if (
+    (result.candidateId && checked.candidateId !== result.candidateId) ||
     checked.type !== (props.calcFieldDraft ? 'CALC_FIELD_SUGGESTION' : 'SQL_SUGGESTION') ||
     !suggestionText(checked) ||
-    suggestionText(checked) !== suggestionText(turn.result) ||
+    suggestionText(checked) !== suggestionText(result) ||
     checked.editorId !== editorId ||
     checked.resourceVersion !== session.resourceVersion ||
     checked.resourceId !== session.resourceId ||
@@ -584,6 +736,7 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
   if (page.metering) turn.metering = page.metering
   turn.cursor = page.cursor
   turn.status = page.status
+  turn.suggestions = page.suggestions
   if (page.status === 'COMPLETED' && page.result) {
     if (turn.isRetry) {
       latestSession = turn.session
@@ -617,6 +770,9 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
 const unreachable = (turn: Turn) => {
   turn.status = 'UNREACHABLE'
   turn.issue = { step: 'progress_step', reason: tr('progress_unreachable') }
+  // A local timeout cannot establish a terminal result. Keep checking the same cursor.
+  window.clearTimeout(recoveryTimer)
+  recoveryTimer = window.setTimeout(resumeLast, 5000)
 }
 const poll = async (turn: Turn, read: AbortController) => {
   try {
@@ -634,7 +790,10 @@ const poll = async (turn: Turn, read: AbortController) => {
       terminalReadError: error => {
         const status = isRequestError(error) && error.response?.status
         return (
-          accessLost(error) || Boolean(status && status >= 400 && status < 500 && status !== 429)
+          !!editorSessionFailure(error) ||
+          Boolean(
+            status && status >= 400 && status < 500 && status !== 429 && !uncertainResponse(error)
+          )
         )
       }
     })
@@ -644,20 +803,12 @@ const poll = async (turn: Turn, read: AbortController) => {
   }
 }
 const admissionError = (turn: Turn, error: unknown) => {
-  if (turn.admit && uncertainResponse(error)) {
-    turn.status = 'UNREACHABLE'
-    turn.issue = { step: 'progress_step', reason: tr('submission_unknown') }
-  } else {
-    turn.admit = undefined
-    turn.status = 'FAILED'
-    fail(error, turn)
-  }
+  if (editorSessionFailure(error) === 'ended') return endSession(true)
+  turn.unsentInput = undefined
+  turn.status = 'FAILED'
+  fail(error, turn)
 }
 const resumeLast = () => {
-  if (pendingRetry.value) {
-    void retryAnswer(pendingRetry.value)
-    return
-  }
   const turn = turns.value.at(-1)
   if (turn?.status === 'UNREACHABLE') void resume(turn)
 }
@@ -668,8 +819,7 @@ const resume = async (turn: Turn) => {
   busy.value = true
   failure.value = ''
   try {
-    if (turn.admit) await turn.admit(read)
-    else await poll(turn, read)
+    await poll(turn, read)
   } catch (error) {
     if (!read.signal.aborted) admissionError(turn, error)
   } finally {
@@ -679,10 +829,20 @@ const resume = async (turn: Turn) => {
     }
   }
 }
+const editorConnection = () =>
+  (connection ??= createEditorConnection((online, error) => {
+    disconnected.value = !online
+    if (editorSessionFailure(error)) fail(error)
+    else if (!online) restorePendingInput?.()
+    else resumeLast()
+  }))
 const send = async () => {
-  const question = input.value.trim()
+  const original = input.value
+  const question = original.trim()
   if (
     !question ||
+    connecting.value ||
+    disconnected.value ||
     pendingRetry.value ||
     busy.value ||
     applying.value ||
@@ -690,6 +850,18 @@ const send = async () => {
     turns.value.at(-1)?.status === 'UNREACHABLE'
   )
     return
+  if (!currentBasis.value) {
+    failure.value = tr('unavailable_reference')
+    return
+  }
+  const token = version
+  let channel = editorConnection()
+  connecting.value = true
+  const ready = await channel.connect()
+  if (token !== version || connection !== channel) return
+  connecting.value = false
+  if (!ready || input.value !== original) return
+  // The draft and selected reference can both change during the first handshake.
   const basis = currentBasis.value
   if (!basis) {
     failure.value = tr('unavailable_reference')
@@ -704,10 +876,10 @@ const send = async () => {
       : basis.sql
       ? 'DRAFT'
       : 'NONE',
-    number: basis.prior ? turns.value.indexOf(basis.prior) + 1 : undefined,
+    number: basis.prior?.number,
+    candidateNumber: basis.prior?.candidateNumber,
     matchesDraft: draft === basis.sql
   }
-  const token = version
   const read = new AbortController()
   request = read
   const current = () => token === version && !read.signal.aborted
@@ -715,20 +887,33 @@ const send = async () => {
   const source = props.resourceId
   const calcField = props.calcFieldDraft?.()
   const isCross = props.isCross
+  const targetRevision = props.targetRevision
+  const draftRevision = props.draftRevision
+  const origin =
+    !calcField && basis.prior
+      ? suggestionReference(basis.prior.turn, basis.prior.result)
+      : !calcField && generationBasis.kind === 'DRAFT'
+      ? copiedSuggestion.value?.reference
+      : undefined
   const previous = turns.value.at(-1)
   if (previous?.choices) {
     previous.selectedChoice = selectedChoice(previous, question)
   }
   const index =
     turns.value.push({
+      number: turns.value.length + 1,
       questionId: uuid.v4(),
+      unsentInput: original,
       question,
       basis: basis.label,
       baseSql: basis.sql,
+      previewSql: basis.previewSql,
       generationBasis,
       preview: basis.preview,
       calcScope: calcScope(calcField),
-      draftRevision: props.draftRevision,
+      draftRevision,
+      targetRevision,
+      isCross: basis.preview?.isCross ?? isCross,
       process: { entries: [] },
       answer: '',
       status: 'RUNNING'
@@ -736,12 +921,35 @@ const send = async () => {
   const turn = turns.value[index]
   busy.value = true
   boundaryIssue.value = undefined
+  capacityReached.value = false
   failure.value = input.value = ''
+  const unsent = () => {
+    if (token !== version || turns.value.at(-1) !== turn) return
+    turns.value.pop()
+    if (previous) previous.selectedChoice = undefined
+    input.value = input.value ? original + '\n' + input.value : original
+  }
+  restorePendingInput = () => {
+    openingInterrupted.value = true
+    unsent()
+  }
   try {
     const sql = basis.prior
-      ? suggestionText(await checkedSuggestion(basis.prior, source, true))!
-      : basis.sql
-    if (!current()) return
+      ? suggestionText(
+          await checkedSuggestion(basis.prior.turn, basis.prior.result, source, isCross, true)
+        )!
+      : basis.previewSql ?? basis.sql
+    if (!current() || openingInterrupted.value) return
+    if (
+      source !== props.resourceId ||
+      isCross !== props.isCross ||
+      targetRevision !== props.targetRevision ||
+      draftRevision !== props.draftRevision ||
+      draft !== props.readDraft()
+    ) {
+      failure.value = tr('stale_draft')
+      return unsent()
+    }
     let opening = {
       scene: calcField ? ('dataset-calc-field' as const) : ('dataset-sql' as const),
       calcField:
@@ -762,90 +970,129 @@ const send = async () => {
       sql,
       openKey: uuid.v4(),
       previousSessionId: latestSession?.sessionId,
-      previousExecutionId: latestRetryExecution
+      previousExecutionId: latestRetryExecution,
+      suggestionReference: origin
     }
     const owner = identityScope()
     const submissionKey = uuid.v4()
-    let submitted = false
-    turn.admit = async read => {
-      const sameOwner = () => owner === identityScope()
-      const active = () => token === version && sameOwner()
-      const open = () => replayOperation(() => openConversation(opening), sameOwner)
-      let session = turn.session
-      if (!session) {
-        try {
-          session = await open()
-        } catch (error) {
-          if (
-            !active() ||
-            turn.stopRequested ||
-            opening.previousExecutionId ||
-            previous?.selectedChoice ||
-            /步[骤驟]|第.{1,8}步|第.{1,10}(?:回答|答[复覆]|回[复覆])|(?:刚才|剛才|之前|当时|當時|上一[次轮輪]).*(?:表|字段|欄位|校[验驗]|公式)|\b(?:step|earlier|previous|last (?:validation|formula|table|answer))\b/i.test(
-              question
-            ) ||
-            basis.prior ||
-            basis.preview ||
-            !opening.previousSessionId ||
-            latestSession?.resourceId === source ||
-            !accessLost(error)
-          )
-            throw error
-          clearHistory()
-          turns.value.push(turn)
-          failure.value = tr('history_unavailable')
-          opening = { ...opening, previousSessionId: undefined, openKey: uuid.v4() }
-          session = await open()
+    const sameOwner = () => owner === identityScope()
+    const active = () => current() && channel === connection && sameOwner()
+    // Opening may already have advanced the editor context. Recover that context
+    // by openKey, but let the author send the restored draft explicitly.
+    const open = async () => {
+      const key = opening.openKey
+      const cancel = () => release(owner, () => cancelConversationOpening(key))
+      cancelOpening = cancel
+      try {
+        for (;;) {
+          try {
+            return await openConversation(opening)
+          } catch (error) {
+            if (!active() || !uncertainResponse(error)) throw error
+            restorePendingInput?.()
+            await new Promise(resolve => window.setTimeout(resolve, 1500))
+            if (!active()) throw error
+          }
         }
-        if (!active()) {
-          close(session.sessionId, owner)
-          return
-        }
-        turn.session = latestSession = session
-        latestRetryExecution = undefined
-        sessions.set(session.sessionId, owner)
-        window.clearTimeout(expiryTimer)
-        expiryTimer = window.setTimeout(() => {
-          const wasExpanded = expanded.value
-          reset()
-          expanded.value = wasExpanded
-          failure.value = tr('history_unavailable')
-        }, Math.max(0, session.expiresAt - Date.now()))
+      } finally {
+        if (cancelOpening === cancel) cancelOpening = undefined
       }
-      if (turn.stopRequested && !submitted) {
-        turn.admit = undefined
-        turn.status = 'CANCELLED'
-        return
-      }
-      submitted = true
-      const { sessionId, contextVersion } = session
-      const run = await replayOperation(
-        () =>
-          startConversationExecution(
-            sessionId,
-            contextVersion,
-            question,
-            submissionKey,
-            generationBasis
-          ),
-        active
-      )
-      if (!active()) {
-        close(sessionId, owner)
-        return
-      }
-      turn.admit = undefined
-      turn.executionId = run.executionId
-      turn.attemptId = run.attemptId
-      turn.deadline = run.deadline
-      if (turn.stopRequested) await stopRun(turn, token)
-      else await poll(turn, read)
     }
-    await turn.admit(read)
+    let session: AiConversationSession
+    try {
+      session = await open()
+    } catch (error) {
+      if (
+        active() &&
+        isRequestError(error) &&
+        'messageKey' in error &&
+        error.messageKey === 'i18n_ai_session_capacity'
+      ) {
+        capacityReached.value = true
+        if (!latestSession) releaseConnection()
+        return unsent()
+      }
+      if (
+        !active() ||
+        openingInterrupted.value ||
+        turn.stopRequested ||
+        opening.previousExecutionId ||
+        previous?.selectedChoice ||
+        origin ||
+        /步[骤驟]|第.{1,8}步|第.{1,10}(?:回答|答[复覆]|回[复覆])|(?:刚才|剛才|之前|当时|當時|上一[次轮輪]).*(?:表|字段|欄位|校[验驗]|公式)|\b(?:step|earlier|previous|last (?:validation|formula|table|answer))\b/i.test(
+          question
+        ) ||
+        basis.prior ||
+        basis.preview ||
+        !opening.previousSessionId ||
+        latestSession?.resourceId === source ||
+        !accessLost(error)
+      )
+        throw error
+      clearHistory()
+      turn.number = 1
+      turns.value.push(turn)
+      failure.value = tr('history_unavailable')
+      releaseConnection()
+      channel = editorConnection()
+      if (!(await channel.connect()) || !active()) return unsent()
+      opening = { ...opening, previousSessionId: undefined, openKey: uuid.v4() }
+      session = await open()
+    }
+    if (!active()) {
+      close(session.sessionId, owner)
+      return
+    }
+    ended.value = false
+    turn.session = latestSession = session
+    latestRetryExecution = undefined
+    sessions.set(session.sessionId, owner)
+    try {
+      if (!(await channel.bind(session))) return unsent()
+    } catch (error) {
+      if (lostBinding(error) || uncertainResponse(error)) return unsent()
+      throw error
+    }
+    if (!active() || openingInterrupted.value) return
+    restorePendingInput = undefined
+    if (turn.stopRequested) {
+      turn.unsentInput = undefined
+      turn.status = 'CANCELLED'
+      return
+    }
+    turn.unsentInput = undefined
+    const { sessionId, contextVersion } = session
+    const run = await submitEditorExecution(
+      channel,
+      subscription =>
+        startConversationExecution(
+          sessionId,
+          contextVersion,
+          question,
+          submissionKey,
+          generationBasis,
+          subscription
+        ),
+      read.signal,
+      () => {
+        submissionUnknown.value = true
+      }
+    )
+    if (!active()) return
+    if (!run) return unsent()
+    if (submissionUnknown.value) turn.status = 'UNREACHABLE'
+    submissionUnknown.value = false
+    turn.executionId = run.executionId
+    turn.attemptId = run.attemptId
+    turn.deadline = run.deadline
+    if (turn.stopRequested) await stopRun(turn, token)
+    else await poll(turn, read)
   } catch (error) {
     if (current()) admissionError(turn, error)
   } finally {
     if (current() || (token === version && request === read && !turn.executionId)) {
+      restorePendingInput = undefined
+      openingInterrupted.value = submissionUnknown.value = false
       busy.value = false
       request = undefined
     }
@@ -857,7 +1104,10 @@ const retryAnswer = async (source: Turn) => {
     busy.value ||
     applying.value ||
     turns.value.at(-1)?.status === 'UNREACHABLE' ||
-    (pendingRetry.value && pendingRetry.value !== source) ||
+    connecting.value ||
+    disconnected.value ||
+    !connection ||
+    source.archived ||
     !source.retryEligible ||
     !source.attemptId ||
     !source.executionId ||
@@ -868,32 +1118,48 @@ const retryAnswer = async (source: Turn) => {
   const read = new AbortController()
   busy.value = true
   request = read
-  const key = (source.retryKey ??= uuid.v4())
+  const key = uuid.v4()
   let next: Turn | undefined
   try {
     pendingRetry.value = source
-    const owner = identityScope()
-    const { executionId, attemptId } = source
-    const run = await replayOperation(
-      () => retryConversationExecution(session.sessionId, executionId!, attemptId!, key),
-      () => token === version && owner === identityScope()
-    )
-    if (token !== version) {
-      close(session.sessionId, owner)
-      return
+    if (source.issue) {
+      source.issue.retryMessage = undefined
+      source.issue.retryRequestId = undefined
     }
+    const run = await submitEditorExecution(
+      connection,
+      subscription =>
+        retryConversationExecution(
+          session.sessionId,
+          source.executionId!,
+          source.attemptId!,
+          key,
+          subscription
+        ),
+      read.signal,
+      () => {
+        submissionUnknown.value = true
+      }
+    )
+    if (token !== version || !run) return
+    const recovered = submissionUnknown.value
+    submissionUnknown.value = false
     pendingRetry.value = undefined
     source.retryEligible = false
     const index =
       turns.value.push({
         isRetry: true,
+        number: turns.value.length + 1,
         questionId: source.questionId,
         question: source.question,
         basis: source.basis,
         baseSql: source.baseSql,
+        previewSql: source.previewSql,
         generationBasis: source.generationBasis,
         preview: source.preview,
         draftRevision: source.draftRevision,
+        targetRevision: source.targetRevision,
+        isCross: source.isCross,
         calcScope: source.calcScope,
         session,
         executionId: run.executionId,
@@ -901,22 +1167,16 @@ const retryAnswer = async (source: Turn) => {
         deadline: run.deadline,
         process: { entries: [] },
         answer: '',
-        status: 'RUNNING'
+        status: recovered ? 'UNREACHABLE' : 'RUNNING'
       }) - 1
     next = turns.value[index]
     if (source.stopRequested) await stopRun(next, token)
     else await poll(next, read)
   } catch (error) {
     if (token !== version || read.signal.aborted) return
-    if (!uncertainResponse(error)) {
-      source.retryKey = undefined
-      source.stopRequested = false
-    }
     if (!next && source.issue) {
-      const diagnostic = publicFailure(
-        error,
-        uncertainResponse(error) ? tr('submission_unknown') : tr('failed')
-      )
+      const diagnostic = publicFailure(error, tr('failed'))
+      if (editorSessionFailure(error) === 'ended') return endSession(true)
       if (accessLost(error)) {
         fail(error)
         failure.value = ''
@@ -929,10 +1189,14 @@ const retryAnswer = async (source: Turn) => {
         source.issue.retryMessage = diagnostic.reason
         source.issue.retryRequestId = diagnostic.requestId
       }
-    } else if (next && !accessLost(error)) unreachable(next)
+    } else if (next && !editorSessionFailure(error)) unreachable(next)
     else fail(error)
   } finally {
-    if (pendingRetry.value === source && !source.retryKey) pendingRetry.value = undefined
+    if (pendingRetry.value === source) {
+      pendingRetry.value = undefined
+      submissionUnknown.value = false
+      source.stopRequested = false
+    }
     if (token === version && request === read && !read.signal.aborted) {
       busy.value = false
       request = undefined
@@ -940,7 +1204,7 @@ const retryAnswer = async (source: Turn) => {
   }
 }
 const answerChoice = (turn: Turn, choice: string) => {
-  if (turn !== turns.value.at(-1) || busy.value || applying.value) return
+  if (turn !== turns.value.at(-1) || busy.value || applying.value || disconnected.value) return
   input.value = choice
   void send()
 }
@@ -964,7 +1228,7 @@ const stopRun = async (turn: Turn, token: number) => {
     applyPage(turn, page)
   } catch (error) {
     if (token === version) {
-      if (accessLost(error)) fail(error)
+      if (editorSessionFailure(error)) fail(error)
       else unreachable(turn)
     }
   } finally {
@@ -984,12 +1248,10 @@ const stop = async () => {
     return
   if (pendingRetry.value) {
     pendingRetry.value.stopRequested = true
-    if (!busy.value) await retryAnswer(pendingRetry.value)
     return
   }
-  if (turn.admit) {
+  if (!turn.executionId) {
     turn.stopRequested = true
-    if (!busy.value) await resume(turn)
     return
   }
   request?.abort()
@@ -1000,13 +1262,13 @@ const stop = async () => {
   busy.value = true
   await stopRun(turn, version)
 }
-const copySuggestion = async (turn: Turn) => {
-  if (busy.value || applying.value || !suggestionText(turn.result)) return
+const copySuggestion = async (turn: Turn, result: AiAssistanceResult) => {
+  if (turn.archived || busy.value || applying.value) return
   const token = version
   applying.value = true
   try {
-    const result = await checkedSuggestion(turn, props.resourceId, true)
-    const text = suggestionText(result)
+    const checked = await checkedSuggestion(turn, result, props.resourceId, props.isCross, true)
+    const text = suggestionText(checked)
     if (token !== version || !text) return
     await toClipboard(text)
     ElMessage.success(t('data_set.copied_successfully'))
@@ -1016,33 +1278,45 @@ const copySuggestion = async (turn: Turn) => {
     if (token === version) applying.value = false
   }
 }
-const apply = async (turn: Turn) => {
-  const { session, executionId, result } = turn
-  if (busy.value || applying.value || !session || !executionId || !suggestionText(result)) return
+const apply = async (turn: Turn, result: AiAssistanceResult) => {
+  const { session, executionId } = turn
+  if (
+    turn.archived ||
+    busy.value ||
+    applying.value ||
+    !session ||
+    !executionId ||
+    (result.sql && !props.resourceId) ||
+    !suggestionText(result)
+  )
+    return
   const token = version
   const draft = props.readDraft()
   const source = props.resourceId
+  const isCross = props.isCross
+  const targetRevision = props.targetRevision
   const revision = props.draftRevision
+  const historical = !!result.sql && !onCurrentTarget(turn)
+  const unchanged = () =>
+    draft === props.readDraft() &&
+    source === props.resourceId &&
+    isCross === props.isCross &&
+    targetRevision === props.targetRevision &&
+    revision === props.draftRevision &&
+    (!props.calcFieldDraft || turn.calcScope === calcScope(props.calcFieldDraft()))
   applying.value = true
   failure.value = ''
   try {
     const warnings = []
-    if (source !== session.resourceId) {
+    if (historical)
       warnings.push(
-        tr('source_copy') +
-          ' ' +
-          session.resourceName +
-          ' (' +
-          session.resourceId +
-          ') → ' +
-          (props.resourceLabel || source) +
-          ' (' +
-          source +
-          ')'
+        t('ai_conversation.source_copy', {
+          source: sourceDescription(turn),
+          target: currentDescription()
+        })
       )
-    }
     if (revision !== turn.draftRevision) warnings.push(tr('overwrite_edits'))
-    else if (draft.trim() && draft !== suggestionText(result))
+    else if (!historical && draft.trim() && draft !== suggestionText(result))
       warnings.push(tr(props.calcFieldDraft ? 'replace_formula' : 'replace_draft'))
     if (warnings.length) {
       try {
@@ -1056,19 +1330,23 @@ const apply = async (turn: Turn) => {
       }
     }
     if (token !== version) return
-    const checked = await checkedSuggestion(turn, source)
+    if (!unchanged()) {
+      failure.value = tr('stale_draft')
+      return
+    }
+    const checked = await checkedSuggestion(turn, result, source, isCross)
     if (token !== version) return
-    if (
-      draft !== props.readDraft() ||
-      source !== props.resourceId ||
-      revision !== props.draftRevision ||
-      (props.calcFieldDraft && turn.calcScope !== calcScope(props.calcFieldDraft()))
-    ) {
+    if (!unchanged()) {
       failure.value = tr('stale_draft')
       return
     }
     if (checked.calcField) emit('apply-formula', checked.calcField)
-    else if (checked.sql) emit('apply', checked.sql)
+    else if (checked.sql) {
+      copiedSuggestion.value = historical
+        ? { reference: suggestionReference(turn, result), afterTurn: turns.value.length }
+        : undefined
+      emit('apply', checked.sql)
+    }
   } catch (error) {
     if (token === version) fail(error)
   } finally {
@@ -1096,13 +1374,22 @@ const apply = async (turn: Turn) => {
       send-test-id="dataset-sql-assistant-send"
       v-model="input"
       :title="title()"
-      :turns="turns"
+      :turns="displayedTurns"
       :progress="turns.at(-1)?.cursor"
-      :disabled="busy || applying || !!pendingRetry || turns.at(-1)?.status === 'UNREACHABLE'"
+      :disabled="
+        connecting ||
+        disconnected ||
+        busy ||
+        applying ||
+        !!pendingRetry ||
+        turns.at(-1)?.status === 'UNREACHABLE'
+      "
       :workspace="calcFieldDraft ? host : host.parentElement"
       :editor-reserve="editorReserve"
+      :send-status="sendStatus"
       @resize="emit('resize', $event)"
       @send="send"
+      @send-blocked="showReconnect = reconnecting"
     >
       <template #header-actions>
         <el-button text @click="newConversation">{{ tr('new_conversation') }}</el-button>
@@ -1110,11 +1397,16 @@ const apply = async (turn: Turn) => {
       <template #previous="{ turn }">
         · {{ turn.issue ? tr(turn.issue.step) : tr('incomplete') }}</template
       >
-      <template #attempt="{ turn, index }">
+      <template #attempt="{ turn }">
+        <small v-if="turn.archived">{{ tr('readonly_history') }}</small>
         <p v-if="turn.recovering" class="answer-status" role="status">
           {{ tr('editor_recovering') }}
         </p>
-        <p v-else-if="turn.status === 'RUNNING'" class="answer-status" role="status">
+        <p
+          v-else-if="turn.status === 'RUNNING' && !submissionUnknown"
+          class="answer-status"
+          role="status"
+        >
           {{ tr('running') }}
         </p>
         <p v-if="turn.status === 'CANCELLED'">{{ tr('incomplete') }}</p>
@@ -1122,12 +1414,14 @@ const apply = async (turn: Turn) => {
           {{ tr('technical_retries') }} {{ turn.recovery.technicalRetries }} ·
           {{ tr('corrections') }} {{ turn.recovery.corrections }}
         </p>
+        <p v-if="!calcFieldDraft && turn.session" class="answer-target">
+          {{ tr('original_target') }} · {{ sourceDescription(turn) }}
+        </p>
+        <p v-if="!calcFieldDraft && turn.session && !onCurrentTarget(turn)" class="answer-target">
+          {{ tr('current_target') }} · {{ currentDescription() }}
+        </p>
         <div
-          v-if="
-            turn.baseSql.trim() ||
-            turn.process.entries.length ||
-            (turn.result?.type === 'SQL_SUGGESTION' && turn.result.sql)
-          "
+          v-if="turn.baseSql.trim() || turn.process.entries.length || singleSqlSuggestion(turn)"
           class="answer-details"
         >
           <details v-if="turn.baseSql.trim()" class="generation-basis">
@@ -1135,7 +1429,9 @@ const apply = async (turn: Turn) => {
             <div class="basis-snapshot">
               <div class="basis-heading">
                 <strong>{{ tr(calcFieldDraft ? 'referenced_formula' : 'referenced_sql') }}</strong>
-                <small v-if="turn.session?.resourceName || turn.session?.resourceId">
+                <small
+                  v-if="calcFieldDraft && (turn.session?.resourceName || turn.session?.resourceId)"
+                >
                   {{ tr('resource') }} · {{ turn.session.resourceName }}
                   <span v-if="turn.session.resourceId">({{ turn.session.resourceId }})</span>
                 </small>
@@ -1151,21 +1447,21 @@ const apply = async (turn: Turn) => {
             :process="turn.process"
             :elapsed="turn.metering && elapsedLabel(turn.metering.elapsedMillis)"
             :status="turn.status"
-            :session-id="turn.session?.sessionId"
+            :session-id="turn.archived ? undefined : turn.session?.sessionId"
             :execution-id="turn.executionId"
             @update:open="turn.process.open = $event"
-            @detail-error="error => accessLost(error) && fail(error)"
+            @detail-error="error => !turn.archived && editorSessionFailure(error) && fail(error)"
           />
           <AssistantSqlEvidence
-            v-if="turn.result?.type === 'SQL_SUGGESTION' && turn.result.sql"
-            :tables="turn.result.evidence"
+            v-if="singleSqlSuggestion(turn)"
+            :tables="singleSqlSuggestion(turn)?.evidence"
           />
         </div>
         <AssistantAnswer
           v-if="turn.answer"
           :text="turn.answer"
-          :suggestion="suggestionText(turn.result)"
-          :formula-suggestion="turn.result?.type === 'CALC_FIELD_SUGGESTION'"
+          :suggestions="turnSuggestions(turn).map(result => suggestionText(result) ?? '')"
+          :formula-suggestion="!!calcFieldDraft"
         />
         <div v-if="turn.choices" class="clarification-choices">
           <el-button
@@ -1173,47 +1469,59 @@ const apply = async (turn: Turn) => {
             :key="i"
             :aria-pressed="turn.selectedChoice === choice"
             :type="turn.selectedChoice === choice ? 'primary' : undefined"
-            :disabled="index !== turns.length - 1 || busy || applying"
+            :disabled="turn !== turns.at(-1) || busy || applying || disconnected"
             @click="answerChoice(turn, choice)"
           >
             <span class="choice-number">{{ i + 1 }}.</span>
             <span>{{ choice }}</span>
           </el-button>
         </div>
-        <div v-if="turn.result && suggestionText(turn.result)" class="suggestion">
+        <div
+          v-for="result in turnSuggestions(turn)"
+          :key="result.candidateId ?? 'final'"
+          class="suggestion"
+        >
+          <AssistantSqlEvidence
+            v-if="result.sql && turnSuggestions(turn).length > 1"
+            :tables="result.evidence"
+          />
           <div class="suggestion-code">
             <div class="suggestion-heading">
-              <strong class="suggestion-title">{{ suggestionLabel(index) }}</strong>
+              <strong class="suggestion-title">{{ suggestionLabel(turn, result) }}</strong>
               <small>{{
-                turn.result.calcField
-                  ? validationLabel(turn.result.calcField.validation)
-                  : tr('unrun_sql')
+                result.calcField ? validationLabel(result.calcField.validation) : tr('unrun_sql')
               }}</small>
-              <el-button text :disabled="busy || applying" @click="copySuggestion(turn)">
-                {{ tr(turn.result.calcField ? 'copy_formula' : 'copy_sql') }}
+              <el-button
+                v-if="!turn.archived"
+                text
+                :disabled="busy || applying"
+                @click="copySuggestion(turn, result)"
+              >
+                {{ tr(result.calcField ? 'copy_formula' : 'copy_sql') }}
               </el-button>
             </div>
             <pre
-              :class="{ 'formula-preview': turn.result.calcField }"
-            ><code>{{ suggestionText(turn.result) }}</code></pre>
+              :class="{ 'formula-preview': result.calcField }"
+            ><code>{{ suggestionText(result) }}</code></pre>
           </div>
-          <div class="suggestion-actions">
+          <div v-if="!turn.archived" class="suggestion-actions">
             <el-button
               type="primary"
-              :data-testid="turn.result.sql ? 'dataset-sql-assistant-apply' : undefined"
+              :data-testid="result.sql ? 'dataset-sql-assistant-apply' : undefined"
               :disabled="
                 busy ||
                 applying ||
-                (!!turn.result.calcField && !canApplyCalcField(turn.result.calcField.validation))
+                (!!result.sql && !resourceId) ||
+                (!!result.calcField && !canApplyCalcField(result.calcField.validation))
               "
-              @click="apply(turn)"
-              >{{ tr('apply') }}</el-button
+              @click="apply(turn, result)"
+              >{{ tr(result.sql && !onCurrentTarget(turn) ? 'copy_to_draft' : 'apply') }}</el-button
             >
             <el-button
               text
               :disabled="busy || applying"
               data-testid="dataset-sql-assistant-reference"
-              @click="selectedBasis = index + 1"
+              @click="!turn.archived && (selectedBasis = suggestionSource(turn, result))"
               >{{ tr('refer_to_suggestion') }}</el-button
             >
           </div>
@@ -1224,11 +1532,12 @@ const apply = async (turn: Turn) => {
           :issue="turn.issue"
           :execution-id="turn.executionId"
           :can-retry="turn.retryEligible && !!turn.attemptId"
-          :disabled="busy || applying"
+          :disabled="busy || applying || connecting || disconnected"
           :no-formula="
             !!calcFieldDraft &&
             turn.status === 'FAILED' &&
             !turn.result?.calcField &&
+            !turn.suggestions?.length &&
             !hasFormulaProposal(turn.process)
           "
           @retry="retryAnswer(turn)"
@@ -1256,6 +1565,14 @@ const apply = async (turn: Turn) => {
         <p v-if="failure" role="alert">{{ failure }}</p>
       </template>
       <template #reference="{ locateQuestion }">
+        <p v-if="submissionUnknown" role="status">{{ tr('submission_unknown') }}</p>
+        <p v-else-if="openingInterrupted || (disconnected && !turns.length)" role="alert">
+          {{
+            tr(openingInterrupted && turns.length ? 'opening_unsent' : 'connection_failed_unsent')
+          }}
+        </p>
+        <p v-else-if="capacityReached" role="alert">{{ tr('session_capacity') }}</p>
+        <p v-else-if="ended" role="status">{{ tr('session_ended') }}</p>
         <AssistantReference
           v-if="!busy"
           :model-value="currentBasis?.fromScratch ? 'none' : selectedBasis"
@@ -1272,21 +1589,16 @@ const apply = async (turn: Turn) => {
           :hint="referenceHint"
         />
       </template>
-      <template v-if="busy || pendingRetry || turns.at(-1)?.status === 'UNREACHABLE'" #actions>
-        <el-button
-          v-if="!busy && (pendingRetry || turns.at(-1)?.status === 'UNREACHABLE')"
-          data-testid="dataset-sql-assistant-resume"
-          @click="resumeLast"
-          >{{
-            tr(pendingRetry || turns.at(-1)?.admit ? 'resume_submission' : 'resume_progress')
-          }}</el-button
-        >
-        <el-button
-          v-if="busy || pendingRetry || turns.at(-1)?.status === 'UNREACHABLE'"
-          data-testid="dataset-sql-assistant-stop"
-          @click="stop"
-          >{{ tr('stop') }}</el-button
-        >
+      <template
+        v-if="!openingInterrupted && (busy || turns.at(-1)?.status === 'UNREACHABLE')"
+        #actions
+      >
+        <el-button v-if="!busy" data-testid="dataset-sql-assistant-resume" @click="resumeLast">{{
+          tr('resume_progress')
+        }}</el-button>
+        <el-button data-testid="dataset-sql-assistant-stop" @click="stop">{{
+          tr('stop')
+        }}</el-button>
       </template>
     </AssistantConversationPanel>
   </Teleport>
@@ -1382,6 +1694,10 @@ const apply = async (turn: Turn) => {
 .suggestion,
 .suggestion-code {
   min-width: 0;
+}
+.answer-target {
+  margin: 4px 0 0;
+  font-size: 12px;
 }
 .suggestion-code {
   border: 1px solid var(--ed-border-color);

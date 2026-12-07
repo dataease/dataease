@@ -72,6 +72,17 @@ public final class CommunityRuntimeRegression {
             ModeRegression.require(context.organizationId() == null && context.proxyOrganizationId() == null, "community context has no synthetic organization");
             ChatModel community = provider.current(context);
             ModeRegression.require("OK".equals(community.call("hello")) && inputs.get() > 0, "global model and final input checks retained");
+            io.dataease.permission.util.V3UserUtil.setUid(2L);
+            ModeRegression.denied(() -> community.call("hello"), "ordinary enterprise account cannot use community model");
+            io.dataease.permission.util.V3UserUtil.clear();
+            ModeRegression.denied(() -> community.call("hello"), "anonymous caller cannot reuse admin model");
+            io.dataease.permission.util.V3UserUtil.setLink(new io.dataease.permission.model.LinkIdentity(7L, 1L, 11L, null));
+            ModeRegression.denied(() -> community.call("hello"), "share credential cannot use community model");
+            io.dataease.permission.util.V3UserUtil.clear(); io.dataease.permission.util.V3UserUtil.setUid(1L);
+            io.dataease.permission.util.V3UserUtil.setProxy(9001L);
+            ModeRegression.denied(() -> community.call("hello"), "proxy cannot use community model");
+            io.dataease.permission.util.V3UserUtil.clear(); io.dataease.permission.util.V3UserUtil.setUid(1L);
+            ModeRegression.require(fixture.communities.get() == 0, "model calls do not query XPack community identity");
             ModeRegression.require(!configuration.querySettings().organizationPolicyAvailable() && !configuration.organizations("").available(), "community capabilities and directory");
             ModeRegression.denied(() -> configuration.batch(new OrgBatch(List.of(new ExpectedOrg(9001L, null)), "DISABLED", null)), "community organization writes rejected");
             var view = configuration.detail(historic.getId());

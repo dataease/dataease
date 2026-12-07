@@ -2,7 +2,7 @@
 
 > IPv4、IPv6、子网掩码、地址的文本表示时读。
 
-例如 `masklen(inet '10.0.4.2/24')` 得 24。
+{{shared:pg/network}}
 
 ### abbrev
 

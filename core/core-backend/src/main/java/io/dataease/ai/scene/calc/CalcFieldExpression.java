@@ -1,15 +1,18 @@
 package io.dataease.ai.scene.calc;
 
-import io.dataease.ai.dialect.AiQueryDialect;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
-/** Single scalar expression. Every reference and function is resolved before it reaches a Provider. */
+/** Binds a single scalar expression and tracks which calls may run in an automatic preview. */
 public final class CalcFieldExpression {
-    private static final Set<String> FUNCTIONS = Set.of("ABS", "ROUND", "FLOOR", "CEIL", "NULLIF", "COALESCE",
+    private static final Set<String> PREVIEW_FUNCTIONS = Set.of("ABS", "ROUND", "FLOOR", "CEIL", "NULLIF", "COALESCE",
             "CONCAT", "SUBSTRING", "CHAR_LENGTH", "UPPER", "LOWER", "TRIM");
+    private static final Map<String, Integer> PREVIEW_ARITIES = Map.of("MONTH", 1, "TO_CHAR", 2);
+    private static final Set<String> TEMPORAL_CAST_TYPES = Set.of("DATE", "TIME", "TIMESTAMP");
+    private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_][A-Za-z0-9_]{0,63}");
     // Field expansion and aggregate detection also scan quoted text; replacement strings interpret $ and \.
     // Double the quote inside a literal, which works in both MySQL and Calcite.
     private static final Pattern TEXT_LITERAL = Pattern.compile("'(?:''|[^'\\[\\]()$\\\\\\p{Cc}])*+'");
@@ -18,37 +21,42 @@ public final class CalcFieldExpression {
             "LTRIM", "RTRIM", "YEAR", "DAY", "DAYOFMONTH",
             "HOUR", "MINUTE", "SECOND", "MOD", "POWER", "SQRT", "SIGN");
     private final boolean sibling;
-    private final AiQueryDialect.Dialect dialect;
+    private final String adapter;
     private final String source;
     private final Function<String, String> references;
     private int position;
     private int tokens;
+    private boolean needsManualValidation;
 
-    private CalcFieldExpression(String source, AiQueryDialect.Dialect dialect, Function<String, String> references, boolean sibling) {
+    record Binding(String sql, boolean needsManualValidation) {}
+
+    private CalcFieldExpression(String source, String adapter, Function<String, String> references, boolean sibling) {
         this.sibling = sibling;
         this.source = source;
-        this.dialect = dialect;
+        this.adapter = adapter;
         this.references = references;
     }
 
-    public static String bind(String source, String dialect, Function<String, String> references) {
-        return bind(source, new AiQueryDialect.Dialect(dialect, dialect, null, null), references, false);
+    public static String bind(String source, String adapter, Function<String, String> references) {
+        var binding = bindCandidate(source, adapter, references);
+        if (binding.needsManualValidation()) throw new IllegalArgumentException("unsupported_formula_function");
+        return binding.sql();
     }
 
-    static String bind(String source, AiQueryDialect.Dialect dialect, Function<String, String> references) {
-        return bind(source, dialect, references, false);
+    static Binding bindCandidate(String source, String adapter, Function<String, String> references) {
+        return bind(source, adapter, references, false);
     }
 
-    static String bindSibling(String source, AiQueryDialect.Dialect dialect, Function<String, String> references) {
-        return bind(source, dialect, references, true);
+    static String bindSibling(String source, String adapter, Function<String, String> references) {
+        return bind(source, adapter, references, true).sql();
     }
 
-    private static String bind(String source, AiQueryDialect.Dialect dialect, Function<String, String> references, boolean sibling) {
+    private static Binding bind(String source, String adapter, Function<String, String> references, boolean sibling) {
         if (source == null || source.isBlank() || source.length() > 2048) throw invalid();
-        var parser = new CalcFieldExpression(source, dialect, references, sibling);
+        var parser = new CalcFieldExpression(source, adapter, references, sibling);
         String result = parser.expression(0);
         if (parser.peek() != 0 || parser.position != source.length()) throw invalid();
-        return result;
+        return new Binding(result, parser.needsManualValidation);
     }
 
     private String expression(int depth) {
@@ -99,18 +107,17 @@ public final class CalcFieldExpression {
             position = text.end();
             return literal;
         }
-        int start = position;
         if (Character.isDigit(next) || next == '.') {
+            int start = position;
             while (position < source.length() && "0123456789.".indexOf(source.charAt(position)) >= 0) position++;
             String literal = source.substring(start, position);
             if (!literal.matches("(?:[0-9]{1,32}(?:\\.[0-9]{1,16})?|\\.[0-9]{1,16})")) throw invalid();
             return literal;
         }
-        while (position < source.length() && (Character.isLetterOrDigit(source.charAt(position)) || source.charAt(position) == '_')) position++;
-        String function = source.substring(start, position).toUpperCase(Locale.ROOT);
-        String adapter = dialect.adapter();
-        boolean pluginMonth = dialect.modelOnly() || dialect.pluginDate() != null || AiQueryDialect.INDEPENDENT_PLUGIN.equals(adapter);
-        if (function.equals("EXTRACT") && ("calcite".equals(adapter) || "pg".equals(adapter) || pluginMonth)) {
+        String spelling = identifier();
+        String function = spelling.toUpperCase(Locale.ROOT);
+        // Bind the supported expression shapes. The Provider checks compatibility with the actual data source.
+        if (function.equals("EXTRACT")) {
             require('(');
             requireWord("MONTH");
             requireWord("FROM");
@@ -118,12 +125,20 @@ public final class CalcFieldExpression {
             require(')');
             return "EXTRACT(MONTH FROM " + date + ")";
         }
-        if ((function.equals("MONTH") && ("mysql".equals(adapter) || pluginMonth))
-                || (function.equals("FROM_UNIXTIME") && ("mysql".equals(adapter) || dialect.modelOnly()))) {
+        if (function.equals("FROM_UNIXTIME") && "mysql".equals(adapter)) {
             require('(');
             String argument = expression(depth + 1);
             require(')');
             return function + "(" + argument + ")";
+        }
+        if (function.equals("CAST")) {
+            require('(');
+            String value = expression(depth + 1);
+            requireWord("AS");
+            String type = identifier();
+            require(')');
+            if (!TEMPORAL_CAST_TYPES.contains(type.toUpperCase(Locale.ROOT))) requireManualValidation();
+            return "CAST(" + value + " AS " + type + ")";
         }
         if (function.equals("LEFT") || function.equals("RIGHT")) {
             require('(');
@@ -134,19 +149,38 @@ public final class CalcFieldExpression {
             return function + "(" + text + ", " + length + ")";
         }
         boolean aggregate = AGGREGATES.contains(function);
-        if (!FUNCTIONS.contains(function) && !aggregate && !(sibling && SIBLING_FUNCTIONS.contains(function))) {
-            if (!sibling && peek() == '(' && function.matches("[A-Z_][A-Z0-9_]{0,63}"))
-                throw new UnsupportedFunction(function);
-            throw invalid();
-        }
+        boolean canPreview = PREVIEW_FUNCTIONS.contains(function) || aggregate || sibling && SIBLING_FUNCTIONS.contains(function);
         require('(');
+        if (!canPreview && peek() == ')') {
+            requireManualValidation();
+            position++;
+            return spelling + "()";
+        }
         StringBuilder args = new StringBuilder(expression(depth + 1));
+        int argumentCount = 1;
         while (!aggregate && peek() == ',') {
             position++;
             args.append(", ").append(expression(depth + 1));
+            argumentCount++;
         }
         require(')');
-        return function + "(" + args + ")";
+        canPreview = canPreview || PREVIEW_ARITIES.getOrDefault(function, 0) == argumentCount;
+        if (!canPreview) requireManualValidation();
+        return (canPreview ? function : spelling) + "(" + args + ")";
+    }
+
+    private String identifier() {
+        peek();
+        int start = position;
+        while (position < source.length() && (Character.isLetterOrDigit(source.charAt(position)) || source.charAt(position) == '_')) position++;
+        String name = source.substring(start, position);
+        if (!IDENTIFIER.matcher(name).matches()) throw invalid();
+        return name;
+    }
+
+    private void requireManualValidation() {
+        if (sibling) throw invalid();
+        needsManualValidation = true;
     }
 
     private char peek() {
@@ -158,7 +192,7 @@ public final class CalcFieldExpression {
         peek();
         if (!source.regionMatches(true, position, word, 0, word.length())) throw invalid();
         position += word.length();
-        if (position < source.length() && Character.isLetterOrDigit(source.charAt(position))) throw invalid();
+        if (position < source.length() && (Character.isLetterOrDigit(source.charAt(position)) || source.charAt(position) == '_')) throw invalid();
     }
 
     private void require(char token) {
@@ -167,12 +201,4 @@ public final class CalcFieldExpression {
     }
 
     static IllegalArgumentException invalid() { return new IllegalArgumentException("invalid_formula"); }
-
-    static final class UnsupportedFunction extends IllegalArgumentException {
-        final String function;
-        UnsupportedFunction(String function) {
-            super("unsupported_formula_function");
-            this.function = function;
-        }
-    }
 }

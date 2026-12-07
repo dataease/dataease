@@ -10,17 +10,17 @@
 
 `BIGINT`
 
+### DOUBLE PRECISION 类型
+
+`DOUBLE PRECISION` 表示 8 字节双精度近似数。
+
 ### BIGSERIAL类型
 
-`DOUBLE PRECISION[(精度)]`
-
-### BIGSERIAL类型
-
-`BIGSERIAL`
+`BIGSERIAL` 定义由序列提供默认值的自增 bigint 列。
 
 ### BINARY_DOUBLE类型
 
-`REAL`
+Oracle 模式可用 D 后缀表示 64 位双精度字面量，手册示例返回 float8。
 
 ### BINARY_FLOAT类型
 
@@ -62,7 +62,7 @@
 
 `DECIMAL(precision, scale)`
 
-### FIXED 数据类型
+### FIXED 数据类型（MySQL 模式）
 
 `FIXED [(precision, scale)]`
 

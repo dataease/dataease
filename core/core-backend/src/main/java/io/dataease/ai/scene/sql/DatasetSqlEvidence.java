@@ -3,14 +3,13 @@ package io.dataease.ai.scene.sql;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.ai.engine.conversation.AiConversationScene.HistoricalFields;
 import io.dataease.api.ai.conversation.AiConversationDtos.*;
-import net.sf.jsqlparser.JSQLParserException;
-import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import net.sf.jsqlparser.expression.Expression;
 import net.sf.jsqlparser.expression.operators.conditional.AndExpression;
 import net.sf.jsqlparser.expression.operators.relational.EqualsTo;
 import net.sf.jsqlparser.expression.Parenthesis;
 import net.sf.jsqlparser.schema.Column;
 import net.sf.jsqlparser.schema.Table;
+import net.sf.jsqlparser.statement.Statement;
 import net.sf.jsqlparser.statement.select.*;
 import net.sf.jsqlparser.util.TablesNamesFinder;
 
@@ -18,14 +17,14 @@ import java.util.*;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
-/** Attribute a proposal to its own tool reads. Failure to extract lineage never blocks applying a draft. */
+/** Render verified physical references with the semantic descriptions obtained by this proposal. */
 final class DatasetSqlEvidence {
     private static final ObjectMapper JSON = new ObjectMapper();
     private DatasetSqlEvidence() {}
 
     private static final Map<String, Set<String>> HISTORICAL_OUTCOMES = Map.of(
             "propose_sql", Set.of("INVALID", "NOT_RUN", "UNSUPPORTED_DIALECT"),
-            "read_relations", Set.of("CONFIRMED", "NO_CONFIRMED_PATH", "CLARIFY_ROLE"),
+            "read_relations", Set.of("REGISTERED", "NO_REGISTERED_PATH", "CLARIFY_ROLE"),
             "search_physical_tables", Set.of("MATCHED", "NO_MATCH", "EMPTY_CATALOG"));
 
     static Map<String, Object> historicalOutcome(String tool, String result) {
@@ -33,6 +32,14 @@ final class DatasetSqlEvidence {
         if (allowed == null || result == null) return Map.of();
         try {
             String status = JSON.readTree(result).path("status").asText("");
+            // Old tool results used confirmation labels even when AI-generated paths were eligible.
+            if ("read_relations".equals(tool)) {
+                status = switch (status) {
+                    case "CONFIRMED" -> "REGISTERED";
+                    case "NO_CONFIRMED_PATH" -> "NO_REGISTERED_PATH";
+                    default -> status;
+                };
+            }
             return allowed.contains(status) ? Map.of("status", status) : Map.of();
         } catch (java.io.IOException invalid) {
             return Map.of();
@@ -89,20 +96,10 @@ final class DatasetSqlEvidence {
         }
     }
 
-    static Map<String, Object> lineage(String sql, Function<String, String> knownTable) {
-        try {
-            var statement = CCJSqlParserUtil.parse(sql, parser -> parser.withTimeOut(500).withAllowComplexParsing(false));
-            var columns = new Columns(knownTable);
-            var tables = columns.getTables(statement);
-            var result = new TreeMap<String, Set<String>>();
-            for (var table : tables) {
-                var name = columns.tableName(table);
-                result.put(name, columns.references.getOrDefault(name, Set.of()));
-            }
-            return Map.of("status", "NOT_RUN", "references", result, "joins", columns.joins);
-        } catch (JSQLParserException | RuntimeException unavailable) {
-            return Map.of("status", "NOT_RUN", "references", Map.of(), "joins", List.of());
-        }
+    static List<JoinedKeys> joins(Statement statement, Function<String, String> knownTable) {
+        var columns = new Columns(knownTable);
+        columns.getTables(statement);
+        return columns.joins;
     }
 
     private static String identifier(String raw) {
@@ -128,7 +125,6 @@ final class DatasetSqlEvidence {
 
     private static final class Columns extends TablesNamesFinder {
         private final Function<String, String> knownTable;
-        private final Map<String, Set<String>> references = new HashMap<>();
         private final List<JoinedKeys> joins = new ArrayList<>();
         private Map<String, String> bindings = Map.of();
 
@@ -185,19 +181,6 @@ final class DatasetSqlEvidence {
             bindings.put(item.getAlias() == null ? name : identifier(item.getAlias().getName()), name);
         }
 
-        private void record(Table qualifier, String column) {
-            String name = qualifier == null && bindings.size() == 1 ? bindings.values().iterator().next()
-                    : qualifier == null ? null : bindings.get(tableName(qualifier.getFullyQualifiedName()));
-            if (name != null && !name.isEmpty()) references.computeIfAbsent(name, k -> new TreeSet<>()).add(column);
-        }
-
-        @Override public void visit(Column column) { record(column.getTable(), identifier(column.getColumnName())); }
-        @Override public void visit(SelectItem item) {
-            if (item.getExpression() instanceof AllTableColumns all) record(all.getTable(), "*");
-            else if (item.getExpression() instanceof AllColumns) {
-                for (String name : bindings.values()) references.computeIfAbsent(name, k -> new TreeSet<>()).add("*");
-            } else super.visit(item);
-        }
     }
 
     static List<TableEvidence> forProposal(List<Tool> tools, String sql) {
@@ -208,7 +191,8 @@ final class DatasetSqlEvidence {
             if (!"SUCCEEDED".equals(tool.status())) continue;
             try {
                 if ("get_table_fields".equals(tool.name())) {
-                    var table = JSON.readValue(tool.result(), TableEvidence.class);
+                    var table = JSON.readerFor(TableEvidence.class)
+                            .without(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).<TableEvidence>readValue(tool.result());
                     if (table.inspected()) inspected.put(table.table(), table);
                 } else if ("get_named_table_fields".equals(tool.name())) {
                     var read = JSON.readTree(tool.result());

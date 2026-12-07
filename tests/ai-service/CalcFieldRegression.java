@@ -6,6 +6,7 @@ import io.dataease.ai.scene.calc.AiCalcFieldScene;
 import io.dataease.ai.engine.conversation.AiConversationManage;
 import io.dataease.ai.scene.calc.CalcFieldAccess;
 import io.dataease.ai.tool.datasource.DatasetSqlSemanticTools;
+import io.dataease.ai.tool.datasource.SqlOutputFieldProof;
 import io.dataease.api.ds.DatasourceSemanticApi.*;
 import io.dataease.datasource.manage.DatasourceSemanticManage;
 import io.dataease.ai.support.AiErrors;
@@ -54,11 +55,17 @@ final class CalcFieldRegression {
             new TextCalculation("calc-label-", "TICKET_CODE", "工单代码", "工单标签", "整理工单代码并加上标签前缀",
                     "CONCAT('工单''s-', UPPER(SUBSTRING(TRIM([工单代码]), 1, 2)), '-', LOWER(TRIM([工单代码])))")
     );
+    private static final Map<String, String> DATE_TIME_FORMATS = Map.of(
+            "calc-format-to-char", "TO_CHAR([created_at], 'YYYY-MM-DD HH24:MI:SS')",
+            "calc-format-cast", "CONCAT(CAST([created_at] AS DATE), ' ', CAST([created_at] AS TIME))");
+    private static final String MANUAL_FORMULA = "DATE_FORMAT([Price], '%Y')";
+
     static TextCalculation textCalculation(String mode) {
         return TEXT_CALCULATIONS.stream().filter(example -> mode.startsWith(example.mode())).findFirst().orElse(null);
     }
     final AtomicBoolean writable = new AtomicBoolean(true);
     final AtomicInteger previews = new AtomicInteger();
+    private final AtomicInteger legacyPreviews = new AtomicInteger();
     private CountDownLatch previewStarted;
     private CountDownLatch previewRelease;
     private final CountDownLatch awaitingHistoryStop = new CountDownLatch(1);
@@ -93,11 +100,11 @@ final class CalcFieldRegression {
         };
     }
 
-    AiCalcFieldScene scene(AiDatasourceTools metadata) {
-        return scene(metadata, null);
+    AiCalcFieldScene scene(AiDatasourceTools metadata, AiQueryDialect registeredDialects) {
+        return scene(metadata, registeredDialects, null);
     }
 
-    AiCalcFieldScene scene(AiDatasourceTools metadata, AiQueryDialect registeredDialects) {
+    AiCalcFieldScene scene(AiDatasourceTools metadata, AiQueryDialect registeredDialects, SqlOutputFieldProof sqlOutputProof) {
         var identity = new AiAccess(null, null) {
             @Override public Identity capture() {
                 return new Identity(1L, null, null, new AiDeploymentMode.State(licensed ? AiDeploymentMode.Mode.LICENSED : AiDeploymentMode.Mode.COMMUNITY, "fixture"));
@@ -174,6 +181,11 @@ final class CalcFieldRegression {
                     if (!"[102] * 2".equals(value)) throw new AssertionError("Unexpected bound browser formula " + value);
                     return "DETAIL_PASS";
                 }
+                if ("interrupted-suggestions".equals(previewMode)) {
+                    if (!Set.of("[102] * 2", "[102] * 3").contains(value) || deadline <= System.currentTimeMillis())
+                        throw new AssertionError("Expected the selected bound proposal in the original dataset");
+                    return "DETAIL_PASS";
+                }
                 if ("calc-column-policy".equals(previewMode)) {
                     if (!columnPolicy.isEmpty()) throw new AssertionError("Restricted field reached the provider");
                     return "DETAIL_PASS";
@@ -189,6 +201,14 @@ final class CalcFieldRegression {
                     if (!text.bound().equals(calculated.getOriginName()) || !Objects.equals(0, calculated.getDeType())
                             || !(fieldId == 301L || fieldId == 302L && value.equals("[301]")))
                         throw new AssertionError("Text formula did not reach preview with its type and field bindings: " + text.name());
+                    return "DETAIL_PASS";
+                }
+                String dateTimeFormat = DATE_TIME_FORMATS.get(previewMode);
+                if (dateTimeFormat != null) {
+                    if (!"pg".equals(connector) || draft.getIsCross() || fieldId != 301L
+                            || !dateTimeFormat.replace("[created_at]", "[102]").equals(value)
+                            || draft.getAllFields().getLast().getDeType() != 0)
+                        throw new AssertionError("Expected a bound PostgreSQL date and time preview: " + value);
                     return "DETAIL_PASS";
                 }
                 if ("calc-saved-sql".equals(previewMode)) {
@@ -225,6 +245,15 @@ final class CalcFieldRegression {
                         throw new AssertionError("wrong second source or field binding");
                     return "DETAIL_PASS";
                 }
+                if ("calc-legacy".equals(previewMode)) {
+                    legacyPreviews.incrementAndGet();
+                    if (!"orders-plugin".equals(connector) || draft.getIsCross() || fieldId != 301L)
+                        throw new AssertionError("Expected a bound preview for the registered legacy plugin");
+                    if ("ABS([102])".equals(value))
+                        throw new java.sql.SQLException("private-driver-value", "42883");
+                    if ("1".equals(value) || "EXTRACT(MONTH FROM [102])".equals(value)) return "DETAIL_PASS";
+                    throw new AssertionError("Unexpected legacy plugin preview: " + value);
+                }
                 if (previewMode.startsWith("pg-state-"))
                     throw new java.sql.SQLException("private-driver-value", previewMode.substring("pg-state-".length()));
                 if ("calc-pg".equals(previewMode)) {
@@ -235,6 +264,17 @@ final class CalcFieldRegression {
                     String month = "pg".equals(ordersPlugin.getAiSqlBaseDialect()) ? "MONTH([102])" : "EXTRACT(MONTH FROM [102])";
                     if (!(month + " + [302]").equals(value) || draft.getAllFields().stream().noneMatch(f ->
                             f.getId() == 302L && month.equals(f.getOriginName()))) throw new AssertionError("Lost month binding: " + value);
+                    return "DETAIL_PASS";
+                }
+                if ("calc-provider-month".equals(previewMode)) {
+                    boolean postgres = "pg".equals(connector);
+                    String sibling = postgres ? "EXTRACT(MONTH FROM [102])" : "MONTH([102])";
+                    if (draft.getAllFields().stream().noneMatch(f -> f.getId() == 302L && sibling.equals(f.getOriginName())))
+                        throw new AssertionError("The Provider must receive the authorized sibling unchanged");
+                    if (postgres && "1".equals(value)) return "DETAIL_PASS";
+                    if (!"MONTH([102]) + [302]".equals(value) || deadline <= System.currentTimeMillis())
+                        throw new AssertionError("Wrong bound month expression: " + value);
+                    if (postgres) throw new java.sql.SQLException("private-driver-value", "42883");
                     return "DETAIL_PASS";
                 }
                 if (Set.of("calc-mysql", "calc-calcite", "calc-pg", "calc-plugin").contains(previewMode)) {
@@ -271,11 +311,11 @@ final class CalcFieldRegression {
         var registry = new DatasourceSemanticManage(null, null, null, null) {
             @Override public Semantics list(Long source) {
                 return new Semantics(source == 11L ? List.of(new TableSemantic(7L, "AI_PROBE", "source table", "one row per payment",
-                        true, "", true, true, 1, 1)) : List.of());
+                        true, "", true, false, 1, 0)) : List.of());
             }
             @Override public TableDetails detail(Long source, Long tableId) {
                 return new TableDetails(List.of(new FieldSemantic("AI_PROBE", "ID", "warehouse cents", "amount in minor units",
-                        "", true, "BIGINT", "", List.of(new ValueReference("P", "source paid")))), 0);
+                        "", false, "BIGINT", "", List.of(new ValueReference("P", "source paid")))), 0);
             }
         };
         ordersPlugin.setType("orders-plugin");
@@ -291,7 +331,7 @@ final class CalcFieldRegression {
             }
         };
         return new AiCalcFieldScene(metadata, access, preview, new DatasetSqlSemanticTools(metadata, registry),
-                registeredDialects == null ? new AiQueryDialect(engine(), dialectRegistry) : registeredDialects);
+                registeredDialects == null ? new AiQueryDialect(engine(), dialectRegistry) : registeredDialects, sqlOutputProof);
     }
 
     String respond(String mode, int step) throws Exception {
@@ -318,6 +358,12 @@ final class CalcFieldRegression {
             String candidate = mode.endsWith("reuse") ? text.reference() : text.formula();
             return step == 1 ? call("text-formula", "propose_calc_field", JSON.writeValueAsString(Map.of(
                     "expression", candidate, "name", text.name(), "groupType", "d", "deType", "0")))
+                    : frame(Map.of("content", "已校验"), "stop");
+        }
+        String dateTimeFormat = DATE_TIME_FORMATS.get(mode);
+        if (dateTimeFormat != null) {
+            return step == 1 ? call("date-time-format", "propose_calc_field", JSON.writeValueAsString(Map.of(
+                    "expression", dateTimeFormat, "name", "创建时间_格式化", "groupType", "d", "deType", "0")))
                     : frame(Map.of("content", "已校验"), "stop");
         }
         if (Set.of("calc-history-latest", "calc-history-ambiguous").contains(mode)) {
@@ -351,15 +397,19 @@ final class CalcFieldRegression {
             case "calc-unit-literal" -> "[Amount #102 #303] * [Rate]";
 
             case "calc-join" -> "[Other] + [Price]";
-            case "calc-legacy" -> "EXTRACT(MONTH FROM [Order date])";
-            case "calc-mysql" -> step == 1 ? "EXTRACT(MONTH FROM [Order date])" : "MONTH([Order date])";
+            case "calc-legacy" -> step == 1 ? "ABS([Order date])" : "EXTRACT(MONTH FROM [Order date])";
+            case "calc-mysql" -> step == 1 ? "MONTH([Missing date])" : "MONTH([Order date])";
             case "calc-date-override" -> ("pg".equals(ordersPlugin.getAiSqlBaseDialect()) ? "MONTH([Order date])"
                     : "EXTRACT(MONTH FROM [Order date])") + " + [Previous month]";
-            case "calc-plugin" -> step == 1 ? "VENDOR_MONTH([Order date])" : "MONTH([Order date])";
+            case "calc-provider-month" -> "MONTH([Order date]) + [Previous month]";
+            case "calc-plugin" -> step == 1 ? "VENDOR_MONTH([Missing date])" : "MONTH([Order date])";
             case "calc-pg" -> step == 1 && "pg".equals(connector) ? "ABS([Order date])"
-                    : step == 1 ? "MONTH([Order date])" : "EXTRACT(MONTH FROM [Order date])";
-            case "calc-calcite" -> step == 1 ? "MONTH([Order date])" : "EXTRACT(MONTH FROM [Order date])";
-            case "calc-rejected-function" -> "DATE_FORMAT([Price], '%Y')";
+                    : step == 1 ? "MONTH([Missing date])" : "EXTRACT(MONTH FROM [Order date])";
+            case "calc-calcite" -> step == 1 ? "MONTH([Missing date])" : "EXTRACT(MONTH FROM [Order date])";
+            case "calc-manual-function" -> MANUAL_FORMULA;
+            case "calc-manual-function-missing" -> "DATE_FORMAT([Missing], '%Y')";
+            case "calc-manual-function-incomplete" -> "DATE_FORMAT([Price], )";
+            case "calc-draft-output" -> "[id] * 2";
             case "calc-invalid" -> "[Unknown] * 2";
             case "calc-exhaust" -> "[Missing" + step + "] + 1";
             case "calc-repair" -> step == 1 ? "[Missing] + 1" : formula;
@@ -368,7 +418,7 @@ final class CalcFieldRegression {
             default -> formula;
         };
         return step == 1 || "calc-invalid".equals(mode) || "calc-exhaust".equals(mode)
-                || Set.of("calc-repair", "calc-db-repair", "calc-mysql", "calc-calcite", "calc-pg", "calc-plugin").contains(mode) && step == 2
+                || Set.of("calc-repair", "calc-db-repair", "calc-mysql", "calc-calcite", "calc-pg", "calc-plugin", "calc-legacy").contains(mode) && step == 2
                 ? call("formula-" + step, "propose_calc_field", JSON.writeValueAsString(Map.of("expression", candidate,
                         "name", "Double price", "groupType", "q", "deType", "3")))
                 : frame(Map.of("content", explanation), "stop");
@@ -385,9 +435,143 @@ final class CalcFieldRegression {
                 """;
     }
 
-    void verify(AiConversationManage manage, MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, AtomicBoolean secondResourceAllowed) throws Exception {
+    void verifyDraftOutput(MockMvc mvc, MockMvc fieldsMvc, AtomicReference<String> mode, List<JsonNode> requests,
+                           AtomicInteger fieldLookups, AtomicLong sourceRevision, AtomicBoolean allowedSource,
+                           AtomicReference<Long> workspace) throws Exception {
+        mode.set("calc-draft-output");
+        String originalDialect = ordersPlugin.getAiSqlBaseDialect();
+        ordersPlugin.setAiSqlBaseDialect(null);
+        try {
+            for (String connection : List.of("orders-plugin", "oracle")) {
+                connector = connection;
+                var editor = (com.fasterxml.jackson.databind.node.ObjectNode) JSON.readTree(opening());
+                var evidence = editor.withObject("/calcField/sqlOutputEvidence");
+                var dataset = editor.withObject("/calcField/dataset");
+                var node = dataset.withObject("/union/0");
+                var table = node.withObject("/currentDs");
+                String encoded = Base64.getEncoder().encodeToString("SELECT id FROM orders".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                table.put("type", "sql").put("tableName", "Draft orders").put("sqlVariableDetails", "[]")
+                        .put("info", JSON.writeValueAsString(Map.of("sql", encoded, "table", "Draft orders")));
+                node.withObject("/currentDsFields/0").put("originName", "id").put("name", "id");
+                dataset.withObject("/allFields/0").put("originName", "id").put("name", "id");
+                int beforeLookup = fieldLookups.get();
+                int beforePreview = previews.get();
+                var missingMode = fieldsMvc.perform(post("/datasetData/sqlOutputFields").contentType(MediaType.APPLICATION_JSON)
+                        .header("X-DE-Error-Contract", "2").content(table.toString())).andReturn().getResponse();
+                var validation = JSON.readTree(missingMode.getContentAsByteArray());
+                if (missingMode.getStatus() != 400 || !"VALIDATION".equals(validation.path("category").asText())
+                        || !"i18n_error_invalid_parameter".equals(validation.path("messageKey").asText()) || fieldLookups.get() != beforeLookup)
+                    throw new AssertionError("Missing SQL execution mode must be rejected before field lookup: " + validation);
+                var fields = fieldsMvc.perform(post("/datasetData/sqlOutputFields").contentType(MediaType.APPLICATION_JSON)
+                        .content(table.deepCopy().put("isCross", false).toString())).andReturn().getResponse();
+                if (fields.getStatus() != 200) throw new AssertionError("Normal SQL-node field lookup must return output evidence: " + fields.getStatus());
+                var response = JSON.readTree(fields.getContentAsByteArray());
+                if (!"id".equals(response.at("/fields/0/originName").asText())
+                        || !"BIGINT".equals(response.at("/evidence/columns/0/type").asText())
+                        || response.at("/evidence/token").asText().isBlank() || fieldLookups.get() != beforeLookup + 1)
+                    throw new AssertionError("Field lookup did not produce trusted output: " + response);
+                evidence.set("1", response.path("evidence"));
+                requests.clear();
+                var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                        .content(editor.toString())).andReturn().getResponse().getContentAsByteArray());
+                String run = start(mvc, session, "Double the order id");
+                var candidate = terminal(mvc, run).at("/result/calcField");
+                if (!"MANUAL_VALIDATION_REQUIRED".equals(candidate.path("validation").asText())
+                        || !"[id] * 2".equals(candidate.path("expression").asText())
+                        || !"[102] * 2".equals(candidate.path("boundExpression").asText())
+                        || !requests.getFirst().toString().contains("Draft orders")
+                        || requests.getFirst().toString().contains(response.at("/evidence/token").asText()))
+                    throw new AssertionError("Expected a bound, manual-validation-only draft from existing fields: " + candidate);
+                var check = JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
+                        "draftVersion", session.path("draftVersion").asText()));
+                var applied = JSON.readTree(mvc.perform(post(run + "/check-application").contentType(MediaType.APPLICATION_JSON)
+                        .content(check)).andReturn().getResponse().getContentAsByteArray());
+                if (!applied.path("calcField").equals(candidate) || fieldLookups.get() != beforeLookup + 1 || previews.get() != beforePreview)
+                    throw new AssertionError("Opening, generation and application must not execute custom SQL or preview the formula");
+                allowedSource.set(false);
+                expectDenied(mvc, editor.toString());
+                try {
+                    mvc.perform(post(run + "/check-application").contentType(MediaType.APPLICATION_JSON).content(check));
+                    throw new AssertionError("Revoked data source remained eligible for application");
+                } catch (jakarta.servlet.ServletException rejected) {
+                    if (!(rejected.getCause() instanceof AiErrors.Failure failure) || !"forbidden".equals(failure.safeCode())) throw rejected;
+                } finally {
+                    allowedSource.set(true);
+                }
+                mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+
+                int modelCalls = requests.size();
+                evidence.set("99", evidence.remove("1"));
+                expectManualValidation(mvc, editor.toString(), "calc_sql_manual");
+                evidence.set("1", evidence.remove("99").deepCopy());
+                evidence.withObject("/1/columns/0").put("type", "VARCHAR");
+                expectManualValidation(mvc, editor.toString(), "calc_sql_manual");
+                evidence.set("1", response.path("evidence"));
+
+                node.withObject("/currentDsFields/0").put("originName", "unverified");
+                dataset.withObject("/allFields/0").put("originName", "unverified");
+                expectManualValidation(mvc, editor.toString(), "calc_sql_manual");
+                node.withObject("/currentDsFields/0").remove("checked");
+                expectDenied(mvc, editor.toString(), "invalid");
+                node.withObject("/currentDsFields/0").put("checked", true);
+                node.withObject("/currentDsFields/0").put("originName", "id");
+                dataset.withObject("/allFields/0").put("originName", "id");
+
+                table.put("sqlVariableDetails", "[{}]");
+                expectDenied(mvc, editor.toString());
+                table.put("sqlVariableDetails", "[]");
+                String originalInfo = table.path("info").asText();
+                String modifiedSql = Base64.getEncoder().encodeToString("SELECT id FROM orders WHERE id > 0"
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                table.put("info", JSON.writeValueAsString(Map.of("sql", modifiedSql, "table", "Draft orders")));
+                expectDenied(mvc, editor.toString());
+                table.put("info", originalInfo);
+
+                table.put("id", "99");
+                expectDenied(mvc, editor.toString());
+                table.put("id", "1");
+                editor.put("resourceId", "12");
+                table.put("datasourceId", "12");
+                expectDenied(mvc, editor.toString());
+                editor.put("resourceId", "11");
+                table.put("datasourceId", "11");
+                sourceRevision.incrementAndGet();
+                expectDenied(mvc, editor.toString());
+                sourceRevision.decrementAndGet();
+                workspace.set(42L);
+                try {
+                    expectDenied(mvc, editor.toString());
+                } finally {
+                    workspace.set(null);
+                }
+                if (requests.size() != modelCalls || fieldLookups.get() != beforeLookup + 1 || previews.get() != beforePreview)
+                    throw new AssertionError("Stale, tampered and revoked outputs must not enter the model or query the provider");
+            }
+            System.out.println("PASS unsaved SQL formula draft through normal field lookup, controlled model and checked application");
+            System.out.println("PASS unsaved SQL output rejects missing proof, tampering, changes to node, SQL, parameters, source, revision and workspace, and revoked source access");
+        } finally {
+            connector = "mysql";
+            ordersPlugin.setAiSqlBaseDialect(originalDialect);
+            mode.set("general");
+            requests.clear();
+        }
+    }
+
+    void verify(AiConversationManage manage, MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests,
+                AtomicBoolean secondResourceAllowed, AtomicLong editorMillis) throws Exception {
         String opening = opening();
-        verifyRejectedFunction(mvc, mode, requests, opening);
+        try {
+            for (String type : List.of("mysql", "pg", "orders-plugin")) {
+                connector = type;
+                ordersPlugin.setAiSqlBaseDialect("pg");
+                verifyManualFunction(mvc, mode, requests, opening);
+            }
+            verifyManualFunction(mvc, mode, requests, opening.replace("\"isCross\":false", "\"isCross\":true"));
+        } finally {
+            connector = "mysql";
+            ordersPlugin.setAiSqlBaseDialect("calcite");
+        }
+        verifyDateTimeFormats(mvc, mode, requests, opening);
         ToolConversationRegression.verifyTopicTrace(mvc, mode, requests, opening);
         verifyColumnAccess(mvc, mode, requests, opening);
         verifyIndependentOpen(mvc, mode, opening);
@@ -413,7 +597,7 @@ final class CalcFieldRegression {
                 || requests.toString().contains("sample-secret")) throw new AssertionError("bounded detail projection: " + result);
         String inherited = requests.getFirst().at("/messages/0/content").asText();
         if (!inherited.contains("warehouse cents") || !inherited.contains("source paid") || !inherited.contains("one row per payment"))
-            throw new AssertionError("Missing confirmed datasource meanings for a physical field without dataset semantics");
+            throw new AssertionError("Missing AI-generated datasource meanings for a physical field without dataset semantics");
         assertPrivateBindingAbsent(requests);
         var application = JSON.writeValueAsBytes(Map.of("contextVersion",session.path("contextVersion").asText(),
                 "draftVersion",session.path("draftVersion").asText()));
@@ -576,17 +760,17 @@ final class CalcFieldRegression {
         mvc.perform(delete("/ai/conversations/" + manualSession.path("sessionId").asText()));
         verifyUnits(mvc, mode, requests, opening);
         var service = ConversationSocketRegression.editorServer(manage);
-        try {
+        try (var http = new ConversationSocketRegression.ConnectedEditorHttp()) {
             service.start();
-            verifyHistoricalValidation(mvc, mode, requests, opening, "http://127.0.0.1:" + service.getPort() + "/de2api/ai/conversations");
+            verifyHistoricalValidation(http, mode, requests, opening, "http://127.0.0.1:" + service.getPort() + "/de2api/ai/conversations", editorMillis);
         } finally {
             service.stop();
             service.destroy();
         }
         System.out.println("PASS calculated-field HTTP conversation, bounded private preview, correction/exhaustion/duplicate, safe failure classification, canonical application, cancellation and revocation");
     }
-    private void verifyHistoricalValidation(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening, String base) throws Exception {
-        var http = new ConversationSocketRegression.EditorHttp();
+    private void verifyHistoricalValidation(ConversationSocketRegression.ConnectedEditorHttp http, AtomicReference<String> mode,
+                                            List<JsonNode> requests, String opening, String base, AtomicLong editorMillis) throws Exception {
         var editor = JSON.readValue(opening, com.fasterxml.jackson.databind.node.ObjectNode.class);
         editor.put("editorId", "history-calc");
         var original = http.ok("POST", base, editor);
@@ -599,6 +783,7 @@ final class CalcFieldRegression {
         if (!"COMPLETED".equals(first.path("status").asText()) || !"NO_PREVIEW_ROWS".equals(field.path("validation").asText())
                 || !"[102] * 2".equals(field.path("boundExpression").asText()) || first.path("retryEligible").asBoolean())
             throw new AssertionError("An empty preview must return the validated field binding: " + first);
+        editorMillis.addAndGet(TimeUnit.MINUTES.toMillis(31));
         var applied = http.ok("POST", base + "/" + original.get("sessionId").asText() + "/executions/"
                 + first.get("executionId").asText() + "/check-application", Map.of(
                 "contextVersion", original.get("contextVersion").asText(), "draftVersion", original.get("draftVersion").asText()));
@@ -606,11 +791,11 @@ final class CalcFieldRegression {
         assertPrivateBindingAbsent(requests);
         int originalPreviews = previews.get();
         mode.set("calc-history-choices");
-        terminal(mvc, start(mvc, original, "Which revenue convention?"));
+        http.ask(base, original, "Which revenue convention?");
         mode.set("calc-history");
-        terminal(mvc, start(mvc, original, "2"));
-        terminal(mvc, start(mvc, original, "確認：排除退款；接下來都用英文。"));
-        for (int i = 0; i < 6; i++) terminal(mvc, start(mvc, original, "Continue example " + i));
+        http.ask(base, original, "2");
+        http.ask(base, original, "確認：排除退款；接下來都用英文。");
+        for (int i = 0; i < 6; i++) http.ask(base, original, "Continue example " + i);
         editor.put("sql", "[Price] + 77");
         editor.put("previousSessionId", original.path("sessionId").asText());
         var edited = http.ok("POST", base, editor);
@@ -651,15 +836,14 @@ final class CalcFieldRegression {
             throw new AssertionError("Last validation must skip intervening explanations and identify the exact proposal: " + found);
         mode.set("calc-history-interrupted");
         requests.clear();
-        String interrupted = start(mvc, edited, "第一次回答的第 1 步校验结果");
-        var failure = terminal(mvc, interrupted);
+        String interrupted = http.startTurn(base + "/" + edited.get("sessionId").asText(), edited.get("contextVersion").asText(), "第一次回答的第 1 步校验结果");
+        var failure = http.finish(interrupted);
         var frozenStep = historicalResult(requests);
         requests.clear();
         mode.set("calc-history-first");
-        var retry = JSON.readTree(mvc.perform(post(interrupted + "/retry").contentType(MediaType.APPLICATION_JSON)
-                .content(JSON.writeValueAsBytes(Map.of("retryKey", "retry-history-question", "expectedAttemptId", failure.get("attemptId").asText()))))
-                .andReturn().getResponse().getContentAsByteArray());
-        terminal(mvc, "/ai/conversations/" + edited.get("sessionId").asText() + "/executions/" + retry.get("executionId").asText());
+        var retry = http.ok("POST", interrupted + "/retry",
+                Map.of("retryKey", "retry-history-question", "expectedAttemptId", failure.get("attemptId").asText()));
+        http.finish(base + "/" + edited.get("sessionId").asText() + "/executions/" + retry.get("executionId").asText());
         var retryMessages = requests.getFirst().path("messages");
         var retryInput = JSON.readTree(retryMessages.get(retryMessages.size() - 1).path("content").asText());
         if (!frozenStep.path("evidence").has("expression") || !frozenStep.equals(historicalResult(requests))
@@ -711,44 +895,41 @@ final class CalcFieldRegression {
             throw new AssertionError("New conversation exposed an earlier formula validation");
         // The selected reply is the first retained message. Its list of choices has just been compacted.
         mode.set("calc-history");
-        terminal(mvc, start(mvc, fresh, "UNRELATED_LONG_PASTE ".repeat(220) + "\nConfirmed: exclude service_fee."));
-        terminal(mvc, start(mvc, fresh, "Second independent example"));
+        http.ask(base, fresh, "UNRELATED_LONG_PASTE ".repeat(220) + "\nConfirmed: exclude service_fee.");
+        http.ask(base, fresh, "Second independent example");
         mode.set("calc-history-choices");
-        terminal(mvc, start(mvc, fresh, "Which convention?"));
+        http.ask(base, fresh, "Which convention?");
         mode.set("calc-history");
-        terminal(mvc, start(mvc, fresh, "2"));
-        terminal(mvc, start(mvc, fresh, "Continue please"));
-        terminal(mvc, start(mvc, fresh, "Tell me more"));
+        http.ask(base, fresh, "2");
+        http.ask(base, fresh, "Continue please");
+        http.ask(base, fresh, "Tell me more");
         requests.clear();
-        terminal(mvc, start(mvc, fresh, "What did I choose?"));
+        http.ask(base, fresh, "What did I choose?");
         var boundary = requests.getFirst().path("messages");
         if (!boundary.toString().contains("Paid orders only") || !boundary.toString().contains("exclude service_fee")
                 || boundary.toString().contains("UNRELATED_LONG_PASTE") || boundary.toString().contains("UNSELECTED_GROSS_MARKER"))
             throw new AssertionError("The compacted clarification must still resolve the first retained numeric reply");
         http.ok("DELETE", base + "/" + fresh.path("sessionId").asText(), null);
-        verifyStoppedFormula(mvc, mode, requests, opening, base);
+        verifyStoppedFormula(http, mode, requests, opening, base);
     }
 
-    private void verifyStoppedFormula(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening, String base) throws Exception {
-        var http = new ConversationSocketRegression.EditorHttp();
-        var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                .content(opening)).andReturn().getResponse().getContentAsByteArray());
+    private void verifyStoppedFormula(ConversationSocketRegression.ConnectedEditorHttp http, AtomicReference<String> mode, List<JsonNode> requests, String opening, String base) throws Exception {
+        var session = http.ok("POST", base, JSON.readTree(opening));
         requests.clear();
         mode.set("calc-before-stop");
-        var path = start(mvc, session, "Validate the price");
+        var path = http.startTurn(base + "/" + session.get("sessionId").asText(), session.get("contextVersion").asText(), "Validate the price");
         JsonNode stopped;
         try {
             if (!awaitingHistoryStop.await(5, TimeUnit.SECONDS)) throw new AssertionError("No continuation after validation");
-            stopped = JSON.readTree(mvc.perform(post(path + "/stop")).andReturn().getResponse().getContentAsByteArray());
+            stopped = http.ok("POST", path + "/stop", null);
             if (!"CANCELLED".equals(stopped.path("status").asText())) throw new AssertionError(stopped);
         } finally { releaseHistoryReply.countDown(); }
 
         mode.set("calc-invalid");
         requests.clear();
-        var retry = JSON.readTree(mvc.perform(post(path + "/retry").contentType(MediaType.APPLICATION_JSON)
-                .content(JSON.writeValueAsBytes(Map.of("retryKey", "history-retry", "expectedAttemptId", stopped.get("attemptId").asText()))))
-                .andReturn().getResponse().getContentAsByteArray());
-        var rerun = terminal(mvc, "/ai/conversations/" + session.get("sessionId").asText() + "/executions/" + retry.get("executionId").asText());
+        var retry = http.ok("POST", path + "/retry",
+                Map.of("retryKey", "history-retry", "expectedAttemptId", stopped.get("attemptId").asText()));
+        var rerun = http.finish(base + "/" + session.get("sessionId").asText() + "/executions/" + retry.get("executionId").asText());
         if (!rerun.path("events").toString().contains("Check the field references"))
             throw new AssertionError("The editor should receive the detailed validation message");
         var count = previews.get();
@@ -761,7 +942,7 @@ final class CalcFieldRegression {
                     || requests.toString().contains("Check the field references"))
                 throw new AssertionError("Stopped and retried answers must retain separate model-visible validation facts: " + step);
         }
-        mvc.perform(delete("/ai/conversations/" + session.get("sessionId").asText()));
+        http.ok("DELETE", base + "/" + session.get("sessionId").asText(), null);
         System.out.println("PASS historical formula A/B, stopped answer and retry, no new preview, editor-only detail, revoked access and new conversation");
     }
 
@@ -800,7 +981,7 @@ final class CalcFieldRegression {
                 .put("id", "params_9210000000000000003").put("name", "Rate").put("value", "0.8");
         var converted = fields.addObject().put("id", "302").put("name", "Amount").put("extField", 2)
                 .put("deType", 3).put("checked", true).put("originName", "[102] / [params_88]")
-                .put("semanticConfirmed", false).put("semanticDescription", "unconfirmed-private-value");
+                .put("semanticConfirmed", false).put("semanticDescription", "Amount converted to yuan");
         fields.addObject().put("id", "303").put("name", "Amount #102").put("extField", 2)
                 .put("deType", 3).put("checked", true).put("originName", "[102] + 1");
         converted.putArray("params").addObject().put("id", "params_88").put("name", "Scale").put("value", "100");
@@ -826,11 +1007,11 @@ final class CalcFieldRegression {
             String context = requests.getFirst().path("messages").get(0).path("content").asText();
             if (!context.contains("one row per invoice") || !context.contains("posted amount") || !context.contains("settled locally")
                     || context.contains("warehouse cents") || context.contains("one row per payment"))
-                throw new AssertionError("Confirmed dataset field and table semantics take precedence");
+                throw new AssertionError("Dataset field and table semantics take precedence");
             if (!context.contains("Invoiced total") || !context.contains("Minor currency units")
                     || !context.contains("Amount #102 #102") || !context.contains("Amount #302")
-                    || !context.contains("Rate") || context.contains("unconfirmed-private-value") || context.contains("private-context-value"))
-                throw new AssertionError("Missing draft references/confirmed meaning or leaked unconfirmed metadata");
+                    || !context.contains("Rate") || !context.contains("Amount converted to yuan") || context.contains("private-context-value"))
+                throw new AssertionError("Missing visible draft references or meanings, or exposed private context");
             if (unit.equals("ask")) {
                 if (!"EXPLANATION".equals(result.path("type").asText()) || !requests.toString().contains("CLARIFY_FIELD"))
                     throw new AssertionError("Expected clarification for the bare duplicate name: " + result);
@@ -845,18 +1026,29 @@ final class CalcFieldRegression {
         previewMode = "";
         mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
         mode.set("calc-unit-ask");
-        for (boolean localField : List.of(true, false)) {
-            raw.put("semanticConfirmed", localField);
-            table.put("semanticConfirmed", !localField);
-            requests.clear();
-            var mixed = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                    .content(JSON.writeValueAsBytes(editor))).andReturn().getResponse().getContentAsByteArray());
-            terminal(mvc, start(mvc, mixed, "Calculate the amount"));
-            var prompt = requests.getFirst().at("/messages/0/content").asText();
-            if (prompt.contains("settled locally") != localField || prompt.contains("source paid") == localField
-                    || prompt.contains("one row per invoice") == localField || prompt.contains("one row per payment") != localField)
-                throw new AssertionError("Table and field semantic confirmations must resolve independently");
-            mvc.perform(delete("/ai/conversations/" + mixed.path("sessionId").asText()));
+        for (boolean localTable : List.of(true, false)) {
+            for (boolean localField : List.of(true, false)) {
+                var draft = editor.deepCopy();
+                var draftTable = (com.fasterxml.jackson.databind.node.ObjectNode) draft.at("/calcField/dataset/union/0/currentDs");
+                var draftField = (com.fasterxml.jackson.databind.node.ObjectNode) draft.at("/calcField/dataset/allFields/0");
+                draftTable.put("semanticConfirmed", false);
+                draftField.put("semanticConfirmed", false);
+                if (!localTable) draftTable.remove("semanticGrain");
+                if (!localField) draftField.remove(List.of("semanticBusinessName", "semanticDescription",
+                        "semanticAliases", "semanticValueReferences"));
+                requests.clear();
+                var mixed = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                        .content(JSON.writeValueAsBytes(draft))).andReturn().getResponse().getContentAsByteArray());
+                terminal(mvc, start(mvc, mixed, "Calculate the amount"));
+                var prompt = requests.getFirst().at("/messages/0/content").asText();
+                if (prompt.contains("Invoiced total") != localField || prompt.contains("warehouse cents") == localField
+                        || prompt.contains("settled locally") != localField || prompt.contains("source paid") == localField)
+                    throw new AssertionError("Incorrect field meaning for localTable=" + localTable + ", localField=" + localField);
+                if (prompt.contains("one row per invoice") != localTable || prompt.contains("one row per payment") == localTable
+                        || prompt.contains("source table") == localTable)
+                    throw new AssertionError("Incorrect table meaning for localTable=" + localTable + ", localField=" + localField);
+                mvc.perform(delete("/ai/conversations/" + mixed.path("sessionId").asText()));
+            }
         }
         System.out.println("PASS calculated-field clarification, dataset semantic priority, independent source fallback, parameters and units");
     }
@@ -1121,25 +1313,76 @@ final class CalcFieldRegression {
         }
     }
 
-    private void verifyRejectedFunction(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening) throws Exception {
+    private void verifyManualFunction(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening) throws Exception {
         requests.clear();
-        mode.set("calc-rejected-function");
+        mode.set("calc-manual-function");
+        int previousPreviews = previews.get();
         var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(opening))
                 .andReturn().getResponse().getContentAsByteArray());
         try {
-            var page = terminal(mvc, start(mvc, session, "Format the price as a year"));
+            String run = start(mvc, session, "Format the price as a year");
+            var page = terminal(mvc, run);
             var candidate = page.at("/result/calcField");
             var messages = requests.get(1).path("messages");
-            var correction = JSON.readTree(messages.get(messages.size() - 1).path("content").asText());
+            var feedback = JSON.readTree(messages.get(messages.size() - 1).path("content").asText());
             var events = page.path("events").findValuesAsText("result");
-            if (!"unsupported_formula_function".equals(correction.path("code").asText())
-                    || !"DATE_FORMAT".equals(correction.path("function").asText())
-                    || !"DATE_FORMAT".equals(candidate.path("function").asText())
-                    || events.stream().noneMatch(value -> value.contains("unsupported_formula_function") && value.contains("DATE_FORMAT")))
-                throw new AssertionError("The validation step, correction and editor must identify DATE_FORMAT: " + correction + ", " + candidate);
+            if (!"MANUAL_VALIDATION_REQUIRED".equals(feedback.path("status").asText())
+                    || !"MANUAL_VALIDATION_REQUIRED".equals(candidate.path("validation").asText())
+                    || !MANUAL_FORMULA.equals(candidate.path("expression").asText())
+                    || !MANUAL_FORMULA.replace("[Price]", "[102]").equals(candidate.path("boundExpression").asText())
+                    || events.stream().noneMatch(value -> value.contains("MANUAL_VALIDATION_REQUIRED") && value.contains("DATE_FORMAT"))
+                    || previews.get() != previousPreviews)
+                throw new AssertionError("Unrecognized DATE_FORMAT must remain an unapplied preview without a provider call: " + page);
+            assertPrivateBindingAbsent(requests);
+            byte[] apply = JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
+                    "draftVersion", session.path("draftVersion").asText()));
+            var checked = JSON.readTree(mvc.perform(post(run + "/check-application").contentType(MediaType.APPLICATION_JSON)
+                    .content(apply)).andReturn().getResponse().getContentAsByteArray());
+            if (!candidate.equals(checked.path("calcField")) || previews.get() != previousPreviews)
+                throw new AssertionError("The formula must be available to apply to the draft for manual validation");
+            for (String invalid : List.of("missing", "incomplete")) {
+                requests.clear();
+                mode.set("calc-manual-function-" + invalid);
+                var unusable = terminal(mvc, start(mvc, session, "Correct the formula")).at("/result/calcField");
+                if (!"INVALID".equals(unusable.path("validation").asText())
+                        || !"invalid_formula".equals(unusable.path("reason").asText())
+                        || unusable.hasNonNull("boundExpression") || previews.get() != previousPreviews)
+                    throw new AssertionError("Invalid references and malformed calls cannot be applied: " + unusable);
+            }
         } finally {
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
             requests.clear();
+        }
+    }
+
+    private void verifyDateTimeFormats(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening) throws Exception {
+        String input = opening.replace("\"Price\"", "\"created_at\"").replace("\"preserveType\":true", "\"preserveType\":false")
+                .replace("\"deType\":2,\"extField\":0", "\"deType\":1,\"extField\":0");
+        connector = "pg";
+        try {
+            for (var example : DATE_TIME_FORMATS.entrySet()) {
+                requests.clear();
+                previewMode = example.getKey();
+                mode.set(previewMode);
+                var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(input))
+                        .andReturn().getResponse().getContentAsByteArray());
+                try {
+                    var page = terminal(mvc, start(mvc, session, "Format created_at as text"));
+                    var candidate = page.at("/result/calcField");
+                    if (!"DETAIL_PASS".equals(candidate.path("validation").asText())
+                            || !example.getValue().equals(candidate.path("expression").asText())
+                            || !example.getValue().replace("[created_at]", "[102]").equals(candidate.path("boundExpression").asText())
+                            || requests.size() != 2)
+                        throw new AssertionError("The date and time formula must pass shared preview: " + page);
+                    assertPrivateBindingAbsent(requests);
+                } finally {
+                    mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+                    requests.clear();
+                }
+            }
+        } finally {
+            connector = "mysql";
+            previewMode = "";
         }
     }
 
@@ -1231,7 +1474,7 @@ final class CalcFieldRegression {
         ((com.fasterxml.jackson.databind.node.ObjectNode) noTables.at("/calcField/dataset")).putArray("union");
         expectManualValidation(mvc, noTables.toString(), "calc_canvas_manual");
         if (!requests.isEmpty()) throw new AssertionError("Unsupported editor scope reached the model");
-        verifyModelOnlyDialect(mvc, mode, requests, opening);
+        verifyPreviewWithoutDialectGuide(mvc, mode, requests, opening);
         record Example(String source, boolean cross, String dialect) {}
         for (var example : List.of(new Example("mysql", false, "mysql"), new Example("mysql", true, "calcite"),
                 new Example("API", false, "mysql"), new Example("orders-plugin", false, "calcite"),
@@ -1253,7 +1496,7 @@ final class CalcFieldRegression {
             String expected = extract ? "EXTRACT(MONTH FROM [Order date])" : "MONTH([Order date])";
             if (!"DETAIL_PASS".equals(candidate.path("validation").asText()) || !expected.equals(candidate.path("expression").asText())
                     || requests.size() != 4) throw new AssertionError("dialect correction " + candidate + " sends=" + requests.size());
-            String cause = "pg".equals(connector) ? "formula_execution_failed" : "unsupported_formula_function";
+            String cause = "pg".equals(connector) ? "formula_execution_failed" : "invalid_formula";
             if (!requests.get(2).toString().contains(cause))
                 throw new AssertionError("Wrong reason for the rejected candidate: " + requests.get(2));
             String system = requests.getFirst().at("/messages/0/content").asText();
@@ -1315,6 +1558,32 @@ final class CalcFieldRegression {
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
         }
         pluginDate = PLUGIN_DATE;
+        previewMode = "calc-provider-month";
+        mode.set(previewMode);
+        ordersPlugin.setAiSqlBaseDialect("pg");
+        for (String type : List.of("orders-plugin", "pg")) {
+            requests.clear();
+            connector = type;
+            boolean postgres = "pg".equals(type);
+            var editor = (com.fasterxml.jackson.databind.node.ObjectNode) JSON.readTree(opening.replace("Price", "Order date"));
+            ((com.fasterxml.jackson.databind.node.ArrayNode) editor.at("/calcField/dataset/allFields")).addObject()
+                    .put("id", "302").put("name", "Previous month").put("deType", 2).put("extField", 2)
+                    .put("checked", true).put("originName", postgres ? "EXTRACT(MONTH FROM [102])" : "MONTH([102])");
+            var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                    .content(JSON.writeValueAsBytes(editor))).andReturn().getResponse().getContentAsByteArray());
+            try {
+                var path = start(mvc, session, "Add the two months");
+                var field = terminal(mvc, path).at("/result/calcField");
+                String expected = postgres ? "INVALID" : "DETAIL_PASS";
+                boolean providerVerdict = postgres
+                        ? "formula_execution_failed".equals(field.path("reason").asText()) && !field.hasNonNull("boundExpression")
+                        : "MONTH([102]) + [302]".equals(field.path("boundExpression").asText());
+                if (!expected.equals(field.path("validation").asText()) || !providerVerdict)
+                    throw new AssertionError(type + " Provider verdict must determine whether the formula can be applied: " + field);
+            } finally {
+                mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            }
+        }
         connector = "pg";
         for (var example : Map.of("42501", "preview_permission_denied", "08001", "preview_connection_failed",
                 "28000", "preview_authentication_failed", "28P01", "preview_authentication_failed",
@@ -1337,43 +1606,56 @@ final class CalcFieldRegression {
         previewMode = "";
     }
 
-    private void verifyModelOnlyDialect(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening) throws Exception {
+    private void verifyPreviewWithoutDialectGuide(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening) throws Exception {
         connector = "orders-plugin";
         ordersPlugin.setAiSqlBaseDialect(null);
-        mode.set("calc-legacy");
-        String input = opening.replace("Price", "Order date");
-        int previousPreviews = previews.get();
+        previewMode = "calc-legacy";
+        mode.set(previewMode);
+        String input = opening.replace("Price", "Order date").replace("\"deType\":2,\"extField\":0", "\"deType\":1,\"extField\":0");
+        int previousPreviews = legacyPreviews.get();
         var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(input))
                 .andReturn().getResponse().getContentAsByteArray());
-        String run = start(mvc, session, "Draft the month of the order date");
-        var candidate = terminal(mvc, run).at("/result/calcField");
-        if (!"MANUAL_VALIDATION_REQUIRED".equals(candidate.path("validation").asText())
-                || !"EXTRACT(MONTH FROM [102])".equals(candidate.path("boundExpression").asText())
-                || !requests.getFirst().at("/messages/0/content").asText().contains("\"dialectReferenceAvailable\":false"))
-            throw new AssertionError("Expected a bound plugin draft awaiting manual validation: " + candidate);
-        assertPrivateBindingAbsent(requests);
-        byte[] apply = JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
-                "draftVersion", session.path("draftVersion").asText()));
-        var checked = JSON.readTree(mvc.perform(post(run + "/check-application").contentType(MediaType.APPLICATION_JSON)
-                .content(apply)).andReturn().getResponse().getContentAsByteArray());
-        if (!candidate.equals(checked.path("calcField"))) throw new AssertionError("Unverified plugin draft could not be applied");
-        writable.set(false);
         try {
-            mvc.perform(post(run + "/check-application").contentType(MediaType.APPLICATION_JSON).content(apply));
-            throw new AssertionError("Revoked dataset access allowed application of a manual draft");
-        } catch (jakarta.servlet.ServletException revoked) {
-            if (!(revoked.getCause() instanceof AiErrors.Failure failure) || !"forbidden".equals(failure.safeCode())) throw revoked;
-        } finally { writable.set(true); }
+            String run = start(mvc, session, "Calculate the month of the order date");
+            var candidate = terminal(mvc, run).at("/result/calcField");
+            if (!"DETAIL_PASS".equals(candidate.path("validation").asText())
+                    || !"EXTRACT(MONTH FROM [102])".equals(candidate.path("boundExpression").asText())
+                    || legacyPreviews.get() != previousPreviews + 3 || requests.size() != 3
+                    || !requests.getFirst().at("/messages/0/content").asText().contains("\"dialectReferenceAvailable\":false")
+                    || !requests.get(1).toString().contains("formula_execution_failed")
+                    || requests.toString().contains("private-driver-value"))
+                throw new AssertionError("Expected preview, baseline and correction without a dialect guide: " + candidate);
+            assertPrivateBindingAbsent(requests);
+            byte[] apply = JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
+                    "draftVersion", session.path("draftVersion").asText()));
+            var checked = JSON.readTree(mvc.perform(post(run + "/check-application").contentType(MediaType.APPLICATION_JSON)
+                    .content(apply)).andReturn().getResponse().getContentAsByteArray());
+            if (!candidate.equals(checked.path("calcField"))) throw new AssertionError("Validated plugin formula could not be applied");
+            writable.set(false);
+            try {
+                mvc.perform(post(run + "/check-application").contentType(MediaType.APPLICATION_JSON).content(apply));
+                throw new AssertionError("Revoked dataset access allowed application of the plugin formula");
+            } catch (jakarta.servlet.ServletException revoked) {
+                if (!(revoked.getCause() instanceof AiErrors.Failure failure) || !"forbidden".equals(failure.safeCode())) throw revoked;
+            } finally { writable.set(true); }
+        } finally {
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+        }
 
         requests.clear();
         mode.set("calc-invalid");
+        previousPreviews = legacyPreviews.get();
         session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(input))
                 .andReturn().getResponse().getContentAsByteArray());
-        candidate = terminal(mvc, start(mvc, session, "Use a missing field")).at("/result/calcField");
-        if (!"INVALID".equals(candidate.path("validation").asText()) || candidate.hasNonNull("boundExpression"))
-            throw new AssertionError("An unavailable reference became an applicable plugin draft");
-        if (previews.get() != previousPreviews) throw new AssertionError("Unadapted plugin received an automatic formula preview");
-        mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+        try {
+            var candidate = terminal(mvc, start(mvc, session, "Use a missing field")).at("/result/calcField");
+            if (!"INVALID".equals(candidate.path("validation").asText()) || candidate.hasNonNull("boundExpression")
+                    || legacyPreviews.get() != previousPreviews)
+                throw new AssertionError("An unavailable reference reached plugin preview");
+        } finally {
+            previewMode = "";
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+        }
     }
 
     private static void expectManualValidation(MockMvc mvc, String opening, String code) throws Exception {
@@ -1388,11 +1670,15 @@ final class CalcFieldRegression {
     }
 
     private static void expectDenied(MockMvc mvc, String opening) throws Exception {
+        expectDenied(mvc, opening, null);
+    }
+
+    private static void expectDenied(MockMvc mvc, String opening, String code) throws Exception {
         try {
             if (mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(opening))
-                    .andReturn().getResponse().getStatus() < 400) throw new AssertionError("unwritable dataset accepted");
+                    .andReturn().getResponse().getStatus() < 400 || code != null) throw new AssertionError("Expected rejection: " + code);
         } catch (jakarta.servlet.ServletException rejected) {
-            if (!(rejected.getCause() instanceof AiErrors.Failure)) throw rejected;
+            if (!(rejected.getCause() instanceof AiErrors.Failure failure) || code != null && !code.equals(failure.safeCode())) throw rejected;
         }
     }
 }

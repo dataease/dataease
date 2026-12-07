@@ -81,7 +81,7 @@ import {
   saveDatasetTree,
   barInfoApi
 } from '@/api/dataset'
-import type { Table } from '@/api/dataset'
+import type { SqlOutputEvidence, Table } from '@/api/dataset'
 import DatasetSemanticEditor from '@/views/visualized/data/dataset/form/DatasetSemanticEditor.vue'
 import DatasetUnion from '@/views/visualized/data/dataset/form/DatasetUnion.vue'
 import DatasetTableDetails from '@/views/visualized/data/dataset/form/DatasetTableDetails.vue'
@@ -135,12 +135,14 @@ const calcEditorMinimum = 300 + 2 * (214 + 12)
 const readCalcDraft = (): AiCalcFieldDraft => {
   const field = calcEdit.value!.draftField()
   const union = []
-  dfsNodeList(union, canvasNodes.value)
+  const sqlOutputEvidence: Record<string, SqlOutputEvidence> = {}
+  dfsNodeList(union, canvasNodes.value, sqlOutputEvidence)
   const fields = allfields.value.filter(item => item.id !== field.id)
   const pid = appStore.getIsDataEaseBi ? embeddedStore.datasetPid : route.query.pid || nodeInfo.pid
   return cloneDeep({
     fieldId: String(field.id),
     preserveType: calcEdit.value.preserveType,
+    sqlOutputEvidence: Object.keys(sqlOutputEvidence).length ? sqlOutputEvidence : undefined,
     dataset: {
       id: nodeInfo.id || null,
       pid: String(pid || '0'),
@@ -164,6 +166,8 @@ const nodeDetails = ref<InstanceType<typeof DatasetNodeDetails>>()
 const canvasNodes = computed<DatasetNode[]>(() => datasetDrag.value?.getNodeList() || [])
 const applyNodeFields = (node: DatasetNode, fields: DatasetField[]) =>
   datasetDrag.value.applyNodeFields(node, fields)
+const rememberSqlOutputFields = (nodeId: string, evidence?: SqlOutputEvidence | null) =>
+  datasetDrag.value.rememberSqlOutputFields(nodeId, evidence)
 const selectCanvasNode = (id: string) => nodeDetails.value?.selectNode(id)
 const activateCanvasNode = (id: string) => datasetDrag.value?.setActiveNode(id)
 const handleNodeCommand = (node: DatasetNode, command: string) =>
@@ -1790,11 +1794,11 @@ const datasetPreview = () => {
     })
 }
 
-const dfsNodeList = (arr, list) => {
+const dfsNodeList = (arr, list, sqlOutputEvidence?: Record<string, SqlOutputEvidence>) => {
   list.forEach(ele => {
     const childrenDs = []
     if (ele.children?.length) {
-      dfsNodeList(childrenDs, ele.children)
+      dfsNodeList(childrenDs, ele.children, sqlOutputEvidence)
     }
     const {
       tableName,
@@ -1807,6 +1811,10 @@ const dfsNodeList = (arr, list) => {
       currentDsFields,
       sqlVariableDetails
     } = ele
+    if (sqlOutputEvidence && type === 'sql') {
+      const evidence = datasetDrag.value.getSqlOutputEvidence(id)
+      if (evidence) sqlOutputEvidence[id] = evidence
+    }
     arr.push({
       currentDs: {
         semanticDescription: ele.semanticDescription,
@@ -1987,23 +1995,22 @@ const handleClick = () => {
   })
 }
 
-const sourceChange = val => {
-  if (val) return
-  if (crossDatasources.value) {
-    isCross.value = !val
-    ElMessageBox.confirm(t('common.source_tips'), {
-      confirmButtonText: t('dataset.confirm'),
-      cancelButtonText: t('common.cancel'),
-      showCancelButton: true,
-      confirmButtonType: 'primary',
-      type: 'warning',
-      autofocus: false,
-      showClose: false
-    }).then(() => {
-      isCross.value = val
-    })
-  }
+const confirmExecutionMode = (isCrossMode: boolean) => {
+  if (isCrossMode || !crossDatasources.value) return true
+  return ElMessageBox.confirm(t('common.source_tips'), {
+    confirmButtonText: t('dataset.confirm'),
+    cancelButtonText: t('common.cancel'),
+    showCancelButton: true,
+    confirmButtonType: 'primary',
+    type: 'warning',
+    autofocus: false,
+    showClose: false
+  }).then(
+    () => true,
+    () => false
+  )
 }
+provide('confirmDatasetExecutionMode', confirmExecutionMode)
 
 const finish = res => {
   const { id, pid, name } = res
@@ -2170,7 +2177,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
             style="margin-bottom: 16px"
             v-model="isCross"
             v-if="!singleValData"
-            @change="sourceChange"
+            :before-change="() => confirmExecutionMode(!isCross)"
             :active-text="$t('common.cross_source')"
             :inactive-text="$t('common.single_source')"
           />
@@ -2342,6 +2349,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
           <span v-show="!expandedPanel" class="drag" @mousedown="mousedownDragH" />
           <dataset-node-details
             @semantic-change="updateNodeSemantic"
+            @sql-output-fields="rememberSqlOutputFields"
             ref="nodeDetails"
             :nodes="canvasNodes"
             :is-cross="isCross"

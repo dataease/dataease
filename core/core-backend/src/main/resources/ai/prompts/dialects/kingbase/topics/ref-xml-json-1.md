@@ -1,6 +1,10 @@
 # XML 与 JSON · APPENDCHILDXML 至 JSON_ARRAY_ELEMENTS_TEXT
 
-> 在 KingbaseES V8 查 XML 与 JSON 的参数、写法或返回结果时读。
+> 按 KingbaseES V8 手册判断 JSONB 缺键、提取嵌套属性、展开对象或数组，或查 KingbaseES 的 XML 构造函数时读。
+
+SQL 编辑器和计算字段助手均先选 PostgreSQL 写法，包括已知为其他兼容模式的实例。
+若符号形式报错，先试同义 PostgreSQL 函数。确实无法表达需求时，再核实当前产品版本和模式支持的专用写法。
+计算字段只接受公式目录允许的表达式；需要展开对象、读取 JSON 路径时，可在数据集 SQL 中先产生明细列。
 
 ### APPENDCHILDXML
 
@@ -96,7 +100,7 @@
 
 `jsonb_each_text(jsonb)`
 
-返回text。
+每个顶层对象成员产生一条键值行，key 和 value 两列都是 text。
 
 示例 `SELECT * FROM jsonb_each_text('{"a":"foo", "b":"bar"}')`
 
@@ -108,7 +112,9 @@
 
 ### JSONB_EXTRACT_PATH_TEXT
 
-`jsonb_extract_path(from_json jsonb, VARIADIC path_elems text[])`
+`jsonb_extract_path_text(from_json jsonb, VARIADIC path_elems text[])`
+
+{{shared:pg/json-path}}
 
 示例 `SELECT jsonb_extract_path_text('{"f2":{"f3":1},"f4":{"f5":99,"f6":"foo"}}','f4', 'f6')`
 
@@ -146,7 +152,7 @@
 
 ### JSONB_PATH_QUERY
 
-`jsonb_path_query(targetjsonb, path jsonpath [, vars jsonb [, silent bool]])`
+`jsonb_path_query(target jsonb, path jsonpath [, vars jsonb [, silent bool]])`
 
 ### JSONB_PATH_QUERY_ARRAY
 
@@ -154,7 +160,7 @@
 
 ### JSONB_PATH_QUERY_FIRST
 
-`jsonb_path_query_first(targetjsonb, path jsonpath [, vars jsonb [, silent bool]])`
+`jsonb_path_query_first(target jsonb, path jsonpath [, vars jsonb [, silent bool]])`
 
 ### JSONB_POPULATE_RECORD
 
@@ -194,13 +200,13 @@
 
 ### JSONB_TO_RECORDSET
 
-`jsonb_to_recordset(json)`
+`jsonb_to_recordset(jsonb)` → setof record。用列定义指定输出字段的名称和 SQL 类型。
 
 示例 `SELECT * FROM jsonb_to_recordset ('[{"a":1,"b":"foo"},{"a":"2","c":"bar"}]')AS x(a int, b text)`
 
 ### JSONB_TYPEOF
 
-`jsonb_typeof(json)`
+`jsonb_typeof(jsonb)`
 
 示例 `SELECT jsonb_typeof('-123.4')`
 

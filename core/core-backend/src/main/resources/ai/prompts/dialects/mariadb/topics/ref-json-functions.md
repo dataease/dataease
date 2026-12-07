@@ -1,6 +1,6 @@
 # JSON Functions · JSONPath Expressions 至 JSON_VALUE
 
-> 在 MariaDB 13.0.2 查 JSON Functions 的参数、写法或返回结果时读。
+> 在 MariaDB 13.0.2 构造 JSON、区分缺键与 JSON null、查标量、对象或数组的路径时读。
 
 ### JSONPath Expressions
 
@@ -62,7 +62,9 @@
 
 ### JSON_EXISTS
 
-`Description -----------`
+`JSON_EXISTS(json_doc, path)`
+
+命中路径返回 1，即使该值为 JSON null。缺键返回 0，输入文档为 SQL NULL 时返回 SQL NULL。
 
 该示例返回 `1`。
 
@@ -120,7 +122,8 @@
 
 `JSON_OBJECTAGG(key, value)`
 
-示例 `select * from t1`
+示例 `SELECT JSON_OBJECTAGG(k,v) FROM (SELECT 'qty' AS k,2 AS v) AS items`，
+结果为含 `"qty":2` 的对象。
 
 ### JSON_OBJECT_FILTER_KEYS
 
@@ -176,7 +179,7 @@ JSON_DETAILED(document) 的别名，用于格式化 JSON 文本；不改变 JSON
 
 `JSON_SCHEMA_VALID(schema, json);`
 
-示例 `SELECT * FROM obj_table`
+示例 `SELECT JSON_SCHEMA_VALID('{"type":"array"}','[2]')` 返回 1。
 
 ### JSON_SEARCH
 

@@ -8,6 +8,8 @@ import io.dataease.extensions.datasource.utils.SqlUtil;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import java.nio.charset.StandardCharsets;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
+import io.dataease.ai.tool.datasource.SqlOutputFieldProof;
+import io.dataease.api.dataset.dto.SqlOutputFields;
 import io.dataease.api.dataset.union.*;
 import io.dataease.extensions.datasource.dto.*;
 import java.util.*;
@@ -17,20 +19,24 @@ final class CalcFieldCanvas {
     static final ObjectMapper JSON = new ObjectMapper();
     final Map<Long, CalcFieldAccess.Column> columns = new HashMap<>();
     final Map<Long, DatasetTableFieldDTO> physical = new HashMap<>();
+    private final Map<Long, SqlOutputFields.Column> sqlOutputColumns = new HashMap<>();
     final Map<Long, DatasetTableDTO> tables = new LinkedHashMap<>();
     final Map<Long, AiDatasourceTools.TableFields> physicalTables = new HashMap<>();
     private final AiSqlStaticValidator sqlValidator;
     private final String dialect;
     private final AiDatasourceTools metadata;
+    private final SqlOutputFieldProof sqlOutputProof;
     boolean hasDraftSql;
+    boolean requiresManualValidation;
     private final AiDatasourceTools.Scope scope;
     private final boolean directElasticsearch;
     final Map<String, AiDatasourceTools.Scope> sources = new LinkedHashMap<>();
     private final Set<String> importedSources = new HashSet<>();
 
     CalcFieldCanvas(AiDatasourceTools metadata, AiDatasourceTools.Datasource resource, boolean isCross,
-                    AiSqlStaticValidator sqlValidator, String dialect) {
+                    AiSqlStaticValidator sqlValidator, String dialect, SqlOutputFieldProof sqlOutputProof) {
         this.metadata = metadata;
+        this.sqlOutputProof = sqlOutputProof;
         this.sqlValidator = sqlValidator;
         this.scope = registerSource(resource, isCross);
         this.directElasticsearch = !isCross && "es".equalsIgnoreCase(resource.type());
@@ -50,17 +56,17 @@ final class CalcFieldCanvas {
         if (node.getChildrenDs() != null) node.getChildrenDs().forEach(this::indexSaved);
     }
 
-    void rebuild(DatasetGroupInfoDTO draft, DatasetGroupInfoDTO saved) {
+    void rebuild(DatasetGroupInfoDTO draft, DatasetGroupInfoDTO saved, Map<Long, SqlOutputFields.Evidence> sqlOutputEvidence) {
         if (saved != null) saved.getUnion().forEach(this::indexSaved);
         if (draft.getUnion() == null || draft.getUnion().size() != 1) throw AiErrors.error("calc_canvas_manual");
-        node(draft.getUnion().getFirst(), null, 0);
+        node(draft.getUnion().getFirst(), null, 0, sqlOutputEvidence == null ? Collections.emptyMap() : sqlOutputEvidence);
         draft.setSortFields(null);
     }
 
-    private void node(UnionDTO node, Map<Long, DatasetTableFieldDTO> parent, int depth) {
+    private void node(UnionDTO node, Map<Long, DatasetTableFieldDTO> parent, int depth, Map<Long, SqlOutputFields.Evidence> sqlOutputEvidence) {
         if (node == null || depth > 8 || tables.size() >= 16) throw AiErrors.error("input_limit");
         var table = node.getCurrentDs();
-        if (table == null) throw AiErrors.error("invalid");
+        if (table == null || table.getId() == null) throw AiErrors.error("invalid");
         boolean sql = "sql".equalsIgnoreCase(table.getType());
         boolean db = "db".equalsIgnoreCase(table.getType());
         // EsProvider lists physical indices as "es". Native ES SQL supports a single index pattern.
@@ -76,6 +82,7 @@ final class CalcFieldCanvas {
         String name = table.getTableName();
         Set<String> allowed = new HashSet<>();
         Map<Long,String> savedColumns = new HashMap<>();
+        Map<String, SqlOutputFields.Column> verifiedOutput = Map.of();
         if (sql) {
             var stored = savedSql.get(table.getId());
             try {
@@ -93,16 +100,25 @@ final class CalcFieldCanvas {
                     table.setTableName(name);
                     for (var field : stored.getCurrentDsFields()) savedColumns.put(field.getId(), field.getOriginName());
                 } else {
-                    if (table.getSqlVariableDetails() != null && !table.getSqlVariableDetails().isBlank()
-                            && !"[]".equals(table.getSqlVariableDetails().trim())) throw AiErrors.error("calc_sql_manual");
-                    var projection = sqlValidator.columnProjection(query, dialect, physicalTable -> metadata.fields(source, physicalTable, true)
-                            .fields().stream().map(AiDatasourceTools.Field::name).toList(), System.currentTimeMillis() + 10_000);
-                    if (projection == null) throw AiErrors.error("calc_sql_manual");
                     hasDraftSql = true;
-                    allowed.addAll(projection.outputs());
-                    table.setSqlVariableDetails(null);
-                    table.setInfo(JSON.writeValueAsString(Map.of("table", info.path("table").asText(), "sql",
-                            Base64.getEncoder().encodeToString(projection.sql().getBytes(StandardCharsets.UTF_8)))));
+                    var params = table.getSqlVariableDetails();
+                    boolean hasParams = params != null && !params.isBlank() && !"[]".equals(params.trim());
+                    var projection = hasParams ? null : sqlValidator.columnProjection(query, dialect,
+                            physicalTable -> metadata.hasPhysicalTable(source, physicalTable)
+                                    ? metadata.fields(source, physicalTable, true).fields().stream()
+                                            .map(AiDatasourceTools.Field::name).toList()
+                                    : null, System.currentTimeMillis() + 10_000);
+                    if (projection == null) {
+                        verifiedOutput = sqlOutputProof.verify(table, scope.isCross(), metadata.authorize(source),
+                                sqlOutputEvidence.get(table.getId()));
+                        allowed.addAll(verifiedOutput.keySet());
+                        requiresManualValidation = true;
+                    } else {
+                        allowed.addAll(projection.outputs());
+                        table.setSqlVariableDetails(null);
+                        table.setInfo(JSON.writeValueAsString(Map.of("table", info.path("table").asText(), "sql",
+                                Base64.getEncoder().encodeToString(projection.sql().getBytes(StandardCharsets.UTF_8)))));
+                    }
                 }
             } catch (java.io.IOException | IllegalArgumentException invalid) { throw AiErrors.error("calc_sql_manual"); }
         } else {
@@ -118,21 +134,25 @@ final class CalcFieldCanvas {
             physicalTables.put(table.getId(), structure);
             for (var field : structure.fields()) allowed.add(field.name());
         }
-        if (table.getId() == null || name == null || tables.putIfAbsent(table.getId(), table) != null) throw AiErrors.error("invalid");
+        if (name == null || tables.putIfAbsent(table.getId(), table) != null) throw AiErrors.error("invalid");
         var local = new LinkedHashMap<Long, DatasetTableFieldDTO>();
         var fields = node.getCurrentDsFields();
         if (fields == null || fields.isEmpty() || fields.size() > 256) throw AiErrors.error("invalid");
         for (var f : fields) {
             if (f == null || f.getId() == null || !Objects.equals(f.getExtField(), 0)
-                    || !(allowed.contains(f.getOriginName()) || Objects.equals(savedColumns.get(f.getId()), f.getOriginName()))
                     || !nodeIdentifier(f.getOriginName(), index, imported)
                     || !Objects.equals(table.getId(), f.getDatasetTableId())
                     || (f.getDatasourceId() != null && !Objects.equals(table.getDatasourceId(), f.getDatasourceId()))
                     || f.getChecked() == null || physical.putIfAbsent(f.getId(), f) != null) throw AiErrors.error("invalid");
+            if (!allowed.contains(f.getOriginName()) && !Objects.equals(savedColumns.get(f.getId()), f.getOriginName()))
+                throw AiErrors.error(verifiedOutput.isEmpty() ? "invalid" : "calc_sql_manual");
             // Saved output columns may inherit the datasource from their canvas node.
             f.setDatasourceId(table.getDatasourceId());
             columns.put(f.getId(), new CalcFieldAccess.Column(table.getDatasourceId(), name, table.getId(), f.getOriginName()));
             local.put(f.getId(), f);
+            var output = verifiedOutput.get(f.getOriginName());
+            if (output != null) sqlOutputColumns.put(f.getId(), output);
+            restoreOutputType(f);
             clearAliases(f);
         }
         if (parent != null) {
@@ -150,7 +170,15 @@ final class CalcFieldCanvas {
             }
         }
         if (node.getChildrenDs() == null) node.setChildrenDs(List.of());
-        for (var child : node.getChildrenDs()) node(child, local, depth + 1);
+        for (var child : node.getChildrenDs()) node(child, local, depth + 1, sqlOutputEvidence);
+    }
+
+    void restoreOutputType(DatasetTableFieldDTO field) {
+        var output = sqlOutputColumns.get(field.getId());
+        if (output != null) {
+            field.setType(output.type());
+            field.setDeExtractType(output.extractedType());
+        }
     }
 
     static void clearAliases(DatasetTableFieldDTO f) {

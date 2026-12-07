@@ -25,16 +25,10 @@ public interface DatasourceRelationApi {
 
     @DePermit({"#p0+':manage'"})
     @PostMapping("/{datasourceId}/relation")
-    @Operation(summary = "保存并确认表关联")
+    @Operation(summary = "保存表关联")
     void saveRelation(@PathVariable("datasourceId") Long datasourceId, @RequestBody Relation relation);
 
-    @DePermit({"#p0+':manage'"})
-    @PostMapping("/{datasourceId}/relation/{id}/confirmation")
-    @Operation(summary = "更新表关联确认状态")
-    void setConfirmed(@PathVariable("datasourceId") Long datasourceId, @PathVariable("id") Long id,
-                      @RequestBody Confirmation confirmation);
 
-    record Confirmation(boolean confirmed) {}
 
     @DePermit({"#p0+':manage'"})
     @DeleteMapping("/{datasourceId}/relation/{id}")
@@ -64,8 +58,15 @@ public interface DatasourceRelationApi {
             @Schema(description = "关联的业务说明") String description,
             @Schema(description = "是否已确认") boolean confirmed,
             @Schema(description = "关联引用的物理表和字段是否有效") boolean valid,
-            @Schema(description = "最近一次校验发现的缺失表或字段") List<MissingReference> missingReferences
-    ) {}
+            @Schema(description = "最近一次校验发现的缺失表或字段") List<MissingReference> missingReferences,
+            @Schema(description = "最近更新时间，Unix 毫秒时间戳") Long updateTime
+    ) {
+        public Relation(Long id, String name, String leftTable, String rightTable, List<Condition> conditions,
+                        Cardinality cardinality, JoinType joinType, String description, boolean confirmed,
+                        boolean valid, List<MissingReference> missingReferences) {
+            this(id, name, leftTable, rightTable, conditions, cardinality, joinType, description, confirmed, valid, missingReferences, null);
+        }
+    }
 
     @Schema(description = "关联引用的缺失表或字段")
     record MissingReference(
