@@ -144,12 +144,13 @@ function page(
       '@/websocket/conversation': conversation,
       '@/config/axios/error': errors
     },
-    { window: timers, AbortController }
+    { window: timers, AbortController, Date: timers.Date ?? Date }
   )
   return {
     editor: delivery.createEditorConnection,
     submit: delivery.submitEditorExecution,
     followAnswer: delivery.followConversationSocket,
+    recoverAnswer: delivery.followConversation,
     api,
     requests,
     bodies,
@@ -450,9 +451,8 @@ test('closing cancels renewal and failed handshakes or changed users keep the re
     clearTimeout: timer => pending.delete(timer)
   }
   const retry = delay => {
-    assert.equal(pending.size, 1)
-    const [timer] = pending
-    assert.equal(timer.delay, delay)
+    const timer = [...pending].find(item => item.delay === delay)
+    assert.ok(timer)
     pending.delete(timer)
     timer.callback()
   }
@@ -479,8 +479,7 @@ test('closing cancels renewal and failed handshakes or changed users keep the re
   retry(2000)
   cache.set('user.token', 'next')
   tick()
-  assert.equal(pending.size, 1)
-  assert.equal([...pending][0].delay, 0)
+  assert.ok([...pending].some(timer => timer.delay === 0))
   sql.close()
   assert.equal(pending.size, 0)
 })
@@ -781,4 +780,231 @@ test('answer delivery orders text, ignores repeats and reads missing tools and t
       .map(url => [url.pathname, url.searchParams.get('after')]),
     [['/de2api/ai/conversations/s/executions/e/events', '2']]
   )
+})
+
+// Advance wall time independently of timers to exercise background tabs and delayed replies.
+async function disconnectedEditor(respond = () => ({ data: {} })) {
+  let now = 0
+  let next = 0
+  const timers = new Map()
+  const probes = [],
+    attempts = [],
+    changes = []
+  const { editor, sockets } = page(
+    'https://example.invalid/',
+    false,
+    undefined,
+    config => {
+      if (config.url.endsWith('/status')) probes.push({ time: now, ...config })
+      return respond(config)
+    },
+    {
+      Date: { now: () => now },
+      setTimeout(fn, ms) {
+        timers.set(++next, { at: now + ms, fn })
+        return next
+      },
+      clearTimeout: id => timers.delete(id)
+    }
+  )
+  const channel = editor(
+    (online, error) => changes.push(error?.messageKey ?? online),
+    () => changes.push('timeout')
+  )
+  const handshake = () => {
+    const client = sockets.at(-1).client
+    client.accept()
+    client.deliver('/app/ai/conversation/session', JSON.stringify({ subscription: 'key-' + now }))
+  }
+  const ready = channel.connect()
+  handshake()
+  await ready
+  await channel.bind({ sessionId: 'original', editorId: 'sql' })
+  const disconnect = () => sockets.at(-1).client.fail()
+  disconnect()
+  const advance = async (until, onAttempt = disconnect) => {
+    for (;;) {
+      const entry = [...timers].sort((a, b) => a[1].at - b[1].at)[0]
+      if (!entry || entry[1].at > until) break
+      const [id, { at, fn }] = entry
+      timers.delete(id)
+      now = Math.max(now, at)
+      const count = sockets.length
+      fn()
+      if (sockets.length !== count) {
+        attempts.push(now)
+        onAttempt()
+      }
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    now = until
+  }
+  return {
+    channel,
+    timers,
+    attempts,
+    changes,
+    probes,
+    advance,
+    handshake,
+    disconnect,
+    sockets,
+    sleepUntil: time => (now = time)
+  }
+}
+
+test('WebSocket failures slow down, probe the same editor at most five times and stop at five minutes', async () => {
+  const r = await disconnectedEditor(config => {
+    if (config.url.endsWith('/status') && r.probes.length % 2)
+      throw new errors.DataEaseError({ status: 502, headers: {} })
+    return { data: {} }
+  })
+  await r.advance(299999)
+  assert.deepEqual(
+    r.attempts.slice(0, 14),
+    [2000, 4000, 6000, 8000, 10000, 15000, 20000, 25000, 30000, 40000, 50000, 60000, 75000, 90000]
+  )
+  assert.deepEqual(
+    r.probes.map(p => p.time),
+    [5000, 60000, 120000, 180000, 240000]
+  )
+  for (const probe of r.probes) {
+    assert.equal(probe.url, '/ai/conversations/original/status')
+    assert.equal(probe.params.editorId, 'sql')
+    assert.equal(probe.params.de_ai_route, r.sockets[1].url.searchParams.get('de_ai_route'))
+  }
+  assert.equal(r.changes.at(-1), false)
+  await r.advance(300000)
+  assert.equal(r.changes.at(-1), 'timeout')
+  assert.equal(r.timers.size, 0)
+  assert.equal(await r.channel.connect(), false)
+})
+
+test('an authenticated end or denial stops recovery, a plain gateway 404 does not', async () => {
+  for (const [status, messageKey] of [
+    [404, 'i18n_ai_editor_ended'],
+    [403, 'i18n_ai_forbidden']
+  ]) {
+    const r = await disconnectedEditor(config => {
+      if (!config.url.endsWith('/status')) return { data: {} }
+      if (r.probes.length === 1) throw new errors.DataEaseError({ status: 404, headers: {} })
+      throw new errors.DataEaseError({ status, data: { messageKey }, headers: {} })
+    })
+    await r.advance(60000)
+    assert.equal(r.changes.at(-1), messageKey)
+    assert.equal(r.timers.size, 0)
+    assert.equal(await r.channel.connect(), false)
+  }
+})
+
+test('only a successful binding resets recovery and invalidates a late status response', async () => {
+  let rejectProbe
+  const r = await disconnectedEditor(config => {
+    if (config.url.endsWith('/status')) return new Promise((_, reject) => (rejectProbe = reject))
+    return { data: {} }
+  })
+  await r.advance(5000)
+  r.channel.wake()
+  r.handshake()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(r.changes.at(-1), true)
+  assert.equal(r.probes[0].signal.aborted, true)
+  rejectProbe(
+    new errors.DataEaseError({
+      status: 404,
+      data: { messageKey: 'i18n_ai_editor_ended' },
+      headers: {}
+    })
+  )
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(r.channel.subscription, 'key-5000')
+  r.disconnect()
+  await r.advance(300000)
+  assert.equal(r.changes.at(-1), false)
+  await r.advance(305000)
+  assert.equal(r.changes.at(-1), 'timeout')
+  assert.equal(r.timers.size, 0)
+})
+
+test('handshakes with failed bindings and successful answer reads do not renew the editor', async () => {
+  let first = true
+  const r = await disconnectedEditor(config => {
+    if (config.url.endsWith('/subscriptions') && !first)
+      throw new errors.DataEaseError({ status: 502, headers: {} })
+    first = false
+    return { data: {} }
+  })
+  await r.advance(4000, r.handshake)
+  r.channel.receivedEvents('original')
+  await r.advance(300000, r.handshake)
+  assert.deepEqual(
+    r.probes.map(p => p.time),
+    [60000, 120000, 180000, 240000]
+  )
+  assert.equal(r.changes.at(-1), 'timeout')
+  assert.equal(r.timers.size, 0)
+})
+
+test('a suspended tab checks the deadline before reconnecting or accepting a late binding', async () => {
+  for (const lateBind of [false, true]) {
+    let accept
+    const r = await disconnectedEditor(config => {
+      if (config.data.subscription !== 'key-0') return new Promise(resolve => (accept = resolve))
+      return { data: {} }
+    })
+    if (lateBind) await r.advance(2000, r.handshake)
+    const count = r.sockets.length
+    r.sleepUntil(310000)
+    if (lateBind) accept({ data: {} })
+    else r.channel.wake()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(r.changes.at(-1), 'timeout')
+    assert.equal(r.sockets.length, count)
+    assert.equal(r.channel.subscription, undefined)
+    assert.equal(r.timers.size, 0)
+  }
+})
+
+test('closing during a status check cancels it and prevents later recovery or timeout', async () => {
+  let rejectProbe
+  const r = await disconnectedEditor(config => {
+    if (config.url.endsWith('/status')) return new Promise((_, reject) => (rejectProbe = reject))
+    return { data: {} }
+  })
+  await r.advance(5000)
+  const changes = [...r.changes]
+  r.channel.close()
+  assert.equal(r.probes[0].signal.aborted, true)
+  rejectProbe(new errors.DataEaseError({ status: 403, headers: {} }))
+  await new Promise(resolve => setImmediate(resolve))
+  r.channel.wake()
+  assert.equal(r.timers.size, 0)
+  assert.deepEqual(r.changes, changes)
+})
+
+test('an offline editor can finish the answer by HTTP without opening another socket', async () => {
+  const result = { status: 'COMPLETED', cursor: 3, events: [] }
+  const { recoverAnswer, requests, sockets } = page(
+    'https://example.invalid/',
+    false,
+    undefined,
+    () => ({ data: result })
+  )
+  const updates = []
+  const done = await recoverAnswer({
+    session: { sessionId: 's' },
+    executionId: 'e',
+    signal: new AbortController().signal,
+    cursor: () => 2,
+    update: page => updates.push(page),
+    canSubscribe: () => false,
+    readFirst: false,
+    recovering: () => undefined,
+    terminalReadError: () => false
+  })
+  assert.equal(done, true)
+  assert.deepEqual(updates, [result])
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].searchParams.get('after'), '2')
+  assert.equal(sockets.length, 1, 'only the platform notification socket is open')
 })

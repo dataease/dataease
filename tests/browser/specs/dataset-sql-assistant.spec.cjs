@@ -1,5 +1,5 @@
 const { test, expect } = require("@playwright/test");
-const { expireEditor, expectConversationRoute } = require("../fixtures/dataset-editor/conversations.cjs");
+const { editorLosses, expireEditor, expectConversationRoute } = require("../fixtures/dataset-editor/conversations.cjs");
 const proposal =
   "SELECT SUM(actual_amt) AS total FROM orders WHERE pay_code = 'P'";
 const initial = "select 1";
@@ -1628,25 +1628,29 @@ test("a truncated response keeps its partial SQL explanation and gives the reaso
 });
 
 
-test("online SQL keeps suggestions past 30 minutes and confirmed loss preserves a readable transcript", async ({ page }) => {
-  await page.clock.install();
-  const state = await backend(page);
-  await enter(page);
-  await expand(page);
-  await ask(page, "原 SQL 问题");
-  await expect(control(page, "apply")).toBeVisible();
-  await page.clock.fastForward(31 * 60 * 1000);
-  await expect(control(page, "apply")).toBeEnabled();
-  await editor(page).locator(".cm-content").fill("SELECT 77");
-  await expireEditor(page);
-  await expect(control(page, "panel")).toContainText("原 SQL 问题");
-  await expect(control(page, "panel")).toContainText("已核对两笔已支付订单。");
-  await expect(control(page, "apply")).toHaveCount(0);
-  await expect(control(page, "reference")).toHaveCount(0);
-  await control(page, "send").click();
-  await expect.poll(() => state.opens.length).toBe(2);
-  expect(state.opens[1].previousSessionId).toBeFalsy();
-  expect(state.opens[1].sql).toBe("SELECT 77");
-  await expect(control(page, "apply")).toHaveCount(1);
-  await expect(control(page, "panel")).toContainText("原 SQL 问题");
-});
+for (const loss of editorLosses) {
+  test("online SQL keeps suggestions past 30 minutes and preserves history after " + loss, async ({ page }) => {
+    await page.clock.install();
+    const state = await backend(page);
+    await enter(page);
+    await expand(page);
+    await ask(page, "原 SQL 问题");
+    await expect(control(page, "apply")).toBeVisible();
+    await page.clock.fastForward(31 * 60 * 1000);
+    await expect(control(page, "apply")).toBeEnabled();
+    await editor(page).locator(".cm-content").fill("SELECT 77");
+    await expireEditor(page, loss, "session-1", state.opens[0].editorId);
+    await expect(control(page, "panel")).toContainText("原 SQL 问题");
+    await expect(control(page, "panel")).toContainText("已核对两笔已支付订单。");
+    await expect(control(page, "apply")).toHaveCount(0);
+    await expect(control(page, "reference")).toHaveCount(0);
+    await control(page, "send").click();
+    await expect.poll(() => state.opens.length).toBe(2);
+    expect(state.opens[1].previousSessionId).toBeFalsy();
+    expect(state.opens[1].editorId).not.toBe(state.opens[0].editorId);
+    await expect(control(page, "panel").getByRole("article").last()).toContainText("保留这条草稿");
+    expect(state.opens[1].sql).toBe("SELECT 77");
+    await expect(control(page, "apply")).toHaveCount(1);
+    await expect(control(page, "panel")).toContainText("原 SQL 问题");
+  });
+}

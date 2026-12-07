@@ -3,6 +3,11 @@
 import { installConversationSocket } from '@/websocket/conversation'
 
 let sequence = 0
+let offline = false
+window.setEditorSocketOffline = value => {
+  offline = value
+  if (offline) window.dropEditorConnection()
+}
 installConversationSocket(({ needed, connected, disconnected }) => {
   let client
   return () => {
@@ -14,6 +19,7 @@ installConversationSocket(({ needed, connected, disconnected }) => {
       }
       return false
     }
+    if (offline) return false
     if (client) return true
     client = {
       connected: true,

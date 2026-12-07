@@ -90,6 +90,7 @@ export default {
     session_capacity: '助手会话已达上限，无法开始新对话。请关闭其他对话后重试。',
     readonly_history: '历史对话 · 仅供查看',
     session_ended: '原对话已结束。历史问答仍可查看，发送新消息将开始新对话。',
+    session_timeout: '原对话连接已超时。历史问答仍可查看，发送新消息将开始新对话。',
     history_unavailable: '先前对话已不可用。',
     new_query: '另写查询',
     numbered_suggestion: '建议',
