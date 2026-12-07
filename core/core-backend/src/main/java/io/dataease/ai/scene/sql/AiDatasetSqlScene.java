@@ -123,10 +123,6 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         return beginTurn(context, null, List.of());
     }
 
-    @Override public ToolExecution beginTurn(Context context, String question) {
-        return beginTurn(context, question, List.of());
-    }
-
     @Override public ToolExecution beginTurn(Context context, String question, List<AiConversationDtos.Tool> previousResults) {
         var scope = scope(context);
         var tools = beginTurn(context, scope);
@@ -221,12 +217,6 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             summary.put("currentIsCross", context.editorResource().isCross());
         }
         return context.instruction() + "\n" + JsonUtil.toJSONString(Map.of("manualPreview", summary));
-    }
-
-    @Override public Context restoreTaskContext(Context context, String input) {
-        if (context.sqlBasis() != null || context.resourceId().isBlank() || input == null) return context;
-        return new Context(context.resourceId(), context.resourceName(), context.revision(), context.instruction(),
-                context.selectedTables(), context.isCross(), context.editorResource(), null, context.executionVersion(), input);
     }
 
     @Override public void authorize(Context context) {

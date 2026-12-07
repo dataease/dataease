@@ -18,12 +18,12 @@ public interface AiConversationScene {
     record ResourceClaim(String datasourceId, String table, String operation) { }
     default List<ResourceClaim> resourceClaims(Context context) { return List.of(); }
     record ResourceRevision(String id, String revision, boolean isCross) {}
-    /** In-memory editor state. Persistent tasks use concrete fields in the context snapshot. */
+    /** In-memory editor state. */
     interface SceneState { }
     record Context(String resourceId, String resourceName, String revision, String instruction, List<String> selectedTables,
                    boolean isCross, ResourceRevision editorResource, @JsonIgnore SceneState sceneState,
                    @JsonInclude(JsonInclude.Include.NON_NULL) DatasourceExecutionVersion executionVersion,
-                   @JsonInclude(JsonInclude.Include.NON_NULL) String sqlBasis) {
+                   @JsonIgnore String sqlBasis) {
         public Context(String resourceId, String resourceName, String revision, String instruction, List<String> selectedTables,
                        boolean isCross, ResourceRevision editorResource, SceneState sceneState, DatasourceExecutionVersion executionVersion) {
             this(resourceId, resourceName, revision, instruction, selectedTables, isCross, editorResource, sceneState, executionVersion, null);
@@ -53,8 +53,6 @@ public interface AiConversationScene {
         if (selectedTables != null && !selectedTables.isEmpty()) throw AiErrors.error("unsupported");
         return resolve(resourceId, input);
     }
-    /** Recover optional context added after an accepted task was saved, from its original accepted input. */
-    default Context restoreTaskContext(Context context, String input) { return context; }
     default List<AiToolProtocol.Definition> tools() { return List.of(); }
     default List<AiToolProtocol.Definition> tools(Context context) { return tools(); }
     default String instruction(Context context) { return context.instruction(); }
@@ -115,12 +113,9 @@ public interface AiConversationScene {
     default ToolExecution beginTurn(Context context) {
         return (name, arguments, active, deadline) -> execute(context, name, arguments, active, deadline);
     }
-    default ToolExecution beginTurn(Context context, String question) {
-        return beginTurn(context);
-    }
     /** The previous completed turn's decision, available only in the same editor scope and draft. */
     default ToolExecution beginTurn(Context context, String question, List<AiConversationDtos.Tool> previousResults) {
-        return beginTurn(context, question);
+        return beginTurn(context);
     }
     String code();
     List<Resource> resources();

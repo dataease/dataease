@@ -17,9 +17,6 @@ public class DeI18nMessageConfig {
     @Value("${spring.messages.basename}")
     private String messageBaseName;
 
-    @Value("${spring.messages.encoding:UTF-8}")
-    private String messageEncoding;
-
     @Bean
     public LocaleResolver localeResolver() {
         AcceptHeaderLocaleResolver localeResolver = new AcceptHeaderLocaleResolver();
@@ -30,7 +27,6 @@ public class DeI18nMessageConfig {
     @Bean
     public ReloadableResourceBundleMessageSource messageSource() {
         ReloadableResourceBundleMessageSource messageSource = new DeReloadableResourceBundleMessageSource();
-        messageSource.setDefaultEncoding(messageEncoding);
         messageSource.setResourceLoader(new AnnotationConfigServletWebServerApplicationContext());
         Arrays.stream(messageBaseName.split(",")).map(item -> "classpath:" + item).forEach(messageSource::addBasenames);
         return messageSource;
