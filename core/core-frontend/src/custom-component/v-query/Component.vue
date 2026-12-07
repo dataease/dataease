@@ -326,13 +326,13 @@ const list = ref([])
 let oldList = []
 let isResetData = false
 /**
- * 只读展示兜底：历史空名在查询条上不再显示空白。
+ * 只读解析展示名：查询条标签与校验提示共用，历史空名不再显示空白。
  * 不改写 propValue / 不记快照，落库仍走查询条件设置确认（#20176）。
  */
-const getConditionDisplayName = (ele: any) => {
+const getConditionDisplayName = (ele: any, conditionList: any[] = list.value) => {
   const index = Math.max(
     0,
-    list.value.findIndex((item: any) => item?.id === ele?.id)
+    conditionList.findIndex((item: any) => item?.id === ele?.id)
   )
   return resolveConditionDisplayName(ele, index, t('v_query.unnamed'))
 }
@@ -415,22 +415,24 @@ const fillRequireVal = arr => {
 const queryDataForId = id => {
   let requiredName = ''
   let numName = ''
-  const emitterList = (element.value.propValue || [])
+  const conditionList = element.value.propValue || []
+  const resolveName = (ele: any) => getConditionDisplayName(ele, conditionList)
+  const emitterList = conditionList
     .filter(ele => ele.id === id)
     .reduce((pre, next) => {
       if (next.required) {
         if (!next.defaultValueCheck) {
-          requiredName = next.name
+          requiredName = resolveName(next)
         }
 
         if (next.displayType === '8') {
           const { conditionValueF, conditionValueS, conditionType } = next
           if (conditionType === 0) {
-            requiredName = conditionValueF === '' ? next.name : ''
+            requiredName = conditionValueF === '' ? resolveName(next) : ''
           } else {
             requiredName =
               [conditionValueF || '', conditionValueS || ''].filter(ele => ele !== '').length < 2
-                ? next.name
+                ? resolveName(next)
                 : ''
           }
         } else if (next.displayType === '22') {
@@ -438,13 +440,13 @@ const queryDataForId = id => {
             (next.numValueStart !== 0 && !next.numValueStart) ||
             (next.numValueEnd !== 0 && !next.numValueEnd)
           ) {
-            requiredName = next.name
+            requiredName = resolveName(next)
           }
         } else if (
           (Array.isArray(next.selectValue) && !next.selectValue.length) ||
           (next.selectValue !== 0 && !next.selectValue)
         ) {
-          requiredName = next.name
+          requiredName = resolveName(next)
         }
       }
 
@@ -454,13 +456,13 @@ const queryDataForId = id => {
           !isNaN(next.numValueStart) &&
           next.numValueEnd < next.numValueStart
         ) {
-          numName = next.name
+          numName = resolveName(next)
         }
         if (
           [next.numValueEnd, next.numValueStart].filter(itx => ![null, undefined, ''].includes(itx))
             .length === 1
         ) {
-          requiredName = next.name
+          requiredName = resolveName(next)
         }
       }
 
@@ -518,7 +520,9 @@ const isConfirmSearchNoRequiredName = id => {
   if (componentWithSure.value) return
   let requiredName = ''
   let numName = ''
-  const emitterList = (element.value.propValue || [])
+  const conditionList = element.value.propValue || []
+  const resolveName = (ele: any) => getConditionDisplayName(ele, conditionList)
+  const emitterList = conditionList
     .filter(ele => ele.id === id)
     .reduce((pre, next) => {
       if (next.displayType === '22') {
@@ -527,13 +531,13 @@ const isConfirmSearchNoRequiredName = id => {
           !isNaN(next.numValueStart) &&
           next.numValueEnd < next.numValueStart
         ) {
-          numName = next.name
+          numName = resolveName(next)
         }
         if (
           [next.numValueEnd, next.numValueStart].filter(itx => ![null, undefined, ''].includes(itx))
             .length === 1
         ) {
-          requiredName = next.name
+          requiredName = resolveName(next)
         }
       }
 
@@ -843,20 +847,22 @@ const boxHeight = computed(() => {
 const queryData = () => {
   let requiredName = ''
   let numName = ''
-  const emitterList = (element.value.propValue || []).reduce((pre, next) => {
+  const conditionList = element.value.propValue || []
+  const resolveName = (ele: any) => getConditionDisplayName(ele, conditionList)
+  const emitterList = conditionList.reduce((pre, next) => {
     if (next.required) {
       if (!next.defaultValueCheck) {
-        requiredName = next.name
+        requiredName = resolveName(next)
       }
 
       if (next.displayType === '8') {
         const { conditionValueF, conditionValueS, conditionType } = next
         if (conditionType === 0) {
-          requiredName = conditionValueF === '' ? next.name : ''
+          requiredName = conditionValueF === '' ? resolveName(next) : ''
         } else {
           requiredName =
             [conditionValueF || '', conditionValueS || ''].filter(ele => ele !== '').length < 2
-              ? next.name
+              ? resolveName(next)
               : ''
         }
       } else if (next.displayType === '22') {
@@ -864,13 +870,13 @@ const queryData = () => {
           (next.numValueEnd !== 0 && !next.numValueEnd) ||
           (next.numValueStart !== 0 && !next.numValueStart)
         ) {
-          requiredName = next.name
+          requiredName = resolveName(next)
         }
       } else if (
         (Array.isArray(next.selectValue) && !next.selectValue.length) ||
         (next.selectValue !== 0 && !next.selectValue)
       ) {
-        requiredName = next.name
+        requiredName = resolveName(next)
       }
     }
 
@@ -880,13 +886,13 @@ const queryData = () => {
         !isNaN(next.numValueStart) &&
         next.numValueEnd < next.numValueStart
       ) {
-        numName = next.name
+        numName = resolveName(next)
       }
       if (
         [next.numValueEnd, next.numValueStart].filter(itx => ![null, undefined, ''].includes(itx))
           .length === 1
       ) {
-        requiredName = next.name
+        requiredName = resolveName(next)
       }
     }
     const keyList = getKeyList(next)
