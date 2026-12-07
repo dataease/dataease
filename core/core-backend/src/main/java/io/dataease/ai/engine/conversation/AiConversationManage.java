@@ -738,12 +738,26 @@ public class AiConversationManage implements AiToolConversationFeature {
         return events(owned(id), execution, after, true);
     }
 
+    private State ownedEditor(String id, String editor, Long socketActor) {
+        if (editor == null) throw AiErrors.error("forbidden");
+        State state = owned(id, editor, socketActor);
+        if (state.editor == null) throw AiErrors.error("forbidden");
+        return state;
+    }
+
+    public void status(String id, String editor) {
+        State state = ownedEditor(id, editor, null);
+        synchronized (state) {
+            check(state);
+            // Resource checks can cross the offline deadline. Neither lease is renewed by this read.
+            requireLive(state);
+        }
+    }
+
     /** Only an authenticated HTTP request may attach a socket to an editor and its protected history. */
     public void bindEditor(String id, String editor, long actor, EditorBinding binding) {
-        if (editor == null) throw AiErrors.error("forbidden");
-        State state = owned(id, editor, actor);
+        State state = ownedEditor(id, editor, actor);
         synchronized (state) {
-            if (state.editor == null) throw AiErrors.error("forbidden");
             check(state);
             if (!binding.connected.getAsBoolean()) throw AiErrors.error("editor_disconnected");
             synchronized (state.editor) {
