@@ -3550,6 +3550,8 @@ export default {
     by_table_name: '通过表名称搜索',
     run_a_query: '运行查询',
     running_results: '运行结果',
+    preview_discarded_after_edit:
+      '草稿已更改，本次运行结果将被忽略。请重新运行以查看当前草稿的结果。',
     parameter_type: '参数类型',
     run_failed: '运行失败',
     select_data_table: '选择数据表',

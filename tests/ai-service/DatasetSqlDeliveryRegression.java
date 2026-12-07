@@ -24,7 +24,7 @@ final class DatasetSqlDeliveryRegression {
     private static final String FREE_SQL = "SELECT unsubmitted_value FROM outside_scope";
     private static final String DENIED_SQL = "DELETE FROM outside_scope WHERE rejected_value = 1";
     private static final String PROPOSED_SQL = "SELECT `ID` FROM `AI_PROBE`";
-    private static final String OUTPUT_CHANGE = "SELECT 1 AS `new value`";
+    private static final String RENAMED_SQL = "SELECT 1 AS `new value`";
     private static final String EXPANDED_SQL = "SELECT `ID`, `SALARY` AS `compensation` FROM `AI_PROBE`";
 
     static String respond(String mode, JsonNode request) throws Exception {
@@ -35,8 +35,8 @@ final class DatasetSqlDeliveryRegression {
             case "sql-delivery-rejected" -> "user".equals(last.path("role").asText())
                     ? call("provider_call_id", "propose_sql", JSON.writeValueAsString(Map.of("sql", DENIED_SQL)))
                     : chunks();
-            case "sql-delivery-confirmation" -> "user".equals(last.path("role").asText())
-                    ? call("output-change", "propose_sql", JSON.writeValueAsString(Map.of("sql", OUTPUT_CHANGE))) : chunks();
+            case "sql-delivery-rename" -> "user".equals(last.path("role").asText())
+                    ? call("rename", "propose_sql", JSON.writeValueAsString(Map.of("sql", RENAMED_SQL))) : chunks();
             case "sql-delivery-history" -> "user".equals(last.path("role").asText())
                     ? lookupStep("2.1", "*") : chunks();
             case "sql-delivery-metadata" -> "user".equals(last.path("role").asText())
@@ -55,10 +55,10 @@ final class DatasetSqlDeliveryRegression {
                 case "read" -> call("outside", "propose_sql", JSON.writeValueAsString(Map.of("sql", PROPOSED_SQL)));
                 default -> chunks();
             };
-            case "sql-delivery-new-output", "sql-delivery-other-output" -> switch (last.path("tool_call_id").asText("")) {
+            case "sql-delivery-new-output", "sql-delivery-unchecked-output" -> switch (last.path("tool_call_id").asText("")) {
                 case "" -> call("read", "get_table_fields", "{\"table\":\"AI_PROBE\"}");
                 case "read" -> call("proposal", "propose_sql", JSON.writeValueAsString(Map.of("sql",
-                        mode.equals("sql-delivery-new-output") ? EXPANDED_SQL : EXPANDED_SQL.replace("`SALARY`", "`PRIVATE_NOTE`"))));
+                        mode.equals("sql-delivery-new-output") ? EXPANDED_SQL : EXPANDED_SQL.replace("`SALARY`", "`MISSING_COLUMN`"))));
                 default -> chunks();
             };
             default -> throw new AssertionError(mode);
@@ -192,11 +192,9 @@ final class DatasetSqlDeliveryRegression {
         verifyUntrustedPreview(mvc, mode, requests);
         verifyNewOutputs(mvc, mode);
         verifyExplanation(mvc, mode);
-        verifyOutputConfirmation(mvc, mode, "same-draft", Map.of());
-        verifyOutputConfirmation(mvc, mode, "changed-draft", Map.of("sql", "SELECT 2 AS `old.column`"));
-        verifyOutputConfirmation(mvc, mode, "changed-mode", Map.of("isCross", true));
+        verifyRenamedOutput(mvc, mode);
         requests.clear();
-        System.out.println("PASS formal SQL controlled text and locale, rejected steps, reconnect, historical lookup, verified cards and output confirmation");
+        System.out.println("PASS formal SQL controlled text and locale, rejected steps, reconnect, historical lookup, verified cards and direct delivery of renamed or expanded projections");
     }
 
     private static void verifyExplanation(MockMvc mvc, AtomicReference<String> mode) throws Exception {
@@ -223,28 +221,21 @@ final class DatasetSqlDeliveryRegression {
     }
 
     private static void verifyNewOutputs(MockMvc mvc, AtomicReference<String> mode) throws Exception {
-        for (String confirmationMode : List.of("sql-delivery-new-output", "sql-delivery-other-output")) {
+        for (String testMode : List.of("sql-delivery-new-output", "sql-delivery-unchecked-output")) {
             var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11",
-                            "editorId", confirmationMode, "sql", "")))).andReturn().getResponse().getContentAsByteArray());
+                            "editorId", testMode, "sql", "")))).andReturn().getResponse().getContentAsByteArray());
             try {
-                mode.set("sql-delivery-new-output");
-                String question = "Show only the ID from AI_PROBE";
-                if ("sql-delivery-other-output".equals(confirmationMode)) question += " where SALARY > 0";
-                var pending = terminal(mvc, start(mvc, session, question, Locale.US));
-                safe(pending);
-                if (pending.at("/result").hasNonNull("sql") || !pending.path("suggestions").isEmpty()
-                        || !pending.at("/result/text").asText().contains("compensation")
-                        || !pending.at("/result/text").asText().contains("SALARY"))
-                    throw new AssertionError("An extra output requires confirmation of its name and physical field: " + pending);
-                mode.set(confirmationMode);
-                var confirmed = terminal(mvc, start(mvc, session, "Confirm output columns", Locale.US));
-                safe(confirmed);
-                if ("sql-delivery-new-output".equals(confirmationMode)) {
-                    if (!EXPANDED_SQL.equals(confirmed.at("/result/sql").asText()))
-                        throw new AssertionError("Author approval must permit the exact pending outputs: " + confirmed);
-                } else if (confirmed.at("/result").hasNonNull("sql") || !confirmed.path("suggestions").isEmpty()) {
-                    throw new AssertionError("Matching aliases cannot transfer approval to another physical field: " + confirmed);
+                mode.set(testMode);
+                var answer = terminal(mvc, start(mvc, session, "Show personnel details from AI_PROBE", Locale.US));
+                safe(answer);
+                if ("sql-delivery-new-output".equals(testMode)) {
+                    if (!EXPANDED_SQL.equals(answer.at("/result/sql").asText())
+                            || !EXPANDED_SQL.equals(answer.at("/suggestions/0/sql").asText()))
+                        throw new AssertionError("Verified fields can be suggested directly from a business request: " + answer);
+                } else if (answer.at("/result").hasNonNull("sql") || !answer.path("suggestions").isEmpty()
+                        || !answer.toString().contains("column_unchecked")) {
+                    throw new AssertionError("An alias cannot make an unchecked field applicable: " + answer);
                 }
             } finally {
                 mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
@@ -274,38 +265,20 @@ final class DatasetSqlDeliveryRegression {
         }
     }
 
-    private static void verifyOutputConfirmation(MockMvc mvc, AtomicReference<String> mode, String scenario,
-                                                 Map<String, Object> targetChanges) throws Exception {
-        var opening = new java.util.LinkedHashMap<String, Object>(Map.of("scene", "dataset-sql", "resourceId", "11",
-                "editorId", "output-confirmation-" + scenario, "sql", "SELECT 1 AS `old.column`"));
-        var source = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+    private static void verifyRenamedOutput(MockMvc mvc, AtomicReference<String> mode) throws Exception {
+        var opening = Map.of("scene", "dataset-sql", "resourceId", "11",
+                "editorId", "renamed-output", "sql", "SELECT 1 AS `old.column`");
+        var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                 .content(JSON.writeValueAsBytes(opening))).andReturn().getResponse().getContentAsByteArray());
-        String originalId = source.path("sessionId").asText();
-        String continuedId = null;
         try {
-            mode.set("sql-delivery-confirmation");
-            var pending = terminal(mvc, start(mvc, source, "Update the output column name", Locale.US));
-            String text = pending.at("/result/text").asText();
-            if (pending.at("/result").hasNonNull("sql") || !pending.path("suggestions").isEmpty()
-                    || !text.contains("old.column") || !text.contains("new\\u0020value") || !text.contains("Confirm output columns"))
-                throw new AssertionError("The exact displayed output change must await author approval: " + pending);
-
-            opening.put("previousSessionId", originalId);
-            opening.putAll(targetChanges);
-            var continued = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                    .content(JSON.writeValueAsBytes(opening))).andReturn().getResponse().getContentAsByteArray());
-            continuedId = continued.path("sessionId").asText();
-            var confirmed = terminal(mvc, start(mvc, continued, "Confirm output columns", Locale.US));
-            if (targetChanges.isEmpty()) {
-                if (!OUTPUT_CHANGE.equals(confirmed.at("/result/sql").asText()))
-                    throw new AssertionError("Approval in the same draft must match the exact original column labels: " + confirmed);
-            } else if (confirmed.at("/result").hasNonNull("sql") || !confirmed.path("suggestions").isEmpty()
-                    || !confirmed.at("/result/text").asText().contains("Confirm output columns")) {
-                throw new AssertionError("The " + scenario + " target must request fresh approval: " + confirmed);
-            }
+            mode.set("sql-delivery-rename");
+            var answer = terminal(mvc, start(mvc, session, "Update the output column name", Locale.US));
+            safe(answer);
+            if (!RENAMED_SQL.equals(answer.at("/result/sql").asText())
+                    || !RENAMED_SQL.equals(answer.at("/suggestions/0/sql").asText()))
+                throw new AssertionError("An alias change can be suggested in the current turn: " + answer);
         } finally {
-            if (continuedId != null) mvc.perform(delete("/ai/conversations/" + continuedId));
-            mvc.perform(delete("/ai/conversations/" + originalId));
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
             mode.set("general");
         }
     }

@@ -20,10 +20,9 @@ final class DatasetSqlTurnTables {
     private final Set<String> candidates = new HashSet<>();
     private Set<String> draftTables;
 
-    DatasetSqlTurnTables(String question, String basis, Set<String> confirmedTables) {
-        this.question = DatasetSqlAuthorIntent.confirmsOutput(question) ? "" : question;
+    DatasetSqlTurnTables(String question, String basis) {
+        this.question = question;
         this.basis = basis;
-        candidates.addAll(confirmedTables);
     }
 
     boolean includes(String reference, DatasetSqlIdentifiers names, long deadline) {

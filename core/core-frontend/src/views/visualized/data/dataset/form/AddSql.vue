@@ -93,7 +93,7 @@ const replaceDraft = (query: string) => {
 const onDraftChange = () => {
   changeFlagCode.value = true
   draftRevision.value++
-  invalidatePreview()
+  invalidateDraftPreview()
 }
 const dialogTitle = t('sql_variable.variable_mgm') + ' '
 const tabActive = ref('result')
@@ -519,8 +519,7 @@ const save = () => {
 
 const close = () => {
   searchTable.value = ''
-  state.plxTableData = []
-  state.fields = []
+  invalidatePreview()
   if (codeCom.value) {
     insertParamToCodeMirror(setNameIdTrans('id', 'name', Base64.decode(sqlNode.value.sql)))
   }
@@ -563,6 +562,11 @@ const invalidatePreview = () => {
   dataPreviewLoading.value = false
   state.plxTableData = []
   state.fields = []
+}
+const invalidateDraftPreview = () => {
+  const wasRunning = dataPreviewLoading.value
+  invalidatePreview()
+  if (wasRunning) ElMessage.info(t('deDataset.preview_discarded_after_edit'))
 }
 watch(
   () => [sqlNode.value.datasourceId, isCross.value],
@@ -794,7 +798,7 @@ const saveVariable = () => {
   const parameters = JSON.stringify(state.variablesTmp)
   if (parameters !== JSON.stringify(state.variables)) {
     draftRevision.value++
-    invalidatePreview()
+    invalidateDraftPreview()
   }
   state.variables = JSON.parse(parameters)
   showVariableMgm.value = false

@@ -1227,7 +1227,13 @@ test("a late older preview cannot replace the newer result or cross datasource b
     (r) => r.url().endsWith("/previewSql") && r.status() === 400
   );
   try {
+    const rerunHint = page.getByText(
+      "草稿已更改，本次运行结果将被忽略。请重新运行以查看当前草稿的结果。",
+      { exact: true }
+    );
+    await expect(rerunHint).toHaveCount(0);
     await draft.fill(proposal);
+    await expect(rerunHint).toBeVisible();
     await run.click();
     await expect(editor(page).locator(".table-scroll")).toContainText("200");
   } finally {

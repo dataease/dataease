@@ -3531,6 +3531,8 @@ export default {
     by_table_name: '透過表格名稱搜尋',
     run_a_query: '執行查詢',
     running_results: '運行結果',
+    preview_discarded_after_edit:
+      '草稿已變更，本次執行結果將被忽略。請重新執行以查看目前草稿的結果。',
     parameter_type: '參數型別',
     run_failed: '運行失敗',
     select_data_table: '選擇資料表',

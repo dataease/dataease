@@ -115,6 +115,7 @@ public final class CalcFieldExpression {
         }
         String spelling = identifier();
         String function = spelling.toUpperCase(Locale.ROOT);
+        if (dialect.rejectsFunction(function)) throw invalid();
         String adapter = dialect.adapter();
         boolean temporalFormatting = "calcite".equals(adapter) || "pg".equals(adapter);
         boolean pluginMonth = dialect.modelOnly() || dialect.pluginDate() != null || AiQueryDialect.INDEPENDENT_PLUGIN.equals(adapter);

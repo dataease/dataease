@@ -1,16 +1,9 @@
 package io.dataease.ai.scene.sql;
 
-import java.util.Locale;
-import java.util.Set;
 import java.util.regex.Pattern;
 
 final class DatasetSqlAuthorIntent {
     private DatasetSqlAuthorIntent() { }
-
-    static boolean confirmsOutput(String request) {
-        return request != null && Set.of("确认输出列", "確認輸出列", "確認輸出欄位", "confirm output columns")
-                .contains(request.strip().toLowerCase(Locale.ROOT));
-    }
 
     static boolean mentions(String request, String name) {
         return mentions(request, name, true);

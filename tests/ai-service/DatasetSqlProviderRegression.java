@@ -144,7 +144,7 @@ public final class DatasetSqlProviderRegression {
     private static void executeCheckedCrossProposal(AiDatasetSqlScene scene, CalciteConnection calcite) throws Exception {
         var editor = scene.resolve(new io.dataease.api.ai.conversation.AiConversationDtos.Open(
                 "dataset-sql", "11", "node", "", null, null, true));
-        var turn = scene.beginTurn(editor, "Show CHANNEL_ID from ZZ_Channel_Live", List.of());
+        var turn = scene.beginTurn(editor, "Show CHANNEL_ID from ZZ_Channel_Live");
         turn.execute("get_table_fields", Map.of("table", "ZZ_Channel_Live"), () -> {}, Long.MAX_VALUE);
         String sql = "SELECT `CHANNEL_ID` FROM `ZZ_Channel_Live`";
         var verdict = ToolConversationRegression.JSON.readTree(

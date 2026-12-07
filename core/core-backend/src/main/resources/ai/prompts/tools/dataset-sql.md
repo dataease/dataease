@@ -83,7 +83,7 @@
 
 ## propose_sql.native_syntax
 
-建议使用了与当前执行方言不兼容的分页语法。请查阅当前方言的分页写法。
+建议使用了与当前执行方言不兼容的函数或语法。请查阅当前方言的对应写法。
 
 ## propose_sql.explanation_only
 
@@ -113,17 +113,9 @@
 
 当前元数据或查询作用域无法唯一识别引用。请确认对象或明确引用限定。
 
-## propose_sql.wildcard_intent
-
-查询默认显式选择任务需要的字段。作者明确要求全部字段时才能使用投影通配符。COUNT(*) 用于计数。
-
 ## propose_sql.wildcard_scope
 
 通配符的完整字段范围尚未核对。请核对完整表结构或改为显式投影。
-
-## propose_sql.output_change
-
-建议的输出列需要作者确认。保留当前草稿，等待作者明确回复「确认输出列」。确认后重新核对原建议涉及的表和字段，保持建议的输出列名、来源字段和表达式。
 
 ## propose_sql.table_outside_task
 

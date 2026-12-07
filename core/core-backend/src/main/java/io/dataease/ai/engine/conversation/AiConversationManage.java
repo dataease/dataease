@@ -113,7 +113,6 @@ public class AiConversationManage implements AiToolConversationFeature {
         volatile List<HistoryTarget> historyTargets = List.of();
         final Set<String> deliveredTasks = new HashSet<>();
         Map<String, Object> selectedSuggestion = Map.of();
-        List<Tool> previousTurnResults = List.of();
         int turns;
         long historyVersion;
         volatile boolean retired;
@@ -147,7 +146,6 @@ public class AiConversationManage implements AiToolConversationFeature {
         final int priorAnswers;
         final EditorDialogue editorDialogue;
         final Map<String, Object> selectedSuggestion;
-        final List<Tool> previousTurnResults;
         final Locale editorLocale;
         long historyVersion;
         final Map<String, Run> retries = new HashMap<>();
@@ -156,7 +154,6 @@ public class AiConversationManage implements AiToolConversationFeature {
             this.synchronousHistory = synchronousHistory;
             this.editorDialogue = editorDialogue;
             this.selectedSuggestion = selection(state, request);
-            this.previousTurnResults = state.previousTurnResults;
             this.editorLocale = EditorDialogue.replyLocale(editorDialogue, request.text(), LocaleContextHolder.getLocale());
             this.state = state; this.request = request; this.prompt = prompt; this.input = input; this.historyVersion = historyVersion;
             priorAnswers = state.stepHistory.size();
@@ -365,12 +362,6 @@ public class AiConversationManage implements AiToolConversationFeature {
                     created.stepHistory = source.stepHistory;
                     if (source.context.resourceId().equals(context.resourceId()) && source.context.isCross() == context.isCross())
                         created.selectedSuggestion = source.selectedSuggestion;
-                    if (!source.retired && context.resourceId().equals(source.context.resourceId())
-                            && context.revision().equals(source.context.revision()) && context.isCross() == source.context.isCross()
-                            && view.draftVersion().equals(source.view.draftVersion())
-                            && Objects.equals(context.sceneState(), source.context.sceneState())
-                            && Objects.equals(context.editorResource(), source.context.editorResource()))
-                        created.previousTurnResults = source.previousTurnResults;
                     created.history.addAll(source.history); created.toolHistory.addAll(source.toolHistory);
                     var targets = new ArrayList<>(source.historyTargets);
                     int size = source.toolHistory.isEmpty() ? source.history.size() : source.toolHistory.size();
@@ -541,7 +532,6 @@ public class AiConversationManage implements AiToolConversationFeature {
                 state.toolHistory.add(AiToolProtocol.Message.text("assistant", answer));
             }
             if (scene(state.view.scene()).editorConversation()) state.stepHistory.record(attemptId, state.context, List.of());
-            state.previousTurnResults = List.of();
             state.turns++; state.historyVersion++; state.deliveredTasks.add(attemptId);
         }
     }
@@ -586,7 +576,6 @@ public class AiConversationManage implements AiToolConversationFeature {
             var scene = scene(state.view.scene());
             if (scene.controlledEditorOutput()) text = scene.editorAnswer(state.context, request.text(), false, List.of(),
                     EditorDialogue.replyLocale(dialogue, request.text(), LocaleContextHolder.getLocale()));
-            state.previousTurnResults = List.of();
             state.history.add(new UserMessage(request.text())); state.history.add(new AssistantMessage(text)); state.turns++; state.historyVersion++;
             if (scene(state.view.scene()).editorConversation()) {
                 state.selectedSuggestion = selection(state, request);
@@ -721,7 +710,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             }
             var scene = scene(state.view.scene());
             var run = new Run(state, task, stream, startedNanos, !state.single && scene.editorConversation(), scene.controlledEditorOutput());
-            run.tools = scene.beginTurn(state.context, task.request.text(), task.previousTurnResults);
+            run.tools = scene.beginTurn(state.context, task.request.text());
             stream.recovery().link(new AiExecutionLink(task.id, run.attemptId, run.attemptNumber, run.sourceAttemptId));
             if (stream instanceof AiRuntimeManage.ToolStreaming) run.transcript.addAll(input.messages());
             for (Run old : state.runs.values()) discardText(old, scene(state.view.scene()).editorConversation());
@@ -996,8 +985,6 @@ public class AiConversationManage implements AiToolConversationFeature {
                         run.state.history.add(new AssistantMessage(run.controlledOutput ? answer : run.text.toString()));
                     }
                     run.state.selectedSuggestion = run.task.selectedSuggestion;
-                    if (run.controlledOutput)
-                        run.state.previousTurnResults = run.state.retired ? List.of() : lastProposalDecision(scene, run.resultTools);
                     run.state.retryContinuation = editorRetry ? run.stream.executionId() : null;
                     run.task.historyVersion = ++run.state.historyVersion;
                 }
@@ -1006,15 +993,6 @@ public class AiConversationManage implements AiToolConversationFeature {
                 terminate(run, "COMPLETED", null);
             } catch (RuntimeException failure) { fail(run, failure); }
         }
-    }
-    private static List<Tool> lastProposalDecision(AiConversationScene scene, List<Tool> tools) {
-        for (var tool : tools.reversed()) {
-            if (scene.proposedContent(tool.name(), tool.parameters()) != null) {
-                String verdict = scene.pendingConfirmation(tool.name(), tool.result());
-                return verdict == null ? List.of() : List.of(new Tool("", tool.name(), tool.status(), Map.of(), verdict));
-            }
-        }
-        return List.of();
     }
 
     /** Attribute historical messages without promoting stale metadata to the current tool scope. */
