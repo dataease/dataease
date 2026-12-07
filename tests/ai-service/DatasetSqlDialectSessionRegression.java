@@ -42,7 +42,7 @@ public final class DatasetSqlDialectSessionRegression {
                 DatasetSqlRelationRegression.registry(List.of()));
         Context single = open(scene, false);
         Context cross = open(scene, true);
-        var turn = scene.beginTurn(single, "Show the month of created_at from orders", List.of());
+        var turn = scene.beginTurn(single, "Show the month of created_at from orders");
         turn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
         var offered = turn.execute("propose_sql", Map.of("sql", "SELECT MONTH(created_at) FROM orders"), () -> {}, Long.MAX_VALUE);
         if (!offered.contains("NOT_RUN")) throw new AssertionError("Expected an unrun MySQL proposal");

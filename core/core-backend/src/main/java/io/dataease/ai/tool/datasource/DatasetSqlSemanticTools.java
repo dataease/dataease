@@ -32,7 +32,7 @@ public class DatasetSqlSemanticTools {
             active.run();
             if (structure == null) return TABLE_NOT_FOUND;
             var evidence = inspect(scope, structure.table(), structure);
-            scope.recordChecked(structure, true, List.of(), evidence.fields());
+            scope.recordChecked(structure, true, List.of());
             var projection = JSON.<com.fasterxml.jackson.databind.node.ObjectNode>valueToTree(evidence);
             projection.set("namespaceParts", JSON.valueToTree(scope.executionNamespace(structure.table())));
             return AiToolProtocol.result(projection);
@@ -50,7 +50,7 @@ public class DatasetSqlSemanticTools {
             active.run();
             if (physical == null) return TABLE_NOT_FOUND;
             var selected = inspect(scope, physical.table(), physical).fields();
-            scope.recordChecked(physical, false, names, selected);
+            scope.recordChecked(physical, false, names);
             var found = selected.stream().map(FieldEvidence::name).collect(Collectors.toSet());
             return AiToolProtocol.result(Map.of("source", "CURRENT_READ", "table", physical.table(), "fields", selected,
                     "namespaceParts", scope.executionNamespace(physical.table()), "absentFields", names.stream().filter(n -> !found.contains(n)).toList()));

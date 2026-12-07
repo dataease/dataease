@@ -182,7 +182,7 @@ public final class DatasetSqlPhysicalRegression {
                 new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()),
                 DatasetSqlRelationRegression.registry(List.of()));
         var context = scene.resolve("11", "");
-        var turn = scene.beginTurn(context, "Show active sales with all fields and count the rows", List.of());
+        var turn = scene.beginTurn(context, "Summarize active sales");
         assertStatus(turn, "get_table_fields", "table", "History", "table_outside_task");
         if (!reads.isEmpty()) throw new AssertionError("A read outside task scope reached the driver: " + reads);
         String discovery = call(turn, "search_physical_tables", "terms", "active sales");
@@ -205,41 +205,51 @@ public final class DatasetSqlPhysicalRegression {
         String draft = "SELECT \"NetAmount\" AS subtotal FROM \"Sales\".\"Orders\"";
         var editing = scene.resolve("11", draft);
         var cte = scene.resolve("11", "WITH \"History\" AS (SELECT \"NetAmount\" FROM \"Sales\".\"Orders\") SELECT \"NetAmount\" FROM \"History\"");
-        var cteTurn = scene.beginTurn(cte, "Repair this draft", List.of());
+        var cteTurn = scene.beginTurn(cte, "Repair this draft");
         assertStatus(cteTurn, "get_table_fields", "table", "History", "table_outside_task");
-        var revision = scene.beginTurn(editing, "rename subtotal", List.of());
+        var revision = scene.beginTurn(editing, "rename subtotal");
         call(revision, "get_table_fields", "table", "Orders");
         String changed = "SELECT \"NetAmount\" AS total FROM \"Sales\".\"Orders\"";
-        String pending = call(revision, "propose_sql", "sql", changed);
+        assertStatus(revision, "propose_sql", "sql", changed, "NOT_RUN");
+        assertStatus(revision, "propose_sql", "sql", changed.replace(" AS total", " AS another"), "NOT_RUN");
+
+        var joined = scene.beginTurn(editing, "Compare the draft with History");
+        call(joined, "get_table_fields", "table", "Orders");
+        call(joined, "get_table_fields", "table", "History");
+        String join = " FROM \"Sales\".\"Orders\" o JOIN \"Sales\".\"History\" h ON o.\"NetAmount\" = h.\"NetAmount\"";
+        String report = "SELECT o.\"Label]Text\", COUNT(*)" + join + " WHERE h.netamount > 0 GROUP BY o.\"Label]Text\"";
         var json = new ObjectMapper();
-        if (!"output_change".equals(json.readTree(pending).path("code").asText())
-                || !json.readTree(pending).at("/previousOutput/0").asText().equals("subtotal")
-                || !json.readTree(pending).at("/proposedOutput/0").asText().equals("total"))
-            throw new AssertionError("A rename must wait for confirmation with its actual names: " + pending);
-        var result = new io.dataease.api.ai.conversation.AiConversationDtos.Tool("prior", "propose_sql", "SUCCEEDED", Map.of(), pending);
-        var confirmed = scene.beginTurn(editing, "确认输出列", List.of(result));
-        call(confirmed, "get_table_fields", "table", "Orders");
-        assertStatus(confirmed, "propose_sql", "sql", changed, "NOT_RUN");
-        assertStatus(confirmed, "propose_sql", "sql", changed.replace(" AS total", " AS another"), "output_change");
+        var verified = json.readTree(call(joined, "propose_sql", "sql", report));
+        if (!"NOT_RUN".equals(verified.path("status").asText())
+                || !List.of("NetAmount", "Label]Text").equals(json.convertValue(verified.at("/references/Orders"), List.class))
+                || !List.of("NetAmount", "netamount").equals(json.convertValue(verified.at("/references/History"), List.class)))
+            throw new AssertionError("Record the fields used in projection, joins, filters and grouping against their own tables: " + verified);
+        for (String invalid : List.of(
+                report.replace("SELECT o.\"Label]Text\"", "SELECT h.\"Label]Text\""),
+                report.replace("ON o.\"NetAmount\"", "ON o.netamount"),
+                report.replace("WHERE h.netamount", "WHERE o.netamount"),
+                report.replace("GROUP BY o.\"Label]Text\"", "GROUP BY h.\"Label]Text\""))) {
+            assertStatus(joined, "propose_sql", "sql", invalid, "column_unchecked");
+        }
 
         source.set("sqlServer");
-        var brackets = scene.beginTurn(scene.resolve("11", ""), "Show Label]Text in Order]Headers", List.of());
+        var brackets = scene.beginTurn(scene.resolve("11", ""), "Show Label]Text in Order]Headers");
         call(brackets, "get_table_fields", "table", "Order]Headers");
         assertStatus(brackets, "propose_sql", "sql", "SELECT [Label]]Text] FROM [Sales].[Order]]Headers]", "NOT_RUN");
         assertStatus(brackets, "propose_sql", "sql", "SELECT \"Label]Text\" FROM [Sales].[Order]]Headers]", "identifier");
 
         source.set("mysql");
-        var ticks = scene.beginTurn(scene.resolve("11", ""), "Show Label`Text in Order`Headers", List.of());
+        var ticks = scene.beginTurn(scene.resolve("11", ""), "Show Label`Text in Order`Headers");
         call(ticks, "get_table_fields", "table", "Order`Headers");
         assertStatus(ticks, "propose_sql", "sql", "SELECT `Label``Text` FROM `Sales`.`Order``Headers`", "NOT_RUN");
         assertStatus(ticks, "propose_sql", "sql", "SELECT `Label``Text` FROM `Sales`.`Order``Headers` LIMIT 10 OFFSET 1", "NOT_RUN");
-        var ambiguous = scene.beginTurn(scene.resolve("11", ""), "Show History", List.of());
+        var ambiguous = scene.beginTurn(scene.resolve("11", ""), "Show History");
         ambiguous.execute("get_named_table_fields", Map.of("table", "History", "fields", "NetAmount"), () -> {}, Long.MAX_VALUE);
         assertStatus(ambiguous, "propose_sql", "sql", "SELECT `NetAmount` FROM `Sales`.`History`", "ambiguous");
 
         var cross = scene.resolve(new io.dataease.api.ai.conversation.AiConversationDtos.Open(
                 "dataset-sql", "11", "node", "", null, null, true));
-        var calcite = scene.beginTurn(cross, "Show NetAmount in Orders", List.of());
+        var calcite = scene.beginTurn(cross, "Show NetAmount in Orders");
         call(calcite, "get_table_fields", "table", "Orders");
         assertStatus(calcite, "propose_sql", "sql", "SELECT `NetAmount` FROM `Orders`", "NOT_RUN");
         assertStatus(calcite, "propose_sql", "sql", "SELECT `NetAmount` FROM `Sales`.`Orders`", "namespace");

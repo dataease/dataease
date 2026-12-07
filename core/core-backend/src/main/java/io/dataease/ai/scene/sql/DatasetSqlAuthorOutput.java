@@ -33,7 +33,7 @@ final class DatasetSqlAuthorOutput {
     private static final Set<String> GUIDANCE = Set.of("projection", "aggregate", "join", "monthly", "parameters");
     private static final Set<String> REJECTION_REASONS = Set.of(
             "read_query", "parse", "native_syntax", "unsupported_shape", "identifier", "namespace", "table_unchecked", "column_unchecked",
-            "ambiguous", "wildcard_intent", "wildcard_scope", "output_change", "preview_unconfirmed");
+            "ambiguous", "wildcard_scope", "preview_unconfirmed");
 
     private DatasetSqlAuthorOutput() { }
 
@@ -173,60 +173,11 @@ final class DatasetSqlAuthorOutput {
                 visible.put("status", "INVALID");
                 String code = data.path("code").asText();
                 boolean known = REJECTION_REASONS.contains(code);
-                String message = text(locale, known ? "rejected_" + code : "rejected");
                 if (known) visible.put("code", code);
-                if ("output_change".equals(code)) {
-                    var previous = labels(data.path("previousOutput"));
-                    var proposed = labels(data.path("proposedOutput"));
-                    if (!proposed.isEmpty()) {
-                        var shownPrevious = previous.stream().map(DatasetSqlAuthorOutput::displayName).toList();
-                        var shownProposed = new ArrayList<String>();
-                        var fields = data.path("outputFields");
-                        for (int index = 0; index < proposed.size(); index++) {
-                            String label = displayName(proposed.get(index));
-                            var origins = labels(fields.path(index)).stream().map(DatasetSqlAuthorOutput::displayName).toList();
-                            shownProposed.add(origins.isEmpty() ? label : label + " (" + String.join(", ", origins) + ")");
-                        }
-                        visible.put("previousOutput", shownPrevious);
-                        visible.put("proposedOutput", shownProposed);
-                        message = shownPrevious.isEmpty() || previous.equals(proposed)
-                                ? text(locale, "output_confirmation", String.join(", ", shownProposed))
-                                : text(locale, "output_change_lists", String.join(", ", shownPrevious), String.join(", ", shownProposed));
-                    } else {
-                        message = text(locale, "output_change_unavailable");
-                    }
-                }
-                visible.put("message", message);
+                visible.put("message", text(locale, known ? "rejected_" + code : "rejected"));
             }
             default -> { }
         }
-    }
-
-    static String pendingConfirmation(String name, String result) {
-        if (!"propose_sql".equals(name)) return null;
-        var decision = read(result);
-        if (!"INVALID".equals(decision.path("status").asText()) || !"output_change".equals(decision.path("code").asText()))
-            return null;
-        var proposed = labels(decision.path("proposedOutput"));
-        String fingerprint = decision.path("outputDecision").asText();
-        if (proposed.isEmpty() || !fingerprint.matches("[0-9a-f]{64}")) return null;
-        return AiToolProtocol.result(Map.of("status", "INVALID", "code", "output_change",
-                "outputDecision", fingerprint, "outputTables", labels(decision.path("outputTables"))));
-    }
-
-    record ConfirmedOutput(String fingerprint, Set<String> tables) { }
-
-    static ConfirmedOutput confirmedOutput(String question, List<Tool> previous) {
-        if (DatasetSqlAuthorIntent.confirmsOutput(question) && previous.size() == 1) {
-            var pending = previous.getFirst();
-            if ("propose_sql".equals(pending.name()) && "SUCCEEDED".equals(pending.status())) {
-                var data = read(pending.result());
-                String fingerprint = data.path("outputDecision").asText();
-                if ("output_change".equals(data.path("code").asText()) && fingerprint.matches("[0-9a-f]{64}"))
-                    return new ConfirmedOutput(fingerprint, Set.copyOf(labels(data.path("outputTables"))));
-            }
-        }
-        return new ConfirmedOutput("", Set.of());
     }
 
     private static List<String> labels(JsonNode names) {

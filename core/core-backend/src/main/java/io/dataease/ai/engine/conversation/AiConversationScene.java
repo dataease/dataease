@@ -86,8 +86,6 @@ public interface AiConversationScene {
     /** Author-visible projection, excluding any internal application bindings. */
     default String visibleToolResult(String name, String result) { return result; }
     default String visibleToolResult(String name, String result, Locale locale) { return visibleToolResult(name, result); }
-    /** Private decision facts needed to verify the author's follow-up in the same draft. */
-    default String pendingConfirmation(String name, String result) { return null; }
     /** A failed business validation may be delivered as a reference-only suggestion. */
     default boolean retainToolFailure(String name, String result) { return false; }
     default boolean applicable(AiConversationDtos.Result result) { return "SQL_SUGGESTION".equals(result.type()); }
@@ -113,8 +111,8 @@ public interface AiConversationScene {
     default ToolExecution beginTurn(Context context) {
         return (name, arguments, active, deadline) -> execute(context, name, arguments, active, deadline);
     }
-    /** The previous completed turn's decision, available only in the same editor scope and draft. */
-    default ToolExecution beginTurn(Context context, String question, List<AiConversationDtos.Tool> previousResults) {
+    /** Initialize tool scope with the author's current question. */
+    default ToolExecution beginTurn(Context context, String question) {
         return beginTurn(context);
     }
     String code();

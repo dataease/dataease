@@ -100,9 +100,6 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     @Override public String visibleToolResult(String name, String result, Locale locale) {
         return DatasetSqlAuthorOutput.toolResult(name, result, locale);
     }
-    @Override public String pendingConfirmation(String name, String result) {
-        return DatasetSqlAuthorOutput.pendingConfirmation(name, result);
-    }
     @Override public void authorizeRetry(Context context) {
         var preview = preview(context);
         if (preview != null && preview.diagnosis().outcome() != null && preview.outcome() == null)
@@ -120,16 +117,15 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     }
 
     @Override public ToolExecution beginTurn(Context context) {
-        return beginTurn(context, null, List.of());
+        return beginTurn(context, (String) null);
     }
 
-    @Override public ToolExecution beginTurn(Context context, String question, List<AiConversationDtos.Tool> previousResults) {
+    @Override public ToolExecution beginTurn(Context context, String question) {
         var scope = scope(context);
         var tools = beginTurn(context, scope);
         String basis = Objects.toString(context.sqlBasis(), "");
         var preview = preview(context);
-        var confirmed = DatasetSqlAuthorOutput.confirmedOutput(question, previousResults);
-        var tables = new DatasetSqlTurnTables(question, basis, confirmed.tables());
+        var tables = new DatasetSqlTurnTables(question, basis);
         var proposal = new AiTool<AiDatasourceTools.Scope>(PROPOSE, (authorizedScope, arguments, active, deadline) -> {
             if (context.resourceId().isBlank()) throw AiErrors.error("unsupported");
             var source = metadata.authorize(authorizedScope);
@@ -137,8 +133,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             var identifiers = DatasetSqlIdentifiers.forDialect(dialect.adapter(), scope.isCross(), source.type());
             if (!dialect.canGenerateDraft() || identifiers == null)
                 return AiToolProtocol.result(DatasetSqlGuide.unsupported(dialect));
-            var verdict = DatasetSqlProposal.verify(arguments.get("sql"), basis, question, confirmed.fingerprint(),
-                    identifiers, authorizedScope, active, deadline);
+            var verdict = DatasetSqlProposal.verify(arguments.get("sql"), identifiers, dialect, authorizedScope, active, deadline);
             metadata.authorize(authorizedScope);
             return AiToolProtocol.result(verdict);
         });

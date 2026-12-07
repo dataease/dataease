@@ -540,7 +540,7 @@ public final class ToolConversationRegression {
                         }
                         yield fields;
                     }
-                    if (Set.of("sql-delivery-new-output", "sql-delivery-other-output").contains(mode.get())) {
+                    if (Set.of("sql-delivery-new-output", "sql-delivery-unchecked-output").contains(mode.get())) {
                         yield List.of("ID", "SALARY", "PRIVATE_NOTE").stream().map(name -> {
                             var field = new TableField(); field.setOriginName(name); field.setType("BIGINT"); return field;
                         }).toList();
