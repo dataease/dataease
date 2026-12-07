@@ -57,6 +57,7 @@ import { cloneDeep, get, debounce, set, concat, merge } from 'lodash-es'
 import { deleteField, saveField } from '@/api/dataset'
 import { getWorldTree, listCustomGeoArea } from '@/api/map'
 import chartViewManager from '@/views/chart/components/js/panel'
+import { changeEditorChartType } from './util/changeChartType'
 import {
   matchesAxisFieldFilter,
   getAxisFieldError,
@@ -919,69 +920,24 @@ const onAreaChange = val => {
 }
 
 const onTypeChange = (render, type) => {
-  if (view.value.type !== type) {
-    chartViewManager.getChartView(view.value.render, view.value.type)?.onTypeLeave?.(view.value)
+  changeEditorChartType(curComponent.value, view.value, type, render, {
+    typeChanged() {
+      emitter.emit('chart-type-change')
+      emitter.emit('chart-type-change-' + view.value.id)
+    },
+    axisRemoved(axisType, axis) {
+      emitter.emit('removeAxis', { axisType, axis, editType: 'remove' })
+    },
+    drillReset() {
+      recordSnapshotInfo('calcData')
+    },
+    fieldsRemoved(count) {
+      ElMessage.warning(t('chart.axis_switch_removed', { count }))
+    }
+  })
+  if (chartViewInstance.value && !['line', 'area', 'bar', 'bar-group'].includes(type)) {
+    document.getElementById('point_' + view.value.id)?.remove()
   }
-  const viewConf = getViewConfig(type)
-  if (viewConf.isPlugin) {
-    view.value.plugin = {
-      isPlugin: true,
-      staticMap: viewConf.staticMap
-    }
-    view.value.isPlugin = true
-  } else {
-    view.value.isPlugin = false
-    delete view.value.plugin
-  }
-  view.value.render = render
-  view.value.type = type
-  emitter.emit('chart-type-change')
-  emitter.emit('chart-type-change-' + view.value.id)
-  // 处理配置项默认值，不同图表的同一配置项默认值不同
-  const chartViewInstance = chartViewManager.getChartView(view.value.render, view.value.type)
-  if (chartViewInstance) {
-    view.value = chartViewInstance.setupDefaultOptions(
-      view.value,
-      'type-change'
-    ) as unknown as ChartObj
-    // 切换类型是显式编辑操作；移除不兼容字段并告知，普通加载只提示不修改
-    let removedCount = 0
-    for (const [key, spec] of Object.entries(chartViewInstance.axisConfig)) {
-      const fields: Axis[] = view.value[key] || []
-      const removed: Axis[] = []
-      const ids = new Set()
-      for (let i = 0; i < fields.length; ) {
-        if (
-          getAxisFieldError(fields[i], spec, view.value) ||
-          (!spec.duplicate && ids.has(fields[i].id))
-        ) {
-          removed.push(...fields.splice(i, 1))
-        } else {
-          ids.add(fields[i].id)
-          i++
-        }
-      }
-      const limit = getAxisLimit(spec, view.value)
-      if (limit && fields.length > limit) removed.push(...fields.splice(limit))
-      removedCount += removed.length
-      if (removed.length)
-        emitter.emit('removeAxis', { axisType: key, axis: removed, editType: 'remove' })
-    }
-    if (!chartViewInstance.axis.includes('drill') && view.value.drillFields?.length) {
-      removedCount += view.value.drillFields.length
-      removeItems('drillFields')
-    }
-    if (removedCount) ElMessage.warning(t('chart.axis_switch_removed', { count: removedCount }))
-    if (!['line', 'area', 'bar', 'bar-group'].includes(view.value.type)) {
-      // 清除图表标注
-      const pointElement = document.getElementById('point_' + view.value.id)
-      if (pointElement) {
-        pointElement.remove()
-        pointElement.parentNode?.removeChild(pointElement)
-      }
-    }
-  }
-  curComponent.value.innerType = type
   calcData(view.value, true)
 }
 

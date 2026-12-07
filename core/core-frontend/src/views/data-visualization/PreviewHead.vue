@@ -23,6 +23,7 @@ import { useShareStoreWithOut } from '@/store/modules/share'
 import { exportPermission } from '@/utils/utils'
 import { useCache } from '@/hooks/web/useCache'
 import { isDesktop } from '@/utils/ModelUtil'
+const AiReading = defineAsyncComponent(() => import('@/views/visualization/ai/AiReading.vue'))
 const OpenHandler = defineAsyncComponent(
   () => import('@/views/component/embedded-iframe/OpenHandler.vue')
 )
@@ -156,6 +157,14 @@ const initOpenHandler = newWindow => {
       </el-popover>
     </div>
     <div class="canvas-opt-button">
+      <AiReading
+        v-if="
+          !isIframe && !isDataEaseBi && dvInfo.id && (dvInfo.status === 1 || dvInfo.status === 2)
+        "
+        :key="dvInfo.id"
+        :resource-id="String(dvInfo.id)"
+        :canvas-type="dvInfo.type === 'dataV' ? 'dataV' : 'dashboard'"
+      />
       <el-button
         v-if="!isIframe"
         :disabled="dvInfo.status === 0"

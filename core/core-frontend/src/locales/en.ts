@@ -1,4 +1,7 @@
+import aiAuthoring from './authoring/en'
+
 export default {
+  ai_authoring: aiAuthoring,
   resource_move: {
     keep_user: 'Keep direct user permissions',
     keep_role: 'Keep direct role permissions',
@@ -429,6 +432,8 @@ export default {
     seconds: '{value} s',
     feature_sql: 'Dataset SQL assistant',
     feature_calc: 'Calculated field assistant',
+    feature_visualization_design: 'Dashboard and screen authoring assistant',
+    feature_visualization_read: 'Dashboard and screen AI insights',
     feature_sql_demo: 'SQL assistant demo'
   },
   ai_audit_diagnostic: {

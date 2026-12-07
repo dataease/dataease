@@ -1441,7 +1441,7 @@ const isProgressBar = computed(() => {
                     @change="changeLabelAttr('seriesLabelFormatter')"
                   >
                     <el-option
-                      v-for="item in getUnitTypeList(curSeriesFormatter.formatterCfg.unitLanguage)"
+                      v-for="item in getUnitTypeList(curSeriesFormatter.formatterCfg)"
                       :key="item.value"
                       :label="item.name"
                       :value="item.value"

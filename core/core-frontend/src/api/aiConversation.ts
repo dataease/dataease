@@ -1,4 +1,6 @@
 import request from '@/config/axios'
+import type { VisualizationOpen, VisualizationRead } from '@/api/aiVisualization'
+import type { AuthoringPlan } from '@/api/visualization/authoringTypes'
 import type { SqlOutputEvidence } from '@/api/dataset'
 
 export interface AiConversationResource {
@@ -84,7 +86,14 @@ export const getAiAvailability = (signal?: AbortSignal) =>
 export const getConversationResources = () =>
   data<AiConversationResource[]>(request.get({ url: '/ai/conversations/resources' }))
 export const openConversation = (value: {
-  scene: 'sql' | 'dataset-sql' | 'dataset-calc-field'
+  scene:
+    | 'sql'
+    | 'dataset-sql'
+    | 'dataset-calc-field'
+    | 'visualization-design'
+    | 'visualization-read'
+  interpretation?: Omit<VisualizationRead, 'resourceId'>
+  visualization?: VisualizationOpen
   calcField?: AiCalcFieldDraft
   resourceId: string
   editorId: string
@@ -189,7 +198,8 @@ export interface AiAssistanceResult {
   candidateId?: string
   evidence?: AiSqlTableEvidence[] | null
   calcField?: AiCalcFieldSuggestion
-  type: 'EXPLANATION' | 'SQL_SUGGESTION' | 'CALC_FIELD_SUGGESTION'
+  visualization?: AuthoringPlan
+  type: 'EXPLANATION' | 'SQL_SUGGESTION' | 'CALC_FIELD_SUGGESTION' | 'VISUALIZATION_PLAN'
   text: string
   sql: string | null
   resourceId: string

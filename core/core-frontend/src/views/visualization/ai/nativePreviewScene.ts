@@ -1,0 +1,21 @@
+import type { MaterialBundle } from '@/api/material'
+import type { NativeCanvasSnapshot } from './nativeCanvas'
+import type { AuthoringCanvasType } from '@/api/visualization/authoringTypes'
+
+export const previewReady = 'de-authoring-native-preview-ready'
+export const previewData = 'de-authoring-native-preview-data'
+
+export interface NativePreviewScene {
+  canvas: Pick<NativeCanvasSnapshot, 'componentData' | 'canvasViewInfo' | 'canvasStyleData'>
+  canvasId: string
+  type: AuthoringCanvasType
+  resourceId?: string
+  name: string
+  parentId?: string
+  sourceTemplateId?: string
+  materialBundle?: MaterialBundle
+  cachedData?: Record<string, Chart['data']>
+  cell?: { width: number; height: number }
+  columns?: number
+  rows?: number
+}

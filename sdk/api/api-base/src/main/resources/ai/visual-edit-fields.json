@@ -1,0 +1,2286 @@
+{
+  "fields": [
+    {
+      "scope": "canvasStyleData",
+      "path": "/width",
+      "kind": "integer",
+      "group": "geometry",
+      "description": "大屏设计宽度，单位为设计像素。",
+      "canvasTypes": [
+        "dataV"
+      ],
+      "min": 100,
+      "max": 50000
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/height",
+      "kind": "integer",
+      "group": "geometry",
+      "description": "大屏设计高度，单位为设计像素。",
+      "canvasTypes": [
+        "dataV"
+      ],
+      "min": 100,
+      "max": 50000
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/screenAdaptor",
+      "kind": "enum",
+      "group": "display",
+      "description": "大屏预览适配依次为宽度优先、高度优先、拉伸铺满、原尺寸或等比填充。",
+      "canvasTypes": [
+        "dataV"
+      ],
+      "options": [
+        "widthFirst",
+        "heightFirst",
+        "full",
+        "keep",
+        "keepProportion"
+      ]
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/dashboardAdaptor",
+      "kind": "enum",
+      "group": "display",
+      "description": "仪表板预览按画布宽高或跟随宽度适配。",
+      "canvasTypes": [
+        "dashboard"
+      ],
+      "options": [
+        "keepHeightAndWidth",
+        "withWidth"
+      ]
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/dashboard/gap",
+      "kind": "enum",
+      "group": "spacing",
+      "description": "仪表板卡片间距开关。",
+      "canvasTypes": [
+        "dashboard"
+      ],
+      "options": [
+        "yes",
+        "no"
+      ]
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/dashboard/gapMode",
+      "kind": "enum",
+      "group": "spacing",
+      "description": "间距档位。small/middle/large 分别对应 3/5/10 像素，请同步 gapSize。",
+      "canvasTypes": [
+        "dashboard"
+      ],
+      "options": [
+        "small",
+        "middle",
+        "large",
+        "custom"
+      ]
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/dashboard/gapSize",
+      "kind": "integer",
+      "group": "spacing",
+      "description": "实际卡片间距，单位 px。自定义时将 gap 设为 yes，gapMode 设为 custom。",
+      "canvasTypes": [
+        "dashboard"
+      ],
+      "min": 0,
+      "max": 10
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/dashboard/showGrid",
+      "kind": "boolean",
+      "group": "display",
+      "description": "编辑器辅助网格可见性。"
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/backgroundColorSelect",
+      "kind": "boolean",
+      "group": "background",
+      "description": "启用画布底色。"
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/backgroundColor",
+      "kind": "color",
+      "group": "background",
+      "description": "整页底色，backgroundColorSelect 开启时生效。上层背景图可能遮盖底色。"
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/backgroundImageEnable",
+      "kind": "boolean",
+      "group": "background",
+      "description": "显示或隐藏草稿已配置的背景图。"
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/component/chartColor/basicStyle/colors",
+      "kind": "colors",
+      "group": "theme",
+      "description": "整页图表的有序默认色板，各项用六位 #RRGGBB。图形透明度另设 alpha。可整体写入色板，或在此路径后追加 /0、/1 等已有下标单独改色。"
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/component/chartColor/basicStyle/alpha",
+      "kind": "integer",
+      "group": "theme",
+      "description": "整页图形不透明度百分比。",
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/component/chartTitle/color",
+      "kind": "color",
+      "group": "theme",
+      "description": "整页图表标题默认字色。"
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/component/chartTitle/fontSize",
+      "kind": "integer",
+      "group": "theme",
+      "description": "整页图表标题默认字号（px）。",
+      "min": 10,
+      "max": 200
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/component/chartTitle/isBolder",
+      "kind": "boolean",
+      "group": "theme",
+      "description": "整页图表标题加粗。"
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/component/chartTitle/isItalic",
+      "kind": "boolean",
+      "group": "theme",
+      "description": "整页图表标题斜体。"
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/component/chartTitle/hPosition",
+      "kind": "enum",
+      "group": "theme",
+      "description": "整页图表标题水平对齐。",
+      "options": [
+        "left",
+        "center",
+        "right"
+      ]
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/component/chartCommonStyle/backgroundColorSelect",
+      "kind": "boolean",
+      "group": "theme",
+      "description": "启用全局卡片底色。"
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/component/chartCommonStyle/backgroundColor",
+      "kind": "color",
+      "group": "theme",
+      "description": "整页卡片默认底色，需要启用全局卡片底色。"
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/component/chartColor/label/color",
+      "kind": "color",
+      "group": "theme",
+      "description": "整页图表数据标签默认字色。"
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/component/chartColor/tooltip/color",
+      "kind": "color",
+      "group": "theme",
+      "description": "整页提示框默认文字颜色。"
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/component/chartColor/tooltip/backgroundColor",
+      "kind": "color",
+      "group": "theme",
+      "description": "整页提示框默认底色。"
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/component/chartColor/tableHeader/tableHeaderFontColor",
+      "kind": "color",
+      "group": "theme",
+      "description": "整页表格默认表头字色。"
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/component/chartColor/tableHeader/tableHeaderBgColor",
+      "kind": "color",
+      "group": "theme",
+      "description": "整页表格默认表头底色。"
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/component/chartColor/tableCell/tableFontColor",
+      "kind": "color",
+      "group": "theme",
+      "description": "整页表格默认单元格字色。"
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/component/chartColor/tableCell/tableItemBgColor",
+      "kind": "color",
+      "group": "theme",
+      "description": "整页表格默认单元格底色。"
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/component/chartColor/tableCell/tableItemSubBgColor",
+      "kind": "color",
+      "group": "theme",
+      "description": "整页表格默认条纹色，启用斑马纹的表格使用。"
+    },
+    {
+      "scope": "componentData",
+      "path": "/x",
+      "kind": "integer",
+      "group": "geometry",
+      "description": "起始列，最左列为 1。",
+      "canvasTypes": [
+        "dashboard"
+      ],
+      "min": 1
+    },
+    {
+      "scope": "componentData",
+      "path": "/y",
+      "kind": "integer",
+      "group": "geometry",
+      "description": "起始行，最上行为 1。",
+      "canvasTypes": [
+        "dashboard"
+      ],
+      "min": 1
+    },
+    {
+      "scope": "componentData",
+      "path": "/sizeX",
+      "kind": "integer",
+      "group": "geometry",
+      "description": "占用列数。满宽时 x=1，取当前容器列数。",
+      "canvasTypes": [
+        "dashboard"
+      ],
+      "min": 1
+    },
+    {
+      "scope": "componentData",
+      "path": "/sizeY",
+      "kind": "integer",
+      "group": "geometry",
+      "description": "占用行数，结束行是 y + sizeY - 1。",
+      "canvasTypes": [
+        "dashboard"
+      ],
+      "min": 1
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/left",
+      "kind": "number",
+      "group": "geometry",
+      "description": "相对父容器左边的设计像素位置。",
+      "canvasTypes": [
+        "dataV"
+      ],
+      "min": 0
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/top",
+      "kind": "number",
+      "group": "geometry",
+      "description": "相对父容器顶边的设计像素位置。",
+      "canvasTypes": [
+        "dataV"
+      ],
+      "min": 0
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/width",
+      "kind": "number",
+      "group": "geometry",
+      "description": "组件在当前父容器的设计像素宽度。",
+      "canvasTypes": [
+        "dataV"
+      ],
+      "min": 1
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/height",
+      "kind": "number",
+      "group": "geometry",
+      "description": "组件在当前父容器的设计像素高度。",
+      "canvasTypes": [
+        "dataV"
+      ],
+      "min": 1
+    },
+    {
+      "scope": "componentData",
+      "path": "/commonBackground/backgroundColorSelect",
+      "kind": "boolean",
+      "group": "card",
+      "description": "显示组件底色。"
+    },
+    {
+      "scope": "componentData",
+      "path": "/commonBackground/backgroundColor",
+      "kind": "color",
+      "group": "card",
+      "description": "组件外框底色，在 backgroundColorSelect 开启时生效。"
+    },
+    {
+      "scope": "componentData",
+      "path": "/commonBackground/backgroundImageEnable",
+      "kind": "boolean",
+      "group": "card",
+      "description": "显示组件已有背景图。"
+    },
+    {
+      "scope": "componentData",
+      "path": "/commonBackground/backdropFilterEnable",
+      "kind": "boolean",
+      "group": "card",
+      "description": "开启组件背景模糊。"
+    },
+    {
+      "scope": "componentData",
+      "path": "/commonBackground/backdropFilter",
+      "kind": "number",
+      "group": "card",
+      "description": "背景模糊半径（px），需开启 backdropFilterEnable。",
+      "min": 0
+    },
+    {
+      "scope": "componentData",
+      "path": "/commonBackground/innerPadding/mode",
+      "kind": "enum",
+      "group": "card",
+      "description": "内边距模式，uniform 各侧共用首个值，per_edge 各侧独立。",
+      "options": [
+        "uniform",
+        "per_edge"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "path": "/commonBackground/innerPadding/top",
+      "kind": "integer",
+      "group": "card",
+      "description": "上侧内边距（px）。统一设置时写此处。",
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/commonBackground/innerPadding/right",
+      "kind": "integer",
+      "group": "card",
+      "description": "右侧内边距（px）。逐边模式下生效。",
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/commonBackground/innerPadding/bottom",
+      "kind": "integer",
+      "group": "card",
+      "description": "下侧内边距（px）。逐边模式下生效。",
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/commonBackground/innerPadding/left",
+      "kind": "integer",
+      "group": "card",
+      "description": "左侧内边距（px）。逐边模式下生效。",
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/commonBackground/borderRadius/mode",
+      "kind": "enum",
+      "group": "card",
+      "description": "圆角模式，uniform 各侧共用首个值，per_edge 各侧独立。",
+      "options": [
+        "uniform",
+        "per_edge"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "path": "/commonBackground/borderRadius/topLeft",
+      "kind": "integer",
+      "group": "card",
+      "description": "左上圆角半径（px）。统一或逐角模式。",
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/commonBackground/borderRadius/topRight",
+      "kind": "integer",
+      "group": "card",
+      "description": "右上圆角半径（px）。逐角模式下生效。",
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/commonBackground/borderRadius/bottomRight",
+      "kind": "integer",
+      "group": "card",
+      "description": "右下圆角半径（px）。逐角模式下生效。",
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/commonBackground/borderRadius/bottomLeft",
+      "kind": "integer",
+      "group": "card",
+      "description": "左下圆角半径（px）。逐角模式下生效。",
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/fontSize",
+      "kind": "integer",
+      "group": "text",
+      "description": "组件文字字号（px）。对页签指普通状态，激活状态使用 activeFontSize。",
+      "componentTypes": [
+        "ScrollText",
+        "DeTimeClock",
+        "DeTabs",
+        "DeScreen"
+      ],
+      "min": 1
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/color",
+      "kind": "color",
+      "group": "text",
+      "description": "组件文字颜色。",
+      "componentTypes": [
+        "ScrollText",
+        "DeTimeClock",
+        "CanvasBoard",
+        "CanvasIcon"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/letterSpacing",
+      "kind": "number",
+      "group": "text",
+      "description": "滚动文字字符间距（px）。",
+      "componentTypes": [
+        "ScrollText"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/scrollSpeed",
+      "kind": "number",
+      "group": "text",
+      "description": "滚动速度（设计像素/秒），0 为静止。",
+      "componentTypes": [
+        "ScrollText"
+      ],
+      "min": 0
+    },
+    {
+      "scope": "componentData",
+      "path": "/formatInfo/showDate",
+      "kind": "boolean",
+      "group": "clock",
+      "description": "显示日期。",
+      "componentTypes": [
+        "DeTimeClock"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "path": "/formatInfo/showWeek",
+      "kind": "boolean",
+      "group": "clock",
+      "description": "显示星期。",
+      "componentTypes": [
+        "DeTimeClock"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/textAlign",
+      "kind": "enum",
+      "group": "clock",
+      "description": "时钟文字水平对齐。",
+      "componentTypes": [
+        "DeTimeClock"
+      ],
+      "options": [
+        "left",
+        "center",
+        "right"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/adaptation",
+      "kind": "enum",
+      "group": "image",
+      "description": "图片填充、原尺寸或等比完整显示。",
+      "componentTypes": [
+        "Picture"
+      ],
+      "options": [
+        "adaptation",
+        "original",
+        "equiratio"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/color0",
+      "kind": "color",
+      "group": "decoration",
+      "description": "装饰的首个配色槽。",
+      "componentTypes": [
+        "DeDecoration"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/color1",
+      "kind": "color",
+      "group": "decoration",
+      "description": "装饰的第二个配色槽。",
+      "componentTypes": [
+        "DeDecoration"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/backgroundColor",
+      "kind": "color",
+      "group": "decoration",
+      "description": "图形填充色。",
+      "componentTypes": [
+        "CircleShape",
+        "RectShape",
+        "SvgTriangle",
+        "DynamicBackground"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/borderActive",
+      "kind": "boolean",
+      "group": "decoration",
+      "description": "显示图形边框。",
+      "componentTypes": [
+        "CircleShape",
+        "RectShape",
+        "SvgTriangle"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/borderColor",
+      "kind": "color",
+      "group": "decoration",
+      "description": "图形边框颜色，边框启用时生效。",
+      "componentTypes": [
+        "CircleShape",
+        "RectShape",
+        "SvgTriangle"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/borderWidth",
+      "kind": "number",
+      "group": "decoration",
+      "description": "图形边框宽度（px）。",
+      "componentTypes": [
+        "CircleShape",
+        "RectShape",
+        "SvgTriangle"
+      ],
+      "min": 0
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/showTabTitle",
+      "kind": "boolean",
+      "group": "tabs",
+      "description": "显示分页标题区。",
+      "componentTypes": [
+        "DeTabs",
+        "DeScreen"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/activeFontSize",
+      "kind": "integer",
+      "group": "tabs",
+      "description": "选中页签字号（px）。",
+      "componentTypes": [
+        "DeTabs",
+        "DeScreen"
+      ],
+      "min": 1
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/headFontColor",
+      "kind": "color",
+      "group": "tabs",
+      "description": "普通页签文字颜色。",
+      "componentTypes": [
+        "DeTabs",
+        "DeScreen"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/headFontActiveColor",
+      "kind": "color",
+      "group": "tabs",
+      "description": "选中页签文字颜色。",
+      "componentTypes": [
+        "DeTabs",
+        "DeScreen"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/text/show",
+      "kind": "boolean",
+      "group": "title",
+      "description": "显示图表标题。",
+      "componentTypes": [
+        "UserView"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/text/fontSize",
+      "kind": "integer",
+      "group": "title",
+      "description": "图表标题字号（px）。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "min": 10,
+      "max": 200
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/text/color",
+      "kind": "color",
+      "group": "title",
+      "description": "图表标题颜色。",
+      "componentTypes": [
+        "UserView"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/text/isBolder",
+      "kind": "boolean",
+      "group": "title",
+      "description": "图表标题加粗。",
+      "componentTypes": [
+        "UserView"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/text/isItalic",
+      "kind": "boolean",
+      "group": "title",
+      "description": "图表标题斜体。",
+      "componentTypes": [
+        "UserView"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/text/hPosition",
+      "kind": "enum",
+      "group": "title",
+      "description": "图表标题水平对齐。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "options": [
+        "left",
+        "center",
+        "right"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/basicStyle/colors",
+      "kind": "colors",
+      "group": "palette",
+      "description": "图形按顺序采用的色板，各项用六位 #RRGGBB。已有单独系列覆盖项时按其 color 修改。可整体写入色板，或在此路径后追加 /0、/1 等已有下标单独改色。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "pie",
+        "pie-donut",
+        "pie-rose",
+        "pie-donut-rose",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/basicStyle/alpha",
+      "kind": "integer",
+      "group": "palette",
+      "description": "图形不透明度百分比。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "pie",
+        "pie-donut",
+        "pie-rose",
+        "pie-donut-rose",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ],
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/basicStyle/seriesColor/*/color",
+      "kind": "color",
+      "group": "series",
+      "description": "指定已有系列的六位 #RRGGBB 颜色，用草稿提供的真实数组下标与系列身份定位。图形透明度由 alpha 控制。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "pie",
+        "pie-donut",
+        "pie-rose",
+        "pie-donut-rose",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/basicStyle/subSeriesColor/*/color",
+      "kind": "color",
+      "group": "series",
+      "description": "组合图右轴中已配置系列的颜色。按已存在的下标和系列名称定位，使用六位 #RRGGBB。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "chart-mix",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/legend/show",
+      "kind": "boolean",
+      "group": "legend",
+      "description": "显示图例。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "pie",
+        "pie-donut",
+        "pie-rose",
+        "pie-donut-rose",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/legend/color",
+      "kind": "color",
+      "group": "legend",
+      "description": "图例文字颜色。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "pie",
+        "pie-donut",
+        "pie-rose",
+        "pie-donut-rose",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/legend/fontSize",
+      "kind": "integer",
+      "group": "legend",
+      "description": "图例字号（px）。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "pie",
+        "pie-donut",
+        "pie-rose",
+        "pie-donut-rose",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ],
+      "min": 10,
+      "max": 200
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/legend/hPosition",
+      "kind": "enum",
+      "group": "legend",
+      "description": "图例水平位置。水平位置和垂直位置不能同时为 center。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "pie",
+        "pie-donut",
+        "pie-rose",
+        "pie-donut-rose",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ],
+      "options": [
+        "left",
+        "center",
+        "right"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/legend/vPosition",
+      "kind": "enum",
+      "group": "legend",
+      "description": "图例垂直位置。水平位置和垂直位置不能同时为 center。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "pie",
+        "pie-donut",
+        "pie-rose",
+        "pie-donut-rose",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ],
+      "options": [
+        "top",
+        "center",
+        "bottom"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/legend/orient",
+      "kind": "enum",
+      "group": "legend",
+      "description": "图例按横向或纵向排列。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "pie",
+        "pie-donut",
+        "pie-rose",
+        "pie-donut-rose",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ],
+      "options": [
+        "horizontal",
+        "vertical"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/label/show",
+      "kind": "boolean",
+      "group": "labels",
+      "description": "显示数据标签。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "pie",
+        "pie-donut",
+        "pie-rose",
+        "pie-donut-rose",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/label/color",
+      "kind": "color",
+      "group": "labels",
+      "description": "标签字色，显示数据标签后可见。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "pie",
+        "pie-donut",
+        "pie-rose",
+        "pie-donut-rose",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/label/fontSize",
+      "kind": "integer",
+      "group": "labels",
+      "description": "标签字号（px）。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "pie",
+        "pie-donut",
+        "pie-rose",
+        "pie-donut-rose",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ],
+      "min": 10,
+      "max": 200
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/tooltip/show",
+      "kind": "boolean",
+      "group": "tooltip",
+      "description": "显示悬浮提示。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "pie",
+        "pie-donut",
+        "pie-rose",
+        "pie-donut-rose",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/tooltip/color",
+      "kind": "color",
+      "group": "tooltip",
+      "description": "提示框文字颜色。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "pie",
+        "pie-donut",
+        "pie-rose",
+        "pie-donut-rose",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/tooltip/backgroundColor",
+      "kind": "color",
+      "group": "tooltip",
+      "description": "提示框底色。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "pie",
+        "pie-donut",
+        "pie-rose",
+        "pie-donut-rose",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/tooltip/fontSize",
+      "kind": "integer",
+      "group": "tooltip",
+      "description": "提示框文字字号（px）。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "pie",
+        "pie-donut",
+        "pie-rose",
+        "pie-donut-rose",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ],
+      "min": 10,
+      "max": 200
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/xAxis/show",
+      "kind": "boolean",
+      "group": "axes",
+      "description": "显示横轴。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/xAxis/nameShow",
+      "kind": "boolean",
+      "group": "axes",
+      "description": "显示横轴标题。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/xAxis/axisLabel/show",
+      "kind": "boolean",
+      "group": "axes",
+      "description": "显示横轴刻度标签。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/xAxis/axisLabel/color",
+      "kind": "color",
+      "group": "axes",
+      "description": "横轴刻度字色。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/xAxis/axisLabel/fontSize",
+      "kind": "integer",
+      "group": "axes",
+      "description": "横轴刻度字号（px）。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ],
+      "min": 10,
+      "max": 200
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/xAxis/axisLine/show",
+      "kind": "boolean",
+      "group": "axes",
+      "description": "显示横轴轴线。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/xAxis/splitLine/show",
+      "kind": "boolean",
+      "group": "axes",
+      "description": "显示横轴网格线。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/yAxis/show",
+      "kind": "boolean",
+      "group": "axes",
+      "description": "显示纵轴。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/yAxis/nameShow",
+      "kind": "boolean",
+      "group": "axes",
+      "description": "显示纵轴标题。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/yAxis/axisLabel/show",
+      "kind": "boolean",
+      "group": "axes",
+      "description": "显示纵轴刻度标签。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/yAxis/axisLabel/color",
+      "kind": "color",
+      "group": "axes",
+      "description": "纵轴刻度字色。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/yAxis/axisLabel/fontSize",
+      "kind": "integer",
+      "group": "axes",
+      "description": "纵轴刻度字号（px）。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ],
+      "min": 10,
+      "max": 200
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/yAxis/axisLine/show",
+      "kind": "boolean",
+      "group": "axes",
+      "description": "显示纵轴轴线。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/yAxis/splitLine/show",
+      "kind": "boolean",
+      "group": "axes",
+      "description": "显示纵轴网格线。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-horizontal",
+        "bar-stack",
+        "bar-stack-horizontal",
+        "bar-group-stack",
+        "line",
+        "area",
+        "area-stack",
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/yAxisExt/show",
+      "kind": "boolean",
+      "group": "axes",
+      "description": "显示副轴。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/yAxisExt/nameShow",
+      "kind": "boolean",
+      "group": "axes",
+      "description": "显示副轴标题。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/yAxisExt/axisLabel/show",
+      "kind": "boolean",
+      "group": "axes",
+      "description": "显示副轴刻度标签。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/yAxisExt/axisLabel/color",
+      "kind": "color",
+      "group": "axes",
+      "description": "副轴刻度字色。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/yAxisExt/axisLabel/fontSize",
+      "kind": "integer",
+      "group": "axes",
+      "description": "副轴刻度字号（px）。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ],
+      "min": 10,
+      "max": 200
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/yAxisExt/axisLine/show",
+      "kind": "boolean",
+      "group": "axes",
+      "description": "显示副轴轴线。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/yAxisExt/splitLine/show",
+      "kind": "boolean",
+      "group": "axes",
+      "description": "显示副轴网格线。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "chart-mix-group",
+        "chart-mix-stack",
+        "chart-mix-dual-line"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/basicStyle/columnWidthRatio",
+      "kind": "integer",
+      "group": "series",
+      "description": "柱宽占分类区间的百分比。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "bar",
+        "bar-group",
+        "bar-stack",
+        "bar-horizontal",
+        "bar-stack-horizontal"
+      ],
+      "min": 1,
+      "max": 100
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/basicStyle/lineSmooth",
+      "kind": "boolean",
+      "group": "series",
+      "description": "线条平滑连接。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "line",
+        "area",
+        "area-stack"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/basicStyle/radius",
+      "kind": "integer",
+      "group": "series",
+      "description": "环饼图的外径百分比。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "pie",
+        "pie-donut",
+        "pie-rose",
+        "pie-donut-rose"
+      ],
+      "min": 1,
+      "max": 100
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/basicStyle/innerRadius",
+      "kind": "integer",
+      "group": "series",
+      "description": "环图的内径百分比，小于外径。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "pie-donut",
+        "pie-donut-rose"
+      ],
+      "min": 1,
+      "max": 100
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/indicator/color",
+      "kind": "color",
+      "group": "indicator",
+      "description": "指标数值字色，业务阈值可能覆盖显示。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "indicator"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/indicator/fontSize",
+      "kind": "integer",
+      "group": "indicator",
+      "description": "指标数值字号（px）。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "indicator"
+      ],
+      "min": 10,
+      "max": 210
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/indicator/isBolder",
+      "kind": "boolean",
+      "group": "indicator",
+      "description": "指标数值加粗。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "indicator"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/indicator/isItalic",
+      "kind": "boolean",
+      "group": "indicator",
+      "description": "指标数值斜体。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "indicator"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/indicator/suffixEnable",
+      "kind": "boolean",
+      "group": "indicator",
+      "description": "显示指标后缀。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "indicator"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/indicator/suffixColor",
+      "kind": "color",
+      "group": "indicator",
+      "description": "指标后缀文字颜色。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "indicator"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/indicator/suffixFontSize",
+      "kind": "integer",
+      "group": "indicator",
+      "description": "指标后缀字号（px）。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "indicator"
+      ],
+      "min": 10,
+      "max": 210
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/indicatorName/show",
+      "kind": "boolean",
+      "group": "indicator",
+      "description": "显示指标名称。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "indicator"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/indicatorName/color",
+      "kind": "color",
+      "group": "indicator",
+      "description": "指标名称字色。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "indicator"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/indicatorName/fontSize",
+      "kind": "integer",
+      "group": "indicator",
+      "description": "指标名称字号（px）。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "indicator"
+      ],
+      "min": 10,
+      "max": 210
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/indicatorName/nameValueSpacing",
+      "kind": "integer",
+      "group": "indicator",
+      "description": "指标名称与数值间距（px）。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "indicator"
+      ],
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/tableHeader/tableHeaderBgColor",
+      "kind": "color",
+      "group": "table",
+      "description": "表头底色。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "table-normal",
+        "table-pivot",
+        "table-info"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/tableHeader/tableHeaderFontColor",
+      "kind": "color",
+      "group": "table",
+      "description": "表头字色。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "table-normal",
+        "table-pivot",
+        "table-info"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/tableHeader/tableTitleFontSize",
+      "kind": "integer",
+      "group": "table",
+      "description": "表头字号（px）。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "table-normal",
+        "table-pivot",
+        "table-info"
+      ],
+      "min": 10,
+      "max": 200
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/tableHeader/tableTitleHeight",
+      "kind": "integer",
+      "group": "table",
+      "description": "表头行高（px）。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "table-normal",
+        "table-pivot",
+        "table-info"
+      ],
+      "min": 20,
+      "max": 1000
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/tableHeader/tableHeaderAlign",
+      "kind": "enum",
+      "group": "table",
+      "description": "表头水平对齐。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "table-normal",
+        "table-pivot",
+        "table-info"
+      ],
+      "options": [
+        "left",
+        "center",
+        "right"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/tableHeader/showIndex",
+      "kind": "boolean",
+      "group": "table",
+      "description": "显示行序号。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "table-normal",
+        "table-info"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/tableCell/tableFontColor",
+      "kind": "color",
+      "group": "table",
+      "description": "数据单元格字色。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "table-normal",
+        "table-pivot",
+        "table-info"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/tableCell/tableItemBgColor",
+      "kind": "color",
+      "group": "table",
+      "description": "数据行底色。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "table-normal",
+        "table-pivot",
+        "table-info"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/tableCell/tableItemFontSize",
+      "kind": "integer",
+      "group": "table",
+      "description": "数据单元格字号（px）。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "table-normal",
+        "table-pivot",
+        "table-info"
+      ],
+      "min": 10,
+      "max": 200
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/tableCell/tableItemHeight",
+      "kind": "integer",
+      "group": "table",
+      "description": "数据行行高（px）。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "table-normal",
+        "table-pivot",
+        "table-info"
+      ],
+      "min": 20,
+      "max": 1000
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/tableCell/tableItemAlign",
+      "kind": "enum",
+      "group": "table",
+      "description": "单元格水平对齐。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "table-normal",
+        "table-pivot",
+        "table-info"
+      ],
+      "options": [
+        "left",
+        "center",
+        "right"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/tableCell/enableTableCrossBG",
+      "kind": "boolean",
+      "group": "table",
+      "description": "启用奇偶行交替底色。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "table-normal",
+        "table-pivot",
+        "table-info"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/tableCell/tableItemSubBgColor",
+      "kind": "color",
+      "group": "table",
+      "description": "偶数行底色，在交替底色启用时生效。",
+      "componentTypes": [
+        "UserView"
+      ],
+      "chartTypes": [
+        "table-normal",
+        "table-pivot",
+        "table-info"
+      ]
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/component/filterStyle/layout",
+      "kind": "enum",
+      "group": "filterStyle",
+      "description": "整页筛选器的默认设置。筛选条件名称在输入框上方或左侧显示。",
+      "options": [
+        "horizontal",
+        "vertical"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/layout",
+      "kind": "enum",
+      "group": "filterStyle",
+      "description": "筛选条件名称在输入框上方或左侧显示。",
+      "componentTypes": [
+        "VQuery"
+      ],
+      "options": [
+        "horizontal",
+        "vertical"
+      ]
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/component/filterStyle/labelColor",
+      "kind": "color",
+      "group": "filterStyle",
+      "description": "整页筛选器的默认设置。筛选条件名称字色。"
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/labelColor",
+      "kind": "color",
+      "group": "filterStyle",
+      "description": "筛选条件名称字色。",
+      "componentTypes": [
+        "VQuery"
+      ]
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/component/filterStyle/titleColor",
+      "kind": "color",
+      "group": "filterStyle",
+      "description": "整页筛选器的默认设置。筛选器标题字色。"
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/titleColor",
+      "kind": "color",
+      "group": "filterStyle",
+      "description": "筛选器标题字色。",
+      "componentTypes": [
+        "VQuery"
+      ]
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/component/filterStyle/borderColor",
+      "kind": "color",
+      "group": "filterStyle",
+      "description": "整页筛选器的默认设置。筛选输入框边框颜色。"
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/borderColor",
+      "kind": "color",
+      "group": "filterStyle",
+      "description": "筛选输入框边框颜色。",
+      "componentTypes": [
+        "VQuery"
+      ]
+    },
+    {
+      "scope": "canvasStyleData",
+      "path": "/component/filterStyle/bgColor",
+      "kind": "color",
+      "group": "filterStyle",
+      "description": "整页筛选器的默认设置。筛选输入框底色。"
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/bgColor",
+      "kind": "color",
+      "group": "filterStyle",
+      "description": "筛选输入框底色。",
+      "componentTypes": [
+        "VQuery"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/titleShow",
+      "kind": "boolean",
+      "group": "filterStyle",
+      "description": "显示筛选器标题。",
+      "componentTypes": [
+        "VQuery"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/labelShow",
+      "kind": "boolean",
+      "group": "filterStyle",
+      "description": "显示筛选条件名称。",
+      "componentTypes": [
+        "VQuery"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/placeholderShow",
+      "kind": "boolean",
+      "group": "filterStyle",
+      "description": "显示筛选控件占位提示。",
+      "componentTypes": [
+        "VQuery"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/queryConditionSpacing",
+      "kind": "integer",
+      "group": "filterStyle",
+      "description": "筛选条件之间的间距（px）。",
+      "componentTypes": [
+        "VQuery"
+      ],
+      "min": 0,
+      "max": 600
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/queryConditionHeight",
+      "kind": "integer",
+      "group": "filterStyle",
+      "description": "筛选控件高度（px）。",
+      "componentTypes": [
+        "VQuery"
+      ],
+      "min": 32,
+      "max": 100
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/btnColor",
+      "kind": "color",
+      "group": "filterStyle",
+      "description": "查询按钮底色。",
+      "componentTypes": [
+        "VQuery"
+      ]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/labelColorBtn",
+      "kind": "color",
+      "group": "filterStyle",
+      "description": "查询按钮文字颜色。",
+      "componentTypes": [
+        "VQuery"
+      ]
+    }
+  ]
+}

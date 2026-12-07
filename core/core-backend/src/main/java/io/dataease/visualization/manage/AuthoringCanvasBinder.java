@@ -1,0 +1,319 @@
+package io.dataease.visualization.manage;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.Chart;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.Plan;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.Query;
+import io.dataease.api.visualization.request.DataVisualizationBaseRequest;
+import io.dataease.api.visualization.request.VisualizationDraftRequest.Canvas;
+import io.dataease.chart.manage.ChartViewQueryManage;
+import io.dataease.commons.constants.DataVisualizationConstants;
+import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
+import io.dataease.extensions.view.dto.ChartViewDTO;
+import io.dataease.extensions.view.dto.ChartViewFieldDTO;
+import io.dataease.utils.IDUtils;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.stereotype.Component;
+
+import java.io.IOException;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/** Materializes a confirmed authoring plan using native view defaults and current authorized field metadata. */
+@Component
+public class AuthoringCanvasBinder {
+    private static final String QUERY = "__query_container";
+    static final TypeReference<Map<String, Object>> MAP = new TypeReference<>() { };
+    private final ObjectMapper mapper;
+    private final ChartViewQueryManage charts;
+    private final ObjectNode defaults;
+
+    public AuthoringCanvasBinder(ObjectMapper mapper, ChartViewQueryManage charts) throws IOException {
+        this.mapper = mapper;
+        this.charts = charts;
+        try (var input = new ClassPathResource("ai/visualization-native-defaults.json").getInputStream()) {
+            defaults = (ObjectNode) mapper.readTree(input);
+        }
+    }
+
+    public DataVisualizationBaseRequest bind(Plan plan, Canvas canvas, Map<String, String> componentIds) {
+        check(plan.name().equals(canvas.name()) && Set.of("dashboard", "dataV").contains(canvas.busiFlag()));
+        var ids = new LinkedHashMap<String, Long>();
+        var chartByKey = new LinkedHashMap<String, Chart>();
+        for (var chart : plan.charts()) {
+            check(chartByKey.put(chart.key(), chart) == null);
+            allocate(ids, chart.key(), componentIds);
+        }
+        if (!plan.queries().isEmpty()) allocate(ids, QUERY, componentIds);
+        for (var query : plan.queries()) allocate(ids, query.key(), componentIds);
+        check(ids.keySet().equals(componentIds.keySet()) && new HashSet<>(componentIds.values()).size() == ids.size());
+        var expectedViews = new HashSet<Long>();
+        var byClientId = new HashMap<String, String>();
+        componentIds.forEach((key, value) -> byClientId.put(value, key));
+        var fields = new HashMap<String, Map<String, ChartViewFieldDTO>>();
+        Function<String, Map<String, ChartViewFieldDTO>> dataset = id -> fields.computeIfAbsent(id, this::fields);
+        var components = mapper.createArrayNode();
+        var views = new LinkedHashMap<Long, ChartViewDTO>();
+        var parsed = json(canvas.componentData());
+        var style = variant("canvases", canvas.busiFlag());
+        var submittedStyle = json(canvas.canvasStyleData());
+        check(submittedStyle.path("dvType").asText().equals(canvas.busiFlag())
+                && submittedStyle.path("width").asInt() == style.path("width").asInt()
+                && submittedStyle.path("height").asInt() == style.path("height").asInt());
+        style.put("dvType", canvas.busiFlag());
+        var theme = NativeAuthoringChart.Theme.of(plan.theme());
+        if (theme != null) {
+            var light = variant("canvases", "dashboard");
+            style.put("themeId", light.path("themeId").asText()).put("color", theme.text()).put("backgroundColor", theme.background());
+            style.withObject("/dashboard").put("themeColor", "light");
+            style.set("component", light.get("component").deepCopy());
+            style.withObject("/component/chartCommonStyle").put("backgroundColor", theme.surface());
+            var filterStyle = style.withObject("/component/filterStyle");
+            for (var key : List.of("color", "text", "labelColor", "titleColor")) filterStyle.put(key, theme.text());
+            filterStyle.put("bgColor", theme.surface());
+        }
+        var templates = variant("components", theme == null ? canvas.busiFlag() : "dashboard");
+        var occupied = new ArrayList<Rect>();
+        int count = plan.charts().size() + (plan.queries().isEmpty() ? 0 : 1);
+        check(parsed.isArray() && parsed.size() == count && canvas.canvasViewInfo().size() == count);
+        for (JsonNode item : parsed) {
+            String old = item.path("id").asText(), key = byClientId.get(old);
+            check(key != null && "canvas-main".equals(item.path("canvasId").asText()));
+            long oldId = positiveId(old), newId = ids.get(key);
+            var input = canvas.canvasViewInfo().get(oldId);
+            check(expectedViews.add(oldId) && input != null && Objects.equals(input.getId(), oldId));
+            boolean query = QUERY.equals(key);
+            String kind = query ? "VQuery" : "UserView";
+            check(kind.equals(item.path("component").asText()));
+            ObjectNode component = ((ObjectNode) templates.path(kind)).deepCopy();
+            component.put("id", Long.toString(newId));
+            component.put("canvasId", "canvas-main");
+            var rect = geometry(canvas.busiFlag(), style, component, item);
+            check(occupied.stream().noneMatch(rect::overlaps));
+            occupied.add(rect);
+            ChartViewDTO view;
+            if (query) {
+                check("VQuery".equals(input.getType()) && "VQuery".equals(item.path("innerType").asText())
+                        && input.getTableId() == null);
+                view = NativeAuthoringChart.base(newId, "VQuery", "VQuery");
+                NativeAuthoringChart.emptyBindings(input, true);
+                component.put("name", "Query").put("label", "Query");
+                var conditions = component.putArray("propValue");
+                var incoming = item.path("propValue");
+                check(incoming.isArray() && incoming.size() == plan.queries().size());
+                for (int i = 0; i < plan.queries().size(); i++) {
+                    var q = plan.queries().get(i);
+                    conditions.add(condition(q, incoming.get(i), componentIds, ids, chartByKey, dataset.apply(q.datasetId())));
+                }
+                var visual = defaults.withObject("/base").deepCopy();
+                var queryStyle = ((ObjectNode) templates.path("queryStyle")).deepCopy();
+                var controls = queryStyle.withObject("/component");
+                controls.putArray("btnList").add("sure").add("reset");
+                if (theme != null) {
+                    for (var color : List.of("color", "text", "labelColor", "titleColor")) controls.put(color, theme.text());
+                    controls.put("bgColor", theme.surface()).put("btnColor", theme.colors().getFirst());
+                    component.withObject("/commonBackground").put("backgroundColor", theme.surface());
+                }
+                visual.set("customStyle", queryStyle);
+                applyVisual(view, visual);
+            } else {
+                var chart = chartByKey.get(key);
+                check(chart != null);
+                var nativeType = NativeAuthoringChart.type(chart);
+                check(nativeType.equals(item.path("innerType").asText()) && NativeAuthoringChart.render(nativeType).equals(item.path("render").asText()));
+                component.put("state", "ready").put("innerType", nativeType).put("name", chart.title()).put("label", chart.title())
+                        .put("icon", nativeType).put("render", NativeAuthoringChart.render(nativeType)).put("isPlugin", false);
+                component.putObject("propValue").put("textValue", "").putArray("urlList");
+                var background = ((ObjectNode) style.at("/component/chartCommonStyle")).deepCopy();
+                if (theme != null) background.put("backgroundColor", theme.surface());
+                component.set("commonBackground", background);
+                view = NativeAuthoringChart.bind(chart, input, newId, dataset.apply(chart.datasetId()));
+                var visual = defaults.withObject("/base").deepCopy();
+                boolean screen = theme == null && "dataV".equals(canvas.busiFlag());
+                if (screen) merge(visual, defaults.path("screenBase"));
+                merge(visual, defaults.path(screen ? "screenTypes" : "types").path(nativeType));
+                NativeAuthoringChart.style(mapper, view, visual, theme, plan.fontSize());
+                applyVisual(view, visual);
+            }
+            components.add(component);
+            views.put(newId, view);
+        }
+        check(expectedViews.equals(canvas.canvasViewInfo().keySet()));
+        var result = new DataVisualizationBaseRequest();
+        result.setName(plan.name());
+        result.setPid(canvas.pid());
+        result.setType(canvas.busiFlag());
+        result.setBusiFlag(canvas.busiFlag());
+        result.setNodeType(DataVisualizationConstants.NODE_TYPE.LEAF);
+        result.setStatus(0);
+        result.setComponentData(components.toString());
+        result.setCanvasStyleData(style.toString());
+        result.setCanvasViewInfo(views);
+        return result;
+    }
+
+    private ObjectNode condition(Query q, JsonNode input, Map<String, String> old, Map<String, Long> ids,
+                                 Map<String, Chart> chartByKey, Map<String, ChartViewFieldDTO> fields) {
+        var field = fields.get(q.fieldId());
+        check(field != null && old.get(q.key()).equals(input.path("id").asText())
+                && q.datasetId().equals(input.at("/dataset/id").asText()) && q.fieldId().equals(input.at("/field/id").asText())
+                && q.fieldId().equals(input.path("displayId").asText()) && q.title().equals(input.path("name").asText()));
+        boolean multiple = Set.of("multiple", "date-range").contains(q.control());
+        String display = switch (q.control()) {
+            case "single", "multiple" -> Set.of(2, 3, 4).contains(field.getDeType()) ? "2" : "0";
+            case "text" -> "8";
+            case "date-range" -> "7";
+            default -> throw invalid();
+        };
+        check(display.equals(input.path("displayType").asText()) && multiple == input.path("multiple").asBoolean()
+                && !q.targets().isEmpty() && q.targets().size() == new HashSet<>(q.targets()).size());
+        var targets = q.targets().stream().map(old::get).toList();
+        var dest = input.path("checkedFieldsMap");
+        check(mapper.valueToTree(targets).equals(input.path("checkedFields")) && dest.isObject() && dest.size() == targets.size());
+        var out = ((ObjectNode) defaults.path("condition")).deepCopy();
+        out.put("id", ids.get(q.key()).toString()).put("showError", false).put("name", q.title()).put("displayId", q.fieldId())
+                .put("multiple", multiple).put("displayType", display).put("timeGranularityMultiple", "daterange");
+        out.put("arbitraryTime", Instant.now().toString()).put("arbitraryTimeRange", Instant.now().toString());
+        out.putObject("field").put("id", q.fieldId()).put("type", field.getType()).put("name", field.getName()).put("deType", field.getDeType());
+        out.putObject("dataset").put("id", q.datasetId()).put("name", "").putArray("fields");
+        var checked = out.putArray("checkedFields");
+        var mapping = out.putObject("checkedFieldsMap");
+        for (String target : q.targets()) {
+            var chart = chartByKey.get(target);
+            check(chart != null && q.datasetId().equals(chart.datasetId()) && q.fieldId().equals(dest.path(old.get(target)).asText()));
+            String id = ids.get(target).toString();
+            checked.add(id);
+            mapping.put(id, q.fieldId());
+        }
+        var values = q.defaults() == null ? List.<String>of() : q.defaults();
+        check(input.path("defaultValueCheck").asBoolean() == !values.isEmpty());
+        out.put("defaultValueCheck", !values.isEmpty());
+        if (multiple) {
+            var array = mapper.createArrayNode();
+            for (String value : values) {
+                if ("date-range".equals(q.control()) && value.matches("[0-9]{13}")) array.add(Long.parseLong(value));
+                else array.add(value);
+            }
+            if ("date-range".equals(q.control()) && !values.isEmpty() && values.stream().allMatch(v -> v.matches("[0-9]{4}-[0-9]{2}"))) {
+                out.put("timeGranularityMultiple", "monthrange");
+            }
+            check(array.equals(input.path("defaultValue")));
+            out.set("defaultValue", array);
+        } else if (!values.isEmpty()) {
+            check(values.size() == 1 && values.getFirst().equals(input.path("defaultValue").asText()));
+            out.put("defaultValue", values.getFirst());
+        } else {
+            check(!input.hasNonNull("defaultValue"));
+        }
+        if ("text".equals(q.control())) {
+            out.put("conditionType", 0).put("defaultConditionValueOperatorF", "like")
+                    .put("conditionValueOperatorF", "like").put("defaultConditionValueF", values.isEmpty() ? "" : values.getFirst());
+        }
+        return out;
+    }
+
+    private void applyVisual(ChartViewDTO view, ObjectNode visual) {
+        view.setCustomAttr(mapper.convertValue(visual.get("customAttr"), MAP));
+        view.setCustomStyle(mapper.convertValue(visual.get("customStyle"), MAP));
+        view.setSenior(mapper.convertValue(visual.get("senior"), MAP));
+    }
+
+    private Map<String, ChartViewFieldDTO> fields(String id) {
+        return charts.listByDQ(positiveId(id), null, null).values().stream().flatMap(List::stream)
+                .filter(f -> f.getId() != null && !Boolean.TRUE.equals(f.getDesensitized()) && f.getDeType() != null && f.getDeType() != 6)
+                .collect(Collectors.toMap(f -> f.getId().toString(), Function.identity(), (a, b) -> a));
+    }
+
+    private record Rect(double x, double y, double w, double h) {
+        boolean overlaps(Rect b) {
+            return x < b.x + b.w && x + w > b.x && y < b.y + b.h && y + h > b.y;
+        }
+    }
+
+    private static Rect geometry(String type, JsonNode style, ObjectNode component, JsonNode raw) {
+        int width = style.path("width").asInt(), height = style.path("height").asInt();
+        var s = (ObjectNode) component.path("style");
+        if ("dashboard".equals(type)) {
+            int cols = 18 * style.at("/dashboard/matrixBase").asInt();
+            int x = grid(raw, "x"), y = grid(raw, "y"), w = grid(raw, "sizeX"), h = grid(raw, "sizeY");
+            check(x + w <= cols + 1 && y + h <= 10000);
+            component.put("x", x).put("y", y).put("sizeX", w).put("sizeY", h);
+            double unit = (double) width / cols, rowHeight = (double) height / (cols / 2);
+            s.put("left", (x - 1) * unit).put("top", (y - 1) * rowHeight).put("width", w * unit).put("height", h * rowHeight);
+            return new Rect(x, y, w, h);
+        }
+        var position = raw.path("style");
+        for (var k : List.of("left", "top", "width", "height")) check(position.path(k).isNumber());
+        var r = new Rect(position.path("left").asDouble(), position.path("top").asDouble(),
+                position.path("width").asDouble(), position.path("height").asDouble());
+        check(r.x >= 0 && r.y >= 0 && r.w > 0 && r.h > 0 && r.x + r.w <= width && r.y + r.h <= height);
+        s.put("left", r.x).put("top", r.y).put("width", r.w).put("height", r.h);
+        return r;
+    }
+
+    private static int grid(JsonNode parent, String key) {
+        var n = parent.path(key);
+        check(n.isIntegralNumber() && n.canConvertToInt() && n.asInt() > 0 && n.asInt() <= 10000);
+        return n.asInt();
+    }
+
+    private ObjectNode variant(String section, String target) {
+        var data = defaults.path(section);
+        var base = ((ObjectNode) data.path("dashboard")).deepCopy();
+        return "dataV".equals(target) ? merge(base, data.path("dataV")) : base;
+    }
+
+    private static ObjectNode merge(ObjectNode base, JsonNode delta) {
+        delta.fields().forEachRemaining(entry -> {
+            var old = base.get(entry.getKey());
+            if (old instanceof ObjectNode object && entry.getValue().isObject()) merge(object, entry.getValue());
+            else base.set(entry.getKey(), entry.getValue().deepCopy());
+        });
+        return base;
+    }
+
+    private JsonNode json(String text) {
+        try {
+            return mapper.readTree(text);
+        } catch (JsonProcessingException e) {
+            throw invalid();
+        }
+    }
+
+    private static void allocate(Map<String, Long> ids, String key, Map<String, String> input) {
+        check(key != null && input.containsKey(key) && !ids.containsKey(key));
+        positiveId(input.get(key));
+        ids.put(key, IDUtils.snowID());
+    }
+
+    static long positiveId(String s) {
+        check(s != null && s.matches("[1-9][0-9]{0,18}"));
+        try {
+            return Long.parseLong(s);
+        } catch (NumberFormatException e) {
+            throw invalid();
+        }
+    }
+
+    static void check(boolean valid) {
+        if (!valid) throw invalid();
+    }
+
+    static DEException invalid() {
+        return DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+    }
+}

@@ -1,0 +1,171 @@
+import request from '@/config/axios'
+import { uuid } from 'vue-uuid'
+import { isRequestError } from '@/config/axios/error'
+import { useI18n } from '@/hooks/web/useI18n'
+import type {
+  AuthoringAction,
+  AuthoringCanvasType,
+  AuthoringDataset,
+  AuthoringPlan,
+  AuthoringProof,
+  DashboardGrid,
+  NativeEditContext,
+  NativeInsertionEntry,
+  NativeSourceAxisField,
+  NativeContextRead
+} from '@/api/visualization/authoringTypes'
+
+export interface VisualizationScope {
+  action: AuthoringAction
+  canvasType: AuthoringCanvasType
+  resourceId: string
+}
+
+export interface VisualizationDialogueTurn {
+  proof: AuthoringProof
+  state: 'pending' | 'applied' | 'previous'
+  targetIds?: string[]
+}
+
+export interface VisualizationOpen {
+  action: AuthoringAction
+  canvasType: AuthoringCanvasType
+  purpose?: string
+  datasetIds?: string[]
+  targetId?: string
+  draftRevision?: string
+  layout?: string
+  theme?: string
+  dashboardGrid?: DashboardGrid
+  addableComponents?: NativeInsertionEntry[]
+  nativeEdit?: NativeEditContext
+  nativeReads?: NativeContextRead[]
+  dialogue?: VisualizationDialogueTurn[]
+  components?: {
+    id: string
+    title?: string
+    type?: string
+    datasetId?: string
+    locked?: boolean
+    fieldIds?: string[]
+    axes?: Record<string, NativeSourceAxisField[]>
+    hasFixedFilters?: boolean
+    deletable?: boolean
+    removalIds?: string[]
+    top?: number
+    fontSize?: number
+  }[]
+  plan?: AuthoringPlan
+}
+
+export async function getVisualizationCatalog(
+  context: VisualizationScope
+): Promise<AuthoringDataset[]> {
+  const { action, canvasType, resourceId } = context
+  const datasets: AuthoringDataset[] = []
+  let afterId = '0'
+  for (;;) {
+    const response = await request.get({
+      url: '/ai/conversations/visualization-catalog',
+      params: { action, canvasType, resourceId, afterId },
+      handleErrorLocally: true
+    })
+    const page: AuthoringDataset[] = response.data
+    datasets.push(...page)
+    if (page.length < 32) return datasets
+    afterId = page[page.length - 1].id
+  }
+}
+
+export async function checkVisualizationApplication(
+  proof: AuthoringProof,
+  scope: VisualizationScope,
+  plan: AuthoringPlan
+): Promise<AuthoringPlan> {
+  const { sessionId, executionId, contextVersion, draftVersion } = proof
+  const { action, canvasType, resourceId } = scope
+  const response = await request.post({
+    url: `/ai/conversations/${sessionId}/executions/${executionId}/visualization-application`,
+    data: { contextVersion, draftVersion, action, canvasType, resourceId, plan },
+    handleErrorLocally: true
+  })
+  return response.data
+}
+
+export interface VisualizationRead {
+  canvasType: AuthoringCanvasType
+  resourceId: string
+  charts: { viewId: string; chartExtRequest?: Chart['chartExtRequest'] }[]
+}
+
+export function visualizationExecutionError(reason: string, executionId: string): Error {
+  const { t } = useI18n('ai_conversation')
+  return new Error(`${reason}\n${t('diagnostic_execution', { id: executionId })}`)
+}
+
+export async function interpretVisualization(
+  input: VisualizationRead,
+  text: string,
+  signal: AbortSignal
+): Promise<string> {
+  const {
+    openConversation,
+    closeConversation,
+    startConversationExecution,
+    stopConversationExecution
+  } = await import('@/api/aiConversation')
+  const { followConversation } = await import('@/api/aiConversationDelivery')
+  const { t } = useI18n('ai_authoring')
+  const { resourceId, ...interpretation } = input
+  signal.throwIfAborted()
+  const session = await openConversation({
+    scene: 'visualization-read',
+    resourceId,
+    editorId: uuid.v4(),
+    sql: '',
+    interpretation
+  })
+  let executionId: string | undefined
+  try {
+    signal.throwIfAborted()
+    const run = await startConversationExecution(
+      session.sessionId,
+      session.contextVersion,
+      text,
+      uuid.v4()
+    )
+    executionId = run.executionId
+    signal.throwIfAborted()
+    let cursor = 0
+    let answer: string | undefined
+    const ended = await followConversation({
+      session,
+      executionId,
+      signal,
+      cursor: () => cursor,
+      readFirst: true,
+      modelDeadline: run.deadline,
+      recovering: () => undefined,
+      terminalReadError: e =>
+        isRequestError(e) && [401, 403, 404, 409, 410].includes(e.response?.status ?? 0),
+      update: page => {
+        if (
+          page.sessionId !== session.sessionId ||
+          page.executionId !== executionId ||
+          page.contextVersion !== session.contextVersion
+        )
+          return
+        cursor = page.cursor
+        if (page.status === 'COMPLETED' && page.result?.type === 'EXPLANATION')
+          answer = page.result.text
+      }
+    })
+    signal.throwIfAborted()
+    if (!ended || !answer) throw visualizationExecutionError(t('failed'), run.executionId)
+    return answer
+  } finally {
+    if (executionId && signal.aborted)
+      await stopConversationExecution(session.sessionId, executionId).catch(() => undefined)
+    await closeConversation(session.sessionId).catch(() => undefined)
+  }
+}

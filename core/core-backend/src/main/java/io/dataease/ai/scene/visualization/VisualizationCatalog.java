@@ -1,0 +1,371 @@
+package io.dataease.ai.scene.visualization;
+
+import io.dataease.ai.security.identity.AiAccess;
+import io.dataease.ai.support.AiErrors;
+import io.dataease.api.ai.conversation.AiVisualizationDtos;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.Dataset;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.Field;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.Open;
+import io.dataease.api.permissions.auth.api.InteractiveAuthApi;
+import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
+import io.dataease.api.permissions.dataset.api.ColumnPermissionsApi;
+import io.dataease.api.permissions.dataset.api.RowPermissionsApi;
+import io.dataease.chart.manage.ChartViewQueryManage;
+import io.dataease.chart.util.PercentScale;
+import io.dataease.constant.AuthEnum;
+import io.dataease.constant.BusiResourceEnum;
+import io.dataease.dataset.manage.DatasetGroupManage;
+import com.querydsl.jpa.impl.JPAQueryFactory;
+import io.dataease.dao.auto.entity.QCoreDatasetGroup;
+import io.dataease.extensions.view.dto.ChartViewFieldDTO;
+import io.dataease.model.BusiNodeRequest;
+import io.dataease.model.BusiNodeVO;
+import io.dataease.resource.CoreResourceMoveStore;
+import io.dataease.system.manage.CorePermissionManage;
+import io.dataease.visualization.server.DataVisualizationServer;
+import io.dataease.visualization.server.VisualizationSubjectService;
+import io.dataease.visualization.server.VisualizationOuterParamsService;
+import io.dataease.visualization.dao.auto.mapper.SnapshotDataVisualizationInfoRepository;
+import io.dataease.visualization.dao.auto.entity.QSnapshotVisualizationLinkage;
+import io.dataease.visualization.dao.auto.entity.QSnapshotVisualizationLinkJump;
+import io.dataease.visualization.dao.auto.entity.QSnapshotVisualizationLinkJumpInfo;
+import io.dataease.visualization.dao.auto.entity.QSnapshotVisualizationLinkJumpTargetViewInfo;
+import io.dataease.visualization.dao.auto.entity.QSnapshotVisualizationOuterParams;
+import io.dataease.visualization.dao.auto.entity.QSnapshotVisualizationOuterParamsInfo;
+import io.dataease.visualization.dao.auto.entity.QSnapshotVisualizationOuterParamsTargetViewInfo;
+import io.dataease.visualization.dao.auto.entity.QVisualizationLinkJumpInfo;
+import io.dataease.visualization.dao.auto.entity.QVisualizationLinkJumpTargetViewInfo;
+import com.fasterxml.jackson.databind.JsonNode;
+import io.dataease.utils.JsonUtil;
+import jakarta.annotation.Resource;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.stereotype.Component;
+
+import java.util.*;
+import java.util.regex.Pattern;
+
+@Component
+public class VisualizationCatalog {
+    private static final Pattern UNSAVED_CANVAS = Pattern.compile(AiVisualizationDtos.UNSAVED_CANVAS);
+    @Resource
+    private ObjectProvider<io.dataease.api.material.MaterialApi> materialSelector;
+    String namedMaterial(String resourceId, String type, String name) {
+        return NativeMaterialSelection.find(materialSelector.getIfAvailable(), resourceId, type, name);
+    }
+
+    @Resource
+    private ObjectProvider<io.dataease.api.xpack.component.XpackComponentApi> componentApi;
+
+    Set<String> chartPlugins() {
+        var picker = componentApi == null ? null : componentApi.getIfAvailable();
+        if (picker == null || !io.dataease.license.utils.LicenseUtil.licenseValid()) return Set.of();
+        return picker.viewPlugins().stream().map(plugin -> plugin.getChartValue()).filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+    }
+
+    private final AiAccess access;
+    private final DatasetGroupManage groups;
+    private final ChartViewQueryManage charts;
+    private final JPAQueryFactory metadata;
+    @Resource
+    private VisualizationSubjectService subjects;
+    @Resource
+    private ObjectProvider<VisualizationOuterParamsService> outerParams;
+    @Resource
+    private SnapshotDataVisualizationInfoRepository savedCanvases;
+    private final CoreResourceMoveStore destinations;
+    private final ObjectProvider<DataVisualizationServer> canvases;
+    private final CorePermissionManage permissions;
+    private final ObjectProvider<InteractiveAuthApi> authorization;
+    private final ObjectProvider<ColumnPermissionsApi> columns;
+    private final ObjectProvider<RowPermissionsApi> rows;
+
+    public VisualizationCatalog(AiAccess access, DatasetGroupManage groups, ChartViewQueryManage charts, JPAQueryFactory metadata,
+                                CoreResourceMoveStore destinations, ObjectProvider<DataVisualizationServer> canvases,
+                                CorePermissionManage permissions, ObjectProvider<InteractiveAuthApi> authorization,
+                                ObjectProvider<ColumnPermissionsApi> columns, ObjectProvider<RowPermissionsApi> rows) {
+        this.access = access;
+        this.groups = groups;
+        this.charts = charts;
+        this.metadata = metadata;
+        this.destinations = destinations;
+        this.canvases = canvases;
+        this.permissions = permissions;
+        this.authorization = authorization;
+        this.columns = columns;
+        this.rows = rows;
+    }
+
+    /** The editor can only delete components without rules stored separately from its undo snapshot. */
+    boolean hasDeletionReferences(String resource, Set<String> roots, Set<String> localMembers) {
+        if (roots.isEmpty() || UNSAVED_CANVAS.matcher(resource).matches()) return false;
+        long canvas = id(resource);
+        String raw = savedComponentData(canvas);
+        var components = raw == null || raw.isBlank() ? localMembers :
+                NativeStructureEdits.savedMembers(JsonUtil.parseObject(raw,JsonNode.class),roots,localMembers);
+        return hasReferenceToMember(canvas,components);
+    }
+
+    String savedComponentData(long canvas) {
+        return savedCanvases.findById(canvas).orElseThrow(() -> AiErrors.error("scope_changed")).getComponentData();
+    }
+
+    boolean hasReferenceToMember(long canvas, Set<String> components) {
+        var ids = new HashSet<Long>();
+        for (var component : components) {
+            try { ids.add(Long.valueOf(component)); }
+            catch (NumberFormatException ignored) { /* Unsaved/native UUID components still match string-based targets. */ }
+        }
+        var linkage = QSnapshotVisualizationLinkage.snapshotVisualizationLinkage;
+        var jump = QSnapshotVisualizationLinkJump.snapshotVisualizationLinkJump;
+        var info = QSnapshotVisualizationLinkJumpInfo.snapshotVisualizationLinkJumpInfo;
+        var target = QSnapshotVisualizationLinkJumpTargetViewInfo.snapshotVisualizationLinkJumpTargetViewInfo;
+        if (!ids.isEmpty() && (metadata.selectOne().from(linkage).where(linkage.dvId.eq(canvas),
+                linkage.sourceViewId.in(ids).or(linkage.targetViewId.in(ids))).fetchFirst() != null
+                || metadata.selectOne().from(jump).join(info).on(info.linkJumpId.eq(jump.id))
+                .where(jump.sourceDvId.eq(canvas), jump.sourceViewId.in(ids)).fetchFirst() != null
+                || metadata.selectOne().from(jump).join(info).on(info.linkJumpId.eq(jump.id))
+                .join(target).on(target.linkJumpInfoId.eq(info.id)).where(jump.sourceDvId.eq(canvas),
+                        target.targetType.eq("outerParams"),target.sourceFieldActiveId.in(ids)).fetchFirst() != null)) return true;
+        if (metadata.selectOne().from(info).join(target).on(target.linkJumpInfoId.eq(info.id))
+                .where(info.targetDvId.eq(canvas), target.targetViewId.in(components)).fetchFirst() != null) return true;
+        // A published external page can still point here while its owner edits a different draft.
+        var publishedInfo = QVisualizationLinkJumpInfo.visualizationLinkJumpInfo;
+        var publishedTarget = QVisualizationLinkJumpTargetViewInfo.visualizationLinkJumpTargetViewInfo;
+        if (metadata.selectOne().from(publishedInfo).join(publishedTarget).on(publishedTarget.linkJumpInfoId.eq(publishedInfo.id))
+                .where(publishedInfo.targetDvId.eq(canvas), publishedTarget.targetViewId.in(components)).fetchFirst() != null) return true;
+        var outer = QSnapshotVisualizationOuterParams.snapshotVisualizationOuterParams;
+        var param = QSnapshotVisualizationOuterParamsInfo.snapshotVisualizationOuterParamsInfo;
+        var binding = QSnapshotVisualizationOuterParamsTargetViewInfo.snapshotVisualizationOuterParamsTargetViewInfo;
+        return metadata.selectOne().from(outer).join(param).on(param.paramsId.eq(outer.paramsId))
+                .join(binding).on(binding.paramsInfoId.eq(param.paramsInfoId)).where(outer.visualizationId.eq(Long.toString(canvas)),
+                        binding.targetViewId.in(components).or(binding.targetDsId.in(components))).fetchFirst() != null;
+    }
+
+    Map<String,Object> outerParams(long canvas, List<Dataset> visible) {
+        var service = outerParams.getObject();
+        var state = new LinkedHashMap<>(NativeOuterParameters.summary(service.queryWithVisualizationId(canvas)));
+        var variables = new ArrayList<Map<String,String>>();
+        for (var source : visible) for (var variable : service.selectableVariables(id(source.id()))) {
+            variables.add(Map.of("dataset",source.id(), "id",variable.getAttachId(), "name",variable.getName()));
+        }
+        state.put("variables",variables);
+        var choices = new LinkedHashMap<String,List<Map<String,Object>>>();
+        var components = new HashMap<String,JsonNode>();
+        var saved = savedCanvases.findById(canvas).orElseThrow(() -> AiErrors.error("scope_changed"));
+        VisualizationOuterParamEdits.collect(JsonUtil.parseObject(saved.getComponentData(),JsonNode.class),components);
+        components.forEach((id, item) -> {
+            if (!"VQuery".equals(item.path("component").asText())) return;
+            var conditions = new ArrayList<Map<String,Object>>();
+            for (var row : item.path("propValue")) {
+                conditions.add(Map.of("id",row.path("id").asText(),"name",row.path("name").asText(),
+                        "index",conditions.size(),"filterMode",Set.of("0","9","2").contains(row.path("displayType").asText())));
+            }
+            choices.put(id,conditions);
+        });
+        state.put("queryChoices",choices);
+        return state;
+    }
+
+    List<NativeSubjectTemplates.Subject> subjects() {
+        return subjects.selectableFromEditor().stream().filter(row -> row.getId() != null)
+                .map(NativeSubjectTemplates::describe).toList();
+    }
+
+    NativeCanvasTargets canvasTargets() {
+        var result = new ArrayList<NativeCanvasTargets.Entry>();
+        for (String type : List.of("dashboard", "dataV")) {
+            var request = new BusiNodeRequest();
+            request.setBusiFlag(type);
+            request.setResourceTable("core");
+            NativeCanvasTargets.collect(canvases.getObject().tree(request), type, "", result);
+        }
+        return new NativeCanvasTargets(result);
+    }
+
+    void verifyCanvasTarget(String id, String type) {
+        try {
+            var resource = canvases.getObject().requirePublishedVisualizationRead(id(id));
+            if (!type.equals(resource.getType())) throw AiErrors.error("scope_changed");
+        } catch (RuntimeException unavailable) {
+            throw AiErrors.error("scope_changed");
+        }
+    }
+
+    record Snapshot(List<Dataset> datasets, List<String> revisions) { }
+    record Destination(String name, String revision) { }
+
+    public List<Dataset> catalog(String action, String canvasType, String resourceId, String afterId) {
+        access.verify(access.capture(), false);
+        destination(action, canvasType, resourceId);
+        var visible = sources();
+        long after = afterId == null ? 0 : id(afterId);
+        var page = visible.tailMap(after, false).keySet().stream().limit(32).toList();
+        return fields(visible, page).datasets();
+    }
+
+    Destination destination(String action, String type, String resource) {
+        if (!Set.of("dashboard", "dataV").contains(Objects.toString(type, ""))
+                || !Set.of("create", "add", "modify", "layout", "check").contains(Objects.toString(action, "")))
+            throw AiErrors.error("invalid");
+        var editor = UNSAVED_CANVAS.matcher(Objects.toString(resource, ""));
+        boolean unsaved = editor.matches();
+        if (unsaved && "create".equals(action)) throw AiErrors.error("forbidden");
+        long id = id(unsaved ? editor.group(1) : resource);
+        try {
+            if (unsaved || "create".equals(action)) {
+                BusiResourceEnum kind = "dashboard".equals(type) ? BusiResourceEnum.PANEL : BusiResourceEnum.SCREEN;
+                Long org = destinations.checkCreationDestination(kind, id);
+                return new Destination(type, type + "/" + resource + "/" + org);
+            }
+            var target = canvases.getObject().requireVisualizationDraftAccess(id);
+            if (!type.equals(target.getType()) || !"leaf".equals(target.getNodeType())) throw AiErrors.error("forbidden");
+            return new Destination(target.getName(), target.getId() + "/" + target.getContentId() + "/" + target.getUpdateTime());
+        } catch (AiErrors.Failure known) {
+            throw known;
+        } catch (RuntimeException unavailable) {
+            throw AiErrors.error("forbidden");
+        }
+    }
+
+    Snapshot candidates(Open request) {
+        var visible = sources();
+        var explicit = VisualizationPlanValidator.items(request.datasetIds(), 128);
+        boolean inspecting = Set.of("check", "layout").contains(request.action());
+        if (!explicit.isEmpty()) return fields(visible, selected(visible, explicit, inspecting));
+        var required = VisualizationCandidates.references(request);
+        if (request.nativeEdit() != null) {
+            for (var item : VisualizationPlanValidator.items(request.nativeEdit().items(), 128)) {
+                if (!"VQuery".equals(item.kind()) || item.values() == null) continue;
+                item.values().forEach((path, value) -> {
+                    if (path.matches("/propValue/[0-9]+/(dataset/id|treeDatasetId)") && value instanceof String source && source.matches("[1-9][0-9]{0,18}"))
+                        required.add(source);
+                });
+            }
+            if (required.size() > 128) throw AiErrors.error("input_limit");
+            var ids = new TreeSet<>(selected(visible, List.copyOf(required), true));
+            ids.addAll(VisualizationCandidates.named(visible, request.purpose()));
+            if (request.plan() != null && request.plan().changes() != null) {
+                for (var change : request.plan().changes()) {
+                    if (change.values() == null) continue;
+                    change.values().forEach((path, value) -> {
+                        if (("/tableId".equals(path) || path.matches("/propValue/[0-9]+/(dataset/id|treeDatasetId)")) && value instanceof String s && !s.isEmpty()) {
+                            long referenced = id(s);
+                            if (visible.containsKey(referenced)) ids.add(referenced);
+                        }
+                    });
+                }
+            }
+            if (ids.size() > 128) throw AiErrors.error("input_limit");
+            if (!ids.isEmpty() || !VisualizationCandidates.readsCreationBindings(request))
+                return fields(visible, List.copyOf(ids));
+            // On a blank layer the author may specify fields without naming a dataset.
+            // Load the same bounded shortlist as the add tab only when the model requests bindings.
+            var candidates = visible.size() <= 32 ? List.copyOf(visible.keySet())
+                    : selected(visible, VisualizationCandidates.byName(visible, required, request.purpose()), true);
+            return VisualizationCandidates.choose(fields(visible, candidates), request);
+        }
+        if (!Set.of("create", "add").contains(request.action())) {
+            return fields(visible, selected(visible, List.copyOf(required), true));
+        }
+        var named = VisualizationCandidates.named(visible, request.purpose());
+        if (!named.isEmpty()) {
+            var nativeIds = new TreeSet<>(named);
+            // Whole-page revisions may retain charts from other explicitly accepted datasets.
+            if (request.plan() != null && "create".equals(request.action())) nativeIds.addAll(selected(visible, List.copyOf(required), true));
+            if (nativeIds.size() > 128) throw AiErrors.error("input_limit");
+            return fields(visible, List.copyOf(nativeIds));
+        }
+        // Large workspaces narrow by authorized dataset names before fetching column metadata.
+        // An ambiguous name match leaves the user a searchable catalog for explicit selection.
+        var universe = visible.keySet().size() <= 32 ? List.copyOf(visible.keySet())
+                : selected(visible, VisualizationCandidates.byName(visible, required, request.purpose()), true);
+        return VisualizationCandidates.choose(fields(visible, universe), request);
+    }
+
+    Snapshot read(List<String> ids) {
+        var visible = sources();
+        return fields(visible, selected(visible, ids, false));
+    }
+
+    private TreeMap<Long, String> sources() {
+        var actor = access.capture();
+        access.verify(actor, false);
+        if (actor.deployment().organizations() && (authorization.getIfAvailable() == null || columns.getIfAvailable() == null || rows.getIfAvailable() == null))
+            throw AiErrors.error("forbidden");
+        var request = new BusiNodeRequest();
+        request.setBusiFlag("dataset");
+        request.setWeight(AuthEnum.READ.getWeight());
+        var visible = new TreeMap<Long, String>();
+        collect(groups.tree(request), visible);
+        return visible;
+    }
+
+    private static List<Long> selected(Map<Long, String> visible, List<String> ids, boolean skipUnavailable) {
+        var selected = ids.stream().map(VisualizationCatalog::id)
+                .filter(id -> !skipUnavailable || visible.containsKey(id)).distinct().sorted().toList();
+        if (!visible.keySet().containsAll(selected)) throw AiErrors.error("scope_changed");
+        return selected;
+    }
+
+    private Snapshot fields(Map<Long, String> visible, List<Long> selected) {
+        boolean enterprise = access.capture().deployment().organizations();
+        var versionById = new HashMap<Long, String>();
+        if (!selected.isEmpty()) {
+            var group = QCoreDatasetGroup.coreDatasetGroup;
+            for (var tuple : metadata.select(group.id, group.lastUpdateTime).from(group)
+                    .where(group.id.in(selected), group.nodeType.eq("dataset")).fetch()) {
+                versionById.put(tuple.get(group.id), Objects.toString(tuple.get(group.lastUpdateTime), ""));
+            }
+        }
+        var datasets = new ArrayList<Dataset>();
+        var revisions = new ArrayList<String>();
+        int fieldCount = 0;
+        for (Long id : selected) {
+            if (!versionById.containsKey(id)) throw AiErrors.error("scope_changed");
+            var permission = new BusiPerCheckDTO(id, BusiResourceEnum.DATASET, AuthEnum.READ);
+            if (enterprise) authorization.getObject().checkAuth(permission);
+            else if (!permissions.checkAuth(permission)) throw AiErrors.error("forbidden");
+            var fieldMap = charts.listByDQ(id, null, null);
+            var fields = fieldMap.values().stream().flatMap(List::stream)
+                    .filter(f -> !Boolean.TRUE.equals(f.getDesensitized()) && f.getDeType() != null && f.getDeType() != 6)
+                    .sorted(Comparator.comparing(ChartViewFieldDTO::getId)).map(this::project).toList();
+            fieldCount += fields.size();
+            if (fieldCount > 8192) throw AiErrors.error("input_limit");
+            datasets.add(new Dataset(id.toString(), visible.get(id), fields));
+            revisions.add(id + "/" + versionById.get(id));
+        }
+        return new Snapshot(List.copyOf(datasets), List.copyOf(revisions));
+    }
+
+    private Field project(ChartViewFieldDTO f) {
+        String semantic = Boolean.TRUE.equals(f.getSemanticConfirmed())
+                ? clip(String.join(" ", safe(f.getSemanticBusinessName()), safe(f.getSemanticDescription()), safe(f.getSemanticAliases()))) : "";
+        return new Field(f.getId().toString(), f.getName(), f.getDeType(), f.getGroupType(), f.getDataeaseName(),
+                f.getType(), f.getExtField(), f.getDeExtractType(), f.getPrecision(), f.getScale(), f.getDateFormat(),
+                clip(f.getDescription()), semantic, f.isAgg(), PercentScale.isPercentagePoints(f));
+    }
+
+    private static void collect(List<BusiNodeVO> nodes, Map<Long, String> visible) {
+        if (nodes == null) return;
+        for (var node : nodes) {
+            if (Boolean.TRUE.equals(node.getLeaf()) && node.getId() != null && node.getId() > 0)
+                visible.put(node.getId(), node.getName());
+            collect(node.getChildren(), visible);
+        }
+    }
+
+    static long id(String value) {
+        try {
+            if (value == null || !value.matches("0|[1-9][0-9]{0,18}")) throw AiErrors.error("invalid");
+            return Long.parseLong(value);
+        } catch (NumberFormatException invalid) {
+            throw AiErrors.error("invalid");
+        }
+    }
+    private static String safe(String value) { return Objects.toString(value, ""); }
+    private static String clip(String value) {
+        String text = safe(value).strip();
+        return text.substring(0, Math.min(text.length(), 320));
+    }
+}

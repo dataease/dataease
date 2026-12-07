@@ -49,6 +49,7 @@ final class AiAuditQuery {
             "development-assistant", List.of("sql", "dataset-sql", "dataset-calc-field"),
             "background-assistance", List.of("sql", "dataset-sql", "dataset-calc-field",
                     "structure-mutex", "datasource-semantics", "datasource-relations"));
+    private static final List<String> VISUALIZATION_SCENES = List.of("visualization-design", "visualization-read");
 
     private final EntityManager em;
     private final AiAccess access;
@@ -340,6 +341,9 @@ final class AiAuditQuery {
         var display = cb.<String>selectCase();
         DATASOURCE_SCENES.forEach((capability, scenes) -> scenes.forEach(scene ->
                 display.when(scene(cb, row, capability, scene), cb.literal(scene))));
+        for (String scene : VISUALIZATION_SCENES) {
+            display.when(scene(cb, row, "development-assistant", scene), cb.literal(scene));
+        }
         return display.otherwise(row.get("feature"));
     }
 
@@ -383,7 +387,7 @@ final class AiAuditQuery {
     }
 
     private Map<String, String> resources(Set<String> ids) {
-        return names == null ? Map.of() : names.resources(ids);
+        return names == null || ids.isEmpty() ? Map.of() : names.resources(ids);
     }
 
     Summary namedSummary(AiAccess.Identity identity, CoreAiAuditExecution row) {

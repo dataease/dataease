@@ -9,6 +9,8 @@ import io.dataease.i18n.Translator;
 import io.dataease.model.KeywordRequest;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashMap;
 import java.util.List;
@@ -72,8 +74,11 @@ public class AiAuditNames {
         }
     }
 
-    Map<String, String> resources(Set<String> ids) {
-        var tools = ids.isEmpty() ? null : datasourceTools.getIfAvailable();
+    // The resource tree and READ checks own their version-checked transactions.
+    // Suspend the audit snapshot, which can use a database's REPEATABLE_READ default.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public Map<String, String> resources(Set<String> ids) {
+        var tools = datasourceTools.getIfAvailable();
         return tools == null ? Map.of() : tools.readableNames(ids);
     }
 

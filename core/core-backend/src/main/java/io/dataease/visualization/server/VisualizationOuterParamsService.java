@@ -413,24 +413,28 @@ public class VisualizationOuterParamsService implements VisualizationOuterParams
                     coreDatasetGroupVO.setDatasetViews(coreDatasetGroupVO.getDatasetViews().stream().filter(item -> activeViewIds.contains(item.getChartId())).toList());
                 }
                 List<CoreDatasetTableFieldVO> fields = coreDatasetGroupVO.getDatasetFields();
-                List<CoreDatasetTable> tableResult = coreDatasetTableRepository.findByDatasetGroupId(coreDatasetGroupVO.getId());
-                if (!CollectionUtils.isEmpty(tableResult)) {
-                    tableResult.forEach(coreDatasetTable -> {
-                        String sqlVarDetail = coreDatasetTable.getSqlVariableDetails();
-                        if (StringUtils.isNotEmpty(sqlVarDetail)) {
-                            TypeReference<List<SqlVariableDetails>> listTypeReference = new TypeReference<List<SqlVariableDetails>>() {
-                            };
-                            List<SqlVariableDetails> defaultsSqlVariableDetails = JsonUtil.parseList(sqlVarDetail, listTypeReference);
-                            defaultsSqlVariableDetails.forEach(sqlVariableDetails -> {
-                                String varFieldId = coreDatasetTable.getId() + "|DE|" + sqlVariableDetails.getVariableName();
-                                fields.add(new CoreDatasetTableFieldVO(varFieldId, sqlVariableDetails.getVariableName(), FieldUtils.transType2DeType(sqlVariableDetails.getType().get(0).contains("DATETIME") ? "DATETIME" : sqlVariableDetails.getType().get(0))));
-                            });
-                        }
-                    });
-                }
+                fields.addAll(selectableVariables(coreDatasetGroupVO.getId()));
             });
         }
         return result;
+    }
+
+    /** Native external-parameter choices for a dataset already authorized by the caller. */
+    public List<CoreDatasetTableFieldVO> selectableVariables(Long datasetId) {
+        List<CoreDatasetTableFieldVO> fields = new ArrayList<>();
+        for (CoreDatasetTable table : coreDatasetTableRepository.findByDatasetGroupId(datasetId)) {
+            if (StringUtils.isBlank(table.getSqlVariableDetails())) continue;
+            List<SqlVariableDetails> variables = JsonUtil.parseList(table.getSqlVariableDetails(), new TypeReference<>() { });
+            if (variables == null) continue;
+            for (var variable : variables) {
+                if (StringUtils.isBlank(variable.getVariableName()) || variable.getType() == null || variable.getType().isEmpty()) continue;
+                String type = variable.getType().get(0);
+                String ref = table.getId() + "|DE|" + variable.getVariableName();
+                fields.add(new CoreDatasetTableFieldVO(ref, variable.getVariableName(),
+                        FieldUtils.transType2DeType(type.contains("DATETIME") ? "DATETIME" : type)));
+            }
+        }
+        return fields;
     }
 
     /**

@@ -1,0 +1,1879 @@
+{
+  "fields": [
+    {
+      "scope": "canvasViewInfo",
+      "path": "/pivotFormulas",
+      "kind": "pivotFormulas",
+      "group": "bindings",
+      "componentTypes": ["UserView"],
+      "chartTypes": ["table-pivot"],
+      "description": "透视表行/列总计和小计的自定义聚合公式。独立手机布局可传 device:mobile，省略为桌面。按需更新 [{axis:row或col,total:total或subtotal,metric:当前yAxis指标的f别名,formula:聚合表达式}]，其余不变。字段仅用同数据集指标别名，例如 SUM([f1])/NULLIF(SUM([f2]),0)。显示总计/小计可同时设置对应 showGrandTotals/showSubTotals。"
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customAttr/map/id",
+      "kind": "string",
+      "group": "map",
+      "description": "地图范围。给出原生地理区域名称、完整层级路径或已展示的区域标识。级别跟随该区域。",
+      "componentTypes": ["UserView"]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/senior/areaMapping",
+      "kind": "areaMappings",
+      "group": "map",
+      "description": "当前地图的自定义区域值映射。增量数组 [{name:地理区域原名,value:要匹配的数据值}]，保留其他映射。",
+      "componentTypes": ["UserView"]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/jumps",
+      "kind": "jumps",
+      "group": "canvasTargets",
+      "componentTypes": ["UserView"],
+      "description": "图表高级跳转。单独提案。按点击字段局部修改 [{source:当前图表点击字段的准确名称,enabled?:boolean,type?:outer|inner|spreadsheet,open?:_self|_blank|newPop,size?:small|middle|large,url?:HTTP(S)网址含可选[字段名称],targetCanvas?:canvasTargets资源别名,targetSpreadsheet?:已发布电子表格准确名称或目录路径,mappings?:[{source:当前图表引用字段名称或改用sourceFilter:源查询条件名称,target:目标图表、查询条件或外参的准确名称,field?:目标图表字段名称}]}]。未提及配置沿用；空数组清除所有规则。"
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/jumpActive",
+      "kind": "boolean",
+      "group": "canvasTargets",
+      "componentTypes": ["UserView"],
+      "description": "图表高级跳转总开关。创建生效跳转时设 true，可与 /jumps 同一提案。"
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/screenId",
+      "kind": "canvasTarget",
+      "group": "canvasTargets",
+      "description": "嵌入页面当前标签展示的仪表板或大屏。用 canvasTargets 中与当前画布类型相同的另一资源标识，空串解除绑定。",
+      "componentTypes": ["DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/name",
+      "kind": "string",
+      "group": "identity",
+      "description": "图层/组件在编辑器中显示的名称。"
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue",
+      "kind": "string",
+      "group": "content",
+      "description": "滚动文本内容；输入普通文本。",
+      "componentTypes": ["ScrollText"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/richTextSelection",
+      "kind": "richTextSelection",
+      "group": "content",
+      "description": "原文选区格式。当前值为可选文字片段的摘要；提交 [{text,occurrence?,styles}]。text 是原文，重复时 occurrence 从 1 起。styles 支持 color、backgroundColor、fontSize(px数值)、fontFamily、fontWeight、fontStyle、letterSpacing(px数值)、verticalAlign、textDecoration；textAlign、lineHeight(倍数) 应用于选区所在段落。",
+      "componentTypes": ["UserView"],
+      "chartTypes": ["rich-text"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/textValue",
+      "kind": "string",
+      "group": "content",
+      "description": "整篇替换富文本，支持原生安全 HTML。对原文局部样式调整使用 /richTextSelection 保留其他内容。",
+      "componentTypes": ["UserView"],
+      "chartTypes": ["rich-text"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/url",
+      "kind": "url",
+      "group": "content",
+      "description": "图片素材地址；仅将用户提供的素材或网络地址写入。",
+      "componentTypes": ["Picture"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/urlList/*/name",
+      "kind": "string",
+      "group": "content",
+      "description": "轮播图中这张图片的名称。",
+      "componentTypes": ["UserView"],
+      "chartTypes": ["picture-group"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/urlList/*/url",
+      "kind": "url",
+      "group": "content",
+      "description": "轮播中该图片的素材或网络地址。",
+      "componentTypes": ["UserView"],
+      "chartTypes": ["picture-group"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/formatInfo/dateFormat",
+      "kind": "enum",
+      "group": "format",
+      "description": "时钟的日期展示格式。",
+      "componentTypes": ["DeTimeClock"],
+      "options": ["yyyy-MM-dd", "yyyy/MM/dd", "yyyy年MM月dd日"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/formatInfo/timeFormat",
+      "kind": "enum",
+      "group": "format",
+      "description": "时钟的时间展示格式，空值隐藏时间。",
+      "componentTypes": ["DeTimeClock"],
+      "options": ["hh:mm:ss", "hh时mm分ss秒", ""]
+    },
+    {
+      "scope": "componentData",
+      "path": "/frameLinks/src",
+      "kind": "url",
+      "group": "content",
+      "description": "内嵌页面地址。",
+      "componentTypes": ["DeFrame"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/videoLinks/web/src",
+      "kind": "url",
+      "group": "media",
+      "description": "网页视频的播放地址。",
+      "componentTypes": ["DeVideo"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/videoLinks/web/autoplay",
+      "kind": "boolean",
+      "group": "media",
+      "description": "自动播放视频。",
+      "componentTypes": ["DeVideo"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/videoLinks/web/loop",
+      "kind": "boolean",
+      "group": "media",
+      "description": "循环播放视频。",
+      "componentTypes": ["DeVideo"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/streamMediaLinks/flv/url",
+      "kind": "url",
+      "group": "media",
+      "description": "FLV 流媒体视频地址。",
+      "componentTypes": ["DeStreamMedia"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/streamMediaLinks/flv/isLive",
+      "kind": "boolean",
+      "group": "media",
+      "description": "此视频流使用实时直播模式。",
+      "componentTypes": ["DeStreamMedia"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/streamMediaLinks/flv/loop",
+      "kind": "boolean",
+      "group": "media",
+      "description": "循环播放流媒体。",
+      "componentTypes": ["DeStreamMedia"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/carousel/enable",
+      "kind": "boolean",
+      "group": "carousel",
+      "description": "自动轮换当前标签页或轮播图。",
+      "componentTypes": ["DeTabs", "DeScreen", "UserView"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/carousel/time",
+      "kind": "integer",
+      "group": "carousel",
+      "description": "轮换间隔，单位秒。",
+      "componentTypes": ["DeTabs", "DeScreen", "UserView"],
+      "min": 1,
+      "max": 86400
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/title",
+      "kind": "string",
+      "group": "tab",
+      "description": "该标签页在页签栏显示的标题。",
+      "componentTypes": ["DeTabs", "DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/hidden",
+      "kind": "boolean",
+      "group": "tab",
+      "description": "隐藏该标签页，至少保留一个显示的页签。",
+      "componentTypes": ["DeTabs", "DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/headHorizontalPosition",
+      "kind": "enum",
+      "group": "tab",
+      "description": "标签页标题水平对齐。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "options": ["left", "center", "right"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/fontStyle",
+      "kind": "enum",
+      "group": "text",
+      "description": "文字斜体。",
+      "componentTypes": ["DeTimeClock", "ScrollText", "DeTabs", "DeScreen"],
+      "options": ["normal", "italic"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/textDecoration",
+      "kind": "enum",
+      "group": "text",
+      "description": "文字下划线等装饰。",
+      "componentTypes": ["DeTimeClock", "ScrollText", "DeTabs", "DeScreen"],
+      "options": ["none", "underline", "line-through"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/fontFamily",
+      "kind": "string",
+      "group": "text",
+      "description": "文字字体名称。",
+      "componentTypes": ["DeTimeClock", "ScrollText", "DeTabs", "DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/verticalAlign",
+      "kind": "enum",
+      "group": "text",
+      "description": "文字垂直排列位置。",
+      "componentTypes": ["ScrollText"],
+      "options": ["top", "middle", "bottom"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/padding",
+      "kind": "number",
+      "group": "text",
+      "description": "滚动文本内边距，设计像素。",
+      "componentTypes": ["ScrollText"],
+      "min": 0,
+      "max": 500
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/opacity",
+      "kind": "number",
+      "group": "appearance",
+      "description": "组件不透明度，0 完全透明，1 完全不透明。",
+      "min": 0,
+      "max": 1
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/borderRadius",
+      "kind": "number",
+      "group": "appearance",
+      "description": "组件外框圆角，单位 px。",
+      "min": 0,
+      "max": 500
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/borderStyle",
+      "kind": "enum",
+      "group": "appearance",
+      "description": "外框线型。",
+      "options": ["solid", "dashed", "dotted", "double", "none"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/backdropFilter",
+      "kind": "enum",
+      "group": "appearance",
+      "description": "组件背后的内容模糊半径。",
+      "componentTypes": [
+        "DeDecoration",
+        "CanvasBoard",
+        "CanvasIcon",
+        "RectShape",
+        "CircleShape",
+        "SvgTriangle",
+        "DynamicBackground"
+      ],
+      "options": [
+        "blur(0px)",
+        "blur(1px)",
+        "blur(2px)",
+        "blur(3px)",
+        "blur(4px)",
+        "blur(5px)",
+        "blur(6px)",
+        "blur(7px)",
+        "blur(8px)",
+        "blur(9px)",
+        "blur(10px)",
+        "blur(11px)",
+        "blur(12px)",
+        "blur(13px)",
+        "blur(14px)",
+        "blur(15px)",
+        "blur(16px)",
+        "blur(17px)",
+        "blur(18px)",
+        "blur(19px)",
+        "blur(20px)",
+        "blur(21px)",
+        "blur(22px)",
+        "blur(23px)",
+        "blur(24px)",
+        "blur(25px)",
+        "blur(26px)",
+        "blur(27px)",
+        "blur(28px)",
+        "blur(29px)",
+        "blur(30px)"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/rotate",
+      "kind": "number",
+      "group": "geometry",
+      "description": "大屏组件相对父画布顺时针旋转角。",
+      "min": -360,
+      "max": 360,
+      "canvasTypes": ["dataV"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/maintainRadio",
+      "kind": "boolean",
+      "group": "geometry",
+      "description": "大屏拖动调整尺寸时保持宽高比。",
+      "canvasTypes": ["dataV"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/commonBackground/backgroundType",
+      "kind": "enum",
+      "group": "background",
+      "description": "卡片背景素材使用内置边框或外部图片。",
+      "options": ["innerImage", "outerImage"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/commonBackground/outerImage",
+      "kind": "url",
+      "group": "background",
+      "description": "卡片外部图片背景地址。"
+    },
+    {
+      "scope": "componentData",
+      "path": "/commonBackground/innerImage",
+      "kind": "asset",
+      "group": "background",
+      "description": "内置卡片边框素材名，如 board/board_1.svg。"
+    },
+    {
+      "scope": "componentData",
+      "path": "/commonBackground/innerImageColor",
+      "kind": "color",
+      "group": "background",
+      "description": "内置卡片边框素材的颜色。"
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/enable",
+      "kind": "boolean",
+      "group": "background",
+      "description": "启用标签页标题背景。",
+      "componentTypes": ["DeTabs", "DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/multiply",
+      "kind": "boolean",
+      "group": "background",
+      "description": "激活及未激活状态共用标题背景。",
+      "componentTypes": ["DeTabs", "DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/active/backgroundColorSelect",
+      "kind": "boolean",
+      "group": "tabBackground",
+      "description": "激活标签页标题：显示组件底色。",
+      "componentTypes": ["DeTabs", "DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/active/backgroundColor",
+      "kind": "color",
+      "group": "tabBackground",
+      "description": "激活标签页标题：组件外框底色，在 backgroundColorSelect 开启时生效。",
+      "componentTypes": ["DeTabs", "DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/active/backgroundImageEnable",
+      "kind": "boolean",
+      "group": "tabBackground",
+      "description": "激活标签页标题：显示组件已有背景图。",
+      "componentTypes": ["DeTabs", "DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/active/backdropFilterEnable",
+      "kind": "boolean",
+      "group": "tabBackground",
+      "description": "激活标签页标题：开启组件背景模糊。",
+      "componentTypes": ["DeTabs", "DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/active/backdropFilter",
+      "kind": "number",
+      "group": "tabBackground",
+      "description": "激活标签页标题：背景模糊半径（px），需开启 backdropFilterEnable。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "min": 0
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/active/innerPadding/mode",
+      "kind": "enum",
+      "group": "tabBackground",
+      "description": "激活标签页标题：内边距模式，uniform 各侧共用首个值，per_edge 各侧独立。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "options": ["uniform", "per_edge"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/active/innerPadding/top",
+      "kind": "integer",
+      "group": "tabBackground",
+      "description": "激活标签页标题：上侧内边距（px）。统一设置时写此处。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/active/innerPadding/right",
+      "kind": "integer",
+      "group": "tabBackground",
+      "description": "激活标签页标题：右侧内边距（px）。逐边模式下生效。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/active/innerPadding/bottom",
+      "kind": "integer",
+      "group": "tabBackground",
+      "description": "激活标签页标题：下侧内边距（px）。逐边模式下生效。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/active/innerPadding/left",
+      "kind": "integer",
+      "group": "tabBackground",
+      "description": "激活标签页标题：左侧内边距（px）。逐边模式下生效。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/active/borderRadius/mode",
+      "kind": "enum",
+      "group": "tabBackground",
+      "description": "激活标签页标题：圆角模式，uniform 各侧共用首个值，per_edge 各侧独立。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "options": ["uniform", "per_edge"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/active/borderRadius/topLeft",
+      "kind": "integer",
+      "group": "tabBackground",
+      "description": "激活标签页标题：左上圆角半径（px）。统一或逐角模式。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/active/borderRadius/topRight",
+      "kind": "integer",
+      "group": "tabBackground",
+      "description": "激活标签页标题：右上圆角半径（px）。逐角模式下生效。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/active/borderRadius/bottomRight",
+      "kind": "integer",
+      "group": "tabBackground",
+      "description": "激活标签页标题：右下圆角半径（px）。逐角模式下生效。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/active/borderRadius/bottomLeft",
+      "kind": "integer",
+      "group": "tabBackground",
+      "description": "激活标签页标题：左下圆角半径（px）。逐角模式下生效。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/active/backgroundType",
+      "kind": "enum",
+      "group": "tabBackground",
+      "description": "激活标签页标题：卡片背景素材使用内置边框或外部图片。",
+      "options": ["innerImage", "outerImage"],
+      "componentTypes": ["DeTabs", "DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/active/outerImage",
+      "kind": "url",
+      "group": "tabBackground",
+      "description": "激活标签页标题：卡片外部图片背景地址。",
+      "componentTypes": ["DeTabs", "DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/active/innerImage",
+      "kind": "asset",
+      "group": "tabBackground",
+      "description": "激活标签页标题：内置卡片边框素材名，如 board/board_1.svg。",
+      "componentTypes": ["DeTabs", "DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/active/innerImageColor",
+      "kind": "color",
+      "group": "tabBackground",
+      "description": "激活标签页标题：内置卡片边框素材的颜色。",
+      "componentTypes": ["DeTabs", "DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/inActive/backgroundColorSelect",
+      "kind": "boolean",
+      "group": "tabBackground",
+      "description": "未激活标签页标题：显示组件底色。",
+      "componentTypes": ["DeTabs", "DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/inActive/backgroundColor",
+      "kind": "color",
+      "group": "tabBackground",
+      "description": "未激活标签页标题：组件外框底色，在 backgroundColorSelect 开启时生效。",
+      "componentTypes": ["DeTabs", "DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/inActive/backgroundImageEnable",
+      "kind": "boolean",
+      "group": "tabBackground",
+      "description": "未激活标签页标题：显示组件已有背景图。",
+      "componentTypes": ["DeTabs", "DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/inActive/backdropFilterEnable",
+      "kind": "boolean",
+      "group": "tabBackground",
+      "description": "未激活标签页标题：开启组件背景模糊。",
+      "componentTypes": ["DeTabs", "DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/inActive/backdropFilter",
+      "kind": "number",
+      "group": "tabBackground",
+      "description": "未激活标签页标题：背景模糊半径（px），需开启 backdropFilterEnable。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "min": 0
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/inActive/innerPadding/mode",
+      "kind": "enum",
+      "group": "tabBackground",
+      "description": "未激活标签页标题：内边距模式，uniform 各侧共用首个值，per_edge 各侧独立。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "options": ["uniform", "per_edge"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/inActive/innerPadding/top",
+      "kind": "integer",
+      "group": "tabBackground",
+      "description": "未激活标签页标题：上侧内边距（px）。统一设置时写此处。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/inActive/innerPadding/right",
+      "kind": "integer",
+      "group": "tabBackground",
+      "description": "未激活标签页标题：右侧内边距（px）。逐边模式下生效。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/inActive/innerPadding/bottom",
+      "kind": "integer",
+      "group": "tabBackground",
+      "description": "未激活标签页标题：下侧内边距（px）。逐边模式下生效。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/inActive/innerPadding/left",
+      "kind": "integer",
+      "group": "tabBackground",
+      "description": "未激活标签页标题：左侧内边距（px）。逐边模式下生效。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/inActive/borderRadius/mode",
+      "kind": "enum",
+      "group": "tabBackground",
+      "description": "未激活标签页标题：圆角模式，uniform 各侧共用首个值，per_edge 各侧独立。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "options": ["uniform", "per_edge"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/inActive/borderRadius/topLeft",
+      "kind": "integer",
+      "group": "tabBackground",
+      "description": "未激活标签页标题：左上圆角半径（px）。统一或逐角模式。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/inActive/borderRadius/topRight",
+      "kind": "integer",
+      "group": "tabBackground",
+      "description": "未激活标签页标题：右上圆角半径（px）。逐角模式下生效。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/inActive/borderRadius/bottomRight",
+      "kind": "integer",
+      "group": "tabBackground",
+      "description": "未激活标签页标题：右下圆角半径（px）。逐角模式下生效。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/inActive/borderRadius/bottomLeft",
+      "kind": "integer",
+      "group": "tabBackground",
+      "description": "未激活标签页标题：左下圆角半径（px）。逐角模式下生效。",
+      "componentTypes": ["DeTabs", "DeScreen"],
+      "min": 0,
+      "max": 100
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/inActive/backgroundType",
+      "kind": "enum",
+      "group": "tabBackground",
+      "description": "未激活标签页标题：卡片背景素材使用内置边框或外部图片。",
+      "options": ["innerImage", "outerImage"],
+      "componentTypes": ["DeTabs", "DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/inActive/outerImage",
+      "kind": "url",
+      "group": "tabBackground",
+      "description": "未激活标签页标题：卡片外部图片背景地址。",
+      "componentTypes": ["DeTabs", "DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/inActive/innerImage",
+      "kind": "asset",
+      "group": "tabBackground",
+      "description": "未激活标签页标题：内置卡片边框素材名，如 board/board_1.svg。",
+      "componentTypes": ["DeTabs", "DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/titleBackground/inActive/innerImageColor",
+      "kind": "color",
+      "group": "tabBackground",
+      "description": "未激活标签页标题：内置卡片边框素材的颜色。",
+      "componentTypes": ["DeTabs", "DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/events/checked",
+      "kind": "boolean",
+      "group": "event",
+      "description": "启用组件点击事件。",
+      "componentTypes": [
+        "Picture",
+        "CanvasIcon",
+        "CircleShape",
+        "SvgTriangle",
+        "RectShape",
+        "ScrollText",
+        "UserView"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "path": "/events/type",
+      "kind": "enum",
+      "group": "event",
+      "description": "点击后的动作。",
+      "componentTypes": [
+        "Picture",
+        "CanvasIcon",
+        "CircleShape",
+        "SvgTriangle",
+        "RectShape",
+        "ScrollText",
+        "UserView"
+      ],
+      "options": [
+        "jump",
+        "download",
+        "share",
+        "fullScreen",
+        "showHidden",
+        "refreshDataV",
+        "refreshView"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "path": "/events/jump/type",
+      "kind": "enum",
+      "group": "event",
+      "description": "打开超链接方式，当前或新窗口。",
+      "componentTypes": [
+        "Picture",
+        "CanvasIcon",
+        "CircleShape",
+        "SvgTriangle",
+        "RectShape",
+        "ScrollText",
+        "UserView"
+      ],
+      "options": ["_self", "_blank"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/events/jump/value",
+      "kind": "url",
+      "group": "event",
+      "description": "点击后打开的链接地址。",
+      "componentTypes": [
+        "Picture",
+        "CanvasIcon",
+        "CircleShape",
+        "SvgTriangle",
+        "RectShape",
+        "ScrollText",
+        "UserView"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/name",
+      "kind": "string",
+      "group": "queryCondition",
+      "description": "这一条过滤条件的显示名。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/required",
+      "kind": "boolean",
+      "group": "queryCondition",
+      "description": "条件必填。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/visible",
+      "kind": "boolean",
+      "group": "queryCondition",
+      "description": "显示这条过滤条件。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/auto",
+      "kind": "boolean",
+      "group": "queryCondition",
+      "description": "自动匹配绑定字段。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/multiple",
+      "kind": "boolean",
+      "group": "queryCondition",
+      "description": "允许选择多个值。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/placeholder",
+      "kind": "string",
+      "group": "queryCondition",
+      "description": "条件的专用占位文字。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/queryConditionWidth",
+      "kind": "integer",
+      "group": "queryCondition",
+      "description": "此条件的输入控件宽度，单位像素。",
+      "componentTypes": ["VQuery"],
+      "min": 100,
+      "max": 4096
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/displayType",
+      "kind": "enum",
+      "group": "queryCondition",
+      "description": "过滤控件类型：0 文本下拉，8 文本搜索，9 下拉树，2/5 数字下拉，22 数字范围，1 时间，7 时间范围。",
+      "componentTypes": ["VQuery"],
+      "options": ["0", "8", "9", "2", "5", "22", "1", "7"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/resultMode",
+      "kind": "integer",
+      "group": "queryCondition",
+      "description": "枚举值范围，0 默认，1 全量。",
+      "componentTypes": ["VQuery"],
+      "min": 0,
+      "max": 1
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/timeGranularity",
+      "kind": "enum",
+      "group": "queryCondition",
+      "description": "单个时间的粒度。",
+      "componentTypes": ["VQuery"],
+      "options": ["year", "month", "date", "datetime"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/timeGranularityMultiple",
+      "kind": "enum",
+      "group": "queryCondition",
+      "description": "日期范围粒度。",
+      "componentTypes": ["VQuery"],
+      "options": ["yearrange", "monthrange", "daterange", "datetimerange"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/sort",
+      "kind": "enum",
+      "group": "queryCondition",
+      "description": "选项排序方向。",
+      "componentTypes": ["VQuery"],
+      "options": ["asc", "desc"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/optionValueSource",
+      "kind": "integer",
+      "group": "queryCondition",
+      "description": "选项来源：0 自动，1 指定数据集，2 手工输入列表。",
+      "componentTypes": ["VQuery"],
+      "min": 0,
+      "max": 2
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/conditionType",
+      "kind": "integer",
+      "group": "queryCondition",
+      "description": "搜索关系，0 单条件，1 并且，2 或者，3 多值。",
+      "componentTypes": ["VQuery"],
+      "min": 0,
+      "max": 3
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/conditionSeparatorType",
+      "kind": "enum",
+      "group": "queryCondition",
+      "description": "多值输入的分隔符。",
+      "componentTypes": ["VQuery"],
+      "options": [
+        "comma",
+        "chineseComma",
+        "semicolon",
+        "space",
+        "newline",
+        "custom"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/conditionSeparatorCustom",
+      "kind": "string",
+      "group": "queryCondition",
+      "description": "自定义输入分隔符。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/hideConditionSwitching",
+      "kind": "boolean",
+      "group": "queryCondition",
+      "description": "隐藏用户端运算符切换。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/displayFormat",
+      "kind": "integer",
+      "group": "queryCondition",
+      "description": "下拉展示格式。",
+      "componentTypes": ["VQuery"],
+      "min": 0,
+      "max": 3
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/showEmpty",
+      "kind": "boolean",
+      "group": "queryCondition",
+      "description": "显示空值选项。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/checkedFields",
+      "kind": "fieldIds",
+      "group": "bindings",
+      "description": "筛选器联动的目标图表 ID 列表；只能用本轮授权别名。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/checkedFieldsMap",
+      "kind": "bindingsMap",
+      "group": "bindings",
+      "description": "各目标图表 ID 到该图表数据集字段 ID 的绑定，需与目标列表对应。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/dataset/id",
+      "kind": "string",
+      "group": "bindings",
+      "description": "选项来源的数据集 ID。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/field/id",
+      "kind": "string",
+      "group": "bindings",
+      "description": "选项取值字段 ID，必须属于该数据集。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/displayId",
+      "kind": "string",
+      "group": "bindings",
+      "description": "选项显示字段 ID。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/sortId",
+      "kind": "string",
+      "group": "bindings",
+      "description": "选项排序字段 ID。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/defaultValueCheck",
+      "kind": "boolean",
+      "group": "queryDefault",
+      "description": "启用默认筛选值。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/defaultValueFirstItem",
+      "kind": "boolean",
+      "group": "queryDefault",
+      "description": "以首个选项作为默认值。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/defaultValue",
+      "kind": "scalarList",
+      "group": "queryDefault",
+      "description": "默认选中值；单选为标量，多选或范围为数组。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/valueSource",
+      "kind": "scalarList",
+      "group": "queryDefault",
+      "description": "手工输入的可选值列表。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/defaultNumValueStart",
+      "kind": "number",
+      "group": "queryDefault",
+      "description": "默认数字范围下界。",
+      "componentTypes": ["VQuery"],
+      "min": -1000000000000000.0,
+      "max": 1000000000000000.0
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/defaultNumValueEnd",
+      "kind": "number",
+      "group": "queryDefault",
+      "description": "默认数字范围上界。",
+      "componentTypes": ["VQuery"],
+      "min": -1000000000000000.0,
+      "max": 1000000000000000.0
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/defaultConditionValueF",
+      "kind": "string",
+      "group": "queryDefault",
+      "description": "第一个默认文本搜索值。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/defaultConditionValueS",
+      "kind": "string",
+      "group": "queryDefault",
+      "description": "第二个默认文本搜索值。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/setTimeRange",
+      "kind": "boolean",
+      "group": "queryDefault",
+      "description": "限制时间可选范围。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/timeType",
+      "kind": "enum",
+      "group": "queryDefault",
+      "description": "默认日期使用固定值或动态日期。",
+      "componentTypes": ["VQuery"],
+      "options": ["fixed", "dynamic"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/timeNum",
+      "kind": "integer",
+      "group": "queryDefault",
+      "description": "动态日期偏移量。",
+      "componentTypes": ["VQuery"],
+      "min": 0,
+      "max": 9999
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/timeNumRange",
+      "kind": "integer",
+      "group": "queryDefault",
+      "description": "动态结束日期偏移量。",
+      "componentTypes": ["VQuery"],
+      "min": 0,
+      "max": 9999
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/relativeToCurrentType",
+      "kind": "enum",
+      "group": "queryDefault",
+      "description": "动态起点偏移单位。",
+      "componentTypes": ["VQuery"],
+      "options": [
+        "year",
+        "quarter",
+        "month",
+        "week",
+        "date",
+        "day",
+        "hour",
+        "minute",
+        "second"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/relativeToCurrentTypeRange",
+      "kind": "enum",
+      "group": "queryDefault",
+      "description": "动态终点偏移单位。",
+      "componentTypes": ["VQuery"],
+      "options": [
+        "year",
+        "quarter",
+        "month",
+        "week",
+        "date",
+        "day",
+        "hour",
+        "minute",
+        "second"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/around",
+      "kind": "enum",
+      "group": "queryDefault",
+      "description": "动态日期起点方向。",
+      "componentTypes": ["VQuery"],
+      "options": ["f", "b"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/aroundRange",
+      "kind": "enum",
+      "group": "queryDefault",
+      "description": "动态日期终点方向。",
+      "componentTypes": ["VQuery"],
+      "options": ["f", "b"]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/title",
+      "kind": "string",
+      "group": "queryStyle",
+      "description": "查询组件标题。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/titleLayout",
+      "kind": "enum",
+      "group": "queryStyle",
+      "description": "标题对齐。",
+      "componentTypes": ["VQuery"],
+      "options": ["left", "center", "right"]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/text",
+      "kind": "string",
+      "group": "queryStyle",
+      "description": "默认占位文字。",
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/placeholderSize",
+      "kind": "integer",
+      "group": "queryStyle",
+      "description": "占位文字字号。",
+      "componentTypes": ["VQuery"],
+      "min": 10,
+      "max": 40
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/queryConditionWidth",
+      "kind": "integer",
+      "group": "queryStyle",
+      "description": "各条件默认宽度。",
+      "componentTypes": ["VQuery"],
+      "min": 0,
+      "max": 4096
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/nameboxSpacing",
+      "kind": "integer",
+      "group": "queryStyle",
+      "description": "标签和输入框之间的间距。",
+      "componentTypes": ["VQuery"],
+      "min": 0,
+      "max": 50
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/btnList",
+      "kind": "strings",
+      "group": "queryStyle",
+      "description": "依序显示查询、清空、重置按钮。",
+      "componentTypes": ["VQuery"],
+      "options": ["sure", "clear", "reset"]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/fontSize",
+      "kind": "integer",
+      "group": "queryStyle",
+      "description": "条件标签字号。",
+      "componentTypes": ["VQuery"],
+      "min": 10,
+      "max": 100
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/fontSizeBtn",
+      "kind": "integer",
+      "group": "queryStyle",
+      "description": "按钮文字字号。",
+      "componentTypes": ["VQuery"],
+      "min": 10,
+      "max": 100
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/fontWeight",
+      "kind": "enum",
+      "group": "queryStyle",
+      "description": "条件标签粗体。",
+      "componentTypes": ["VQuery"],
+      "options": ["", "normal", "bold"]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/fontStyle",
+      "kind": "enum",
+      "group": "queryStyle",
+      "description": "条件标签斜体。",
+      "componentTypes": ["VQuery"],
+      "options": ["", "normal", "italic"]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/fontWeightBtn",
+      "kind": "enum",
+      "group": "queryStyle",
+      "description": "按钮文字粗体。",
+      "componentTypes": ["VQuery"],
+      "options": ["", "normal", "bold"]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/customStyle/component/fontStyleBtn",
+      "kind": "enum",
+      "group": "queryStyle",
+      "description": "按钮文字斜体。",
+      "componentTypes": ["VQuery"],
+      "options": ["", "normal", "italic"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/conditions",
+      "kind": "queryConditions",
+      "group": "bindings",
+      "componentTypes": ["VQuery"],
+      "description": "筛选条件的有序列表。{index:0} 保留该原条件；新增用 {name,displayType,datasetId,fieldId,targets:{目标图表ID:字段ID}}。省略的原条件被删除。不与条件下标设置混用。"
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/checkedFieldsMapArr",
+      "kind": "bindingsListMap",
+      "group": "bindings",
+      "description": "目标图表 ID 到时间范围字段列表的映射；使用已授权的图表和字段。"
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/checkedFieldsMapArrNum",
+      "kind": "bindingsListMap",
+      "group": "bindings",
+      "description": "目标图表 ID 到数字范围字段列表的映射；使用已授权的图表和字段。"
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/checkedFieldsMapStart",
+      "kind": "bindingsMap",
+      "group": "bindings",
+      "description": "目标图表 ID 到时间起点字段的映射；使用已授权的图表和字段。"
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/checkedFieldsMapEnd",
+      "kind": "bindingsMap",
+      "group": "bindings",
+      "description": "目标图表 ID 到时间终点字段的映射；使用已授权的图表和字段。"
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/checkedFieldsMapStartNum",
+      "kind": "bindingsMap",
+      "group": "bindings",
+      "description": "目标图表 ID 到数字起点字段的映射；使用已授权的图表和字段。"
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/checkedFieldsMapEndNum",
+      "kind": "bindingsMap",
+      "group": "bindings",
+      "description": "目标图表 ID 到数字终点字段的映射；使用已授权的图表和字段。"
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/treeDatasetId",
+      "kind": "string",
+      "group": "bindings",
+      "description": "下拉树的数据集 ID。"
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/treeFieldList",
+      "kind": "fieldIds",
+      "group": "bindings",
+      "description": "下拉树各层字段 ID，由上至下，最多五层。"
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/relativeToCurrent",
+      "kind": "enum",
+      "group": "queryDefault",
+      "description": "相对日期预设，custom 表示自定义。",
+      "options": [
+        "LastMonthFull",
+        "LastSixMonths",
+        "LastThreeDays",
+        "LastThreeMonths",
+        "LastTwelveMonths",
+        "YearToLastMonthEnd",
+        "YearToThisMonth",
+        "custom",
+        "date",
+        "day",
+        "end",
+        "eq",
+        "lastMonth",
+        "lastQuarter",
+        "lastYear",
+        "like",
+        "month",
+        "monthBeginning",
+        "monthEnd",
+        "monthToYesterday",
+        "none",
+        "start",
+        "thisMonth",
+        "thisQuarter",
+        "thisWeek",
+        "thisYear",
+        "timeInterval",
+        "today",
+        "year",
+        "yearBeginning",
+        "yesterday"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/relativeToCurrentRange",
+      "kind": "enum",
+      "group": "queryDefault",
+      "description": "相对结束日期预设，custom 表示自定义。",
+      "options": [
+        "LastMonthFull",
+        "LastSixMonths",
+        "LastThreeDays",
+        "LastThreeMonths",
+        "LastTwelveMonths",
+        "YearToLastMonthEnd",
+        "YearToThisMonth",
+        "custom",
+        "date",
+        "day",
+        "end",
+        "eq",
+        "lastMonth",
+        "lastQuarter",
+        "lastYear",
+        "like",
+        "month",
+        "monthBeginning",
+        "monthEnd",
+        "monthToYesterday",
+        "none",
+        "start",
+        "thisMonth",
+        "thisQuarter",
+        "thisWeek",
+        "thisYear",
+        "timeInterval",
+        "today",
+        "year",
+        "yearBeginning",
+        "yesterday"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/timeRange/relativeToCurrent",
+      "kind": "enum",
+      "group": "queryDefault",
+      "description": "可选起点的预设，custom 表示自定义。",
+      "options": [
+        "LastMonthFull",
+        "LastSixMonths",
+        "LastThreeDays",
+        "LastThreeMonths",
+        "LastTwelveMonths",
+        "YearToLastMonthEnd",
+        "YearToThisMonth",
+        "custom",
+        "date",
+        "day",
+        "end",
+        "eq",
+        "lastMonth",
+        "lastQuarter",
+        "lastYear",
+        "like",
+        "month",
+        "monthBeginning",
+        "monthEnd",
+        "monthToYesterday",
+        "none",
+        "start",
+        "thisMonth",
+        "thisQuarter",
+        "thisWeek",
+        "thisYear",
+        "timeInterval",
+        "today",
+        "year",
+        "yearBeginning",
+        "yesterday"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/timeRange/relativeToCurrentRange",
+      "kind": "enum",
+      "group": "queryDefault",
+      "description": "可选终点的预设，custom 表示自定义。",
+      "options": [
+        "LastMonthFull",
+        "LastSixMonths",
+        "LastThreeDays",
+        "LastThreeMonths",
+        "LastTwelveMonths",
+        "YearToLastMonthEnd",
+        "YearToThisMonth",
+        "custom",
+        "date",
+        "day",
+        "end",
+        "eq",
+        "lastMonth",
+        "lastQuarter",
+        "lastYear",
+        "like",
+        "month",
+        "monthBeginning",
+        "monthEnd",
+        "monthToYesterday",
+        "none",
+        "start",
+        "thisMonth",
+        "thisQuarter",
+        "thisWeek",
+        "thisYear",
+        "timeInterval",
+        "today",
+        "year",
+        "yearBeginning",
+        "yesterday"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/defaultConditionValueOperatorF",
+      "kind": "enum",
+      "group": "queryDefault",
+      "description": "默认文本搜索条件运算符。",
+      "options": [
+        "eq",
+        "not_eq",
+        "like",
+        "not like",
+        "begin",
+        "end",
+        "null",
+        "not_null",
+        "in",
+        "not in"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/defaultConditionValueOperatorS",
+      "kind": "enum",
+      "group": "queryDefault",
+      "description": "默认文本搜索条件运算符。",
+      "options": [
+        "eq",
+        "not_eq",
+        "like",
+        "not like",
+        "begin",
+        "end",
+        "null",
+        "not_null",
+        "in",
+        "not in"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/timeRange/intervalType",
+      "kind": "enum",
+      "group": "queryDefault",
+      "description": "可选日期上下界模式。",
+      "options": ["none", "start", "end", "timeInterval"]
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/timeRange/regularOrTrends",
+      "kind": "enum",
+      "group": "queryDefault",
+      "description": "日期上下界取值方式。",
+      "options": ["fixed", "dynamic"]
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/timeRange/around",
+      "kind": "enum",
+      "group": "queryDefault",
+      "description": "起点偏移方向。",
+      "options": ["f", "b"]
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/timeRange/aroundRange",
+      "kind": "enum",
+      "group": "queryDefault",
+      "description": "终点偏移方向。",
+      "options": ["f", "b"]
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/timeRange/relativeToCurrentType",
+      "kind": "enum",
+      "group": "queryDefault",
+      "description": "起点时间单位。",
+      "options": [
+        "year",
+        "quarter",
+        "month",
+        "week",
+        "date",
+        "day",
+        "hour",
+        "minute",
+        "second"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/timeRange/relativeToCurrentTypeRange",
+      "kind": "enum",
+      "group": "queryDefault",
+      "description": "终点时间单位。",
+      "options": [
+        "year",
+        "quarter",
+        "month",
+        "week",
+        "date",
+        "day",
+        "hour",
+        "minute",
+        "second"
+      ]
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/timeRange/timeNum",
+      "kind": "integer",
+      "group": "queryDefault",
+      "description": "动态偏移或单次可选时间窗口长度。",
+      "min": 0,
+      "max": 100000
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/timeRange/timeNumRange",
+      "kind": "integer",
+      "group": "queryDefault",
+      "description": "动态偏移或单次可选时间窗口长度。",
+      "min": 0,
+      "max": 100000
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/timeRange/maximumSingleQuery",
+      "kind": "integer",
+      "group": "queryDefault",
+      "description": "动态偏移或单次可选时间窗口长度。",
+      "min": 0,
+      "max": 100000
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/timeRange/dynamicWindow",
+      "kind": "boolean",
+      "group": "queryDefault",
+      "description": "限制单次查询日期跨度。"
+    },
+    {
+      "scope": "componentData",
+      "componentTypes": ["VQuery"],
+      "path": "/propValue/*/timeRange/regularOrTrendsValue",
+      "kind": "scalarList",
+      "group": "queryDefault",
+      "description": "固定或动态可选时间范围的值或时间戳数组。"
+    },
+    {
+      "scope": "componentData",
+      "path": "/tabs",
+      "kind": "rows",
+      "group": "tab",
+      "description": "标签页有序列表，用原下标保留已有标签内容，用 {title,hidden?} 新建空标签。只能省略空标签。",
+      "componentTypes": ["DeTabs", "DeScreen"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/urlList",
+      "kind": "rows",
+      "group": "content",
+      "description": "轮播图片的有序列表，用原下标保留、重排，或用 {url,name} 新建，最多十张。",
+      "componentTypes": ["UserView"],
+      "chartTypes": ["picture-group"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/isLock",
+      "kind": "boolean",
+      "group": "layer",
+      "description": "锁定或解锁此组件。锁定的对象需先单独解锁。"
+    },
+    {
+      "scope": "componentData",
+      "path": "/isShow",
+      "kind": "boolean",
+      "group": "layer",
+      "description": "组件在画布上是否可见。隐藏对象先单独恢复显示。"
+    },
+    {
+      "scope": "componentData",
+      "path": "/freeze",
+      "kind": "boolean",
+      "group": "layer",
+      "description": "冻结此主画布查询组件在仪表板顶部。一页仅一个冻结项；切换时需同时解除原项。",
+      "canvasTypes": ["dashboard"],
+      "componentTypes": ["VQuery"]
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/linkages",
+      "componentTypes": ["UserView"],
+      "group": "bindings",
+      "kind": "linkages",
+      "description": "以此图表为来源，按目标增量修改草稿联动关系 [{targetId,active,fields:[{sourceField,targetField}]}]。源字段必须是已绑定可联动字段，目标字段属于目标图表数据集。与其他设置单独确认保存。"
+    },
+    {
+      "scope": "componentData",
+      "path": "/actionSelection/linkageActive",
+      "componentTypes": ["UserView"],
+      "group": "interaction",
+      "kind": "enum",
+      "options": ["auto", "custom"],
+      "description": "点击图表时直接触发联动 auto 或显示动作菜单 custom。"
+    },
+    {
+      "scope": "canvasViewInfo",
+      "path": "/linkageActive",
+      "componentTypes": ["UserView"],
+      "group": "bindings",
+      "kind": "boolean",
+      "description": "开启或暂停来源图的所有原生草稿联动，完整保留已有字段映射。与其他设置分别确认保存。"
+    },
+    {
+      "scope": "componentData",
+      "path": "/style/fontWeight",
+      "group": "text",
+      "componentTypes": ["DeTabs", "DeScreen", "ScrollText", "DeTimeClock"],
+      "kind": "enum",
+      "options": ["normal", "bold"],
+      "description": "原生字体粗细。"
+    },
+    {
+      "scope": "componentData",
+      "path": "/inMobile",
+      "group": "mobileLayout",
+      "kind": "boolean",
+      "canvasTypes": ["dashboard"],
+      "description": "此根组件是否加入手机端独立布局"
+    },
+    {
+      "scope": "componentData",
+      "path": "/mx",
+      "group": "mobileLayout",
+      "kind": "integer",
+      "canvasTypes": ["dashboard"],
+      "description": "手机网格列，从 1 开始；横向共 72 列",
+      "min": 1,
+      "max": 72
+    },
+    {
+      "scope": "componentData",
+      "path": "/my",
+      "group": "mobileLayout",
+      "kind": "integer",
+      "canvasTypes": ["dashboard"],
+      "description": "手机网格行，从 1 开始",
+      "min": 1,
+      "max": 100000
+    },
+    {
+      "scope": "componentData",
+      "path": "/mSizeX",
+      "group": "mobileLayout",
+      "kind": "integer",
+      "canvasTypes": ["dashboard"],
+      "description": "手机网格宽度，避免与其他可见项重叠",
+      "min": 1,
+      "max": 72
+    },
+    {
+      "scope": "componentData",
+      "path": "/mSizeY",
+      "group": "mobileLayout",
+      "kind": "integer",
+      "canvasTypes": ["dashboard"],
+      "description": "手机网格高度",
+      "min": 1,
+      "max": 100000
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/mPlaceholder",
+      "kind": "string",
+      "group": "mobileFilter",
+      "description": "手机独立设计中的条件的专用占位文字。",
+      "componentTypes": ["VQuery"],
+      "canvasTypes": ["dashboard"]
+    },
+    {
+      "scope": "componentData",
+      "path": "/propValue/*/mQueryConditionWidth",
+      "kind": "integer",
+      "group": "mobileFilter",
+      "description": "手机独立设计中的此条件的输入控件宽度，单位像素。",
+      "componentTypes": ["VQuery"],
+      "min": 100,
+      "max": 4096,
+      "canvasTypes": ["dashboard"]
+    },
+    {
+      "scope": "dvInfo",
+      "path": "/mobileLayout",
+      "group": "mobileLayout",
+      "kind": "boolean",
+      "canvasTypes": ["dashboard"],
+      "description": "启用仪表板移动端自定义布局。"
+    }
+  ]
+}

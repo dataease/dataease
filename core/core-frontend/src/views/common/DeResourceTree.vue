@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import ResourceMoveDialog from '@/views/common/ResourceMoveDialog.vue'
+import dvAi from '@/assets/svg/dv-ai.svg'
+import { getAiAvailability } from '@/api/aiConversation'
+import { useUserStoreWithOut } from '@/store/modules/user'
 import { canOfferMove, type MoveKind } from '@/views/common/resourceMove'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 const treeQuery = useLatestQuery('resource-tree')
@@ -27,6 +30,7 @@ import icon_operationAnalysis_outlined from '@/assets/svg/icon_operation-analysi
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import {
   onMounted,
+  onBeforeUnmount,
   reactive,
   ref,
   toRefs,
@@ -68,6 +72,7 @@ import { getHighlightSegments, isFreeFolder } from '@/utils/utils'
 const OpenHandler = defineAsyncComponent(
   () => import('@/views/component/embedded-iframe/OpenHandler.vue')
 )
+const AiCreateWizard = defineAsyncComponent(() => import('./ai-visualization/AiCreateWizard.vue'))
 const { wsCache } = useCache()
 
 const dvMainStore = dvMainStoreWithOut()
@@ -166,6 +171,41 @@ const dvSvgType = computed(() =>
 )
 
 const isEmbedded = computed(() => appStore.getIsDataEaseBi || appStore.getIsIframe)
+const aiAvailable = ref(false)
+const aiDestination = ref<{ pid?: string }>()
+const aiUser = useUserStoreWithOut()
+const aiCreateLabel = computed(() =>
+  t(
+    curCanvasType.value === 'dataV' ? 'ai_authoring.create_screen' : 'ai_authoring.create_dashboard'
+  )
+)
+let aiAvailabilityRead: AbortController | undefined
+async function refreshAiAvailability() {
+  aiAvailabilityRead?.abort()
+  if (isEmbedded.value || props.showPosition !== 'preview') return
+  const read = new AbortController()
+  aiAvailabilityRead = read
+  try {
+    const { available } = await getAiAvailability(read.signal)
+    if (!read.signal.aborted) aiAvailable.value = available
+  } catch {
+    if (!read.signal.aborted) aiAvailable.value = false
+  }
+}
+watch(
+  () => [
+    aiUser.uid,
+    aiUser.oid,
+    aiUser.proxyInfo?.proxy,
+    aiUser.proxyInfo?.proxyOid,
+    props.curCanvasType
+  ],
+  () => {
+    aiAvailable.value = false
+    aiDestination.value = undefined
+    void refreshAiAvailability()
+  }
+)
 
 const resourceTypeList = computed(() => {
   const list = [
@@ -179,6 +219,7 @@ const resourceTypeList = computed(() => {
       svgName: dvUseTemplate,
       command: 'newFromTemplate'
     },
+    ...(aiAvailable.value ? [{ label: aiCreateLabel.value, svgName: dvAi, command: 'newAi' }] : []),
     {
       label: t('work_branch.new_folder'), //'新建文件夹'
       divided: true,
@@ -477,7 +518,11 @@ const addOperation = (
   parentSelect?: boolean
 ) => {
   // 新建子节点的操作流程为先进行创建 后面选择所在目录
-  if (cmd === 'newLeaf') {
+  if (cmd === 'newAi') {
+    if (aiAvailable.value && (data ? !data.leaf && data.weight >= 7 : rootManage.value)) {
+      aiDestination.value = { pid: data ? String(data.id) : undefined }
+    }
+  } else if (cmd === 'newLeaf') {
     const baseUrl =
       curCanvasType.value === 'dataV' ? '#/dvCanvas?opt=create' : '#/dashboard?opt=create'
     let newWindow = null
@@ -537,6 +582,15 @@ const resourceEdit = resourceId => {
 
 const resourceOptFinish = () => {
   getTree(true)
+}
+
+function openAiDraft(id: string) {
+  aiDestination.value = undefined
+  const screen = curCanvasType.value === 'dataV'
+  void router.push({
+    path: screen ? '/dvCanvas' : '/dashboard',
+    query: { [screen ? 'dvId' : 'resourceId']: id, aiDraft: id }
+  })
 }
 
 const resourceCreateFinish = templateData => {
@@ -666,6 +720,12 @@ onMounted(() => {
   loadInit()
   getTree()
   loadShareBase()
+  void refreshAiAvailability()
+  window.addEventListener('focus', refreshAiAvailability)
+})
+onBeforeUnmount(() => {
+  aiAvailabilityRead?.abort()
+  window.removeEventListener('focus', refreshAiAvailability)
 })
 
 defineExpose({
@@ -714,6 +774,12 @@ defineExpose({
                     <Icon name="dv-use-template"><dvUseTemplate class="svg-icon" /></Icon>
                   </el-icon>
                   {{ t('work_branch.new_using_template') }}
+                </el-dropdown-item>
+                <el-dropdown-item v-if="aiAvailable" @click="addOperation('newAi')">
+                  <el-icon class="handle-icon"
+                    ><Icon><dvAi class="svg-icon" /></Icon
+                  ></el-icon>
+                  {{ aiCreateLabel }}
                 </el-dropdown-item>
               </el-dropdown-menu>
             </template>
@@ -899,6 +965,13 @@ defineExpose({
     </el-scrollbar>
   </div>
   <OpenHandler v-if="appStore.getXpackValid" ref="openHandler" />
+  <AiCreateWizard
+    v-if="aiDestination"
+    :canvas-type="curCanvasType === 'dataV' ? 'dataV' : 'dashboard'"
+    :parent-id="aiDestination.pid"
+    @close="aiDestination = undefined"
+    @created="openAiDraft"
+  />
   <ResourceMoveDialog ref="moveDialog" @moved="getTree(true)" @refresh="getTree(true)" />
 </template>
 <style lang="less" scoped>

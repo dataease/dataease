@@ -15,7 +15,7 @@ import {
   shallowRef,
   toRefs
 } from 'vue'
-import { getData } from '@/api/chart'
+import { useChartDataLoader, useChartQueryFailure } from '@/hooks/web/useChartDataLoader'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import { provideChartRuntimeCache } from '@/hooks/web/useChartRuntimeCache'
 import { ChartLibraryType } from '@/views/chart/components/js/panel/types'
@@ -126,8 +126,6 @@ const g2TypeGroup = ['bar-group', 'box-plot']
 
 const { view, showPosition, scale, terminal, suffixId } = toRefs(props)
 
-const isError = ref(false)
-const errMsg = ref('')
 // G2 重绘后只用这些原始字段回放选中，避免旧 datum 的对象引用参与匹配
 const LINKAGE_REPLAY_FIELDS = [
   'field',
@@ -535,8 +533,12 @@ const checkSelected = param => {
  * autoRefresh 只标记定时刷新，手动查询仍使用完整绘制流程
  */
 
+const failure = useChartQueryFailure(chartRuntime, () => props.showPosition)
+const { isError, errMsg, retrying, retry } = failure
+const loadChartData = useChartDataLoader()
 const dataQuery = useLatestQuery('chart-data')
 const invalidateQuery = () => {
+  failure.clear()
   dataQuery.invalidate()
   chartRenderVersion++
   clearTimeout(g2Timer)
@@ -548,19 +550,21 @@ const invalidateQuery = () => {
 const calcData = async (view, callback, autoRefresh = false) => {
   invalidateQuery()
   const request = dataQuery.start()
+  if (props.showPosition !== 'ai-preview') chartRuntime.beginReading()
   try {
     const complete = () => {
       if (request.isCurrent()) callback?.()
     }
     if (view.tableId || view['dataFrom'] === 'template') {
-      isError.value = false
+      failure.clear()
       const v = JSON.parse(JSON.stringify(view))
-      return getData(v, request)
+      const report = (message?: string) =>
+        failure.capture(request, message, () => calcData(v, undefined, false))
+      return loadChartData(v, request)
         .then(async res => {
           if (!request.isCurrent()) return
           if (res.code && res.code !== 0) {
-            isError.value = true
-            errMsg.value = res.msg
+            report(res.msg)
             complete()
           } else {
             if (mockRefreshResponse) {
@@ -599,17 +603,19 @@ const calcData = async (view, callback, autoRefresh = false) => {
               }
             }
             chartRuntime.setDetails(res)
+            if (props.showPosition !== 'ai-preview') chartRuntime.finishReading(v)
             if (chartRuntime.publishToStore) dvMainStore.setViewDataDetails(view.id, res)
             if (!res.drill && !res.chartExtRequest?.linkageFilters?.length) {
               chartRuntime.originData = chartData.value
               if (chartRuntime.publishToStore)
                 dvMainStore.setViewOriginData(view.id, chartData.value)
-              emitter.emit('chart-data-change')
+              if (showPosition.value !== 'ai-preview') emitter.emit('chart-data-change')
             }
             await renderChart(res, complete, autoRefresh)
           }
         })
         .catch(() => {
+          report()
           complete()
         })
         .finally(request.finish)
@@ -1059,6 +1065,7 @@ const action = param => {
 }
 
 const trackClick = trackAction => {
+  if (props.showPosition === 'ai-preview') return
   const param = state.pointParam
   if (!param?.data?.dimensionList) {
     return
@@ -1476,7 +1483,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="canvas-area">
+  <div class="canvas-area" v-loading="retrying">
     <view-track-bar
       ref="viewTrack"
       :track-menu="trackMenu"
@@ -1488,12 +1495,12 @@ onBeforeUnmount(() => {
     />
     <div
       @wheel.capture="onWheel"
-      v-if="!isError"
+      v-show="!isError"
       ref="chartContainer"
       class="canvas-content"
       :id="containerId"
     ></div>
-    <chart-error v-else :err-msg="errMsg" />
+    <chart-error v-if="isError" :err-msg="errMsg" :retry="retry" />
   </div>
 </template>
 

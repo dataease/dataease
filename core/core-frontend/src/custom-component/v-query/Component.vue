@@ -282,7 +282,6 @@ const setCustomStyle = val => {
   customStyle.labelColorBtn = labelColorBtn || '#ffffff'
   customStyle.labelShow = labelShow ?? true
   customStyle.btnColor = btnColor || '#3370ff'
-  snapshotStore.recordSnapshotCache('setCustomStyle')
 }
 
 watch(

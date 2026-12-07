@@ -1,0 +1,1923 @@
+<script setup lang="ts">
+import { computed, nextTick, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { cloneDeep, isEqual } from 'lodash-es'
+import { useI18n } from '@/hooks/web/useI18n'
+import { useEmitt } from '@/hooks/web/useEmitt'
+import eventBus from '@/utils/eventBus'
+import { rememberGridBeforeUndo } from '@/utils/dashboardGridPosition'
+import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
+import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
+import { getVisualizationCatalog, type VisualizationDialogueTurn } from '@/api/aiVisualization'
+import type {
+  AuthoringCanvasType,
+  AuthoringChart,
+  AuthoringChartType,
+  AuthoringDataset,
+  AuthoringPlan,
+  AuthoringProof
+} from '@/api/visualization/authoringTypes'
+import {
+  useVisualizationConversation,
+  type VisualizationContext
+} from '@/views/common/ai-visualization/useVisualizationConversation'
+import {
+  authoringNativeType,
+  authoringUnit,
+  canvasDesignBounds,
+  canvasItems,
+  describeDashboardGrid,
+  dashboardLayerItems,
+  hydrateAuthoringCatalog,
+  isAuthoringDataChart,
+  prepareEditorChange,
+  type NativeCanvasSnapshot
+} from './nativeCanvas'
+import { hydrateNativeEditFields, nativeDifferences, nativeEditContext } from './nativeEdit'
+import {
+  describeComponents,
+  inspectCanvas,
+  fixSelectedIssues,
+  detectAction,
+  type EditorAction,
+  type Issue
+} from './editorAuthoring'
+import { useDatasetPreparation } from '@/views/common/ai-visualization/datasetHandoff'
+import {
+  hasNativeJumps,
+  nativeJumps,
+  applyJumpPreview,
+  jumpDifferences,
+  type JumpPreview
+} from './nativeJumps'
+import { hasNativeLinkages, saveNativeLinkages } from './nativeLinkages'
+import {
+  hasOuterParams,
+  outerParameters,
+  outerParamDifferences,
+  type OuterParamPreview
+} from './nativeOuterParams'
+import { nativeExternalRemovalTargets } from './nativeRemoval'
+import { embeddedTargetNames } from './authoringCanvasTargets'
+import { hasDesktopEdit, hasMobileEdit, mobilePreviewSnapshot } from './nativeMobile'
+import {
+  authoringThemeTemplateStillAvailable,
+  type AuthoringThemeTemplate
+} from './authoringThemeTemplate'
+import AiChartPreview from './AiChartPreview.vue'
+import AiNativeInsertionPreview from './AiNativeInsertionPreview.vue'
+import {
+  loadNativeInsertionCatalog,
+  hydrateNativeInsertions,
+  nativeInsertionsStillAvailable
+} from './nativeInsertions'
+import { captureGridContents, type GridPreviewContent } from './dashboardPreviewContents'
+import AiDashboardLayoutPreview from './AiDashboardLayoutPreview.vue'
+import addIcon from '@/assets/svg/icon_add_outlined.svg'
+import editIcon from '@/assets/svg/icon_edit_outlined.svg'
+import layoutIcon from '@/assets/svg/icon_style-set_outlined.svg'
+import reviewIcon from '@/assets/svg/icon_search-outline_outlined.svg'
+import assistantIcon from '@/assets/svg/dv-ai.svg'
+import closeIcon from '@/assets/svg/icon_close_outlined.svg'
+
+const props = defineProps<{ canvasType: AuthoringCanvasType; resourceId: string }>()
+const emit = defineEmits<{ close: [] }>()
+const store = dvMainStoreWithOut()
+const history = snapshotStoreWithOut()
+const { emitter } = useEmitt()
+const { t } = useI18n('ai_authoring')
+const actions = [
+  { id: 'add', label: 'new_chart', icon: addIcon },
+  { id: 'modify', label: 'modify_chart', icon: editIcon },
+  { id: 'layout', label: 'layout_style', icon: layoutIcon },
+  { id: 'check', label: 'page_check', icon: reviewIcon }
+] as const
+const conversation = useVisualizationConversation()
+const requesting = ref(false)
+const busy = computed(() => requesting.value || conversation.busy.value)
+let run = 0
+let active = true
+onScopeDispose(() => {
+  active = false
+  run++
+})
+const action = ref<EditorAction>('add')
+const explicitAction = ref(false)
+const showOptions = ref(false)
+const input = ref('')
+const layout = ref('keep')
+const theme = ref('keep')
+const dataset = ref('')
+const catalog = shallowRef<AuthoringDataset[]>([])
+const loadError = ref(false)
+const catalogReady = ref(false)
+const panelBody = ref<HTMLElement>()
+const composer = ref<HTMLTextAreaElement>()
+const applying = ref(false)
+const revision = ref(0)
+const selection = computed(() => String(store.curComponent?.id ?? ''))
+const canvasId = computed(() => {
+  const selected = store.curComponent
+  if (selected?.component === 'DeTabs' && store.curTabName)
+    return selected.id + '--' + store.curTabName
+  return selected?.canvasId || 'canvas-main'
+})
+const resourceSettings = () => {
+  const info = store.dvInfo.watermarkInfo as {
+    settingContent?: { enable?: boolean; enablePanelCustom?: boolean }
+  } | null
+  const watermark = info?.settingContent
+  return {
+    name: store.dvInfo.name,
+    ...(props.canvasType === 'dashboard' && { mobileLayout: !!store.dvInfo.mobileLayout }),
+    ...(watermark?.enable &&
+      watermark.enablePanelCustom && {
+        selfWatermarkStatus: Boolean(store.dvInfo.selfWatermarkStatus)
+      })
+  }
+}
+const removalTargets = computed(() =>
+  nativeExternalRemovalTargets(
+    store.nowPanelJumpInfoTargetPanel,
+    store.nowPanelOuterParamsInfoV2[store.dvInfo.id]
+  )
+)
+const snapshot = (): NativeCanvasSnapshot => ({
+  savedResource: /^[1-9]\d*$/.test(String(props.resourceId)) && !!store.dvInfo.id,
+  resource: resourceSettings(),
+  jumps: store.dvInfo.id ? store.nowPanelJumpInfo : undefined,
+  removalTargets: removalTargets.value,
+  linkage: store.dvInfo.id ? store.nowPanelTrackInfo : undefined,
+  componentData: store.componentData,
+  canvasViewInfo: store.canvasViewInfo,
+  canvasStyleData: store.canvasStyleData
+})
+const scopedItems = () => canvasItems(store.componentData, canvasId.value) || []
+const isDataChart = (component?: NativeCanvasSnapshot['componentData'][number] | null) =>
+  isAuthoringDataChart(component, component ? store.canvasViewInfo[component.id] : undefined)
+type Change = ReturnType<typeof prepareEditorChange>
+interface Turn {
+  input: string
+  automatic?: boolean
+  action: EditorAction
+  scope: string
+  ctx: VisualizationContext
+  epoch: number
+  version: NativeCanvasSnapshot
+  selected: string
+  canvasId: string
+  contentId: string | null
+  originCanvasId: string
+  catalog: AuthoringDataset[]
+  plan?: AuthoringPlan
+  proof?: AuthoringProof
+  jumps?: JumpPreview
+  outerParameters?: OuterParamPreview
+  subjectTemplate?: AuthoringThemeTemplate
+  targetNames?: Map<string, string>
+  mobilePreview?: NativeCanvasSnapshot
+  previewDesktop?: boolean
+  previewContents?: Record<string, GridPreviewContent>
+  previewGrid?: VisualizationContext['dashboardGrid']
+  gridCell?: { width: number; height: number }
+  insertions?: Awaited<ReturnType<typeof hydrateNativeInsertions>>
+  change?: Change
+  issues?: Issue[]
+  selectedFixes?: Issue[]
+  error?: string
+  applied?: boolean
+}
+// MobileConfigPanel opens the native phone designer at 375 CSS pixels.
+const mobileGrid = { columns: 72, items: [] }
+const mobileCell = {
+  width: (375 - 4) / mobileGrid.columns,
+  height: ((375 - 4) / mobileGrid.columns) * 1.6
+}
+const turns = shallowRef<Turn[]>([])
+const latest = computed(() => turns.value.at(-1))
+const fixIds = ref<string[]>([])
+const keyFor = (task: EditorAction) => actions.find(a => a.id === task)!.label
+const currentTask = computed(() => (explicitAction.value || latest.value ? action.value : 'home'))
+const targetLabel = computed(() =>
+  currentTask.value === 'modify'
+    ? store.curComponent?.name || store.dvInfo.name
+    : t('editor.scope_count', {
+        count: scopedItems().filter(isDataChart).length
+      })
+)
+const inputHint = computed(() =>
+  t('editor.input_' + (currentTask.value === 'home' ? 'add' : action.value))
+)
+const canSend = computed(() => !!input.value.trim() && !busy.value && !applying.value)
+function update() {
+  turns.value = [...turns.value]
+}
+function scrollToActive() {
+  void nextTick(() => {
+    const body = panelBody.value
+    const target = body?.querySelector<HTMLElement>('[data-active]')
+    if (body && target)
+      body.scrollTop += target.getBoundingClientRect().top - body.getBoundingClientRect().top - 16
+  })
+}
+function useStarter(index: number) {
+  input.value = t('editor.starter_' + currentTask.value + '_' + index)
+  composer.value?.focus()
+}
+function sendOnEnter(event: KeyboardEvent) {
+  if (event.shiftKey || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  if (canSend.value) void generate()
+}
+function matchesEditor(turn: Turn) {
+  return (
+    active &&
+    turn.epoch === revision.value &&
+    turn.originCanvasId === canvasId.value &&
+    ((turn.action !== 'modify' && !turn.ctx.nativeEdit) || turn.selected === selection.value) &&
+    (turn.action !== 'add' || (turn.ctx.datasetIds?.[0] || '') === dataset.value) &&
+    (turn.action !== 'layout' ||
+      (turn.ctx.layout === layout.value && turn.ctx.theme === theme.value)) &&
+    turn.ctx.resourceId === props.resourceId &&
+    (!store.dvInfo.id || turn.ctx.resourceId === String(store.dvInfo.id)) &&
+    turn.action === action.value
+  )
+}
+function fresh(turn: Turn) {
+  return latest.value === turn && matchesEditor(turn)
+}
+type DeliveredTurn = Turn & { proof: AuthoringProof; plan: AuthoringPlan }
+function recentDialogue(): DeliveredTurn[] {
+  const recent = turns.value
+    .filter(
+      (turn): turn is DeliveredTurn =>
+        !!turn.proof &&
+        !!turn.plan &&
+        !turn.error &&
+        turn.originCanvasId === canvasId.value &&
+        turn.ctx.resourceId === props.resourceId &&
+        turn.ctx.canvasType === props.canvasType
+    )
+    .slice(-6)
+  const keep = new Set<Turn>(recent)
+  for (const turn of turns.value) {
+    if (turn.proof && !keep.has(turn)) {
+      void conversation.release(turn.proof.sessionId)
+      turn.proof = undefined
+      turn.previewContents = undefined
+    }
+  }
+  return recent
+}
+function attachDialogue(ctx: VisualizationContext) {
+  const recent = recentDialogue()
+  let pending: DeliveredTurn | undefined
+  for (const turn of recent) {
+    if (turn.applied || !matchesEditor(turn)) pending = undefined
+    else if (turn.change || (!ctx.nativeEdit && turn.plan.charts.length)) pending = turn
+    else if (!turn.plan.questions.length) pending = undefined
+  }
+  const ids = new Set(ctx.components?.map(c => c.id))
+  ctx.dialogue = recent.map((turn): VisualizationDialogueTurn => {
+    const targets = turn.change?.affectedIds.filter(id => ids.has(id))
+    return {
+      proof: turn.proof,
+      state: turn.applied ? 'applied' : turn === pending ? 'pending' : 'previous',
+      ...(targets?.length && { targetIds: targets })
+    }
+  })
+  if (pending) ctx.plan = pending.plan
+}
+// Renderers may initialize empty parameters or replace the cached query result while a
+// style suggestion is pending. Neither changes the saved chart configuration.
+function sameConfig(current: NativeCanvasSnapshot, before: NativeCanvasSnapshot) {
+  if (
+    !isEqual(current.jumps, before.jumps) ||
+    !isEqual(current.removalTargets, before.removalTargets) ||
+    !isEqual(current.linkage, before.linkage) ||
+    !isEqual(current.resource, before.resource) ||
+    !isEqual(current.componentData, before.componentData) ||
+    !isEqual(current.canvasStyleData, before.canvasStyleData)
+  )
+    return false
+  const views = (v: NativeCanvasSnapshot) =>
+    Object.fromEntries(
+      Object.entries(v.canvasViewInfo).map(([id, view]) => {
+        const { data, ...config } = view
+        return [id, { ...config, calParams: config.calParams?.length ? config.calParams : null }]
+      })
+    )
+  return isEqual(views(current), views(before))
+}
+watch(
+  [
+    () => store.componentData,
+    () => store.canvasViewInfo,
+    () => store.canvasStyleData,
+    () => store.nowPanelTrackInfo,
+    removalTargets,
+    resourceSettings
+  ],
+  () => {
+    const pending = latest.value
+    if (pending && pending.epoch === revision.value && !sameConfig(snapshot(), pending.version))
+      revision.value++
+  },
+  { deep: true }
+)
+watch(
+  () => store.dvInfo.contentId,
+  () => revision.value++
+)
+watch([canvasId, () => props.resourceId], () => {
+  recentDialogue()
+})
+watch(selection, () => {
+  if (latest.value?.action === 'modify' || latest.value?.ctx.nativeEdit) revision.value++
+})
+function namedContainer(text: string) {
+  const matches = new Set<string>()
+  const visit = (items: NativeCanvasSnapshot['componentData'], parent: string) => {
+    for (const item of items) {
+      const names = [item.name, store.canvasViewInfo[item.id]?.title]
+      if (item.component === 'VQuery' && Array.isArray(item.propValue))
+        names.push(...item.propValue.map(condition => condition.name))
+      if (names.some(name => typeof name === 'string' && name.length > 1 && text.includes(name)))
+        matches.add(parent)
+      if (item.isLock || item.freeze || item.isShow === false || !Array.isArray(item.propValue))
+        continue
+      if (item.component === 'Group') visit(item.propValue, 'Group-' + item.id)
+      if (item.component === 'DeTabs' || item.component === 'DeScreen')
+        for (const tab of item.propValue) {
+          if (!tab.hidden && tab.componentData) visit(tab.componentData, item.id + '--' + tab.name)
+        }
+    }
+  }
+  visit(store.componentData, 'canvas-main')
+  return matches.size === 1 ? [...matches][0] : undefined
+}
+function scope(task: EditorAction, id = canvasId.value): VisualizationContext {
+  const native = task === 'layout' || task === 'modify'
+  const dashboardLayout = native && props.canvasType === 'dashboard'
+  const layer = canvasItems(store.componentData, id) || []
+  const items = dashboardLayout ? dashboardLayerItems(layer, id) : layer
+  return {
+    resourceId: props.resourceId,
+    canvasType: props.canvasType,
+    action: native ? 'layout' : task,
+    draftRevision: String(store.dvInfo.contentId ?? '') + '-' + revision.value,
+    components: describeComponents(
+      items,
+      store.canvasViewInfo,
+      native,
+      snapshot(),
+      props.canvasType
+    ),
+    ...(dashboardLayout && {
+      dashboardGrid: describeDashboardGrid(items, store.canvasViewInfo, store.pcMatrixCount.x, true)
+    }),
+    ...(task === 'add' && dataset.value && { datasetIds: [dataset.value] }),
+    ...(native && {
+      layout: task === 'layout' ? layout.value : 'keep',
+      theme: task === 'layout' ? theme.value : 'keep',
+      targetId: items.some(item => String(item.id) === selection.value)
+        ? selection.value
+        : undefined,
+      nativeEdit: nativeEditContext(
+        snapshot(),
+        props.canvasType,
+        items,
+        canvasDesignBounds(snapshot(), id),
+        id === 'canvas-main'
+      )
+    })
+  }
+}
+function addsNative(plan?: AuthoringPlan) {
+  return plan?.changes?.some(change => change.op === 'addQuery' || change.op === 'addComponent')
+}
+function removedIds(plan?: AuthoringPlan) {
+  return (plan?.changes || []).flatMap(change => (change.op === 'delete' ? [change.id] : []))
+}
+function insertedComponents(turn: Turn) {
+  if (!turn.change || !nativeInsertionPreview(turn)) return []
+  const previous = new Set(
+    (canvasItems(turn.version.componentData, turn.canvasId) || []).map(item => item.id)
+  )
+  return (canvasItems(turn.change.componentData, turn.canvasId) || []).filter(
+    item => !previous.has(item.id)
+  )
+}
+function proposalLabel(turn: Turn) {
+  if (removedIds(turn.plan).length) return t('editor.edit_components')
+  const added = insertedComponents(turn)
+  if (added.length > 1) return t('editor.new_chart')
+  const item = added[0]
+  return item?.component === 'VQuery'
+    ? t('editor.add_query')
+    : item?.name || t('editor.' + keyFor(turn.action))
+}
+function nativeInsertionPreview(turn: Turn) {
+  return (
+    addsNative(turn.plan) ||
+    removedIds(turn.plan).length > 0 ||
+    (turn.action === 'add' && !!turn.plan?.charts.length)
+  )
+}
+function dashboardCell(id: string) {
+  // DeCanvas sizes both the main dashboard and each Tab against its own viewport.
+  const viewport = document.getElementById('edit-' + id)
+  const style = store.canvasStyleData
+  const width = ((viewport?.clientWidth || style.width) - 4) / store.pcMatrixCount.x
+  const height =
+    style.dashboardAdaptor === 'withWidth'
+      ? width * 1.6
+      : (viewport?.clientHeight || style.height) / store.pcMatrixCount.y
+  return { width, height }
+}
+async function loadCatalog(ctx: VisualizationContext) {
+  const items = await getVisualizationCatalog(ctx)
+  catalog.value = items
+  catalogReady.value = true
+  loadError.value = false
+  return items
+}
+void loadCatalog(scope('add')).catch(() => {
+  loadError.value = true
+})
+const prepareDataset = useDatasetPreparation(
+  () => input.value.trim() || latest.value?.input || '',
+  id => {
+    const at = run
+    void loadCatalog(scope('add'))
+      .then(items => {
+        if (at !== run || !items.some(d => d.id === id)) return
+        dataset.value = id
+        if (!input.value && latest.value?.action === 'add') input.value = latest.value.input
+      })
+      .catch(() => {
+        loadError.value = true
+      })
+  }
+)
+function selectTask(value: EditorAction) {
+  action.value = value
+  explicitAction.value = true
+  showOptions.value = true
+  if (value === 'check' && !busy.value && !applying.value && latest.value?.action !== 'check') {
+    void generate(t('editor.run_check'), true)
+  } else {
+    scrollToActive()
+  }
+}
+function stop() {
+  run++
+  requesting.value = false
+  conversation.stop()
+  if (latest.value && !latest.value.plan && !latest.value.error) {
+    latest.value.error = t('stopped')
+    update()
+  }
+}
+async function generate(preset?: string, automatic = false) {
+  const text = preset || input.value.trim()
+  if (!text || busy.value || applying.value) return
+  const last = latest.value
+  const previous =
+    last && last.originCanvasId === canvasId.value && last.ctx.resourceId === props.resourceId
+      ? last
+      : undefined
+  const addedChart = previous?.applied && previous.action === 'add' ? previous : undefined
+  const fallback = addedChart
+    ? 'layout'
+    : previous?.action ?? (scopedItems().length ? 'layout' : 'add')
+  const task = explicitAction.value ? action.value : detectAction(text, fallback)
+  action.value = task
+  if (
+    !explicitAction.value &&
+    !selection.value &&
+    addedChart &&
+    (task === 'layout' || task === 'modify')
+  ) {
+    const id = addedChart.change?.affectedIds[0]
+    if (id) locate(id)
+  }
+  const targetCanvas =
+    task === 'layout' || task === 'modify'
+      ? namedContainer(text) ?? previous?.canvasId ?? canvasId.value
+      : canvasId.value
+  const ctx = scope(task, targetCanvas)
+  attachDialogue(ctx)
+  if (latest.value) latest.value.previewContents = undefined
+  const turn: Turn = {
+    input: text,
+    automatic,
+    action: task,
+    scope: task === 'modify' ? store.curComponent?.name || store.dvInfo.name : store.dvInfo.name,
+    ctx,
+    canvasId: targetCanvas,
+    contentId: store.dvInfo.contentId ?? null,
+    originCanvasId: canvasId.value,
+    previewGrid: ctx.dashboardGrid,
+    gridCell:
+      ctx.dashboardGrid || (task === 'add' && props.canvasType === 'dashboard')
+        ? dashboardCell(targetCanvas)
+        : undefined,
+    version: cloneDeep(snapshot()),
+    epoch: revision.value,
+    selected: selection.value,
+    catalog: []
+  }
+  turns.value = [...turns.value, turn]
+  fixIds.value = []
+  showOptions.value = false
+  if (!preset) input.value = ''
+  scrollToActive()
+  const seq = ++run
+  requesting.value = true
+  try {
+    const [insertMenu, datasets] = await Promise.all([
+      task === 'check' ? undefined : loadNativeInsertionCatalog(props.canvasType),
+      ctx.nativeEdit ? undefined : loadCatalog(ctx)
+    ])
+    if (insertMenu) ctx.addableComponents = insertMenu.entries
+    if (datasets) turn.catalog = datasets
+    if (seq !== run || latest.value !== turn || turn.error) return
+    if (task === 'check') {
+      turn.issues = inspectCanvas(
+        canvasItems(turn.version.componentData, turn.canvasId) || [],
+        turn.version,
+        props.canvasType,
+        turn.catalog
+      )
+      if (text === t('editor.starter_check_2'))
+        turn.issues = turn.issues.filter(
+          issue => issue.reason === 'small' || issue.kind === 'unchecked'
+        )
+      update()
+    }
+    const { plan, proof } = await conversation.generate({ ...ctx, purpose: text }, text)
+    if (seq !== run || latest.value !== turn || turn.error) {
+      void conversation.release(proof.sessionId)
+      return
+    }
+    turn.plan = plan
+    turn.proof = proof
+    if (
+      task !== 'check' &&
+      (!ctx.nativeEdit || plan.changes?.length) &&
+      !plan.questions.length &&
+      !plan.charts.some(c => c.questions?.length)
+    ) {
+      turn.catalog = await hydrateAuthoringCatalog(plan, turn.catalog)
+      if (seq !== run || latest.value !== turn || turn.error) return
+      let editContext = ctx.nativeEdit
+      if (!editContext && (addsNative(plan) || removedIds(plan).length)) {
+        const layer = canvasItems(turn.version.componentData, turn.canvasId) || []
+        const items =
+          props.canvasType === 'dashboard' ? dashboardLayerItems(layer, turn.canvasId) : layer
+        editContext = nativeEditContext(
+          turn.version,
+          props.canvasType,
+          items,
+          canvasDesignBounds(turn.version, turn.canvasId),
+          turn.canvasId === 'canvas-main'
+        )
+        if (props.canvasType === 'dashboard')
+          turn.previewGrid = describeDashboardGrid(
+            items,
+            turn.version.canvasViewInfo,
+            store.pcMatrixCount.x,
+            true
+          )
+      }
+      if (insertMenu && plan.changes?.some(change => change.op === 'addComponent')) {
+        turn.insertions = await hydrateNativeInsertions(insertMenu, plan.changes)
+      }
+      if (task === 'add' && props.canvasType === 'dashboard' && !turn.previewGrid) {
+        const items = canvasItems(turn.version.componentData, turn.canvasId) || []
+        turn.previewGrid = describeDashboardGrid(
+          dashboardLayerItems(items, turn.canvasId),
+          turn.version.canvasViewInfo,
+          store.pcMatrixCount.x,
+          true
+        )
+      }
+      const nativeFields = editContext
+        ? await hydrateNativeEditFields(turn.version, plan.changes || [])
+        : undefined
+      if (seq !== run || latest.value !== turn || turn.error) return
+      if (hasNativeJumps(plan)) {
+        turn.jumps = await nativeJumps(proof, ctx, plan, turn.contentId)
+        if (seq !== run || latest.value !== turn || turn.error) return
+      }
+      if (hasOuterParams(plan)) {
+        turn.outerParameters = await outerParameters(proof, ctx, plan, turn.contentId, false)
+        if (seq !== run || latest.value !== turn || turn.error) return
+      }
+      turn.subjectTemplate = nativeFields?.subjectTemplate
+      turn.targetNames = await embeddedTargetNames(plan.changes || [], props.canvasType)
+      if (seq !== run || latest.value !== turn || turn.error) return
+      const change = prepareEditorChange(plan, turn.catalog, props.canvasType, turn.version, {
+        action: task,
+        selectedId: turn.selected,
+        canvasId: turn.canvasId,
+        dashboardGrid: turn.previewGrid,
+        nativeEdit: editContext,
+        nativeFields,
+        insertions: turn.insertions,
+        gridCell: turn.gridCell
+      })
+      if (ctx.dashboardGrid && hasMobileEdit(plan.changes)) {
+        turn.mobilePreview = mobilePreviewSnapshot(
+          change,
+          canvasItems(change.componentData, turn.canvasId) || [],
+          turn.canvasId === 'canvas-main'
+        )
+        turn.previewDesktop = hasDesktopEdit(plan.changes)
+      }
+      if (
+        editContext &&
+        !nativeInsertionPreview(turn) &&
+        (!turn.mobilePreview || turn.previewDesktop)
+      ) {
+        turn.previewContents = await captureGridContents(
+          turn.canvasId,
+          canvasItems(change.componentData, turn.canvasId) || [],
+          turn.version.canvasViewInfo,
+          change.canvasViewInfo,
+          canvasItems(turn.version.componentData, turn.canvasId) || []
+        )
+        if (seq !== run || latest.value !== turn || turn.error) return
+      }
+      turn.change = change
+    }
+  } catch (error) {
+    if (seq === run) turn.error = error instanceof Error ? error.message : t('failed')
+  } finally {
+    if (seq === run) requesting.value = false
+    recentDialogue()
+    update()
+  }
+}
+const chartTypes: AuthoringChartType[] = ['indicator', 'bar', 'line', 'pie', 'table', 'dual']
+function compatibleTypes(chart: AuthoringChart) {
+  return chartTypes.filter(type => {
+    try {
+      return !!authoringNativeType({ ...chart, type })
+    } catch {
+      return false
+    }
+  })
+}
+function selectType(turn: Turn, type: AuthoringChartType) {
+  if (
+    !turn.plan ||
+    !fresh(turn) ||
+    turn.applied ||
+    applying.value ||
+    (turn.action !== 'add' && turn.action !== 'modify')
+  )
+    return
+  const plan = { ...turn.plan, charts: turn.plan.charts.map(c => ({ ...c, type })) }
+  try {
+    const change = prepareEditorChange(plan, turn.catalog, props.canvasType, turn.version, {
+      action: turn.action,
+      selectedId: turn.selected,
+      canvasId: turn.canvasId
+    })
+    turn.change = change
+    turn.plan = plan
+  } catch (error) {
+    turn.error = error instanceof Error ? error.message : t('failed')
+  }
+  update()
+}
+function previewLayout() {
+  if (input.value.trim()) {
+    void generate()
+    return
+  }
+  const label = (value: string) => (value === 'keep' ? t('editor.keep_style') : t(value))
+  void generate(
+    [
+      t('editor.layout_preview'),
+      t('layout') + ' · ' + label(layout.value),
+      t('theme') + ' · ' + label(theme.value)
+    ].join(' / ')
+  )
+}
+const issueKey = (issue: Issue) => issue.reason + '-' + issue.id
+function clearFix(turn: Turn) {
+  turn.change = undefined
+  turn.selectedFixes = undefined
+  update()
+}
+function prepareFix(turn: Turn) {
+  if (!fresh(turn)) return
+  const selected =
+    turn.issues?.filter(issue => issue.fix && fixIds.value.includes(issueKey(issue))) || []
+  turn.selectedFixes = selected
+  turn.change = fixSelectedIssues(turn.version, selected)
+  update()
+}
+function locate(id: string) {
+  const list = scopedItems()
+  const index = list.findIndex(c => String(c.id) === id)
+  if (index >= 0) store.setCurComponent({ component: list[index], index })
+}
+function retry(turn: Turn) {
+  input.value = turn.input
+  selectTask(turn.action)
+  void generate()
+}
+async function apply(turn: Turn) {
+  if (!fresh(turn) || !turn.change || !turn.proof || !turn.plan || applying.value) return
+  applying.value = true
+  try {
+    const remaining = history.snapshotDisableTime - Date.now()
+    if (remaining >= 0) await new Promise(resolve => window.setTimeout(resolve, remaining + 1))
+    if (!fresh(turn)) return
+    const validated = await conversation.verify(turn.ctx, turn.plan, turn.proof)
+    if (turn.plan.changes && !isEqual(validated.changes, turn.plan.changes))
+      throw Error(t('outdated'))
+    if (
+      turn.ctx.dashboardGrid &&
+      (!isEqual(validated.placements, turn.plan.placements) ||
+        validated.theme !== turn.plan.theme ||
+        validated.layout !== turn.plan.layout ||
+        validated.fontSize !== turn.plan.fontSize)
+    )
+      throw Error(t('outdated'))
+    if (
+      turn.insertions &&
+      !(await nativeInsertionsStillAvailable(turn.insertions, turn.plan.changes || []))
+    )
+      throw Error(t('outdated'))
+    if (turn.subjectTemplate && !(await authoringThemeTemplateStillAvailable(turn.subjectTemplate)))
+      throw Error(t('outdated'))
+    if (!fresh(turn) || !sameConfig(snapshot(), turn.version)) throw Error(t('outdated'))
+    if (turn.jumps && hasNativeJumps(turn.plan)) {
+      if (!(await applyJumpPreview(turn.proof, turn.ctx, turn.plan, turn.contentId, turn.jumps)))
+        return
+      turn.applied = true
+      turn.previewContents = undefined
+      return
+    }
+    if (turn.outerParameters && hasOuterParams(turn.plan)) {
+      const canvas = store.dvInfo
+      const result = await outerParameters(turn.proof, turn.ctx, turn.plan, turn.contentId, true)
+      if (store.dvInfo === canvas && (canvas.contentId ?? null) === (turn.contentId ?? null))
+        canvas.contentId = result.contentId
+      turn.applied = true
+      turn.previewContents = undefined
+      return
+    }
+    if (hasNativeLinkages(turn.plan)) {
+      if (!(await saveNativeLinkages(turn.proof, turn.ctx, turn.plan, turn.contentId))) return
+      turn.applied = true
+      turn.previewContents = undefined
+      return
+    }
+    const next = turn.change
+    const refreshFor = (id: string) =>
+      next.calcIds ? (next.calcIds.includes(id) ? 'calcData' : 'renderChart') : next.refresh
+    if (
+      !next.affectedIds.length &&
+      isEqual(next.resource, turn.version.resource) &&
+      isEqual(next.canvasStyleData, turn.version.canvasStyleData)
+    )
+      return
+    if (Date.now() <= history.snapshotDisableTime || !store.dataPrepareState)
+      throw Error(t('outdated'))
+    history.snapshotCatchToStore()
+    const removed = next.removedIds ?? removedIds(turn.plan)
+    if (
+      turn.previewGrid &&
+      (removed.length ||
+        canvasItems(next.componentData, turn.canvasId)?.some(p => {
+          const old = turn.previewGrid!.items.find(i => i.id === String(p.id))
+          if (!old) return false
+          return p.x !== old.x || p.y !== old.y || p.sizeX !== old.sizeX || p.sizeY !== old.sizeY
+        }))
+    ) {
+      rememberGridBeforeUndo(
+        history.snapshotData[history.snapshotIndex],
+        turn.canvasId,
+        turn.previewGrid.items
+      )
+    }
+    const wasSelected = selection.value
+    const addedId = insertedComponents(turn)[0]?.id
+    const selectionScope =
+      addedId || turn.action === 'add'
+        ? turn.canvasId
+        : store.curComponent?.canvasId || 'canvas-main'
+    store.setComponentData(next.componentData)
+    if (next.resource && !isEqual(next.resource, turn.version.resource)) {
+      if (
+        typeof next.resource.mobileLayout === 'boolean' &&
+        next.resource.mobileLayout !== turn.version.resource?.mobileLayout
+      )
+        store.dvInfo.mobileLayout = next.resource.mobileLayout
+      if (next.resource.name !== turn.version.resource?.name && next.resource.name)
+        store.dvInfo.name = next.resource.name
+      if (
+        next.resource.selfWatermarkStatus !== turn.version.resource?.selfWatermarkStatus &&
+        typeof next.resource.selfWatermarkStatus === 'boolean'
+      )
+        store.dvInfo.selfWatermarkStatus = next.resource.selfWatermarkStatus
+    }
+    store.setCanvasStyle(next.canvasStyleData)
+    store.setCanvasViewInfo(next.canvasViewInfo)
+    for (const id of next.affectedIds) {
+      const old = turn.version.canvasViewInfo[id]
+      if (old && next.canvasViewInfo[id] && old.tableId !== next.canvasViewInfo[id].tableId) {
+        store.invalidateChartLinkage(id)
+      }
+    }
+    const id = addedId ?? (turn.action === 'add' ? next.affectedIds[0] : wasSelected)
+    const list = canvasItems(next.componentData, selectionScope) || []
+    const index = list.findIndex(c => String(c.id) === id)
+    if (index >= 0) store.setCurComponent({ component: list[index], index })
+    else if (removed.includes(wasSelected)) store.setCurComponent({ component: null, index: null })
+    for (const id of removed) {
+      if (store.curBatchOptComponents.includes(id)) store.removeCurBatchComponentWithId(id)
+    }
+    for (const id of next.affectedIds) {
+      if (next.canvasViewInfo[id]) history.recordSnapshotCache(refreshFor(id), id)
+    }
+    await nextTick()
+    if (turn.previewGrid) eventBus.emit('restoreDashboardGrid-' + turn.canvasId)
+    // Newly mounted charts load themselves. Existing targets of a removed filter must query again.
+    for (const id of next.affectedIds) {
+      if (
+        turn.version.canvasViewInfo[id] &&
+        next.canvasViewInfo[id] &&
+        (turn.action !== 'add' || next.calcIds?.includes(id))
+      )
+        emitter.emit(refreshFor(id) + '-' + id, next.canvasViewInfo[id])
+    }
+    // Native editors enqueue their own notifications when Vue applies the new view.
+    // Flush those within this edit before capturing the single undo entry.
+    await nextTick()
+    history.recordSnapshot('ai-authoring')
+    turn.applied = true
+    if (turn.action === 'add' && action.value === 'add') explicitAction.value = false
+    turn.previewContents = undefined
+    if (turn.action === 'check')
+      turn.issues = inspectCanvas(scopedItems(), snapshot(), props.canvasType, turn.catalog)
+  } catch (error) {
+    turn.error = error instanceof Error ? error.message : t('outdated')
+  } finally {
+    applying.value = false
+    update()
+  }
+}
+function nativeDiff(turn: Turn) {
+  if (!turn.change || !turn.plan?.changes) return []
+  if (turn.jumps) return jumpDifferences(turn.jumps, turn.version.canvasViewInfo)
+  if (turn.outerParameters)
+    return outerParamDifferences(turn.outerParameters, id => labelFor(turn, id))
+  return nativeDifferences(
+    turn.plan.changes,
+    turn.version,
+    turn.change,
+    canvasItems(turn.version.componentData, turn.canvasId) || [],
+    canvasItems(turn.change.componentData, turn.canvasId) || [],
+    turn.subjectTemplate,
+    turn.targetNames
+  )
+}
+function displayValue(value: unknown): string {
+  if (value == null) return '—'
+  if (Array.isArray(value)) return value.map(displayValue).join('、') || '—'
+  if (typeof value !== 'object') return String(value)
+  return Object.entries(value)
+    .map(([key, child]) => key + ' = ' + displayValue(child))
+    .join(' · ')
+}
+const labelFor = (turn: Turn, id: string) =>
+  turn.change?.canvasViewInfo[id]?.title ||
+  turn.ctx.components?.find(c => c.id === id)?.title ||
+  (canvasItems(turn.change?.componentData ?? turn.version.componentData, turn.canvasId) || []).find(
+    item => String(item.id) === id
+  )?.name ||
+  id
+function chartDiff(turn: Turn, id: string) {
+  const a = turn.version.canvasViewInfo[id],
+    b = turn.change?.canvasViewInfo[id]
+  const format = (v?: ChartObj) =>
+    v
+      ? [
+          v.title,
+          v.type,
+          turn.catalog.find(d => d.id === String(v.tableId))?.name,
+          ...(v.xAxis || [])
+            .concat(v.xAxisExt || [])
+            .map(f =>
+              [f.name, (f as Axis & { dateStyle?: string }).dateStyle].filter(Boolean).join(' ')
+            ),
+          ...(v.yAxis || [])
+            .concat(v.yAxisExt || [])
+            .map(f =>
+              [
+                f.name,
+                '(' +
+                  (['sum', 'avg', 'min', 'max', 'count', 'count_distinct'].includes(f.summary)
+                    ? t(f.summary)
+                    : t('calculated')) +
+                  ')',
+                authoringUnit(f.formatterCfg)
+              ]
+                .filter(Boolean)
+                .join(' ')
+            )
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : '—'
+  return format(a) + ' → ' + format(b)
+}
+function changeDescription(turn: Turn, id: string) {
+  if (turn.action === 'check')
+    return (
+      labelFor(turn, id) +
+      ' · ' +
+      (turn.selectedFixes || [])
+        .filter(i => i.id === id)
+        .map(i => t(i.fix === 'yuan' ? 'editor.fix_yuan' : 'editor.fix_font'))
+        .join(' · ')
+    )
+  return chartDiff(turn, id)
+}
+</script>
+
+<template>
+  <aside
+    class="authoring-panel"
+    :class="{ dark: canvasType === 'dataV' }"
+    :aria-label="t('assistant')"
+  >
+    <header class="panel-heading">
+      <h2>
+        <assistantIcon class="ai-icon" aria-hidden="true" /><span>{{ t('assistant') }}</span>
+      </h2>
+      <button
+        type="button"
+        class="close-button"
+        :aria-label="t('editor.close')"
+        :title="t('editor.close')"
+        @click="emit('close')"
+      >
+        <closeIcon aria-hidden="true" />
+      </button>
+    </header>
+    <div class="target">
+      <span :title="store.dvInfo.name">{{ store.dvInfo.name }}</span
+      ><strong :title="targetLabel">{{ targetLabel }}</strong>
+    </div>
+    <div class="taskbar" role="group" :aria-label="t('editor.actions_label')">
+      <button
+        v-for="item in actions"
+        :key="item.id"
+        type="button"
+        :aria-pressed="currentTask === item.id"
+        :aria-label="t('editor.' + item.label)"
+        :title="t('editor.' + item.label + '_tip')"
+        @click="selectTask(item.id)"
+      >
+        <component :is="item.icon" aria-hidden="true" /><span>{{
+          t('editor.' + (item.id === 'layout' ? 'layout_short' : item.label))
+        }}</span>
+      </button>
+    </div>
+    <section ref="panelBody" class="panel-content">
+      <div v-if="turns.length" class="conversation-log" role="log" aria-live="polite">
+        <article
+          v-for="(turn, idx) in turns"
+          :key="idx"
+          :data-active="turn === latest && turn.action === action && !showOptions ? '' : undefined"
+        >
+          <div v-if="!turn.automatic" class="chat-message user">
+            <span
+              >{{ t('editor.from_you') }} ·
+              {{ turn.action === 'modify' ? turn.scope : t('editor.page') }}</span
+            >
+            <p>{{ turn.input }}</p>
+          </div>
+          <div class="chat-message assistant">
+            <span
+              >{{ t('assistant') }} · {{ proposalLabel(turn) }} ·
+              {{ turn.action === 'modify' ? turn.scope : t('editor.page') }}</span
+            >
+            <p v-if="turn === latest && busy">{{ t('editor.loading') }}</p>
+            <p v-if="turn.applied">{{ t('editor.done') }}</p>
+            <p v-else-if="turn.change && !turn.error">{{ t('editor.proposal_ready') }}</p>
+            <template v-if="turn.plan && (!turn.ctx.nativeEdit || !turn.error)">
+              <p
+                v-for="question in [
+                  ...turn.plan.questions,
+                  ...turn.plan.charts.flatMap(c => c.questions || [])
+                ]"
+                :key="question"
+              >
+                {{ question }}
+              </p>
+              <p v-for="advice in turn.plan.advice" :key="advice">{{ advice }}</p>
+            </template>
+            <div v-if="turn.error" role="status" class="error">
+              <p>{{ turn.error }}</p>
+              <button
+                v-if="turn === latest"
+                class="btn"
+                :disabled="busy || applying"
+                @click="retry(turn)"
+              >
+                {{ t('retry') }}
+              </button>
+            </div>
+          </div>
+          <template v-if="turn === latest && turn.action === action">
+            <template v-if="turn.issues">
+              <section
+                v-for="kind in ['required', 'recommended', 'unchecked']"
+                :key="kind"
+                class="issue-group"
+              >
+                <h3>{{ t('editor.' + kind) }}</h3>
+                <p v-if="!turn.issues.some(i => i.kind === kind)">{{ t('editor.no_issue') }}</p>
+                <div
+                  v-for="issue in turn.issues.filter(i => i.kind === kind)"
+                  :key="issue.reason + issue.id"
+                >
+                  <button v-if="issue.id" type="button" class="link" @click="locate(issue.id)">
+                    {{ t('editor.locate') }} · {{ issue.title }}
+                  </button>
+                  <p>{{ t('editor.' + issue.reason, { size: issue.size }) }}</p>
+                  <el-checkbox
+                    v-if="issue.fix && fresh(turn) && !turn.applied"
+                    v-model="fixIds"
+                    :label="issueKey(issue)"
+                    :value="issueKey(issue)"
+                    @change="clearFix(turn)"
+                    >{{
+                      t(issue.fix === 'yuan' ? 'editor.fix_yuan' : 'editor.fix_font')
+                    }}</el-checkbox
+                  >
+                </div>
+              </section>
+              <button
+                v-if="fresh(turn) && fixIds.length && turn.proof && !turn.applied"
+                type="button"
+                class="btn"
+                @click="prepareFix(turn)"
+              >
+                {{ t('editor.fix_preview') }}
+              </button>
+            </template>
+            <div v-if="turn.change && !turn.applied" class="proposal-card">
+              <div class="proposal-heading">
+                <div>
+                  <span>{{
+                    t(
+                      turn.action === 'add' && !addsNative(turn.plan)
+                        ? 'editor.chart_preview'
+                        : 'editor.change_preview'
+                    )
+                  }}</span>
+                  <h3>
+                    {{ turn.plan?.charts[0]?.title || proposalLabel(turn) }}
+                  </h3>
+                </div>
+                <span v-if="fresh(turn) && !turn.error" class="tag">{{ t('editor.pending') }}</span>
+              </div>
+              <p class="proposal-scope">
+                {{
+                  !removedIds(turn.plan).length && (turn.action === 'add' || addsNative(turn.plan))
+                    ? t('editor.proposal_scope_add')
+                    : turn.scope
+                }}<template v-if="turn.plan?.charts[0]">
+                  ·
+                  {{
+                    turn.catalog.find(d => d.id === turn.plan?.charts[0]?.datasetId)?.name
+                  }}</template
+                >
+              </p>
+              <p v-for="id in removedIds(turn.plan)" :key="id" class="proposal-scope">
+                {{ t('editor.remove_named', { name: labelFor(turn, id) }) }}
+              </p>
+              <AiNativeInsertionPreview
+                v-if="fresh(turn) && nativeInsertionPreview(turn) && !turn.error"
+                :canvas="turn.change"
+                :canvas-id="turn.canvasId"
+                :canvas-type="canvasType"
+                :grid="turn.previewGrid"
+                :cell="turn.gridCell"
+                :focus-id="
+                  String(insertedComponents(turn)[0]?.id ?? turn.change.affectedIds[0] ?? '')
+                "
+                :live-ids="
+                  turn.change.calcIds ??
+                  (turn.change.refresh === 'calcData' ? turn.change.affectedIds : [])
+                "
+              />
+              <AiDashboardLayoutPreview
+                v-else-if="
+                  !nativeInsertionPreview(turn) &&
+                  (turn.ctx.nativeEdit || addsNative(turn.plan)) &&
+                  !turn.error &&
+                  (!turn.mobilePreview || turn.previewDesktop)
+                "
+                :grid="turn.previewGrid"
+                :cell="turn.gridCell"
+                :canvas-id="turn.canvasId"
+                :canvas="turn.change"
+                :live-chart-ids="
+                  turn.change.calcIds ??
+                  (turn.change.refresh === 'calcData' ? turn.change.affectedIds : [])
+                "
+                :contents="turn.previewContents || {}"
+              />
+              <template v-if="turn.mobilePreview && !turn.error">
+                <h4>{{ t('editor.mobile_preview') }}</h4>
+                <p v-if="turn.mobilePreview.resource?.mobileLayout === false">
+                  {{ t('editor.mobile_disabled') }}
+                </p>
+                <AiDashboardLayoutPreview
+                  v-else
+                  :grid="mobileGrid"
+                  :cell="mobileCell"
+                  canvas-id="canvas-main"
+                  :canvas="turn.mobilePreview"
+                  :live-chart-ids="turn.change.calcIds"
+                  :contents="{}"
+                />
+              </template>
+              <template
+                v-if="
+                  fresh(turn) &&
+                  !turn.ctx.nativeEdit &&
+                  !addsNative(turn.plan) &&
+                  !nativeInsertionPreview(turn)
+                "
+              >
+                <div
+                  v-for="id in turn.change.affectedIds.slice(0, 3)"
+                  :key="id"
+                  class="chart-preview"
+                >
+                  <AiChartPreview
+                    v-if="turn.change.canvasViewInfo[id]"
+                    :view="turn.change.canvasViewInfo[id]"
+                    :mode="turn.change.refresh === 'calcData' ? 'live' : 'cached'"
+                    :cached-data="store.canvasViewDataInfo[id]"
+                  />
+                </div>
+              </template>
+              <div
+                v-if="(turn.action === 'modify' || turn.action === 'add') && turn.plan?.charts[0]"
+                class="preview-type"
+              >
+                <span>{{ t('editor.proposal_type') }}</span>
+                <el-select
+                  :model-value="turn.plan.charts[0].type"
+                  :effect="canvasType === 'dataV' ? 'dark' : 'light'"
+                  :disabled="!fresh(turn) || applying || !!turn.error"
+                  :aria-label="t('editor.proposal_type')"
+                  @change="selectType(turn, $event)"
+                >
+                  <el-option
+                    v-for="type in compatibleTypes(turn.plan.charts[0])"
+                    :key="type"
+                    :value="type"
+                    :label="t(type)"
+                  />
+                </el-select>
+              </div>
+              <details v-if="turn.plan?.charts.some(c => c.basis)" class="proposal-details">
+                <summary>{{ t('editor.match_details') }}</summary>
+                <p v-for="c in turn.plan.charts" :key="c.key">{{ c.basis }}</p>
+              </details>
+              <details class="proposal-details">
+                <summary>{{ t('editor.diff') }}</summary>
+                <template v-if="turn.plan?.changes">
+                  <p v-for="d in nativeDiff(turn)" :key="(d.id || 'canvas') + d.path">
+                    <template v-if="d.path === '/addQuery'"
+                      >{{ t('editor.add_query') }} · {{ displayValue(d.to) }}</template
+                    >
+                    <template v-else-if="d.path === '/addComponent'"
+                      >{{ t('editor.new_chart') }} · {{ displayValue(d.to) }}</template
+                    >
+                    <template v-else-if="d.path === '/delete'">
+                      {{ t('editor.remove_named', { name: displayValue(d.from) }) }}
+                    </template>
+                    <template v-else-if="d.path === '/placement' && d.to === 'top'">
+                      {{ t('editor.place_top', { name: labelFor(turn, d.id || '') }) }}
+                    </template>
+                    <template v-else
+                      >{{ d.id ? labelFor(turn, d.id) : t('editor.page') }} ·
+                      {{ d.path || t('editor.layer_order') }} · {{ displayValue(d.from) }} →
+                      {{ displayValue(d.to) }}</template
+                    >
+                  </p>
+                </template>
+                <template v-else>
+                  <p v-for="id in turn.change.affectedIds" :key="id">
+                    {{ changeDescription(turn, id) }}
+                  </p>
+                </template>
+                <p v-if="turn.change.skippedIds.length">
+                  {{ t('editor.skip') }} ·
+                  {{ turn.change.skippedIds.map(id => labelFor(turn, id)).join('、') }}
+                </p>
+              </details>
+              <div class="proposal-actions">
+                <template
+                  v-if="
+                    fresh(turn) &&
+                    !turn.error &&
+                    (turn.jumps ||
+                      turn.outerParameters ||
+                      turn.change.affectedIds.length ||
+                      !isEqual(turn.change.resource, turn.version.resource) ||
+                      !isEqual(turn.change.canvasStyleData, turn.version.canvasStyleData))
+                  "
+                >
+                  <span>{{
+                    t(
+                      turn.jumps
+                        ? 'editor.jump_save_note'
+                        : turn.outerParameters
+                        ? 'editor.outer_param_save_note'
+                        : hasNativeLinkages(turn.plan)
+                        ? 'editor.linkage_save_note'
+                        : 'editor.undo_note'
+                    )
+                  }}</span>
+                  <button
+                    type="button"
+                    class="btn primary"
+                    :disabled="applying"
+                    @click="apply(turn)"
+                  >
+                    {{
+                      t(
+                        'editor.' +
+                          (turn.action === 'modify' && !turn.ctx.nativeEdit
+                            ? 'modify_apply'
+                            : !removedIds(turn.plan).length &&
+                              (turn.action === 'add' || addsNative(turn.plan))
+                            ? 'add_apply'
+                            : 'apply')
+                      )
+                    }}
+                  </button>
+                </template>
+                <template v-else-if="!fresh(turn) && !turn.error"
+                  ><p>{{ t('outdated') }}</p>
+                  <button class="btn" :disabled="busy || applying" @click="retry(turn)">
+                    {{ t('retry') }}
+                  </button></template
+                >
+                <p v-else-if="!turn.error">{{ t('editor.no_change') }}</p>
+              </div>
+            </div>
+          </template>
+        </article>
+      </div>
+      <div v-if="!turns.length" class="task-starters">
+        <button v-for="i in [1, 2]" :key="i" type="button" @click="useStarter(i)">
+          {{ t('editor.starter_' + currentTask + '_' + i) }}
+        </button>
+      </div>
+      <section v-if="currentTask === 'home'" class="task-body home">
+        <h3>{{ t('editor.home_heading') }}</h3>
+        <p>{{ t('editor.home_text') }}</p>
+        <div class="notice">{{ t('editor.home_notice') }}</div>
+      </section>
+      <section
+        v-else-if="showOptions || !latest || latest.action !== currentTask"
+        class="task-body"
+        data-active
+      >
+        <h3>{{ t('editor.' + keyFor(action)) }}</h3>
+        <template v-if="action === 'add'">
+          <div class="field">
+            <span>{{ t('dataset') }}</span
+            ><el-select
+              v-model="dataset"
+              clearable
+              filterable
+              :effect="canvasType === 'dataV' ? 'dark' : 'light'"
+              :placeholder="t('editor.auto_match')"
+              :aria-label="t('dataset')"
+              ><el-option v-for="d in catalog" :key="d.id" :value="d.id" :label="d.name"
+            /></el-select>
+            <small>{{ t('editor.match_hint') }}</small>
+          </div>
+          <p>{{ t('editor.intro_add') }}</p>
+        </template>
+        <template v-else-if="action === 'modify'">
+          <p>{{ t('editor.intro_modify') }}</p>
+        </template>
+        <template v-else-if="action === 'layout'">
+          <p>{{ t('editor.layout_intro') }}</p>
+          <div class="field">
+            <span>{{ t('layout') }}</span
+            ><el-select
+              v-model="layout"
+              :effect="canvasType === 'dataV' ? 'dark' : 'light'"
+              :aria-label="t('layout')"
+              ><el-option
+                v-for="k in ['keep', 'overview', 'trend', 'comparison']"
+                :key="k"
+                :value="k"
+                :label="k === 'keep' ? t('editor.keep_style') : t(k)"
+            /></el-select>
+          </div>
+          <div class="field">
+            <span>{{ t('theme') }}</span
+            ><el-select
+              v-model="theme"
+              :effect="canvasType === 'dataV' ? 'dark' : 'light'"
+              :aria-label="t('theme')"
+              ><el-option
+                v-for="k in ['keep', 'business', 'teal']"
+                :key="k"
+                :value="k"
+                :label="k === 'keep' ? t('editor.keep_style') : t(k)"
+            /></el-select>
+          </div>
+          <button type="button" class="btn" :disabled="busy || applying" @click="previewLayout">
+            {{ t('editor.layout_preview') }}
+          </button>
+        </template>
+        <template v-else
+          ><p>{{ t('editor.check_intro') }}</p>
+          <button
+            type="button"
+            class="btn"
+            :disabled="busy || applying"
+            @click="generate(t('editor.run_check'))"
+          >
+            {{ t('editor.run_check') }}
+          </button></template
+        >
+      </section>
+      <div
+        v-if="
+          action === 'add' &&
+          catalogReady &&
+          (!catalog.length ||
+            (latest?.action === 'add' && latest.plan && !latest.plan.charts.length))
+        "
+        class="help-row"
+      >
+        <button class="btn" @click="prepareDataset">{{ t('open_dataset') }}</button>
+      </div>
+      <p v-if="loadError" class="help-row error" role="status">{{ t('editor.retry_access') }}</p>
+    </section>
+    <form class="composer" @submit.prevent="generate()">
+      <textarea
+        ref="composer"
+        v-model="input"
+        :maxlength="2000"
+        :placeholder="inputHint"
+        :aria-label="inputHint"
+        rows="2"
+        @keydown.enter="sendOnEnter"
+        @keydown.stop
+      ></textarea>
+      <div class="composer-actions">
+        <small>{{ t('editor.composer_shortcut') }}</small
+        ><button v-if="busy" type="button" class="btn" @click="stop">
+          {{ t('editor.stop_generation') }}</button
+        ><button v-else type="submit" class="btn primary" :disabled="!canSend">
+          {{ t('send') }}
+        </button>
+      </div>
+    </form>
+  </aside>
+</template>
+
+<style scoped lang="less">
+.authoring-panel {
+  --surface: #fff;
+  --text: #1f2329;
+  --muted: #646a73;
+  --soft: #f5f6f7;
+  --line: #dee0e3;
+  --accent: #3370ff;
+  --active-bg: #eaf0ff;
+  --notice-bg: #f5f8ff;
+  --notice-line: #d6e1fa;
+  --notice-text: #58657a;
+  --bubble-bg: #edf3ff;
+  --bubble-line: #d3e1ff;
+  --bubble-text: #244782;
+
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 430px;
+  max-width: 100%;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border-inline-start: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+
+  &.dark {
+    --surface: #1f1f1f;
+    --text: #ebebeb;
+    --muted: #a6a6a6;
+    --soft: #282828;
+    --line: #464646;
+    --accent: #91b3ff;
+    --active-bg: #263b5c;
+    --notice-bg: #233151;
+    --notice-line: #3c5380;
+    --notice-text: #b5c5df;
+    --bubble-bg: #263b5c;
+    --bubble-line: #3c5380;
+    --bubble-text: #c9daff;
+
+    color-scheme: dark;
+    scrollbar-color: #606060 #282828;
+  }
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+  h2,
+  h3,
+  p {
+    margin: 0;
+  }
+  h2,
+  h3 {
+    font-weight: 600;
+  }
+  button,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+  button {
+    background: var(--surface);
+    border: 0;
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
+  button:focus-visible,
+  summary:focus-visible {
+    outline: 2px solid #3370ff;
+    outline-offset: 2px;
+  }
+  .panel-heading,
+  .target,
+  .taskbar,
+  .composer {
+    flex-shrink: 0;
+  }
+  .panel-heading,
+  .target,
+  .composer-actions,
+  .proposal-actions,
+  .proposal-heading,
+  .preview-type {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .panel-heading {
+    padding: 0 16px;
+    height: 48px;
+    border-bottom: 1px solid var(--line);
+  }
+  .panel-heading h2 {
+    flex: none;
+    width: auto;
+    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+  }
+  .ai-icon {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    color: #7862ff;
+    fill: #7862ff;
+  }
+  .ai-icon :deep(rect) {
+    fill: #7862ff;
+  }
+  .close-button {
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border-radius: 4px;
+  }
+  .close-button:hover {
+    background: var(--soft);
+  }
+  .close-button :deep(path),
+  .taskbar button :deep(path) {
+    fill: currentColor;
+  }
+  .close-button :deep(svg) {
+    width: 16px;
+    height: 16px;
+  }
+  .target {
+    min-height: 34px;
+    padding: 8px 16px;
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .target span,
+  .target strong {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .target strong {
+    min-width: 0;
+    max-width: 65%;
+    color: var(--text);
+    font-weight: 600;
+  }
+  .taskbar {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    padding: 0 12px 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  .taskbar button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-width: 0;
+    height: 34px;
+    padding: 0 5px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: var(--soft);
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .taskbar button span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .taskbar button :deep(svg) {
+    fill: currentColor;
+    width: 16px;
+    height: 16px;
+    flex: none;
+  }
+  .taskbar button:hover,
+  .taskbar button[aria-pressed='true'] {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+  .taskbar button[aria-pressed='true'] {
+    background: var(--active-bg);
+  }
+  .panel-content {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .task-starters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 16px 16px 0;
+  }
+  .task-starters button {
+    padding: 4px 8px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .task-starters button:hover {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+  .task-body {
+    padding: 12px 16px 16px;
+    font-size: 12px;
+  }
+  .task-body h3 {
+    margin: 0 0 12px;
+    font-size: 13px;
+  }
+  .task-body.home h3 {
+    margin-bottom: 12px;
+    font-size: 14px;
+  }
+  .task-body p {
+    color: var(--muted);
+  }
+  .task-body:not(.home) p {
+    margin: 8px 0 14px;
+    line-height: 1.8;
+  }
+  .notice {
+    margin: 14px 0 0;
+    padding: 12px;
+    border: 1px solid var(--notice-line);
+    border-radius: 4px;
+    background: var(--notice-bg);
+    color: var(--notice-text);
+    font-size: 12px;
+    line-height: 1.7;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0 0 14px;
+  }
+  .field > span {
+    font-weight: 500;
+  }
+  .field small {
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .conversation-log {
+    padding: 16px 16px 0;
+    font-size: 12px;
+  }
+  .conversation-log article {
+    margin-bottom: 16px;
+  }
+  .chat-message {
+    margin-bottom: 12px;
+    line-height: 1.75;
+  }
+  .chat-message > span,
+  .proposal-heading div > span {
+    display: block;
+    color: var(--muted);
+    font-size: 11px;
+    margin-bottom: 5px;
+  }
+  .chat-message p,
+  .proposal-details p,
+  .proposal-scope,
+  .proposal-heading h3 {
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .chat-message.user {
+    margin-left: 24px;
+  }
+  .chat-message.user > span {
+    text-align: right;
+  }
+  .chat-message.user > p {
+    padding: 10px 12px;
+    border: 1px solid var(--bubble-line);
+    border-radius: 4px;
+    background: var(--bubble-bg);
+    color: var(--bubble-text);
+  }
+  .chat-message p + p {
+    margin-top: 6px;
+  }
+  .proposal-card,
+  .issue-group {
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: var(--surface);
+  }
+  .issue-group {
+    margin-bottom: 10px;
+  }
+  .issue-group h3 {
+    font-size: 13px;
+  }
+  .issue-group p {
+    margin: 5px 0;
+    color: var(--muted);
+  }
+  .issue-group .link {
+    padding: 0;
+    color: var(--accent);
+    font-size: 12px;
+  }
+  .issue-group :deep(.ed-checkbox__label) {
+    white-space: normal;
+  }
+  .proposal-heading {
+    align-items: flex-start;
+  }
+  .proposal-heading div {
+    min-width: 0;
+  }
+  .proposal-heading h3 {
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .tag {
+    flex: none;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 10px;
+    color: var(--accent);
+    background: var(--active-bg);
+  }
+  .proposal-scope {
+    margin: 8px 0 12px;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.7;
+  }
+  .chart-preview {
+    height: 190px;
+    margin-bottom: 12px;
+    padding: 8px;
+    border-radius: 4px;
+    background: var(--soft);
+    overflow: hidden;
+  }
+  .preview-type {
+    margin: 10px 0 12px;
+  }
+  .preview-type > :last-child {
+    width: 150px;
+  }
+
+  .proposal-details {
+    border-top: 1px solid var(--line);
+    line-height: 1.7;
+  }
+  .proposal-details summary {
+    padding: 11px 0;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .proposal-details[open] summary,
+  .proposal-details summary:hover {
+    color: var(--accent);
+  }
+  .proposal-details p {
+    margin: 0 0 12px;
+    padding: 8px;
+    border-radius: 4px;
+    background: var(--soft);
+  }
+  .proposal-actions {
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+  }
+  .proposal-actions span {
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .help-row {
+    padding: 0 16px 12px;
+  }
+  .error {
+    color: var(--ed-color-danger, #d54941);
+    font-size: 12px;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: var(--surface);
+    font-size: 12px;
+  }
+  .btn:hover:enabled {
+    background: var(--soft);
+  }
+  .btn.primary {
+    background: #3370ff;
+    border-color: #3370ff;
+    color: #fff;
+  }
+  .btn.primary:hover:enabled {
+    background: #2962df;
+  }
+  .composer {
+    padding: 12px 16px;
+    border-top: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .composer textarea {
+    display: block;
+    width: 100%;
+    height: 64px;
+    min-height: 64px;
+    max-height: 128px;
+    resize: vertical;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 12px;
+    line-height: 1.7;
+  }
+  .composer textarea::placeholder {
+    color: var(--muted);
+  }
+  .composer textarea:focus {
+    outline: 0;
+    border-color: #3370ff;
+    box-shadow: 0 0 0 1px #3370ff;
+  }
+  .composer-actions {
+    margin-top: 8px;
+  }
+  .composer-actions small {
+    font-size: 10px;
+    color: var(--muted);
+  }
+  .composer-actions .btn {
+    font-weight: 500;
+    font-size: 13px;
+    min-width: 64px;
+  }
+}
+@media (max-height: 760px) {
+  .authoring-panel {
+    .target {
+      min-height: 30px;
+      padding-block: 6px;
+    }
+    .taskbar {
+      padding-bottom: 8px;
+    }
+    .composer {
+      padding-block: 10px;
+    }
+    .composer textarea {
+      height: 56px;
+      min-height: 56px;
+    }
+  }
+}
+@media (max-width: 1150px) {
+  .authoring-panel {
+    width: 400px;
+  }
+}
+
+@media (max-width: 900px) {
+  .authoring-panel {
+    width: 380px;
+  }
+}
+
+@media (max-width: 700px) {
+  .authoring-panel {
+    width: 340px;
+
+    .taskbar {
+      padding-inline: 10px;
+      gap: 3px;
+    }
+    .taskbar button {
+      padding: 0 3px;
+      gap: 3px;
+      font-size: 10px;
+    }
+    .taskbar button :deep(svg) {
+      width: 15px;
+      height: 15px;
+    }
+    .proposal-card {
+      padding: 12px;
+    }
+  }
+}
+</style>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { uuid } from 'vue-uuid'
+import { authoringSqlQuestion } from '@/views/common/ai-visualization/datasetHandoff'
 import AssistantConversationPanel from '@/components/assistant/AssistantConversationPanel.vue'
 import AssistantReference from '@/components/assistant/AssistantReference.vue'
 import AssistantProcess from './AssistantProcess.vue'
@@ -118,6 +119,20 @@ interface Turn {
 const available = ref(false)
 const expanded = ref(false)
 const input = ref('')
+const handoffQuestion = inject(authoringSqlQuestion, undefined)
+if (handoffQuestion && !props.calcFieldDraft) {
+  watch(
+    [available, handoffQuestion],
+    ([ready, question]) => {
+      if (ready && question && !input.value) {
+        expanded.value = true
+        input.value = question
+        handoffQuestion.value = ''
+      }
+    },
+    { immediate: true }
+  )
+}
 const failure = ref('')
 const boundaryIssue = ref<AnswerFailure>()
 // Only live turns participate in generation, references and attempt recovery.

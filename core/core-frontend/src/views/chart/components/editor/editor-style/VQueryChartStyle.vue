@@ -98,6 +98,16 @@ watch(
 )
 
 watch(
+  () => chart.value.customStyle?.component,
+  (current, previous) => {
+    // 表单就地修改样式，切换组件、载入草稿或撤销会替换整个配置对象。
+    if (current === previous && !mobileInPc.value)
+      snapshotStore.recordSnapshotCache('setCustomStyle')
+  },
+  { deep: true }
+)
+
+watch(
   () => props.commonBackgroundPop,
   () => {
     init()
@@ -106,9 +116,9 @@ watch(
 )
 
 watch(
-  () => props.element.id,
-  () => {
-    initParams()
+  () => props.element,
+  (current, previous) => {
+    initParams(current.id === previous?.id)
   }
 )
 
@@ -160,20 +170,14 @@ const onFreezeChange = newVal => {
 }
 
 const handleCurrentPlaceholder = val => {
-  const obj = props.element.propValue.find(ele => {
-    return ele.id === val
-  }) || {
-    placeholder: ''
+  const condition = props.element.propValue?.find?.(row => row.id === val)
+  // Selecting a condition only loads its form. The native canvas and undo stack
+  // change when the user edits the placeholder or width.
+  currentSearch.value = {
+    placeholder: condition?.placeholder ?? '',
+    queryConditionWidth:
+      condition?.queryConditionWidth ?? chart.value.customStyle.component.queryConditionWidth ?? 227
   }
-  if (obj.placeholder === undefined) {
-    obj.placeholder = ''
-  }
-
-  if (obj.queryConditionWidth === undefined) {
-    obj.queryConditionWidth = 227
-  }
-  currentSearch.value = obj
-  snapshotStore.recordSnapshotCacheToMobile('propValue')
 }
 
 const init = () => {
@@ -235,7 +239,7 @@ const checkItalic = type => {
   if (!chart.value.customStyle.component.labelShow) return
   chart.value.customStyle.component[type] = chart.value.customStyle.component[type] ? '' : 'italic'
 }
-const initParams = () => {
+const initParams = (keepSelection = false) => {
   if (!chart.value.customStyle.component.hasOwnProperty('queryConditionHeight')) {
     chart.value.customStyle.component = {
       ...chart.value.customStyle.component,
@@ -268,10 +272,10 @@ const initParams = () => {
     }
   }
 
-  if (props.element.propValue.length) {
-    currentPlaceholder.value = props.element.propValue[0].id
-    handleCurrentPlaceholder(props.element.propValue[0].id)
-  }
+  const rows = props.element.propValue
+  if (!keepSelection || !rows?.some?.(row => row.id === currentPlaceholder.value))
+    currentPlaceholder.value = rows?.[0]?.id
+  handleCurrentPlaceholder(currentPlaceholder.value)
 }
 initParams()
 const onTitleChange = () => {

@@ -20,6 +20,7 @@ public final class CalcFieldExpression {
             "LTRIM", "RTRIM", "YEAR", "DAY", "DAYOFMONTH",
             "HOUR", "MINUTE", "SECOND", "MOD", "POWER", "SQRT", "SIGN");
     private final boolean sibling;
+    private final boolean pivot;
     private final AiQueryDialect.Dialect dialect;
     private final String source;
     private final Function<String, String> references;
@@ -29,7 +30,8 @@ public final class CalcFieldExpression {
 
     record Binding(String sql, boolean needsManualValidation) {}
 
-    private CalcFieldExpression(String source, AiQueryDialect.Dialect dialect, Function<String, String> references, boolean sibling) {
+    private CalcFieldExpression(String source, AiQueryDialect.Dialect dialect, Function<String, String> references, boolean sibling, boolean pivot) {
+        this.pivot = pivot;
         this.sibling = sibling;
         this.source = source;
         this.dialect = dialect;
@@ -43,16 +45,21 @@ public final class CalcFieldExpression {
     }
 
     static Binding bindCandidate(String source, AiQueryDialect.Dialect dialect, Function<String, String> references) {
-        return bind(source, dialect, references, false);
+        return bind(source, dialect, references, false, false);
     }
 
     static String bindSibling(String source, AiQueryDialect.Dialect dialect, Function<String, String> references) {
-        return bind(source, dialect, references, true).sql();
+        return bind(source, dialect, references, true, false).sql();
     }
 
-    private static Binding bind(String source, AiQueryDialect.Dialect dialect, Function<String, String> references, boolean sibling) {
+    public static String bindPivot(String source, Function<String, String> references) {
+        return bind(source, new AiQueryDialect.Dialect("pivot", "", null, null), references, true, true).sql();
+    }
+
+    private static Binding bind(String source, AiQueryDialect.Dialect dialect, Function<String, String> references,
+                                boolean sibling, boolean pivot) {
         if (source == null || source.isBlank() || source.length() > 2048) throw invalid();
-        var parser = new CalcFieldExpression(source, dialect, references, sibling);
+        var parser = new CalcFieldExpression(source, dialect, references, sibling, pivot);
         String result = parser.expression(0);
         if (parser.peek() != 0 || parser.position != source.length()) throw invalid();
         return new Binding(result, parser.needsManualValidation);
@@ -153,6 +160,19 @@ public final class CalcFieldExpression {
         boolean aggregate = AGGREGATES.contains(function);
         boolean canPreview = PREVIEW_FUNCTIONS.contains(function) || aggregate || sibling && SIBLING_FUNCTIONS.contains(function);
         require('(');
+        if (pivot && "COUNT".equals(function)) {
+            if (peek() == '*') {
+                require('*');
+                require(')');
+                return "COUNT(1)";
+            }
+            if (source.regionMatches(true, position, "DISTINCT", 0, 8)) {
+                requireWord("DISTINCT");
+                String arg = expression(depth + 1);
+                require(')');
+                return "COUNT(DISTINCT " + arg + ")";
+            }
+        }
         if (!canPreview) {
             requireManualValidation();
             if (peek() == ')') {

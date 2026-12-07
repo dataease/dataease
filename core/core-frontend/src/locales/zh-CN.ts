@@ -1,4 +1,7 @@
+import aiAuthoring from './authoring/zh-CN'
+
 export default {
+  ai_authoring: aiAuthoring,
   resource_move: {
     keep_user: '保留原用户授权',
     keep_role: '保留原角色授权',
@@ -390,6 +393,8 @@ export default {
     seconds: '{value} 秒',
     feature_sql: '数据集 SQL 助手',
     feature_calc: '计算字段助手',
+    feature_visualization_design: '仪表板/大屏制作助手',
+    feature_visualization_read: '仪表板/大屏 AI 解读',
     feature_sql_demo: 'SQL 助手演示'
   },
   ai_audit_diagnostic: {

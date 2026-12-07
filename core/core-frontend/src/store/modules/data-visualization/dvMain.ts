@@ -5,11 +5,8 @@ import { store } from '../../index'
 import { deepCopy } from '@/utils/utils'
 import {
   BASE_VIEW_CONFIG,
-  DEFAULT_COLOR_CASE_DARK,
-  DEFAULT_COLOR_CASE_LIGHT,
   DEFAULT_INDICATOR_NAME_STYLE,
-  DEFAULT_INDICATOR_STYLE,
-  SENIOR_STYLE_SETTING_LIGHT
+  DEFAULT_INDICATOR_STYLE
 } from '@/views/chart/components/editor/util/chart'
 import {
   DEFAULT_CANVAS_STYLE_DATA_DARK,
@@ -18,14 +15,14 @@ import {
 } from '@/views/chart/components/editor/util/dataVisualization'
 import { useEmitt } from '@/hooks/web/useEmitt'
 import chartViewManager from '@/views/chart/components/js/panel'
-import { ChartLibraryType } from '@/views/chart/components/js/panel/types'
+import { createQueryView, createUserView } from '@/views/chart/components/editor/util/newChartView'
 import {
   COMMON_COMPONENT_BACKGROUND_DARK,
   COMMON_COMPONENT_BACKGROUND_LIGHT,
   defaultStyleValue,
   findBaseDeFaultAttr
 } from '@/custom-component/component-list'
-import { get, merge, set } from 'lodash-es'
+import { get, set } from 'lodash-es'
 import { checkIsSameDs, viewFieldTimeTrans } from '@/utils/viewUtils'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
 import { ElMessage } from 'element-plus-secondary'
@@ -35,7 +32,7 @@ import {
   filterEnumParamsReduce,
   filterParamsOptions
 } from '@/utils/componentUtils'
-import { formatterItem } from '@/views/chart/components/js/formatter'
+import { normalizeCanvasStyle } from '@/utils/normalizeCanvasStyle'
 import { checkFilterRemove } from '@/custom-component/v-query/QueryUtils'
 import { forEachCanvasComponent } from '@/utils/canvasComponentTree'
 const { t } = useI18n()
@@ -367,46 +364,7 @@ export const dvMainStore = defineStore('dataVisualization', {
     },
 
     setCanvasStyle(style) {
-      const dvType = style.dvType || this.dvInfo?.type
-      const setDefaultTransformScale = (
-        key: 'tScale' | 'tScaleWidth' | 'tScaleHeight',
-        fallback: number
-      ) => {
-        const currentScale = Number(style[key])
-        if (Number.isFinite(currentScale) && currentScale > 0) {
-          return
-        }
-        style[key] = Number.isFinite(fallback) && fallback > 0 ? fallback : 1
-      }
-      // 仪表板风格和旧模板整对象替换 canvasStyleData 时，可能缺少 transform 缩放字段
-      // 仅补齐缺失或非法值，避免拖拽及缩放坐标变为 NaN，并保留已有合法配置
-      setDefaultTransformScale('tScale', dvType === 'dataV' ? Number(style.scale) / 100 : 1)
-      setDefaultTransformScale(
-        'tScaleWidth',
-        dvType === 'dataV' ? Number(style.scaleWidth) / 100 : 1
-      )
-      setDefaultTransformScale(
-        'tScaleHeight',
-        dvType === 'dataV' ? Number(style.scaleHeight) / 100 : 1
-      )
-      style.component = style.component || {}
-      const isLightTheme = style.dashboard?.themeColor === 'light'
-      const defaultColorCase = isLightTheme ? DEFAULT_COLOR_CASE_LIGHT : DEFAULT_COLOR_CASE_DARK
-      style.component['chartColor'] = merge(
-        deepCopy(defaultColorCase),
-        style.component['chartColor'] || {}
-      )
-      const useLegacyDefaultLabelColor =
-        style.component.chartColor.label?.color === DEFAULT_COLOR_CASE_LIGHT.label.color
-      // 如果当前是深色主题 且使用了旧的默认label颜色 则将label颜色设置为深色主题的默认label颜色
-      if (!isLightTheme && useLegacyDefaultLabelColor) {
-        style.component.chartColor.label.color = DEFAULT_COLOR_CASE_DARK.label.color
-      }
-      style.component['seniorStyleSetting'] =
-        style.component['seniorStyleSetting'] || deepCopy(SENIOR_STYLE_SETTING_LIGHT)
-      style['component']['formatterItem'] =
-        style['component']['formatterItem'] || deepCopy(formatterItem)
-      this.canvasStyleData = style
+      this.canvasStyleData = normalizeCanvasStyle(style, this.dvInfo?.type)
     },
     setCanvasStyleScale(value) {
       this.canvasStyleData.scale = value
@@ -605,41 +563,7 @@ export const dvMainStore = defineStore('dataVisualization', {
     },
 
     initUserView(component, currentFont) {
-      // 新建初始化：传 {} 取得完整公共默认配置，再设置实际图表类型
-      // 此处不能提前传 type，否则新表格会套用旧配置缺少 mergeCells 时不合并的兼容规则
-      // 图表专属初始化在下方调用 setupDefaultOptions，普通历史读取不执行这一步
-      const defaultConfig = normalizeChartConfig({}) as typeof BASE_VIEW_CONFIG
-      let newView = {
-        ...defaultConfig,
-        id: component.id,
-        type: component.innerType,
-        render: component.render,
-        isPlugin: component.isPlugin,
-        plugin: {
-          isPlugin: component.isPlugin,
-          staticMap: component.staticMap
-        }
-      } as unknown as ChartObj
-      // 应用该图表的新建设置，允许在公共默认值基础上调整，而非仅补缺失项
-      const chartViewInstance = chartViewManager.getChartView(newView.render, newView.type)
-      if (chartViewInstance) {
-        newView = chartViewInstance.setupDefaultOptions(newView, 'create')
-        if (!component.isPlugin && chartViewInstance.library === ChartLibraryType.G2) {
-          // 原有图表默认项装配完成后，仅让新建 G2 图表的轴线颜色跟随主题
-          const axisStyles = [
-            newView.customStyle?.xAxis,
-            newView.customStyle?.yAxis,
-            newView.customStyle?.yAxisExt
-          ]
-          axisStyles.forEach(axisStyle => {
-            if (axisStyle?.axisLine) {
-              axisStyle.axisLine.colorMode = 'theme'
-            }
-          })
-        }
-      }
-      newView['title'] = component.name
-      currentFont && (newView.customStyle.text.fontFamily = currentFont.name)
+      const newView = createUserView(component, currentFont)
       this.canvasViewInfo[component.id] = newView
       return newView
     },
@@ -665,47 +589,11 @@ export const dvMainStore = defineStore('dataVisualization', {
       }
     },
     initVQueryView(component) {
-      const { color, titleColor, labelColor, borderColor, bgColor, text, titleLayout, layout } =
-        this.canvasStyleData.component.filterStyle || {}
-      const newView = {
-        ...JSON.parse(JSON.stringify(BASE_VIEW_CONFIG)),
-        id: component.id,
-        title: t('visualization.query_component'),
-        type: component.innerType,
-        customStyle: {
-          component: {
-            show: true,
-            color,
-            titleShow: false,
-            text,
-            textColorShow: false,
-            labelColor,
-            borderColor,
-            title: '',
-            borderWidth: 1,
-            bgColor,
-            titleColor,
-            titleLayout,
-            layout,
-            btnList: ['sure'],
-            fontSize: '14',
-            labelShow: true,
-            fontWeight: '',
-            fontStyle: '',
-            fontSizeBtn: '14',
-            fontWeightBtn: '',
-            fontStyleBtn: '',
-            queryConditionWidth: 227,
-            nameboxSpacing: 8,
-            placeholderShow: true,
-            placeholderSize: 14,
-            queryConditionSpacing: 16,
-            queryConditionHeight: 32,
-            labelColorBtn: '#ffffff',
-            btnColor: '#3370ff'
-          }
-        }
-      }
+      const newView = createQueryView(
+        component,
+        this.canvasStyleData.component.filterStyle,
+        t('visualization.query_component')
+      )
       this.canvasViewInfo[component.id] = newView
       return newView
     },

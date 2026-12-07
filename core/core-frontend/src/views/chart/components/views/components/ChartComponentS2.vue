@@ -14,7 +14,8 @@ import {
   toRaw,
   toRefs
 } from 'vue'
-import { getData } from '@/api/chart'
+import { useI18n } from '@/hooks/web/useI18n'
+import { useChartDataLoader, useChartQueryFailure } from '@/hooks/web/useChartDataLoader'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import { provideChartRuntimeCache } from '@/hooks/web/useChartRuntimeCache'
 import {
@@ -37,6 +38,7 @@ import { useEmitt } from '@/hooks/web/useEmitt'
 import { isDashboard, trackBarStyleCheck } from '@/utils/canvasUtils'
 import { S2Event, type S2CellType, type SpreadSheet } from '@antv/s2'
 
+const { t } = useI18n()
 const dvMainStore = dvMainStoreWithOut()
 const {
   nowPanelTrackInfo,
@@ -109,8 +111,6 @@ const mobileImagePreview = computed(
 
 const { view, showPosition, scale, terminal, drillLength, suffixId } = toRefs(props)
 
-const isError = ref(false)
-const errMsg = ref('')
 const chartExtRequest = inject('chartExtRequest') as ShallowRef<object>
 
 const state = reactive({
@@ -164,10 +164,14 @@ const containerId =
   chartRuntime.id
 const viewTrack = ref(null)
 
+const failure = useChartQueryFailure(chartRuntime, () => props.showPosition)
+const { isError, errMsg, retrying, retry } = failure
+const loadChartData = useChartDataLoader()
 const dataQuery = useLatestQuery('chart-data')
 let chartRenderVersion = 0
 let pendingQueryCallback: (() => void) | undefined
 const invalidateQuery = () => {
+  failure.clear()
   dataQuery.invalidate()
   pendingQueryCallback = undefined
   chartRenderVersion++
@@ -180,6 +184,7 @@ const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
   invalidateQuery()
   pendingQueryCallback = complete
   const request = dataQuery.start()
+  if (props.showPosition !== 'ai-preview') chartRuntime.beginReading()
   try {
     if (viewInfo.customAttr.basicStyle.tablePageStyle === 'general') {
       if (state.currentPageSize !== 0) {
@@ -192,18 +197,20 @@ const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
       delete viewInfo.chartExtRequest?.pageSize
     }
     if (viewInfo.tableId || viewInfo['dataFrom'] === 'template') {
-      isError.value = false
+      failure.clear()
       const v = JSON.parse(JSON.stringify(viewInfo))
-      return getData(v, request)
+      const report = (message?: string) =>
+        failure.capture(request, message, () => calcData(v, undefined, resetPageInfo))
+      return loadChartData(v, request)
         .then(async res => {
           if (!request.isCurrent()) return
           if (res.code && res.code !== 0) {
-            isError.value = true
-            errMsg.value = res.msg
+            report(res.msg)
           } else {
             chartData.value = normalizeChartData(res?.data as Partial<Chart['data']> | null)
             state.totalItems = res?.totalItems
             chartRuntime.setDetails(res)
+            if (props.showPosition !== 'ai-preview') chartRuntime.finishReading(v)
             if (chartRuntime.publishToStore) dvMainStore.setViewDataDetails(viewInfo.id, res)
             if (!res.drill) {
               chartRuntime.pureData = res.data
@@ -219,6 +226,7 @@ const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
           }
         })
         .catch(() => {
+          report()
           if (request.isCurrent()) {
             pendingQueryCallback = undefined
             complete?.()
@@ -582,6 +590,7 @@ const action = param => {
 const appStore = useAppStoreWithOut()
 
 const trackClick = trackAction => {
+  if (props.showPosition === 'ai-preview') return
   const param = state.pointParam
   if (!param?.data?.dimensionList) {
     return
@@ -908,7 +917,7 @@ const tablePageClass = computed(() => {
 </script>
 
 <template>
-  <div class="canvas-area">
+  <div class="canvas-area" v-loading="retrying">
     <view-track-bar
       ref="viewTrack"
       :track-menu="trackMenu"
@@ -920,7 +929,7 @@ const tablePageClass = computed(() => {
       @mousemove="mouseMove"
     />
     <div
-      v-if="!isError"
+      v-show="!isError"
       class="canvas-content"
       :class="{ 's2-svg-crisp-background': useSvgCrispBackground }"
     >
@@ -963,7 +972,7 @@ const tablePageClass = computed(() => {
         />
       </div>
     </el-row>
-    <chart-error v-if="isError" :err-msg="errMsg" />
+    <chart-error v-if="isError" :err-msg="errMsg" :retry="retry" />
   </div>
   <!-- 移动端仅通过关闭按钮退出，避免 touchend 打开后补发的 click 误关弹层。 -->
   <el-dialog

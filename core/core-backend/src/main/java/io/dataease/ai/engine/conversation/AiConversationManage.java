@@ -9,6 +9,10 @@ import io.dataease.ai.support.AiErrors;
 import io.dataease.ai.support.AiPromptResources;
 
 import io.dataease.api.ai.conversation.AiConversationDtos.*;
+import io.dataease.api.ai.conversation.AiVisualizationDtos;
+import io.dataease.ai.scene.visualization.AiVisualizationScene;
+import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.ai.openai.api.ResponseFormat;
 import io.dataease.api.ai.runtime.*;
 import io.dataease.permission.util.V3UserUtil;
 import io.dataease.utils.CommunityUtils;
@@ -25,6 +29,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -183,7 +188,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         List<Event> events = new ArrayList<>();
         StringBuilder text = new StringBuilder();
         Result result;
-        String lastTool, proposedContent, failureCode;
+        String lastTool, proposedContent, failureCode, correction;
         long sequence, cursorBeforeTermination;
         final long leaseMillis;
         volatile long lease;
@@ -285,8 +290,11 @@ public class AiConversationManage implements AiToolConversationFeature {
     private Session open(Open request, boolean single) {
         AiAccess.Identity owner = identity();
         if (request == null || request.editorId() == null || request.editorId().isBlank() || request.editorId().length() > 100
-                || request.resourceId() != null && !request.resourceId().matches("[0-9]{1,20}|")
                 || request.sql() != null && request.sql().length() > 30000) throw AiErrors.error("invalid");
+        if (request.resourceId() != null && !request.resourceId().matches("[0-9]{1,20}|")) {
+            if (!request.resourceId().matches(AiVisualizationDtos.UNSAVED_CANVAS)) throw AiErrors.error("invalid");
+            if (!"visualization-design".equals(request.scene())) throw AiErrors.error("forbidden");
+        }
         key(request.openKey());
         String opening = fingerprint("open", single, request.scene(), request.resourceId(), request.editorId(), request.sql());
         if (Boolean.TRUE.equals(request.isCross())) opening = fingerprint("cross", opening);
@@ -299,6 +307,23 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (draft == null) throw AiErrors.error("invalid");
             if (draft.length() > 512_000) throw AiErrors.error("input_limit");
             draftVersion = fingerprint(draftVersion, draft);
+            opening = fingerprint(opening, draftVersion);
+        }
+        if (request.visualization() != null) {
+            if (!"visualization-design".equals(request.scene())) throw AiErrors.error("invalid");
+            String draft = (String) io.dataease.utils.JsonUtil.toJSONString(request.visualization());
+            // Native editing keeps other available field groups server-side for scoped reads.
+            int maxDraft = request.visualization().nativeEdit() == null ? 160_000 : 512_000;
+            if (draft == null || draft.length() > maxDraft) throw AiErrors.error("input_limit");
+            draftVersion = fingerprint(draftVersion, draft);
+            opening = fingerprint(opening, draftVersion);
+        }
+        if (request.interpretation() != null) {
+            if (!"visualization-read".equals(request.scene()) || request.previousSessionId() != null || single)
+                throw AiErrors.error("invalid");
+            String read = (String) io.dataease.utils.JsonUtil.toJSONString(request.interpretation());
+            if (read == null || read.length() > 64_000) throw AiErrors.error("input_limit");
+            draftVersion = fingerprint(draftVersion, read);
             opening = fingerprint(opening, draftVersion);
         }
         if (request.preview() != null) {
@@ -315,7 +340,12 @@ public class AiConversationManage implements AiToolConversationFeature {
         var usage = access.acceptUsage(owner);
         var context = access.withAcceptedUsage(usage, () -> authorized(owner, () -> {
             var resolved = scene.resolve(request);
-            scene.authorize(resolved); return resolved;
+            scene.authorize(resolved);
+            if (scene instanceof AiVisualizationScene visualization && request.visualization().dialogue() != null) {
+                if (single || request.previousSessionId() != null) throw AiErrors.error("invalid");
+                return visualization.withDialogue(resolved, visualizationTurns(owner, request));
+            }
+            return resolved;
         }));
         State source = null;
         long sourceHistory = 0;
@@ -325,7 +355,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             synchronized (source) {
                 check(source);
                 if (source.single || !source.view.scene().equals(scene.code())
-                        || !source.view.editorId().equals(request.editorId())) throw AiErrors.error("scope_changed");
+                        || !scene.continues(source.context, context) || !source.view.editorId().equals(request.editorId())) throw AiErrors.error("scope_changed");
                 sourceHistory = source.historyVersion;
             }
         }
@@ -347,14 +377,16 @@ public class AiConversationManage implements AiToolConversationFeature {
                             || request.previousExecutionId() != null && !request.previousExecutionId().equals(source.retryContinuation))
                         throw AiErrors.error("scope_changed");
                     if (source.executing.get() || source.historyVersion != sourceHistory) throw AiErrors.error("concurrency");
-                    created.stepHistory = source.stepHistory;
-                    created.selectedSuggestion = source.selectedSuggestion;
-                    created.history.addAll(source.history); created.toolHistory.addAll(source.toolHistory);
-                    var targets = new ArrayList<>(source.historyTargets);
-                    int size = source.toolHistory.isEmpty() ? source.history.size() : source.toolHistory.size();
-                    int lastEnd = source.historyTargets.isEmpty() ? 0 : source.historyTargets.getLast().endExclusive();
-                    if (size > lastEnd) targets.add(new HistoryTarget(source.context, size));
-                    created.historyTargets = List.copyOf(targets);
+                    if (scene.retainsDialogue(source.context, context)) {
+                        created.stepHistory = source.stepHistory;
+                        created.selectedSuggestion = source.selectedSuggestion;
+                        created.history.addAll(source.history); created.toolHistory.addAll(source.toolHistory);
+                        var targets = new ArrayList<>(source.historyTargets);
+                        int size = source.toolHistory.isEmpty() ? source.history.size() : source.toolHistory.size();
+                        int lastEnd = source.historyTargets.isEmpty() ? 0 : source.historyTargets.getLast().endExclusive();
+                        if (size > lastEnd) targets.add(new HistoryTarget(source.context, size));
+                        created.historyTargets = List.copyOf(targets);
+                    }
                     created.turns = source.turns; created.historyVersion = source.historyVersion;
                 }
                 // Reject before retiring a previous context. A full registry must not break a live editor.
@@ -419,6 +451,43 @@ public class AiConversationManage implements AiToolConversationFeature {
         if (occupied >= MAX_USER_SESSIONS)
             throw AiErrors.error(candidate.editor == null ? "concurrency" : "session_capacity");
     }
+    private List<AiVisualizationScene.CompletedTurn> visualizationTurns(AiAccess.Identity owner, Open request) {
+        var entries = request.visualization().dialogue();
+        if (entries.size() > 6 || !Set.of("add", "modify", "layout", "check").contains(request.visualization().action()))
+            throw AiErrors.error("invalid");
+        var answers = new ArrayList<AiVisualizationScene.CompletedTurn>();
+        var seen = new HashSet<String>();
+        for (var entry : entries) {
+            if (entry == null || entry.state() == null || !Set.of("applied", "pending", "previous").contains(entry.state())
+                    || entry.targetIds() != null && (entry.targetIds().size() > 128 || entry.targetIds().stream()
+                    .anyMatch(id -> id == null || id.isBlank() || id.length() > 100))) throw AiErrors.error("invalid");
+            var proof = entry.proof();
+            if (proof == null || proof.sessionId() == null || proof.executionId() == null || !seen.add(proof.executionId())) continue;
+            // Missing, expired or revoked references carry no history; they cannot block a new authorized request.
+            State source = sessions.get(proof.sessionId());
+            if (source == null || !same(owner, source.owner) || source.single
+                    || !request.scene().equals(source.view.scene()) || !request.editorId().equals(source.view.editorId())
+                    || !Objects.equals(request.resourceId(), source.view.resourceId())
+                    || !Objects.equals(proof.contextVersion(), source.view.contextVersion())
+                    || !Objects.equals(proof.draftVersion(), source.view.draftVersion())) continue;
+            synchronized (source) {
+                if (source.closed || source.expired()) continue;
+                Run run = source.runs.get(proof.executionId());
+                if (run == null || run.task.latest != run || !"COMPLETED".equals(run.status) || run.result == null
+                        || run.result.visualization() == null || run.result.visualization().contextReads() != null) continue;
+                try {
+                    check(source);
+                    run.stream.verifyDelivery();
+                } catch (AiErrors.Failure failure) {
+                    if (Set.of("forbidden", "scope_changed", "result_expired", "cancelled").contains(failure.safeCode())) continue;
+                    throw failure;
+                }
+                answers.add(new AiVisualizationScene.CompletedTurn(source.context, run.task.request.text(), run.result.visualization(), entry));
+            }
+        }
+        return answers;
+    }
+
     private boolean canEvict(State state) {
         // Every frozen proposal stays available until its editing activity ends.
         return state.editor == null && (state.singleFinished || state.retired) && !state.executing.get();
@@ -463,6 +532,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         String kind = source.stream.recovery().progress().stepKind();
         previous.put("step", rejectedFormula(source) || "TOOL".equals(kind) ? Objects.toString(source.lastTool, "TOOL") : Objects.toString(kind, "EXECUTION"));
         previous.put("reason", rejectedFormula(source) ? source.result.calcField().reason() : source.failureCode);
+        if (source.correction != null) previous.put("validation", source.correction);
         previous.put("proposal", rejectedFormula(source) ? source.result.calcField().expression() : source.proposedContent);
         var question = JSON.createObjectNode();
         String frozen = task.input.messages().getLast().content();
@@ -524,7 +594,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
     public Answer turn(String id, Turn request) {
         State state = owned(id);
-        if (state.single) throw AiErrors.error("unsupported");
+        if (state.single || scene(state.view.scene()).structuredAnswer()) throw AiErrors.error("unsupported");
         if (request == null || request.text() == null || request.text().isBlank() || request.text().length() > 30000
                 || !Objects.equals(request.contextVersion(), state.view.contextVersion())) throw AiErrors.error("scope_changed");
         Run lookup = null;
@@ -594,9 +664,13 @@ public class AiConversationManage implements AiToolConversationFeature {
     private Task prepareTask(State state, Turn request, List<AiToolProtocol.Definition> definitions, boolean synchronousHistory) {
         var dialogue = editorDialogue(state, request.text());
         var messages = promptHistory(state, dialogue);
-        String question = authorized(state, () -> currentQuestion(state, request, dialogue));
+        var business = scene(state.view.scene());
+        String question = authorized(state, () -> business.question(state.context, currentQuestion(state, request, dialogue)));
         messages.add(new UserMessage(question));
-        return new Task(state, request, new Prompt(List.copyOf(messages)),
+        var options = new OpenAiChatOptions();
+        if (business.structuredAnswer()) options.setResponseFormat(ResponseFormat.builder().type(ResponseFormat.Type.JSON_OBJECT).build());
+        var prompt = business.structuredAnswer() ? new Prompt(List.copyOf(messages), options) : new Prompt(List.copyOf(messages));
+        return new Task(state, request, prompt,
                 toolInput(state, messages.getFirst().getText(), question, definitions, dialogue), state.historyVersion, dialogue, synchronousHistory);
     }
     public Execution start(String id, Turn request) {
@@ -686,7 +760,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 if (retry != null) {
                     var messages = new ArrayList<>(prompt.getInstructions());
                     messages.set(messages.size() - 1, new UserMessage(retry));
-                    prompt = new Prompt(messages);
+                    prompt = new Prompt(messages, prompt.getOptions());
                 }
                 var scope = new AiDataScope(id, state.view.contextVersion(), AiPromptFingerprint.of(prompt), false, null);
                 stream = runtime.getObject().stream(code(), scope, prompt);
@@ -875,6 +949,29 @@ public class AiConversationManage implements AiToolConversationFeature {
             return result;
         }
     }
+    /** Author modifications are checked against the exact execution and its live, server-owned catalog. */
+    public AiVisualizationDtos.Plan validateVisualizationApplication(AiVisualizationDtos.Proof proof, String action,
+                                                                      String canvasType, String resourceId, AiVisualizationDtos.Plan plan) {
+        return withVisualizationApplication(proof, action, canvasType, resourceId, plan, validated -> validated);
+    }
+
+    public <T> T withVisualizationApplication(AiVisualizationDtos.Proof proof, String action, String canvasType,
+            String resourceId, AiVisualizationDtos.Plan plan, Function<AiVisualizationDtos.Plan, T> operation) {
+        if (proof == null || proof.sessionId() == null || proof.executionId() == null) throw AiErrors.error("invalid");
+        State state = owned(proof.sessionId());
+        synchronized (state) {
+            if (!(scene(state.view.scene()) instanceof AiVisualizationScene visualization)
+                    || state.active != null && "RUNNING".equals(state.active.status))
+                throw AiErrors.error("scope_changed");
+            checkApplication(proof.sessionId(), proof.executionId(), new Application(proof.contextVersion(), proof.draftVersion()));
+            Run run = run(state, proof.executionId());
+            if (run.task.latest != run || run.task.historyVersion != state.historyVersion) throw AiErrors.error("scope_changed");
+            return authorized(state, () -> {
+                var validated = visualization.validateApplication(state.context, action, canvasType, resourceId, plan, run.result.visualization());
+                return operation.apply(validated);
+            });
+        }
+    }
     /** Parsing only fills a bounded private buffer; event delivery/history commit always verify current authority. */
     private void progress(Run run) {
         if (run.state.closed || !"RUNNING".equals(run.status)) throw AiErrors.error("cancelled");
@@ -888,7 +985,9 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (!"RUNNING".equals(run.status)) return;
             progress(run);
             if (run.events.size() >= 20000 || run.text.length() + text.length() > 262144) throw AiErrors.error("response_invalid");
-            run.text.append(text); run.events.add(new Event(++run.sequence, "TEXT", text, null));
+            run.text.append(text);
+            if (!scene(run.state.view.scene()).structuredAnswer())
+                run.events.add(new Event(++run.sequence, "TEXT", text, null));
         }
     }
     private enum AnswerSource { MODEL_TEXT, TOOL_RESULT, REQUEST_LIMIT }
@@ -903,7 +1002,10 @@ public class AiConversationManage implements AiToolConversationFeature {
                 var target = run.state.view;
                 var scene = scene(target.scene());
                 String answer = finalText != null && scene.editorConversation() ? finalText : run.text.toString();
-                var result = scene.result(run.state.context, answer, run.resultTools, target.editorId(), target.draftVersion());
+                // Visualization result decoding can resolve permission-scoped native resources (e.g. a named material).
+                // The worker has no Servlet identity. Resolve those inputs under the same owner as delivery and apply.
+                Supplier<Result> decode = () -> scene.result(run.state.context, answer, run.resultTools, target.editorId(), target.draftVersion());
+                var result = scene instanceof AiVisualizationScene ? authorized(run.state, decode) : decode.get();
                 var confirmed = run.suggestions.get(result.asCandidate(null, ""));
                 if (source == AnswerSource.REQUEST_LIMIT && (!scene.applicable(result) || scene.editorConversation()
                         && (confirmed == null || confirmed.modelRequest() != run.stream.recovery().usage().modelRequests()))) {
@@ -1069,7 +1171,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     private List<AiToolProtocol.Definition> availableTools(State state) {
         var scene = scene(state.view.scene());
         var business = scene.tools(state.context);
-        if (state.single || !scene.editorConversation() || business.isEmpty() && state.stepHistory.size() == 0) return business;
+        if (state.single || scene.structuredAnswer() || !scene.editorConversation() || business.isEmpty() && state.stepHistory.size() == 0) return business;
         var tools = new ArrayList<>(business);
         tools.add(EditorStepSearch.TOOL);
         return tools;
@@ -1300,6 +1402,10 @@ public class AiConversationManage implements AiToolConversationFeature {
     private void fail(Run run, Throwable failure) {
         synchronized (run.state) {
             if (!"RUNNING".equals(run.status)) return;
+            if (failure instanceof AiConversationScene.InvalidAnswer invalid) {
+                run.correction = invalid.getMessage();
+                failure = AiErrors.error("response_invalid");
+            }
             String error = failure instanceof AiErrors.Failure known ? known.safeCode() : "upstream_failed";
             if ("step_limit".equals(error) && run.stream instanceof AiRuntimeManage.ToolStreaming)
                 complete(run, AnswerSource.REQUEST_LIMIT, "");

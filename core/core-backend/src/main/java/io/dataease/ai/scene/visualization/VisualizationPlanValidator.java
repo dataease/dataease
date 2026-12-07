@@ -1,0 +1,284 @@
+package io.dataease.ai.scene.visualization;
+
+import io.dataease.ai.support.AiErrors;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
+
+import java.time.*;
+import java.util.*;
+import java.util.function.Function;
+
+final class VisualizationPlanValidator {
+    static final Set<String> LAYOUTS = Set.of("keep", "overview", "comparison", "trend");
+    static final Set<String> THEMES = Set.of("keep", "business", "teal");
+    private static final Set<String> TYPES = Set.of("indicator", "bar", "line", "pie", "table", "dual");
+    private static final Set<String> DATES = Set.of("y", "y_Q", "y_M", "y_W", "y_M_d", "H_m_s", "y_M_d_H", "y_M_d_H_m", "y_M_d_H_m_s");
+    private static final Set<String> AGGREGATIONS = Set.of("sum", "avg", "min", "max", "count", "count_distinct");
+    private static final Set<String> OPERATORS = Set.of("eq", "not_eq", "in", "not_in", "between");
+
+    private final Map<String, Dataset> datasets = new LinkedHashMap<>();
+    private final Map<String, Map<String, Field>> fields = new LinkedHashMap<>();
+    private final Open opening;
+
+    VisualizationPlanValidator(List<Dataset> catalog, Open opening) {
+        this.opening = opening;
+        for (var dataset : catalog) {
+            datasets.put(dataset.id(), dataset);
+            var index = new LinkedHashMap<String, Field>();
+            dataset.fields().forEach(field -> index.put(field.id(), field));
+            fields.put(dataset.id(), index);
+        }
+    }
+
+    /** Project one proposed chart onto an editor action. Native component IDs remain owned by the editor. */
+    Plan forRequestedAction(Plan plan, String resourceName) {
+        String action = opening.action();
+        if (!Set.of("add", "modify").contains(action)) return plan;
+        var proposed = items(plan.charts(), 64);
+        var questions = new ArrayList<>(strings(plan.questions(), 32, 1000));
+        var advice = new ArrayList<>(strings(plan.advice(), 64, 1000));
+        var selected = proposed;
+        var existing = new HashSet<String>();
+        items(opening.components(), 128).forEach(c -> existing.add(c.id()));
+        if (proposed.size() > 1) {
+            selected = proposed.stream().filter(c -> "modify".equals(action)
+                    ? Objects.equals(c.key(), opening.targetId()) : !existing.contains(c.key())).toList();
+        }
+        if (selected.size() != 1) {
+            if (questions.isEmpty()) questions.add(io.dataease.i18n.Translator.get("i18n_ai_visualization_one_chart"));
+            selected = List.of();
+        } else {
+            Chart c = selected.getFirst();
+            String k = "modify".equals(action) ? opening.targetId() : c.key();
+            if (k == null || !k.matches("[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}") || Set.of("constructor", "prototype").contains(k)
+                    || "add".equals(action) && existing.contains(k)) {
+                k = "newChart";
+                for (int i = 2; existing.contains(k); i++) k = "newChart" + i;
+            }
+            selected = List.of(new Chart(k, c.title(), c.type(), c.datasetId(), c.dimensions(), c.metrics(), c.filters(), c.basis(), c.questions()));
+        }
+        String name = plan.name() == null || plan.name().isBlank() ? resourceName : plan.name();
+        return new Plan(name, "keep", "keep", selected, List.of(), questions, advice, null);
+    }
+
+    /** Keep independent, valid charts when the model proposes an unbindable chart or query. */
+    Plan review(Plan proposed) {
+        check(proposed != null);
+        var reviewed = new ArrayList<Chart>();
+        var blocked = new HashSet<String>();
+        for (var item : items(proposed.charts(), 64)) {
+            String key = key(item.key());
+            try {
+                Chart chart = chart(item, false);
+                if (!chart.questions().isEmpty()) blocked.add(key);
+                reviewed.add(chart);
+            } catch (AiErrors.Failure invalidBinding) {
+                String type = TYPES.contains(Objects.toString(item.type(), "")) ? item.type() : "table";
+                String dataset = datasets.containsKey(item.datasetId()) ? item.datasetId() : "";
+                String note = io.dataease.i18n.Translator.get("i18n_ai_visualization_review_chart");
+                reviewed.add(new Chart(key, text(item.title(), 100), type, dataset,
+                        List.of(), List.of(), List.of(), null, List.of(note)));
+                blocked.add(key);
+            }
+        }
+        var warnings = new ArrayList<>(strings(proposed.advice(), 64, 1000));
+        var queries = new ArrayList<Query>();
+        for (var query : items(proposed.queries(), 32)) {
+            var targets = items(query.targets(), 64);
+            var kept = targets.stream().filter(k -> !blocked.contains(k)).toList();
+            if (kept.size() != targets.size()) {
+                warnings.add(io.dataease.i18n.Translator.get("i18n_ai_visualization_review_query", text(query.title(), 100)));
+            }
+            queries.add(new Query(query.key(), query.title(), query.datasetId(), query.fieldId(), query.control(), kept, query.defaults()));
+        }
+        return validate(new Plan(proposed.name(), proposed.layout(), proposed.theme(), reviewed,
+                queries, proposed.questions(), warnings, proposed.fontSize()), false);
+    }
+
+    Plan validate(Plan input, boolean application) {
+        check(input != null);
+        String name = text(input.name(), 100);
+        String layout = choice(input.layout(), LAYOUTS, "keep");
+        String theme = choice(input.theme(), THEMES, "keep");
+        var questions = strings(input.questions(), 32, 1000);
+        var advice = strings(input.advice(), 64, 1000);
+        Integer font = input.fontSize();
+        check(font == null || font >= 10 && font <= 72);
+        var keys = new HashSet<String>();
+        var charts = new LinkedHashMap<String, Chart>();
+        for (var item : items(input.charts(), 64)) {
+            Chart c = chart(item, application);
+            check(keys.add(c.key()));
+            charts.put(c.key(), c);
+        }
+        var queries = new ArrayList<Query>();
+        for (var q : items(input.queries(), 32)) {
+            String key = key(q.key());
+            check(keys.add(key));
+            var f = field(q.datasetId(), q.fieldId());
+            String control = choice(q.control(), Set.of("single", "multiple", "text", "date-range"), null);
+            check(!"-1".equals(f.id()) && !f.agg() && switch (f.deType()) {
+                case 0, 5 -> !"date-range".equals(control);
+                case 1 -> "date-range".equals(control);
+                case 2, 3 -> "single".equals(control) || "multiple".equals(control);
+                default -> false;
+            });
+            var defaults = strings(q.defaults(), 100, 512);
+            unique(defaults, Function.identity());
+            if ("date-range".equals(control)) {
+                check(defaults.isEmpty() || defaults.size() == 2 && date(defaults.getFirst()) <= date(defaults.getLast()));
+            } else if (!"multiple".equals(control)) {
+                check(defaults.size() <= 1);
+            }
+            var targets = strings(q.targets(), 64, 64);
+            unique(targets, Function.identity());
+            // This contract has no cross-dataset mapping. Only explicit, compatible targets may be bound.
+            for (var target : targets) {
+                var chart = charts.get(target);
+                check(chart != null && q.datasetId().equals(chart.datasetId()));
+            }
+            if (application) check(!targets.isEmpty());
+            queries.add(new Query(key, text(q.title(), 100), q.datasetId(), f.id(), control, targets, defaults));
+        }
+        String action = opening.action();
+        if ("add".equals(action) || "modify".equals(action)) {
+            check(charts.size() <= 1 && queries.isEmpty() && font == null);
+            if ("modify".equals(action) && !charts.isEmpty()) {
+                var selected = target();
+                check(!Boolean.TRUE.equals(selected.locked())
+                        && Objects.equals(selected.datasetId(), charts.values().iterator().next().datasetId()));
+            }
+        }
+        if ("layout".equals(action) || "check".equals(action)) check(charts.isEmpty() && queries.isEmpty());
+        if (application) {
+            check(questions.isEmpty());
+            if (Set.of("create", "add", "modify").contains(action)) check(!charts.isEmpty());
+        }
+        return new Plan(name, layout, theme, List.copyOf(charts.values()), List.copyOf(queries), questions, advice, font);
+    }
+
+    static boolean standardChart(String type) {
+        return type != null && TYPES.contains(type);
+    }
+
+    Chart nativeFields(Chart chart) {
+        return chart(chart, false, true);
+    }
+
+    private Chart chart(Chart c, boolean application) {
+        return chart(c, application, false);
+    }
+
+    private Chart chart(Chart c, boolean application, boolean nativeType) {
+        String key = key(c.key());
+        String title = text(c.title(), 100);
+        String type = nativeType ? key(c.type()) : choice(c.type(), TYPES, null);
+        String basis = optional(c.basis(), 1600);
+        var questions = strings(c.questions(), 12, 1000);
+        boolean pending = !questions.isEmpty();
+        if (application) check(!pending);
+        var ds = Objects.toString(c.datasetId(), "");
+        check(datasets.containsKey(ds) || pending && ds.isEmpty());
+        var dimensions = new ArrayList<Dimension>();
+        for (var d : items(c.dimensions(), 16)) {
+            Field f = field(ds, d.fieldId());
+            check(!"-1".equals(f.id()) && !f.agg());
+            String dateStyle = optional(d.dateStyle(), 32);
+            if (dateStyle != null) check(f.deType() == 1 && DATES.contains(dateStyle));
+            dimensions.add(new Dimension(f.id(), dateStyle));
+        }
+        var metrics = new ArrayList<Metric>();
+        for (var m : items(c.metrics(), 16)) {
+            Field f = field(ds, m.fieldId());
+            String agg = Objects.toString(m.aggregation(), "").toLowerCase(Locale.ROOT);
+            if (f.agg()) check("none".equals(agg));
+            else if ("-1".equals(f.id())) check("count".equals(agg));
+            else if (f.deType() != 2 && f.deType() != 3) check("count".equals(agg) || "count_distinct".equals(agg));
+            else check(AGGREGATIONS.contains(agg));
+            String unit = optional(m.unit(), 32);
+            Boolean scale = m.percentPoints();
+            if (scale != null) check("%".equals(unit) && (f.percentPoints() == null || scale.equals(f.percentPoints())));
+            metrics.add(new Metric(f.id(), agg, unit, scale));
+        }
+        unique(dimensions, Dimension::fieldId);
+        unique(metrics, m -> List.of(m.fieldId(), m.aggregation()));
+        if (!pending && !nativeType) {
+            int d = dimensions.size(), m = metrics.size();
+            check(switch (type) {
+                case "indicator" -> d == 0 && m == 1;
+                case "pie" -> d == 1 && m == 1;
+                case "dual" -> d >= 1 && d <= 2 && m == 2;
+                case "table" -> d >= 1 && m >= 1;
+                default -> (d == 1 && m >= 1 || d == 2 && m == 1)
+                        && metrics.stream().map(Metric::unit).filter(Objects::nonNull).distinct().count() <= 1;
+            });
+        }
+        var filters = new ArrayList<Filter>();
+        for (var f : items(c.filters(), 32)) {
+            Field bound = field(ds, f.fieldId());
+            check(!"-1".equals(bound.id()) && !bound.agg());
+            String op = choice(f.operator(), OPERATORS, "in");
+            var values = strings(f.values(), 100, 512);
+            check(!values.isEmpty());
+            if (Set.of("eq", "not_eq").contains(op)) check(values.size() == 1);
+            if ("between".equals(op)) {
+                check(values.size() == 2);
+                if (bound.deType() == 1) check(date(values.getFirst()) <= date(values.getLast()));
+                else {
+                    check(bound.deType() == 2 || bound.deType() == 3);
+                    try { check(new java.math.BigDecimal(values.getFirst()).compareTo(new java.math.BigDecimal(values.getLast())) <= 0); }
+                    catch (NumberFormatException invalid) { throw AiErrors.error("invalid"); }
+                }
+            }
+            filters.add(new Filter(bound.id(), op, values));
+        }
+        return new Chart(key, title, type, ds, List.copyOf(dimensions), List.copyOf(metrics), List.copyOf(filters), basis, questions);
+    }
+
+    Component target() {
+        return items(opening.components(), 128).stream().filter(c -> c.id().equals(opening.targetId()))
+                .findFirst().orElseThrow(() -> AiErrors.error("scope_changed"));
+    }
+
+    Field field(String dataset, String id) {
+        var f = fields.getOrDefault(dataset, Map.of()).get(id);
+        if (f == null) throw AiErrors.error("scope_changed");
+        return f;
+    }
+
+    private static long date(String value) {
+        try {
+            if (value.matches("[0-9]{13}")) return Long.parseLong(value);
+            LocalDate d;
+            if (value.length() == 7) d = YearMonth.parse(value).atDay(1);
+            else if (value.length() == 4) d = Year.parse(value).atDay(1);
+            else d = LocalDate.parse(value);
+            return d.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli();
+        } catch (DateTimeException invalid) { throw AiErrors.error("invalid"); }
+    }
+
+    static <T> List<T> items(List<T> list, int max) {
+        if (list == null) return List.of();
+        check(list.size() <= max && list.stream().noneMatch(Objects::isNull));
+        return list;
+    }
+    static List<String> strings(List<String> list, int max, int length) {
+        return items(list, max).stream().map(v -> text(v, length)).toList();
+    }
+    static String key(String value) {
+        check(value != null && value.matches("[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}") && !Set.of("constructor", "prototype").contains(value));
+        return value;
+    }
+    static String text(String value, int limit) {
+        check(value != null && !value.isBlank() && value.length() <= limit && value.chars().noneMatch(c -> c < 32 && c != 10 && c != 13 && c != 9));
+        return value.strip();
+    }
+    static String optional(String value, int limit) { return value == null || value.isBlank() ? null : text(value, limit); }
+    static String choice(String value, Set<String> allowed, String fallback) {
+        String v = value == null || value.isBlank() ? fallback : value;
+        check(v != null && allowed.contains(v)); return v;
+    }
+    static <T> void unique(List<T> list, Function<T, ?> key) {
+        check(list.stream().map(key).distinct().count() == list.size());
+    }
+    static void check(boolean ok) { if (!ok) throw AiErrors.error("invalid"); }
+}

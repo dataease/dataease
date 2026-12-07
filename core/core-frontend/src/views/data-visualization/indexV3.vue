@@ -58,6 +58,8 @@ import { useRequestStoreWithOut } from '@/store/modules/request'
 import { usePermissionStoreWithOut } from '@/store/modules/permission'
 import ChartStyleBatchSet from '@/views/chart/components/editor/editor-style/ChartStyleBatchSet.vue'
 import CustomTabsSort from '@/custom-component/de-tabs/CustomTabsSort.vue'
+import { useEditorAuthoring } from '@/views/visualization/ai/useEditorAuthoring'
+import EditorAssistantButton from '@/views/visualization/ai/EditorAssistantButton.vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { checkCanvasChange, findCopyResource } from '@/api/visualization/dataVisualization'
 import ComponentToolBarV3 from '@/components/data-visualization/ComponentToolBarV3.vue'
@@ -74,6 +76,18 @@ const embeddedStore = useEmbedded()
 const { wsCache } = useCache()
 const dvPreviewRef = ref(null)
 const { t } = useI18n()
+const AiEditorPanel = defineAsyncComponent(
+  () => import('@/views/visualization/ai/AiEditorPanel.vue')
+)
+const {
+  ready: authoringReady,
+  open: authoringOpen,
+  mounted: authoringMounted,
+  key: authoringKey,
+  resourceId: authoringResourceId,
+  bindUnsavedCanvas,
+  toggle: toggleAuthoring
+} = useEditorAuthoring()
 const eventCheck = async e => {
   if (e.key === 'screen-weight' && !compareStorage(e.oldValue, e.newValue)) {
     const { resourceId, opt } = state
@@ -596,6 +610,7 @@ onMounted(async () => {
     dvMainStore.createInit('dataV', null, pid, watermarkBaseInfo, preName)
     nextTick(() => {
       if (!load.ready()) return
+      bindUnsavedCanvas(pid, load.isCurrent)
       state.canvasInitStatus = true
       dvMainStore.setDataPrepareState(true)
       snapshotStore.recordSnapshotCache('renderChart')
@@ -709,7 +724,16 @@ eventBus.on('tabSort', tabSort)
     class="dv-common-layout"
     :class="isDataEaseBi && !newWindowFromDiv && 'dataease-w-h'"
   >
-    <DvToolbar @recover-to-published="doRecoverToPublished" />
+    <DvToolbar @recover-to-published="doRecoverToPublished">
+      <template #authoring>
+        <EditorAssistantButton
+          v-if="authoringReady"
+          :expanded="authoringOpen"
+          :controls="authoringMounted ? 'editor-assistant-panel' : undefined"
+          @click="toggleAuthoring"
+        />
+      </template>
+    </DvToolbar>
     <div class="custom-dv-divider" />
     <el-container
       v-if="loadFinish"
@@ -792,8 +816,17 @@ eventBus.on('tabSort', tabSort)
         </el-scrollbar>
         <ComponentToolBarV3 :class="{ 'preview-aside-x': previewStatus }"></ComponentToolBarV3>
       </main>
+      <AiEditorPanel
+        id="editor-assistant-panel"
+        v-if="authoringMounted"
+        v-show="authoringOpen"
+        :key="authoringKey"
+        :resource-id="authoringResourceId"
+        canvas-type="dataV"
+        @close="authoringOpen = false"
+      />
       <!-- 右侧侧组件列表 -->
-      <div style="width: auto; height: 100%" ref="leftSidebarRef">
+      <div v-show="!authoringOpen" style="width: auto; height: 100%" ref="leftSidebarRef">
         <template v-if="!batchOptStatus && state.sideShow">
           <dv-sidebar
             v-if="otherEditorShow"

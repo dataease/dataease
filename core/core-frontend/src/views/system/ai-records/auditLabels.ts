@@ -50,6 +50,10 @@ export function useAuditLabels() {
         return t('ai_records.feature_sql')
       case 'dataset-calc-field':
         return t('ai_records.feature_calc')
+      case 'visualization-design':
+        return t('ai_records.feature_visualization_design')
+      case 'visualization-read':
+        return t('ai_records.feature_visualization_read')
       case 'sql':
         return t('ai_records.feature_sql_demo')
       case 'structure-mutex':

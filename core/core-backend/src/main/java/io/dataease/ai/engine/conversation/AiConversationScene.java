@@ -11,6 +11,10 @@ import io.dataease.api.ai.conversation.AiConversationDtos;
 
 /** 业务上下文与权限边界。共享引擎不解析或执行 SQL，不持有数据源凭据。 */
 public interface AiConversationScene {
+    /** A recoverable structured-answer error. The message must contain only model-visible diagnostics. */
+    final class InvalidAnswer extends RuntimeException {
+        public InvalidAnswer(String diagnostic) { super(diagnostic); }
+    }
     record Resource(String id, String name) { }
     /** Trusted scene declaration after current business authorization and canonical metadata resolution. */
     record ResourceClaim(String datasourceId, String table, String operation) { }
@@ -53,6 +57,10 @@ public interface AiConversationScene {
     /** Lower values execute first when a model groups independent reads in the same reply. */
     default int toolBatchOrder(String tool) { return 0; }
     /** A formal editor presents and retains each answer and its author-visible process. */
+    default boolean structuredAnswer() { return false; }
+    default String question(Context context, String text) { return text; }
+    default boolean continues(Context previous, Context next) { return true; }
+    default boolean retainsDialogue(Context previous, Context next) { return true; }
     default boolean editorConversation() { return false; }
     /** Internal immutable snapshot. Parameters and raw results are never serialized into model history by default. */
     record HistoricalStep(int number, String callId, String name, String status, Map<String, String> parameters,

@@ -1,0 +1,151 @@
+package io.dataease.api.ai.conversation;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+
+import java.util.List;
+import java.util.Map;
+
+/** Author-facing projections. Native canvas JSON and model credentials do not cross this contract. */
+public final class AiVisualizationDtos {
+    private AiVisualizationDtos() { }
+
+    /** Editor-only resource scope; group 1 is the native destination folder, including root 0. */
+    public static final String UNSAVED_CANVAS = "new:(0|[1-9][0-9]{0,18}):[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
+
+    public record Field(String id, String name, int deType, String groupType, String dataeaseName,
+                        String type, Integer extField, Integer deExtractType, Integer precision,
+                        Integer scale, String dateFormat, String description, String semantic, boolean agg, Boolean percentPoints) {
+        public Field(String id, String name, int deType, String groupType, String dataeaseName,
+                     String type, Integer extField, Integer deExtractType, Integer precision,
+                     Integer scale, String dateFormat, String description, String semantic, boolean agg) {
+            this(id, name, deType, groupType, dataeaseName, type, extField, deExtractType, precision, scale,
+                    dateFormat, description, semantic, agg, null);
+        }
+    }
+    public record Dataset(String id, String name, List<Field> fields) { }
+    public record Dimension(String fieldId, String dateStyle) { }
+    public record Metric(String fieldId, String aggregation, String unit, Boolean percentPoints) {
+        public Metric(String fieldId, String aggregation, String unit) { this(fieldId, aggregation, unit, null); }
+    }
+    public record Filter(String fieldId, String operator, List<String> values) { }
+    public record Chart(String key, String title, String type, String datasetId, List<Dimension> dimensions,
+                        List<Metric> metrics, List<Filter> filters, String basis, List<String> questions) { }
+    public record Query(String key, String title, String datasetId, String fieldId, String control,
+                        List<String> targets, List<String> defaults) { }
+    public record GridItem(String id, int x, int y, int sizeX, int sizeY, boolean movable, boolean indicator) { }
+    public record DashboardGrid(int columns, List<GridItem> items) { }
+    public record DashboardPlacement(String id, int x, int y, int sizeX, int sizeY) { }
+    public record NativeEdit(double width, double height, Map<String, Object> canvas, List<NativeItem> items,
+                             Map<String, Object> resource) {
+        public NativeEdit(double width, double height, Map<String, Object> canvas, List<NativeItem> items) {
+            this(width, height, canvas, items, null);
+        }
+    }
+    public record NativeItem(String id, String kind, String chartType, Map<String, Object> values,
+                             Map<String, Object> view, Map<String, String> series, Boolean colorThreshold) {
+        public NativeItem(String id, String kind, String chartType, Map<String, Object> values,
+                          Map<String, Object> view, Map<String, String> series) {
+            this(id, kind, chartType, values, view, series, null);
+        }
+    }
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record NativeChange(String op, String scope, String id, Map<String, Object> values, String relativeTo, String place) { }
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record NativeRead(String scope, String id, String section) { }
+
+    public record Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                       List<String> questions, List<String> advice, Integer fontSize,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<DashboardPlacement> placements,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<NativeChange> changes,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<NativeRead> contextReads) {
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, null, null);
+        }
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, null);
+        }
+    }
+
+    /** Only explicit author-visible labels, field bindings and layout are accepted from the editor. */
+    public record Component(String id, String title, String type, String datasetId, Boolean locked,
+                            List<String> fieldIds, Integer fontSize,
+                            @JsonInclude(JsonInclude.Include.NON_NULL) Map<String,List<BoundField>> axes,
+                            @JsonInclude(JsonInclude.Include.NON_NULL) Boolean hasFixedFilters,
+                            @JsonInclude(JsonInclude.Include.NON_NULL) Boolean deletable,
+                            @JsonInclude(JsonInclude.Include.NON_NULL) Double top,
+                            @JsonInclude(JsonInclude.Include.NON_NULL) List<String> removalIds) {
+        public Component(String id, String title, String type, String datasetId, Boolean locked,
+                         List<String> fieldIds, Integer fontSize, Map<String,List<BoundField>> axes, Boolean hasFixedFilters,
+                         Boolean deletable, Double top) {
+            this(id,title,type,datasetId,locked,fieldIds,fontSize,axes,hasFixedFilters,deletable,top,null);
+        }
+        public Component(String id, String title, String type, String datasetId, Boolean locked,
+                         List<String> fieldIds, Integer fontSize, Map<String,List<BoundField>> axes, Boolean hasFixedFilters) {
+            this(id,title,type,datasetId,locked,fieldIds,fontSize,axes,hasFixedFilters,null,null);
+        }
+        public Component(String id, String title, String type, String datasetId, Boolean locked, List<String> fieldIds, Integer fontSize) {
+            this(id,title,type,datasetId,locked,fieldIds,fontSize,null,null);
+        }
+    }
+    public record BoundField(String fieldId, String aggregation, String dateStyle) { }
+    /** Author-visible, completed editor turns. Message contents are resolved from server-owned receipts. */
+    public record DialogueTurn(Proof proof, String state, List<String> targetIds) { }
+
+    /** A native toolbar entry actually offered by the current editor. The server verifies the type independently. */
+    public record AddableComponent(String component, String innerType, String label, @JsonInclude(JsonInclude.Include.NON_NULL) List<String> axes) {
+        public AddableComponent(String component, String innerType, String label) { this(component,innerType,label,null); }
+    }
+
+    public record Open(String action, String canvasType, List<String> datasetIds, String targetId,
+                       String draftRevision, String layout, String theme, List<Component> components, Plan plan, String purpose,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) DashboardGrid dashboardGrid,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) NativeEdit nativeEdit,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<NativeRead> nativeReads,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<DialogueTurn> dialogue,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<AddableComponent> addableComponents) {
+        public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
+                    String layout, String theme, List<Component> components, Plan plan, String purpose, DashboardGrid dashboardGrid,
+                    NativeEdit nativeEdit, List<NativeRead> nativeReads, List<DialogueTurn> dialogue) {
+            this(action, canvasType, datasetIds, targetId, draftRevision, layout, theme, components, plan, purpose,
+                    dashboardGrid, nativeEdit, nativeReads, dialogue, null);
+        }
+        public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
+                    String layout, String theme, List<Component> components, Plan plan, String purpose, DashboardGrid dashboardGrid,
+                    NativeEdit nativeEdit, List<NativeRead> nativeReads) {
+            this(action, canvasType, datasetIds, targetId, draftRevision, layout, theme, components, plan, purpose,
+                    dashboardGrid, nativeEdit, nativeReads, null);
+        }
+        public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
+                    String layout, String theme, List<Component> components, Plan plan, String purpose, DashboardGrid dashboardGrid) {
+            this(action, canvasType, datasetIds, targetId, draftRevision, layout, theme, components, plan, purpose, dashboardGrid, null, null);
+        }
+        public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
+                    String layout, String theme, List<Component> components, Plan plan, String purpose) {
+            this(action, canvasType, datasetIds, targetId, draftRevision, layout, theme, components, plan, purpose, null);
+        }
+        public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
+                    String layout, String theme, List<Component> components, Plan plan) {
+            this(action, canvasType, datasetIds, targetId, draftRevision, layout, theme, components, plan, null);
+        }
+    }
+    public record ReadChart(String viewId, io.dataease.extensions.view.dto.ChartExtRequest chartExtRequest) { }
+    public record Read(String canvasType, List<ReadChart> charts) { }
+    public record Proof(@NotBlank String sessionId, @NotBlank String executionId,
+                        @NotBlank String contextVersion, @NotBlank String draftVersion) { }
+    public record Application(@NotBlank String contextVersion, @NotBlank String draftVersion,
+                              @NotBlank String action, @NotBlank String canvasType,
+                              @NotBlank String resourceId, @NotNull Plan plan) { }
+    public record LinkageApplication(@Valid @NotNull Application application, String expectedContentId) { }
+    public record OuterParamApplication(@Valid @NotNull Application application, String expectedContentId, boolean commit) { }
+    public record OuterParamResult(String contentId, Map<String,Object> before, Map<String,Object> after) { }
+    public record AppliedLinkages(String contentId, Map<String, List<String>> trackInfo) { }
+
+    public record JumpApplication(@Valid @NotNull Application application, String expectedContentId, String previewDigest, boolean commit) { }
+    public record JumpResult(String contentId, String digest, Map<String,List<String>> before, Map<String,List<String>> after,
+                             Map<String,Boolean> switches, io.dataease.api.visualization.response.VisualizationLinkJumpBaseResponse jumpInfo) { }
+}

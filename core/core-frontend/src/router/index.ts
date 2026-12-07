@@ -56,6 +56,13 @@ export const routes: AppRouteRecordRaw[] = [
     component: () => import('@/views/dashboard/index.vue')
   },
   {
+    path: '/ai-authoring-preview',
+    name: 'ai-authoring-preview',
+    hidden: true,
+    meta: {},
+    component: () => import('@/views/visualization/ai/NativePreviewScene.vue')
+  },
+  {
     path: '/dashboardPreview',
     name: 'dashboardPreview',
     hidden: true,
