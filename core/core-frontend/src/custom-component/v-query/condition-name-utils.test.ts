@@ -4,6 +4,7 @@ import {
   buildUnnamedConditionName,
   isPlaceholderConditionName,
   normalizeConditionName,
+  resolveConditionDisplayName,
   resolveFieldNameById,
   shouldApplyAsyncResult
 } from './condition-name-utils.ts'
@@ -87,4 +88,17 @@ test('isPlaceholderConditionName detects empty and unnamed placeholders only', (
 test('buildUnnamedConditionName always suffixes with 1-based index', () => {
   assert.equal(buildUnnamedConditionName('未命名', 0), '未命名1')
   assert.equal(buildUnnamedConditionName('未命名', 4), '未命名5')
+})
+
+test('resolveConditionDisplayName does not mutate source and fills empty names', () => {
+  const ele = {
+    name: '',
+    field: { id: 'f1', name: '过期名' },
+    dataset: { fields: [{ id: 'f1', name: '地区' }] }
+  }
+  assert.equal(resolveConditionDisplayName(ele, 0, '未命名'), '地区')
+  assert.equal(ele.name, '')
+
+  assert.equal(resolveConditionDisplayName({ name: '' }, 1, '未命名'), '未命名2')
+  assert.equal(resolveConditionDisplayName({ name: ' 自定义 ' }, 0, '未命名'), '自定义')
 })
