@@ -1791,7 +1791,7 @@ const init = (queryId: string) => {
       // datasetMap 就绪后，把仍是占位名的条件升级为按 field.id 解析的字段名
       conditions.value.forEach((ele, index) => normalizeConditionName(ele, index))
     })
-    .catch(() => {})
+    .catch(e => console.error(e))
     .finally(() => {
       // 只写当前选中条件；请求被取消时 fields 可能仍为空，避免 TypeError
       if (!curComponent.value || !fields.value) return
@@ -1946,7 +1946,9 @@ const handleCondition = (item, idx = 0) => {
   curComponent.value = obj
   curComponent.value.dataset.fields = []
   nextTick(() => {
-    if (!shouldApplyAsyncResult(conditionSwitchToken, switchToken, activeCondition.value, targetId)) {
+    if (
+      !shouldApplyAsyncResult(conditionSwitchToken, switchToken, activeCondition.value, targetId)
+    ) {
       return
     }
     defaultConfigurationRef.value?.changeMultiple(curComponent.value.multiple)
@@ -1957,7 +1959,12 @@ const handleCondition = (item, idx = 0) => {
       .then(res => {
         // 仅当仍停留在发起请求的条件时才回写，避免异步串写
         if (
-          !shouldApplyAsyncResult(conditionSwitchToken, switchToken, activeCondition.value, targetId)
+          !shouldApplyAsyncResult(
+            conditionSwitchToken,
+            switchToken,
+            activeCondition.value,
+            targetId
+          )
         ) {
           return
         }
@@ -1965,7 +1972,7 @@ const handleCondition = (item, idx = 0) => {
         // 字段列表就绪后，再按 id 纠正可能仍为空的名称
         normalizeConditionName(obj, objIndex)
       })
-      .catch(() => {})
+      .catch(e => console.error(e))
   }
   if (!curComponent.value.checkedFieldsMapStart) {
     curComponent.value.checkedFieldsMapStart = {}
@@ -2036,7 +2043,9 @@ const handleCondition = (item, idx = 0) => {
     valueSource.value.push('')
   }
   nextTick(() => {
-    if (!shouldApplyAsyncResult(conditionSwitchToken, switchToken, activeCondition.value, targetId)) {
+    if (
+      !shouldApplyAsyncResult(conditionSwitchToken, switchToken, activeCondition.value, targetId)
+    ) {
       return
     }
     if (curComponent.value.displayType === '9') {
@@ -2075,7 +2084,7 @@ const getOptions = (id, component) => {
       }
       component.dataset.fields = res.data
     })
-    .catch(() => {})
+    .catch(e => console.error(e))
 }
 
 const handleSortChange = () => {
