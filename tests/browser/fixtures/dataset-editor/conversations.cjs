@@ -79,11 +79,15 @@ async function usePriceDataset(page) {
 
 module.exports = { usePriceDataset, test, expect, expectConversationRoute };
 
-// Exercise the same product recovery path in both editor fixtures. The Java
-// HTTP/STOMP regression owns the clock boundary and verifies actual reclamation.
-module.exports.expireEditor = async function expireEditor(page) {
+module.exports.editorLosses = ["binding ended", "status ended", "local timeout"];
+module.exports.expireEditor = async function expireEditor(page, loss, sessionId, editorId) {
   const draft = page.getByRole("textbox", { name: "消息", exact: true });
   await draft.fill("保留这条草稿");
+  if (loss !== "binding ended") {
+    await expireWithoutSocket(page, loss, sessionId, editorId);
+    await expect(draft).toHaveValue("保留这条草稿");
+    return;
+  }
   const layout = () =>
     draft.evaluate(input => {
       const panel = input.closest("aside");
@@ -117,3 +121,58 @@ module.exports.expireEditor = async function expireEditor(page) {
   await expect(draft).toHaveValue("保留这条草稿");
   await page.unroute(bind);
 };
+
+// With the socket unavailable there is no subscription challenge. Only an
+// authenticated end response can finish recovery before the local deadline.
+async function expireWithoutSocket(page, loss, sessionId, editorId) {
+  const timeout = loss === "local timeout";
+  const checks = timeout ? [5, 60, 120, 180, 240] : [5, 60];
+  const status = /\/ai\/conversations\/[^/]+\/status(?:\?|$)/;
+  const requests = [];
+  await page.route(status, (route) => {
+    const request = route.request();
+    requests.push(request);
+    if (!timeout && requests.length === checks.length)
+      return route.fulfill({
+        status: 404,
+        json: { category: "NOT_FOUND", messageKey: "i18n_ai_editor_ended" },
+      });
+    if (requests.length % 2 === 0)
+      return route.fulfill({ status: 502, body: "Bad Gateway" });
+    return route.fulfill({ status: 200, body: "" });
+  });
+  const reconnecting = page.getByText("正在重连，暂时无法发送", { exact: true });
+  const send = page.getByRole("button", { name: "发送", exact: true });
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await page.evaluate(() => window.setEditorSocketOffline(true));
+  let previous = 0;
+  for (const [index, second] of checks.entries()) {
+    await page.clock.fastForward((second - previous) * 1000 - 1);
+    await expect(reconnecting).toBeVisible();
+    await expect(send).toBeDisabled();
+    expect(requests).toHaveLength(index);
+    const response = page.waitForResponse(status);
+    await page.clock.fastForward(1);
+    await (await response).finished();
+    const request = requests[index];
+    const url = new URL(request.url());
+    expect(request.method()).toBe("GET");
+    expect(url.pathname).toBe("/fixture-api/ai/conversations/" + sessionId + "/status");
+    expect(url.searchParams.get("editorId")).toBe(editorId);
+    previous = second;
+  }
+  if (timeout) {
+    await page.clock.fastForward((300 - previous) * 1000 - 1);
+    await expect(reconnecting).toBeVisible();
+    await expect(send).toBeDisabled();
+    await page.clock.fastForward(1);
+  }
+  const reason = timeout ? "原对话连接已超时。" : "原对话已结束。";
+  await expect(page.getByText(reason + "历史问答仍可查看，发送新消息将开始新对话。")).toBeVisible();
+  await expect(reconnecting).toHaveCount(0);
+  await expect(send).toBeEnabled();
+  await page.clock.fastForward(5 * 60 * 1000);
+  expect(requests).toHaveLength(checks.length);
+  await page.evaluate(() => window.setEditorSocketOffline(false));
+  await page.clock.resume();
+}

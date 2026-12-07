@@ -109,6 +109,8 @@ export default {
     readonly_history: 'Past conversation · Read only',
     session_ended:
       'The conversation has ended. You can still read the history. Sending a message will start a new conversation.',
+    session_timeout:
+      'The connection timed out. You can still read the history. Sending a message will start a new conversation.',
     history_unavailable: 'Previous messages are no longer available.',
     new_query: 'New query',
     numbered_suggestion: 'Suggestion',

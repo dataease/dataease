@@ -129,7 +129,8 @@ const boundaryIssue = ref<AnswerFailure>()
 const turns = ref<Turn[]>([])
 const history = ref<Turn[]>([])
 const displayedTurns = computed(() => [...history.value, ...turns.value])
-const ended = ref(false)
+type EndNotice = 'session_ended' | 'session_timeout' | 'connection_failed_unsent'
+const ended = ref<EndNotice>()
 const capacityReached = ref(false)
 type SuggestionSource = number | `${number}.${number}`
 type BasisSource = SuggestionSource | 'draft' | 'preview' | 'none'
@@ -212,9 +213,9 @@ const clearHistory = () => {
   sessions.forEach((owner, id) => close(id, owner))
   clearSession()
   history.value = []
-  ended.value = false
+  ended.value = undefined
 }
-const endSession = (keepHistory: boolean) => {
+const endSession = (notice?: EndNotice) => {
   version++
   // A delayed open for the old editorId must never retire the new conversation on the server.
   editorId = uuid.v4()
@@ -226,7 +227,7 @@ const endSession = (keepHistory: boolean) => {
   window.clearTimeout(recoveryTimer)
   restorePendingInput = undefined
   submissionUnknown.value = openingInterrupted.value = false
-  if (keepHistory) {
+  if (notice) {
     const last = turns.value.at(-1)
     if (last?.unsentInput) {
       input.value = input.value ? last.unsentInput + '\n' + input.value : last.unsentInput
@@ -242,7 +243,7 @@ const endSession = (keepHistory: boolean) => {
       history.value.push(turn)
     }
     clearSession()
-    ended.value = true
+    ended.value = notice
     emit('invalidate-preview')
   } else {
     clearHistory()
@@ -252,7 +253,7 @@ const endSession = (keepHistory: boolean) => {
   busy.value = applying.value = false
   failure.value = ''
 }
-const newConversation = () => endSession(false)
+const newConversation = () => endSession()
 const reset = () => {
   newConversation()
   expanded.value = false
@@ -301,18 +302,26 @@ watch(
   },
   { flush: 'sync' }
 )
+const wake = () => {
+  connection?.wake()
+  resumeLast()
+}
+const visibilityChanged = () => {
+  if (!document.hidden) wake()
+  void refresh()
+}
 onMounted(() => {
   void refresh()
   window.addEventListener('focus', refresh)
-  window.addEventListener('online', resumeLast)
-  document.addEventListener('visibilitychange', refresh)
+  window.addEventListener('online', wake)
+  document.addEventListener('visibilitychange', visibilityChanged)
 })
 onBeforeUnmount(() => {
   disposed = true
   cancelAvailability()
   window.removeEventListener('focus', refresh)
-  window.removeEventListener('online', resumeLast)
-  document.removeEventListener('visibilitychange', refresh)
+  window.removeEventListener('online', wake)
+  document.removeEventListener('visibilitychange', visibilityChanged)
   reset()
 })
 
@@ -340,10 +349,10 @@ const publicFailure = (error: unknown, fallback: string) => {
   return { reason, requestId: id && /^[a-f0-9]{32}$/i.test(id) ? id : undefined }
 }
 const fail = (error: unknown, turn?: Turn) => {
-  if (editorSessionFailure(error) === 'ended') return endSession(true)
+  if (editorSessionFailure(error) === 'ended') return endSession('session_ended')
   if (accessLost(error) || (error instanceof Error && error.message === 'scope_changed')) {
     emit('invalidate-preview')
-    endSession(false)
+    endSession()
   }
   let message = turn ? tr('unknown_failure') : tr('failed')
   if (isRequestError(error) && error.response?.status === 403)
@@ -779,8 +788,12 @@ const poll = async (turn: Turn, read: AbortController) => {
     const finished = await followConversation({
       session: turn.session!,
       executionId: turn.executionId!,
+      canSubscribe: () => !!connection?.subscription,
       cursor: () => turn.cursor ?? 0,
-      update: page => applyPage(turn, page),
+      update: page => {
+        applyPage(turn, page)
+        connection?.receivedEvents(page.sessionId)
+      },
       signal: read.signal,
       modelDeadline: turn.deadline,
       readFirst: turn.status === 'UNREACHABLE',
@@ -803,7 +816,7 @@ const poll = async (turn: Turn, read: AbortController) => {
   }
 }
 const admissionError = (turn: Turn, error: unknown) => {
-  if (editorSessionFailure(error) === 'ended') return endSession(true)
+  if (editorSessionFailure(error) === 'ended') return endSession('session_ended')
   turn.unsentInput = undefined
   turn.status = 'FAILED'
   fail(error, turn)
@@ -830,12 +843,15 @@ const resume = async (turn: Turn) => {
   }
 }
 const editorConnection = () =>
-  (connection ??= createEditorConnection((online, error) => {
-    disconnected.value = !online
-    if (editorSessionFailure(error)) fail(error)
-    else if (!online) restorePendingInput?.()
-    else resumeLast()
-  }))
+  (connection ??= createEditorConnection(
+    (online, error) => {
+      disconnected.value = !online
+      if (editorSessionFailure(error)) fail(error)
+      else if (!online) restorePendingInput?.()
+      else resumeLast()
+    },
+    () => endSession(latestSession ? 'session_timeout' : ended.value ?? 'connection_failed_unsent')
+  ))
 const send = async () => {
   const original = input.value
   const question = original.trim()
@@ -986,7 +1002,7 @@ const send = async () => {
       try {
         for (;;) {
           try {
-            return await openConversation(opening)
+            return await openConversation(opening, read.signal)
           } catch (error) {
             if (!active() || !uncertainResponse(error)) throw error
             restorePendingInput?.()
@@ -1043,7 +1059,7 @@ const send = async () => {
       close(session.sessionId, owner)
       return
     }
-    ended.value = false
+    ended.value = undefined
     turn.session = latestSession = session
     latestRetryExecution = undefined
     sessions.set(session.sessionId, owner)
@@ -1071,7 +1087,8 @@ const send = async () => {
           question,
           submissionKey,
           generationBasis,
-          subscription
+          subscription,
+          read.signal
         ),
       read.signal,
       () => {
@@ -1134,7 +1151,8 @@ const retryAnswer = async (source: Turn) => {
           source.executionId!,
           source.attemptId!,
           key,
-          subscription
+          subscription,
+          read.signal
         ),
       read.signal,
       () => {
@@ -1176,7 +1194,7 @@ const retryAnswer = async (source: Turn) => {
     if (token !== version || read.signal.aborted) return
     if (!next && source.issue) {
       const diagnostic = publicFailure(error, tr('failed'))
-      if (editorSessionFailure(error) === 'ended') return endSession(true)
+      if (editorSessionFailure(error) === 'ended') return endSession('session_ended')
       if (accessLost(error)) {
         fail(error)
         failure.value = ''
@@ -1572,7 +1590,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           }}
         </p>
         <p v-else-if="capacityReached" role="alert">{{ tr('session_capacity') }}</p>
-        <p v-else-if="ended" role="status">{{ tr('session_ended') }}</p>
+        <p v-else-if="ended" role="status">{{ tr(ended) }}</p>
         <AssistantReference
           v-if="!busy"
           :model-value="currentBasis?.fromScratch ? 'none' : selectedBasis"

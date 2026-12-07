@@ -1,6 +1,7 @@
 import {
   bindConversationSubscription,
   bindEditorSubscription,
+  checkEditorSession,
   getConversationEvents,
   type AiConversationEvents,
   type AiConversationSession
@@ -70,8 +71,15 @@ export async function submitEditorExecution<T>(
   }
 }
 
+const recoveryLimit = 5 * 60_000
+const reconnectDelay = (elapsed: number) =>
+  elapsed < 10_000 ? 2000 : elapsed < 30_000 ? 5000 : elapsed < 60_000 ? 10_000 : 15_000
+
 // An editor owns a private subscription independently of each answer's delivery.
-export function createEditorConnection(changed?: (online: boolean, error?: unknown) => void) {
+export function createEditorConnection(
+  changed?: (online: boolean, error?: unknown) => void,
+  timedOut?: () => void
+) {
   let session: AiConversationSession | undefined
   let socket: ReturnType<typeof subscribeConversationSocket>
   let pending: Promise<boolean> | undefined
@@ -82,8 +90,19 @@ export function createEditorConnection(changed?: (online: boolean, error?: unkno
   let timer: number | undefined
   let closed = false
   let generation = 0
+  let offlineSince: number | undefined
+  let checkTimer: number | undefined
+  let checking: AbortController | undefined
+  let lastEvents = -Infinity
 
-  const drop = (error?: unknown, tokenRenewed = false) => {
+  const clearRecovery = () => {
+    offlineSince = undefined
+    window.clearTimeout(checkTimer)
+    checking?.abort()
+    checking = undefined
+    lastEvents = -Infinity
+  }
+  const detach = () => {
     generation++
     window.clearTimeout(timer)
     binding?.abort()
@@ -92,23 +111,68 @@ export function createEditorConnection(changed?: (online: boolean, error?: unkno
     socket = undefined
     finish?.(false)
     pending = undefined
-    if (!closed) {
-      // Let the shared socket finish detaching all editors before any of them subscribes again.
-      if (editorSessionFailure(error)) closed = true
-      else timer = window.setTimeout(connect, tokenRenewed ? 0 : 2000)
-      changed?.(false, error)
+  }
+  const close = () => {
+    closed = true
+    clearRecovery()
+    detach()
+  }
+  // Check wall time on wake and on replies too. Browsers can suspend all timers in a hidden tab.
+  const expired = () => {
+    if (offlineSince === undefined || Date.now() - offlineSince < recoveryLimit) return false
+    close()
+    timedOut?.()
+    return true
+  }
+  const check = (due: number) => {
+    if (offlineSince === undefined || expired()) return
+    const elapsed = Date.now() - offlineSince
+    if (elapsed < due) {
+      checkTimer = window.setTimeout(() => check(due), due - elapsed)
+      return
     }
+    // Schedule from the original loss, skipping missed checks after sleep. The last tick expires
+    // recovery even when an HTTP request or a WebSocket handshake is still pending.
+    const next = Math.min(recoveryLimit, (Math.floor(elapsed / 60_000) + 1) * 60_000)
+    checkTimer = window.setTimeout(() => check(next), next - elapsed)
+    checking?.abort()
+    const target = session
+    if (!target || Date.now() - lastEvents < 5000) return
+    const read = new AbortController()
+    checking = read
+    // A successful read confirms existence only. Only the editor binding can restore sending.
+    void checkEditorSession(target, read.signal).catch(error => {
+      if (!read.signal.aborted && session === target && editorSessionFailure(error)) drop(error)
+    })
+  }
+  const drop = (error?: unknown, tokenRenewed = false) => {
+    if (closed) return
+    if (editorSessionFailure(error)) close()
+    else {
+      if (expired()) return
+      detach()
+      if (offlineSince === undefined) {
+        offlineSince = Date.now()
+        checkTimer = window.setTimeout(() => check(5000), 5000)
+      }
+      // Let the shared socket detach all editors before any of them subscribes again.
+      const delay = tokenRenewed ? 0 : reconnectDelay(Date.now() - offlineSince)
+      timer = window.setTimeout(connect, delay)
+    }
+    changed?.(false, error)
   }
   const bind = async (target: AiConversationSession) => {
+    if (closed || expired()) return false
     session = target
     binding?.abort()
     subscription = undefined
-    if (!challenge || closed) return false
+    if (!challenge) return false
     const read = new AbortController()
     binding = read
     try {
       await bindEditorSubscription(target, challenge, read.signal)
-      if (read.signal.aborted) return false
+      if (read.signal.aborted || expired()) return false
+      clearRecovery()
       subscription = challenge
       finish?.(true)
       changed?.(true)
@@ -120,7 +184,7 @@ export function createEditorConnection(changed?: (online: boolean, error?: unkno
     }
   }
   function connect(): Promise<boolean> {
-    if (closed) return Promise.resolve(false)
+    if (closed || expired()) return Promise.resolve(false)
     if (pending) return pending
     const current = ++generation
     const ready = new Promise<boolean>(resolve => (finish = resolve))
@@ -129,7 +193,7 @@ export function createEditorConnection(changed?: (online: boolean, error?: unkno
     timer = window.setTimeout(drop, 10000)
     socket = subscribeConversationSocket(
       async body => {
-        if (current !== generation) return
+        if (current !== generation || expired()) return
         try {
           const frame = JSON.parse(body)
           if (frame.denied) return drop()
@@ -143,6 +207,8 @@ export function createEditorConnection(changed?: (online: boolean, error?: unkno
             await bind(session)
             return
           }
+          // The first handshake has no existing conversation to restore.
+          clearRecovery()
           finish?.(true)
           changed?.(true)
         } catch (error) {
@@ -160,16 +226,19 @@ export function createEditorConnection(changed?: (online: boolean, error?: unkno
   return {
     connect,
     bind,
+    wake() {
+      if (offlineSince !== undefined) void connect()
+    },
+    receivedEvents(id: string) {
+      if (offlineSince !== undefined && session?.sessionId === id) lastEvents = Date.now()
+    },
     rejected(key?: string) {
       if (key && key === subscription) drop()
     },
     get subscription() {
       return subscription
     },
-    close() {
-      closed = true
-      drop()
-    }
+    close
   }
 }
 
@@ -275,6 +344,7 @@ export function followConversationSocket(options: ConversationDelivery): Promise
 
 // Only a successful authenticated read confirms the state of a disconnected execution.
 interface ConversationRecovery extends ConversationDelivery {
+  canSubscribe: () => boolean
   modelDeadline?: number
   readFirst: boolean
   recovering: (value: boolean) => void
@@ -292,7 +362,7 @@ export async function followConversation(options: ConversationRecovery): Promise
         update(page)
       }
     })
-  if (!readFirst && (await socket())) return true
+  if (!readFirst && options.canSubscribe() && (await socket())) return true
   let disconnectedAt = Date.now()
   let nextSocket = disconnectedAt + 4000
   let delay = 500
@@ -325,7 +395,7 @@ export async function followConversation(options: ConversationRecovery): Promise
     if (page.status !== 'RUNNING') return true
     disconnectedAt = Date.now()
     delay = page.cursor > after ? 500 : Math.min(2000, delay * 2)
-    if (Date.now() >= nextSocket) {
+    if (Date.now() >= nextSocket && options.canSubscribe()) {
       if (await socket()) return true
       disconnectedAt = Date.now()
       nextSocket = disconnectedAt + 4000
