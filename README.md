@@ -113,3 +113,7 @@ DataEase V3 遵循 [FIT2CLOUD Open Source License](LICENSE) 开源协议，该�
 - 二次开发后的衍生作品必须遵守 GPL V3 的开源义务。
 
 如需商业授权，请联系 support@fit2cloud.com 。
+
+## Related MCP server
+
+- [Coinbase Spot Exchange Rates MCP](https://mcpstamp.com/free-servers/coinbase-spot-exchange-rates-mcp/) lets AI agents pull live spot prices and currency exchange rates without an API key.
