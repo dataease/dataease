@@ -77,6 +77,25 @@ export const buildUnnamedConditionName = (unnamedLabel: string, index = 0) => {
   return `${unnamedLabel}${index + 1}`
 }
 
+/** 只读解析展示名，不改动原对象（运行时标签兜底） */
+export const resolveConditionDisplayName = (
+  ele: ConditionNameSource | null | undefined,
+  index = 0,
+  unnamedLabel = '未命名',
+  extraFieldLists: Array<ConditionNameField[] | DatasetFieldBucket | null | undefined> = []
+) => {
+  if (!ele) return buildUnnamedConditionName(unnamedLabel, index)
+  if (!isPlaceholderConditionName(ele.name, unnamedLabel)) {
+    return (ele.name as string).trim()
+  }
+  const resolved = resolveFieldNameById(ele, extraFieldLists)
+  if (resolved) return resolved
+  if (typeof ele.name === 'string' && ele.name.trim()) {
+    return ele.name.trim()
+  }
+  return buildUnnamedConditionName(unnamedLabel, index)
+}
+
 /**
  * 清洗条件名：
  * - 自定义名称只做 trim
@@ -91,23 +110,6 @@ export const normalizeConditionName = (
   extraFieldLists: Array<ConditionNameField[] | DatasetFieldBucket | null | undefined> = []
 ) => {
   if (!ele) return ele
-
-  const placeholder = isPlaceholderConditionName(ele.name, unnamedLabel)
-  if (!placeholder) {
-    ele.name = (ele.name as string).trim()
-    return ele
-  }
-
-  const resolved = resolveFieldNameById(ele, extraFieldLists)
-  if (resolved) {
-    ele.name = resolved
-    return ele
-  }
-
-  if (ele.name == null || typeof ele.name !== 'string' || !ele.name.trim()) {
-    ele.name = buildUnnamedConditionName(unnamedLabel, index)
-  } else {
-    ele.name = ele.name.trim()
-  }
+  ele.name = resolveConditionDisplayName(ele, index, unnamedLabel, extraFieldLists)
   return ele
 }

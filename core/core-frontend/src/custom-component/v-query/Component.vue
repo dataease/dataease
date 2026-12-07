@@ -12,6 +12,7 @@ import QueryConditionConfiguration from './QueryConditionConfiguration.vue'
 import type { ComponentInfo } from '@/api/chart'
 import { getDynamicRange, getCustomTime } from '@/custom-component/v-query/time-format'
 import { getCustomRange } from '@/custom-component/v-query/time-format-dayjs'
+import { resolveConditionDisplayName } from '@/custom-component/v-query/condition-name-utils'
 import { infoFormat } from './options'
 import {
   onBeforeUnmount,
@@ -324,10 +325,21 @@ watch(
 const list = ref([])
 let oldList = []
 let isResetData = false
+/**
+ * 只读展示兜底：历史空名在查询条上不再显示空白。
+ * 不改写 propValue / 不记快照，落库仍走查询条件设置确认（#20176）。
+ */
+const getConditionDisplayName = (ele: any) => {
+  const index = Math.max(
+    0,
+    list.value.findIndex((item: any) => item?.id === ele?.id)
+  )
+  return resolveConditionDisplayName(ele, index, t('v_query.unnamed'))
+}
 watch(
   () => props.element.propValue,
   () => {
-    list.value = [...props.element.propValue]
+    list.value = [...(props.element.propValue || [])]
     if (isResetData) {
       isResetData = false
       return
@@ -993,11 +1005,11 @@ const autoStyle = computed(() => {
                   <el-tooltip
                     popper-class="label-wrapper-text_tooltip"
                     effect="dark"
-                    :content="ele.name"
+                    :content="getConditionDisplayName(ele)"
                     :show-arrow="false"
                     placement="top-start"
                   >
-                    {{ ele.name }}
+                    {{ getConditionDisplayName(ele) }}
                   </el-tooltip>
                 </div>
                 <span v-if="ele.required" class="required">*</span>
