@@ -32,6 +32,12 @@ import type {
   SpreadsheetVO
 } from '@/views/menu/spreadsheet/api/index'
 import UniverSheet from '@/views/menu/spreadsheet/components/UniverSheet.vue'
+import {
+  bindCopyDraft,
+  prepareCopy,
+  saveCopy,
+  type SpreadsheetCopyDraft
+} from '@/views/menu/spreadsheet/api/copy'
 import SpreadsheetToolbar from '@/views/menu/spreadsheet/components/SpreadsheetToolbar.vue'
 import SpreadsheetExcelImportDialog from '@/views/menu/spreadsheet/components/SpreadsheetExcelImportDialog.vue'
 import SpreadsheetExcelExport from '@/views/menu/spreadsheet/components/SpreadsheetExcelExport.vue'
@@ -97,12 +103,16 @@ const isEmbedded = appStore.getIsDataEaseBi || appStore.getIsIframe
 const session = reactive({
   id: router.currentRoute.value.query.id as string | undefined,
   mode: router.currentRoute.value.query.opt as string | undefined,
+  sourceId: router.currentRoute.value.query.sourceId as string | undefined,
   importId: router.currentRoute.value.query.importId as string | undefined,
   pid: router.currentRoute.value.query.pid as string | undefined
 })
 if (isEmbedded) {
-  session.id = embeddedStore.opt === 'create' ? '' : embeddedStore.resourceId
+  const copying = embeddedStore.opt === 'copy'
+  session.sourceId = copying ? embeddedStore.resourceId : undefined
+  session.id = copying || embeddedStore.opt === 'create' ? '' : embeddedStore.resourceId
   session.mode = session.id ? 'edit' : 'create'
+  if (copying) session.mode = 'copy'
   session.pid = embeddedStore.pid
 }
 
@@ -115,8 +125,13 @@ const routeMode = computed(() => {
 })
 const routeSheetId = computed(() => {
   if (isEmbedded) return session.id
+  if (routeMode.value === 'copy') return undefined
   return router.currentRoute.value.query.id as string | undefined
 })
+const routeSourceId = computed(() =>
+  isEmbedded ? session.sourceId : (router.currentRoute.value.query.sourceId as string | undefined)
+)
+let copyDraft: SpreadsheetCopyDraft | undefined
 const routePid = computed(() => {
   if (isEmbedded) return session.pid
   return router.currentRoute.value.query.pid as string | undefined
@@ -128,6 +143,7 @@ const sessionMatchesRoute = computed(
     isEmbedded ||
     (router.currentRoute.value.path === editorRoutePath &&
       session.id === routeSheetId.value &&
+      session.sourceId === routeSourceId.value &&
       session.importId === routeImportId.value &&
       session.mode === routeMode.value)
 )
@@ -152,6 +168,9 @@ const spreadsheetRemark = ref('')
 const spreadsheetVersion = ref(1)
 const spreadsheetName = ref(t('spreadsheet.new_spreadsheet'))
 const saving = ref(false)
+const fieldActions = ref(0)
+provide('spreadsheetFieldActions', fieldActions)
+const copyFieldBusy = computed(() => session.mode === 'copy' && fieldActions.value > 0)
 const publishing = ref(false)
 const recovering = ref(false)
 const mutating = computed(() => saving.value || publishing.value || recovering.value)
@@ -594,6 +613,11 @@ const persistSpreadsheet = async (
   if (!sessionAvailable.value || saving.value || recovering.value) {
     return undefined
   }
+  if (
+    session.mode === 'copy' &&
+    (!copyDraft || copyFieldBusy.value || datasetReplacementVisible.value)
+  )
+    return
   if (session.mode !== 'edit' && !session.id && !destination) {
     resourceGroupOptShow.value = true
     nextTick(() => {
@@ -622,7 +646,20 @@ const persistSpreadsheet = async (
       nodeType: 'sheet'
     }
 
-    const result = session.id ? await update(editor) : await create(editor)
+    let result: SpreadsheetVO
+    if (session.mode === 'copy' && copyDraft) {
+      result = await saveCopy(copyDraft, editor)
+      if (!isCurrentSession(revision)) return
+      bindCopyDraft(univerApiRef.value)
+      copyDraft = undefined
+      // 新标签页首存后，让原资源树按当前权限重新加载。
+      if (!isEmbedded)
+        window.opener?.postMessage(SPREADSHEET_EVENTS.COPY_SAVED, window.location.origin)
+    } else if (session.id) {
+      result = await update(editor)
+    } else {
+      result = await create(editor)
+    }
     if (!isCurrentSession(revision)) return undefined
 
     if (!silentSuccess) {
@@ -634,6 +671,7 @@ const persistSpreadsheet = async (
     session.id = String(result.id)
     session.pid = String(result.pid ?? 0)
     session.mode = 'edit'
+    session.sourceId = undefined
     session.importId = undefined
     spreadsheetStatus.value = result.status ?? SpreadsheetPublishStatus.Unpublished
     spreadsheetRemark.value = result.remark ?? spreadsheetRemark.value
@@ -746,6 +784,7 @@ const publishSavedSpreadsheet = async (id: string | number) => {
 
 const handlePublish = async () => {
   if (!sessionAvailable.value || mutating.value) return
+  if (session.mode === 'copy') return
   if (!session.id) {
     pendingPublish.value = true
     await persistSpreadsheet(undefined, true)
@@ -785,6 +824,11 @@ const resourceOptFinish = async (destination: SaveDestination) => {
     publishing.value = false
     pendingPublish.value = false
   }
+}
+
+const cancelSaveDialog = () => {
+  resourceGroupOptShow.value = false
+  pendingPublish.value = false
 }
 
 const handleRecoverPublished = async () => {
@@ -1003,6 +1047,7 @@ const handleClosePreview = () => {
 
 const handleUniverReady = () => {
   univerApiRef.value = univerSheetRef.value?.getUniverApi()
+  bindCopyDraft(univerApiRef.value, copyDraft)
   univerInstanceRef.value = univerSheetRef.value?.getUniverInstance()
   if (isEmbedded) {
     onInitReady({ resourceId: session.id })
@@ -1055,6 +1100,7 @@ const restoreCachedDraft = async (sheetId: string, revision: number) => {
 }
 
 const loadSpreadsheet = async () => {
+  copyDraft = undefined
   cacheRawDraftBeforeUnload()
   const revision = ++sessionRevision
   loadController?.abort()
@@ -1076,6 +1122,7 @@ const loadSpreadsheet = async () => {
   closePreviewOnFullscreenExit.value = false
   session.id = routeSheetId.value
   session.mode = routeMode.value
+  session.sourceId = routeSourceId.value
   session.importId = routeImportId.value
   session.pid = routePid.value
   if (editorRootRef.value && document.fullscreenElement === editorRootRef.value) {
@@ -1086,7 +1133,7 @@ const loadSpreadsheet = async () => {
   if (!isCurrentSession(revision)) return
 
   const sheetId = session.id
-  if (!sheetId) {
+  if (!sheetId && session.mode !== 'copy') {
     try {
       let draft: ExcelImportDraft | undefined
       if (isEmbedded) {
@@ -1124,10 +1171,17 @@ const loadSpreadsheet = async () => {
 
   try {
     // 带资源 ID 的页面必须加载编辑稿，不能把新建空白内容保存到已有资源。
-    if (session.mode !== 'edit') {
+    let spreadsheetInfo: SpreadsheetVO
+    if (session.mode === 'copy' && session.sourceId) {
+      const sourceId = session.sourceId
+      spreadsheetInfo = await prepareCopy(sourceId)
+      if (!isCurrentSession(revision)) return
+      copyDraft = { sourceId, draftId: String(spreadsheetInfo.id) }
+    } else if (session.mode === 'edit' && sheetId) {
+      spreadsheetInfo = await findEditById(sheetId, controller.signal)
+    } else {
       throw new Error('Invalid spreadsheet edit mode')
     }
-    const spreadsheetInfo = await findEditById(sheetId, controller.signal)
     if (!isCurrentSession(revision)) return
     if (!spreadsheetInfo) {
       throw new Error('Spreadsheet not found')
@@ -1146,7 +1200,7 @@ const loadSpreadsheet = async () => {
     spreadsheetVersion.value = spreadsheetInfo.version ?? 1
     updateSavedBaseline(serializeSheetData(workbookData.value), spreadsheetInfo.name)
 
-    await restoreCachedDraft(sheetId, revision)
+    if (sheetId) await restoreCachedDraft(sheetId, revision)
     if (!isCurrentSession(revision)) return
     loading.value = false
   } catch (e) {
@@ -1154,6 +1208,7 @@ const loadSpreadsheet = async () => {
     console.error(e)
     presentError(e, t('spreadsheet.load_error'))
     loading.value = true
+    if (session.mode === 'copy') await handleBack()
   }
 }
 
@@ -1161,6 +1216,7 @@ if (!isEmbedded) {
   onBeforeRouteUpdate((to, from) => {
     if (
       to.query.id === from.query.id &&
+      to.query.sourceId === from.query.sourceId &&
       to.query.opt === from.query.opt &&
       to.query.importId === from.query.importId
     )
@@ -1169,6 +1225,7 @@ if (!isEmbedded) {
     if (
       !loading.value &&
       to.query.id === session.id &&
+      to.query.sourceId === session.sourceId &&
       to.query.opt === session.mode &&
       to.query.importId === session.importId
     )
@@ -1176,7 +1233,7 @@ if (!isEmbedded) {
     return confirmLeave()
   })
   onBeforeRouteLeave(() => discardAndLeave || confirmLeave())
-  watch([routeSheetId, routeMode, routeImportId], () => {
+  watch([routeSheetId, routeMode, routeImportId, routeSourceId], () => {
     if (router.currentRoute.value.path !== editorRoutePath) return
     if (!loading.value && sessionMatchesRoute.value) return
     void loadSpreadsheet()
@@ -1208,7 +1265,7 @@ onBeforeUnmount(() => {
     ref="editorRootRef"
     class="spreadsheet-editor"
     :class="{ embedded: isEmbedded }"
-    v-loading="loading || openingOuterParams"
+    v-loading="loading || openingOuterParams || (session.mode === 'copy' && saving)"
   >
     <SpreadsheetToolbar
       :key="sessionRevision"
@@ -1216,7 +1273,8 @@ onBeforeUnmount(() => {
       :saving="saving"
       :publishing="publishing"
       :recovering="recovering"
-      :disabled="!sessionAvailable || openingOuterParams || outerParamsVisible"
+      :publish-disabled="session.mode === 'copy'"
+      :disabled="!sessionAvailable || openingOuterParams || outerParamsVisible || copyFieldBusy"
       :status="spreadsheetStatus"
       @back="handleBack"
       @save="handleSave"
@@ -1279,8 +1337,10 @@ onBeforeUnmount(() => {
     <SpreadsheetResourceGroupOpt
       v-if="resourceGroupOptShow"
       ref="resourceGroupOpt"
+      :draft-id="copyDraft?.draftId"
+      :saving="saving"
       @finish="resourceOptFinish"
-      @cancel="pendingPublish = false"
+      @cancel="cancelSaveDialog"
     />
     <SpreadsheetOuterParamsDialog
       v-if="outerParamsVisible && session.id"
