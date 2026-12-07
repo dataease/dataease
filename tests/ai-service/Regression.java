@@ -65,7 +65,6 @@ public class Regression {
     static void initializeMessages() {
         var config = new DeI18nMessageConfig();
         ReflectionTestUtils.setField(config, "messageBaseName", "i18n/core");
-        ReflectionTestUtils.setField(config, "messageEncoding", "UTF-8");
         var source = config.messageSource();
         new Translator().setMessageSource(source);
         new DynamicI18nUtils().setMessageSource(source);

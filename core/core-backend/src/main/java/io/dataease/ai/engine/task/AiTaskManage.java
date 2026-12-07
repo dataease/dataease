@@ -12,19 +12,14 @@ import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.security.identity.AiIdentityScope;
 import io.dataease.ai.support.AiErrors;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.api.ai.config.AiConfigDtos;
 import io.dataease.api.ai.runtime.*;
 import io.dataease.api.ai.conversation.AiConversationDtos.Tool;
 import io.dataease.api.ai.conversation.AiConversationDtos.Result;
-import io.dataease.i18n.Translator;
 import jakarta.annotation.PreDestroy;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
-import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -48,7 +43,6 @@ import java.util.stream.Collectors;
 @Component
 public class AiTaskManage implements AiToolConversationFeature {
     public static final long DELIVERY_MILLIS = TimeUnit.DAYS.toMillis(7);
-    private static final String EDITOR_LANGUAGE_TAG = "editorLanguageTag";
     private static final long NODE_LEASE_MILLIS = 15000;
     private static final long IDLE_POLL_MILLIS = 1500;
     private static final long ACTIVE_POLL_MILLIS = 250;
@@ -71,12 +65,10 @@ public class AiTaskManage implements AiToolConversationFeature {
     private long nextMaintenance;
     private final Map<Long, Run> running = new ConcurrentHashMap<>();
     private record Work(Long taskId, Long attemptId, String nodeId, String fence, AiAccess.Identity owner, Submit input,
-                        AiConversationScene.Context context, Locale editorLocale, long deadline,
-                        AiAuditManage.TaskAttempt businessAudit) { }
+                        AiConversationScene.Context context, long deadline, AiAuditManage.TaskAttempt businessAudit) { }
     private static final class Run {
         final Work work;
         volatile AiRuntimeManage.StreamHandle stream;
-        AiConversationScene.ToolExecution editorTurn;
         final StringBuilder text = new StringBuilder();
         final List<AiToolProtocol.Message> transcript = new ArrayList<>();
         final List<Tool> tools = new ArrayList<>();
@@ -114,7 +106,6 @@ public class AiTaskManage implements AiToolConversationFeature {
     }
 
     private record BusinessFailure(String summary, String stackTrace) { }
-    private record ControlledEditorTaskResult(Result controlledEditorResult) { }
     public record BusinessStatus(String id, String status, String summary, String errorCode, String stackTrace) { }
 
     public BusinessStatus submitBusiness(String code, String resourceId, List<String> tables) {
@@ -184,9 +175,7 @@ public class AiTaskManage implements AiToolConversationFeature {
         String legacy = encode(new LegacyInput(null, request.capability(), request.scene(), request.resourceId(), request.editorId(), request.sql(), request.text()));
         String normalized = request.origin() == null ? legacy : legacy + encode(request.origin());
         String fingerprint = hash(request.selectedTables() == null || request.selectedTables().isEmpty() ? normalized : normalized + encode(request.selectedTables()));
-        var savedRequest = new Submit(null, request.capability(), request.scene(), request.resourceId(), request.editorId(),
-                request.sql(), request.text(), request.origin(), request.selectedTables());
-        String input = encodeInput(savedRequest, scene.controlledEditorOutput() ? LocaleContextHolder.getLocale() : null);
+        String input = encode(new Submit(null, request.capability(), request.scene(), request.resourceId(), request.editorId(), request.sql(), request.text(), request.origin(), request.selectedTables()));
         var existing = bySubmission(submission);
         if (existing != null) return repeated(existing, fingerprint, owner);
         var context = authorized(owner, () -> {
@@ -487,26 +476,11 @@ public class AiTaskManage implements AiToolConversationFeature {
         var input = input(task); var context = context(task);
         var projection = new Task(task.getId(), attempt.getId(), attempt.getAttemptNumber(), attempt.getStatus(), input.scene(), context.resourceId(), context.resourceName(),
                 task.getCreatedAt(), attempt.getStartedAt(), attempt.getFinishedAt(), attempt.getErrorCode(), attempt.getModelId(), attempt.getModelRevision(), attempt.getModelIdentifier(),
-                deliveredResult(task, scene(input.scene()), context, input, attempt.getResultJson()),
+                attempt.getResultJson() == null ? null : decode(attempt.getResultJson(), io.dataease.api.ai.conversation.AiConversationDtos.Result.class),
                 attempt.getExecutionId(), attempt.getSourceAttemptId(), retryEligible(attempt),
                 attempt.getRecoveryJson() == null ? null : decode(attempt.getRecoveryJson(), RecoverySnapshot.class).progress());
         deliverable(attempt); return projection;
     }
-    private Result deliveredResult(CoreAiTask task, AiConversationScene scene, AiConversationScene.Context context, Submit input, String stored) {
-        if (stored == null || !scene.controlledEditorOutput()) return stored == null ? null : decode(stored, Result.class);
-        try {
-            var payload = json.readTree(stored).path("controlledEditorResult");
-            if (payload.isObject()) return json.treeToValue(payload, Result.class);
-        } catch (JsonProcessingException invalid) {
-            throw AiErrors.error("scope_changed");
-        }
-        // Earlier workers did not certify persisted results from the formal SQL scene.
-        String draft = AiPromptFingerprint.of(new Prompt(Objects.toString(input.sql(), "")));
-        Locale locale = editorLocale(task, LocaleContextHolder.getLocale());
-        return new Result("EXPLANATION", Translator.getForLocale(locale, "i18n_ai_task_editor_result_unavailable"), null,
-                context.resourceId(), context.resourceName(), context.revision(), input.editorId(), draft);
-    }
-
     private void deliverable(CoreAiTaskAttempt attempt) {
         if (attempt == null || !Set.of("QUEUED", "RUNNING").contains(attempt.getStatus())
                 && (attempt.getFinishedAt() == null || attempt.getDeliveryPurgedAt() != null || System.currentTimeMillis() >= expires(attempt)))
@@ -527,28 +501,7 @@ public class AiTaskManage implements AiToolConversationFeature {
         var owner = access.capture(); runtime.getObject().verifyUsage(owner); return owner;
     }
     private <T> T authorized(AiAccess.Identity owner, java.util.function.Supplier<T> operation) { return new AiIdentityScope(access).call(owner, operation); }
-    private String encodeInput(Submit input, Locale locale) {
-        if (locale == null) return encode(input);
-        ObjectNode saved = json.valueToTree(input);
-        saved.put(EDITOR_LANGUAGE_TAG, locale.toLanguageTag());
-        return encode(saved);
-    }
-    private Submit input(CoreAiTask task) {
-        try {
-            return json.readerFor(Submit.class).without(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-                    .readValue(task.getInputJson());
-        } catch (JsonProcessingException invalid) {
-            throw AiErrors.error("scope_changed");
-        }
-    }
-    private Locale editorLocale(CoreAiTask task, Locale fallback) {
-        try {
-            var tag = json.readTree(task.getInputJson()).path(EDITOR_LANGUAGE_TAG);
-            return tag.isTextual() ? Locale.forLanguageTag(tag.textValue()) : fallback;
-        } catch (JsonProcessingException invalid) {
-            throw AiErrors.error("scope_changed");
-        }
-    }
+    private Submit input(CoreAiTask task) { return decode(task.getInputJson(), Submit.class); }
     private AiConversationScene.Context context(CoreAiTask task) { return decode(task.getContextJson(), AiConversationScene.Context.class); }
     private AiConversationScene scene(String code) { var scene = scenes.get(code); if (scene == null) throw AiErrors.error("unsupported"); return scene; }
     private boolean key(String value) { return value != null && value.matches("[A-Za-z0-9_-]{1,100}"); }
@@ -776,18 +729,14 @@ public class AiTaskManage implements AiToolConversationFeature {
             var attempt = em.find(CoreAiTaskAttempt.class, id); var task = em.find(CoreAiTask.class, attempt.getTaskId());
             var input = input(task);
             AiAuditManage.TaskAttempt businessAudit = null;
-            var scene = scenes.get(input.scene());
-            if (scene instanceof AiBusinessTaskScene) {
+            if (scenes.get(input.scene()) instanceof AiBusinessTaskScene) {
                 var link = new AiExecutionLink(task.getId().toString(), id.toString(), attempt.getAttemptNumber(),
                         attempt.getSourceAttemptId() == null ? null : attempt.getSourceAttemptId().toString());
                 String executionId = UUID.randomUUID().toString();
                 attempt.setExecutionId(executionId);
                 businessAudit = new AiAuditManage.TaskAttempt(executionId, link, now, deadline);
             }
-            Locale locale = scene != null && scene.controlledEditorOutput()
-                    ? editorLocale(task, Locale.SIMPLIFIED_CHINESE) : null;
-            return new Work(task.getId(), id, lease, fence, decode(task.getOwnerJson(), AiAccess.Identity.class), input,
-                    context(task), locale, deadline, businessAudit);
+            return new Work(task.getId(), id, lease, fence, decode(task.getOwnerJson(), AiAccess.Identity.class), input, context(task), deadline, businessAudit);
         });
     }
     private void maintainWaiting() {
@@ -838,10 +787,6 @@ public class AiTaskManage implements AiToolConversationFeature {
         var acceptedPolicy = attemptIdentity.getRecoveryJson() == null ? null : decode(attemptIdentity.getRecoveryJson(), RecoverySnapshot.class);
         if (acceptedPolicy != null && acceptedPolicy.maxModelRequests() != null) {
             run.maxModelRequests = acceptedPolicy.maxModelRequests();
-        }
-        if (scene.controlledEditorOutput()) {
-            var context = scene.restoreTaskContext(work.context(), work.input().sql());
-            run.editorTurn = scene.beginTurn(context, work.input().text());
         }
         var definitions = scene.tools(work.context());
         String draft = AiPromptFingerprint.of(new Prompt(Objects.toString(work.input().sql(), "")));
@@ -954,9 +899,7 @@ public class AiTaskManage implements AiToolConversationFeature {
             run.ids.add(call.id());
             java.util.function.Supplier<String> execute = () -> authorized(run.work.owner(), () -> {
                 check(run); stream.verifyStep();
-                String value = run.editorTurn == null
-                        ? scene.execute(run.work.context(), call.name(), arguments, () -> progress(run), stream.deadline())
-                        : run.editorTurn.execute(call.name(), arguments, () -> progress(run), stream.deadline());
+                String value = scene.execute(run.work.context(), call.name(), arguments, () -> progress(run), stream.deadline());
                 check(run); stream.verifyStep(); return value;
             });
             if (definition.retrySafety() == AiToolProtocol.RetrySafety.UNKNOWN) {
@@ -983,13 +926,9 @@ public class AiTaskManage implements AiToolConversationFeature {
             check(run); run.stream.verifyDelivery();
             if (!requireCandidate && run.text.toString().isBlank()) throw AiErrors.error("response_invalid");
             var scene = scene(run.work.input().scene());
-            boolean controlled = scene.controlledEditorOutput();
-            Result result = scene.result(run.work.context(), controlled ? "" : run.text.toString(),
-                    run.tools, run.work.input().editorId(), draft);
+            Result result = scene.result(run.work.context(), run.text.toString(), run.tools, run.work.input().editorId(), draft);
             if (requireCandidate && !scene.applicable(result)) { fail(run, "step_limit"); return; }
-            if (controlled) result = result.asCandidate(null,
-                    scene.editorAnswer(run.work.context(), run.work.input().text(), scene.applicable(result), run.tools, run.work.editorLocale()));
-            String encoded = encode(controlled ? new ControlledEditorTaskResult(result) : result);
+            String encoded = encode(result);
             if (encoded.getBytes(StandardCharsets.UTF_8).length > 1048576) throw AiErrors.error("output_limit");
             terminal(run, "COMPLETED", null, encoded);
         } catch (RuntimeException failure) { fail(run, failure); }
@@ -1038,8 +977,7 @@ public class AiTaskManage implements AiToolConversationFeature {
                 if (!"RUNNING".equals(attempt.getStatus()) || !Objects.equals(attempt.getFence(), run.work.fence()) || !run.work.nodeId().equals(attempt.getNodeId())) return;
                 live(attempt);
                 String savedResult = result;
-                if (result != null && scene(run.work.input().scene()) instanceof AiBusinessTaskScene
-                        && "BUSINESS_FAILURE".equals(decode(result, Result.class).type())) {
+                if (result != null && "BUSINESS_FAILURE".equals(decode(result, Result.class).type())) {
                     var failure = decode(result, Result.class);
                     String summary = attempt.getResultJson() == null ? null : decode(attempt.getResultJson(), Result.class).text();
                     savedResult = encode(new Result("BUSINESS_FAILURE", encode(new BusinessFailure(summary, failure.text())),

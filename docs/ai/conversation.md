@@ -212,8 +212,6 @@ sequenceDiagram
 
 图中的 `propose_sql` 属于正式编辑器的 `dataset-sql` 场景。`NOT_RUN` 表示建议已通过单条只读规则、当前执行方言的静态检查、本轮物理引用和输出范围核对，可以应用到草稿。出现未核对、无法解析或歧义的引用时返回 `INVALID`。更改已有输出或无法从作者要求可靠判断新查询输出时，作者确认列名及来源字段后，服务端在相同数据源版本、执行模式和草稿下复核待确认的输出。作者点击「运行」时才会执行预览。通用 `sql` 场景注册了另一个同名工具，使用静态校验器的 `PASS` 作为可应用条件。[建议核对](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlProposal.java) · [依据提取](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlEvidence.java) · [通用 SQL 工具定义](../../core/core-backend/src/main/java/io/dataease/ai/tool/sql/AiSqlTools.java)
 
-后台旧任务结果沿用原有保留期限。若其 SQL 建议缺少服务端已核对的结果标记，历史任务提示结果不可用。作者可重新提问，使用当前草稿和数据源重新核对。
-
 ## 数据集计算字段助手
 
 作者新建或编辑数据集计算字段时，计算字段抽屉与 SQL 编辑器均按 `/ai/availability` 的结果显示助手入口。提问时服务端检查数据源读取权限、已有数据集的管理权限或新建数据集的目标目录权限。自动校验按实际执行方言选择公式语法，画布须由物理表或自定义 SQL 节点组成一棵关联树。取月份和转换 Unix 时间戳时，计算字段场景通过 `read_dialect_guide` 读取与 SQL 编辑器共用的日期专题。方言未适配或画布未就绪时，助手提示原因，作者可以继续编辑并使用“校验”按钮。
