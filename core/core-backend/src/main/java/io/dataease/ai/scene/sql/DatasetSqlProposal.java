@@ -88,7 +88,7 @@ final class DatasetSqlProposal {
             var physical = new net.sf.jsqlparser.util.TablesNamesFinder() {
                 @Override protected String extractTableName(Table table) {
                     String qualified = super.extractTableName(table);
-                    var parts = identifiers.parts(table);
+                    var parts = identifiers.draftParts(table);
                     if (!parts.isEmpty()) names.put(qualified, parts.getLast());
                     return qualified;
                 }

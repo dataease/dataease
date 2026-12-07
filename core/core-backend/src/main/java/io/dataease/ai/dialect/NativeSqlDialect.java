@@ -6,7 +6,7 @@ import net.sf.jsqlparser.statement.select.Select;
 import java.util.Map;
 import java.util.Set;
 
-/** Detects known incompatibilities in the editors' supported SQL shapes. */
+/** Detects known incompatibilities in supported dataset SQL statement shapes. */
 public final class NativeSqlDialect {
     private static final Set<String> MYSQL_INCOMPATIBLE_FUNCTIONS = Set.of(
             "ADD_MONTHS", "DATEADD", "DATENAME", "DATEPART", "DATE_TRUNC", "NVL", "NVL2", "TO_CHAR", "TO_DATE", "TO_TIMESTAMP");
@@ -21,11 +21,13 @@ public final class NativeSqlDialect {
     private static final Set<String> NO_TOP = Set.of("oracle", "pg", "mysql", "tidb");
     private static final Set<String> NO_LIMIT = Set.of("oracle", "sqlserver");
     private static final Set<String> NO_DISTINCT_ON = Set.of("mysql", "tidb", "oracle", "sqlserver");
+    private static final Set<String> CONDITIONAL_FUNCTIONS = Set.of("IF", "IFNULL", "NVL", "NVL2");
 
     private NativeSqlDialect() { }
 
-    static boolean rejectsFunction(String adapter, String function) {
-        return adapter != null && INCOMPATIBLE_FUNCTIONS.getOrDefault(adapter, Set.of()).contains(function);
+    static boolean rejectsFunction(String adapter, String function, boolean customDates) {
+        return adapter != null && (!customDates || CONDITIONAL_FUNCTIONS.contains(function))
+                && INCOMPATIBLE_FUNCTIONS.getOrDefault(adapter, Set.of()).contains(function);
     }
 
     public static boolean rejectsSelect(String adapter, Select select) {

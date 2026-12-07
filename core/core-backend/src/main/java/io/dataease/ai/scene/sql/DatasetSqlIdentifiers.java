@@ -1,5 +1,6 @@
 package io.dataease.ai.scene.sql;
 
+import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration.DatasourceType;
 import net.sf.jsqlparser.schema.Table;
 
@@ -15,9 +16,24 @@ record DatasetSqlIdentifiers(String engine, char open, char close, CaseFold fold
     private static final Pattern SQL_LITERAL = Pattern.compile(
             "\\$(?:f2cde)?\\[[^\\[\\]\\r\\n]+]|'(?:[^']|'')*+'|\"(?:[^\"]|\"\")*+\"|"
                     + "`(?:[^`]|``)*+`|\\[(?:[^\\]]|\\]\\])*+\\]|--[^\\r\\n]*|/\\*");
-    private enum CaseFold { UPPER, LOWER, NONE }
+    private enum CaseFold { UPPER, LOWER, NONE, UNKNOWN }
 
-    static DatasetSqlIdentifiers forDialect(String adapter, boolean cross, String sourceType) {
+    static DatasetSqlIdentifiers forDialect(AiQueryDialect.Dialect dialect, boolean cross, String sourceType) {
+        var adapter = dialect.adapter();
+        var base = forAdapter(adapter, cross, sourceType);
+        if (cross || !dialect.canGenerateDraft()) return base;
+        var delimiters = dialect.pluginIdentifierDelimiters();
+        if (delimiters == null) return dialect.overridesIdentifiers() ? null : base;
+        char open = delimiters.prefix().charAt(0);
+        char close = delimiters.suffix().charAt(0);
+        if (base != null && base.open() == open && base.close() == close && !dialect.overridesIdentifiers()) return base;
+        // A base of Calcite still validates syntax with its fixed Lex.JAVA quote style.
+        if ("calcite".equals(adapter) && (open != '`' || close != '`')) return null;
+        return new DatasetSqlIdentifiers(adapter == null ? AiQueryDialect.INDEPENDENT_PLUGIN : adapter,
+                open, close, CaseFold.UNKNOWN, true, false, false);
+    }
+
+    private static DatasetSqlIdentifiers forAdapter(String adapter, boolean cross, String sourceType) {
         if (adapter == null) return null;
         if ("calcite".equals(adapter)) return new DatasetSqlIdentifiers(adapter, '`', '`', CaseFold.NONE, true, cross, false);
         if ("dm".equals(adapter)) return new DatasetSqlIdentifiers(adapter, '"', '"', CaseFold.UPPER, false, cross, false);
@@ -37,17 +53,26 @@ record DatasetSqlIdentifiers(String engine, char open, char close, CaseFold fold
                 "pg".equals(sourceType) || "gaussdb".equals(sourceType) || "kingbase".equals(sourceType));
     }
 
+    boolean requiresQuoting() {
+        return fold == CaseFold.UNKNOWN;
+    }
+
     String name(String raw) {
+        return name(raw, fold);
+    }
+
+    private String name(String raw, CaseFold caseFold) {
         if (raw == null || raw.isBlank()) throw DatasetSqlProposal.reject("identifier");
         char first = raw.charAt(0);
         String name;
         if (first == '"' && raw.length() > 2 && raw.charAt(raw.length() - 1) == '"') {
             name = raw.substring(1, raw.length() - 1).replace("\"\"", "\"");
         } else if (raw.matches("[\\p{L}_][\\p{L}\\p{N}_$#]*")) {
-            name = switch (fold) {
+            name = switch (caseFold) {
                 case UPPER -> raw.toUpperCase(Locale.ROOT);
                 case LOWER -> raw.toLowerCase(Locale.ROOT);
                 case NONE -> raw;
+                case UNKNOWN -> throw DatasetSqlProposal.reject("identifier");
             };
         } else {
             throw DatasetSqlProposal.reject("identifier");
@@ -60,10 +85,19 @@ record DatasetSqlIdentifiers(String engine, char open, char close, CaseFold fold
     }
 
     List<String> parts(Table table) {
+        return parts(table, fold);
+    }
+
+    /** A prior draft's bare spelling may nominate a catalog lookup without proving its SQL binding. */
+    List<String> draftParts(Table table) {
+        return parts(table, requiresQuoting() ? CaseFold.NONE : fold);
+    }
+
+    private List<String> parts(Table table, CaseFold caseFold) {
         if (table == null || table.getNameParts().isEmpty()) return List.of();
         // JSqlParser stores the physical name first, then the qualifiers in reverse order.
         var parts = new ArrayList<String>();
-        for (var raw : table.getNameParts().reversed()) parts.add(name(raw));
+        for (var raw : table.getNameParts().reversed()) parts.add(name(raw, caseFold));
         return parts;
     }
 
