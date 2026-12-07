@@ -27,10 +27,9 @@ test('resolveFieldNameById prefers dataset fields matched by id, not stale field
   }
   assert.equal(resolveFieldNameById(ele), '字段B')
   assert.equal(
-    resolveFieldNameById(
-      { field: { id: 'f3', name: '旧字段名' }, dataset: { fields: [] } },
-      [{ dimensionList: [{ id: 'f3', name: '维度C' }] }]
-    ),
+    resolveFieldNameById({ field: { id: 'f3', name: '旧字段名' }, dataset: { fields: [] } }, [
+      { dimensionList: [{ id: 'f3', name: '维度C' }] }
+    ]),
     '维度C'
   )
   assert.equal(resolveFieldNameById({ field: { id: 'missing', name: '旧字段名' } }), '')
