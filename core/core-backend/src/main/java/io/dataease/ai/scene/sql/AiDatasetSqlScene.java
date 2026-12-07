@@ -130,7 +130,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             if (context.resourceId().isBlank()) throw AiErrors.error("unsupported");
             var source = metadata.authorize(authorizedScope);
             var dialect = authorizedDialect(dialects, source, authorizedScope);
-            var identifiers = DatasetSqlIdentifiers.forDialect(dialect.adapter(), scope.isCross(), source.type());
+            var identifiers = DatasetSqlIdentifiers.forDialect(dialect, scope.isCross(), source.type());
             if (!dialect.canGenerateDraft() || identifiers == null)
                 return AiToolProtocol.result(DatasetSqlGuide.unsupported(dialect));
             var verdict = DatasetSqlProposal.verify(arguments.get("sql"), identifiers, dialect, authorizedScope, active, deadline);
@@ -163,7 +163,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             if (!references.isEmpty() && references.stream().allMatch(arguments::containsKey)) {
                 var source = metadata.authorize(scope);
                 var dialect = authorizedDialect(dialects, source, scope);
-                var identifiers = DatasetSqlIdentifiers.forDialect(dialect.adapter(), scope.isCross(), source.type());
+                var identifiers = DatasetSqlIdentifiers.forDialect(dialect, scope.isCross(), source.type());
                 for (var parameter : references) if (!tables.includes(arguments.get(parameter), identifiers, deadline))
                     return AiToolProtocol.result(DatasetSqlProposal.rejected("table_outside_task"));
             }
@@ -257,12 +257,15 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         var dialect = dialects.withVersion(execution, version);
         String connector = isCross || DatasourceConfiguration.usesDeEngine(source.type())
                 ? dialects.connectorName(source.type()) : dialect.displayName();
-        var names = DatasetSqlIdentifiers.forDialect(dialect.adapter(), isCross, source.type());
+        var names = DatasetSqlIdentifiers.forDialect(dialect, isCross, source.type());
         var context = new java.util.LinkedHashMap<String, Object>(Map.of(
                 "resourceName", Objects.toString(source.name(), ""), "sourceConnector", connector,
                 "executionDialect", dialect.displayName(), "dialectReferenceAvailable", dialect.supported(),
                 "sqlGenerationSupported", dialect.canGenerateDraft() && names != null, "sqlBasis", sql));
-        if (names != null) context.put("physicalIdentifierExample", names.quote("Physical.Name"));
+        if (names != null) {
+            context.put("physicalIdentifierExample", names.quote("Physical.Name"));
+            if (names.requiresQuoting()) context.put("physicalIdentifiersRequireQuoting", true);
+        }
         String guidance = AiDatasourceTools.addEditorDatabaseVersion(context, execution.type(), version);
         String instruction = INSTRUCTION + guidance + "\n" + JsonUtil.toJSONString(context);
         String revision = variableDialect(source.type(), isCross) ? source.revision() + ":" + execution.fingerprint(dialect) : source.revision();

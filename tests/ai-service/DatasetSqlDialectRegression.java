@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.ai.engine.conversation.AiConversationScene.Context;
 import io.dataease.ai.engine.conversation.AiConversationScene.HistoricalFields;
 import io.dataease.ai.engine.conversation.AiConversationScene.HistoricalStep;
+import io.dataease.ai.engine.conversation.AiConversationScene.ToolExecution;
 import io.dataease.ai.scene.sql.AiDatasetSqlScene;
 import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.support.AiErrors;
@@ -127,7 +128,7 @@ public final class DatasetSqlDialectRegression {
         if (!postgres.path("identifiers").asText().contains("\"OrderDate\"")
                 || !pgExample.contains("SELECT " + pgMonth) || !pgExample.contains("GROUP BY " + pgMonth))
             throw new AssertionError("PostgreSQL needs quoted identifiers and the same calendar month in SELECT and GROUP BY: " + postgres);
-        checkNativeProposals(source, dialects, connector, scene);
+        checkNativeProposals(connector, scene);
         checkNativeEditorTopics(source, dialects, connector, scene);
         var nativeGuides = new java.util.EnumMap<DatasourceType, JsonNode>(DatasourceType.class);
         nativeGuides.put(DatasourceType.mysql, mysql);
@@ -154,6 +155,7 @@ public final class DatasetSqlDialectRegression {
             checkBinding(scene, false, imported.getName(), DatasourceType.mysql.getName(), mysql);
         }
 
+        pluginReferences(source, engine, connector, authorized, mysql, calcite);
         connector.set("unregistered_mysql");
         checkBinding(scene, false, "Unspecified plugin dialect", "Unspecified plugin dialect", null);
         connector.set(plugin.getType());
@@ -178,47 +180,29 @@ public final class DatasetSqlDialectRegression {
             if (!"scope_changed".equals(changed.safeCode())) throw changed;
         }
         checkBinding(scene, true, plugin.getName(), "Apache Calcite", calcite);
-        pluginReferences(source, engine, connector, authorized, mysql, calcite);
     }
 
-    private static void checkNativeProposals(AiDatasourceTools metadata, AiQueryDialect dialects,
-                                             AtomicReference<String> source, AiDatasetSqlScene scene) throws Exception {
-        var fixture = new CalcFieldRegression();
-        var formulaScene = fixture.scene(metadata, dialects);
-        try {
-            for (String type : List.of("mysql", "pg")) {
-                boolean postgres = "pg".equals(type);
-                source.set(type);
-                fixture.connector = type;
-                var turn = scene.beginTurn(scene.resolve("11", ""), "Show created_at in orders");
-                turn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
-                var cases = Map.of(
-                        "SELECT DATE_FORMAT(created_at, '%Y-%m') AS month_key FROM orders", postgres ? "native_syntax" : "NOT_RUN",
-                        "SELECT TO_CHAR(created_at, 'YYYY-MM') AS month_key FROM orders", postgres ? "NOT_RUN" : "native_syntax",
-                        "SELECT DISTINCT ON (created_at) created_at FROM orders ORDER BY created_at", postgres ? "NOT_RUN" : "native_syntax");
-                for (var entry : cases.entrySet()) {
-                    var payload = turn.execute("propose_sql", Map.of("sql", entry.getKey()), () -> {}, Long.MAX_VALUE);
-                    var verdict = JSON.readTree(payload);
-                    String outcome = verdict.path("code").asText(verdict.path("status").asText());
-                    if (!entry.getValue().equals(outcome)) throw new AssertionError(type + " " + entry.getKey() + ": " + verdict);
-                }
-
-                var context = formulaScene.resolve(JSON.readValue(CalcFieldRegression.opening(), AiConversationDtos.Open.class));
-                var formula = Map.of("expression", "DATE_FORMAT([Price], '%Y')", "name", "Formatted year",
-                        "groupType", "d", "deType", "0");
-                String payload = formulaScene.beginTurn(context).execute("propose_calc_field", formula, () -> {}, Long.MAX_VALUE);
+    private static void checkNativeProposals(AtomicReference<String> source, AiDatasetSqlScene scene) throws Exception {
+        for (String type : List.of("mysql", "pg")) {
+            boolean postgres = "pg".equals(type);
+            source.set(type);
+            var turn = scene.beginTurn(scene.resolve("11", ""), "Show created_at in orders");
+            turn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
+            var cases = Map.of(
+                    "SELECT DATE_FORMAT(created_at, '%Y-%m') AS month_key FROM orders", postgres ? "native_syntax" : "NOT_RUN",
+                    "SELECT TO_CHAR(created_at, 'YYYY-MM') AS month_key FROM orders", postgres ? "NOT_RUN" : "native_syntax",
+                    "SELECT DISTINCT ON (created_at) created_at FROM orders ORDER BY created_at", postgres ? "NOT_RUN" : "native_syntax");
+            for (var entry : cases.entrySet()) {
+                var payload = turn.execute("propose_sql", Map.of("sql", entry.getKey()), () -> {}, Long.MAX_VALUE);
                 var verdict = JSON.readTree(payload);
-                String expected = postgres ? "INVALID" : "MANUAL_VALIDATION_REQUIRED";
-                var tool = new AiConversationDtos.Tool("offer", "propose_calc_field", "SUCCEEDED", formula, payload);
-                var candidate = formulaScene.result(context, "", List.of(tool), "node", "draft");
-                if (!expected.equals(verdict.path("status").asText()) || formulaScene.applicable(candidate) == postgres
-                        || fixture.previews.get() != 0)
-                    throw new AssertionError(type + " formula dialect check: " + verdict);
+                String outcome = verdict.path("code").asText(verdict.path("status").asText());
+                if (!entry.getValue().equals(outcome)) throw new AssertionError(type + " " + entry.getKey() + ": " + verdict);
             }
-            System.out.println("PASS SQL and formula proposals respect PostgreSQL and MySQL syntax");
-        } finally {
-            formulaScene.close();
         }
+        var plugin = new AiQueryDialect.Dialect("Warehouse", "pg", null, "MONTH(created_at) returns the month number.");
+        if (plugin.rejectsFunction("MONTH") || !plugin.rejectsFunction("IFNULL"))
+            throw new AssertionError("A plugin date reference may override date checks but must preserve unrelated SQL checks");
+        System.out.println("PASS SQL proposals respect PostgreSQL and MySQL syntax and retain non-date checks with a plugin date reference");
     }
 
     private static void checkNativeEditorTopics(AiDatasourceTools metadata, AiQueryDialect dialects,
@@ -288,8 +272,10 @@ public final class DatasetSqlDialectRegression {
         String identifiers = "Quote physical names with backticks, for example `OrderDate`.";
         String date = "Group by YEAR(date_column), MONTH(date_column). MONTH(date_column) returns 1 to 12.";
         var active = new AtomicReference<>(new DatasourceAiDialect(name, null, identifiers, date, true));
+        var config = new XpackPluginsDatasourceVO();
+        config.setType("warehouse");
         var plugins = new PluginManageApi() {
-            @Override public List<XpackPluginsDatasourceVO> queryPluginDs() { return List.of(); }
+            @Override public List<XpackPluginsDatasourceVO> queryPluginDs() { return List.of(config); }
             @Override public DatasourceAiDialect queryAiDialect(String type) {
                 return "warehouse".equals(type) ? active.get() : null;
             }
@@ -304,6 +290,43 @@ public final class DatasetSqlDialectRegression {
             throw new AssertionError("An independent reference must supply both topics without a built-in monthly query: " + guide);
         checkProposal(scene, direct, false);
         checkBinding(scene, true, name, "Apache Calcite", calcite);
+        config.setPrefix("`");
+        config.setSuffix("`");
+        var quoted = scene.resolve("11", "");
+        if (!quoted.instruction().contains("\"sqlGenerationSupported\":true")
+                || !quoted.instruction().contains("\"physicalIdentifiersRequireQuoting\":true")
+                || !quoted.instruction().contains("\"physicalIdentifierExample\":\"`Physical.Name`\""))
+            throw new AssertionError("Independent plugin quoting should come from the registered configuration");
+        checkProposal(scene, quoted, true);
+        var turn = scene.beginTurn(quoted, "Show oid from orders");
+        checkOutcome(turn, "SELECT `oid` FROM `orders`", "table_unchecked");
+        turn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
+        checkOutcome(turn, "SELECT `o`.`oid` AS `order_key` FROM `orders` AS `o` ORDER BY `order_key`", "NOT_RUN");
+        checkOutcome(turn, "SELECT `not_checked` FROM `orders`", "column_unchecked");
+        checkOutcome(turn, "SELECT `OID` FROM `orders`", "column_unchecked");
+        checkOutcome(turn, "SELECT `oid` FROM `ORDERS`", "table_unchecked");
+        checkOutcome(turn, "SELECT `oid` FROM `foreign_schema`.`orders`", "namespace");
+        checkOutcome(turn, "SELECT * FROM `orders`", "wildcard_scope");
+        checkOutcome(turn, "SELECT `oid` FROM orders", "identifier");
+        checkOutcome(turn, "SELECT \"oid\" FROM \"orders\"", "identifier");
+        checkOutcome(turn, "UPDATE `orders` SET `oid` = 1", "read_query");
+        var continuation = scene.beginTurn(scene.resolve("11", "SELECT oid FROM orders"), "继续改写");
+        var wrongCase = JSON.readTree(continuation.execute("get_table_fields", Map.of("table", "ORDERS"), () -> {}, Long.MAX_VALUE));
+        var exact = JSON.readTree(continuation.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE));
+        if (!"table_outside_task".equals(wrongCase.path("code").asText()) || !"orders".equals(exact.path("table").asText()))
+            throw new AssertionError("An unquoted legacy draft must only allow the exact spelling as a metadata candidate: " + wrongCase + exact);
+        checkOutcome(continuation, "SELECT oid FROM orders", "identifier");
+        checkOutcome(continuation, "SELECT `oid` FROM `orders`", "NOT_RUN");
+        config.setPrefix("\"");
+        config.setSuffix("\"");
+        try {
+            scene.authorize(quoted);
+            throw new AssertionError("A changed registered delimiter must invalidate earlier proposals");
+        } catch (AiErrors.Failure changed) {
+            if (!"scope_changed".equals(changed.safeCode())) throw changed;
+        }
+        checkProposal(scene, scene.resolve("11", ""), true);
+        System.out.println("PASS independent SQL uses registered quotes and verifies read-only table and field scope");
 
         active.set(new DatasourceAiDialect(name, "mysql", null, date, true));
         var hybrid = scene.resolve("11", "");
@@ -328,6 +351,10 @@ public final class DatasetSqlDialectRegression {
         if (!identifiers.equals(inherited.path("identifiers").asText()) || !mysql.get("date").equals(inherited.get("date"))
                 || !mysql.get("example").equals(inherited.get("example")))
             throw new AssertionError("An identifier override must preserve the base date and monthly query: " + inherited);
+        checkProposal(scene, scene.resolve("11", ""), true);
+        config.setPrefix("<");
+        config.setSuffix(">");
+        checkProposal(scene, scene.resolve("11", ""), false);
         for (var invalid : List.of(new DatasourceAiDialect(name, null, null, date, true),
                 new DatasourceAiDialect(name, "unregistered", identifiers, date, true),
                 new DatasourceAiDialect(name, "mysql", null, null, false))) {
@@ -409,8 +436,8 @@ public final class DatasetSqlDialectRegression {
         if (!editor.instruction().contains("\"sourceConnector\":" + JSON.writeValueAsString(connectorName))
                 || !editor.instruction().contains("\"resourceName\":\"orders\"")
                 || !editor.instruction().contains("\"dialectReferenceAvailable\":false")
-                || !editor.instruction().contains("\"sqlGenerationSupported\":false"))
-            throw new AssertionError("A legacy connector without declared identifier rules cannot produce checked SQL");
+                || !editor.instruction().contains("\"sqlGenerationSupported\":true"))
+            throw new AssertionError("A legacy connector declaring delimiters should support checked SQL without a guide");
         for (var topic : List.of("monthly", "identifiers", "date", "parameters")) {
             var guide = JSON.readTree(scene.execute(editor, "read_sql_guide", Map.of("topic", topic)));
             if (!"NO_DIALECT_REFERENCE".equals(guide.path("status").asText()) || !connectorName.equals(guide.path("dialect").asText())
@@ -419,7 +446,13 @@ public final class DatasetSqlDialectRegression {
             if ("parameters".equals(topic) && !guide.path("example").asText().contains("$DE_PARAM{"))
                 throw new AssertionError("DataEase parameter syntax must remain available: " + guide);
         }
-        checkProposal(scene, editor, false);
+        checkProposal(scene, editor, true);
+    }
+
+    private static void checkOutcome(ToolExecution turn, String sql, String expected) throws Exception {
+        var verdict = JSON.readTree(turn.execute("propose_sql", Map.of("sql", sql), () -> {}, Long.MAX_VALUE));
+        if (!expected.equals(verdict.path("code").asText(verdict.path("status").asText())))
+            throw new AssertionError(sql + ": " + verdict);
     }
 
     private static void checkUnsupportedGuide(JsonNode guide) {

@@ -1,7 +1,7 @@
 package io.dataease.ai.scene.calc;
 
-import io.dataease.ai.dialect.AiQueryDialect;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -10,6 +10,7 @@ import java.util.regex.Pattern;
 public final class CalcFieldExpression {
     private static final Set<String> PREVIEW_FUNCTIONS = Set.of("ABS", "ROUND", "FLOOR", "CEIL", "NULLIF", "COALESCE",
             "CONCAT", "SUBSTRING", "CHAR_LENGTH", "UPPER", "LOWER", "TRIM");
+    private static final Map<String, Integer> PREVIEW_ARITIES = Map.of("MONTH", 1, "TO_CHAR", 2);
     private static final Set<String> TEMPORAL_CAST_TYPES = Set.of("DATE", "TIME", "TIMESTAMP");
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_][A-Za-z0-9_]{0,63}");
     // Field expansion and aggregate detection also scan quoted text; replacement strings interpret $ and \.
@@ -20,7 +21,7 @@ public final class CalcFieldExpression {
             "LTRIM", "RTRIM", "YEAR", "DAY", "DAYOFMONTH",
             "HOUR", "MINUTE", "SECOND", "MOD", "POWER", "SQRT", "SIGN");
     private final boolean sibling;
-    private final AiQueryDialect.Dialect dialect;
+    private final String adapter;
     private final String source;
     private final Function<String, String> references;
     private int position;
@@ -29,30 +30,30 @@ public final class CalcFieldExpression {
 
     record Binding(String sql, boolean needsManualValidation) {}
 
-    private CalcFieldExpression(String source, AiQueryDialect.Dialect dialect, Function<String, String> references, boolean sibling) {
+    private CalcFieldExpression(String source, String adapter, Function<String, String> references, boolean sibling) {
         this.sibling = sibling;
         this.source = source;
-        this.dialect = dialect;
+        this.adapter = adapter;
         this.references = references;
     }
 
-    public static String bind(String source, String dialect, Function<String, String> references) {
-        var binding = bindCandidate(source, new AiQueryDialect.Dialect(dialect, dialect, null, null), references);
+    public static String bind(String source, String adapter, Function<String, String> references) {
+        var binding = bindCandidate(source, adapter, references);
         if (binding.needsManualValidation()) throw new IllegalArgumentException("unsupported_formula_function");
         return binding.sql();
     }
 
-    static Binding bindCandidate(String source, AiQueryDialect.Dialect dialect, Function<String, String> references) {
-        return bind(source, dialect, references, false);
+    static Binding bindCandidate(String source, String adapter, Function<String, String> references) {
+        return bind(source, adapter, references, false);
     }
 
-    static String bindSibling(String source, AiQueryDialect.Dialect dialect, Function<String, String> references) {
-        return bind(source, dialect, references, true).sql();
+    static String bindSibling(String source, String adapter, Function<String, String> references) {
+        return bind(source, adapter, references, true).sql();
     }
 
-    private static Binding bind(String source, AiQueryDialect.Dialect dialect, Function<String, String> references, boolean sibling) {
+    private static Binding bind(String source, String adapter, Function<String, String> references, boolean sibling) {
         if (source == null || source.isBlank() || source.length() > 2048) throw invalid();
-        var parser = new CalcFieldExpression(source, dialect, references, sibling);
+        var parser = new CalcFieldExpression(source, adapter, references, sibling);
         String result = parser.expression(0);
         if (parser.peek() != 0 || parser.position != source.length()) throw invalid();
         return new Binding(result, parser.needsManualValidation);
@@ -115,11 +116,8 @@ public final class CalcFieldExpression {
         }
         String spelling = identifier();
         String function = spelling.toUpperCase(Locale.ROOT);
-        if (dialect.rejectsFunction(function)) throw invalid();
-        String adapter = dialect.adapter();
-        boolean temporalFormatting = "calcite".equals(adapter) || "pg".equals(adapter);
-        boolean pluginMonth = dialect.modelOnly() || dialect.pluginDate() != null || AiQueryDialect.INDEPENDENT_PLUGIN.equals(adapter);
-        if (function.equals("EXTRACT") && (temporalFormatting || pluginMonth)) {
+        // Bind the supported expression shapes. The Provider checks compatibility with the actual data source.
+        if (function.equals("EXTRACT")) {
             require('(');
             requireWord("MONTH");
             requireWord("FROM");
@@ -127,8 +125,7 @@ public final class CalcFieldExpression {
             require(')');
             return "EXTRACT(MONTH FROM " + date + ")";
         }
-        if ((function.equals("MONTH") && ("mysql".equals(adapter) || pluginMonth))
-                || (function.equals("FROM_UNIXTIME") && "mysql".equals(adapter))) {
+        if (function.equals("FROM_UNIXTIME") && "mysql".equals(adapter)) {
             require('(');
             String argument = expression(depth + 1);
             require(')');
@@ -140,10 +137,10 @@ public final class CalcFieldExpression {
             requireWord("AS");
             String type = identifier();
             require(')');
-            if (!temporalFormatting || !TEMPORAL_CAST_TYPES.contains(type.toUpperCase(Locale.ROOT))) requireManualValidation();
+            if (!TEMPORAL_CAST_TYPES.contains(type.toUpperCase(Locale.ROOT))) requireManualValidation();
             return "CAST(" + value + " AS " + type + ")";
         }
-        if (function.equals("LEFT") || function.equals("RIGHT") || function.equals("TO_CHAR") && temporalFormatting) {
+        if (function.equals("LEFT") || function.equals("RIGHT")) {
             require('(');
             String text = expression(depth + 1);
             require(',');
@@ -154,19 +151,21 @@ public final class CalcFieldExpression {
         boolean aggregate = AGGREGATES.contains(function);
         boolean canPreview = PREVIEW_FUNCTIONS.contains(function) || aggregate || sibling && SIBLING_FUNCTIONS.contains(function);
         require('(');
-        if (!canPreview) {
+        if (!canPreview && peek() == ')') {
             requireManualValidation();
-            if (peek() == ')') {
-                position++;
-                return spelling + "()";
-            }
+            position++;
+            return spelling + "()";
         }
         StringBuilder args = new StringBuilder(expression(depth + 1));
+        int argumentCount = 1;
         while (!aggregate && peek() == ',') {
             position++;
             args.append(", ").append(expression(depth + 1));
+            argumentCount++;
         }
         require(')');
+        canPreview = canPreview || PREVIEW_ARITIES.getOrDefault(function, 0) == argumentCount;
+        if (!canPreview) requireManualValidation();
         return (canPreview ? function : spelling) + "(" + args + ")";
     }
 

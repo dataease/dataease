@@ -19,6 +19,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -26,7 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public final class AiQueryDialect {
     public static final String INDEPENDENT_PLUGIN = "plugin";
-    private record Registration(DatasourceAiTopicCatalog source, Dialect dialect) { }
+    private record Registration(DatasourceAiTopicCatalog source, IdentifierDelimiters delimiters, Dialect dialect) { }
     private record TopicProfiles(String type, List<String> profiles) { }
     private final Map<String, Registration> registered = new ConcurrentHashMap<>();
     private final Map<String, Dialect> builtIns = new ConcurrentHashMap<>();
@@ -91,8 +92,24 @@ public final class AiQueryDialect {
             registered.remove(type);
             return UNSPECIFIED;
         }
+        var delimiters = pluginIdentifierDelimiters(type);
         return registered.compute(type, (key, previous) -> previous != null && previous.source().equals(plugin)
-                ? previous : new Registration(plugin, pluginDialect(type, plugin))).dialect();
+                && Objects.equals(previous.delimiters(), delimiters)
+                ? previous : new Registration(plugin, delimiters, pluginDialect(type, plugin, delimiters))).dialect();
+    }
+
+    public record IdentifierDelimiters(String prefix, String suffix) { }
+
+    @Nullable private IdentifierDelimiters pluginIdentifierDelimiters(String type) {
+        for (var config : plugins.queryPluginDs()) {
+            if (!type.equals(config.getType())) continue;
+            String prefix = config.getPrefix();
+            String suffix = config.getSuffix();
+            if (("\"".equals(prefix) || "`".equals(prefix)) && prefix.equals(suffix)
+                    || "[".equals(prefix) && "]".equals(suffix)) return new IdentifierDelimiters(prefix, suffix);
+            return null;
+        }
+        return null;
     }
 
     /** Only the host's finite set of resource directories can enter the cache key. */
@@ -122,7 +139,7 @@ public final class AiQueryDialect {
         return List.copyOf(profiles);
     }
 
-    private static Dialect pluginDialect(String type, DatasourceAiTopicCatalog catalog) {
+    private static Dialect pluginDialect(String type, DatasourceAiTopicCatalog catalog, @Nullable IdentifierDelimiters delimiters) {
         var plugin = catalog.dialect();
         String name = plugin.displayName() == null || plugin.displayName().isBlank() ? type : plugin.displayName().strip();
         if (!plugin.valid()) return new Dialect(name, null);
@@ -131,11 +148,11 @@ public final class AiQueryDialect {
             if (plugin.baseDialect() != null && !plugin.baseDialect().isBlank()) return new Dialect(name, null);
             if (!catalog.supportsIndependentDialect()) {
                 boolean noReference = plugin.identifiers() == null && plugin.date() == null;
-                return new Dialect(name, null, Map.of(), noReference);
+                return new Dialect(name, null, Map.of(), noReference, List.of(), delimiters);
             }
             base = INDEPENDENT_PLUGIN;
         }
-        return new Dialect(name, base, catalog.topics());
+        return new Dialect(name, base, catalog.topics(), false, List.of(), delimiters);
     }
 
     private static String adapter(String type) {
@@ -151,7 +168,9 @@ public final class AiQueryDialect {
         private final String adapter;
         private final String fingerprint;
         private final boolean hasDateOverride;
+        private final boolean overridesIdentifiers;
         private final boolean modelOnly;
+        private final IdentifierDelimiters pluginIdentifierDelimiters;
         private final Map<String, DatasourceAiTopic> topics;
 
         public Dialect(String displayName, @Nullable String adapter, Map<String, DatasourceAiTopic> pluginTopics) {
@@ -164,11 +183,18 @@ public final class AiQueryDialect {
 
         private Dialect(String displayName, @Nullable String adapter, Map<String, DatasourceAiTopic> pluginTopics,
                         boolean modelOnly, List<String> profiles) {
+            this(displayName, adapter, pluginTopics, modelOnly, profiles, null);
+        }
+
+        private Dialect(String displayName, @Nullable String adapter, Map<String, DatasourceAiTopic> pluginTopics,
+                        boolean modelOnly, List<String> profiles, @Nullable IdentifierDelimiters pluginIdentifierDelimiters) {
             this.displayName = displayName;
             this.adapter = adapter;
             this.modelOnly = modelOnly;
+            this.pluginIdentifierDelimiters = pluginIdentifierDelimiters;
             var overrides = new TreeMap<>(pluginTopics);
             this.hasDateOverride = overrides.containsKey("date");
+            this.overridesIdentifiers = overrides.containsKey("identifiers");
             var base = adapter == null || INDEPENDENT_PLUGIN.equals(adapter) ? Map.<String, DatasourceAiTopic>of()
                     : DialectTopics.builtIn(adapter, profiles);
             if (overrides.isEmpty()) {
@@ -179,14 +205,20 @@ public final class AiQueryDialect {
                 this.topics = Collections.unmodifiableSortedMap(effective);
             }
             // Each installed registration is resolved once. Subsequent authorization compares only its digest.
-            this.fingerprint = AiPromptFingerprint.of(new Prompt(
-                    JsonUtil.toJSONString(Arrays.asList(displayName, adapter, topics, hasDateOverride, modelOnly)).toString()));
+            var scope = new ArrayList<>(Arrays.asList(displayName, adapter, topics, hasDateOverride, modelOnly));
+            if (overridesIdentifiers || pluginIdentifierDelimiters != null) {
+                scope.add(overridesIdentifiers);
+                scope.add(pluginIdentifierDelimiters);
+            }
+            this.fingerprint = AiPromptFingerprint.of(new Prompt(JsonUtil.toJSONString(scope).toString()));
         }
 
         public String displayName() { return displayName; }
         @Nullable public String adapter() { return adapter; }
         public String fingerprint() { return fingerprint; }
         public Map<String, DatasourceAiTopic> topics() { return topics; }
+        public boolean overridesIdentifiers() { return overridesIdentifiers; }
+        @Nullable public IdentifierDelimiters pluginIdentifierDelimiters() { return pluginIdentifierDelimiters; }
 
         private Dialect(String displayName, @Nullable String adapter) {
             this(displayName, adapter, Map.of());
@@ -201,7 +233,7 @@ public final class AiQueryDialect {
         public boolean canGenerateDraft() { return supported() || modelOnly; }
 
         public boolean rejectsFunction(String function) {
-            return !hasDateOverride && NativeSqlDialect.rejectsFunction(adapter, function);
+            return NativeSqlDialect.rejectsFunction(adapter, function, hasDateOverride);
         }
 
         @Nullable public String identifiers() { return body(topics(), "identifiers"); }
