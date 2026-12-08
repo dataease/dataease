@@ -80,7 +80,7 @@ const state = reactive({
     uid: ''
   } as MfaData
 })
-const emits = defineEmits(['switchTab', 'autoCallback'])
+const emits = defineEmits(['switchTab', 'autoCallback', 'mfa-start'])
 const init = cb => {
   queryCategoryStatus()
     .then(res => {
@@ -120,10 +120,8 @@ const qrStatusChange = (activeComponent: string) => {
 const showMfa = ref(false)
 const toMfa = (mfa: MfaData) => {
   state.mfaData = mfa
+  emits('mfa-start')
   showMfa.value = true
-  if (document.getElementsByClassName('preheat-container')?.length) {
-    document.getElementsByClassName('preheat-container')[0].setAttribute('style', 'display: none;')
-  }
 }
 const ssoLogin = category => {
   const array = [
