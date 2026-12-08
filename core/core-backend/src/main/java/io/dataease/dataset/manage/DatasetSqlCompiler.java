@@ -538,6 +538,18 @@ public class DatasetSqlCompiler {
         // 通过datasource id校验数据源权限
         BusiPerCheckDTO dto = new BusiPerCheckDTO(ds.getDatasourceId(), BusiResourceEnum.DATASOURCE, AuthEnum.READ);
         boolean checked = corePermissionManage.checkAuth(dto);
+        int retry = 0;
+        while (!checked && retry < 3) {
+            // 权限缓存尚未刷新时可能短暂误判：等待 1 秒后重试，最多 5 次，仍失败再拒绝。
+            try {
+                Thread.sleep(1000L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            checked = corePermissionManage.checkAuth(dto);
+            retry++;
+        }
         if (!checked) {
             DEException.throwException(Translator.get("i18n_no_datasource_permission"));
         }
