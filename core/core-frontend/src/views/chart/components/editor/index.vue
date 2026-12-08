@@ -861,10 +861,12 @@ const onAxisChange = (e, axis: AxisType) => {
 }
 
 const calcData = (view, resetDrill = false, updateQuery = '') => {
-  const refreshTime = Number(view.refreshTime)
-  if (!Number.isInteger(refreshTime) || refreshTime < 1 || refreshTime > 3600) {
-    ElMessage.error(t('chart.only_input_number'))
-    return
+  if (view.refreshViewEnable) {
+    const refreshTime = Number(view.refreshTime)
+    if (!Number.isInteger(refreshTime) || refreshTime < 1 || refreshTime > 3600) {
+      ElMessage.error(t('chart.only_input_number'))
+      return
+    }
   }
   if (resetDrill) {
     useEmitt().emitter.emit('resetDrill-' + view.id, 0)

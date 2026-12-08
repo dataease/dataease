@@ -1,6 +1,10 @@
 import { cloneDeep, get, isEqual } from 'lodash-es'
 import { getFieldByDQ, type Field } from '@/api/chart'
-import type { NativeEditChange, NativeValues } from '@/api/visualization/authoringTypes'
+import type {
+  AuthoringFilterCondition,
+  NativeEditChange,
+  NativeValues
+} from '@/api/visualization/authoringTypes'
 import {
   createDatasetSourcePatch,
   createFieldSourcePatch,
@@ -60,14 +64,29 @@ const sourceProperties = ['dataset/id', 'field/id', 'sortId', 'displayId']
 const hasWrite = (values: NativeValues, keys: string[]) => keys.some(key => key in values)
 const sourceKey = (datasetId: string, viewId = '0') => datasetId + '/' + viewId
 
-interface NewCondition {
-  name: string
-  displayType: string
-  datasetId: string
-  fieldId: string
-  targets: Record<string, string>
+export function findQueryField(fields: Field[] | undefined, id: string) {
+  return fields?.find(
+    field =>
+      String(field.id) === id &&
+      id !== '-1' &&
+      !field.agg &&
+      !field.params?.length &&
+      !field.desensitized
+  )
 }
-const dataCondition = (value: unknown): value is NewCondition =>
+
+export function filterConditionReceipt(row: Condition): AuthoringFilterCondition {
+  return {
+    name: row.name,
+    displayType: String(row.displayType),
+    datasetId: String(row.dataset.id),
+    fieldId: String(row.field.id),
+    targets: Object.fromEntries(
+      row.checkedFields.map(id => [String(id), String(row.checkedFieldsMap[id])])
+    )
+  }
+}
+const dataCondition = (value: unknown): value is AuthoringFilterCondition =>
   !!value &&
   typeof value === 'object' &&
   ['name', 'displayType', 'datasetId', 'fieldId'].every(key => typeof value[key] === 'string') &&
@@ -81,7 +100,8 @@ export function replaceQueryConditions(
   snapshot: NativeCanvasSnapshot,
   sources: QuerySources | undefined,
   invalid: () => never,
-  allowedTargets?: Set<string>
+  allowedTargets?: Set<string>,
+  preserveRows = false
 ) {
   if (!Array.isArray(value) || value.length > 64) return invalid()
   const old = Array.isArray(item.propValue) ? item.propValue : []
@@ -93,7 +113,7 @@ export function replaceQueryConditions(
       return old[row.index]
     }
     if (!dataCondition(row)) return invalid()
-    const field = sources?.get(sourceKey(row.datasetId))?.find(f => String(f.id) === row.fieldId)
+    const field = findQueryField(sources?.get(sourceKey(row.datasetId)), row.fieldId)
     if (!field || !row.name.trim() || !Object.keys(row.targets).length) return invalid()
     const permitted =
       field.deType === 1
@@ -106,14 +126,22 @@ export function replaceQueryConditions(
       if (allowedTargets && !allowedTargets.has(id)) return invalid()
       const target = snapshot.canvasViewInfo[id]
       const targetField =
-        target &&
-        sources?.get(sourceKey(String(target.tableId), id))?.find(f => String(f.id) === fieldId)
+        target && findQueryField(sources?.get(sourceKey(String(target.tableId), id)), fieldId)
       if (
         !targetField ||
         (targetField.deType !== field.deType &&
           !([2, 3, 4].includes(field.deType) && [2, 3, 4].includes(targetField.deType)))
       )
         return invalid()
+    }
+    if (preserveRows) {
+      const previous = old.findIndex(
+        (entry, index) => !kept.has(index) && isEqual(row, filterConditionReceipt(entry))
+      )
+      if (previous >= 0) {
+        kept.add(previous)
+        return old[previous]
+      }
     }
     return {
       ...infoFormat({
@@ -125,7 +153,10 @@ export function replaceQueryConditions(
       }),
       name: row.name,
       displayType: row.displayType,
+      // The selected source field supplies the available values, as in the native field picker.
+      optionValueSource: 1,
       multiple: row.displayType === '7',
+      selectValue: row.displayType === '7' ? [] : undefined,
       showError: false,
       checkedFields: Object.keys(row.targets),
       checkedFieldsMap: { ...row.targets }
@@ -139,6 +170,24 @@ export function replaceQueryConditions(
         chain.every(item => ids.has(item?.queryId || item?.datasetId?.split('--')[1]))
     )
   }
+}
+
+export function includeNewQueryTargets(
+  rows: unknown[],
+  charts: { id: string; datasetId: string; fields: Field[] }[],
+  sources: QuerySources,
+  invalid: () => never
+) {
+  return rows.map(row => {
+    if (!dataCondition(row)) return invalid()
+    const targets = { ...row.targets }
+    for (const chart of charts) {
+      if (chart.datasetId !== row.datasetId || !findQueryField(chart.fields, row.fieldId)) continue
+      targets[chart.id] = row.fieldId
+      sources.set(sourceKey(chart.datasetId, chart.id), chart.fields)
+    }
+    return { ...row, targets }
+  })
 }
 
 // Load dataset metadata through the same authorized endpoint the query configuration uses.

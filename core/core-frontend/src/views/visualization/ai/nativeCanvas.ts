@@ -1,6 +1,6 @@
 import { cloneDeep, defaultsDeep, isEqual } from 'lodash-es'
 import { useI18n } from '@/hooks/web/useI18n'
-import { getFieldByDQ } from '@/api/chart'
+import { getFieldByDQ, type Field } from '@/api/chart'
 import type {
   AuthoringCanvasType,
   AuthoringChart,
@@ -9,6 +9,8 @@ import type {
   AuthoringQuery,
   DashboardGrid,
   DashboardPlacement,
+  DashboardRectangle,
+  NativeInsertionPlacement,
   NativeEditContext,
   NativeEditChange
 } from '@/api/visualization/authoringTypes'
@@ -34,10 +36,12 @@ import {
 import {
   createNativeInsertion,
   copyNativeInsertions,
+  insertionDatasetFields,
   type NativeInsertionSources
 } from './nativeInsertions'
 import { removeNativeComponents } from './nativeRemoval'
-import { replaceQueryConditions } from './authoringQueryEdits'
+import { dashboardRemovalRows } from './dashboardRemovalLayout'
+import { includeNewQueryTargets, replaceQueryConditions } from './authoringQueryEdits'
 import type { NativeJumpState } from './nativeJumps'
 import type { NativeTrackInfo } from './nativeLinkages'
 import { applyNativeFields, nativeEditable, type NativeFieldSources } from './nativeEdit'
@@ -465,13 +469,31 @@ interface CanvasScope {
   container?: NativeComponent
   tab?: { componentData?: NativeComponent[] }
 }
-function locateCanvas(items: NativeComponent[], canvasId: string): CanvasScope | undefined {
+function visibleFilterMember(item: NativeComponent, type: AuthoringCanvasType) {
+  return (
+    item.isShow !== false &&
+    item.category !== 'hidden' &&
+    (type !== 'dashboard' || !item.dashboardHidden)
+  )
+}
+
+function locateCanvas(
+  items: NativeComponent[],
+  canvasId: string,
+  visibleFor?: AuthoringCanvasType
+): CanvasScope | undefined {
   if (canvasId === 'canvas-main') return { items }
   for (const c of items) {
-    if (c.isLock || c.freeze || c.isShow === false) continue
+    if (
+      c.isLock ||
+      c.freeze ||
+      c.isShow === false ||
+      (visibleFor && !visibleFilterMember(c, visibleFor))
+    )
+      continue
     if (c.component === 'Group' && Array.isArray(c.propValue)) {
       if (canvasId === 'Group-' + c.id) return { items: c.propValue, container: c }
-      const found = locateCanvas(c.propValue, canvasId)
+      const found = locateCanvas(c.propValue, canvasId, visibleFor)
       if (found) return found
     }
     if (['DeTabs', 'DeScreen'].includes(c.component) && Array.isArray(c.propValue)) {
@@ -479,7 +501,7 @@ function locateCanvas(items: NativeComponent[], canvasId: string): CanvasScope |
         if (tab.hidden) continue
         if (canvasId === c.id + '--' + tab.name)
           return { items: tab.componentData || [], container: c, tab }
-        const found = locateCanvas(tab.componentData || [], canvasId)
+        const found = locateCanvas(tab.componentData || [], canvasId, visibleFor)
         if (found) return found
       }
     }
@@ -488,6 +510,26 @@ function locateCanvas(items: NativeComponent[], canvasId: string): CanvasScope |
 
 export function canvasItems(items: NativeComponent[], canvasId: string) {
   return locateCanvas(items, canvasId)?.items
+}
+
+export function filterTargetIds(
+  canvas: NativeCanvasSnapshot,
+  canvasId: string,
+  type: AuthoringCanvasType
+) {
+  const members = locateCanvas(canvas.componentData, canvasId, type)?.items || []
+  return new Set<string>(
+    members
+      .filter(item => {
+        const view = canvas.canvasViewInfo[item.id]
+        return (
+          visibleFilterMember(item, type) &&
+          isAuthoringDataChart(item, view) &&
+          /^[1-9]\d*$/.test(String(view?.tableId))
+        )
+      })
+      .map(item => String(item.id))
+  )
 }
 
 export function canvasDesignBounds(canvas: NativeCanvasSnapshot, canvasId: string) {
@@ -570,6 +612,18 @@ export function describeDashboardGrid(
 const sameGridPosition = (a: DashboardPlacement, b: DashboardPlacement) =>
   a.x === b.x && a.y === b.y && a.sizeX === b.sizeX && a.sizeY === b.sizeY
 
+const gridKeys = ['x', 'y', 'sizeX', 'sizeY'] as const
+function checkedGridRect(p: DashboardRectangle, columns: number): Rect {
+  const rect = { x: p.x, y: p.y, w: p.sizeX, h: p.sizeY }
+  if (
+    !Object.values(rect).every(value => Number.isSafeInteger(value) && value >= 1) ||
+    p.x + p.sizeX - 1 > columns ||
+    !Number.isSafeInteger(p.y + p.sizeY)
+  )
+    return fail('invalid_layout')
+  return rect
+}
+
 function applyDashboardPlacements(
   items: NativeComponent[],
   grid: DashboardGrid,
@@ -586,14 +640,8 @@ function applyDashboardPlacements(
     const before = original.get(p.id)
     const component = elements.get(p.id)
     if (!before || !component) return fail('invalid_layout')
-    const rect = { x: p.x, y: p.y, w: p.sizeX, h: p.sizeY }
-    if (
-      !Object.values(rect).every(value => Number.isSafeInteger(value) && value >= 1) ||
-      p.x + p.sizeX - 1 > grid.columns ||
-      !Number.isSafeInteger(p.y + p.sizeY) ||
-      occupied.some(other => overlaps(rect, other))
-    )
-      return fail('invalid_layout')
+    const rect = checkedGridRect(p, grid.columns)
+    if (occupied.some(other => overlaps(rect, other))) return fail('invalid_layout')
     if (!sameGridPosition(before, p)) {
       if (!before.movable) return fail('invalid_layout')
       moved = true
@@ -626,8 +674,10 @@ function freePosition(
     }
   }
 }
-interface TopInsertion {
+interface InsertionLayout {
   placed: Set<string>
+  pinned: Set<string>
+  reserved: Rect[]
   removed: NativeComponent[]
   affected: Set<string>
 }
@@ -639,12 +689,16 @@ function reserveTopRow(
   w: number,
   h: number,
   grid: { columns: number; cell: { width: number; height: number } },
-  intent: TopInsertion
+  intent: InsertionLayout
 ) {
   const fixed = layer.filter(
-    c => !nativeEditable(c) || c.category === 'hidden' || intent.placed.has(String(c.id))
+    c =>
+      !nativeEditable(c) ||
+      c.category === 'hidden' ||
+      intent.placed.has(String(c.id)) ||
+      intent.pinned.has(String(c.id))
   )
-  const occupied = fixed.map(c => rectOf(c, 'dashboard'))
+  const occupied = [...intent.reserved, ...fixed.map(c => rectOf(c, 'dashboard'))]
   const reserved = fixed
     .filter(c => intent.placed.has(String(c.id)))
     .map(c => rectOf(c, 'dashboard'))
@@ -679,14 +733,19 @@ function positionAddedComponent(
   layer: NativeComponent[],
   grid: { columns: number; cell: { width: number; height: number } } | undefined,
   bounds: { width: number; height: number },
-  top?: TopInsertion
+  placement: NativeInsertionPlacement | undefined,
+  intent: InsertionLayout,
+  conditionCount?: number
 ) {
+  const top = placement === 'top' ? intent : undefined
   if (grid) {
     const query = component.component === 'VQuery'
     const width = query
       ? grid.columns
       : Math.min(grid.columns, Math.max(1, Math.round(Number(component.sizeX) || grid.columns / 2)))
-    const minimum = query ? Math.max(3, Math.ceil(component.propValue.length / 4) * 3) : 1
+    const minimum = query
+      ? Math.max(3, Math.ceil((conditionCount ?? component.propValue.length) / 4) * 3)
+      : 1
     let height = Math.max(minimum, Math.round(Number(component.sizeY) || 14))
     if (top && query) {
       const freed = top.removed.find(
@@ -694,18 +753,21 @@ function positionAddedComponent(
       )
       if (freed) height = freed.sizeY
     }
-    const at = top
-      ? reserveTopRow(layer, width, height, grid, top)
-      : freePosition(
-          layer.map(c => rectOf(c, 'dashboard')),
-          width,
-          height,
-          1,
-          grid.columns,
-          Number.MAX_SAFE_INTEGER
-        )
-    if (!at || !Number.isSafeInteger(at.y + height)) return fail('invalid_layout')
-    Object.assign(component, { x: at.x, y: at.y, sizeX: width, sizeY: height })
+    const at =
+      typeof placement === 'object'
+        ? checkedGridRect(placement, grid.columns)
+        : top
+        ? reserveTopRow(layer, width, height, grid, top)
+        : freePosition(
+            [...intent.reserved, ...layer.map(c => rectOf(c, 'dashboard'))],
+            width,
+            height,
+            1,
+            grid.columns,
+            Number.MAX_SAFE_INTEGER
+          )
+    if (!at || !Number.isSafeInteger(at.y + at.h)) return fail('invalid_layout')
+    Object.assign(component, { x: at.x, y: at.y, sizeX: at.w, sizeY: at.h })
     syncShapeItemStyle(component, grid.cell.width, grid.cell.height)
     return
   }
@@ -749,6 +811,7 @@ export interface EditorChangeTarget {
   nativeEdit?: NativeEditContext
   insertions?: NativeInsertionSources
   nativeFields?: NativeFieldSources
+  refinedQueryId?: string
 }
 export function prepareEditorChange(
   plan: AuthoringPlan,
@@ -801,11 +864,18 @@ export function prepareEditorChange(
             c.op !== 'delete' &&
             (deleted.has(c.id) || (c.op === 'reorder' && deleted.has(c.relativeTo)))
         ) ||
-        additions.some(c =>
-          c.values['/placement'] == null
-            ? deleted.size > 0
-            : !['top', 'auto'].includes(c.values['/placement'])
-        )
+        additions.some(c => {
+          const placement = c.values['/placement']
+          if (placement === undefined) return deleted.size > 0
+          if (placement === 'top' || placement === 'auto') return false
+          return (
+            target !== 'dashboard' ||
+            !placement ||
+            typeof placement !== 'object' ||
+            Object.keys(placement).length !== gridKeys.length ||
+            !gridKeys.every(key => Object.hasOwn(placement, key))
+          )
+        })
       )
         return fail('invalid_layout')
       const removal = removeNativeComponents(result, items, deleted, () => fail('invalid_layout'))
@@ -820,7 +890,8 @@ export function prepareEditorChange(
             change.op !== 'delete' && change.op !== 'addQuery' && change.op !== 'addComponent'
         ),
         () => fail('invalid_layout'),
-        options.nativeFields
+        options.nativeFields,
+        options.refinedQueryId
       )
       for (const id of deleted) affected.add(id)
       for (const id of removal.refresh) {
@@ -832,6 +903,17 @@ export function prepareEditorChange(
       result.calcIds = [...calc]
       if (calc.size) result.refresh = 'calcData'
       const bounds = canvasDesignBounds(result, canvasId)
+      const requestedPositions = new Set(
+        plan.changes.flatMap(change =>
+          change.op === 'set' &&
+          change.scope === 'componentData' &&
+          change.id &&
+          gridKeys.some(key => Object.hasOwn(change.values, '/' + key))
+            ? [change.id]
+            : []
+        )
+      )
+      let gridMoved = false
       let insertionGrid: Parameters<typeof positionAddedComponent>[2]
       if (target === 'dashboard') {
         if (!options.dashboardGrid || !options.gridCell) return fail('invalid_layout')
@@ -859,9 +941,7 @@ export function prepareEditorChange(
               }
         if (!Number.isSafeInteger(grid.columns) || grid.columns < 1) return fail('invalid_layout')
         insertionGrid = { columns: grid.columns, cell: options.gridCell }
-        if (applyDashboardPlacements(layer, grid, placements, options.gridCell) || deleted.size) {
-          rememberVerifiedGrid(rootStyle, canvasId, layer)
-        }
+        gridMoved = applyDashboardPlacements(layer, grid, placements, options.gridCell)
       } else {
         const canvasResized =
           bounds.width !== options.nativeEdit.width || bounds.height !== options.nativeEdit.height
@@ -883,11 +963,7 @@ export function prepareEditorChange(
         }
       }
       if (additions.length) {
-        const allowedTargets = new Set<string>(
-          layer
-            .filter(c => c.isShow !== false && isAuthoringDataChart(c, result.canvasViewInfo[c.id]))
-            .map(c => String(c.id))
-        )
+        const allowedTargets = filterTargetIds(result, canvasId, target)
         const values = additions.flatMap(change =>
           change.op === 'addComponent' ? [change.values] : []
         )
@@ -896,25 +972,58 @@ export function prepareEditorChange(
         const copied =
           sources &&
           copyNativeInsertions(values, sources, result, canvasId, insertionGrid?.columns || 72)
-        const top: TopInsertion = { placed: new Set(), removed: removal.removed, affected }
+        const layout: InsertionLayout = {
+          placed: new Set(),
+          pinned: new Set(requestedPositions),
+          reserved: [],
+          removed: removal.removed,
+          affected
+        }
+        if (insertionGrid) {
+          // Keep exact rectangles available even when an automatic insertion appears first in the same proposal.
+          const occupied = layer.map(c => rectOf(c, 'dashboard'))
+          for (const addition of additions) {
+            const placement = addition.values['/placement']
+            if (typeof placement !== 'object') continue
+            const rect = checkedGridRect(placement, insertionGrid.columns)
+            if (occupied.some(other => overlaps(rect, other))) return fail('invalid_layout')
+            occupied.push(rect)
+            layout.reserved.push(rect)
+          }
+        }
+        const newChartFields: { id: string; datasetId: string; fields: Field[] }[] = []
+        const deferredQueries: { component: NativeComponent; rows: unknown[] }[] = []
         for (const change of additions) {
           if (change.id != null || change.scope !== 'componentData') return fail('invalid_layout')
           let component: NativeComponent
           if (change.op === 'addQuery') {
             if (
-              Object.keys(change.values).some(k => k !== '/conditions' && k !== '/placement') ||
+              Object.keys(change.values).some(
+                k => !['/conditions', '/placement', '/name', '/includeNewCharts'].includes(k)
+              ) ||
+              ('/includeNewCharts' in change.values &&
+                change.values['/includeNewCharts'] !== true) ||
               !Array.isArray(change.values['/conditions'])
             )
               return fail('invalid_layout')
             component = newQueryComponent(rootStyle, guid(), canvasId)
-            replaceQueryConditions(
-              component,
-              change.values['/conditions'],
-              result,
-              options.nativeFields?.queries,
-              () => fail('invalid_layout'),
-              allowedTargets
-            )
+            if ('/name' in change.values) {
+              const name = change.values['/name']
+              if (typeof name !== 'string' || !name.trim() || name.length > 100)
+                return fail('invalid_layout')
+              component.name = name
+            }
+            if (change.values['/includeNewCharts'])
+              deferredQueries.push({ component, rows: change.values['/conditions'] })
+            else
+              replaceQueryConditions(
+                component,
+                change.values['/conditions'],
+                result,
+                options.nativeFields?.queries,
+                () => fail('invalid_layout'),
+                allowedTargets
+              )
             result.canvasViewInfo[component.id] = createQueryView(
               component,
               rootStyle.component.filterStyle,
@@ -925,10 +1034,36 @@ export function prepareEditorChange(
             component =
               copied?.get(change.values) ||
               createNativeInsertion(change.values, result, canvasId, sources!)
+            const binding = change.values['/bindings']
+            const view = result.canvasViewInfo[component.id]
+            if (
+              binding &&
+              sources &&
+              component.state === 'ready' &&
+              isAuthoringDataChart(component, view) &&
+              String(view?.tableId) === binding.datasetId
+            ) {
+              const fields = insertionDatasetFields(sources, binding.datasetId, component.innerType)
+              if (fields)
+                newChartFields.push({
+                  id: String(component.id),
+                  datasetId: binding.datasetId,
+                  fields
+                })
+            }
           }
-          const atTop = change.values['/placement'] === 'top'
-          positionAddedComponent(component, layer, insertionGrid, bounds, atTop ? top : undefined)
-          if (atTop) top.placed.add(String(component.id))
+          const placement = change.values['/placement']
+          positionAddedComponent(
+            component,
+            layer,
+            insertionGrid,
+            bounds,
+            placement,
+            layout,
+            change.op === 'addQuery' ? change.values['/conditions'].length : undefined
+          )
+          if (placement === 'top') layout.placed.add(String(component.id))
+          if (typeof placement === 'object') layout.pinned.add(String(component.id))
           if (bounded) groupStyleRevert(component, bounds)
           if (target === 'dataV') resizeNativeChildren(component)
           items.push(component)
@@ -936,8 +1071,40 @@ export function prepareEditorChange(
           affected.add(component.id)
         }
         if (scope.tab && !scope.tab.componentData) scope.tab.componentData = items
-        if (insertionGrid)
-          rememberVerifiedGrid(rootStyle, canvasId, dashboardLayerItems(items, canvasId))
+        if (deferredQueries.length) {
+          const ready = filterTargetIds(result, canvasId, target)
+          const charts = newChartFields.filter(chart => ready.has(chart.id))
+          const sources = new Map(options.nativeFields?.queries)
+          const invalid = () => fail('invalid_layout')
+          for (const { component, rows } of deferredQueries) {
+            const conditions = includeNewQueryTargets(rows, charts, sources, invalid)
+            replaceQueryConditions(component, conditions, result, sources, invalid, ready)
+          }
+        }
+      }
+      if (insertionGrid && (gridMoved || deleted.size || additions.length)) {
+        // Signed positions and new components are already in place and serve as fixed supports.
+        if (deleted.size && plan.deletionMovableIds?.length) {
+          const authorized = new Set(plan.deletionMovableIds)
+          const movable = new Set(
+            options.dashboardGrid.items
+              .filter(i => i.movable && authorized.has(i.id) && !requestedPositions.has(i.id))
+              .map(i => i.id)
+          )
+          for (const item of layer) {
+            if (!nativeEditable(item) || item.category === 'hidden') movable.delete(String(item.id))
+          }
+          const rows = dashboardRemovalRows(layer, removal.removed, movable)
+          for (const item of layer) {
+            const id = String(item.id)
+            const y = rows.get(id)
+            if (y === undefined) continue
+            item.y = y
+            syncShapeItemStyle(item, insertionGrid.cell.width, insertionGrid.cell.height)
+            affected.add(id)
+          }
+        }
+        rememberVerifiedGrid(rootStyle, canvasId, layer)
       }
       result.affectedIds = [...affected]
       return result
@@ -1032,10 +1199,11 @@ export function prepareEditorChange(
     }
     const keys = ['xAxis', 'xAxisExt', 'extBubble', 'yAxis', 'yAxisExt'] as const
     const dates = new Set(spec.dimensions.filter(d => d.dateStyle).map(d => d.fieldId))
-    const priorMetrics = [...(before.yAxis || []), ...(before.yAxisExt || [])].map(f => [
-      f.id,
-      f.formatterCfg
-    ])
+    const priorMetrics = new Map(
+      (['yAxis', 'yAxisExt'] as const).flatMap(key =>
+        (before[key] || []).map(field => [field.id + '-' + key, field.formatterCfg] as const)
+      )
+    )
     for (const key of keys) {
       const merged = mergeAxis(before[key], view[key], dates)
       if (!isEqual(merged, before[key] || [])) {
@@ -1045,11 +1213,15 @@ export function prepareEditorChange(
         before[key] = merged
       }
     }
-    const nextMetrics = [...(before.yAxis || []), ...(before.yAxisExt || [])].map(f => [
-      f.id,
-      f.formatterCfg
-    ])
-    if (!isEqual(priorMetrics, nextMetrics) || wasType !== view.type) applyMetricFormats(before)
+    const changedFields = new Set(
+      (['yAxis', 'yAxisExt'] as const).flatMap(key =>
+        (before[key] || []).filter(
+          field => !isEqual(priorMetrics.get(field.id + '-' + key), field.formatterCfg)
+        )
+      )
+    )
+    if (wasType !== view.type) applyMetricFormats(before)
+    else if (changedFields.size) applyMetricFormats(before, changedFields)
     if (spec.filters?.length && !isEqual(before.customFilter, view.customFilter)) {
       // Existing filter trees can contain OR and nested rules; grouping preserves their logic.
       const prior = before.customFilter as { items?: unknown[] }

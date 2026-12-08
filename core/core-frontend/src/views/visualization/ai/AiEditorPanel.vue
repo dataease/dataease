@@ -13,6 +13,8 @@ import type {
   AuthoringChart,
   AuthoringChartType,
   AuthoringDataset,
+  AuthoringFilterChoice,
+  AuthoringFilterField,
   AuthoringPlan,
   AuthoringProof
 } from '@/api/visualization/authoringTypes'
@@ -33,7 +35,10 @@ import {
   type NativeCanvasSnapshot
 } from './nativeCanvas'
 import { hydrateNativeEditFields, nativeDifferences, nativeEditContext } from './nativeEdit'
+import { filterConditionReceipt, findQueryField } from './authoringQueryEdits'
+import { canApplyCreation, chooseFieldsFirst, creationDetails } from './directAuthoringResult'
 import {
+  changedQueryBindings,
   describeComponents,
   inspectCanvas,
   fixSelectedIssues,
@@ -68,6 +73,7 @@ import AiNativeInsertionPreview from './AiNativeInsertionPreview.vue'
 import {
   loadNativeInsertionCatalog,
   hydrateNativeInsertions,
+  insertionDatasetFields,
   nativeInsertionsStillAvailable
 } from './nativeInsertions'
 import { captureGridContents, type GridPreviewContent } from './dashboardPreviewContents'
@@ -181,10 +187,15 @@ interface Turn {
   gridCell?: { width: number; height: number }
   insertions?: Awaited<ReturnType<typeof hydrateNativeInsertions>>
   change?: Change
+  queryBindings?: ReturnType<typeof changedQueryBindings>
   issues?: Issue[]
   selectedFixes?: Issue[]
   error?: string
   applied?: boolean
+  appliedQuery?: { id: string; version: NativeCanvasSnapshot; epoch: number }
+  resultDetails?: ReturnType<typeof creationDetails>
+  filterQuestion?: Turn
+  filterFields?: { confirmed: AuthoringFilterChoice[]; selected: AuthoringFilterChoice[] }
 }
 // MobileConfigPanel opens the native phone designer at 375 CSS pixels.
 const mobileGrid = { columns: 72, items: [] }
@@ -245,6 +256,23 @@ function matchesEditor(turn: Turn) {
 function fresh(turn: Turn) {
   return latest.value === turn && matchesEditor(turn)
 }
+function matchesFilterSource(turn: Turn) {
+  if (!turn.applied) return matchesEditor(turn)
+  const after = turn.appliedQuery
+  return (
+    !!after &&
+    active &&
+    after.epoch === revision.value &&
+    turn.originCanvasId === canvasId.value &&
+    turn.ctx.resourceId === props.resourceId &&
+    turn.ctx.canvasType === props.canvasType &&
+    turn.action === action.value &&
+    (!store.dvInfo.id || String(store.dvInfo.id) === props.resourceId) &&
+    (turn.action !== 'add' || (turn.ctx.datasetIds?.[0] || '') === dataset.value) &&
+    (turn.action !== 'layout' ||
+      (turn.ctx.layout === layout.value && turn.ctx.theme === theme.value))
+  )
+}
 type DeliveredTurn = Turn & { proof: AuthoringProof; plan: AuthoringPlan }
 function recentDialogue(): DeliveredTurn[] {
   const recent = turns.value
@@ -268,11 +296,17 @@ function recentDialogue(): DeliveredTurn[] {
   }
   return recent
 }
-function attachDialogue(ctx: VisualizationContext) {
+function attachDialogue(ctx: VisualizationContext, answered?: Turn) {
   const recent = recentDialogue()
   let pending: DeliveredTurn | undefined
   for (const turn of recent) {
-    if (turn.applied || !matchesEditor(turn)) pending = undefined
+    if (
+      turn === answered ||
+      turn.applied ||
+      !matchesEditor(turn) ||
+      (turn.change && filterFieldsPending(turn))
+    )
+      pending = undefined
     else if (turn.change || (!ctx.nativeEdit && turn.plan.charts.length)) pending = turn
     else if (!turn.plan.questions.length) pending = undefined
   }
@@ -303,7 +337,16 @@ function sameConfig(current: NativeCanvasSnapshot, before: NativeCanvasSnapshot)
     Object.fromEntries(
       Object.entries(v.canvasViewInfo).map(([id, view]) => {
         const { data, ...config } = view
-        return [id, { ...config, calParams: config.calParams?.length ? config.calParams : null }]
+        // Native chart refresh initializes absent link and jump switches to their disabled value.
+        return [
+          id,
+          {
+            ...config,
+            jumpActive: config.jumpActive ?? false,
+            linkageActive: config.linkageActive ?? false,
+            calParams: config.calParams?.length ? config.calParams : null
+          }
+        ]
       })
     )
   return isEqual(views(current), views(before))
@@ -319,7 +362,8 @@ watch(
   ],
   () => {
     const pending = latest.value
-    if (pending && pending.epoch === revision.value && !sameConfig(snapshot(), pending.version))
+    const baseline = pending?.appliedQuery ?? pending
+    if (baseline && baseline.epoch === revision.value && !sameConfig(snapshot(), baseline.version))
       revision.value++
   },
   { deep: true }
@@ -332,7 +376,11 @@ watch([canvasId, () => props.resourceId], () => {
   recentDialogue()
 })
 watch(selection, () => {
-  if (latest.value?.action === 'modify' || latest.value?.ctx.nativeEdit) revision.value++
+  if (
+    !latest.value?.appliedQuery &&
+    (latest.value?.action === 'modify' || latest.value?.ctx.nativeEdit)
+  )
+    revision.value++
 })
 function namedContainer(text: string) {
   const matches = new Set<string>()
@@ -357,7 +405,7 @@ function namedContainer(text: string) {
 }
 function scope(task: EditorAction, id = canvasId.value): VisualizationContext {
   const native = task === 'layout' || task === 'modify'
-  const dashboardLayout = native && props.canvasType === 'dashboard'
+  const dashboardLayout = (native || task === 'add') && props.canvasType === 'dashboard'
   const layer = canvasItems(store.componentData, id) || []
   const items = dashboardLayout ? dashboardLayerItems(layer, id) : layer
   return {
@@ -370,7 +418,8 @@ function scope(task: EditorAction, id = canvasId.value): VisualizationContext {
       store.canvasViewInfo,
       native,
       snapshot(),
-      props.canvasType
+      props.canvasType,
+      id
     ),
     ...(dashboardLayout && {
       dashboardGrid: describeDashboardGrid(items, store.canvasViewInfo, store.pcMatrixCount.x, true)
@@ -408,6 +457,7 @@ function insertedComponents(turn: Turn) {
   )
 }
 function proposalLabel(turn: Turn) {
+  if (turn.ctx.filterChoice?.componentId) return t('editor.refined_filter')
   if (removedIds(turn.plan).length) return t('editor.edit_components')
   const added = insertedComponents(turn)
   if (added.length > 1) return t('editor.new_chart')
@@ -460,6 +510,7 @@ const prepareDataset = useDatasetPreparation(
   }
 )
 function selectTask(value: EditorAction) {
+  if (busy.value && value !== action.value) stop()
   action.value = value
   explicitAction.value = true
   showOptions.value = true
@@ -473,12 +524,16 @@ function stop() {
   run++
   requesting.value = false
   conversation.stop()
-  if (latest.value && !latest.value.plan && !latest.value.error) {
+  if (latest.value && !latest.value.change && !latest.value.error) {
     latest.value.error = t('stopped')
     update()
   }
 }
-async function generate(preset?: string, automatic = false) {
+async function generate(
+  preset?: string,
+  automatic = false,
+  answer?: { question: Turn; fields: AuthoringFilterField[] }
+) {
   const text = preset || input.value.trim()
   if (!text || busy.value || applying.value) return
   const last = latest.value
@@ -490,7 +545,8 @@ async function generate(preset?: string, automatic = false) {
   const fallback = addedChart
     ? 'layout'
     : previous?.action ?? (scopedItems().length ? 'layout' : 'add')
-  const task = explicitAction.value ? action.value : detectAction(text, fallback)
+  const task =
+    answer?.question.action ?? (explicitAction.value ? action.value : detectAction(text, fallback))
   action.value = task
   if (
     !explicitAction.value &&
@@ -502,11 +558,37 @@ async function generate(preset?: string, automatic = false) {
     if (id) locate(id)
   }
   const targetCanvas =
-    task === 'layout' || task === 'modify'
+    answer?.question.canvasId ??
+    (task === 'layout' || task === 'modify'
       ? namedContainer(text) ?? previous?.canvasId ?? canvasId.value
-      : canvasId.value
+      : canvasId.value)
   const ctx = scope(task, targetCanvas)
-  attachDialogue(ctx)
+  attachDialogue(ctx, answer?.question)
+  const refinedQueryId = answer?.question.appliedQuery?.id
+  if (answer) {
+    const { question, fields } = answer
+    if (
+      !question.proof ||
+      !matchesFilterSource(question) ||
+      !sameConfig(snapshot(), question.appliedQuery?.version ?? question.version)
+    )
+      return
+    const existing =
+      refinedQueryId &&
+      (canvasItems(store.componentData, targetCanvas) || []).find(
+        c => String(c.id) === refinedQueryId
+      )
+    if (refinedQueryId && (existing?.component !== 'VQuery' || !Array.isArray(existing.propValue)))
+      return
+    ctx.filterChoice = {
+      proof: question.proof,
+      fields: fields.map(({ datasetId, fieldId }) => ({ datasetId, fieldId })),
+      ...(refinedQueryId && {
+        componentId: refinedQueryId,
+        conditions: existing.propValue.map(filterConditionReceipt)
+      })
+    }
+  }
   if (latest.value) latest.value.previewContents = undefined
   const turn: Turn = {
     input: text,
@@ -527,6 +609,7 @@ async function generate(preset?: string, automatic = false) {
     selected: selection.value,
     catalog: []
   }
+  if (answer) turn.filterQuestion = answer.question
   turns.value = [...turns.value, turn]
   fixIds.value = []
   showOptions.value = false
@@ -562,6 +645,20 @@ async function generate(preset?: string, automatic = false) {
     }
     turn.plan = plan
     turn.proof = proof
+    if (refinedQueryId) {
+      const change = plan.changes?.[0]
+      if (
+        plan.changes?.length !== 1 ||
+        change?.op !== 'set' ||
+        change.scope !== 'componentData' ||
+        change.id !== refinedQueryId ||
+        Object.keys(change.values).length !== 1 ||
+        !Array.isArray(change.values['/conditions']) ||
+        !change.values['/conditions'].length
+      )
+        throw Error(t('outdated'))
+    }
+    if (!plan.changes?.length && plan.filterChoices?.length && !plan.charts.length) return
     if (
       task !== 'check' &&
       (!ctx.nativeEdit || plan.changes?.length) &&
@@ -571,7 +668,7 @@ async function generate(preset?: string, automatic = false) {
       turn.catalog = await hydrateAuthoringCatalog(plan, turn.catalog)
       if (seq !== run || latest.value !== turn || turn.error) return
       let editContext = ctx.nativeEdit
-      if (!editContext && (addsNative(plan) || removedIds(plan).length)) {
+      if (!editContext && (refinedQueryId || addsNative(plan) || removedIds(plan).length)) {
         const layer = canvasItems(turn.version.componentData, turn.canvasId) || []
         const items =
           props.canvasType === 'dashboard' ? dashboardLayerItems(layer, turn.canvasId) : layer
@@ -582,7 +679,7 @@ async function generate(preset?: string, automatic = false) {
           canvasDesignBounds(turn.version, turn.canvasId),
           turn.canvasId === 'canvas-main'
         )
-        if (props.canvasType === 'dashboard')
+        if (props.canvasType === 'dashboard' && !turn.previewGrid)
           turn.previewGrid = describeDashboardGrid(
             items,
             turn.version.canvasViewInfo,
@@ -624,6 +721,7 @@ async function generate(preset?: string, automatic = false) {
         dashboardGrid: turn.previewGrid,
         nativeEdit: editContext,
         nativeFields,
+        refinedQueryId,
         insertions: turn.insertions,
         gridCell: turn.gridCell
       })
@@ -650,10 +748,73 @@ async function generate(preset?: string, automatic = false) {
         if (seq !== run || latest.value !== turn || turn.error) return
       }
       turn.change = change
+      turn.queryBindings = changedQueryBindings(
+        canvasItems(turn.version.componentData, turn.canvasId) || [],
+        canvasItems(change.componentData, turn.canvasId) || []
+      )
+      let original = turn
+      while (original.filterQuestion) original = original.filterQuestion
+      const creations = insertedComponents(turn)
+      const before = canvasItems(turn.version.componentData, turn.canvasId) || []
+      const selectedQuery =
+        refinedQueryId &&
+        (canvasItems(change.componentData, turn.canvasId) || []).find(
+          c => String(c.id) === refinedQueryId
+        )
+      const direct =
+        selectedQuery ||
+        ((!chooseFieldsFirst(original.input) || !!answer) &&
+          canApplyCreation(
+            original.input,
+            plan,
+            creations,
+            before,
+            change,
+            props.canvasType,
+            new Set(ctx.components?.filter(c => c.deletable).map(c => c.id))
+          ))
+      if (direct) {
+        turn.resultDetails = creationDetails(selectedQuery ? [selectedQuery] : creations, change, [
+          ...turn.catalog,
+          ...catalog.value
+        ])
+        if (seq === run && fresh(turn)) await apply(turn)
+      }
     }
   } catch (error) {
     if (seq === run) turn.error = error instanceof Error ? error.message : t('failed')
   } finally {
+    if (seq === run && turn.plan?.filterChoices?.length && !turn.error) {
+      // An unanswered clarification can carry provisional changes but has no applicable preview.
+      const confirmed: AuthoringFilterChoice[] = []
+      for (const change of (turn.change &&
+        (!chooseFieldsFirst(turn.input) || turn.filterQuestion) &&
+        turn.plan.changes) ||
+        []) {
+        if (
+          change.op !== 'addQuery' &&
+          !(refinedQueryId && change.op === 'set' && change.id === refinedQueryId)
+        )
+          continue
+        const actual =
+          refinedQueryId &&
+          (canvasItems(turn.change!.componentData, turn.canvasId) || []).find(
+            c => String(c.id) === refinedQueryId
+          )
+        const rows = actual
+          ? actual.propValue.map(filterConditionReceipt)
+          : change.values['/conditions']
+        for (const row of Array.isArray(rows) ? rows : []) {
+          if (!row || typeof row !== 'object' || !('datasetId' in row) || !('fieldId' in row))
+            continue
+          const field = turn.plan.filterChoices.find(
+            c => c.datasetId === row.datasetId && c.fieldId === row.fieldId
+          )
+          if (field && !confirmed.includes(field)) confirmed.push(field)
+        }
+      }
+      turn.filterFields = { confirmed, selected: [...confirmed] }
+    }
     if (seq === run) requesting.value = false
     recentDialogue()
     update()
@@ -726,21 +887,115 @@ function locate(id: string) {
   if (index >= 0) store.setCurComponent({ component: list[index], index })
 }
 function retry(turn: Turn) {
+  if (turn.filterQuestion && turn.ctx.filterChoice) {
+    let question = turn.filterQuestion
+    const { fields } = turn.ctx.filterChoice
+    if (
+      fields.length &&
+      question.proof &&
+      matchesFilterSource(question) &&
+      sameConfig(snapshot(), question.appliedQuery?.version ?? question.version)
+    ) {
+      void generate(turn.input, false, { question, fields })
+    } else if (question.applied) {
+      turn.error = t('outdated')
+      update()
+    } else {
+      while (question.filterQuestion) question = question.filterQuestion
+      selectTask(question.action)
+      void generate(question.input)
+    }
+    return
+  }
   input.value = turn.input
   selectTask(turn.action)
   void generate()
 }
+function canChooseFields(turn: Turn) {
+  return (
+    latest.value === turn &&
+    matchesFilterSource(turn) &&
+    !!turn.filterFields &&
+    !turn.error &&
+    !busy.value &&
+    !applying.value
+  )
+}
+function sameFilterField(a: AuthoringFilterField, b: AuthoringFilterField) {
+  return a.datasetId === b.datasetId && a.fieldId === b.fieldId
+}
+function filterTargetCount(turn: Turn, choice: AuthoringFilterChoice) {
+  const targets = new Set(choice.targetIds)
+  if (
+    turn.change &&
+    turn.insertions &&
+    turn.plan?.changes?.some(c => c.op === 'addQuery' && c.values['/includeNewCharts'])
+  ) {
+    for (const item of insertedComponents(turn)) {
+      const view = turn.change.canvasViewInfo[item.id]
+      if (
+        item.state === 'ready' &&
+        isAuthoringDataChart(item, view) &&
+        String(view?.tableId) === choice.datasetId &&
+        findQueryField(
+          insertionDatasetFields(turn.insertions, choice.datasetId, item.innerType),
+          choice.fieldId
+        )
+      )
+        targets.add(String(item.id))
+    }
+  }
+  return targets.size
+}
+function toggleFilterField(turn: Turn, choice: AuthoringFilterChoice) {
+  if (!turn.filterFields || !canChooseFields(turn)) return
+  const { selected } = turn.filterFields
+  const index = selected.findIndex(field => sameFilterField(field, choice))
+  if (index === -1) selected.push(choice)
+  else selected.splice(index, 1)
+  update()
+}
+function filterFieldsPending(turn: Turn) {
+  const fields = turn.filterFields
+  return (
+    !!fields &&
+    (!fields.selected.length ||
+      fields.selected.length !== fields.confirmed.length ||
+      fields.selected.some((field, index) => !sameFilterField(field, fields.confirmed[index])))
+  )
+}
+function confirmFilterFields(turn: Turn) {
+  const fields = turn.filterFields?.selected
+  if (!canChooseFields(turn) || !fields?.length || !filterFieldsPending(turn)) return
+  const names = fields.map(field => field.label).join(t('editor.list_separator'))
+  void generate(t('editor.use_filter_field', { name: names }), false, { question: turn, fields })
+}
 async function apply(turn: Turn) {
-  if (!fresh(turn) || !turn.change || !turn.proof || !turn.plan || applying.value) return
+  if (
+    !fresh(turn) ||
+    !turn.change ||
+    !turn.proof ||
+    !turn.plan ||
+    applying.value ||
+    turn.applied ||
+    filterFieldsPending(turn)
+  )
+    return
   applying.value = true
+  const seq = run
   try {
     const remaining = history.snapshotDisableTime - Date.now()
     if (remaining >= 0) await new Promise(resolve => window.setTimeout(resolve, remaining + 1))
-    if (!fresh(turn)) return
+    if (seq !== run || !fresh(turn)) return
     const validated = await conversation.verify(turn.ctx, turn.plan, turn.proof)
-    if (turn.plan.changes && !isEqual(validated.changes, turn.plan.changes))
+    if (
+      turn.plan.changes &&
+      (!isEqual(validated.changes, turn.plan.changes) ||
+        !isEqual(validated.deletionMovableIds, turn.plan.deletionMovableIds))
+    )
       throw Error(t('outdated'))
     if (
+      turn.ctx.action === 'layout' &&
       turn.ctx.dashboardGrid &&
       (!isEqual(validated.placements, turn.plan.placements) ||
         validated.theme !== turn.plan.theme ||
@@ -755,7 +1010,8 @@ async function apply(turn: Turn) {
       throw Error(t('outdated'))
     if (turn.subjectTemplate && !(await authoringThemeTemplateStillAvailable(turn.subjectTemplate)))
       throw Error(t('outdated'))
-    if (!fresh(turn) || !sameConfig(snapshot(), turn.version)) throw Error(t('outdated'))
+    if (seq !== run || !fresh(turn) || !sameConfig(snapshot(), turn.version))
+      throw Error(t('outdated'))
     if (turn.jumps && hasNativeJumps(turn.plan)) {
       if (!(await applyJumpPreview(turn.proof, turn.ctx, turn.plan, turn.contentId, turn.jumps)))
         return
@@ -848,6 +1104,8 @@ async function apply(turn: Turn) {
     }
     await nextTick()
     if (turn.previewGrid) eventBus.emit('restoreDashboardGrid-' + turn.canvasId)
+    // The native chart's selection watcher resumes refreshes on its own next tick.
+    await nextTick()
     // Newly mounted charts load themselves. Existing targets of a removed filter must query again.
     for (const id of next.affectedIds) {
       if (
@@ -862,6 +1120,13 @@ async function apply(turn: Turn) {
     await nextTick()
     history.recordSnapshot('ai-authoring')
     turn.applied = true
+    if (turn.plan.filterChoices?.length) {
+      const queries = insertedComponents(turn).filter(c => c.component === 'VQuery')
+      const id =
+        turn.ctx.filterChoice?.componentId ||
+        (queries.length === 1 ? String(queries[0].id) : undefined)
+      if (id) turn.appliedQuery = { id, epoch: revision.value, version: cloneDeep(snapshot()) }
+    }
     if (turn.action === 'add' && action.value === 'add') explicitAction.value = false
     turn.previewContents = undefined
     if (turn.action === 'check')
@@ -1011,7 +1276,43 @@ function changeDescription(turn: Turn, id: string) {
               {{ turn.action === 'modify' ? turn.scope : t('editor.page') }}</span
             >
             <p v-if="turn === latest && busy">{{ t('editor.loading') }}</p>
-            <p v-if="turn.applied">{{ t('editor.done') }}</p>
+            <div v-if="turn.applied && turn.resultDetails" class="draft-result">
+              <p>
+                {{
+                  t(
+                    turn.ctx.filterChoice?.componentId
+                      ? 'editor.updated_in_draft'
+                      : 'editor.added_to_draft',
+                    { names: turn.resultDetails.map(d => d.name).join(t('editor.list_separator')) }
+                  )
+                }}
+              </p>
+              <template v-for="(item, i) in turn.resultDetails" :key="i">
+                <p v-for="source in item.sources" :key="source.dataset" class="result-source">
+                  {{
+                    [
+                      turn.resultDetails.length > 1 ? item.name : '',
+                      source.dataset,
+                      source.fields.join(t('editor.list_separator'))
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  }}
+                </p>
+              </template>
+              <p v-for="id in removedIds(turn.plan)" :key="id">
+                {{ t('editor.removed_from_draft', { name: labelFor(turn, id) }) }}
+              </p>
+              <p v-for="query in turn.queryBindings" :key="query.id" class="result-source">
+                {{ t('editor.filter_targets') }} ·
+                {{
+                  [...new Set(query.conditions.flatMap(row => row.targets))]
+                    .map(id => labelFor(turn, id))
+                    .join(t('editor.list_separator'))
+                }}
+              </p>
+            </div>
+            <p v-else-if="turn.applied">{{ t('editor.done') }}</p>
             <p v-else-if="turn.change && !turn.error">{{ t('editor.proposal_ready') }}</p>
             <template v-if="turn.plan && (!turn.ctx.nativeEdit || !turn.error)">
               <p
@@ -1023,12 +1324,77 @@ function changeDescription(turn: Turn, id: string) {
               >
                 {{ question }}
               </p>
-              <p v-for="advice in turn.plan.advice" :key="advice">{{ advice }}</p>
+              <template v-if="!turn.applied || !turn.resultDetails"
+                ><p v-for="advice in turn.plan.advice" :key="advice">{{ advice }}</p></template
+              >
+              <div
+                v-if="turn.plan.filterChoices?.length"
+                class="filter-choices"
+                role="group"
+                :aria-label="t('editor.filter_fields')"
+              >
+                <p>
+                  {{ t(turn.change ? 'editor.alternative_filter_fields' : 'editor.filter_fields') }}
+                </p>
+                <button
+                  v-for="choice in turn.plan.filterChoices"
+                  :key="choice.datasetId + '/' + choice.fieldId"
+                  type="button"
+                  class="btn"
+                  :aria-pressed="
+                    !!turn.filterFields?.selected.some(field => sameFilterField(field, choice))
+                  "
+                  :disabled="!canChooseFields(turn)"
+                  @click="toggleFilterField(turn, choice)"
+                >
+                  {{ choice.label }}
+                  <small>{{
+                    t('editor.filter_target_count', { count: filterTargetCount(turn, choice) })
+                  }}</small>
+                </button>
+                <template
+                  v-if="
+                    latest === turn && matchesFilterSource(turn) && turn.filterFields && !turn.error
+                  "
+                >
+                  <p v-if="!turn.filterFields.selected.length" role="status">
+                    {{ t('editor.require_filter_field') }}
+                  </p>
+                  <p v-else-if="filterFieldsPending(turn)" role="status">
+                    {{ t('editor.confirm_filter_hint') }}
+                  </p>
+                  <button
+                    type="button"
+                    class="btn confirm-filter-fields"
+                    :disabled="
+                      !canChooseFields(turn) ||
+                      !turn.filterFields.selected.length ||
+                      !filterFieldsPending(turn)
+                    "
+                    @click="confirmFilterFields(turn)"
+                  >
+                    {{ t('editor.confirm_filter_fields') }}
+                  </button>
+                </template>
+                <p
+                  v-else-if="
+                    turn === latest &&
+                    (!turn.applied || turn.appliedQuery) &&
+                    !matchesFilterSource(turn)
+                  "
+                  role="status"
+                >
+                  {{ t('editor.filter_choices_expired') }}
+                </p>
+              </div>
             </template>
             <div v-if="turn.error" role="status" class="error">
               <p>{{ turn.error }}</p>
               <button
-                v-if="turn === latest"
+                v-if="
+                  turn === latest &&
+                  (!turn.filterQuestion?.applied || matchesFilterSource(turn.filterQuestion))
+                "
                 class="btn"
                 :disabled="busy || applying"
                 @click="retry(turn)"
@@ -1075,7 +1441,7 @@ function changeDescription(turn: Turn, id: string) {
                 {{ t('editor.fix_preview') }}
               </button>
             </template>
-            <div v-if="turn.change && !turn.applied" class="proposal-card">
+            <div v-if="turn.change && !turn.applied && !busy" class="proposal-card">
               <div class="proposal-heading">
                 <div>
                   <span>{{
@@ -1106,6 +1472,23 @@ function changeDescription(turn: Turn, id: string) {
               <p v-for="id in removedIds(turn.plan)" :key="id" class="proposal-scope">
                 {{ t('editor.remove_named', { name: labelFor(turn, id) }) }}
               </p>
+              <div v-for="query in turn.queryBindings" :key="query.id" class="query-bindings">
+                <strong>{{ t('editor.filter_bindings') }}</strong>
+                <p v-if="!query.conditions.length">{{ t('editor.empty_filter') }}</p>
+                <div v-for="(row, rowIndex) in query.conditions" :key="rowIndex">
+                  <b>{{ row.name || row.fieldName }}</b>
+                  <span v-if="row.fieldName && row.fieldName !== row.name">
+                    · {{ row.fieldName }}</span
+                  >
+                  <p>
+                    {{ t('editor.filter_targets') }} ·
+                    {{
+                      row.targets.map(id => labelFor(turn, id)).join(t('editor.list_separator')) ||
+                      t('editor.unbound_filter')
+                    }}
+                  </p>
+                </div>
+              </div>
               <AiNativeInsertionPreview
                 v-if="fresh(turn) && nativeInsertionPreview(turn) && !turn.error"
                 :canvas="turn.change"
@@ -1211,8 +1594,22 @@ function changeDescription(turn: Turn, id: string) {
                     <template v-else-if="d.path === '/delete'">
                       {{ t('editor.remove_named', { name: displayValue(d.from) }) }}
                     </template>
+                    <template v-else-if="turn.previewGrid && d.path === '/y'">
+                      {{
+                        t('editor.grid_row_change', {
+                          name: labelFor(turn, d.id || ''),
+                          from: d.from,
+                          to: d.to
+                        })
+                      }}
+                    </template>
                     <template v-else-if="d.path === '/placement' && d.to === 'top'">
                       {{ t('editor.place_top', { name: labelFor(turn, d.id || '') }) }}
+                    </template>
+                    <template
+                      v-else-if="d.path === '/placement' && d.to && typeof d.to === 'object'"
+                    >
+                      {{ t('editor.grid_position', { name: labelFor(turn, d.id || ''), ...d.to }) }}
                     </template>
                     <template v-else
                       >{{ d.id ? labelFor(turn, d.id) : t('editor.page') }} ·
@@ -1257,7 +1654,7 @@ function changeDescription(turn: Turn, id: string) {
                   <button
                     type="button"
                     class="btn primary"
-                    :disabled="applying"
+                    :disabled="applying || filterFieldsPending(turn)"
                     @click="apply(turn)"
                   >
                     {{
@@ -1693,6 +2090,48 @@ function changeDescription(turn: Turn, id: string) {
   }
   .chat-message.user {
     margin-left: 24px;
+  }
+  .filter-choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .filter-choices p {
+    width: 100%;
+  }
+  .filter-choices .btn {
+    display: inline-flex;
+    gap: 6px;
+    align-items: baseline;
+    flex-wrap: wrap;
+    max-width: 100%;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+  .filter-choices small,
+  .query-bindings p {
+    color: var(--muted);
+  }
+  .filter-choices button[aria-pressed='true'] {
+    border-color: var(--accent);
+    background: var(--active-bg);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .filter-choices button[aria-pressed='true']::before {
+    content: '✓';
+  }
+  .query-bindings {
+    margin-block: 10px;
+    padding-inline-start: 10px;
+    border-inline-start: 2px solid var(--line);
+    overflow-wrap: anywhere;
+  }
+  .query-bindings > div {
+    margin-block-start: 5px;
+  }
+  .query-bindings p {
+    margin: 2px 0;
   }
   .chat-message.user > span {
     text-align: right;

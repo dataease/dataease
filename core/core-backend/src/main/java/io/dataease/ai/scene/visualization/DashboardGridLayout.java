@@ -250,7 +250,7 @@ final class DashboardGridLayout {
         }
     }
 
-    private static boolean overlaps(DashboardPlacement a, DashboardPlacement b) {
+    static boolean overlaps(DashboardPlacement a, DashboardPlacement b) {
         return (long) a.x() < (long) b.x() + b.sizeX() && (long) b.x() < (long) a.x() + a.sizeX()
                 && (long) a.y() < (long) b.y() + b.sizeY() && (long) b.y() < (long) a.y() + a.sizeY();
     }

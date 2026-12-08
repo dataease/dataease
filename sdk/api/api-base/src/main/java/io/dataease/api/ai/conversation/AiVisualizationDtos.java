@@ -1,9 +1,11 @@
 package io.dataease.api.ai.conversation;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 import java.util.List;
 import java.util.Map;
@@ -17,7 +19,14 @@ public final class AiVisualizationDtos {
 
     public record Field(String id, String name, int deType, String groupType, String dataeaseName,
                         String type, Integer extField, Integer deExtractType, Integer precision,
-                        Integer scale, String dateFormat, String description, String semantic, boolean agg, Boolean percentPoints) {
+                        Integer scale, String dateFormat, String description, String semantic, boolean agg, Boolean percentPoints,
+                        @JsonIgnore boolean parameterized) {
+        public Field(String id, String name, int deType, String groupType, String dataeaseName,
+                     String type, Integer extField, Integer deExtractType, Integer precision,
+                     Integer scale, String dateFormat, String description, String semantic, boolean agg, Boolean percentPoints) {
+            this(id, name, deType, groupType, dataeaseName, type, extField, deExtractType, precision, scale,
+                    dateFormat, description, semantic, agg, percentPoints, false);
+        }
         public Field(String id, String name, int deType, String groupType, String dataeaseName,
                      String type, Integer extField, Integer deExtractType, Integer precision,
                      Integer scale, String dateFormat, String description, String semantic, boolean agg) {
@@ -56,11 +65,43 @@ public final class AiVisualizationDtos {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record NativeRead(String scope, String id, String section) { }
 
+    public record FilterChoice(String label, String datasetId, String fieldId, List<String> targetIds) { }
+    public record FilterField(@NotBlank String datasetId, @NotBlank String fieldId) { }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record FilterSelection(@NotNull @Valid Proof proof, String datasetId, String fieldId,
+                                  @Size(min = 1, max = 64) List<@NotNull @Valid FilterField> fields,
+                                  @Size(max = 100) String componentId,
+                                  @Size(min = 1, max = 64) List<Map<String, Object>> conditions) {
+        public FilterSelection(Proof proof, String datasetId, String fieldId, List<FilterField> fields) {
+            this(proof, datasetId, fieldId, fields, null, null);
+        }
+        public FilterSelection(Proof proof, String datasetId, String fieldId) {
+            this(proof, datasetId, fieldId, null);
+        }
+        public FilterSelection(Proof proof, List<FilterField> fields) {
+            this(proof, null, null, fields);
+        }
+    }
+
     public record Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
                        List<String> questions, List<String> advice, Integer fontSize,
                        @JsonInclude(JsonInclude.Include.NON_NULL) List<DashboardPlacement> placements,
                        @JsonInclude(JsonInclude.Include.NON_NULL) List<NativeChange> changes,
-                       @JsonInclude(JsonInclude.Include.NON_NULL) List<NativeRead> contextReads) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<NativeRead> contextReads,
+                       @JsonInclude(JsonInclude.Include.NON_EMPTY) List<FilterChoice> filterChoices,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<String> deletionMovableIds) {
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
+                    List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes,
+                    contextReads, filterChoices, null);
+        }
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
+                    List<NativeChange> changes, List<NativeRead> contextReads) {
+            this(name,layout,theme,charts,queries,questions,advice,fontSize,placements,changes,contextReads,null);
+        }
         public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
                     List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements) {
             this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, null, null);
@@ -78,7 +119,13 @@ public final class AiVisualizationDtos {
                             @JsonInclude(JsonInclude.Include.NON_NULL) Boolean hasFixedFilters,
                             @JsonInclude(JsonInclude.Include.NON_NULL) Boolean deletable,
                             @JsonInclude(JsonInclude.Include.NON_NULL) Double top,
-                            @JsonInclude(JsonInclude.Include.NON_NULL) List<String> removalIds) {
+                            @JsonInclude(JsonInclude.Include.NON_NULL) List<String> removalIds,
+                            @JsonInclude(JsonInclude.Include.NON_NULL) Boolean filterTarget) {
+        public Component(String id, String title, String type, String datasetId, Boolean locked,
+                         List<String> fieldIds, Integer fontSize, Map<String,List<BoundField>> axes, Boolean hasFixedFilters,
+                         Boolean deletable, Double top, List<String> removalIds) {
+            this(id,title,type,datasetId,locked,fieldIds,fontSize,axes,hasFixedFilters,deletable,top,removalIds,null);
+        }
         public Component(String id, String title, String type, String datasetId, Boolean locked,
                          List<String> fieldIds, Integer fontSize, Map<String,List<BoundField>> axes, Boolean hasFixedFilters,
                          Boolean deletable, Double top) {
@@ -107,7 +154,13 @@ public final class AiVisualizationDtos {
                        @JsonInclude(JsonInclude.Include.NON_NULL) NativeEdit nativeEdit,
                        @JsonInclude(JsonInclude.Include.NON_NULL) List<NativeRead> nativeReads,
                        @JsonInclude(JsonInclude.Include.NON_NULL) List<DialogueTurn> dialogue,
-                       @JsonInclude(JsonInclude.Include.NON_NULL) List<AddableComponent> addableComponents) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<AddableComponent> addableComponents,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) @Valid FilterSelection filterChoice) {
+        public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
+                    String layout, String theme, List<Component> components, Plan plan, String purpose, DashboardGrid dashboardGrid,
+                    NativeEdit nativeEdit, List<NativeRead> nativeReads, List<DialogueTurn> dialogue, List<AddableComponent> addableComponents) {
+            this(action,canvasType,datasetIds,targetId,draftRevision,layout,theme,components,plan,purpose,dashboardGrid,nativeEdit,nativeReads,dialogue,addableComponents,null);
+        }
         public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
                     String layout, String theme, List<Component> components, Plan plan, String purpose, DashboardGrid dashboardGrid,
                     NativeEdit nativeEdit, List<NativeRead> nativeReads, List<DialogueTurn> dialogue) {

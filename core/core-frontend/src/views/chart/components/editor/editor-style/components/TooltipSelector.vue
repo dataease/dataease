@@ -16,6 +16,7 @@ import {
 import { fieldType } from '@/utils/attr'
 import { defaultTo, partition, map, includes, isEmpty } from 'lodash-es'
 import chartViewManager from '../../../js/panel'
+import { bindEditedTooltipSeries } from '../../util/tooltipSeries'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { storeToRefs } from 'pinia'
 import { useEmitt } from '@/hooks/web/useEmitt'
@@ -166,7 +167,14 @@ function showOption(item) {
 }
 
 const getFormatterOptionName = item => {
-  const name = `${item.name}${item.summary !== '' ? '(' + t('chart.' + item.summary) + ')' : ''}`
+  const matches =
+    !item.name || item.summary == null
+      ? quotaAxis.value.filter(field => String(field.id) === String(item.id))
+      : []
+  const field = matches.length === 1 ? matches[0] : undefined
+  const summary = item.summary ?? field?.summary
+  const name =
+    (item.name ?? field?.name ?? item.id ?? '') + (summary ? '(' + t('chart.' + summary) + ')' : '')
   if (props.chart.type !== 'bidirectional-bar') {
     return name
   }
@@ -308,6 +316,11 @@ const fontSizeList = computed(() => {
 const changeTooltipAttr = (prop: string, requestData = false, render = true) => {
   // 多序列处理 extTooltip
   if (prop === 'seriesTooltipFormatter') {
+    bindEditedTooltipSeries(
+      props.chart,
+      state.tooltipForm.seriesTooltipFormatter,
+      curSeriesFormatter.value
+    )
     emit('onExtTooltipChange', extTooltip.value)
   }
   emit('onTooltipChange', { data: state.tooltipForm, requestData, render }, prop)

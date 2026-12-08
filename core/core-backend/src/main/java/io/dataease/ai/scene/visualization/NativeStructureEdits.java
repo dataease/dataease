@@ -80,9 +80,10 @@ final class NativeStructureEdits {
     }
 
     static void placement(Map<String,Object> values) {
-        if (values.containsKey(PLACEMENT) && !(values.get(PLACEMENT) instanceof String position
-                && Set.of("top","auto").contains(position)))
-            throw new InvalidAnswer("For a new component use /placement with the string top for the first row or auto for normal insertion.");
+        if (!values.containsKey(PLACEMENT)) return;
+        if (values.get(PLACEMENT) instanceof Map<?, ?> bounds) DashboardAdditionGrid.requireRectangle(bounds);
+        else if (!(values.get(PLACEMENT) instanceof String position && Set.of("top", "auto").contains(position)))
+            throw new InvalidAnswer("Use /placement top, auto or an exact dashboardGrid rectangle with x, y, sizeX and sizeY.");
     }
 
     static Set<String> check(List<NativeChange> changes, int existing, Predicate<String> deletable) {

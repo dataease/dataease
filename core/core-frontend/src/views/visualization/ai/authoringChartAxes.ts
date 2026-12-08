@@ -1,6 +1,6 @@
 import { cloneDeep, merge } from 'lodash-es'
 import { getFieldByDQ, type Field } from '@/api/chart'
-import type { NativeEditChange } from '@/api/visualization/authoringTypes'
+import { authoringAxisNames, type NativeEditChange } from '@/api/visualization/authoringTypes'
 import { chartSortPriority } from '@/views/chart/components/editor/util/sortPriority'
 import chartViewManager from '@/views/chart/components/js/panel'
 import {
@@ -8,20 +8,7 @@ import {
   getChartAxisErrors
 } from '@/views/chart/components/js/panel/common/axis'
 
-export const authoringAxisNames = [
-  'xAxis',
-  'xAxisExt',
-  'yAxis',
-  'yAxisExt',
-  'extStack',
-  'extBubble',
-  'extColor',
-  'extLabel',
-  'extTooltip',
-  'flowMapStartName',
-  'flowMapEndName',
-  'drillFields'
-] as const
+export { authoringAxisNames } from '@/api/visualization/authoringTypes'
 type BindingAxis = (typeof authoringAxisNames)[number]
 type Source = { datasetId: string; fields: Field[] }
 export type AuthoringChartFields = Record<string, Source>

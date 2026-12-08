@@ -27,6 +27,21 @@ export interface AuthoringDataset {
   fields: AuthoringField[]
 }
 
+export const authoringAxisNames = [
+  'xAxis',
+  'xAxisExt',
+  'yAxis',
+  'yAxisExt',
+  'extStack',
+  'extBubble',
+  'extColor',
+  'extLabel',
+  'extTooltip',
+  'flowMapStartName',
+  'flowMapEndName',
+  'drillFields'
+] as const
+
 export interface AuthoringDimension {
   fieldId: string
   dateStyle?: string
@@ -65,13 +80,18 @@ export interface AuthoringQuery {
   defaults: string[]
 }
 
-export interface DashboardPlacement {
-  id: string
+export interface DashboardRectangle {
   x: number
   y: number
   sizeX: number
   sizeY: number
 }
+
+export interface DashboardPlacement extends DashboardRectangle {
+  id: string
+}
+
+export type NativeInsertionPlacement = 'auto' | 'top' | DashboardRectangle
 
 export interface DashboardGrid {
   columns: number
@@ -119,7 +139,7 @@ export interface NativeInsertionBindings {
   filters?: AuthoringChart['filters']
 }
 export interface NativeInsertionValues {
-  '/placement'?: 'top' | 'auto'
+  '/placement'?: NativeInsertionPlacement
   '/component': string
   '/innerType'?: string
   '/name'?: string
@@ -143,7 +163,12 @@ export type NativeEditChange =
       op: 'addQuery'
       scope: 'componentData'
       id?: never
-      values: { '/conditions': unknown[]; '/placement'?: 'top' | 'auto' }
+      values: {
+        '/conditions': unknown[]
+        '/includeNewCharts'?: true
+        '/placement'?: NativeInsertionPlacement
+        '/name'?: string
+      }
     }
   | { op: 'delete'; scope: 'componentData'; id: string; values?: never }
   | { op: 'set'; scope: NativeEditScope; id?: string; values: NativeValues }
@@ -155,7 +180,25 @@ export type NativeEditChange =
       place: 'before' | 'after'
     }
 
+export interface AuthoringFilterField {
+  datasetId: string
+  fieldId: string
+}
+
+export interface AuthoringFilterChoice extends AuthoringFilterField {
+  label: string
+  targetIds: string[]
+}
+
+export interface AuthoringFilterCondition extends AuthoringFilterField {
+  name: string
+  displayType: string
+  targets: Record<string, string>
+}
+
 export interface AuthoringPlan {
+  deletionMovableIds?: string[]
+  filterChoices?: AuthoringFilterChoice[]
   changes?: NativeEditChange[]
   contextReads?: NativeContextRead[]
   placements?: DashboardPlacement[]

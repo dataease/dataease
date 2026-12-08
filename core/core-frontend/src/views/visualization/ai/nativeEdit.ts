@@ -1,4 +1,8 @@
 import {
+  bindEditedTooltipSeries,
+  projectedTooltipRows
+} from '@/views/chart/components/editor/util/tooltipSeries'
+import {
   defaultMobileBackground,
   applyMobilePositions,
   desktopSection,
@@ -30,6 +34,7 @@ import { guid } from '@/views/visualized/data/dataset/form/util'
 import { sanitizeHtml } from '@/utils/utils'
 import {
   applyAuthoringDataset,
+  authoringAxisNames,
   validAuthoringAxisCombination,
   applyAuthoringSortPriority,
   applyAuthoringAxis,
@@ -125,7 +130,15 @@ function project(
   const chart =
     scope === 'canvasViewInfo' && componentType === 'UserView' ? (source as ChartObj) : undefined
   const chartOption = chart && makeChartOptionFilter(chart)
-  const projected = type === 'dashboard' ? mobileSource(source) : source
+  const projected: Record<string, unknown> =
+    type === 'dashboard' ? mobileSource(source) : { ...source }
+  if (chart) {
+    for (const key of ['customAttr', 'customAttrMobile'] as const) {
+      const attr = projected[key] as CustomAttr | undefined
+      if (attr && typeof attr === 'object' && attr.tooltip)
+        projected[key] = { ...attr, tooltip: projectedTooltipRows(chart, attr.tooltip) }
+    }
+  }
   if (type === 'dashboard' && scope === 'canvasStyleData' && !projected['mobileSetting'])
     projected['mobileSetting'] = defaultMobileBackground
   const axes = chart ? new Set<string>(editableAuthoringAxes(chart)) : undefined
@@ -260,6 +273,42 @@ export function nativeComponentType(item: Item, chart?: ChartObj) {
   return item.component
 }
 
+const metricSeriesIdPath =
+  /^\/customAttr\/(?:tooltip\/seriesTooltipFormatter|label\/seriesLabelFormatter)\/\d+\/id$/
+
+// Verification metadata for a selected chart's display unit. Only advertise rows
+// that can be tied to one plotted measure; names are not binding identifiers.
+function projectMetricSeriesIds(chart: ChartObj, values: NativeValues) {
+  const axes = chart.yAxis
+  if (!axes?.length) return
+  for (const [section, rows] of [
+    ['tooltip/seriesTooltipFormatter', chart.customAttr?.tooltip?.seriesTooltipFormatter],
+    ['label/seriesLabelFormatter', chart.customAttr?.label?.seriesLabelFormatter]
+  ] as const) {
+    rows?.forEach((row, index) => {
+      const path = '/customAttr/' + section + '/' + index
+      if (!Object.hasOwn(values, path + '/formatterCfg/unit') || !row?.id) return
+      if (typeof row.id === 'number' && !Number.isSafeInteger(row.id)) return
+      const id = String(row.id)
+      if (!/^[1-9]\d{0,18}$/.test(id) || axes.filter(field => String(field.id) === id).length !== 1)
+        return
+      if (row.axisType && row.axisType !== 'yAxis') return
+      const key = id + '-yAxis'
+      if (String(row.seriesId) === key) {
+        if (rows.filter(other => String(other?.seriesId) === key).length !== 1) return
+      } else if (
+        (row.seriesId && String(row.seriesId) !== id) ||
+        rows.filter(other => String(other?.id) === id).length !== 1 ||
+        authoringAxisNames.some(
+          axis => axis !== 'yAxis' && chart[axis]?.some(field => String(field.id) === id)
+        )
+      )
+        return
+      values[path + '/id'] = id
+    })
+  }
+}
+
 export function nativeEditContext(
   snapshot: NativeCanvasSnapshot,
   type: AuthoringCanvasType,
@@ -309,6 +358,7 @@ export function nativeEditContext(
         if (!root) delete values['/inMobile']
       }
       const view = chart ? project('canvasViewInfo', chart, type, kind, chartType, series) : {}
+      if (kind === 'UserView' && chart) projectMetricSeriesIds(chart, view)
       if (chart && pivotFormulaPath in view)
         view[pivotFormulaPath] = projectPivotFormulas(
           chart,
@@ -359,7 +409,8 @@ export function applyNativeFields(
   context: NativeEditContext,
   changes: NativeEditChange[],
   invalid: () => never,
-  sources?: NativeFieldSources
+  sources?: NativeFieldSources,
+  refinedQueryId?: string
 ) {
   const index = new Map(items.map(item => [String(item.id), item]))
   const schema = new Map(context.items.map(meta => [meta.id, meta]))
@@ -471,7 +522,8 @@ export function applyNativeFields(
       : snapshot.canvasViewInfo[id!]
     if (!target || !allowed || (canvas && id)) return invalid()
     for (const [path, value] of Object.entries(change.values)) {
-      if (!Object.prototype.hasOwnProperty.call(allowed, path)) return invalid()
+      if (!Object.prototype.hasOwnProperty.call(allowed, path) || metricSeriesIdPath.test(path))
+        return invalid()
       if (canvas && path === '/outerParams' && context.canvas && snapshot.savedResource) continue
       if (canvas && path === '/subjectTemplate') continue
       const keys = parts(path)
@@ -481,7 +533,23 @@ export function applyNativeFields(
       const view = change.scope === 'canvasViewInfo' && chart
       if (component && item?.component === 'VQuery' && path === '/conditions') {
         if (queryEdits.some(edit => edit.itemId === id)) return invalid()
-        replaceQueryConditions(item, value, snapshot, sources?.queries, invalid)
+        const previousTargets = new Set<string>(
+          refinedQueryId === id ? (item.propValue || []).flatMap(c => c.checkedFields || []) : []
+        )
+        replaceQueryConditions(
+          item,
+          value,
+          snapshot,
+          sources?.queries,
+          invalid,
+          undefined,
+          refinedQueryId === id
+        )
+        for (const viewId of previousTargets)
+          if (snapshot.canvasViewInfo[viewId]) {
+            affected.add(viewId)
+            calc.add(viewId)
+          }
       } else if (component && item && path === richTextSelection) {
         if (
           ordered.some(
@@ -616,6 +684,17 @@ export function applyNativeFields(
           snapshot.canvasStyleData.mobileSetting = { ...defaultMobileBackground }
         const desktop = desktopSection(keys[0])
         if (desktop && !target[keys[0]]) target[keys[0]] = cloneDeep(target[desktop] || {})
+        if (
+          view &&
+          /^\/customAttr(?:Mobile)?\/tooltip\/seriesTooltipFormatter\/\d+\/formatterCfg\//.test(
+            path
+          )
+        ) {
+          const rows = get(target, keys.slice(0, 3))
+          const tooltip = get(target, keys.slice(0, 2))
+          if (rows && bindEditedTooltipSeries(view, rows, rows[Number(keys[3])], tooltip))
+            affected.add(id!)
+        }
         if (path.endsWith('/customSort')) {
           if (
             !Array.isArray(value) ||
@@ -743,8 +822,9 @@ export function nativeDifferences(
           from: undefined,
           to: query.name
         })
-        if (change.values['/placement'] === 'top')
-          result.push({ id: String(query.id), path: '/placement', from: undefined, to: 'top' })
+        const placement = change.values['/placement']
+        if (placement === 'top' || typeof placement === 'object')
+          result.push({ id: String(query.id), path: '/placement', from: undefined, to: placement })
         if (
           query.component === 'VQuery' &&
           Array.isArray(query.propValue) &&
@@ -853,7 +933,9 @@ export function nativeDifferences(
   }
   if (
     changes.some(
-      c => (c.op === 'addQuery' || c.op === 'addComponent') && c.values['/placement'] === 'top'
+      c =>
+        c.op === 'delete' ||
+        ((c.op === 'addQuery' || c.op === 'addComponent') && c.values['/placement'] === 'top')
     )
   ) {
     for (const next of newItems) {

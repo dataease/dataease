@@ -5,6 +5,7 @@ import io.dataease.ai.support.AiErrors;
 import io.dataease.api.ai.conversation.AiVisualizationDtos;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Dataset;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Field;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.FilterField;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Open;
 import io.dataease.api.permissions.auth.api.InteractiveAuthApi;
 import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
@@ -234,6 +235,12 @@ public class VisualizationCatalog {
         boolean inspecting = Set.of("check", "layout").contains(request.action());
         if (!explicit.isEmpty()) return fields(visible, selected(visible, explicit, inspecting));
         var required = VisualizationCandidates.references(request);
+        if (request.filterChoice()!=null) {
+            // On an empty layer a pending chart has no persistent component ID. Candidate clicks are still receipt-checked.
+            if (request.components() == null || request.components().isEmpty())
+                NativeFilterSuggestions.selectionFields(request.filterChoice()).stream().map(FilterField::datasetId).forEach(required::add);
+            return fields(visible,selected(visible,List.copyOf(required),true));
+        }
         if (request.nativeEdit() != null) {
             for (var item : VisualizationPlanValidator.items(request.nativeEdit().items(), 128)) {
                 if (!"VQuery".equals(item.kind()) || item.values() == null) continue;
@@ -257,7 +264,8 @@ public class VisualizationCatalog {
                 }
             }
             if (ids.size() > 128) throw AiErrors.error("input_limit");
-            if (!ids.isEmpty() || !VisualizationCandidates.readsCreationBindings(request))
+            if (!ids.isEmpty() || !VisualizationCandidates.readsCreationBindings(request)
+                    && !VisualizationChartDefaults.genericRequest(request.purpose()))
                 return fields(visible, List.copyOf(ids));
             // On a blank layer the author may specify fields without naming a dataset.
             // Load the same bounded shortlist as the add tab only when the model requests bindings.
@@ -343,7 +351,8 @@ public class VisualizationCatalog {
                 ? clip(String.join(" ", safe(f.getSemanticBusinessName()), safe(f.getSemanticDescription()), safe(f.getSemanticAliases()))) : "";
         return new Field(f.getId().toString(), f.getName(), f.getDeType(), f.getGroupType(), f.getDataeaseName(),
                 f.getType(), f.getExtField(), f.getDeExtractType(), f.getPrecision(), f.getScale(), f.getDateFormat(),
-                clip(f.getDescription()), semantic, f.isAgg(), PercentScale.isPercentagePoints(f));
+                clip(f.getDescription()), semantic, f.isAgg(), PercentScale.isPercentagePoints(f),
+                f.getParams() != null && !f.getParams().isEmpty());
     }
 
     private static void collect(List<BusiNodeVO> nodes, Map<Long, String> visible) {

@@ -12,6 +12,27 @@ export default {
     sources: 'Charts used in this analysis'
   },
   editor: {
+    refined_filter: 'Update filter fields',
+    updated_in_draft: 'Updated {names} in this draft.',
+    added_to_draft: 'Added {names} to this draft.',
+    removed_from_draft: 'Removed {name}.',
+    grid_row_change: 'Move {name} from row {from} to row {to}.',
+    grid_position:
+      'Place {name} at column {x}, row {y}, spanning {sizeX} columns and {sizeY} rows.',
+    filter_fields: 'Choose filter fields',
+    alternative_filter_fields: 'Choose filter fields',
+    confirm_filter_fields: 'Confirm fields',
+    require_filter_field: 'Select at least one field.',
+    confirm_filter_hint: 'Confirm the selected fields to update the preview.',
+    use_filter_field: 'Filter by {name}',
+    filter_target_count: '{count} charts',
+    filter_choices_expired:
+      'The canvas has changed. Send the request again to refresh the available fields.',
+    filter_bindings: 'Filter conditions',
+    filter_targets: 'Applies to',
+    empty_filter: 'This filter has no conditions or linked charts yet.',
+    unbound_filter: 'No linked charts',
+    list_separator: ', ',
     mobile_disabled: 'Mobile layout is turned off.',
     mobile_preview: 'Mobile preview',
     geo_area_choice: 'Map region “{name}” needs a unique name or its full path.',

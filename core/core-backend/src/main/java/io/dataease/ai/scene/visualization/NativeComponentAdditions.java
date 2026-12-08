@@ -230,6 +230,11 @@ final class NativeComponentAdditions {
         return groups.entrySet().stream().map(group -> Map.of("types",group.getValue(),"axes",group.getKey())).toList();
     }
 
+    boolean dataChart(String type) {
+        var entry = directory.get(new Key("UserView", type));
+        return entry != null && (entry.axes() == null || !entry.axes().isEmpty());
+    }
+
     boolean hasChart(String type) { return directory.containsKey(new Key("UserView",type)); }
 
     NativeChange normalize(Chart chart) {

@@ -6,6 +6,8 @@ import type {
   AuthoringAction,
   AuthoringCanvasType,
   AuthoringDataset,
+  AuthoringFilterField,
+  AuthoringFilterCondition,
   AuthoringPlan,
   AuthoringProof,
   DashboardGrid,
@@ -41,6 +43,12 @@ export interface VisualizationOpen {
   nativeEdit?: NativeEditContext
   nativeReads?: NativeContextRead[]
   dialogue?: VisualizationDialogueTurn[]
+  filterChoice?: {
+    proof: AuthoringProof
+    fields: AuthoringFilterField[]
+    componentId?: string
+    conditions?: AuthoringFilterCondition[]
+  }
   components?: {
     id: string
     title?: string
@@ -50,6 +58,7 @@ export interface VisualizationOpen {
     fieldIds?: string[]
     axes?: Record<string, NativeSourceAxisField[]>
     hasFixedFilters?: boolean
+    filterTarget?: boolean
     deletable?: boolean
     removalIds?: string[]
     top?: number

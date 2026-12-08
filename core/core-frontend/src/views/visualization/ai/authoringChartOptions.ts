@@ -6,6 +6,7 @@ import type {
   AuthoringMetric
 } from '@/api/visualization/authoringTypes'
 import { formatterItem } from '@/views/chart/components/js/formatter'
+import { bindEditedTooltipSeries } from '@/views/chart/components/editor/util/tooltipSeries'
 import { useI18n } from '@/hooks/web/useI18n'
 
 function invalidChart(title: string): never {
@@ -108,7 +109,7 @@ export function buildFilters(filters: AuthoringChart['filters'], dataset: Author
   return items.length ? { logic: 'and', items } : {}
 }
 
-export function applyMetricFormats(view: ChartObj) {
+export function applyMetricFormats(view: ChartObj, changedFields?: ReadonlySet<Axis>) {
   const metrics = [...(view.yAxis || []), ...(view.yAxisExt || [])]
   if (!metrics.some(field => authoringUnit(field.formatterCfg))) return
   for (const [axis, fields] of [
@@ -118,18 +119,41 @@ export function applyMetricFormats(view: ChartObj) {
     if (
       !axis ||
       !fields?.length ||
+      (changedFields && !fields.some(field => changedFields.has(field))) ||
       !fields.every(f => isEqual(f.formatterCfg, fields[0].formatterCfg))
     )
       continue
     axis.axisLabelFormatter = cloneDeep(fields[0].formatterCfg)
   }
-  if (view.customAttr.tooltip) {
-    const existing = view.customAttr.tooltip.seriesTooltipFormatter || []
-    view.customAttr.tooltip.seriesTooltipFormatter = metrics.map(({ id, formatterCfg }) => ({
-      ...existing.find(f => String(f.id) === String(id)),
-      id,
-      formatterCfg,
-      show: existing.find(f => String(f.id) === String(id))?.show ?? true
-    })) as typeof existing
+  const tooltip = view.customAttr.tooltip
+  if (!tooltip) return
+  const rows = tooltip.seriesTooltipFormatter || []
+  const initial = !rows.length
+  for (const axisType of ['yAxis', 'yAxisExt'] as const) {
+    for (const field of view[axisType] || []) {
+      if (!initial && changedFields && !changedFields.has(field)) continue
+      const seriesId = field.id + '-' + axisType
+      let row = rows.find(item => item.seriesId === seriesId)
+      if (!row) {
+        const legacy = rows.find(
+          item =>
+            String(item.id) === String(field.id) &&
+            (!item.seriesId || String(item.seriesId) === String(item.id))
+        )
+        if (legacy && bindEditedTooltipSeries(view, rows, legacy)) row = legacy
+      }
+      if (row) {
+        row.formatterCfg = cloneDeep(field.formatterCfg)
+      } else {
+        rows.push({
+          ...cloneDeep(field),
+          summary: field.summary ?? '',
+          axisType,
+          seriesId,
+          show: true
+        })
+      }
+    }
   }
+  tooltip.seriesTooltipFormatter = rows
 }

@@ -2,7 +2,7 @@ import { nativeComponentType, nativeEditable } from './nativeEdit'
 import { CHART_TYPE_CONFIGS } from '@/views/chart/components/editor/util/chart'
 import { authoringAxisNames } from './authoringChartAxes'
 import { nativeRemovalMetadata } from './nativeRemoval'
-import { cloneDeep } from 'lodash-es'
+import { cloneDeep, isEqual } from 'lodash-es'
 import type {
   AuthoringAction,
   AuthoringCanvasType,
@@ -13,12 +13,31 @@ import type {
 import {
   applyMetricFormats,
   canvasDesignBounds,
+  filterTargetIds,
   isAuthoringDataChart,
   authoringUnit,
   type NativeCanvasSnapshot
 } from './nativeCanvas'
 
 type Item = NativeCanvasSnapshot['componentData'][number]
+
+export function changedQueryBindings(before: Item[], after: Item[]) {
+  const original = new Map(before.map(item => [String(item.id), item]))
+  return after.flatMap(item => {
+    if (item.component !== 'VQuery') return []
+    const old = original.get(String(item.id))
+    if (old && isEqual(old.propValue, item.propValue)) return []
+    const conditions: { name: string; fieldName: string; targets: string[] }[] = (
+      Array.isArray(item.propValue) ? item.propValue : []
+    ).map(condition => ({
+      name: String(condition.name || ''),
+      fieldName: String(condition.field?.name || ''),
+      targets: Array.isArray(condition.checkedFields) ? condition.checkedFields.map(String) : []
+    }))
+    return [{ id: String(item.id), conditions }]
+  })
+}
+
 export type EditorAction = Exclude<AuthoringAction, 'create'>
 export type Issue = {
   kind: 'required' | 'recommended' | 'unchecked'
@@ -105,9 +124,11 @@ export function describeComponents(
   views: Record<string, ChartObj>,
   native = false,
   snapshot?: NativeCanvasSnapshot,
-  type?: AuthoringCanvasType
+  type?: AuthoringCanvasType,
+  canvasId = 'canvas-main'
 ) {
   const removal = snapshot && nativeRemovalMetadata(snapshot)
+  const filterTargets = snapshot && type && filterTargetIds(snapshot, canvasId, type)
   return items.map(item => {
     const view = views[item.id]
     const bindings = Object.fromEntries(
@@ -131,6 +152,7 @@ export function describeComponents(
       id: String(item.id),
       title: String(item.name || view?.title || item.component),
       type: nativeComponentType(item, view),
+      ...(filterTargets && { filterTarget: filterTargets.has(String(item.id)) }),
       locked: native ? !nativeEditable(item) : !!(item.isLock || item.freeze),
       ...(removal && removal(item)),
       ...(type && { top: type === 'dashboard' ? item.y : item.style?.top }),
@@ -392,6 +414,7 @@ export function fixSelectedIssues(canvas: NativeCanvasSnapshot, chosen: Issue[])
     }
     if (issue.fix === 'yuan') {
       const fields = [...(view.yAxis || []), ...(view.yAxisExt || [])]
+      const changedFields = new Set<Axis>()
       for (const f of fields) {
         if (!issue.fieldIds?.includes(f.id) || authoringUnit(f.formatterCfg)) continue
         f.formatterCfg = {
@@ -405,8 +428,9 @@ export function fixSelectedIssues(canvas: NativeCanvasSnapshot, chosen: Issue[])
           thousandSeparator: true
         }
         affected.add(issue.id)
+        changedFields.add(f)
       }
-      applyMetricFormats(view)
+      if (changedFields.size) applyMetricFormats(view, changedFields)
     }
   }
   return {

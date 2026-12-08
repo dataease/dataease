@@ -24,7 +24,7 @@ final class DashboardLayoutSuggestion {
         return "dashboard".equals(opening.canvasType()) && "layout".equals(opening.action());
     }
 
-    static void addContext(Open opening, Map<String, Object> data, List<String> unavailable) {
+    static void addGrid(Open opening, Map<String, Object> data, List<String> unavailable) {
         DashboardGrid grid = opening.dashboardGrid();
         if (grid == null) throw AiErrors.error("scope_changed");
         check(grid.columns() > 0 && grid.items() != null);
@@ -42,6 +42,10 @@ final class DashboardLayoutSuggestion {
                 ? Map.of("id", item.id(), "x", item.x(), "y", item.y(), "sizeX", item.sizeX(), "sizeY", item.sizeY(), "movable", item.movable())
                 : item).toList();
         data.put("dashboardGrid", Map.of("columns", grid.columns(), "items", promptItems));
+    }
+
+    static void addContext(Open opening, Map<String, Object> data, List<String> unavailable) {
+        addGrid(opening, data, unavailable);
         if (opening.plan() != null) {
             var prior = opening.plan();
             var settings = new LinkedHashMap<String, Object>();

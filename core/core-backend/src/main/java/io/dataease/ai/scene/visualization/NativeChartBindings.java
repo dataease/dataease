@@ -18,6 +18,7 @@ final class NativeChartBindings {
                 .map(ds -> NativeChartSpec.sourceAxes(component,ds,this::fieldAlias)).orElseGet(Map::of);
     }
 
+    List<Dataset> sources() { return sources; }
     String datasetAlias(String id) { return datasets.get(id); }
     String nativeDataset(String alias) { return translate(alias, datasets, false); }
     String nativeField(String alias) { return translate(alias, fields, false); }
@@ -29,6 +30,12 @@ final class NativeChartBindings {
     private final Map<String, Set<String>> allowed = new HashMap<>();
     private final Map<String,Integer> fieldTypes = new HashMap<>();
     private final List<Dataset> sources;
+    private final Set<String> unavailableQueryFields = new HashSet<>();
+
+    // Mirrors the native VQuery field picker. These fields remain available for ordinary chart bindings.
+    static boolean queryField(io.dataease.api.ai.conversation.AiVisualizationDtos.Field field) {
+        return !"-1".equals(field.id()) && !field.agg() && !field.parameterized();
+    }
 
     NativeChartBindings(List<Dataset> sources) {
         this.sources = sources;
@@ -42,6 +49,7 @@ final class NativeChartBindings {
                 ids.put(alias, field.id());
                 members.add(field.id());
                 fieldTypes.put(field.id(), field.deType());
+                if (!queryField(field)) unavailableQueryFields.add(field.id());
             }
             allowed.put(source.id(), members);
         }
@@ -138,12 +146,31 @@ final class NativeChartBindings {
     }
 
     static final String ADD_QUERY = "addQuery";
+    static final String INCLUDE_NEW = "/includeNewCharts";
     static final String CONDITIONS = "/conditions";
+
+    /** A future target is real only after the same batch has validated exactly one data-bearing native chart. */
+    static Map<?, ?> soleChartBinding(List<NativeChange> changes) {
+        Map<?, ?> found = null;
+        for (var change : changes) {
+            var values = change.values();
+            if (!NativeComponentAdditions.OP.equals(change.op()) || values == null || !"UserView".equals(values.get("/component"))
+                    || Set.of("rich-text", "picture-group").contains(Objects.toString(values.get("/innerType"), ""))
+                    || !(values.get(NativeComponentAdditions.BINDINGS) instanceof Map<?, ?> binding)
+                    || !(binding.get("datasetId") instanceof String) || !(binding.get("axes") instanceof Map<?, ?> axes)
+                    || axes.values().stream().noneMatch(refs -> refs instanceof List<?> list && !list.isEmpty())) continue;
+            if (found != null) return Map.of();
+            found = binding;
+        }
+        return found == null ? Map.of() : found;
+    }
 
     static void requireQueryAddition(NativeChange change) {
         if (!ADD_QUERY.equals(change.op()) || !"componentData".equals(change.scope()) || change.id() != null
                 || change.place() != null || change.relativeTo() != null || change.values() == null
-                || !Set.of(CONDITIONS,NativeStructureEdits.PLACEMENT).containsAll(change.values().keySet())
+                || !Set.of(CONDITIONS,NativeStructureEdits.PLACEMENT,"/name",INCLUDE_NEW).containsAll(change.values().keySet())
+                || change.values().containsKey(INCLUDE_NEW) && !Boolean.TRUE.equals(change.values().get(INCLUDE_NEW))
+                || change.values().containsKey("/name") && !(change.values().get("/name") instanceof String name && !name.isBlank() && name.length()<=100 && name.chars().noneMatch(Character::isISOControl))
                 || !(change.values().get(CONDITIONS) instanceof List<?>))
             throw new InvalidAnswer("Use addQuery with scope componentData and values containing /conditions. To insert at the top, set /placement to top in values. Use the editor's automatic sizing; omit raw grid coordinates and IDs.");
         NativeStructureEdits.placement(change.values());
@@ -210,6 +237,13 @@ final class NativeChartBindings {
     void validate(List<NativeChange> changes, Map<String, String> chartSources, Map<String, String> chartTypes,
                   Map<String, Map<String, Object>> conditionValues, Map<String,Object> originalFilters) {
         NativeOuterParameters.selected(changes);
+        var future = chartSources.isEmpty() ? soleChartBinding(changes) : Map.of();
+        Object newTargetSource = future.get("datasetId");
+        if (newTargetSource != null && future.get("axes") instanceof Map<?, ?> axes) {
+            var fields = allowed.get(newTargetSource);
+            if (fields == null || !axisPaths().containsAll(axes.keySet())
+                    || axes.values().stream().anyMatch(ids -> !(ids instanceof List<?> refs) || !fields.containsAll(refs))) throw invalid();
+        }
         var targetSources = new HashMap<>(chartSources);
         var conditions = new HashMap<String, Map<String, Object>>();
         var finalTypes = new HashMap<>(chartTypes);
@@ -295,7 +329,8 @@ final class NativeChartBindings {
                             verifyField(item.get("datasetId"), item.get("fieldId"));
                             if (!(item.get("targets") instanceof Map<?,?> targets)) throw invalid();
                             targets.forEach((chart,field) -> verifyField(targetSources.get(chart), field));
-                            if (added) verifyNewCondition(item, targets);
+                            if (added) verifyNewCondition(item, targets, Boolean.TRUE.equals(change.values().get(INCLUDE_NEW))
+                                    && item.get("datasetId").equals(newTargetSource));
                         }
                     }
                 } else if ("checkedFields".equals(kind)) {
@@ -324,11 +359,13 @@ final class NativeChartBindings {
     }
 
     // Keep newly constructed rows compatible with the native query editor's field/control combinations.
-    private void verifyNewCondition(Map<?,?> condition, Map<?,?> targets) {
+    private void verifyNewCondition(Map<?,?> condition, Map<?,?> targets, boolean hasFutureTarget) {
+        if (unavailableQueryFields.contains(condition.get("fieldId")) || !Collections.disjoint(unavailableQueryFields, targets.values()))
+            throw new InvalidAnswer("Choose a selectable filter field without required parameters or aggregation for the source and targets.");
         int type = fieldTypes.get(condition.get("fieldId"));
         var numeric = Set.of(2, 3, 4);
         var controls = type == 1 ? Set.of("1", "7") : numeric.contains(type) ? Set.of("2", "5", "22") : Set.of("0", "8");
-        if (targets.isEmpty() || !controls.contains(condition.get("displayType"))) throw invalid();
+        if (targets.isEmpty() && !hasFutureTarget || !controls.contains(condition.get("displayType"))) throw invalid();
         for (Object field : targets.values()) {
             int targetType = fieldTypes.get(field);
             if (targetType != type && !(numeric.contains(type) && numeric.contains(targetType))) throw invalid();

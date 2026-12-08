@@ -63,6 +63,11 @@ const invalid = (): never => {
   throw new Error(useI18n('ai_authoring').t('outdated'))
 }
 const key = (component: string, type: string) => component + '&' + type
+export const insertionDatasetFields = (
+  sources: NativeInsertionSources,
+  datasetId: string,
+  type: string
+) => sources.fields.get(key(datasetId, type))
 const changesToInsert = (changes: NativeEditChange[]) =>
   changes.flatMap(c => (c.op === 'addComponent' ? [c.values] : []))
 
