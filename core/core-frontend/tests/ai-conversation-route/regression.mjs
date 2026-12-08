@@ -624,7 +624,7 @@ test('a lost acknowledgement is recovered by HTTP with the same key and no autho
       sql,
       subscription =>
         api.startConversationExecution('s', 'v', 'question', 'same', undefined, subscription),
-      new AbortController().signal,
+      () => true,
       () => {
         unknown = true
         sockets[1].client.fail()
@@ -647,6 +647,77 @@ test('a lost acknowledgement is recovered by HTTP with the same key and no autho
   }
 })
 
+test('a lookup that overtakes admission survives a temporary permission conflict and returns the original retry', async () => {
+  const { submit, api, bodies } = page('https://example.invalid/', false, undefined, () => {
+    const refusal = [[502], [409, 'i18n_ai_editor_disconnected'], [409, 'i18n_error_conflict']][
+      bodies.length - 1
+    ]
+    if (!refusal) return { data: { executionId: 'accepted', attemptId: 'retry', deadline: 123 } }
+    const [status, messageKey] = refusal
+    throw new errors.DataEaseError({ status, data: { messageKey }, headers: {} })
+  })
+  const run = await submit(
+    { subscription: 'original', rejected: () => undefined },
+    key => api.retryConversationExecution('s', 'e', 'a', 'same', key),
+    () => true,
+    () => undefined
+  )
+  assert.deepEqual(run, { executionId: 'accepted', attemptId: 'retry', deadline: 123 })
+  assert.deepEqual(
+    bodies.map(b => [b.retryKey, b.expectedAttemptId, b.subscription]),
+    ['original', undefined, undefined, undefined].map(key => ['same', 'a', key])
+  )
+})
+
+test('a disabled response to a lookup does not prove that the original was refused', async () => {
+  const { submit } = page('https://example.invalid/')
+  const disabled = new errors.DataEaseError({
+    status: 403,
+    data: { messageKey: 'i18n_ai_disabled' },
+    headers: {}
+  })
+  const keys = []
+  let disabledSeen = false
+  const run = await submit(
+    { subscription: 'first' },
+    async key => {
+      keys.push(key)
+      if (key) throw new errors.DataEaseError({ status: 502, headers: {} })
+      if (keys.length === 2) throw disabled
+      return { executionId: 'accepted' }
+    },
+    () => true,
+    () => undefined,
+    error => (disabledSeen = error === disabled)
+  )
+  assert.ok(disabledSeen)
+  assert.equal(run.executionId, 'accepted')
+  assert.deepEqual(keys, ['first', undefined, undefined])
+})
+
+test('leaving the original identity prevents another lookup and discards a late receipt', async () => {
+  const { submit } = page('https://example.invalid/')
+  for (const leaveDuringLookup of [false, true]) {
+    let current = true
+    const keys = []
+    const run = await submit(
+      { subscription: 'first' },
+      async key => {
+        keys.push(key)
+        if (key) throw new errors.DataEaseError({ status: 502, headers: {} })
+        current = false
+        return { executionId: 'old' }
+      },
+      () => current,
+      () => {
+        if (!leaveDuringLookup) current = false
+      }
+    )
+    assert.equal(run, undefined)
+    assert.deepEqual(keys, leaveDuringLookup ? ['first', undefined] : ['first'])
+  }
+})
+
 test('an explicit editor end terminates same-key reconciliation', async () => {
   const { submit } = page('https://example.invalid/')
   const ended = new errors.DataEaseError({
@@ -664,7 +735,7 @@ test('an explicit editor end terminates same-key reconciliation', async () => {
         if (subscriptions.length === 2) throw ended
         throw new Error('must not retry a confirmed end')
       },
-      new AbortController().signal,
+      () => true,
       () => undefined
     ),
     error => error === ended
@@ -706,7 +777,7 @@ test('a missing retry is unconfirmed until a replacement binding excludes a late
     const result = submit(
       sql,
       key => api.retryConversationExecution('s', 'e', 'a', 'same', key),
-      read.signal,
+      () => !read.signal.aborted,
       () => undefined
     )
     await observed

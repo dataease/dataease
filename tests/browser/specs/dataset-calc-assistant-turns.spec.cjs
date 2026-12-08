@@ -1421,6 +1421,37 @@ test("new conversation releases a lost opening by its original key", async ({ pa
   expect(state.opens[0].openKey).not.toBe(opens[0]);
 });
 
+test("a denied lookup preserves the lost opening for an explicit release", async ({
+  page,
+}) => {
+  await serveTurns(page);
+  const opens = [];
+  const releases = [];
+  await page.route("**/fixture-api/ai/conversations**", (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "DELETE") {
+      releases.push(path);
+      return route.fulfill({ json: {} });
+    }
+    if (!path.endsWith("/conversations")) throw Error("Unexpected submission");
+    opens.push(request.postDataJSON().openKey);
+    if (opens.length === 1) return route.abort("connectionreset");
+    return route.fulfill({ status: 403, json: { msg: "拒绝读取" } });
+  });
+  await page.goto("/");
+  const drawer = await openDrawer(page);
+  await ask(drawer, "未发送的问题");
+  await expect(pauseNotice(drawer)).toBeVisible();
+  await expect(drawer.locator("textarea")).toHaveValue("未发送的问题");
+  expect(opens).toEqual([opens[0], opens[0]]);
+  expect(releases).toEqual([]);
+  await button(drawer, "新对话").click();
+  await expect
+    .poll(() => releases)
+    .toEqual(["/fixture-api/ai/conversations/openings/" + opens[0]]);
+});
+
 test("lost open, submission and retry responses reconcile once and a reply follows the retried question", async ({
   page,
 }) => {

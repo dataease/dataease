@@ -21,6 +21,7 @@ import {
   followConversation,
   lostBinding,
   submitEditorExecution,
+  temporaryReadConflict,
   uncertainResponse
 } from '@/api/aiConversationDelivery'
 import { aiFailureKey } from '@/api/aiService'
@@ -115,6 +116,7 @@ interface Turn {
   executionId?: string
   attemptId?: string
   retryEligible?: boolean
+  unconfirmed?: boolean
   stopRequested?: boolean
   isRetry?: boolean
   issue?: AnswerFailure
@@ -187,6 +189,7 @@ let connection: ReturnType<typeof createEditorConnection> | undefined
 const applying = ref(false)
 let latestSession: AiConversationSession | undefined
 const pendingRetry = ref<Turn>()
+let awaitingReceipt: Turn | undefined
 let latestRetryExecution: string | undefined
 let request: AbortController | undefined
 let availabilityRead: AbortController | undefined
@@ -261,6 +264,8 @@ const endSession = (notice?: EndNotice, userInitiated = false) => {
   releaseConnection()
   window.clearTimeout(recoveryTimer)
   restorePendingInput = undefined
+  if (notice && awaitingReceipt) awaitingReceipt.unconfirmed = true
+  awaitingReceipt = undefined
   submissionUnknown.value = openingInterrupted.value = false
   if (notice) {
     const last = turns.value.at(-1)
@@ -380,6 +385,12 @@ const identityChanged = () => {
   availabilityReason.value = undefined
   available.value = false
   void refresh()
+}
+// Storage events may arrive after the HTTP response or the next lookup timer.
+const currentEditor = (token: number) => {
+  if (token !== version) return false
+  identityChanged()
+  return token === version
 }
 watch(identityScope, identityChanged, { flush: 'sync' })
 const wake = () => {
@@ -889,6 +900,7 @@ const unreachable = (turn: Turn) => {
   recoveryTimer = window.setTimeout(resumeLast, 5000)
 }
 const poll = async (turn: Turn, read: AbortController) => {
+  const token = version
   try {
     const finished = await followConversation({
       session: turn.session!,
@@ -896,6 +908,7 @@ const poll = async (turn: Turn, read: AbortController) => {
       canSubscribe: () => !!connection?.subscription,
       cursor: () => turn.cursor ?? 0,
       update: page => {
+        if (!currentEditor(token)) return
         applyPage(turn, page)
         connection?.receivedEvents(page.sessionId)
       },
@@ -908,9 +921,7 @@ const poll = async (turn: Turn, read: AbortController) => {
       terminalReadError: error => {
         if (!isRequestError(error)) return false
         const status = error.response?.status
-        // A concurrent permission change can interrupt the check while the execution stays live.
-        if (status === 409 && 'messageKey' in error && error.messageKey === 'i18n_error_conflict')
-          return false
+        if (temporaryReadConflict(error)) return false
         return (
           !!editorSessionFailure(error) ||
           Boolean(
@@ -956,6 +967,7 @@ const editorConnection = () =>
     () => endSession(latestSession ? 'session_timeout' : ended.value ?? 'connection_failed_unsent')
   ))
 const send = async () => {
+  identityChanged()
   const original = input.value
   const question = original.trim()
   if (
@@ -978,7 +990,7 @@ const send = async () => {
   const channel = editorConnection()
   connecting.value = true
   const ready = await channel.connect()
-  if (token !== version || connection !== channel) return
+  if (!currentEditor(token) || connection !== channel) return
   connecting.value = false
   if (!ready || !available.value || input.value !== original) return
   // The draft and selected reference can both change during the first handshake.
@@ -1002,7 +1014,7 @@ const send = async () => {
   }
   const read = new AbortController()
   request = read
-  const current = () => token === version && !read.signal.aborted
+  const current = () => !read.signal.aborted && currentEditor(token)
   const selection = selectedBasis.value
   selectedBasis.value = 'auto'
   const source = props.resourceId
@@ -1098,30 +1110,39 @@ const send = async () => {
     }
     const owner = identityScope()
     const submissionKey = uuid.v4()
-    const sameOwner = () => owner === identityScope()
-    const active = () => current() && channel === connection && sameOwner()
+    const active = () => current() && channel === connection
     // Opening may already have advanced the editor context. Recover that context
     // by openKey, but let the author send the restored draft explicitly.
     const pending: PendingOpening = { key: opening.openKey, owner }
     pendingOpening = pending
     let session: AiConversationSession
+    let checkingOpening = false
     try {
       for (;;) {
         try {
           session = await openConversation(opening, read.signal)
           break
         } catch (error) {
-          if (!active() || !uncertainResponse(error)) throw error
+          if (!active()) throw error
+          // A disabled lookup can overtake the original open. Keep checking that key.
+          const disabled = checkingOpening && submissionDisabled(error)
+          if (
+            !disabled &&
+            !uncertainResponse(error) &&
+            !(checkingOpening && temporaryReadConflict(error))
+          )
+            throw error
+          checkingOpening = true
           restorePendingInput?.()
           await new Promise(resolve => window.setTimeout(resolve, 1500))
           if (!active()) throw error
         }
       }
     } catch (error) {
-      if (pendingOpening === pending && !conversationPaused.value) pendingOpening = undefined
-      if (active() && !openingInterrupted.value && submissionDisabled(error)) return unsent()
+      if (!active()) return
+      if (!(checkingOpening && accessLost(error))) pendingOpening = undefined
+      if (submissionDisabled(error)) return unsent()
       if (
-        active() &&
         isRequestError(error) &&
         'messageKey' in error &&
         error.messageKey === 'i18n_ai_session_capacity'
@@ -1155,14 +1176,10 @@ const send = async () => {
     }
     if (!active() || openingInterrupted.value) return
     restorePendingInput = undefined
-    if (!available.value) return unsent()
-    if (turn.stopRequested) {
-      turn.unsentInput = undefined
-      turn.status = 'CANCELLED'
-      return
-    }
+    if (!available.value || turn.stopRequested) return unsent()
     turn.unsentInput = undefined
     const { sessionId, contextVersion } = session
+    awaitingReceipt = turn
     const run = await submitEditorExecution(
       channel,
       subscription =>
@@ -1175,15 +1192,14 @@ const send = async () => {
           subscription,
           read.signal
         ),
-      read.signal,
+      current,
       () => {
         submissionUnknown.value = true
-      }
-    ).catch(error => {
-      if (active() && submissionDisabled(error)) return
-      throw error
-    })
+      },
+      submissionDisabled
+    )
     if (!active()) return
+    awaitingReceipt = undefined
     if (!run) return unsent()
     if (submissionUnknown.value) turn.status = 'UNREACHABLE'
     submissionUnknown.value = false
@@ -1194,8 +1210,10 @@ const send = async () => {
     else await poll(turn, read)
   } catch (error) {
     if (!current()) return
-    if (!turn.executionId && !submissionUnknown.value && accessLost(error))
-      turn.unsentInput = original
+    if (openingInterrupted.value || (submissionUnknown.value && editorSessionFailure(error)))
+      return fail(error)
+    awaitingReceipt = undefined
+    if (!turn.executionId && accessLost(error)) turn.unsentInput = original
     fail(error, turn)
   } finally {
     if (current() || (token === version && request === read && !turn.executionId)) {
@@ -1207,6 +1225,7 @@ const send = async () => {
   }
 }
 const retryAnswer = async (source: Turn) => {
+  identityChanged()
   const session = source.session
   if (
     !available.value ||
@@ -1227,10 +1246,12 @@ const retryAnswer = async (source: Turn) => {
   const read = new AbortController()
   busy.value = true
   request = read
+  const current = () => !read.signal.aborted && currentEditor(token)
   const key = uuid.v4()
   let next: Turn | undefined
   try {
     pendingRetry.value = source
+    awaitingReceipt = source
     if (source.issue) source.issue.retryMessage = undefined
     const run = await submitEditorExecution(
       connection,
@@ -1243,12 +1264,15 @@ const retryAnswer = async (source: Turn) => {
           subscription,
           read.signal
         ),
-      read.signal,
+      current,
       () => {
         submissionUnknown.value = true
-      }
+      },
+      submissionDisabled
     )
-    if (token !== version || !run) return
+    if (!current()) return
+    awaitingReceipt = undefined
+    if (!run) return
     const recovered = submissionUnknown.value
     submissionUnknown.value = false
     pendingRetry.value = undefined
@@ -1280,9 +1304,10 @@ const retryAnswer = async (source: Turn) => {
     if (source.stopRequested) await stopRun(next, token)
     else await poll(next, read)
   } catch (error) {
-    if (token !== version || read.signal.aborted) return
+    if (!current()) return
     if (next) return fail(error, next)
-    if (submissionDisabled(error)) return
+    if (submissionUnknown.value && editorSessionFailure(error)) return fail(error)
+    awaitingReceipt = undefined
     if (source.issue) {
       const reason = publicFailureReason(error, tr('failed'))
       if (editorSessionFailure(error) === 'ended') return endSession('session_ended')
@@ -1325,7 +1350,7 @@ const stopRun = async (turn: Turn, token: number) => {
   turn.status = 'STOPPING'
   try {
     let page = await stopConversationExecution(turn.session!.sessionId, turn.executionId!)
-    if (token !== version) return
+    if (!currentEditor(token)) return
     if (page.status === 'RUNNING') throw new Error('response_invalid')
     const after = turn.cursor ?? 0
     if (page.cursor > after && page.events[0]?.sequence !== after + 1) {
@@ -1335,12 +1360,12 @@ const stopRun = async (turn: Turn, token: number) => {
         after,
         new AbortController().signal
       )
-      if (token !== version) return
+      if (!currentEditor(token)) return
     }
     failure.value = ''
     applyPage(turn, page)
   } catch (error) {
-    if (token === version) {
+    if (currentEditor(token)) {
       if (editorSessionFailure(error)) fail(error)
       else unreachable(turn)
     }
@@ -1352,6 +1377,7 @@ const stopRun = async (turn: Turn, token: number) => {
   }
 }
 const stop = async () => {
+  identityChanged()
   const turn = turns.value.at(-1)
   if (
     !turn ||
@@ -1376,6 +1402,7 @@ const stop = async () => {
   await stopRun(turn, version)
 }
 const copySuggestion = async (turn: Turn, result: AiAssistanceResult) => {
+  identityChanged()
   if (turn.archived || busy.value || applying.value) return
   const token = version
   const { resourceId, isCross, targetRevision } = props
@@ -1384,7 +1411,7 @@ const copySuggestion = async (turn: Turn, result: AiAssistanceResult) => {
   try {
     const checked = await checkedSuggestion(turn, result, resourceId, isCross, true)
     const text = suggestionText(checked)
-    if (token !== version || !text) return
+    if (!currentEditor(token) || !text) return
     if (
       resourceId !== props.resourceId ||
       isCross !== props.isCross ||
@@ -1395,14 +1422,15 @@ const copySuggestion = async (turn: Turn, result: AiAssistanceResult) => {
       return
     }
     await toClipboard(text)
-    ElMessage.success(t('data_set.copied_successfully'))
+    if (currentEditor(token)) ElMessage.success(t('data_set.copied_successfully'))
   } catch (error) {
-    if (token === version) fail(error)
+    if (currentEditor(token)) fail(error)
   } finally {
     if (token === version) applying.value = false
   }
 }
 const apply = async (turn: Turn, result: AiAssistanceResult) => {
+  identityChanged()
   const { session, executionId } = turn
   if (
     turn.archived ||
@@ -1453,13 +1481,13 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
         return
       }
     }
-    if (token !== version) return
+    if (!currentEditor(token)) return
     if (!unchanged()) {
       failure.value = tr('stale_draft')
       return
     }
     const checked = await checkedSuggestion(turn, result, source, isCross)
-    if (token !== version) return
+    if (!currentEditor(token)) return
     if (!unchanged()) {
       failure.value = tr('stale_draft')
       return
@@ -1472,7 +1500,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
       emit('apply', checked.sql)
     }
   } catch (error) {
-    if (token === version) fail(error)
+    if (currentEditor(token)) fail(error)
   } finally {
     if (token === version) applying.value = false
   }
@@ -1526,6 +1554,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
       >
       <template #attempt="{ turn }">
         <small v-if="turn.archived">{{ tr('readonly_history') }}</small>
+        <p v-if="turn.unconfirmed" role="status">{{ tr('submission_unconfirmed') }}</p>
         <p v-if="turn.recovering" class="answer-status" role="status">
           {{ tr('editor_recovering') }}
         </p>

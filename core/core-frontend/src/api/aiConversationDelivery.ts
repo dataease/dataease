@@ -32,6 +32,13 @@ export const uncertainResponse = (error: unknown) => {
   return [404, 408, 429].includes(status) || status >= 500
 }
 
+// Permission checks can conflict during a concurrent change without settling admission.
+export const temporaryReadConflict = (error: unknown) =>
+  isRequestError(error) &&
+  error.response?.status === 409 &&
+  'messageKey' in error &&
+  error.messageKey === 'i18n_error_conflict'
+
 export const lostBinding = (error: unknown) =>
   isRequestError(error) &&
   'messageKey' in error &&
@@ -44,25 +51,31 @@ const wait = (ms: number) => new Promise(resolve => window.setTimeout(resolve, m
 export async function submitEditorExecution<T>(
   channel: ReturnType<typeof createEditorConnection>,
   submit: (subscription?: string) => Promise<T>,
-  signal: AbortSignal,
-  uncertain: () => void
+  current: () => boolean,
+  uncertain: () => void,
+  disabled?: (error: unknown) => boolean
 ): Promise<T | undefined> {
   const original = channel.subscription
-  if (!original || signal.aborted) return
+  if (!original) return
   let checking = false
   let delay = 250
-  while (!signal.aborted) {
+  while (current()) {
     const replaced = channel.subscription && channel.subscription !== original
     try {
-      return await submit(checking ? undefined : original)
+      const run = await submit(checking ? undefined : original)
+      return current() ? run : undefined
     } catch (error) {
-      if (signal.aborted) return
-      if (lostBinding(error)) {
+      if (!current()) return
+      if (disabled?.(error)) {
+        // Only a refusal of the original submission proves that nothing was accepted.
+        if (!checking) return
+      } else if (lostBinding(error)) {
         // A lookup can overtake the original POST. A newer authenticated binding
         // excludes that POST before we check again and return the draft as unsent.
         channel.rejected(original)
         if (!checking || replaced) return
-      } else if (!uncertainResponse(error)) throw error
+      } else if (!uncertainResponse(error) && !(checking && temporaryReadConflict(error)))
+        throw error
       if (!checking) uncertain()
       checking = true
       await wait(delay)

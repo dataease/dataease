@@ -120,7 +120,7 @@ final class DatasetSqlDeliveryRegression {
         }
     }
 
-    static void verifyCancellationAudit(MockMvc mvc, AiConversationManage conversations, AtomicReference<String> mode, List<JsonNode> requests,
+    static void verifyCancellationAudit(MockMvc mvc, MockMvc lookupMvc, AiConversationManage conversations, AtomicReference<String> mode, List<JsonNode> requests,
                                         AtomicReference<BeforeModel> beforeModel, AtomicBoolean resourceAllowed) throws Exception {
         mode.set("sql-delivery-text");
         int before = requests.size();
@@ -199,7 +199,7 @@ final class DatasetSqlDeliveryRegression {
                 resourceAllowed.set(true);
                 mvc.perform(delete(sessionPath));
             }
-            verifyAcceptedStartupFailure(mvc, requests);
+            verifyAcceptedStartupFailure(mvc, lookupMvc, requests);
             verifyCompletedProgressAudit(mvc, resourceAllowed);
         } finally {
             mode.set("general");
@@ -208,17 +208,17 @@ final class DatasetSqlDeliveryRegression {
         System.out.println("PASS SQL audit retains accepted executions and actual outcomes after denied submissions and progress reads");
     }
 
-    private static void verifyAcceptedStartupFailure(MockMvc mvc, List<JsonNode> requests) throws Exception {
+    private static void verifyAcceptedStartupFailure(MockMvc mvc, MockMvc lookupMvc, List<JsonNode> requests) throws Exception {
         var session = openForAudit(mvc, "startup-failure");
         String path = "/ai/conversations/" + session.path("sessionId").asText();
         int before = requests.size();
         try {
             // The question fits admission, but the complete model payload exceeds the configured input limit.
             String executions = path + "/executions";
-            var first = assertStartupFailure(mvc, executions, "", Map.of(
+            var first = assertStartupFailure(mvc, lookupMvc, executions, "", Map.of(
                     "contextVersion", session.path("contextVersion").asText(), "submissionKey", "startup", "text", "问".repeat(30000)));
             String original = first.path("executionId").asText();
-            var retry = assertStartupFailure(mvc, executions, "/" + original + "/retry", Map.of(
+            var retry = assertStartupFailure(mvc, lookupMvc, executions, "/" + original + "/retry", Map.of(
                     "retryKey", "startup-retry", "expectedAttemptId", first.path("attemptId").asText()));
             if (original.equals(retry.path("executionId").asText()) || requests.size() != before)
                 throw new AssertionError("Retry must have its own execution ID and neither attempt should reach the model");
@@ -228,18 +228,25 @@ final class DatasetSqlDeliveryRegression {
         System.out.println("PASS accepted SQL startup failures retain execution IDs, failure reasons and replay links on submit and retry");
     }
 
-    private static JsonNode assertStartupFailure(MockMvc mvc, String executions, String suffix, Map<String, String> body) throws Exception {
+    private static JsonNode assertStartupFailure(MockMvc mvc, MockMvc lookupMvc, String executions, String suffix, Map<String, String> body) throws Exception {
         var request = post(executions + suffix).header(ErrorResponses.CONTRACT, "2").contentType(MediaType.APPLICATION_JSON)
                 .content(JSON.writeValueAsBytes(body));
+        var miss = lookupMvc.perform(request).andReturn().getResponse();
+        String missedId = miss.getHeader(ErrorResponses.REQUEST_ID);
+        if (miss.getStatus() != 409 || !miss.getContentAsString().contains("i18n_ai_editor_disconnected")
+                || missedId == null || miss.getHeader("X-DE-AI-Audit-Request") != null || !lookup(mvc, missedId).isEmpty())
+            throw new AssertionError("An early lookup must not admit an attempt or link a diagnostic");
         var accepted = mvc.perform(request).andReturn().getResponse();
         String execution = acceptedExecution(accepted);
         var events = terminal(mvc, executions + "/" + execution);
         if (!"FAILED".equals(events.path("status").asText()) || !events.path("retryEligible").asBoolean()
                 || !"input_limit".equals(events.at("/events/0/error").asText()))
             throw new AssertionError("Expected a readable input limit failure before model dispatch");
-        var replay = mvc.perform(request).andReturn().getResponse();
+        var replay = lookupMvc.perform(request).andReturn().getResponse();
         var audit = lookup(mvc, execution);
-        if (!execution.equals(acceptedExecution(replay)) || audit.size() != 1 || !"FAILED".equals(audit.at("/0/status").asText())
+        if (!execution.equals(acceptedExecution(replay)) || !lookup(mvc, missedId).isEmpty()
+                || accepted.getHeader(ErrorResponses.REQUEST_ID).equals(replay.getHeader(ErrorResponses.REQUEST_ID))
+                || audit.size() != 1 || !"FAILED".equals(audit.at("/0/status").asText())
                 || !"input_limit".equals(audit.at("/0/failureCode").asText())
                 || !audit.equals(lookup(mvc, accepted.getHeader(ErrorResponses.REQUEST_ID)))
                 || !audit.equals(lookup(mvc, replay.getHeader(ErrorResponses.REQUEST_ID))))
