@@ -17,6 +17,9 @@ public class CoreAiAuditExecution {
     @Column(name = "id", length = 100)
     @Comment("Runtime execution id")
     private String id;
+    @Column(name = "conversation_id", length = 100)
+    @Comment("Trusted server-side conversation for foreground request association")
+    private String conversationId;
     @Column(name = "task_id", length = 100)
     @Comment("Trusted task id, foreground or background")
     private String taskId;
@@ -83,6 +86,12 @@ public class CoreAiAuditExecution {
     @Column(name = "status", length = 24)
     @Comment("RUNNING COMPLETED FAILED CANCELLED INTERRUPTED")
     private String status;
+    @Column(name = "cancellation_reason", length = 32)
+    @Comment("Known foreground cancellation cause: USER_CANCELLED or SESSION_INVALIDATED")
+    private String cancellationReason;
+    @Column(name = "failure_code", length = 64)
+    @Comment("Safe symbolic failure or request diagnostic code")
+    private String failureCode;
     @Column(name = "incomplete")
     @Comment("Evidence is partial, degraded or has a capture gap")
     private Boolean incomplete;

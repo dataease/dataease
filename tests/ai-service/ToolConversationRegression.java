@@ -1,6 +1,7 @@
 package io.dataease.ai;
 
 import io.dataease.ai.configuration.AiConfigurationManage;
+import io.dataease.ai.audit.AiDiagnosticRequest;
 import io.dataease.ai.dao.repository.CoreAiOrgPolicyRepository;
 import io.dataease.ai.engine.conversation.AiConversationManage;
 import io.dataease.ai.engine.conversation.AiConversationScene;
@@ -27,8 +28,12 @@ import io.dataease.api.ai.conversation.AiConversationDtos;
 import io.dataease.api.ai.runtime.AiFeature;
 import io.dataease.api.ds.DatasourceApi;
 import io.dataease.api.permissions.auth.api.InteractiveAuthApi;
+import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
+import io.dataease.exception.GlobalExceptionHandler;
 import io.dataease.extensions.datasource.dto.*;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration.DatasourceType;
+import io.dataease.filter.RequestIdFilter;
 import io.dataease.model.BusiNodeVO;
 import io.dataease.permission.util.V3UserUtil;
 import io.dataease.system.manage.CorePermissionManage;
@@ -178,6 +183,9 @@ public final class ToolConversationRegression {
         var usageChecks = new AtomicInteger();
         var firstResourceAllowed = new AtomicBoolean(true);
         var secondResourceAllowed = new AtomicBoolean(true);
+        var permissionConflicts = new ThreadLocal<Integer>();
+        var releaseDeliveryReply = new CountDownLatch(1);
+        var holdBeforeModel = new AtomicReference<DatasetSqlDeliveryRegression.BeforeModel>();
         var readTargets = new CopyOnWriteArrayList<Long>();
         var sourceRevision = new AtomicLong(1);
         var outputWorkspace = new AtomicReference<Long>();
@@ -239,6 +247,8 @@ public final class ToolConversationRegression {
                 } else if (mode.get().equals("sql-preview-diagnostic")) {
                     content = DatasetSqlPreviewRegression.respond(body);
                 } else if (mode.get().startsWith("sql-delivery-")) {
+                    if (mode.get().equals("sql-delivery-permission-conflict") && !releaseDeliveryReply.await(20, TimeUnit.SECONDS))
+                        throw new AssertionError("The SQL delivery test did not release the model reply");
                     content = DatasetSqlDeliveryRegression.respond(mode.get(), body);
                 } else if (mode.get().startsWith("batch-")) {
                     content = DatasetSqlBatchRegression.respond(mode.get(), body);
@@ -570,6 +580,14 @@ public final class ToolConversationRegression {
                     var request = (BusiPerCheckDTO) args[0];
                     if ("sql-field-history".equals(mode.get())) fieldHistory.authorizationChecks.incrementAndGet();
                     if (!operationAllowed.get() || !Set.of(11L, 12L).contains(request.getId()) || Objects.equals(request.getId(), 11L) && !firstResourceAllowed.get() || Objects.equals(request.getId(), 12L) && !secondResourceAllowed.get() || request.getBusiEnum() != BusiResourceEnum.DATASOURCE || request.getAuthEnum() != AuthEnum.READ) throw AiErrors.error("forbidden");
+                    var gate = holdBeforeModel.get();
+                    if (gate != null && gate.deniesCaller()) throw AiErrors.error("forbidden");
+                    if (gate != null && "de-ai-http".equals(Thread.currentThread().getName())) gate.hold();
+                    Integer conflicts = permissionConflicts.get();
+                    if (conflicts != null && conflicts > 0) {
+                        permissionConflicts.set(conflicts - 1);
+                        throw DEException.of(ErrorCategory.CONFLICT, "i18n_error_conflict");
+                    }
                     return null;
                 }
                 throw new AssertionError("unexpected operation authorization " + method.getName());
@@ -625,8 +643,13 @@ public final class ToolConversationRegression {
             var audit = audits.apply(dialogueAccess);
             try {
                 beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), config, policies, keys, transport, JSON, dialogueAccess, audit));
+                var diagnosticMvc = MockMvcBuilders.standaloneSetup(new ConnectedEditor(manage), new io.dataease.ai.server.AiAuditServer(audit))
+                        .setControllerAdvice(new GlobalExceptionHandler()).addFilters(new RequestIdFilter(), new AiDiagnosticRequest()).build();
+                DatasetSqlDeliveryRegression.verifyCancellationAudit(diagnosticMvc, mode, sent, holdBeforeModel, firstResourceAllowed);
                 var probeMvc = MockMvcBuilders.standaloneSetup(new ConnectedEditor(manage), new io.dataease.ai.server.AiAuditServer(audit),
                         new io.dataease.ai.server.AiConfigurationServer(config, null)).build();
+                DatasetSqlDeliveryRegression.verifyPermissionConflict(probeMvc, manage, mode, sent, permissionConflicts,
+                        releaseDeliveryReply, firstResourceAllowed);
                 DatasetSqlDeliveryRegression.verify(probeMvc, manage, mode, sent);
                 DatasetSqlPreviewRegression.verify(probeMvc, previewMvc, keys, calculated, mode, sent, sourceRevision, firstResourceAllowed);
                 if (Boolean.getBoolean("ai.test.datasetSqlDeliveryOnly")) return;

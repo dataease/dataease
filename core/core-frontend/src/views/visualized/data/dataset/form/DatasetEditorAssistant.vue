@@ -34,6 +34,7 @@ import {
   startConversationExecution,
   stopConversationExecution,
   type AiAssistanceResult,
+  type AiAvailabilityReason,
   type AiAnswerMetering,
   type AiCalcFieldDraft,
   type AiCalcFieldSuggestion,
@@ -121,16 +122,28 @@ interface Turn {
   status: string
 }
 const available = ref(false)
+const availabilityReason = ref<AiAvailabilityReason>()
+const unavailableNotice = computed(() => {
+  const reason = availabilityReason.value
+  const message = reason ? t(`ai_service.failure_${reason}`) : tr('availability_unavailable')
+  return `${message} ${tr('availability_resume')}`
+})
 const expanded = ref(false)
 const input = ref('')
 const failure = ref('')
-const boundaryIssue = ref<AnswerFailure>()
+const boundaryIssue = ref<AnswerFailure & { executionId?: string }>()
 // Only live turns participate in generation, references and attempt recovery.
 const turns = ref<Turn[]>([])
 const history = ref<Turn[]>([])
 const displayedTurns = computed(() => [...history.value, ...turns.value])
-type EndNotice = 'session_ended' | 'session_timeout' | 'connection_failed_unsent'
+type EndNotice =
+  | 'session_ended'
+  | 'session_timeout'
+  | 'connection_failed_unsent'
+  | 'conversation_paused'
 const ended = ref<EndNotice>()
+const conversationPaused = computed(() => ended.value === 'conversation_paused')
+const assistantVisible = computed(() => available.value || conversationPaused.value)
 const capacityReached = ref(false)
 type SuggestionSource = number | `${number}.${number}`
 type BasisSource = SuggestionSource | 'draft' | 'preview' | 'none'
@@ -193,7 +206,8 @@ const release = (owner: string, operation: () => Promise<unknown>) => {
   const sameOwner = () => owner === identityScope()
   if (sameOwner()) void replayOperation(operation, sameOwner).catch(() => undefined)
 }
-const close = (id: string, owner: string) => release(owner, () => closeConversation(id))
+const close = (id: string, owner: string, userInitiated = false) =>
+  release(owner, () => closeConversation(id, userInitiated))
 const releaseConnection = () => {
   connection?.close()
   connection = undefined
@@ -209,13 +223,13 @@ const clearSession = () => {
   selectedBasis.value = 'auto'
   turns.value = []
 }
-const clearHistory = () => {
-  sessions.forEach((owner, id) => close(id, owner))
+const clearHistory = (userInitiated: boolean) => {
+  sessions.forEach((owner, id) => close(id, owner, userInitiated))
   clearSession()
   history.value = []
   ended.value = undefined
 }
-const endSession = (notice?: EndNotice) => {
+const endSession = (notice?: EndNotice, userInitiated = false) => {
   version++
   // A delayed open for the old editorId must never retire the new conversation on the server.
   editorId = uuid.v4()
@@ -246,18 +260,21 @@ const endSession = (notice?: EndNotice) => {
     ended.value = notice
     emit('invalidate-preview')
   } else {
-    clearHistory()
+    clearHistory(userInitiated)
     input.value = ''
   }
   capacityReached.value = false
   busy.value = applying.value = false
   failure.value = ''
 }
-const newConversation = () => endSession()
-const reset = () => {
-  newConversation()
-  expanded.value = false
-  emit('invalidate-preview')
+const newConversation = () => endSession(undefined, true)
+const pauseConversation = () => {
+  if (conversationPaused.value) return
+  sessions.forEach((owner, id) => close(id, owner))
+  endSession('conversation_paused')
+}
+const pauseDisplayedConversation = () => {
+  if (expanded.value || displayedTurns.value.length || input.value) pauseConversation()
 }
 const refresh = async () => {
   if (disposed || document.hidden || availabilityRead) return
@@ -268,7 +285,12 @@ const refresh = async () => {
   try {
     const status = await getAiAvailability(read.signal)
     if (availabilityRead !== read) return
-    if (!status.available && available.value) reset()
+    if (!status.available && available.value) pauseDisplayedConversation()
+    availabilityReason.value =
+      !status.available &&
+      (status.reason === 'disabled' || status.reason === 'organization_disabled')
+        ? status.reason
+        : undefined
     available.value = status.available
   } catch (error) {
     if (
@@ -276,7 +298,8 @@ const refresh = async () => {
       isRequestError(error) &&
       [401, 403].includes(error.response?.status)
     ) {
-      reset()
+      pauseDisplayedConversation()
+      availabilityReason.value = undefined
       available.value = false
     }
   } finally {
@@ -293,10 +316,11 @@ const cancelAvailability = () => {
   availabilityRead = undefined
 }
 watch(
-  () => [user.uid, user.oid, user.proxyInfo?.proxy, user.proxyInfo?.proxyOid],
+  identityScope,
   () => {
     cancelAvailability()
-    reset()
+    pauseDisplayedConversation()
+    availabilityReason.value = undefined
     available.value = false
     void refresh()
   },
@@ -322,7 +346,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('focus', refresh)
   window.removeEventListener('online', wake)
   document.removeEventListener('visibilitychange', visibilityChanged)
-  reset()
+  endSession()
+  emit('invalidate-preview')
 })
 
 const accessLost = (error: unknown) => editorSessionFailure(error) === 'denied'
@@ -338,6 +363,7 @@ const publicFailure = (error: unknown, fallback: string) => {
     error.category !== 'INTERNAL' &&
     code !== 'provider_authentication' &&
     code !== 'upstream_failed' &&
+    code !== 'session_invalidated' &&
     body &&
     typeof body === 'object' &&
     'msg' in body &&
@@ -346,15 +372,18 @@ const publicFailure = (error: unknown, fallback: string) => {
   )
     reason = body.msg
   const id = 'requestId' in error ? error.requestId : undefined
-  return { reason, requestId: id && /^[a-f0-9]{32}$/i.test(id) ? id : undefined }
+  const indexed = error.response?.headers?.['x-de-ai-audit-request'] === '1'
+  return { reason, requestId: indexed && id && /^[a-f0-9]{32}$/i.test(id) ? id : undefined }
 }
 const fail = (error: unknown, turn?: Turn) => {
   if (editorSessionFailure(error) === 'ended') return endSession('session_ended')
-  if (accessLost(error) || (error instanceof Error && error.message === 'scope_changed')) {
-    emit('invalidate-preview')
-    endSession()
-  }
+  const scopeChanged = error instanceof Error && error.message === 'scope_changed'
+  const calcScopeChanged =
+    error instanceof Error && !isRequestError(error) && error.message === 'calc_scope_changed'
+  if (accessLost(error) || scopeChanged || calcScopeChanged) pauseConversation()
   let message = turn ? tr('unknown_failure') : tr('failed')
+  if (scopeChanged) message = t('ai_service.failure_scope_changed')
+  if (calcScopeChanged) message = tr('calc_scope_changed')
   if (isRequestError(error) && error.response?.status === 403)
     message = t('ai_service.failure_forbidden')
   if (
@@ -370,7 +399,7 @@ const fail = (error: unknown, turn?: Turn) => {
       ...diagnostic
     }
     if (turns.value.includes(turn)) turn.issue = issue
-    else boundaryIssue.value = issue
+    else boundaryIssue.value = { ...issue, executionId: turn.executionId }
   } else failure.value = diagnostic.reason
   void refresh()
 }
@@ -656,7 +685,7 @@ const checkedSuggestion = async (
 ) => {
   const session = turn.session!
   if (props.calcFieldDraft && turn.calcScope !== calcScope(props.calcFieldDraft())) {
-    throw new Error('scope_changed')
+    throw new Error('calc_scope_changed')
   }
   let checked: AiAssistanceResult
   if (referenceOnly && failedFormula(result)) {
@@ -674,10 +703,12 @@ const checkedSuggestion = async (
       page.sessionId !== session.sessionId ||
       page.contextVersion !== session.contextVersion ||
       target !== props.resourceId ||
-      session.resourceId !== target ||
-      turn.calcScope !== calcScope(props.calcFieldDraft?.())
+      session.resourceId !== target
     ) {
       throw new Error('scope_changed')
+    }
+    if (turn.calcScope !== calcScope(props.calcFieldDraft?.())) {
+      throw new Error('calc_scope_changed')
     }
     checked = page.result
   } else {
@@ -801,7 +832,11 @@ const poll = async (turn: Turn, read: AbortController) => {
         turn.recovering = value
       },
       terminalReadError: error => {
-        const status = isRequestError(error) && error.response?.status
+        if (!isRequestError(error)) return false
+        const status = error.response?.status
+        // A concurrent permission change can interrupt the check while the execution stays live.
+        if (status === 409 && 'messageKey' in error && error.messageKey === 'i18n_error_conflict')
+          return false
         return (
           !!editorSessionFailure(error) ||
           Boolean(
@@ -862,6 +897,7 @@ const send = async () => {
     pendingRetry.value ||
     busy.value ||
     applying.value ||
+    conversationPaused.value ||
     !available.value ||
     turns.value.at(-1)?.status === 'UNREACHABLE'
   )
@@ -871,7 +907,7 @@ const send = async () => {
     return
   }
   const token = version
-  let channel = editorConnection()
+  const channel = editorConnection()
   connecting.value = true
   const ready = await channel.connect()
   if (token !== version || connection !== channel) return
@@ -966,7 +1002,7 @@ const send = async () => {
       failure.value = tr('stale_draft')
       return unsent()
     }
-    let opening = {
+    const opening = {
       scene: calcField ? ('dataset-calc-field' as const) : ('dataset-sql' as const),
       calcField:
         calcField && draft !== sql ? { ...calcField, currentExpression: draft } : calcField,
@@ -1028,32 +1064,7 @@ const send = async () => {
         if (!latestSession) releaseConnection()
         return unsent()
       }
-      if (
-        !active() ||
-        openingInterrupted.value ||
-        turn.stopRequested ||
-        opening.previousExecutionId ||
-        previous?.selectedChoice ||
-        origin ||
-        /步[骤驟]|第.{1,8}步|第.{1,10}(?:回答|答[复覆]|回[复覆])|(?:刚才|剛才|之前|当时|當時|上一[次轮輪]).*(?:表|字段|欄位|校[验驗]|公式)|\b(?:step|earlier|previous|last (?:validation|formula|table|answer))\b/i.test(
-          question
-        ) ||
-        basis.prior ||
-        basis.preview ||
-        !opening.previousSessionId ||
-        latestSession?.resourceId === source ||
-        !accessLost(error)
-      )
-        throw error
-      clearHistory()
-      turn.number = 1
-      turns.value.push(turn)
-      failure.value = tr('history_unavailable')
-      releaseConnection()
-      channel = editorConnection()
-      if (!(await channel.connect()) || !active()) return unsent()
-      opening = { ...opening, previousSessionId: undefined, openKey: uuid.v4() }
-      session = await open()
+      throw error
     }
     if (!active()) {
       close(session.sessionId, owner)
@@ -1208,7 +1219,7 @@ const retryAnswer = async (source: Turn) => {
         source.issue.retryRequestId = diagnostic.requestId
       }
     } else if (next && !editorSessionFailure(error)) unreachable(next)
-    else fail(error)
+    else fail(error, next)
   } finally {
     if (pendingRetry.value === source) {
       pendingRetry.value = undefined
@@ -1375,7 +1386,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
 
 <template>
   <el-button
-    v-if="available"
+    v-if="assistantVisible"
     text
     data-testid="dataset-sql-assistant-toggle"
     :aria-expanded="expanded"
@@ -1385,7 +1396,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
   </el-button>
   <Teleport :to="host">
     <AssistantConversationPanel
-      v-if="available && expanded"
+      v-if="assistantVisible && expanded"
       class="dataset-sql-assistant"
       data-testid="dataset-sql-assistant-panel"
       input-test-id="dataset-sql-assistant-input"
@@ -1395,6 +1406,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
       :turns="displayedTurns"
       :progress="turns.at(-1)?.cursor"
       :disabled="
+        conversationPaused ||
         connecting ||
         disconnected ||
         busy ||
@@ -1577,13 +1589,15 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           v-if="boundaryIssue"
           :assistant="title()"
           :issue="boundaryIssue"
+          :execution-id="boundaryIssue.executionId"
           :disabled="false"
           :no-formula="false"
         />
         <p v-if="failure" role="alert">{{ failure }}</p>
       </template>
       <template #reference="{ locateQuestion }">
-        <p v-if="submissionUnknown" role="status">{{ tr('submission_unknown') }}</p>
+        <p v-if="!available" role="status">{{ unavailableNotice }}</p>
+        <p v-else-if="submissionUnknown" role="status">{{ tr('submission_unknown') }}</p>
         <p v-else-if="openingInterrupted || (disconnected && !turns.length)" role="alert">
           {{
             tr(openingInterrupted && turns.length ? 'opening_unsent' : 'connection_failed_unsent')
@@ -1592,7 +1606,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
         <p v-else-if="capacityReached" role="alert">{{ tr('session_capacity') }}</p>
         <p v-else-if="ended" role="status">{{ tr(ended) }}</p>
         <AssistantReference
-          v-if="!busy"
+          v-if="!busy && !conversationPaused"
           :model-value="currentBasis?.fromScratch ? 'none' : selectedBasis"
           @update:model-value="selectedBasis = $event"
           :options="

@@ -49,6 +49,8 @@ export interface AiAuditSummary {
   finishedAt: number | null
   retentionExpiresAt: number | null
   status: string | null
+  cancellationReason?: 'USER_CANCELLED' | 'SESSION_INVALIDATED' | null
+  failureCode?: string | null
   incomplete: boolean | null
   gapCount: number | null
   lastSequence: number | null

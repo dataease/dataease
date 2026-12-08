@@ -21,8 +21,8 @@ export default {
   ai_conversation: {
     model_request_limit: '本輪已向模型請求 {used} 次，達到上限 {limit} 次，無法繼續請求。',
     diagnostic_execution: '執行編號（用於查詢 AI 執行稽核）：{id}',
-    diagnostic_request: '請求編號（用於查詢本次介面請求的日誌）：{id}',
-    diagnostic_retry_request: '重試請求編號（用於查詢重試提交的日誌）：{id}',
+    diagnostic_request: '請求編號（用於查詢 AI 呼叫記錄）：{id}',
+    diagnostic_retry_request: '重試請求編號（用於查詢 AI 呼叫記錄）：{id}',
     retry_submission: '重試提交：{reason}',
     diagnostic_details: '診斷詳情',
     resize_panel: '調整助手寬度',
@@ -44,6 +44,7 @@ export default {
     tool_step: '工具執行失敗',
     execution_step: '回答失敗',
     validation_step: '業務校驗未通過',
+    sql_validation_step: 'SQL 驗證未通過',
     stopped_step: '回答已停止',
     submission_step: '提交問題失敗',
     retry_submission_step: '重試提交失敗',
@@ -103,7 +104,13 @@ export default {
     readonly_history: '歷史對話 · 僅供查看',
     session_ended: '原對話已結束。歷史問答仍可查看，傳送新訊息將開始新對話。',
     session_timeout: '原對話連線已逾時。歷史問答仍可查看，傳送新訊息將開始新對話。',
-    history_unavailable: '先前對話已無法使用。',
+    conversation_paused: '目前對話已暫停。請點擊「新對話」後繼續。',
+    calc_scope_changed:
+      '計算欄位、參數或資料集上下文已變更，無法沿用原建議。請根據目前草稿開啟新對話。',
+    availability_unavailable: '助手目前不可用。',
+    availability_resume: '恢復後可開啟新對話。',
+    model_failure_unconfirmed: '本輪在呼叫模型服務時中斷，具體原因尚未確認。',
+    tool_failure_unconfirmed: '本輪在執行工具時中斷，具體原因尚未確認。',
     new_query: '另寫查詢',
     numbered_suggestion: '建議',
     editor_draft: '編輯器草稿',
@@ -309,6 +316,7 @@ export default {
     usage_partial: '{value}（部分）',
     usage_complete: '{value}（完整）',
     status_SUCCEEDED: '成功',
+    status_VALIDATION_FAILED: '驗證未通過',
     steps: '呼叫步驟',
     step_count: '{value} 個步驟',
     model_request_count: '{value} 次模型請求',
@@ -374,6 +382,14 @@ export default {
     list_failed: '無法載入呼叫記錄，請重試。',
     summary_failed: '無法檢視此執行記錄。記錄可能已到期或權限已變更。',
     summary: '執行摘要',
+    cancellation_reason: '取消原因',
+    cancellation_user: '使用者主動取消',
+    cancellation_session: '會話失效',
+    cancellation_unrecorded: '未記錄',
+    failure_reason: '失敗原因',
+    execution_failed: '執行失敗',
+    failure_unrecorded: '這次執行未記錄具體失敗原因。',
+    failure_unconfirmed: '無法從這筆執行記錄確認具體失敗原因。',
     execution_id: '執行編號',
     task_id: '任務編號',
     attempt_number: '嘗試次數',
@@ -406,7 +422,8 @@ export default {
     seconds: '{value} 秒',
     feature_sql: '資料集 SQL 助手',
     feature_calc: '計算欄位助手',
-    feature_sql_demo: 'SQL 助手示範'
+    feature_sql_demo: 'SQL 助手示範',
+    feature_assistant_request: 'AI 助手請求'
   },
   ai_audit_diagnostic: {
     submit: '查找',
@@ -416,7 +433,8 @@ export default {
     lookup: '按編號查找',
     scope_hint: '按完整編號查找，不受呼叫日期和其他篩選條件限制。',
     failed: '編號查詢失敗，請重試。',
-    unavailable: '沒有可查看的記錄'
+    unavailable: '沒有可查看的記錄',
+    unavailable_hint: '請核對完整編號。若有執行編號，也可用執行編號查找。'
   },
   ai_service: {
     failure_task_queue_full: '後台任務佇列已滿，請稍後重試。',
@@ -457,8 +475,17 @@ export default {
     failure_provider_rate_limit: '模型服务限流，请稍后重试。',
     failure_provider_rejected: '模型服务拒绝请求，请检查接口地址、模型标识和参数兼容性。',
     failure_forbidden: '無權使用此 AI 功能或配置。',
+    failure_session_invalidated: '目前的 AI 對話已失效，無法繼續讀取本輪進度。',
     failure_conflict: '配置或引用已變化，請刷新後重新操作。',
     failure_invalid: 'AI 配置參數不合法。',
+    failure_sql_validation_failed:
+      '助手產生的 SQL 未通過驗證。請明確指定要查詢的表格、欄位或篩選條件後再試一次。',
+    failure_sql_read_query_required:
+      '助手產生的 SQL 不符合單一唯讀查詢要求。請縮小查詢範圍，並讓助手只產生一條唯讀查詢。',
+    failure_sql_references_unverified:
+      '助手無法核實 SQL 引用的表格或欄位。請補充正確的表格名稱或欄位名稱後再試一次。',
+    failure_sql_unsupported_shape:
+      '助手無法驗證這條 SQL 的結構。請縮小查詢範圍，或將查詢拆分成較簡單的部分後再試一次。',
     failure_key_unavailable: 'AI 服務端密鑰未配置或不可用，請聯繫系統管理員。',
     draft_expired: '設定工作階段已過期，請重新整理後繼續。',
     draft_enter_key: '設定工作階段已重新整理，請重新輸入 API Key。',

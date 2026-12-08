@@ -109,8 +109,17 @@ public final class TaskClusterRegression {
             String taskPath = "/ai/tasks/" + task.path("taskId").asText();
             if (organization) call(port, "/ai/org-policies/batch", "POST", "{\"organizations\":[{\"id\":\"777\",\"expectedVersion\":null}],\"mode\":\"DISABLED\"}");
             else enabled(port, false);
+            var unavailable = TaskNode.JSON.readTree(call(port, "/ai/availability", "GET", "", "1", proxy).body());
+            check(!unavailable.path("available").asBoolean(true) && reason.equals(unavailable.path("reason").asText()),
+                    "availability identifies an explicitly disabled service or organization");
+            var unauthorized = TaskNode.JSON.readTree(call(port, "/ai/availability", "GET", "", "3", proxy).body());
+            check(!unauthorized.path("available").asBoolean(true) && !unauthorized.hasNonNull("reason"),
+                    "availability does not disclose settings to a caller without usage access");
             check(call(port, "/ai/settings", "GET", "", "1").statusCode() == 200, "administrator settings remain readable during " + reason);
-            if (organization) check(TaskNode.JSON.readTree(call(port, "/ai/availability", "GET", "", "1", "888").body()).path("available").asBoolean(), "organization shutdown leaves another scope available");
+            if (organization) {
+                var other = TaskNode.JSON.readTree(call(port, "/ai/availability", "GET", "", "1", "888").body());
+                check(other.path("available").asBoolean() && !other.hasNonNull("reason"), "organization shutdown leaves another scope available");
+            }
             var paths = List.of("/ai/tasks", taskPath + "/retry", taskPath);
             var methods = List.of("POST", "POST", "GET");
             var bodies = List.of(body(reason + "-new"), TaskNode.JSON.writeValueAsString(Map.of("retryKey", reason + "-retry", "expectedAttemptId", task.path("attemptId").asText())), "");

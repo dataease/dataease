@@ -66,7 +66,9 @@ onBeforeUnmount(() => request?.abort())
     </div>
     <p class="ai-audit-diagnostic-hint">{{ tr('scope_hint') }}</p>
     <p v-if="failed" role="alert">{{ tr('failed') }}</p>
-    <p v-else-if="results?.length === 0" role="status">{{ tr('unavailable') }}</p>
+    <p v-else-if="results?.length === 0" role="status">
+      {{ tr('unavailable') }}<br />{{ tr('unavailable_hint') }}
+    </p>
     <ul v-else-if="results && results.length > 1">
       <li v-for="row in results" :key="row.executionId">
         <button

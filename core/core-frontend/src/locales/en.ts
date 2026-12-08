@@ -24,8 +24,8 @@ export default {
     model_request_limit:
       'This answer used {used} model requests and reached its limit of {limit}. No further request can be sent.',
     diagnostic_execution: 'Execution ID (for the AI execution audit): {id}',
-    diagnostic_request: 'Request ID (for the server log of this request): {id}',
-    diagnostic_retry_request: 'Retry request ID (for the server log of the retry submission): {id}',
+    diagnostic_request: 'Request ID (look up in AI call records): {id}',
+    diagnostic_retry_request: 'Retry request ID (look up in AI call records): {id}',
     retry_submission: 'Retry submission: {reason}',
     diagnostic_details: 'Diagnostic details',
     resize_panel: 'Resize assistant panel',
@@ -48,6 +48,7 @@ export default {
     tool_step: 'Tool execution failed',
     execution_step: 'Answer failed',
     validation_step: 'Validation failed',
+    sql_validation_step: 'SQL validation failed',
     stopped_step: 'Answer stopped',
     submission_step: 'Submission failed',
     retry_submission_step: 'Retry submission failed',
@@ -125,7 +126,13 @@ export default {
       'The conversation has ended. You can still read the history. Sending a message will start a new conversation.',
     session_timeout:
       'The connection timed out. You can still read the history. Sending a message will start a new conversation.',
-    history_unavailable: 'Previous messages are no longer available.',
+    conversation_paused: 'This conversation is paused. Select New conversation to continue.',
+    calc_scope_changed:
+      'The calculated field, its parameters, or the dataset context changed. Start a new conversation using the current draft.',
+    availability_unavailable: 'The assistant is currently unavailable.',
+    availability_resume: 'Start a new conversation when it becomes available again.',
+    model_failure_unconfirmed: 'The model call was interrupted. The cause has not been confirmed.',
+    tool_failure_unconfirmed: 'The tool call was interrupted. The cause has not been confirmed.',
     new_query: 'New query',
     numbered_suggestion: 'Suggestion',
     editor_draft: 'Editor draft',
@@ -348,6 +355,7 @@ export default {
     usage_partial: '{value} (partial)',
     usage_complete: '{value} (complete)',
     status_SUCCEEDED: 'Succeeded',
+    status_VALIDATION_FAILED: 'Validation failed',
     steps: 'Call steps',
     step_count: 'Steps: {value}',
     model_request_count: 'Model requests: {value}',
@@ -416,6 +424,14 @@ export default {
     summary_failed:
       'This execution is unavailable. It may have expired or your permissions may have changed.',
     summary: 'Execution summary',
+    cancellation_reason: 'Cancellation reason',
+    cancellation_user: 'Cancelled by the user',
+    cancellation_session: 'Session invalidated',
+    cancellation_unrecorded: 'Not recorded',
+    failure_reason: 'Failure reason',
+    execution_failed: 'Execution failed',
+    failure_unrecorded: 'No specific failure reason was recorded for this execution.',
+    failure_unconfirmed: 'This execution record does not identify a specific cause.',
     execution_id: 'Execution ID',
     task_id: 'Task ID',
     attempt_number: 'Attempt number',
@@ -448,7 +464,8 @@ export default {
     seconds: '{value} s',
     feature_sql: 'Dataset SQL assistant',
     feature_calc: 'Calculated field assistant',
-    feature_sql_demo: 'SQL assistant demo'
+    feature_sql_demo: 'SQL assistant demo',
+    feature_assistant_request: 'AI assistant request'
   },
   ai_audit_diagnostic: {
     submit: 'Search',
@@ -458,7 +475,9 @@ export default {
     lookup: 'Find by ID',
     scope_hint: 'Enter the full ID to search across all dates, regardless of list filters.',
     failed: 'Lookup failed. Try again.',
-    unavailable: 'No record is available to view'
+    unavailable: 'No record is available to view',
+    unavailable_hint:
+      'Check the full identifier. If you have the execution ID, try searching with it.'
   },
   ai_service: {
     failure_task_queue_full: 'The background task queue is full. Try again later.',
@@ -508,8 +527,18 @@ export default {
     failure_provider_rejected:
       'The provider rejected the request. Check the base URL, model identifier and supported parameters.',
     failure_forbidden: 'AI access denied.',
+    failure_session_invalidated:
+      'This AI conversation is no longer active. Its progress can’t be retrieved.',
     failure_conflict: 'Configuration changed. Refresh and retry.',
     failure_invalid: 'Invalid AI configuration.',
+    failure_sql_validation_failed:
+      'The generated SQL did not pass validation. Specify the tables, columns, or filters you need and try again.',
+    failure_sql_read_query_required:
+      'The generated SQL did not meet the requirements for a single read-only query. Narrow the scope and ask for one read-only query.',
+    failure_sql_references_unverified:
+      'The assistant could not verify a table or column referenced in the SQL. Provide the exact table or column name and try again.',
+    failure_sql_unsupported_shape:
+      'The assistant could not validate the structure of this SQL query. Narrow the scope or split the query into simpler parts and try again.',
     failure_key_unavailable: 'AI server keys are unavailable. Contact an administrator.',
     draft_expired: 'The configuration session has expired. Refresh it to continue.',
     draft_enter_key: 'Session refreshed. Enter the API key again.',

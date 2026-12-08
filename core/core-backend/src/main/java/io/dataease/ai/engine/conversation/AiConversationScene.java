@@ -88,6 +88,8 @@ public interface AiConversationScene {
     default String visibleToolResult(String name, String result, Locale locale) { return visibleToolResult(name, result); }
     /** A failed business validation may be delivered as a reference-only suggestion. */
     default boolean retainToolFailure(String name, String result) { return false; }
+    /** Safe terminal reason for an INVALID tool result after the correction budget is exhausted. */
+    default String invalidToolResultCode(String name, String result) { return "invalid"; }
     default boolean applicable(AiConversationDtos.Result result) { return "SQL_SUGGESTION".equals(result.type()); }
     default void authorizeRetry(Context context) { }
     default void authorizeCopyTarget(String target, boolean isCross) { throw AiErrors.error("invalid"); }

@@ -17,7 +17,23 @@
 
 断联第 5 秒和第 1、2、3、4 分钟，页面通过原路由请求 `GET /ai/conversations/{id}/status?editorId=...`。若最近 5 秒已通过原会话的回答事件确认可访问，则跳过当次检查。接口核验身份、编辑器和资源权限，成功时不返回业务数据，不续期，也不触发模型调用。普通网关错误或路由暂不可用时继续恢复。
 
-服务端明确返回 `404` 和 `i18n_ai_editor_ended` 时，页面立即提示原对话已结束。连续 5 分钟未恢复绑定时，页面提示连接超时，停止重连、核对和补读。前后端各自从发现失联时开始计时，页面超时时服务端可能尚未回收。两种情况下，已显示的问答转为只读，未发输入保留，下一问使用当前草稿新开会话。授权失效沿用权限处理。页面刷新后无法恢复本地记录。
+服务端明确返回 `404` 和 `i18n_ai_editor_ended` 时，页面立即提示原对话已结束。连续 5 分钟未恢复绑定时，页面提示连接超时，停止重连、核对和补读。前后端各自从发现失联时开始计时，页面超时时服务端可能尚未回收。两种情况下，已显示的问答转为只读，未发输入保留，下一问使用当前草稿新开会话。
+
+当前页面内，若助手已展开或已有问答、未发送输入，遇到助手变为不可用、身份或工作空间（含代理）变化、权限或上下文校验失败时，助手入口保留，已显示的问答转为只读，未发送输入保留。助手显示原因并暂停发送，停止原执行的进度读取，禁用旧问答的步骤补读、引用、重试和建议应用。切换数据源后若原历史授权校验失败，按同样方式处理。作者需点击「新对话」清除只读问答和未发送输入，再按当前使用资格基于编辑器草稿发送新问题。旧问答只保留在当前编辑器内存中，关闭编辑器或刷新页面后随之清除。
+
+这一规则适用于自定义 SQL 和计算字段两个编辑器。已有执行的错误卡片显示执行编号，服务端确认已写入调用记录后显示本次请求编号。普通模型或工具失败、可恢复的网络或进度错误，沿用本轮失败、重试或继续对话的处理。登录、账号切换引发的刷新和导航仍由 DataEase 页面处理，助手不额外持久化问答，也不改变认证或授权判定。
+
+已受理的编辑器问题在模型请求之前记录执行元数据。「停止生成」和点击「新对话」结束活跃执行时记为用户主动取消，服务端回收或编辑器自动释放活跃会话时记为会话失效。历史记录没有原因时显示未记录。已完成的模型或工具步骤随原执行保留。
+
+已认证的编辑器请求失败时，服务端在可信会话及执行归属吻合的情况下，把本次请求编号关联到原执行。未受理的新问或重试记录独立的请求失败摘要，保存安全错误原因，不推定旧执行归属，也不创建模型步骤。两种记录都使用原有调用记录权限和留存策略。
+
+进度读取发现原会话已不存在，且会话身份与仍在留存期内的会话失效记录吻合时，返回 `403 / i18n_ai_session_invalidated`，页面提示当前对话已失效。本次读取触发的资源授权拒绝使用权限错误，身份或归属无法确认的请求沿用通用拒绝。
+
+已通过身份及使用权限校验的可用性请求可以说明系统关闭或当前组织停用。无法确认原因时，编辑器仅说明助手当前不可用。恢复可用后，暂停的历史仍需由作者主动开启新对话。编辑器检测到计算字段草稿或参数变化时，会说明旧建议已经不适用。
+
+正式数据集 SQL 助手在用尽现有纠错机会后，执行摘要保留 SQL 校验失败原因。只在校验明确确认单条只读查询要求、表字段引用或 SQL 结构问题时给出具体处理方法。模型或工具异常仅按已经确认的阶段提示。
+
+调用详情在执行摘要中单独显示整轮失败说明。旧记录没有保存整轮失败码时，摘要说明原因未记录。工具正常返回校验拒绝时，调用步骤显示「校验未通过」，打开该步骤可查看原响应中的校验结果。
 
 ## 单轮回答
 
@@ -76,7 +92,7 @@ SQL 追问选取相关字段。计算字段追问返回原步骤提交的公式�
 
 前台每次提问（含一次性辅助、同步 turns 和手动重试）受理时重新检查一次当前用户启用状态及 AI 使用资格，校验当前 AI 开关及适用空间策略，并固定模型、凭据、输入/输出限额、超时、恢复及审计配置。该轮模型请求、自动重试和工具续调使用同一快照，不因模型编辑、全局/空间 AI 关闭或关闭后重开而换模或失效；下一次提问和手动重试读取最新配置。已受理操作的幂等重发只核对原执行，不创建新快照。前台增量读取、结果应用和活动巡检不再查询用户启用状态、AI 设置、空间策略或模型配置。打开新上下文及资源列表入口仍检查当前使用资格；继续在同一上下文提问必须重新检查，不以会话已存在代替新提问准入。
 
-后端临时会话扫描每秒先按内存中的有效期清理过期会话；仅对存在活动执行的会话继续检查期限、读取租约及当前身份/资源权限。空闲会话、已退役上下文和已完成的一次性结果不在扫描中查库。HTTP 当前身份/空间不匹配、部署模式变化或资源撤权仍拒绝访问或清理会话；空闲期间在下一次受保护操作发现这些变化。账号中途停用不再通过 AI 自己的巡检终止已受理前台回答，而是在下一次提问/手动重试时拒绝。接口原有登录认证不变。AI 配置变化不清空会话历史，原有停止、关闭、超时和丢失客户端租约处理保持。
+后端临时会话扫描每秒先按内存中的有效期清理过期会话；仅对存在活动执行的会话继续检查期限、读取租约及当前身份/资源权限。空闲会话、已退役上下文和已完成的一次性结果不在扫描中查库。HTTP 当前身份/空间不匹配、部署模式变化或资源撤权仍拒绝访问或清理会话；空闲期间在下一次受保护操作发现这些变化。账号中途停用不再通过 AI 自己的巡检终止已受理前台回答，而是在下一次提问/手动重试时拒绝。接口沿用原有登录认证。服务端仍按原有规则处理停止、关闭、超时和客户端租约丢失。
 
 前台保存仅由服务端成功校验后生成的使用资格凭据，随受控上下文/执行保存，不接受客户端传入。每次业务边界显式安装该凭据，同身份的嵌套使用资格检查复用受理结果；账号、空间、代理和部署版本必须精确匹配。资源 READ、资源版本和历史范围继续实时检查，配置管理权限不复用。部署模式及版本仍在作用域前后检查；线程局部状态在正常/异常退出时清理，嵌套退出恢复上一层，不自动传播到其他线程。新提问/手动重试即使处于旧作用域内，也强制重新读取使用资格。普通后台任务、原生 SDK 和管理员入口保持各自检查规则。
 
@@ -452,7 +468,7 @@ Every typed model request conservatively counts the entire serialized JSON in Un
 
 Clients can send an `openKey` for one context-opening operation and a `submissionKey` for each accepted chat/button task. Reconcile an unknown HTTP acceptance response with those original keys. A duplicate key with changed input is a conflict; a normal new user submission uses a new key. The legacy synchronous `/turns` contract and Java DTO constructors remain compatible; clients omitting keys do not gain submission idempotency.
 
-Foreground tasks remain bounded in memory and expire with their temporary session. Unknown submissions keep their original immutable keys in a bounded ten-operation page cache; explicitly changed input may create a different task without discarding earlier unknown operations. The cache rejects new unknown operations at capacity. A closed-key tombstone retains only owner/key/fingerprint/expiry through the original 30-minute window, rejects replay after closing and does not retain prompt/history/result data. The global operation-key bound rejects new keys rather than discarding live idempotency facts. The page does not resubmit an expired reconciliation key. Each task freezes its original context, complete server-built prompt or tool input, and history version. `POST /ai/conversations/{id}/executions/{execution}/retry` accepts only `retryKey` and `expectedAttemptId`: it creates a new attempt of the same task, with a new execution and current model/recovery settings. Replaying the retry key returns that attempt. A single-use button still rejects follow-up, but can retry its own safe failed/cancelled task. An older failed branch can return an independent result without overwriting a later successful conversation. Closing, refreshing or changing identity clears temporary foreground state; background notifications never restore it.
+Foreground tasks remain bounded in memory and expire with their temporary session. Unknown submissions keep their original immutable keys in a bounded ten-operation page cache; explicitly changed input may create a different task without discarding earlier unknown operations. The cache rejects new unknown operations at capacity. A closed-key tombstone retains only owner/key/fingerprint/expiry through the original 30-minute window, rejects replay after closing and does not retain prompt/history/result data. The global operation-key bound rejects new keys rather than discarding live idempotency facts. The page does not resubmit an expired reconciliation key. Each task freezes its original context, complete server-built prompt or tool input, and history version. `POST /ai/conversations/{id}/executions/{execution}/retry` accepts only `retryKey` and `expectedAttemptId`: it creates a new attempt of the same task, with a new execution and current model/recovery settings. Replaying the retry key returns that attempt. A single-use button still rejects follow-up, but can retry its own safe failed/cancelled task. An older failed branch can return an independent result without overwriting a later successful conversation. Closing or refreshing the editor clears its in-memory history. An identity change ends the old server-side conversation. If DataEase keeps the editor mounted, its displayed history remains read-only until the author starts a new conversation. Background notifications cannot restore cleared history.
 
 Replacing an idle chat for the same editor retires its interaction/history and releases its chat quota, retaining only bounded task/result records for application or safe retry. Completed SQL suggestions remain applicable through same-context follow-up, subject to the existing permission, resource revision and editor draft checks. Retired contexts cannot receive a background conversation import.
 
@@ -460,7 +476,7 @@ Technical recovery shares one attempt counter across model and trusted safe tool
 
 Model correction has a separate two-round bound. Only malformed arguments for a registered tool or explicit invalid validation results can receive safe correction feedback; a repeated invalid request stops, and unknown/out-of-scope tools are rejected. Tools explicitly declare trusted read-only or reliable idempotent safety. Unknown safety permits one controlled call, records that the task cannot be replayed before entering the tool, and requires outcome verification instead of automatic or manual blind replay. Legacy persisted attempts without a trusted safety fact are also not replayable.
 
-Transient progress failures re-read the same execution and cursor at most three times within ten seconds. Exhaustion displays an unreachable read state, preserving the last authoritative task status and partial output; it never synthesizes a server `FAILED` state or submits new model work. Explicit re-read starts another bounded read cycle. Temporary offline events use this recovery path; explicit session ending, page lifecycle and identity changes retain their cleanup behavior.
+Transient progress failures re-read the same execution and cursor at most three times within ten seconds. Exhaustion displays an unreachable read state, preserving the last authoritative task status and partial output; it never synthesizes a server `FAILED` state or submits new model work. Explicit re-read starts another bounded read cycle. Temporary offline events use this recovery path. Confirmed session endings and identity changes follow the editor rules above for ending the old session and displaying its history.
 
 Safe projections include task/attempt/source-attempt/execution identifiers, current step kind/id, technical retry and correction counts and a bounded safe reason. `AiExecutionLink` and the attempt-scoped recovery observer provide explicit lifecycle coordinates for execution auditing; neither ordinary API results nor these hooks expose audit request bodies or credentials.
 
