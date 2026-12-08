@@ -36,7 +36,17 @@ export async function hydrateAuthoringChartAxes(
 ): Promise<AuthoringChartFields> {
   const byId = new Map<string, Record<string, unknown>>()
   for (const change of changes) {
-    if (!change.id || change.scope !== 'canvasViewInfo' || change.op !== 'set') continue
+    if (!change.id || change.scope !== 'canvasViewInfo') continue
+    if (change.op === 'reviseChart') {
+      const binding = change.values['/bindings']
+      byId.set(change.id, {
+        ...byId.get(change.id),
+        '/type': change.values['/type'],
+        '/tableId': binding.datasetId
+      })
+      continue
+    }
+    if (change.op !== 'set') continue
     const values = byId.get(change.id) || {}
     Object.assign(values, change.values)
     byId.set(change.id, values)

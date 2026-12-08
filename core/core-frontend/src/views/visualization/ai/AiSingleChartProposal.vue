@@ -15,13 +15,23 @@ import {
   compareYearList
 } from '@/views/chart/components/editor/drag-item/components/compare'
 import { canvasItems, type NativeCanvasSnapshot } from './nativeCanvas'
+import { editableAuthoringAxes } from './authoringChartAxes'
 import { authoringUnit } from './authoringChartOptions'
 import type { SingleChartChoice } from './singleChartChoice'
 import AiChartMatchEditor from './AiChartMatchEditor.vue'
 import AiNativeInsertionPreview from './AiNativeInsertionPreview.vue'
+import {
+  chartPreviewCell as cell,
+  chartPreviewGrid as grid,
+  frameNativeChart
+} from './nativeChartPreview'
 
 const props = defineProps<{
   view: ChartObj
+  mode?: 'add' | 'modify'
+  originalView?: ChartObj
+  differences?: { id?: string; path: string; from: unknown; to: unknown }[]
+  queryLive?: boolean
   canvas: NativeCanvasSnapshot
   canvasId?: string
   canvasType: AuthoringCanvasType
@@ -50,23 +60,29 @@ const emit = defineEmits<{
 const { t } = useI18n('ai_authoring')
 const { t: tr } = useI18n()
 const editing = ref<string>()
+const modifying = computed(() => props.mode === 'modify')
+const heading = computed(() =>
+  t(modifying.value ? 'editor.change_preview' : 'editor.chart_preview')
+)
 const autoDataset = 'auto'
 const locked = computed(() => Boolean(!props.fresh || props.disabled || props.applying))
 const dataset = computed(() => props.datasets.find(d => d.id === String(props.view.tableId)))
 const sourceBasis = computed(() => {
   if (!dataset.value) return t('dataset_required')
+  if (modifying.value) return t('editor.match_bound_source')
   if (props.datasetSelection === dataset.value.id) return t('editor.match_selected_source')
   if (props.existingSourceTitle)
     return t('editor.match_canvas_source', { name: props.existingSourceTitle })
   return t('editor.match_catalog_source')
 })
-const typeLabel = computed(
-  () =>
-    props.types.find(option => option.value === props.view.type)?.label ||
-    CHART_TYPE_CONFIGS.flatMap(group => group.details).find(type => type.value === props.view.type)
-      ?.title ||
-    props.view.type
-)
+function chartTypeLabel(value: string) {
+  return (
+    props.types.find(option => option.value === value)?.label ||
+    CHART_TYPE_CONFIGS.flatMap(group => group.details).find(type => type.value === value)?.title ||
+    value
+  )
+}
+const typeLabel = computed(() => chartTypeLabel(props.view.type))
 const typeOptions = computed(() =>
   props.types.some(option => option.value === props.view.type)
     ? props.types
@@ -78,29 +94,9 @@ const component = computed(() =>
   )
 )
 const title = computed(() => props.view.title || component.value?.name)
-// Frame the one proposed native view without copying neighbouring views, resizing the proposal,
-// or substituting the chart's dataset, query limit or renderer.
-const cell = { width: 380, height: 216 }
-const grid = { columns: 1, items: [] }
-const preview = computed<NativeCanvasSnapshot | undefined>(() => {
+const preview = computed(() => {
   const item = component.value
-  if (!item) return
-  return {
-    resource: props.canvas.resource,
-    canvasStyleData: { ...props.canvas.canvasStyleData, ...cell },
-    componentData: [
-      {
-        ...item,
-        canvasId: 'canvas-main',
-        x: 1,
-        y: 1,
-        sizeX: 1,
-        sizeY: 1,
-        style: { ...item.style, left: 0, top: 0, ...cell }
-      }
-    ],
-    canvasViewInfo: { [props.view.id]: props.view }
-  }
+  return item && frameNativeChart(props.canvas, item, props.view)
 })
 const measureAxes = new Set(['yAxis', 'yAxisExt', 'extLabel', 'extTooltip'])
 const groupingAxes = new Set([
@@ -119,10 +115,10 @@ const authoringDateStyles = new Set([
   'y_M_d_h_m',
   'y_M_d_h_m_s'
 ])
-const axes = computed(() => {
-  const view = props.view
+function boundAxes(view: ChartObj) {
   const definition = chartViewManager.getChartView(view.render, view.type)
-  return authoringAxisNames.flatMap(axis => {
+  const allowed = definition ? editableAuthoringAxes(view) : authoringAxisNames
+  return allowed.flatMap(axis => {
     const splitDimension = axis === 'extBubble' && definition?.axis.includes('xAxisExtRight')
     const colorMeasure = axis === 'extColor' && ['quadrant', 't-heatmap'].includes(view.type)
     const measure =
@@ -171,7 +167,8 @@ const axes = computed(() => {
       t(fields.every(({ field }) => field.groupType === 'd') ? 'dimension' : 'metric')
     return [{ axis, name, fields }]
   })
-})
+}
+const axes = computed(() => boundAxes(props.view))
 const names = (values: string[]) =>
   [...new Set(values.filter(Boolean))].join(t('editor.list_separator'))
 const summaries = computed(() =>
@@ -193,7 +190,42 @@ const units = computed(() =>
     )
   )
 )
+interface FilterBranch {
+  logic?: string
+  items?: {
+    fieldId?: string
+    term?: string
+    value?: unknown
+    enumValue?: unknown[]
+    dynamicTimeSetting?: object
+    subTree?: FilterBranch
+  }[]
+}
+function boundFilters(tree: FilterBranch | undefined): string {
+  const conditions = (tree?.items || []).flatMap(item => {
+    if (item.subTree) {
+      const child = boundFilters(item.subTree)
+      return child ? ['(' + child + ')'] : []
+    }
+    const field = dataset.value?.fields.find(field => field.id === String(item.fieldId))
+    if (!field) return []
+    const operator = item.enumValue
+      ? tr('chart.filter_include')
+      : item.term
+      ? tr('chart.filter_' + item.term)
+      : ''
+    const value = item.enumValue || item.dynamicTimeSetting || item.value
+    return [
+      [field.name, operator, value !== undefined && diffValue('', value)]
+        .filter(Boolean)
+        .join(' · ')
+    ]
+  })
+  return conditions.join(' ' + tr(tree?.logic === 'or' ? 'chart.or' : 'chart.and') + ' ')
+}
 const appliedFilters = computed(() => {
+  if (modifying.value) return boundFilters(props.view.customFilter)
+
   const change = props.plan.changes?.find(c => c.op === 'addComponent')
   const filters =
     (change?.op === 'addComponent' && change.values['/bindings']?.filters) ||
@@ -212,8 +244,8 @@ const comparisonTypes = new Set(
   [...compareDayList, ...compareMonthList, ...compareYearList].map(c => c.value)
 )
 const comparisonAxes = new Set(['yAxis', 'yAxisExt', 'extColor', 'extLabel', 'extTooltip'])
-const periodComparisons = computed(() => {
-  const labels = axes.value
+function periodComparisons(view: ChartObj, bound: ReturnType<typeof boundAxes>) {
+  const labels = bound
     .filter(axis => comparisonAxes.has(axis.axis))
     .flatMap(axis =>
       axis.fields.flatMap(({ field, name }) => {
@@ -227,8 +259,8 @@ const periodComparisons = computed(() => {
       })
     )
   if (labels.length) return names(labels)
-  return props.view.isPlugin || props.view.plugin?.isPlugin ? '' : tr('chart.close')
-})
+  return view.isPlugin || view.plugin?.isPlugin ? '' : tr('chart.close')
+}
 const config = computed(() => {
   const legend = props.view.customStyle?.legend?.show
   return [
@@ -238,7 +270,7 @@ const config = computed(() => {
     ...axes.value.map(a => [a.name, names(a.fields.map(({ name }) => name))]),
     [t('aggregate'), summaries.value],
     [t('unit'), units.value],
-    [tr('chart.yoy_label'), periodComparisons.value],
+    [tr('chart.yoy_label'), periodComparisons(props.view, axes.value)],
     [t('filter'), appliedFilters.value],
     [
       tr('chart.legend'),
@@ -246,11 +278,129 @@ const config = computed(() => {
     ]
   ].filter(([, value]) => Boolean(value))
 })
+const diffLabels: Record<string, string> = {
+  title: 'title',
+  name: 'title',
+  xAxis: 'x_axis',
+  yAxis: 'y_axis',
+  label: 'label',
+  legend: 'legend',
+  tooltip: 'tooltip',
+  sortPriority: 'sort_priority',
+  drillFields: 'drill',
+  axisLabelFormatter: 'axis_label',
+  show: 'show',
+  color: 'color',
+  fontSize: 'font_size',
+  position: 'position',
+  summary: 'summary',
+  sort: 'sort',
+  suffix: 'value_formatter_suffix',
+  unit: 'value_formatter_unit',
+  decimalCount: 'value_formatter_decimal_count',
+  unitLanguage: 'value_formatter_unit_language',
+  type: 'value_formatter_type'
+}
+function diffLabel(path: string) {
+  if (path === '/type') return tr('chart.chart_type')
+  if (path === '/tableId') return t('dataset')
+  if (path === '/customFilter') return t('filter')
+  const parts = path.split('/').filter(Boolean)
+  const axis = axes.value.find(axis => axis.axis === parts[0])
+  if (parts.length === 1 && axis) return axis.name
+  return (
+    parts
+      .filter(part => !['customAttr', 'customStyle', 'style', 'formatterCfg'].includes(part))
+      .map(part => (diffLabels[part] ? tr('chart.' + diffLabels[part]) : part))
+      .join(' · ') || t('editor.layer_order')
+  )
+}
+function diffValue(path: string, value: unknown): string {
+  if (value == null || value === '') return '—'
+  if (path === '/type' && typeof value === 'string') return chartTypeLabel(value)
+  if (typeof value === 'boolean') return tr(value ? 'chart.open' : 'chart.close')
+  if (Array.isArray(value))
+    return value.map(item => diffValue('', item)).join(t('editor.list_separator')) || '—'
+  if (typeof value !== 'object') return String(value)
+  return (
+    Object.entries(value)
+      .map(([key, item]) => diffLabel('/' + key) + ' = ' + diffValue('', item))
+      .join(' · ') || '—'
+  )
+}
+const diffRows = computed(() => {
+  if (!modifying.value) return []
+  const id = String(props.view.id)
+  const direct = (props.differences || [])
+    .filter(d => !d.id || d.id === id)
+    .map(d => ({
+      path: d.path,
+      label: diffLabel(d.path),
+      from: diffValue(d.path, d.from),
+      to: diffValue(d.path, d.to)
+    }))
+  const rows = new Map(direct.map(row => [row.path, row]))
+  function compare(path: string, label: string, from: string, to: string) {
+    if (from !== to) rows.set(path, { path, label, from, to })
+  }
+  // Type conversion can also change native bindings and options without separate signed set operations.
+  const source = props.originalView
+  if (!source) return [...rows.values()]
+  const oldAxes = boundAxes(source)
+  const describe = (axis: ReturnType<typeof boundAxes>[number] | undefined) =>
+    axis?.fields
+      .map(({ field, name, summary, grain }) =>
+        [
+          name,
+          summary && tr('chart.' + summary),
+          grain,
+          authoringUnit(field.formatterCfg),
+          field.sort && field.sort !== 'none' && tr('chart.' + field.sort),
+          field.sort === 'custom_sort' && (field.customSort || []).join(' / ')
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      )
+      .join(t('editor.list_separator')) || '—'
+  for (const key of authoringAxisNames) {
+    const path = '/' + key
+    const before = oldAxes.find(a => a.axis === key)
+    const after = axes.value.find(a => a.axis === key)
+    compare(path, after?.name || before?.name || diffLabel(path), describe(before), describe(after))
+  }
+  const target = props.view
+  compare('/type', tr('chart.chart_type'), chartTypeLabel(source.type), typeLabel.value)
+  compare('/title', tr('chart.title'), source.title || '—', target.title || '—')
+  compare(
+    '/customFilter',
+    t('filter'),
+    boundFilters(source.customFilter) || '—',
+    boundFilters(target.customFilter) || '—'
+  )
+  const priorities = (v: ChartObj) =>
+    names((v.sortPriority || []).map(field => field.chartShowName || field.name)) || '—'
+  compare('/sortPriority', tr('chart.sort_priority'), priorities(source), priorities(target))
+  compare(
+    '/customStyle/legend/show',
+    tr('chart.legend'),
+    diffValue('', source.customStyle?.legend?.show),
+    diffValue('', target.customStyle?.legend?.show)
+  )
+  if (!direct.some(d => d.path.includes('/compareCalc')))
+    compare(
+      '/compareCalc',
+      tr('chart.yoy_label'),
+      periodComparisons(source, oldAxes),
+      periodComparisons(target, axes.value)
+    )
+  return [...rows.values()]
+})
 function confirmMatch(choice: SingleChartChoice) {
-  if (!locked.value) emit('adjust-match', choice)
+  if (!locked.value && (!modifying.value || choice.datasetId === dataset.value?.id))
+    emit('adjust-match', choice)
 }
 function selectDataset(id: string) {
-  if (locked.value || !props.choice) return
+  if (modifying.value || locked.value || !props.choice) return
   if (id === autoDataset) {
     if (props.canAutoReset) emit('auto-match')
   } else if (props.datasets.some(d => d.id === id)) {
@@ -263,16 +413,27 @@ watch([() => props.plan, () => props.fresh], () => {
 </script>
 
 <template>
-  <section class="single-chart-proposal" :aria-label="t('editor.chart_preview')">
+  <section
+    class="single-chart-proposal"
+    :data-mode="modifying ? 'modify' : 'add'"
+    :aria-label="heading"
+  >
     <header>
       <div>
-        <span class="eyebrow">{{ t('editor.chart_preview') }}</span>
+        <span class="eyebrow">{{ heading }}</span>
         <h3>{{ title }}</h3>
       </div>
       <span v-if="fresh" class="tag">{{ t('editor.pending') }}</span>
     </header>
     <p class="scope">
-      {{ [t('editor.proposal_scope_add'), scope, dataset?.name].filter(Boolean).join(' · ') }}
+      {{
+        (modifying
+          ? [t('editor.modify_scope', { name: originalView?.title || scope }), dataset?.name]
+          : [t('editor.proposal_scope_add'), scope, dataset?.name]
+        )
+          .filter(Boolean)
+          .join(' · ')
+      }}
     </p>
     <div v-if="!fresh" class="stale" role="status">
       {{ t('outdated') }}
@@ -289,7 +450,8 @@ watch([() => props.plan, () => props.fresh], () => {
         :canvas-type="canvasType"
         :cell="canvasType === 'dashboard' ? cell : undefined"
         :grid="canvasType === 'dashboard' ? grid : undefined"
-        :live-ids="[String(view.id)]"
+        :existing-view-id="modifying ? String(view.id) : undefined"
+        :live-ids="!modifying || queryLive ? [String(view.id)] : []"
       />
       <span v-else>{{ fresh ? t('empty_chart') : t('outdated') }}</span>
     </div>
@@ -299,7 +461,7 @@ watch([() => props.plan, () => props.fresh], () => {
         :model-value="view.type"
         :aria-label="t('editor.suggested_chart_type')"
         :effect="canvasType === 'dataV' ? 'dark' : 'light'"
-        :disabled="locked || !!editing || !choice || typeOptions.length < 2"
+        :disabled="locked || !!editing || typeOptions.length < 2 || (!modifying && !choice)"
         @change="emit('type-change', $event)"
       >
         <el-option
@@ -316,7 +478,8 @@ watch([() => props.plan, () => props.fresh], () => {
         v-if="editing && choice"
         :choice="choice"
         :initial-dataset-id="editing"
-        :datasets="datasets"
+        :fixed-dataset="modifying"
+        :datasets="modifying ? (dataset ? [dataset] : []) : datasets"
         :plan="plan"
         :dark="canvasType === 'dataV'"
         :disabled="locked"
@@ -324,7 +487,7 @@ watch([() => props.plan, () => props.fresh], () => {
         @confirm="confirmMatch"
       />
       <template v-else>
-        <label class="dataset-choice">
+        <label v-if="!modifying" class="dataset-choice">
           <span>{{ t('dataset') }}</span>
           <el-select
             :model-value="datasetSelection || autoDataset"
@@ -347,7 +510,7 @@ watch([() => props.plan, () => props.fresh], () => {
           <div class="evidence-heading">
             <span>{{ t('data_source') }}</span>
             <button
-              v-if="choice"
+              v-if="choice && (!modifying || choice.datasetId === dataset?.id)"
               type="button"
               class="link"
               :disabled="locked"
@@ -390,7 +553,27 @@ watch([() => props.plan, () => props.fresh], () => {
         </div>
       </template>
     </details>
-    <details class="details">
+    <details v-if="modifying && diffRows.length" class="details">
+      <summary>{{ t('editor.chart_diff_count', { count: diffRows.length }) }}</summary>
+      <table>
+        <thead>
+          <tr>
+            <th>{{ t('editor.config_key') }}</th>
+            <th>{{ t('editor.before') }}</th>
+            <th>{{ t('editor.after') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(row, index) in diffRows" :key="index">
+            <td :title="row.path">{{ row.label }}</td>
+            <td>{{ row.from }}</td>
+            <td>{{ row.to }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </details>
+    <p v-else-if="modifying" class="scope">{{ t('editor.chart_unchanged') }}</p>
+    <details v-else class="details">
       <summary>{{ t('editor.chart_config_count', { count: config.length }) }}</summary>
       <table>
         <thead>
@@ -408,13 +591,13 @@ watch([() => props.plan, () => props.fresh], () => {
       </table>
     </details>
     <footer>
-      <span>{{ t('editor.undo_note') }}</span>
+      <span>{{ t(modifying ? 'editor.modify_undo_note' : 'editor.undo_note') }}</span>
       <el-button
         type="primary"
         :loading="applying"
-        :disabled="locked || !!editing"
+        :disabled="locked || !!editing || (modifying && !diffRows.length)"
         @click="emit('apply')"
-        >{{ t('editor.add_apply') }}</el-button
+        >{{ t(modifying ? 'editor.modify_apply' : 'editor.add_apply') }}</el-button
       >
     </footer>
     <p class="draft-note">{{ t('editor.chart_preview_draft') }}</p>

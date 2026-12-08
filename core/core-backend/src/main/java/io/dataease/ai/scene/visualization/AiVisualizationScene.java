@@ -21,6 +21,9 @@ import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.*;
 public class AiVisualizationScene implements AiConversationScene {
     private static final String INSTRUCTIONS = AiPromptResources.read("visualization-design.md");
     private static final String DASHBOARD_LAYOUT = AiPromptResources.read("dashboard-layout.md");
+    private static final String PAGE_CHECK = AiPromptResources.read("visualization-page-check.md");
+    private static final String ARRANGEMENT_PRESET = AiPromptResources.read("canvas-arrangement-preset.md");
+    private static final String ARRANGEMENT = AiPromptResources.read("canvas-arrangement.md");
     private static final String NATIVE_EDIT = AiPromptResources.read("native-visual-edit.md");
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
@@ -39,6 +42,7 @@ public class AiVisualizationScene implements AiConversationScene {
 
     public AiVisualizationScene(VisualizationCatalog catalog) { this.catalog = catalog; }
     @Override public String code() { return "visualization-design"; }
+    @Override public SharedPrompt sharedPrompt() { return SharedPrompt.VISUALIZATION; }
     @Override public boolean structuredAnswer() { return true; }
     @Override public boolean editorConversation() { return true; }
     @Override public List<Resource> resources() { return List.of(); }
@@ -56,9 +60,12 @@ public class AiVisualizationScene implements AiConversationScene {
                 && request.isCross() == null && request.systemVariableNames() == null
                 && Objects.toString(request.sql(), "").isBlank());
         String action = initial.action();
+        check(initial.checkFindings() == null || "check".equals(action));
+        check(!Boolean.TRUE.equals(initial.presetOnly()) || "arrange".equals(action));
+        VisualizationChartRevision.requireScope(initial);
         if (initial.chartChoice() != null) {
             var choice = initial.chartChoice();
-            check(Set.of("add", "layout").contains(action) && initial.filterChoice() == null
+            check((Set.of("add", "layout").contains(action) || VisualizationChartRevision.applies(initial)) && initial.filterChoice() == null
                     && initial.plan() == null && initial.dialogue() != null && !initial.dialogue().isEmpty());
             var last = initial.dialogue().getLast();
             check(last != null && "previous".equals(last.state()) && choice.proof() != null && choice.proof().equals(last.proof()));
@@ -81,6 +88,25 @@ public class AiVisualizationScene implements AiConversationScene {
                     && (applied ? "applied" : "previous").equals(initial.dialogue().getLast().state()));
         }
         var destination = catalog.destination(action, initial.canvasType(), request.resourceId());
+        if ("check".equals(action)) {
+            var snapshot = catalog.candidates(initial);
+            var check = new VisualizationPageCheck(initial, snapshot.datasets());
+            var state = new Draft(initial, destination, snapshot, Map.of(), check.denied());
+            String metadata = json(check.context());
+            String revision = AiPromptFingerprint.of(new Prompt(json(List.of(destination, snapshot, metadata))));
+            return new Context(request.resourceId(), destination.name(), revision, PAGE_CHECK, null, false, null,
+                    new Input(state, metadata, null, null));
+        }
+        if ("arrange".equals(action)) {
+            var arrangement = new VisualizationArrangement(initial);
+            var metadata = json(arrangement.context(null));
+            var empty = new VisualizationCatalog.Snapshot(List.of(), List.of());
+            var state = new Draft(initial, destination, empty, Map.of(), List.of());
+            String revision = AiPromptFingerprint.of(new Prompt(json(List.of(destination, metadata))));
+            String instruction = Boolean.TRUE.equals(initial.presetOnly()) ? ARRANGEMENT_PRESET : ARRANGEMENT;
+            return new Context(request.resourceId(), destination.name(), revision, instruction,
+                    null, false, null, new Input(state, metadata, null, null));
+        }
         if ("route".equals(action)) {
             var snapshot = catalog.routeCandidates(initial);
             var unavailable = new ArrayList<String>();
@@ -108,7 +134,7 @@ public class AiVisualizationScene implements AiConversationScene {
         data.put("action", action);
         if (!routeHint.isEmpty()) data.put("routeIntent", routeHint);
         if (selected.isEmpty() && !dashboardLayout)
-            data.put("candidateScope", "Authorized candidates. Choose the best supported dataset and fields for the request, preferring its existing canvas bindings.");
+            data.put("candidateScope", "从已授权的候选数据集和字段中选择最符合本次需求的一组，优先考虑画布已有的绑定。");
         data.put("canvasType", initial.canvasType());
         data.put("layout", choice(initial.layout(), LAYOUTS, "keep"));
         data.put("theme", choice(initial.theme(), THEMES, "keep"));
@@ -159,6 +185,9 @@ public class AiVisualizationScene implements AiConversationScene {
             safeComponents.add(info);
         }
         if (initial.nativeEdit() != null) {
+            if (VisualizationChartRevision.applies(initial)) {
+                check(!unresolved.contains(initial.targetId()) && seriesNames.containsKey(initial.targetId()));
+            }
             var templates = NativeSubjectTemplates.requested(initial) ? catalog.subjects() : List.<NativeSubjectTemplates.Subject>of();
             var slots = initial.nativeEdit().canvas();
             boolean supportsExternal = slots != null && slots.containsKey(NativeOuterParameters.PATH);
@@ -188,7 +217,10 @@ public class AiVisualizationScene implements AiConversationScene {
             if (input.length() > 160_000) throw AiErrors.error("input_limit");
             var state = new Draft(initial, destination, snapshot, Map.of(), List.copyOf(unresolved));
             String revision = AiPromptFingerprint.of(new Prompt(json(List.of(destination, snapshot))));
-            return new Context(request.resourceId(), destination.name(), revision, NATIVE_EDIT, null, false, null,
+            String instructions = VisualizationChartRevision.applies(initial) ? NATIVE_EDIT +
+                    "\n本轮只修改选中的现有图表。保留数据集和组件 ID，用原生 set 操作表达修改。" +
+                    "如果历史中已有 reviseChart，表示作者手动确认过图表配置。服务端会保留这项选择，本轮只返回新增的 set 操作。" : NATIVE_EDIT;
+            return new Context(request.resourceId(), destination.name(), revision, instructions, null, false, null,
                     new Input(state, input, edit, additions));
         }
         if ("modify".equals(action)) {
@@ -278,16 +310,16 @@ public class AiVisualizationScene implements AiConversationScene {
         if (input.length() > 160_000) throw AiErrors.error("input_limit");
         String revision = AiPromptFingerprint.of(new Prompt(json(List.of(destination, snapshot))));
         String operation = switch (action) {
-            case "add" -> "Current task: ADD REQUESTED COMPONENTS. Use the single-chart Plan for a basic chart only when no position, size or layout change is requested. "
-                    + "When dashboardGrid is provided and placement or arrangement is requested, use addComponent with its verified chart bindings and a concrete /placement rectangle from the grid. Include any necessary grid moves in that same changes array. "
-                    + "For an interactive filter/query control use the addQuery object described above. "
-                    + "For an ordinary query control send /conditions=[] to automatically bind a meaningful field and its target charts. For any other native component choose an exact "
-                    + "addableComponents entry. For multiple actions use a changes array. Keep pending additions when also removing a deletable existing component. Specify /placement for each addition in such a batch.";
-            case "modify" -> "Current task: MODIFY ONLY THE SELECTED CHART. Return one chart with the selected component ID as key. "
-                    + "Return no queries, no page changes and no fontSize. Use the selected chart's present dataset.";
-            case "layout" -> "Current task: LAYOUT ONLY. Return no charts or queries.";
-            case "check" -> "Current task: CHECK ONLY. Return no charts or queries and give localized advice.";
-            default -> "Current task: CREATE A NEW PAGE.";
+            case "add" -> "本轮任务是添加作者要求的组件。仅在添加基础图表且作者没有指定位置、尺寸或布局时使用单图 Plan。"
+                    + "如果上下文提供 dashboardGrid，且作者要求放置或调整布局，用 addComponent 返回核实过的图表绑定，并在 /placement 中填写网格坐标与尺寸。其他组件需要移动时，一并写进同一个 changes 数组。"
+                    + "添加交互式过滤或查询组件时，按上文的 addQuery 结构返回。"
+                    + "普通查询组件可用 /conditions=[] 让编辑器自动匹配合适的字段和目标图表。添加其他原生组件时，"
+                    + "从 addableComponents 中选择完全匹配的条目。用同一个 changes 数组描述多个操作。若还要删除允许删除的现有组件，保留待添加项，并为该批次中的每个新增项指定 /placement。";
+            case "modify" -> "本轮任务是修改选中的图表。只返回一张图表，key 使用该组件的 ID。"
+                    + "沿用该图表当前的数据集，不生成查询组件或页面修改，不设置 fontSize。";
+            case "layout" -> "本轮只调整布局，不生成图表或查询组件。";
+            case "check" -> "本轮只检查页面，按本轮回答语言给出建议，省略图表和查询组件。";
+            default -> "本轮任务是创建新页面。";
         };
         String instructions = dashboardLayout ? DASHBOARD_LAYOUT : INSTRUCTIONS + "\n" + operation;
         return new Context(request.resourceId(), destination.name(), revision, instructions, null, false, null,
@@ -306,6 +338,7 @@ public class AiVisualizationScene implements AiConversationScene {
     /** Only the bounded author-visible exchange and the authorization dependencies survive projection. */
     public Context withDialogue(Context current, List<CompletedTurn> history) {
         var input = (Input) current.sceneState();
+        if ("arrange".equals(input.draft().opening().action())) return arrangementDialogue(current, input, history);
         Plan selected = null;
         Proof chartOrigin = null;
         if (input.draft().opening().filterChoice() != null || input.draft().opening().chartChoice() != null) {
@@ -319,6 +352,8 @@ public class AiVisualizationScene implements AiConversationScene {
                 selected = selectedChart(current, input, history, chartOrigin);
             }
         }
+        boolean carriesChoice = VisualizationChartRevision.lastRevision(input.draft().opening().plan()) != null;
+        if (carriesChoice && history.isEmpty()) throw AiErrors.error("scope_changed");
         if (history.isEmpty()) return current;
         Plan pending = null;
         var exchanges = new ArrayDeque<Map<String, Object>>();
@@ -326,6 +361,8 @@ public class AiVisualizationScene implements AiConversationScene {
         int size = 2; // surrounding JSON array
         for (var item : history.reversed()) {
             Input source = (Input) item.source().sceneState();
+            if ("check".equals(input.draft.opening().action()) && (!"check".equals(source.draft.opening().action())
+                    || !Objects.equals(input.draft.opening().draftRevision(), source.draft.opening().draftRevision()))) continue;
             if (!current.resourceId().equals(item.source().resourceId())
                     || !input.draft.opening().canvasType().equals(source.draft.opening().canvasType())) continue;
             // A delivered reply may mention evidence inherited from earlier turns. Carry their
@@ -347,6 +384,14 @@ public class AiVisualizationScene implements AiConversationScene {
             if (size + required > 8192) break;
             if ("pending".equals(item.reference().state()) && item.answer().equals(input.draft.opening().plan())) {
                 if (input.additions() != null) input.additions().retainMedia(item.answer().changes());
+                if (carriesChoice) {
+                    if (!Objects.equals(input.draft().opening().draftRevision(), source.draft().opening().draftRevision())
+                            || !VisualizationChartRevision.applies(input.draft().opening())
+                            || !VisualizationChartRevision.applies(source.draft().opening())
+                            || !Objects.equals(input.draft().opening().targetId(), source.draft().opening().targetId())) {
+                        throw AiErrors.error("scope_changed");
+                    }
+                }
                 pending = item.answer();
             }
             exchanges.addFirst(summary);
@@ -361,11 +406,37 @@ public class AiVisualizationScene implements AiConversationScene {
             scopes.remove(input.draft().snapshot());
             if (scopes.size() > 8) throw AiErrors.error("scope_changed");
         }
+        if (carriesChoice && pending == null) throw AiErrors.error("scope_changed");
         if (exchanges.isEmpty() && selected==null) return current;
         return new Context(current.resourceId(), current.resourceName(), current.revision(), current.instruction(),
                 current.selectedTables(), current.isCross(), current.editorResource(),
                 new Input(input.draft(), input.metadata(), input.nativeEdit(), input.additions(), json(exchanges),
                         List.copyOf(scopes), selected, pending, chartOrigin));
+    }
+
+    private Context arrangementDialogue(Context current, Input input, List<CompletedTurn> history) {
+        var opening = input.draft().opening();
+        Plan pending = null;
+        var exchanges = new ArrayDeque<Map<String, String>>();
+        for (var turn : history.reversed()) {
+            var source = ((Input) turn.source().sceneState()).draft().opening();
+            if (!"arrange".equals(source.action()) || !current.resourceId().equals(turn.source().resourceId())
+                    || !input.draft().destination().equals(((Input) turn.source().sceneState()).draft().destination())
+                    || !opening.canvasType().equals(source.canvasType())
+                    || !Objects.equals(opening.draftRevision(), source.draftRevision())
+                    || !Objects.equals(opening.components(), source.components())
+                    || !Objects.equals(opening.dashboardGrid(), source.dashboardGrid())
+                    || !Objects.equals(opening.nativeEdit(), source.nativeEdit())) continue;
+            if ("pending".equals(turn.reference().state()) && turn.answer().equals(opening.plan())) pending = turn.answer();
+            String question = Objects.toString(turn.request(), "");
+            exchanges.addFirst(Map.of("state", turn.reference().state(), "request",
+                    question.substring(0, Math.min(question.length(), 768))));
+        }
+        if (opening.plan() != null && pending == null) throw AiErrors.error("scope_changed");
+        if (exchanges.isEmpty()) return current;
+        var metadata = json(new VisualizationArrangement(opening).context(pending));
+        return new Context(current.resourceId(), current.resourceName(), current.revision(), ARRANGEMENT, null, false,
+                null, new Input(input.draft(), metadata, null, null, json(exchanges), List.of(), null, pending, null));
     }
 
     private Plan selectedChart(Context current, Input input, List<CompletedTurn> history, Proof origin) {
@@ -375,7 +446,9 @@ public class AiVisualizationScene implements AiConversationScene {
         if (!open.chartChoice().proof().equals(previous.reference().proof())) throw AiErrors.error("scope_changed");
         requireChartScope(current, draft, previous);
         Plan typeReference = null;
-        if (VisualizationChartSelection.requiresTypeReference(open.chartChoice().type(), previous.answer())) {
+        boolean modifying = VisualizationChartRevision.applies(open);
+        if (modifying ? VisualizationChartRevision.requiresReference(open, previous.answer())
+                : VisualizationChartSelection.requiresTypeReference(open.chartChoice().type(), previous.answer())) {
             // A return-to-type request can refer only to the actual first receipt of this proposal.
             // Missing, expired or unrelated receipts cannot silently become a new type permission.
             if (open.dialogue().size() != 2 || history.size() != 2
@@ -386,7 +459,9 @@ public class AiVisualizationScene implements AiConversationScene {
             requireChartScope(current, draft, history.getFirst());
             typeReference = history.getFirst().answer();
         }
-        var plan = VisualizationChartSelection.adjust(open, previous.answer(), typeReference, input.additions(), draft.snapshot().datasets());
+        var plan = modifying
+                ? VisualizationChartRevision.adjust(open, previous.answer(), typeReference, input.additions(), draft.snapshot().datasets())
+                : VisualizationChartSelection.adjust(open, previous.answer(), typeReference, input.additions(), draft.snapshot().datasets());
         if (plan.changes() != null) {
             if (input.nativeEdit() != null) input.nativeEdit().validateChanges(plan.changes());
             else validateStructure(draft, plan.changes());
@@ -496,14 +571,14 @@ public class AiVisualizationScene implements AiConversationScene {
                 && a.opening().canvasType().equals(b.opening().canvasType())
                 && a.opening().action().equals(b.opening().action())
                 && Objects.equals(a.opening().targetId(), b.opening().targetId())
-                && !Set.of("check", "layout", "route").contains(b.opening().action());
+                && !Set.of("check", "layout", "route", "arrange").contains(b.opening().action());
     }
     @Override public boolean retainsDialogue(Context previous, Context next) {
         // Historical model messages use their original short aliases. A changed catalog uses the
         // explicit previous plan, re-encoded in the current catalog, instead of carrying stale aliases.
         var old = ((Input) previous.sceneState()).draft();
         var current = ((Input) next.sceneState()).draft();
-        return !"route".equals(old.opening().action()) && !"route".equals(current.opening().action())
+        return !Set.of("route", "arrange").contains(old.opening().action()) && !Set.of("route", "arrange").contains(current.opening().action())
                 && old.aliases().equals(current.aliases());
     }
 
@@ -512,6 +587,8 @@ public class AiVisualizationScene implements AiConversationScene {
         var self = scope.opening();
         var destination = catalog.destination(self.action(), self.canvasType(), context.resourceId());
         if (!scope.destination().equals(destination)) throw AiErrors.error("scope_changed");
+        // Arrangement only projects titles and geometry of the authorized editable canvas.
+        if ("arrange".equals(self.action())) return;
         authorizeSnapshot(scope.snapshot());
         for (var historical : ((Input) context.sceneState()).dialogueScopes()) authorizeSnapshot(historical);
     }
@@ -538,6 +615,17 @@ public class AiVisualizationScene implements AiConversationScene {
                 content = content.substring(8, content.length() - 4);
             var tree = JSON.readTree(content);
             if (!(tree instanceof ObjectNode object)) throw AiErrors.error("response_invalid");
+            if ("check".equals(scope.opening().action())) {
+                var inspector = new VisualizationPageCheck(scope.opening(), scope.snapshot().datasets());
+                return response(context, inspector.answer(object, context.resourceName()), editorId, draftVersion);
+            }
+            if (object.has("readingSuggestions") || object.has("checkFocus"))
+                throw new InvalidAnswer("Only the read-only page check can return editorial findings.");
+            if ("arrange".equals(scope.opening().action())) {
+                var pending = ((Input) context.sceneState()).pending();
+                var proposal = new VisualizationArrangement(scope.opening()).answer(object, context.resourceName(), pending);
+                return response(context, proposal, editorId, draftVersion);
+            }
             if (object.has("route")) throw new InvalidAnswer("Only a routing turn may return a route decision.");
             if (object.has("filterChoices")) throw new InvalidAnswer("Field choices are generated by the editor.");
             if (object.has("deletionMovableIds")) throw new InvalidAnswer("Deletion layout permissions are assigned by the editor.");
@@ -555,6 +643,13 @@ public class AiVisualizationScene implements AiConversationScene {
             prepareChartBindings(context, object);
             if (nativeEdit != null) {
                 var proposal = nativeEdit.answer(object, context.resourceName());
+                var pending = ((Input) context.sceneState()).pending();
+                if (VisualizationChartRevision.applies(scope.opening()) && VisualizationChartRevision.lastRevision(pending) != null
+                        && proposal.changes() != null && !proposal.changes().isEmpty() && proposal.questions().isEmpty()) {
+                    var combined = new ArrayList<>(pending.changes());
+                    combined.addAll(proposal.changes());
+                    proposal = VisualizationChartRevision.plan(proposal, nativeEdit.validateChanges(combined));
+                }
                 var plan = filtering.bind(proposal, blanks, ((Input)context.sceneState()).pending());
                 if (plan!=proposal && plan.changes()!=null) nativeEdit.validateChanges(plan.changes());
                 verifyRemovalReferences(context,plan.changes());
@@ -755,6 +850,18 @@ public class AiVisualizationScene implements AiConversationScene {
         if (!Objects.equals(scope.opening().canvasType(), canvasType) || !Objects.equals(context.resourceId(), resourceId)
                 || !Objects.equals(scope.opening().action(), action)) {
             throw AiErrors.error(context.resourceId().startsWith("new:") ? "forbidden" : "scope_changed");
+        }
+        if ("check".equals(action)) {
+            // The editor verifies the report before applying its own user-selected deterministic fixes.
+            if (delivered == null || !delivered.equals(plan) || delivered.changes() != null
+                    || delivered.placements() != null || delivered.route() != null || !delivered.charts().isEmpty()
+                    || !delivered.queries().isEmpty()) throw AiErrors.error("scope_changed");
+            return delivered;
+        }
+        if ("arrange".equals(action)) {
+            if (delivered == null || !delivered.equals(plan) || delivered.changes() == null || delivered.changes().isEmpty())
+                throw AiErrors.error("scope_changed");
+            return delivered;
         }
         if (scope.opening().chartChoice() != null) {
             var signed = ((Input) context.sceneState()).selectedDraft();

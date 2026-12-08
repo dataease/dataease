@@ -1,3 +1,6 @@
+import { cloneDeep, pick } from 'lodash-es'
+import { useEmitt } from '@/hooks/web/useEmitt'
+import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { useI18n } from '@/hooks/web/useI18n'
 import { querySubjectWithGroupApi } from '@/api/visualization/dataVisualization'
 import type { NativeEditChange } from '@/api/visualization/authoringTypes'
@@ -12,6 +15,10 @@ interface ThemeRow {
   details: string
 }
 
+export interface DashboardThemeOption extends ThemeRow {
+  themeId?: string
+}
+
 export interface AuthoringThemeTemplate extends ThemeRow {
   previousTitle?: string
   title: string
@@ -20,6 +27,25 @@ export interface AuthoringThemeTemplate extends ThemeRow {
 async function readableTemplates(): Promise<ThemeRow[]> {
   const response = await querySubjectWithGroupApi({})
   return response.data.flat()
+}
+
+export async function dashboardThemeOptions(): Promise<DashboardThemeOption[]> {
+  const rows = await readableTemplates()
+  return rows.flatMap(row => {
+    try {
+      const style = JSON.parse(row.details)
+      if (!style?.dashboard || !style.component) return []
+      return [
+        {
+          ...row,
+          id: String(row.id),
+          themeId: style.themeId == null ? undefined : String(style.themeId)
+        }
+      ]
+    } catch {
+      return []
+    }
+  })
 }
 
 export async function hydrateAuthoringThemeTemplate(
@@ -54,7 +80,9 @@ export async function hydrateAuthoringThemeTemplate(
   }
 }
 
-export async function authoringThemeTemplateStillAvailable(chosen: AuthoringThemeTemplate) {
+export async function authoringThemeTemplateStillAvailable(
+  chosen: Pick<DashboardThemeOption, 'id' | 'details'>
+) {
   const rows = await readableTemplates()
   return rows.some(item => String(item.id) === chosen.id && item.details === chosen.details)
 }
@@ -63,7 +91,7 @@ export async function authoringThemeTemplateStillAvailable(chosen: AuthoringThem
 // the candidate snapshot. Keep its style object identity for the pending grid validation.
 export function applyAuthoringThemeTemplate(
   snapshot: NativeCanvasSnapshot,
-  template: AuthoringThemeTemplate
+  template: Pick<AuthoringThemeTemplate, 'details'>
 ) {
   const style = JSON.parse(template.details)
   if (!style?.dashboard || !style.component) return false
@@ -83,4 +111,57 @@ export function applyAuthoringThemeTemplate(
     if (component.id != null) changed.add(String(component.id))
   })
   return [...changed]
+}
+
+export function previewDashboardTheme(
+  source: NativeCanvasSnapshot,
+  option: DashboardThemeOption
+): NativeCanvasSnapshot {
+  const draft = cloneDeep(source)
+  if (!applyAuthoringThemeTemplate(draft, option))
+    throw Error(useI18n().t('ai_authoring.editor.theme_apply_error'))
+  // A template can come from another dashboard. Its saved geometry signatures do not describe this page.
+  const previous = source.canvasStyleData.dashboard
+  const next = draft.canvasStyleData.dashboard
+  if ('verifiedGrids' in previous)
+    Object.assign(next, { verifiedGrids: cloneDeep(previous.verifiedGrids) })
+  else if ('verifiedGrids' in next) delete next.verifiedGrids
+  return draft
+}
+
+export function applyDashboardThemeStyles(draft: NativeCanvasSnapshot): void {
+  const store = dvMainStoreWithOut()
+  const { emitter } = useEmitt()
+  const styles = new Map<string, NativeCanvasSnapshot['componentData'][number]>()
+  forEachCanvasComponent(draft.componentData, item => styles.set(String(item.id), item))
+  store.setCanvasStyle(cloneDeep(draft.canvasStyleData))
+  forEachCanvasComponent(store.componentData, item => {
+    const id = String(item.id)
+    const prepared = styles.get(id)
+    if (!prepared) return
+    // Only the native theme adapter's component-level styles are applied here. The layout
+    // action owns geometry and the editor keeps the existing mounted instances and selection.
+    const live = item as NativeCanvasSnapshot['componentData'][number]
+    live.commonBackground = cloneDeep(prepared.commonBackground)
+    Object.assign(
+      live.style,
+      pick(prepared.style, ['color', 'headFontColor', 'headFontActiveColor'])
+    )
+    const next = draft.canvasViewInfo[id]
+    const view = store.canvasViewInfo[id]
+    if (
+      view &&
+      next &&
+      !view.configError &&
+      (item.component === 'UserView' || item.component === 'VQuery')
+    ) {
+      view.customStyle = cloneDeep(next.customStyle)
+      view.customAttr = cloneDeep(next.customAttr)
+    }
+  })
+  emitter.emit('onSubjectChange')
+  for (const [id, item] of styles) {
+    if (item.component === 'UserView' && store.canvasViewInfo[id])
+      emitter.emit('renderChart-' + id, store.canvasViewInfo[id])
+  }
 }

@@ -38,7 +38,6 @@ import java.util.stream.Collectors;
 @Component
 public class AiConversationManage implements AiToolConversationFeature {
     private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
-    private static final String EDITOR_INSTRUCTION = AiPromptResources.read("editor-shared.md");
     private static final long SESSION_MILLIS = TimeUnit.MINUTES.toMillis(30);
     private static final long EDITOR_OFFLINE_MILLIS = TimeUnit.MINUTES.toMillis(5);
     private static final int MAX_SESSIONS = 200, MAX_USER_SESSIONS = 4, MAX_TURNS = 50, MAX_SINGLE_RESULTS = 10;
@@ -454,7 +453,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
     private List<AiVisualizationScene.CompletedTurn> visualizationTurns(AiAccess.Identity owner, Open request) {
         var entries = request.visualization().dialogue();
-        if (entries.size() > 6 || !Set.of("add", "modify", "layout", "check", "route").contains(request.visualization().action()))
+        if (entries.size() > 6 || !Set.of("add", "modify", "layout", "check", "route", "arrange").contains(request.visualization().action()))
             throw AiErrors.error("invalid");
         var answers = new ArrayList<AiVisualizationScene.CompletedTurn>();
         var seen = new HashSet<String>();
@@ -1061,9 +1060,11 @@ public class AiConversationManage implements AiToolConversationFeature {
     /** Attribute historical messages without promoting stale metadata to the current tool scope. */
     private String instruction(State state, int omitted) {
         String instructions = state.context.instruction();
-        if (scene(state.view.scene()).editorConversation()) {
+        var business = scene(state.view.scene());
+        var shared = business.sharedPrompt();
+        if (shared != null) {
             String locale = org.springframework.context.i18n.LocaleContextHolder.getLocale().toLanguageTag();
-            instructions = EDITOR_INSTRUCTION + "\n"
+            instructions = shared.text + "\n"
                     + AiPromptResources.section("conversation.md", "editorLocale").formatted(locale) + "\n\n" + instructions;
         }
         if (state.historyTargets.isEmpty()) return instructions;
@@ -1074,7 +1075,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                     "toExclusive", target.endExclusive() - omitted, "target", targetData(target.context())));
             start = target.endExclusive();
         }
-        if (scene(state.view.scene()).editorConversation()) {
+        if (business.editorConversation() || shared == AiConversationScene.SharedPrompt.VISUALIZATION) {
             return instructions + "\n" + AiToolProtocol.result(Map.of("currentTarget", targetData(state.context), "historicalTargets", ranges));
         }
         String stateSection = state.context.editorResource() != null ? "manualPreview"

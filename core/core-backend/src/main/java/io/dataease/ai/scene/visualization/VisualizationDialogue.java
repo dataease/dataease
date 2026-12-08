@@ -15,7 +15,7 @@ final class VisualizationDialogue {
             if (unresolved.contains(component.id()) || edit != null && edit.dialogueId(component.id()) == null) continue;
             // Routing projects every authorized item in its layer directory, including static items
             // and query controls that carry no chart binding. Its denied list comes from that directory.
-            if (edit == null && !"route".equals(opening.action()) && !NativeStructureEdits.canDelete(component) && (component.datasetId() == null || component.datasetId().isBlank()
+            if (edit == null && !Set.of("route", "check").contains(opening.action()) && !NativeStructureEdits.canDelete(component) && (component.datasetId() == null || component.datasetId().isBlank()
                     || component.fieldIds() == null || component.fieldIds().isEmpty())) continue;
             result.put(component.id(), component);
         }
@@ -110,6 +110,17 @@ final class VisualizationDialogue {
         // After removal, retain structural facts and only current targets. Prior prose may name the removed item.
         if (deleted.isEmpty()) out.put("request", text(request, names, 768));
         out.put("action", previous.action());
+        if (answer.checkFocus() != null) out.put("checkFocus", answer.checkFocus());
+        if (answer.readingSuggestions() != null && deleted.isEmpty()) {
+            var readings = new ArrayList<Map<String, String>>();
+            for (var item : answer.readingSuggestions()) {
+                if (!names.containsKey(item.componentId())) return Map.of();
+                readings.add(Map.of("target", names.get(item.componentId()), "reason", text(item.reason(), names, 240),
+                        "action", text(item.action(), names, 240)));
+                if (readings.size() == 6) break;
+            }
+            if (!readings.isEmpty()) out.put("previousReadingSuggestions", readings);
+        }
         var questions = new ArrayList<String>();
         if (answer.questions() != null) questions.addAll(answer.questions());
         if (answer.charts() != null) for (var chart : answer.charts()) {

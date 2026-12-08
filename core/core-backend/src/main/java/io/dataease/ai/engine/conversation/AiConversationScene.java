@@ -3,6 +3,7 @@ package io.dataease.ai.engine.conversation;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.dataease.ai.engine.runtime.AiToolProtocol;
 import io.dataease.ai.support.AiErrors;
+import io.dataease.ai.support.AiPromptResources;
 import io.dataease.datasource.provider.DatasourceExecutionVersion;
 
 import java.util.List;
@@ -62,6 +63,15 @@ public interface AiConversationScene {
     default boolean continues(Context previous, Context next) { return true; }
     default boolean retainsDialogue(Context previous, Context next) { return true; }
     default boolean editorConversation() { return false; }
+
+    /** Shared model instructions are selected by the business scene, independently of session and audit behavior. */
+    enum SharedPrompt {
+        DATASET_EDITOR("editor-shared.md"), VISUALIZATION("visualization-shared.md");
+
+        final String text;
+        SharedPrompt(String resource) { text = AiPromptResources.read(resource); }
+    }
+    default SharedPrompt sharedPrompt() { return null; }
     /** Internal immutable snapshot. Parameters and raw results are never serialized into model history by default. */
     record HistoricalStep(int number, String callId, String name, String status, Map<String, String> parameters,
                           String result, String error) {

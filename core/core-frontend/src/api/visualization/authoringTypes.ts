@@ -175,6 +175,12 @@ export interface NativeInsertionValues {
   '/adaptTheme'?: boolean
 }
 export type NativeEditChange =
+  | {
+      op: 'reviseChart'
+      scope: 'canvasViewInfo'
+      id: string
+      values: { '/type': string; '/bindings': NativeInsertionBindings }
+    }
   | { op: 'addComponent'; scope: 'componentData'; id?: never; values: NativeInsertionValues }
   | {
       op: 'addQuery'
@@ -213,7 +219,37 @@ export interface AuthoringFilterCondition extends AuthoringFilterField {
   targets: Record<string, string>
 }
 
+export type AuthoringCheckFocus = 'all' | 'font' | 'unit' | 'data' | 'layout' | 'style'
+export interface AuthoringReadingSuggestion {
+  basis?: AuthoringCheckFinding['reason'] | 'visibleTitle'
+  componentId: string
+  reason: string
+  impact: string
+  action: string
+}
+
+export interface AuthoringCheckFinding {
+  componentId?: string
+  kind: 'required' | 'recommended' | 'unchecked'
+  reason:
+    | 'bounds'
+    | 'source'
+    | 'fields'
+    | 'binding'
+    | 'emptyQuery'
+    | 'small'
+    | 'unit'
+    | 'business'
+    | 'title'
+    | 'colors'
+    | 'query'
+    | 'catalog'
+  size?: number
+}
+
 export interface AuthoringPlan {
+  readingSuggestions?: AuthoringReadingSuggestion[]
+  checkFocus?: AuthoringCheckFocus
   route?: AuthoringRoute
   deletionMovableIds?: string[]
   filterChoices?: AuthoringFilterChoice[]

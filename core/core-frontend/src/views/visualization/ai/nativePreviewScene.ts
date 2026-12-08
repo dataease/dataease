@@ -3,6 +3,7 @@ import type { NativeCanvasSnapshot } from './nativeCanvas'
 import type { AuthoringCanvasType } from '@/api/visualization/authoringTypes'
 
 export const previewReady = 'de-authoring-native-preview-ready'
+export const previewFailed = 'de-authoring-native-preview-failed'
 export const previewData = 'de-authoring-native-preview-data'
 
 export interface NativePreviewScene {
@@ -15,6 +16,7 @@ export interface NativePreviewScene {
   sourceTemplateId?: string
   materialBundle?: MaterialBundle
   cachedData?: Record<string, Chart['data']>
+  chartFilters: Record<string, Partial<Chart['chartExtRequest']>>
   cell?: { width: number; height: number }
   columns?: number
   rows?: number

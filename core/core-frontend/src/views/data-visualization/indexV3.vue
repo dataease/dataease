@@ -820,6 +820,7 @@ eventBus.on('tabSort', tabSort)
         id="editor-assistant-panel"
         v-if="authoringMounted"
         v-show="authoringOpen"
+        :visible="authoringOpen"
         :key="authoringKey"
         :resource-id="authoringResourceId"
         canvas-type="dataV"

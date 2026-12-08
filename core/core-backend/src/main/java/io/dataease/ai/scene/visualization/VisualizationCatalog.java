@@ -207,7 +207,7 @@ public class VisualizationCatalog {
 
     Destination destination(String action, String type, String resource) {
         if (!Set.of("dashboard", "dataV").contains(Objects.toString(type, ""))
-                || !Set.of("create", "add", "modify", "layout", "check", "route").contains(Objects.toString(action, "")))
+                || !Set.of("create", "add", "modify", "layout", "check", "route", "arrange").contains(Objects.toString(action, "")))
             throw AiErrors.error("invalid");
         var editor = UNSAVED_CANVAS.matcher(Objects.toString(resource, ""));
         boolean unsaved = editor.matches();

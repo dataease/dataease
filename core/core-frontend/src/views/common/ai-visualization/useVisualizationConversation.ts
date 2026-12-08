@@ -90,6 +90,7 @@ export function useVisualizationConversation() {
         !visualization.dialogue &&
         visualization.action !== 'check' &&
         visualization.action !== 'layout' &&
+        visualization.action !== 'arrange' &&
         scope === history?.scope
           ? history.sessionId
           : undefined

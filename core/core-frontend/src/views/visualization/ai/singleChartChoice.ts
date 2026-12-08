@@ -1,6 +1,7 @@
 import { aggregationsFor } from '@/views/common/ai-visualization/creationPlan'
 import chartViewManager from '@/views/chart/components/js/panel'
 import { getChartAxisErrors } from '@/views/chart/components/js/panel/common/axis'
+import { authoringAxisNames } from '@/api/visualization/authoringTypes'
 import type {
   AuthoringChart,
   AuthoringChartType,
@@ -8,6 +9,7 @@ import type {
   AuthoringDimension,
   AuthoringMetric,
   AuthoringPlan,
+  NativeInsertionBindings,
   NativeInsertionEntry
 } from '@/api/visualization/authoringTypes'
 import { authoringNativeType } from './nativeCanvas'
@@ -33,16 +35,30 @@ const basicTypes = new Map<string, AuthoringChartType>([
 const grouped = new Set(['line', 'bar-group', 'chart-mix-group', 'chart-mix-dual-line'])
 const mixed = new Set(['chart-mix-group', 'chart-mix-dual-line'])
 
-function nativeOperation(plan?: AuthoringPlan) {
+function proposalBindings(
+  plan?: AuthoringPlan,
+  view?: ChartObj
+): { type: string; binding: NativeInsertionBindings } | undefined {
+  if (view?.type && view.tableId) {
+    const axes = Object.fromEntries(
+      authoringAxisNames.flatMap(axis => {
+        const fields: Axis[] = view[axis] || []
+        return fields.length ? [['/' + axis, fields.map(field => String(field.id))]] : []
+      })
+    )
+    return { type: view.type, binding: { datasetId: String(view.tableId), axes } }
+  }
   const action = plan?.changes?.length === 1 ? plan.changes[0] : undefined
-  return action?.op === 'addComponent' && action.values['/component'] === 'UserView'
-    ? action
-    : undefined
+  if (action?.op !== 'addComponent' || action.values['/component'] !== 'UserView') return
+  const type = action.values['/innerType']
+  const binding = action.values['/bindings']
+  if (type && binding) return { type, binding }
 }
 
 export function singleChartChoice(
   plan: AuthoringPlan,
-  view?: ChartObj
+  view?: ChartObj,
+  editing = false
 ): SingleChartChoice | undefined {
   if (plan.questions?.length || plan.queries?.length || plan.contextReads?.length || plan.route)
     return
@@ -56,9 +72,9 @@ export function singleChartChoice(
       metrics: chart.metrics.map(m => ({ ...m }))
     }
   }
-  const values = nativeOperation(plan)?.values
-  const binding = values?.['/bindings']
-  const type = values?.['/innerType']
+  const descriptor = proposalBindings(plan, editing ? view : undefined)
+  const binding = descriptor?.binding
+  const type = descriptor?.type
   if (!binding?.axes || !type) return
   const dims = [
     ...(binding.axes['/xAxis'] || []),
@@ -118,11 +134,10 @@ function compatibleShape(choice: SingleChartChoice, nativeType?: string) {
   }
 }
 
-function keptAxes(plan?: AuthoringPlan) {
-  const old = nativeOperation(plan)?.values
-  const axes = old?.['/bindings']?.axes
+function keptAxes(old: ReturnType<typeof proposalBindings>) {
+  const axes = old?.binding.axes
   if (!old || !axes) return []
-  const kind = old['/innerType'] || ''
+  const kind = old.type
   return Object.entries(axes)
     .filter(
       ([axis, ids]) =>
@@ -160,28 +175,30 @@ export function singleChartTypes(
   choice: SingleChartChoice,
   menu: NativeInsertionEntry[],
   plan?: AuthoringPlan,
-  views?: { initial: ChartObj; current: ChartObj }
+  views?: { initial: ChartObj; current: ChartObj; edited?: ChartObj }
 ): { value: string; label: string; requiresOriginal?: boolean }[] {
-  const original = nativeOperation(plan)?.values
-  const preserved = keptAxes(plan)
-  const same = original?.['/bindings']?.datasetId === choice.datasetId
+  const native = proposalBindings(plan, views?.edited ? views.current : undefined)
+  const preserved = keptAxes(native)
+  const same = native?.binding.datasetId === choice.datasetId
   return menu.flatMap(item => {
     if (item.component !== 'UserView') return []
     const type = item.innerType
-    const requiresOriginal = !basicTypes.has(type) && original?.['/innerType'] !== type
+    const isReturn = !basicTypes.has(type) && native?.type !== type
+    const returnView = views?.edited?.type === type ? views.edited : views?.initial
     if (
-      requiresOriginal &&
-      (!original ||
-        views?.initial.type !== type ||
-        !fitsOriginalChart(views.initial, views.current))
+      isReturn &&
+      (!native ||
+        !views ||
+        returnView?.type !== type ||
+        !fitsOriginalChart(returnView, views.current))
     )
       return []
-    if (!compatibleShape({ ...choice, type }, requiresOriginal ? type : original?.['/innerType']))
-      return []
+    const requiresOriginal = isReturn && views?.edited?.type !== type
+    if (!compatibleShape({ ...choice, type }, isReturn ? type : native?.type)) return []
     if (same && preserved.some(axis => !item.axes?.includes(axis))) return []
     if (!same && preserved.length && !basicTypes.has(type)) return []
     // The two axis-specific variants have the same legacy representation.
-    if (!original && type === 'chart-mix-dual-line') return []
+    if (!native && type === 'chart-mix-dual-line') return []
     return [{ value: type, label: item.label, ...(requiresOriginal && { requiresOriginal }) }]
   })
 }
@@ -189,22 +206,23 @@ export function singleChartTypes(
 export function validSingleChartChoice(
   choice: SingleChartChoice,
   dataset?: AuthoringDataset,
-  plan?: AuthoringPlan
+  plan?: AuthoringPlan,
+  currentType?: string
 ) {
   if (
     !dataset ||
     choice.datasetId !== dataset.id ||
-    !compatibleShape(choice, nativeOperation(plan)?.values['/innerType']) ||
+    !compatibleShape(choice, proposalBindings(plan)?.type || currentType) ||
     choice.dimensions.length > 16 ||
     choice.metrics.length > 16
   )
     return false
-  const original = nativeOperation(plan)?.values
+  const original = proposalBindings(plan)
   if (
     original &&
     !basicTypes.has(choice.type) &&
-    original['/bindings']?.datasetId !== choice.datasetId &&
-    keptAxes(plan).length
+    original.binding.datasetId !== choice.datasetId &&
+    keptAxes(original).length
   )
     return false
   const fields = new Map(dataset.fields.map(f => [f.id, f]))

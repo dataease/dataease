@@ -222,7 +222,7 @@ final class NativeVisualEdit {
         this.bindings.externalParameters(outerParams);
         this.open = open;
         var edit = open.nativeEdit();
-        check("layout".equals(open.action()) && edit != null && Set.of("dataV","dashboard").contains(open.canvasType()));
+        check(("layout".equals(open.action()) || VisualizationChartRevision.applies(open)) && edit != null && Set.of("dataV","dashboard").contains(open.canvasType()));
         text(open.draftRevision(), 160);
         check(edit.width() > 0 && edit.height() > 0 && Double.isFinite(edit.width()) && Double.isFinite(edit.height()));
         this.seriesNames = seriesNames;
@@ -244,7 +244,7 @@ final class NativeVisualEdit {
         }
         grid = open.dashboardGrid() == null ? Map.of() : open.dashboardGrid().items().stream()
                 .collect(Collectors.toMap(GridItem::id, Function.identity()));
-        check("dashboard".equals(open.canvasType()) == (open.dashboardGrid() != null));
+        check(VisualizationChartRevision.applies(open) || "dashboard".equals(open.canvasType()) == (open.dashboardGrid() != null));
         if (open.dashboardGrid() != null) check(open.dashboardGrid().columns() > 0 && grid.keySet().equals(components.keySet()));
         index(PAGE, null, edit.canvas());
         index(RESOURCE, null, edit.resource());
@@ -297,6 +297,7 @@ final class NativeVisualEdit {
             if (path.contains("*")) continue;
             var field = FIELDS.getOrDefault(scope, Map.of()).get(pattern);
             if (field == null || !field.fits(open.canvasType(), item)) continue;
+            if (VisualizationChartRevision.applies(open) && !VisualizationChartRevision.allowedField(scope, path, field.group())) continue;
             if (id != null && denied.contains(id) && !(scope.equals(COMPONENT) && GEOMETRY.equals(field.group()))) continue;
             Object value = entry.getValue();
             if (NativeRichText.SELECTION.equals(path)) {
@@ -312,7 +313,7 @@ final class NativeVisualEdit {
     private boolean hasGroup(NativeRead read) {
         if (read == null || read.scope() == null || read.section() == null
                 || read.id() != null && denied.contains(read.id())) return false;
-        if (CREATION_BINDINGS.equals(read)) return additions != null && additions.canAddChart();
+        if (CREATION_BINDINGS.equals(read)) return !VisualizationChartRevision.applies(open) && additions != null && additions.canAddChart();
         var fields = catalog.get(new Target(read.scope(), read.id()));
         return fields != null && fields.values().stream().anyMatch(f -> f.field().group().equals(read.section()));
     }
@@ -394,12 +395,12 @@ final class NativeVisualEdit {
         data.put("items", summary);
         var candidates = new NativeFilterSuggestions(open,bindings.sources(),List.copyOf(denied))
                 .modelDirectory(bindings::datasetAlias,bindings::fieldAlias);
-        if (!candidates.isEmpty()) data.put("filterCandidates",candidates);
-        if (additions != null) {
+        if (!VisualizationChartRevision.applies(open) && !candidates.isEmpty()) data.put("filterCandidates",candidates);
+        if (additions != null && !VisualizationChartRevision.applies(open)) {
             var menu = additions.directory();
             if (!menu.isEmpty()) data.put("addableComponents", menu);
         }
-        if (expanded.contains(CREATION_BINDINGS) || expanded.stream().anyMatch(read -> "bindings".equals(read.section()))) {
+        if (VisualizationChartRevision.applies(open) || expanded.contains(CREATION_BINDINGS) || expanded.stream().anyMatch(read -> "bindings".equals(read.section()))) {
             data.put("bindingSources", bindings.directory());
             if (expanded.contains(CREATION_BINDINGS) && additions != null) data.put("chartAxisGroups",additions.chartAxisGroups());
         }
@@ -472,6 +473,15 @@ final class NativeVisualEdit {
     }
 
     private NativeChange translate(NativeChange change, boolean encode) {
+        if (VisualizationChartRevision.OP.equals(change.op())) {
+            if (!encode) throw VisualizationChartRevision.invalid();
+            var values = change.values();
+            var source = new NativeChange("addComponent", COMPONENT, null, Map.of("/component","UserView",
+                    "/innerType", values.get("/type"), "/bindings", values.get("/bindings")), null, null);
+            var binding = additions.forModel(source, bindings::datasetAlias, bindings::fieldAlias).values().get("/bindings");
+            return new NativeChange(change.op(), VIEW, dialogueId(change.id()),
+                    Map.of("/type", values.get("/type"), "/bindings", binding), null, null);
+        }
         if (NativeComponentAdditions.OP.equals(change.op())) {
             response(additions != null, "This editor has no component creation catalog.");
             return encode ? additions.forModel(change,bindings::datasetAlias,bindings::fieldAlias)
@@ -601,6 +611,30 @@ final class NativeVisualEdit {
 
     private List<NativeChange> validateChanges(List<NativeChange> proposed, boolean modelOutput) {
         response(proposed.size() <= 384, "Too many changes.");
+        for (var change : proposed) {
+            response(change != null && change.op() != null, "Missing operation.");
+            VisualizationChartRevision.requireEdit(open, change, modelOutput);
+            if (VisualizationChartRevision.applies(open) && change.values().containsKey("/type")) {
+                response(change.values().get("/type") instanceof String type && additions != null && additions.dataChart(type)
+                        && !Set.of("rich-text", "picture-group").contains(type), "Choose an available data chart type.");
+            }
+        }
+        if (proposed.stream().anyMatch(c -> VisualizationChartRevision.OP.equals(c.op()))) {
+            var ordered = new ArrayList<NativeChange>();
+            var segment = new ArrayList<NativeChange>();
+            for (var change : proposed) {
+                if (VisualizationChartRevision.OP.equals(change.op())) {
+                    ordered.addAll(validateChanges(segment, false));
+                    segment.clear();
+                    VisualizationChartRevision.validate(change, open, additions);
+                    ordered.add(change);
+                } else {
+                    segment.add(change);
+                }
+            }
+            ordered.addAll(validateChanges(segment, false));
+            return ordered;
+        }
         var materials = new HashMap<String,String>();
         var writes = new LinkedHashMap<Target, Map<String,Object>>();
         var indexedPalettes = new HashMap<PaletteKey, IndexedPalette>();

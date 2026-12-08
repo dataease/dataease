@@ -1,17 +1,23 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, provide, ref } from 'vue'
+import { computed, onBeforeUnmount, onErrorCaptured, onMounted, provide, ref } from 'vue'
 import { getData } from '@/api/chart'
 import { chartDataLoaderKey } from '@/hooks/web/useChartDataLoader'
 import { registerMaterialPreviews } from '@/utils/resourceImages'
-import { cloneDeep } from 'lodash-es'
+import { cloneDeep, isEqual } from 'lodash-es'
 import { getCanvasStyle, getShapeItemStyle } from '@/utils/style'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import ComponentWrapper from '@/components/data-visualization/canvas/ComponentWrapper.vue'
 import { canvasItems, dashboardLayerItems } from './nativeCanvas'
-import { previewData, previewReady, type NativePreviewScene } from './nativePreviewScene'
+import {
+  previewData,
+  previewFailed,
+  previewReady,
+  type NativePreviewScene
+} from './nativePreviewScene'
 
 const store = dvMainStoreWithOut()
 const scene = ref<NativePreviewScene>()
+const chartRevision = ref(0)
 // Match the visible, filtered results for unchanged views. New/changed data bindings use native queries.
 provide(chartDataLoaderKey, (view, request) => {
   const cache = scene.value?.cachedData
@@ -21,6 +27,9 @@ provide(chartDataLoaderKey, (view, request) => {
       data: cloneDeep(cache[view.id]),
       drillFilters: view.drillFilters || []
     })
+  const filters = scene.value?.chartFilters?.[String(view.id)]
+  if (filters)
+    return getData({ ...view, chartExtRequest: { ...view.chartExtRequest, ...filters } }, request)
   return getData(view, request)
 })
 const items = computed(() => {
@@ -76,8 +85,23 @@ function receive(event: MessageEvent) {
   store.setComponentData(next.canvas.componentData)
   store.setCanvasViewInfo(next.canvas.canvasViewInfo)
   store.setDataPrepareState(true)
+  // Native charts refresh styles and bindings through editor events. This isolated renderer receives snapshots.
+  // Moving rectangles alone keeps mounted charts and their current data.
+  const prior = scene.value
+  if (
+    !prior ||
+    prior.canvasId !== next.canvasId ||
+    !isEqual(prior.canvas.canvasStyleData, next.canvas.canvasStyleData) ||
+    !isEqual(prior.canvas.canvasViewInfo, next.canvas.canvasViewInfo) ||
+    !isEqual(prior.chartFilters, next.chartFilters) ||
+    !isEqual(prior.cachedData, next.cachedData)
+  )
+    chartRevision.value++
   scene.value = next
 }
+onErrorCaptured(() => {
+  if (window.parent !== window) window.parent.postMessage({ type: previewFailed }, location.origin)
+})
 onMounted(() => {
   if (window.parent === window) return
   window.addEventListener('message', receive)
@@ -95,7 +119,7 @@ onBeforeUnmount(() => window.removeEventListener('message', receive))
   >
     <ComponentWrapper
       v-for="(item, index) in items"
-      :key="item.id"
+      :key="item.id + '-' + chartRevision"
       :index="index"
       :config="item"
       :data-component-id="item.id"

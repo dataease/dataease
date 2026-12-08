@@ -56,6 +56,7 @@ public class AiVisualizationReadScene implements AiConversationScene {
     private record Scope(VisualizationCatalog.Snapshot columns, String rowPolicy) { }
     private record State(String type, String resourceVersion, Map<String, Scope> scopes, String evidence, int skipped) implements SceneState { }
     @Override public String code() { return "visualization-read"; }
+    @Override public SharedPrompt sharedPrompt() { return SharedPrompt.VISUALIZATION; }
     @Override public List<Resource> resources() { return List.of(); }
     @Override public boolean structuredAnswer() { return true; }
     @Override public Context resolve(String resourceId, String input) { throw AiErrors.error("invalid"); }

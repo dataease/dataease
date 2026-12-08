@@ -53,6 +53,7 @@ public class AiCalcFieldScene implements AiConversationScene {
     }
 
     @Override public String code() { return "dataset-calc-field"; }
+    @Override public SharedPrompt sharedPrompt() { return SharedPrompt.DATASET_EDITOR; }
     @Override public List<Resource> resources() { return List.of(); }
     @Override public Context resolve(String resourceId, String input) { throw AiErrors.error("invalid"); }
     @Override public List<AiToolProtocol.Definition> tools() { return List.of(TOOL, CURRENT_FORMULA, DIALECT_TOOLS.getFirst().definition(), DIALECT_TOOLS.getLast().definition()); }

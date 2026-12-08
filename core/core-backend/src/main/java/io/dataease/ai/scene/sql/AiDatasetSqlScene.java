@@ -60,6 +60,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     }
 
     @Override public String code() { return "dataset-sql"; }
+    @Override public SharedPrompt sharedPrompt() { return SharedPrompt.DATASET_EDITOR; }
     @Override public int maxCallsPerReply() { return 11; }
     @Override public int toolBatchOrder(String tool) { return "search_registered_tables".equals(tool) ? -1 : 0; }
     @Override public boolean editorConversation() { return true; }

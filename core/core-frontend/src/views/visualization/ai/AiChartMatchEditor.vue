@@ -13,6 +13,7 @@ const props = defineProps<{
   plan: AuthoringPlan
   disabled?: boolean
   dark?: boolean
+  fixedDataset?: boolean
 }>()
 const emit = defineEmits<{ confirm: [choice: SingleChartChoice]; cancel: [] }>()
 const { t } = useI18n('ai_authoring')
@@ -24,12 +25,19 @@ const dimensions = computed(() => fields.value.filter(f => !f.agg && f.id !== '-
 const metrics = computed(() => fields.value.filter(f => aggregationsFor(f).length))
 const fieldFor = (id: string) => fields.value.find(field => field.id === id)
 const changed = computed(() => !isEqual(draft.value, props.choice))
-const valid = computed(() => validSingleChartChoice(draft.value, dataset.value, props.plan))
+const valid = computed(() =>
+  validSingleChartChoice(
+    draft.value,
+    dataset.value,
+    props.plan,
+    props.fixedDataset ? props.choice.type : undefined
+  )
+)
 const effect = computed(() => (props.dark ? 'dark' : 'light'))
 const dates = ['y', 'y_Q', 'y_M', 'y_M_d', 'y_M_d_h', 'y_M_d_h_m', 'y_M_d_h_m_s']
 
 function selectDataset(id: string) {
-  if (draft.value.datasetId !== id)
+  if (!props.fixedDataset && draft.value.datasetId !== id)
     draft.value = { type: draft.value.type, datasetId: id, dimensions: [], metrics: [] }
 }
 if (props.initialDatasetId) selectDataset(props.initialDatasetId)
@@ -49,7 +57,11 @@ function confirm() {
 
 <template>
   <form class="chart-match-editor" @submit.prevent="confirm">
-    <label class="field">
+    <div v-if="fixedDataset" class="field">
+      <span>{{ t('dataset') }}</span>
+      <strong>{{ dataset?.name }}</strong>
+    </div>
+    <label v-else class="field">
       <span>{{ t('dataset') }}</span>
       <el-select
         :model-value="draft.datasetId"

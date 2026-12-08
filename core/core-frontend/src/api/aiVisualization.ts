@@ -4,6 +4,7 @@ import { isRequestError } from '@/config/axios/error'
 import { useI18n } from '@/hooks/web/useI18n'
 import type {
   AuthoringAction,
+  AuthoringCheckFinding,
   AuthoringRoute,
   AuthoringRouteContext,
   AuthoringCanvasType,
@@ -22,7 +23,7 @@ import type {
 } from '@/api/visualization/authoringTypes'
 
 export interface VisualizationScope {
-  action: AuthoringAction | 'route'
+  action: AuthoringAction | 'route' | 'arrange'
   canvasType: AuthoringCanvasType
   resourceId: string
 }
@@ -34,15 +35,17 @@ export interface VisualizationDialogueTurn {
 }
 
 export interface VisualizationOpen {
+  checkFindings?: AuthoringCheckFinding[]
   routeContext?: AuthoringRouteContext
   route?: AuthoringRoute
-  action: AuthoringAction | 'route'
+  action: AuthoringAction | 'route' | 'arrange'
   canvasType: AuthoringCanvasType
   purpose?: string
   datasetIds?: string[]
   targetId?: string
   draftRevision?: string
   layout?: string
+  presetOnly?: boolean
   theme?: string
   dashboardGrid?: DashboardGrid
   addableComponents?: NativeInsertionEntry[]

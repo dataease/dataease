@@ -46,11 +46,27 @@ final class VisualizationChartSelection {
                 && values.get(NativeComponentAdditions.BINDINGS) instanceof Map<?, ?> && additions.dataChart(choice.type()));
         var prior = (Map<?, ?>) values.get(NativeComponentAdditions.BINDINGS);
         String oldType = (String) values.get("/innerType");
-        boolean sameSource = choice.datasetId().equals(prior.get("datasetId"));
         check(standard != null || choice.type().equals(oldType) || typeReference != null);
+        var binding = bind(choice, oldType, prior, Objects.toString(values.get("/name"), original.name()), validator);
+        var next = new LinkedHashMap<>(values);
+        next.put("/innerType", binding.type());
+        next.put(NativeComponentAdditions.BINDINGS, binding.values());
+        var change = additions.fromModel(new NativeChange(op.op(), op.scope(), op.id(), next, op.relativeTo(), op.place()),
+                id -> id, id -> id);
+        return new Plan(original.name(), original.layout(), original.theme(), List.of(), List.of(), List.of(),
+                List.of(), null, null, List.of(change), null);
+    }
+
+    record Binding(String type, Map<String, Object> values) { }
+
+    /** Resolve author-picked fields to the actual axes of the selected native chart. */
+    static Binding bind(ChartSelection choice, String oldType, Map<?, ?> prior, String title,
+                        VisualizationPlanValidator validator) {
+        String standard = STANDARD.get(choice.type());
+        boolean sameSource = choice.datasetId().equals(prior.get("datasetId"));
         List<Metric> previousMetrics = sameSource && prior.get("metrics") instanceof List<?> options
                 ? options.stream().map(row -> JSON.convertValue(row, Metric.class)).toList() : List.of();
-        var spec = new Chart("selectedChart", Objects.toString(values.get("/name"), original.name()),
+        var spec = new Chart("selectedChart", title,
                 standard == null ? choice.type() : standard, choice.datasetId(), choice.dimensions(), metricFormats(choice.metrics(), previousMetrics),
                 List.of(), null, List.of());
         // The legacy shape rules are also exact for these six native chart families.
@@ -89,15 +105,10 @@ final class VisualizationChartSelection {
         binding.put("dimensions", options(spec.dimensions(), prior.get("dimensions"), retained));
         binding.put("metrics", options(spec.metrics(), prior.get("metrics"), retained));
         if (sameSource && prior.containsKey("filters")) binding.put("filters", prior.get("filters"));
-        var next = new LinkedHashMap<>(values);
-        next.put("/innerType", actual);
-        next.put(NativeComponentAdditions.BINDINGS, binding);
-        var change = new NativeChange(op.op(), op.scope(), op.id(), next, op.relativeTo(), op.place());
-        // Reuse the same insertion whitelist, live plugin menu, supported axes, field/aggregation and filter validation.
-        change = additions.fromModel(change, id -> id, id -> id);
-        return new Plan(original.name(), original.layout(), original.theme(), List.of(), List.of(), List.of(),
-                List.of(), null, null, List.of(change), null);
+        return new Binding(actual, binding);
     }
+
+    static boolean standardType(String type) { return STANDARD.containsKey(type); }
 
     static boolean requiresTypeReference(String type, Plan current) {
         if (STANDARD.containsKey(type) || current.changes() == null || current.changes().size() != 1) return false;

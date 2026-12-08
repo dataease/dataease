@@ -805,6 +805,7 @@ function positionAddedComponent(
 export interface EditorChangeTarget {
   action: 'add' | 'modify' | 'layout'
   selectedId?: string
+  chartEditTarget?: string
   canvasId?: string
   dashboardGrid?: DashboardGrid
   gridCell?: { width: number; height: number }
@@ -843,6 +844,74 @@ export function prepareEditorChange(
     let layer = target === 'dashboard' ? dashboardLayerItems(items, canvasId) : items
     if (options.nativeEdit) {
       if (!plan.changes) return fail('invalid_layout')
+      if (options.chartEditTarget) {
+        const id = options.chartEditTarget
+        const context = options.nativeEdit
+        const component = layer.find(item => String(item.id) === id)
+        const invalid = () => fail('invalid_layout')
+        if (
+          options.action !== 'modify' ||
+          id !== options.selectedId ||
+          context.items.length !== 1 ||
+          context.items[0].id !== id ||
+          component?.component !== 'UserView' ||
+          !nativeEditable(component) ||
+          !result.canvasViewInfo[id]?.tableId ||
+          !plan.changes.length
+        )
+          return invalid()
+        for (const change of plan.changes) {
+          if (change.id !== id) return invalid()
+          if (change.op === 'reviseChart' && change.scope === 'canvasViewInfo') continue
+          if (change.op !== 'set' || !Object.keys(change.values).length) return invalid()
+          for (const path of Object.keys(change.values)) {
+            if (
+              change.scope === 'canvasViewInfo' &&
+              ![
+                '/tableId',
+                '/linkages',
+                '/linkageActive',
+                '/jumps',
+                '/jumpActive',
+                '/outerParams',
+                '/pivotFormulas'
+              ].includes(path)
+            )
+              continue
+            if (
+              change.scope === 'componentData' &&
+              (path === '/name' ||
+                path.startsWith('/commonBackground/') ||
+                (path.startsWith('/style/') &&
+                  ![
+                    '/style/left',
+                    '/style/top',
+                    '/style/height',
+                    '/style/width',
+                    '/style/rotate'
+                  ].includes(path)))
+            )
+              continue
+            return invalid()
+          }
+        }
+        // This proposal owns only the selected native chart. The surrounding dashboard's layout
+        // is intentionally absent from its receipt, so no placements or sibling state are replayed.
+        const { affected, resized, calc } = applyNativeFields(
+          result,
+          [component],
+          context,
+          plan.changes,
+          invalid,
+          options.nativeFields
+        )
+        if (resized.size || [...affected].some(changed => changed !== id)) return invalid()
+        result.affectedIds = [...affected]
+        result.calcIds = [...calc]
+        if (calc.size) result.refresh = 'calcData'
+        return result
+      }
+      if (plan.changes.some(change => change.op === 'reviseChart')) return fail('invalid_layout')
       const additions = plan.changes.filter(
         (change): change is Extract<NativeEditChange, { op: 'addQuery' | 'addComponent' }> =>
           change.op === 'addQuery' || change.op === 'addComponent'

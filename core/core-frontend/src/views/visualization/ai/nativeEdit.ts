@@ -1,3 +1,4 @@
+import { configureChartBinding } from './nativeInsertions'
 import {
   bindEditedTooltipSeries,
   projectedTooltipRows
@@ -411,7 +412,73 @@ export function applyNativeFields(
   invalid: () => never,
   sources?: NativeFieldSources,
   refinedQueryId?: string
-) {
+): { affected: Set<string>; resized: Set<string>; calc: Set<string> } {
+  if (changes.some(change => change.op === 'reviseChart')) {
+    const combined = {
+      affected: new Set<string>(),
+      resized: new Set<string>(),
+      calc: new Set<string>()
+    }
+    let segment: NativeEditChange[] = []
+    const applySegment = () => {
+      if (!segment.length) return
+      const part = applyNativeFields(
+        snapshot,
+        items,
+        context,
+        segment,
+        invalid,
+        sources,
+        refinedQueryId
+      )
+      for (const key of ['affected', 'resized', 'calc'] as const)
+        for (const id of part[key]) combined[key].add(id)
+      segment = []
+    }
+    for (const change of changes) {
+      if (change.op !== 'reviseChart') {
+        segment.push(change)
+        continue
+      }
+      applySegment()
+      const { id, values } = change
+      const { '/type': type, '/bindings': binding } = values
+      const item = items.find(candidate => String(candidate.id) === id)
+      const chart = snapshot.canvasViewInfo[id]
+      const source = sources?.charts[id]
+      if (
+        !chart ||
+        !item ||
+        item.component !== 'UserView' ||
+        !nativeEditable(item) ||
+        context.items.length !== 1 ||
+        context.items[0].id !== id ||
+        !Object.hasOwn(context.items[0].view, '/type') ||
+        !source ||
+        binding.datasetId !== String(chart.tableId) ||
+        source.datasetId !== binding.datasetId ||
+        !binding.axes ||
+        binding.filters ||
+        !binding.metrics?.length
+      )
+        return invalid()
+      const oldType = chart.type
+      if (type !== oldType && !applyAuthoringChartType(item, chart, type)) return invalid()
+      const axes = { ...binding.axes }
+      for (const axis of editableAuthoringAxes(chart)) {
+        if (
+          ['xAxis', 'yAxis', 'xAxisExt', 'yAxisExt', 'extBubble'].includes(axis) &&
+          !('/' + axis in axes)
+        )
+          axes['/' + axis] = []
+      }
+      if (!configureChartBinding(chart, { ...binding, axes }, source.fields, true)) return invalid()
+      combined.affected.add(id)
+      combined.calc.add(id)
+    }
+    applySegment()
+    return combined
+  }
   const index = new Map(items.map(item => [String(item.id), item]))
   const schema = new Map(context.items.map(meta => [meta.id, meta]))
   const affected = new Set<string>()

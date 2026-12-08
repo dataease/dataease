@@ -326,7 +326,12 @@ function initializeMedia(component: Item, values: NativeInsertionValues) {
   }
 }
 
-function configureChartBinding(view: ChartObj, binding: NativeInsertionBindings, fields: Field[]) {
+export function configureChartBinding(
+  view: ChartObj,
+  binding: NativeInsertionBindings,
+  fields: Field[],
+  existingChart = false
+) {
   const dataset = {
     id: binding.datasetId,
     name: view.title || '',
@@ -357,7 +362,8 @@ function configureChartBinding(view: ChartObj, binding: NativeInsertionBindings,
         if (!spec) return invalid()
         const options = axisFor(spec, undefined, metric)
         field.summary = options.summary
-        if (metric.unit) Object.assign(field, { formatterCfg: options.formatterCfg })
+        if (!existingChart && metric.unit)
+          Object.assign(field, { formatterCfg: options.formatterCfg })
         used.add(metric)
       }
     }
@@ -365,7 +371,7 @@ function configureChartBinding(view: ChartObj, binding: NativeInsertionBindings,
   if ([...dimensions, ...metrics].some(field => !used.has(field))) return invalid()
   if (binding.filters?.length)
     Object.assign(view, { customFilter: buildFilters(binding.filters, dataset) })
-  if (metrics.some(metric => metric.unit)) applyMetricFormats(view)
+  if (!existingChart && metrics.some(metric => metric.unit)) applyMetricFormats(view)
   const populated = axes.some(([, ids]) => ids.length)
   if (populated && !validAuthoringAxisCombination(view)) return invalid()
   return populated
