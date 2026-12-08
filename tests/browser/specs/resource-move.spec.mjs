@@ -1,10 +1,10 @@
 import { test, expect } from '@playwright/test'
 
-async function open(page, query = '') {
+async function open(page, query = '', response = { status: 200 }) {
   const requests = []
   await page.route('**/fixture/move', async route => {
     requests.push(route.request().postDataJSON())
-    await route.fulfill({ status: 200 })
+    await route.fulfill(response)
   })
   await page.goto('/' + query)
   await page.getByRole('button', { name: '打开移动弹窗' }).click()
@@ -191,9 +191,24 @@ test('selected folder and confirmation button use enterprise theme colors', asyn
   await expect(submit).toHaveCSS('background-color', 'rgb(174, 81, 106)')
 })
 
-for (const source of ['leaf-only', 'empty', 'leaf']) {
+test('a directory containing only resources offers cascade and submits the selected value', async ({ page }) => {
+  const { dialog, requests, submit } = await open(page, '?source=leaf-only')
+  const label = '同步处理下级目录及资源'
+  const cascade = dialog.getByRole('checkbox', { name: label })
+  await expect(dialog.getByText(label, { exact: true })).toBeVisible()
+  await expect(cascade).not.toBeChecked()
+  await expect(dialog.getByText('下级目录及资源一并移动，内部层级保持不变。')).toHaveCount(0)
+  await dialog.getByText('A 归档', { exact: true }).click()
+  await dialog.getByText(label, { exact: true }).click()
+  await expect(cascade).toBeChecked()
+  await submit.click()
+  await expect(dialog).toBeHidden()
+  expect(requests).toEqual([expect.objectContaining({ nodeType: 'folder', pid: '24', cascade: true })])
+})
+
+for (const source of ['empty', 'leaf']) {
   test(`enterprise scope hint with source type ${source}`, async ({ page }) => {
-    const { dialog } = await open(page, `?source=${source}`)
+    const { dialog, requests, submit } = await open(page, `?source=${source}`)
     await expect(dialog.getByRole('checkbox')).toHaveCount(2)
     await expect(dialog.getByRole('checkbox', { name: '同步处理下级目录及资源' })).toHaveCount(0)
     const hint = dialog.getByText('下级目录及资源一并移动，内部层级保持不变。', {
@@ -201,8 +216,29 @@ for (const source of ['leaf-only', 'empty', 'leaf']) {
     })
     if (source === 'leaf') await expect(hint).toHaveCount(0)
     else await expect(hint).toBeVisible()
+    await dialog.getByText('A 归档', { exact: true }).click()
+    await submit.click()
+    await expect(dialog).toBeHidden()
+    expect(requests).toEqual([
+      expect.objectContaining({ nodeType: source === 'leaf' ? 'leaf' : 'folder', cascade: false })
+    ])
   })
 }
+
+test('a folder with no visible children shows the server denial without exposing hidden resources', async ({ page }) => {
+  const message = '目录中存在你无权授权的资源或子目录'
+  const { dialog, requests, submit } = await open(page, '?source=hidden', {
+    status: 403,
+    json: { msg: message, category: 'FORBIDDEN', messageKey: 'i18n_move_descendant_forbidden' }
+  })
+  await expect(dialog.getByRole('checkbox', { name: '同步处理下级目录及资源' })).toHaveCount(0)
+  await dialog.getByText('A 归档', { exact: true }).click()
+  await submit.click()
+  await expect(page.getByText(message, { exact: true })).toBeVisible()
+  await expect(dialog).toBeVisible()
+  await expect(submit).toBeEnabled()
+  expect(requests).toEqual([expect.objectContaining({ nodeType: 'folder', cascade: false })])
+})
 
 test('folder load failure is distinct from an empty search result', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 720 })
