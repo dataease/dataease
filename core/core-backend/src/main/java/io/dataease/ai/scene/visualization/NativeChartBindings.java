@@ -149,9 +149,13 @@ final class NativeChartBindings {
     static final String INCLUDE_NEW = "/includeNewCharts";
     static final String CONDITIONS = "/conditions";
 
-    /** A future target is real only after the same batch has validated exactly one data-bearing native chart. */
     static Map<?, ?> soleChartBinding(List<NativeChange> changes) {
-        Map<?, ?> found = null;
+        var bindings = newChartBindings(changes);
+        return bindings.size() == 1 ? bindings.getFirst() : Map.of();
+    }
+
+    static List<Map<?, ?>> newChartBindings(List<NativeChange> changes) {
+        var bindings = new ArrayList<Map<?, ?>>();
         for (var change : changes) {
             var values = change.values();
             if (!NativeComponentAdditions.OP.equals(change.op()) || values == null || !"UserView".equals(values.get("/component"))
@@ -159,10 +163,9 @@ final class NativeChartBindings {
                     || !(values.get(NativeComponentAdditions.BINDINGS) instanceof Map<?, ?> binding)
                     || !(binding.get("datasetId") instanceof String) || !(binding.get("axes") instanceof Map<?, ?> axes)
                     || axes.values().stream().noneMatch(refs -> refs instanceof List<?> list && !list.isEmpty())) continue;
-            if (found != null) return Map.of();
-            found = binding;
+            bindings.add(binding);
         }
-        return found == null ? Map.of() : found;
+        return bindings;
     }
 
     static void requireQueryAddition(NativeChange change) {
@@ -237,12 +240,15 @@ final class NativeChartBindings {
     void validate(List<NativeChange> changes, Map<String, String> chartSources, Map<String, String> chartTypes,
                   Map<String, Map<String, Object>> conditionValues, Map<String,Object> originalFilters) {
         NativeOuterParameters.selected(changes);
-        var future = chartSources.isEmpty() ? soleChartBinding(changes) : Map.of();
-        Object newTargetSource = future.get("datasetId");
-        if (newTargetSource != null && future.get("axes") instanceof Map<?, ?> axes) {
-            var fields = allowed.get(newTargetSource);
+        var newTargetSources = new HashSet<Object>();
+        boolean targetsAdditions = changes.stream().anyMatch(c -> ADD_QUERY.equals(c.op()) && Boolean.TRUE.equals(c.values().get(INCLUDE_NEW)));
+        for (var binding : targetsAdditions ? newChartBindings(changes) : List.<Map<?, ?>>of()) {
+            var source = binding.get("datasetId");
+            var fields = allowed.get(source);
+            var axes = (Map<?, ?>) binding.get("axes");
             if (fields == null || !axisPaths().containsAll(axes.keySet())
                     || axes.values().stream().anyMatch(ids -> !(ids instanceof List<?> refs) || !fields.containsAll(refs))) throw invalid();
+            newTargetSources.add(source);
         }
         var targetSources = new HashMap<>(chartSources);
         var conditions = new HashMap<String, Map<String, Object>>();
@@ -330,7 +336,7 @@ final class NativeChartBindings {
                             if (!(item.get("targets") instanceof Map<?,?> targets)) throw invalid();
                             targets.forEach((chart,field) -> verifyField(targetSources.get(chart), field));
                             if (added) verifyNewCondition(item, targets, Boolean.TRUE.equals(change.values().get(INCLUDE_NEW))
-                                    && item.get("datasetId").equals(newTargetSource));
+                                    && newTargetSources.contains(item.get("datasetId")));
                         }
                     }
                 } else if ("checkedFields".equals(kind)) {

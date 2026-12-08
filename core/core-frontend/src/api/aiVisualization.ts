@@ -4,9 +4,13 @@ import { isRequestError } from '@/config/axios/error'
 import { useI18n } from '@/hooks/web/useI18n'
 import type {
   AuthoringAction,
+  AuthoringRoute,
+  AuthoringRouteContext,
   AuthoringCanvasType,
   AuthoringDataset,
   AuthoringFilterField,
+  AuthoringDimension,
+  AuthoringMetric,
   AuthoringFilterCondition,
   AuthoringPlan,
   AuthoringProof,
@@ -18,7 +22,7 @@ import type {
 } from '@/api/visualization/authoringTypes'
 
 export interface VisualizationScope {
-  action: AuthoringAction
+  action: AuthoringAction | 'route'
   canvasType: AuthoringCanvasType
   resourceId: string
 }
@@ -30,7 +34,9 @@ export interface VisualizationDialogueTurn {
 }
 
 export interface VisualizationOpen {
-  action: AuthoringAction
+  routeContext?: AuthoringRouteContext
+  route?: AuthoringRoute
+  action: AuthoringAction | 'route'
   canvasType: AuthoringCanvasType
   purpose?: string
   datasetIds?: string[]
@@ -43,6 +49,13 @@ export interface VisualizationOpen {
   nativeEdit?: NativeEditContext
   nativeReads?: NativeContextRead[]
   dialogue?: VisualizationDialogueTurn[]
+  chartChoice?: {
+    proof: AuthoringProof
+    datasetId: string
+    type: string
+    dimensions: AuthoringDimension[]
+    metrics: AuthoringMetric[]
+  }
   filterChoice?: {
     proof: AuthoringProof
     fields: AuthoringFilterField[]

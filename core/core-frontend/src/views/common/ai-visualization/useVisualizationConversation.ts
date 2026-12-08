@@ -84,7 +84,9 @@ export function useVisualizationConversation() {
         visualization.action,
         visualization.targetId
       ])
+      const routed = visualization.action === 'route' || !!visualization.route
       const previousSessionId =
+        !routed &&
         !visualization.dialogue &&
         visualization.action !== 'check' &&
         visualization.action !== 'layout' &&
@@ -95,16 +97,6 @@ export function useVisualizationConversation() {
       const reads: NonNullable<VisualizationContext['nativeReads']> = [
         ...(visualization.nativeReads || [])
       ]
-      if (
-        visualization.nativeEdit &&
-        Object.hasOwn(visualization.nativeEdit.canvas, '/outerParams') &&
-        /外部参[数數]|外部參數|external\s+parameters?|outerParams/i.test(text) &&
-        !reads.some(read => read.scope === 'canvasStyleData' && read.section === 'outerParams')
-      ) {
-        // External parameters are stored outside the canvas. Load their authorized options as
-        // soon as the user names them; every other control can still be read on demand.
-        reads.push({ scope: 'canvasStyleData', section: 'outerParams' })
-      }
       async function ask() {
         const previous = reads.length ? undefined : previousSessionId
         const openKey = uuid.v4()
@@ -117,7 +109,7 @@ export function useVisualizationConversation() {
             ...(reads.length ? { nativeReads: reads } : {})
           },
           previousSessionId: previous,
-          editorId: visualization.dialogue ? dialogueEditorId : editorId,
+          editorId: routed || visualization.dialogue ? dialogueEditorId : editorId,
           sql: '',
           openKey
         }).catch(error => {

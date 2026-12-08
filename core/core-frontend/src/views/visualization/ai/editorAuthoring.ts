@@ -58,57 +58,6 @@ export type Issue = {
   fieldIds?: string[]
 }
 
-export function detectAction(text: string, fallback: EditorAction): EditorAction {
-  if (/检查|檢查|审查|審查|\b(check|inspect|review)\b/i.test(text)) return 'check'
-  const add = /新增|新建|创建|創建|添加|加一[张張个個]|\b(add|create)\b/i.exec(text)
-  if (add) {
-    // The object being added distinguishes a new chart from a change to an existing chart.
-    const tail = text.slice(add.index + add[0].length)
-    const knownChart =
-      /图表|圖表|[折柱饼餅条條線线面点點][图圖]|(?:折线|折線|柱状|柱狀|条形|條形|饼|餅|散点|散點|面积|面積|雷达|雷達)[图圖]|指标卡|指標卡|明细表|明細表|表格|\b(chart|graph|table|card)\b/i.exec(
-        tail
-      )
-    const setting =
-      /条件|條件|辅助线|輔助線|阈值|閾值|页签|頁籤|标签页|標籤頁|选项|選項|字段|欄位|维度|維度|指标轴|指標軸|外部参[数數]|外[链鏈]|联动|聯動|跳[转轉]|映射|\b(tab|condition|threshold|field|dimension|reference line|parameter|link|mapping)\b/i.exec(
-        tail
-      )
-    const chartWords = CHART_TYPE_CONFIGS.flatMap(group => group.details.map(chart => chart.title))
-    const chartIndex = Math.min(
-      knownChart?.index ?? Infinity,
-      ...chartWords
-        .map(title => title && tail.toLowerCase().indexOf(title.toLowerCase()))
-        .filter(index => typeof index === 'number' && index >= 0)
-    )
-    if (setting && setting.index < chartIndex) return 'layout'
-    if (Number.isFinite(chartIndex)) return 'add'
-    return fallback
-  }
-  if (
-    /删除|刪除|删掉|刪掉|移除|不要了|移[至到]|放[在到].{0,3}(顶部|頂部|首行)|\b(remove|delete|move)\b/i.test(
-      text
-    )
-  )
-    return 'layout'
-  if (
-    /布局|佈局|排版|主题|主題|整页|整頁|整[体體]|颜色|顏色|字号|字號|表头|表頭|画布|畫布|宽度|寬度|\b(layout|theme|color|font|width|height)\b/i.test(
-      text
-    )
-  )
-    return 'layout'
-  if (
-    /维度|維度|聚合|数据集|資料集|去重|绑定|綁定|改成.*[图圖]|\b(aggregate|dimension|metric|dataset)\b/i.test(
-      text
-    )
-  )
-    return 'modify'
-  if (
-    fallback !== 'layout' &&
-    /修改|当前图|當前圖|选中|選中|\b(modify|selected chart)\b/i.test(text)
-  )
-    return 'modify'
-  return fallback
-}
-
 const axes = (view?: ChartObj) =>
   view
     ? [

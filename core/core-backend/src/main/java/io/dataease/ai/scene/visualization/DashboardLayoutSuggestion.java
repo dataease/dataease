@@ -6,7 +6,6 @@ import io.dataease.i18n.Translator;
 
 import java.util.*;
 import java.util.function.Function;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.*;
@@ -14,11 +13,6 @@ import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.*;
 /** Resolves the model's layout intent against the editor's unsaved grid before publishing a proposal. */
 final class DashboardLayoutSuggestion {
     private DashboardLayoutSuggestion() { }
-
-    // These explicit commands also work with a provider that returns only the required intent fields.
-    private static final Pattern FIRST_CHART_ROW = Pattern.compile(
-            "(?iu)(?:^|[，,；;。.!！\\n])\\s*(?:(?:请|請)?(?:把|将|將)?(?:所有|全部)?指[标標](?:卡)?(?:都)?(?:放在|放到|排在|排到|置[于於])(?:首行|第一[行排])"
-                    + "|put (?:the )?(?:metrics|indicators|indicator cards) first)\\s*(?=$|[，,；;。.!！\\n]|and\\b)");
 
     static boolean applies(Open opening) {
         return "dashboard".equals(opening.canvasType()) && "layout".equals(opening.action());
@@ -64,7 +58,6 @@ final class DashboardLayoutSuggestion {
             return new Plan(name, intent.layout(), intent.theme(), List.of(), List.of(), intent.questions(), List.of(), intent.fontSize());
         }
         var grid = opening.dashboardGrid();
-        if (row == null && FIRST_CHART_ROW.matcher(Objects.toString(opening.purpose(), "")).find()) row = "firstChartRow";
         if (row != null) check(Set.of("firstChartRow", "firstGridRow").contains(row));
         String layout = row == null ? intent.layout() : "overview";
         var trendIds = items(opening.components(), 128).stream()

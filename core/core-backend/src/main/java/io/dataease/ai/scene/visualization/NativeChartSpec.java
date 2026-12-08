@@ -61,7 +61,7 @@ final class NativeChartSpec {
     }
 
     static void options(Map<?,?> input, Map<String,Object> binding, Function<String,String> field, String type,
-                        VisualizationPlanValidator validator) {
+                        VisualizationPlanValidator validator, boolean modelResponse) {
         if (OPTIONS.keySet().stream().noneMatch(input::containsKey)) return;
         var axisIds = new HashSet<>();
         if (binding.get("axes") instanceof Map<?,?> axes)
@@ -73,10 +73,21 @@ final class NativeChartSpec {
             var converted = new ArrayList<Map<String,Object>>();
             var seen = new HashSet<String>();
             for (var row : rows) {
-                if (!(row instanceof Map<?,?> entry) || !setting.getValue().containsAll(entry.keySet())
-                        || !(entry.get("fieldId") instanceof String ref)) throw invalid();
+                if (!(row instanceof Map<?,?> entry) || !(entry.get("fieldId") instanceof String ref)) throw invalid();
                 String id = field.apply(ref);
                 if (id == null || !"filters".equals(key) && (!axisIds.contains(id) || !seen.add(id))) throw invalid();
+                var keys = new HashSet<>(entry.keySet());
+                // Source axis descriptions include a display name. A model may echo that label next
+                // to its authorized field alias; the receipt stores the field identity alone.
+                if (modelResponse && !"filters".equals(key) && keys.remove("name")) {
+                    var authorized = validator.field((String)binding.get("datasetId"), id);
+                    if (!(entry.get("name") instanceof String name) || !name.equals(authorized.name())) {
+                        throw new InvalidAnswer("The display name does not match the authorized fieldId. Use only the field alias.");
+                    }
+                }
+                if (!setting.getValue().containsAll(keys)) {
+                    throw new InvalidAnswer("Use only " + new TreeSet<>(setting.getValue()) + " in /bindings." + key + " rows.");
+                }
                 var mapped = new LinkedHashMap<String,Object>();
                 mapped.put("fieldId",id);
                 for (String property : setting.getValue()) {

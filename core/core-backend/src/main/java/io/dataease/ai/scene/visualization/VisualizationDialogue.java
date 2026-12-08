@@ -13,8 +13,9 @@ final class VisualizationDialogue {
         var result = new LinkedHashMap<String, Component>();
         for (var component : Objects.requireNonNullElse(opening.components(), List.<Component>of())) {
             if (unresolved.contains(component.id()) || edit != null && edit.dialogueId(component.id()) == null) continue;
-            // Static components explicitly marked for native removal are editor-visible too.
-            if (edit == null && !NativeStructureEdits.canDelete(component) && (component.datasetId() == null || component.datasetId().isBlank()
+            // Routing projects every authorized item in its layer directory, including static items
+            // and query controls that carry no chart binding. Its denied list comes from that directory.
+            if (edit == null && !"route".equals(opening.action()) && !NativeStructureEdits.canDelete(component) && (component.datasetId() == null || component.datasetId().isBlank()
                     || component.fieldIds() == null || component.fieldIds().isEmpty())) continue;
             result.put(component.id(), component);
         }
@@ -24,6 +25,18 @@ final class VisualizationDialogue {
     static Map<String, Object> summarize(Open previous, List<Dataset> previousDatasets, Map<String, String> aliases,
                                          List<String> oldDenied, NativeVisualEdit oldEdit, Open current,
                                          List<String> denied, NativeVisualEdit edit, String request, Plan answer, DialogueTurn reference) {
+        // Only an author-visible routing question is a dialogue turn. The model's internal
+        // routing decision has no canvas effect and must never serve as a pending/applied plan.
+        if ("route".equals(previous.action())) {
+            if (!"previous".equals(reference.state()) || answer.route() != null || answer.questions() == null
+                    || answer.questions().isEmpty()) return Map.of();
+            var summary = new LinkedHashMap<String, Object>();
+            summary.put("action", "route");
+            summary.put("state", "clarify");
+            summary.put("request", text(request, Map.of(), 768));
+            addText(summary, "questions", answer.questions(), Map.of(), 1000);
+            return summary;
+        }
         if (!Set.of("add", "modify", "layout", "check").contains(previous.action())) return Map.of();
         var oldItems = visible(previous, oldDenied, oldEdit);
         var items = visible(current, denied, edit);

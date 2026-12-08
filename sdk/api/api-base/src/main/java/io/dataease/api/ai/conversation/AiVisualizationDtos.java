@@ -65,6 +65,10 @@ public final class AiVisualizationDtos {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record NativeRead(String scope, String id, String section) { }
 
+    public record ChartSelection(@NotNull @Valid Proof proof, @NotBlank String datasetId, @NotBlank String type,
+                                 @NotNull @Size(max = 16) List<@NotNull @Valid Dimension> dimensions,
+                                 @NotNull @Size(min = 1, max = 16) List<@NotNull @Valid Metric> metrics) { }
+
     public record FilterChoice(String label, String datasetId, String fieldId, List<String> targetIds) { }
     public record FilterField(@NotBlank String datasetId, @NotBlank String fieldId) { }
 
@@ -84,13 +88,36 @@ public final class AiVisualizationDtos {
         }
     }
 
+    /** A model-selected editor workflow. Layer aliases only identify entries in this request. */
+    public record Route(String action, String layer, String delivery,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 256) String layerName,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) String placementIntent) {
+        public Route(String action, String layer, String delivery, String layerName) {
+            this(action, layer, delivery, layerName, null);
+        }
+        public Route(String action, String layer, String delivery) {
+            this(action, layer, delivery, null);
+        }
+    }
+    public record RouteItem(String id, Boolean selected) { }
+    public record RouteLayer(String key, String name, List<RouteItem> components) { }
+    public record RouteContext(String activeLayer, String preferredAction, String previousLayer, List<RouteLayer> layers) { }
+
     public record Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
                        List<String> questions, List<String> advice, Integer fontSize,
                        @JsonInclude(JsonInclude.Include.NON_NULL) List<DashboardPlacement> placements,
                        @JsonInclude(JsonInclude.Include.NON_NULL) List<NativeChange> changes,
                        @JsonInclude(JsonInclude.Include.NON_NULL) List<NativeRead> contextReads,
                        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<FilterChoice> filterChoices,
-                       @JsonInclude(JsonInclude.Include.NON_NULL) List<String> deletionMovableIds) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<String> deletionMovableIds,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) Route route) {
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
+                    List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,
+                    List<String> deletionMovableIds) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes,
+                    contextReads, filterChoices, deletionMovableIds, null);
+        }
         public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
                     List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
                     List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices) {
@@ -155,7 +182,24 @@ public final class AiVisualizationDtos {
                        @JsonInclude(JsonInclude.Include.NON_NULL) List<NativeRead> nativeReads,
                        @JsonInclude(JsonInclude.Include.NON_NULL) List<DialogueTurn> dialogue,
                        @JsonInclude(JsonInclude.Include.NON_NULL) List<AddableComponent> addableComponents,
-                       @JsonInclude(JsonInclude.Include.NON_NULL) @Valid FilterSelection filterChoice) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) @Valid FilterSelection filterChoice,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) RouteContext routeContext,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) Route route,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) @Valid ChartSelection chartChoice) {
+        public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
+                    String layout, String theme, List<Component> components, Plan plan, String purpose, DashboardGrid dashboardGrid,
+                    NativeEdit nativeEdit, List<NativeRead> nativeReads, List<DialogueTurn> dialogue,
+                    List<AddableComponent> addableComponents, FilterSelection filterChoice, RouteContext routeContext, Route route) {
+            this(action, canvasType, datasetIds, targetId, draftRevision, layout, theme, components, plan, purpose, dashboardGrid,
+                    nativeEdit, nativeReads, dialogue, addableComponents, filterChoice, routeContext, route, null);
+        }
+        public Open(String action, String canvasType, List<String> datasetIds, String targetId,
+                    String draftRevision, String layout, String theme, List<Component> components, Plan plan, String purpose,
+                    DashboardGrid dashboardGrid, NativeEdit nativeEdit, List<NativeRead> nativeReads,
+                    List<DialogueTurn> dialogue, List<AddableComponent> addableComponents, FilterSelection filterChoice) {
+            this(action, canvasType, datasetIds, targetId, draftRevision, layout, theme, components, plan, purpose,
+                    dashboardGrid, nativeEdit, nativeReads, dialogue, addableComponents, filterChoice, null, null);
+        }
         public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
                     String layout, String theme, List<Component> components, Plan plan, String purpose, DashboardGrid dashboardGrid,
                     NativeEdit nativeEdit, List<NativeRead> nativeReads, List<DialogueTurn> dialogue, List<AddableComponent> addableComponents) {

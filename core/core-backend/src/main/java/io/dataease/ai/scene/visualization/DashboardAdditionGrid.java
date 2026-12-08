@@ -5,33 +5,12 @@ import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
 
 import java.util.*;
 import java.util.function.Function;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /** Verify both sides of a dashboard insertion against the unsaved editor layer before delivery. */
 final class DashboardAdditionGrid {
     private static final Set<String> COORDINATES = Set.of("x", "y", "sizeX", "sizeY");
     private static final Set<String> PATHS = Set.of("/x", "/y", "/sizeX", "/sizeY");
-    private static final Pattern POSITION_REQUEST = Pattern.compile(
-            "(?iu)(?:坐标|坐標|位置|置顶|置頂|固定|首行|末行|尾行|首排|顶[部端行]|頂[部端行]|底[部端行]|"
-                    + "[上下左右][方侧側边邊角面]|[上下]移|居中|对齐|對齊|第\\s*[\\p{N}零〇一二三四五六七八九十百千万兩两]+\\s*[行排列格]|"
-                    + "[\\p{N}零〇一二三四五六七八九十百千万兩两]+\\s*[行排]|"
-                    + "(?:^|[^a-z])(?:x|y|top|row)\\s*[\"']?\\s*[:=：]|[（(]\\s*\\d+\\s*[,，]\\s*\\d+\\s*[)）]|"
-                    + "\\b(?:rows?|coordinates?|position|top|bottom|above|below|center|centre|align|pin)\\b)");
-    private static final String FILTER = "(?:过滤|過濾|筛选|篩選|查询|查詢)(?:组件|組件|控件|器|条|條)?";
-    private static final String CHART = "(?:图表?|圖表?)";
-    private static final String TOP = "(?:最)?(?:顶[部端]|頂[部端]|上[方面]|首行)";
-    private static final String BELOW = "下[方边邊面]";
-    private static final String PUT = "(?:放置|放|摆|擺|排|设置|設置|添加|新增|加)(?:在|于|於|到)?";
-    private static final String COUNT = "(?:一?[张張个個条條])?";
-    private static final Pattern NATIVE_ORDER = Pattern.compile(
-            FILTER + "(?:" + PUT + "|在)" + TOP + "|" + TOP + PUT + COUNT + FILTER + "|"
-                    + CHART + "(?:" + PUT + "|在)(?:" + FILTER + "的?)?" + BELOW + "|"
-                    + BELOW + PUT + COUNT + CHART + "|"
-                    + "(?i:\\b(?:the )?filter (?:at|on) (?:the )?top\\b|"
-                    + "\\b(?:the )?chart (?:below|under)(?: (?:the filter|it))?\\b)");
-    private static final Pattern NEGATED_ORDER = Pattern.compile("(?iu)(?:不|别|別|避免|禁止|\\b(?:not|never|don't)\\b).{0,12}$");
-
     private DashboardAdditionGrid() { }
 
     static boolean exact(NativeChange change) {
@@ -80,41 +59,7 @@ final class DashboardAdditionGrid {
             result.set(i, new NativeChange(change.op(), change.scope(), change.id(), values, change.relativeTo(), change.place()));
             row += height;
         }
-        // On a fresh layer, the editor owns the rows of an unpositioned chart/filter pair.
-        // The model may have estimated the top bar as a single row. Keep its chart data, column
-        // and dimensions and sign the first free row below the actual native bar.
-        if (row > 1 && changes.size() == 2 && grid.items().isEmpty()
-                && (open.components() == null || open.components().isEmpty())
-                && open.plan() == null && (open.dialogue() == null || open.dialogue().isEmpty())
-                && !pinsChart(open.purpose())
-                && !NativeChartBindings.soleChartBinding(changes).isEmpty()) {
-            for (int i = 0; i < changes.size(); i++) {
-                var chart = changes.get(i);
-                if (!NativeComponentAdditions.OP.equals(chart.op()) || !exact(chart)) continue;
-                var placement = (Map<?, ?>) chart.values().get(NativeStructureEdits.PLACEMENT);
-                requireRectangle(placement);
-                if (coordinate(placement.get("y")) >= row) continue;
-                var values = new LinkedHashMap<>(chart.values());
-                values.put(NativeStructureEdits.PLACEMENT, Map.of("x", placement.get("x"), "y", row,
-                        "sizeX", placement.get("sizeX"), "sizeY", placement.get("sizeY")));
-                result.set(i, new NativeChange(chart.op(), chart.scope(), chart.id(), values, chart.relativeTo(), chart.place()));
-            }
-        }
         return result;
-    }
-
-    private static boolean pinsChart(String purpose) {
-        String request = Objects.toString(purpose, "");
-        if (!POSITION_REQUEST.matcher(request).find()) return false;
-        var compatible = NATIVE_ORDER.matcher(request);
-        while (compatible.find()) {
-            if (NEGATED_ORDER.matcher(request.substring(Math.max(0, compatible.start() - 20), compatible.start())).find()) {
-                return true;
-            }
-        }
-        // A top filter and a chart below it describe ordering. A row/coordinate or a contrary
-        // placement elsewhere in the request must still be respected.
-        return POSITION_REQUEST.matcher(compatible.replaceAll(" ")).find();
     }
 
     static void validate(Open open, List<String> unavailable, List<NativeChange> changes, Set<String> removed) {

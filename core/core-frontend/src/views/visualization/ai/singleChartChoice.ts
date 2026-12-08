@@ -1,0 +1,223 @@
+import { aggregationsFor } from '@/views/common/ai-visualization/creationPlan'
+import chartViewManager from '@/views/chart/components/js/panel'
+import { getChartAxisErrors } from '@/views/chart/components/js/panel/common/axis'
+import type {
+  AuthoringChart,
+  AuthoringChartType,
+  AuthoringDataset,
+  AuthoringDimension,
+  AuthoringMetric,
+  AuthoringPlan,
+  NativeInsertionEntry
+} from '@/api/visualization/authoringTypes'
+import { authoringNativeType } from './nativeCanvas'
+import { authoringUnit } from './authoringChartOptions'
+
+export interface SingleChartChoice {
+  type: string
+  datasetId: string
+  dimensions: AuthoringDimension[]
+  metrics: AuthoringMetric[]
+}
+
+const basicTypes = new Map<string, AuthoringChartType>([
+  ['bar', 'bar'],
+  ['bar-group', 'bar'],
+  ['line', 'line'],
+  ['pie', 'pie'],
+  ['indicator', 'indicator'],
+  ['table-normal', 'table'],
+  ['chart-mix-group', 'dual'],
+  ['chart-mix-dual-line', 'dual']
+])
+const grouped = new Set(['line', 'bar-group', 'chart-mix-group', 'chart-mix-dual-line'])
+const mixed = new Set(['chart-mix-group', 'chart-mix-dual-line'])
+
+function nativeOperation(plan?: AuthoringPlan) {
+  const action = plan?.changes?.length === 1 ? plan.changes[0] : undefined
+  return action?.op === 'addComponent' && action.values['/component'] === 'UserView'
+    ? action
+    : undefined
+}
+
+export function singleChartChoice(
+  plan: AuthoringPlan,
+  view?: ChartObj
+): SingleChartChoice | undefined {
+  if (plan.questions?.length || plan.queries?.length || plan.contextReads?.length || plan.route)
+    return
+  if (plan.charts?.length === 1 && !plan.changes) {
+    const chart = plan.charts[0]
+    if (chart.questions?.length) return
+    return {
+      type: authoringNativeType(chart),
+      datasetId: chart.datasetId,
+      dimensions: chart.dimensions.map(d => ({ ...d })),
+      metrics: chart.metrics.map(m => ({ ...m }))
+    }
+  }
+  const values = nativeOperation(plan)?.values
+  const binding = values?.['/bindings']
+  const type = values?.['/innerType']
+  if (!binding?.axes || !type) return
+  const dims = [
+    ...(binding.axes['/xAxis'] || []),
+    ...(grouped.has(type) ? binding.axes['/xAxisExt'] || [] : [])
+  ]
+  const metrics = [
+    ...(binding.axes['/yAxis'] || []),
+    ...(mixed.has(type) ? binding.axes['/yAxisExt'] || [] : [])
+  ]
+  if (!metrics.length) return
+  const viewDims = [...(view?.xAxis || []), ...(view?.xAxisExt || [])]
+  const viewMetrics = [...(view?.yAxis || []), ...(view?.yAxisExt || [])]
+  const resolvedMetrics: AuthoringMetric[] = []
+  for (const fieldId of metrics) {
+    const explicit = binding.metrics?.find(m => m.fieldId === fieldId)
+    if (explicit) {
+      resolvedMetrics.push({ ...explicit })
+      continue
+    }
+    const field = viewMetrics.find(f => String(f.id) === fieldId) as
+      | (Axis & { agg?: boolean })
+      | undefined
+    if (!field || (field.summary == null && !field.agg)) return
+    const unit = authoringUnit(field.formatterCfg)
+    resolvedMetrics.push({
+      fieldId,
+      aggregation: field.agg ? 'none' : field.summary || 'none',
+      ...(unit && { unit })
+    })
+  }
+  return {
+    type,
+    datasetId: binding.datasetId,
+    dimensions: dims.map(fieldId => {
+      const d = binding.dimensions?.find(f => f.fieldId === fieldId)
+      if (d) return { ...d }
+      const field = viewDims.find(f => String(f.id) === fieldId) as
+        | (Axis & { dateStyle?: string })
+        | undefined
+      return field?.deType === 1 && field.dateStyle
+        ? { fieldId, dateStyle: field.dateStyle }
+        : { fieldId }
+    }),
+    metrics: resolvedMetrics
+  }
+}
+
+function compatibleShape(choice: SingleChartChoice, nativeType?: string) {
+  const type = basicTypes.get(choice.type)
+  if (!type) return !!choice.metrics.length && nativeType === choice.type
+  try {
+    const chart: AuthoringChart = { ...choice, type, key: 'selectedChart', title: '' }
+    const native = authoringNativeType(chart)
+    return choice.type !== 'bar-group' || native === 'bar-group'
+  } catch {
+    return false
+  }
+}
+
+function keptAxes(plan?: AuthoringPlan) {
+  const old = nativeOperation(plan)?.values
+  const axes = old?.['/bindings']?.axes
+  if (!old || !axes) return []
+  const kind = old['/innerType'] || ''
+  return Object.entries(axes)
+    .filter(
+      ([axis, ids]) =>
+        ids.length &&
+        axis !== '/xAxis' &&
+        axis !== '/yAxis' &&
+        !(grouped.has(kind) && axis === '/xAxisExt') &&
+        !(mixed.has(kind) && ['/extBubble', '/yAxisExt'].includes(axis))
+    )
+    .map(([axis]) => axis)
+}
+
+// A native type originally delivered for this proposal can be selected again if the current
+// fields fit it. Reassemble the same axes used by the server when leaving a grouped or mixed chart.
+function fitsOriginalChart(initial: ChartObj, current: ChartObj) {
+  const definition = chartViewManager.getChartView(initial.render, initial.type)
+  if (!definition) return false
+  const target: ChartObj = { ...current, render: initial.render, type: initial.type }
+  if (grouped.has(current.type)) {
+    target.xAxis = [...(current.xAxis || []), ...(current.xAxisExt || [])]
+    target.xAxisExt = []
+  }
+  if (mixed.has(current.type)) {
+    target.yAxis = [...(current.yAxis || []), ...(current.yAxisExt || [])]
+    target.yAxisExt = []
+    target.extBubble = []
+  }
+  const missingFields = Object.entries(definition.axisConfig || {}).some(
+    ([axis, spec]) => !spec.allowEmpty && (target[axis]?.length || 0) < (spec.limit || 1)
+  )
+  return !missingFields && !getChartAxisErrors(target, definition).length
+}
+
+export function singleChartTypes(
+  choice: SingleChartChoice,
+  menu: NativeInsertionEntry[],
+  plan?: AuthoringPlan,
+  views?: { initial: ChartObj; current: ChartObj }
+): { value: string; label: string; requiresOriginal?: boolean }[] {
+  const original = nativeOperation(plan)?.values
+  const preserved = keptAxes(plan)
+  const same = original?.['/bindings']?.datasetId === choice.datasetId
+  return menu.flatMap(item => {
+    if (item.component !== 'UserView') return []
+    const type = item.innerType
+    const requiresOriginal = !basicTypes.has(type) && original?.['/innerType'] !== type
+    if (
+      requiresOriginal &&
+      (!original ||
+        views?.initial.type !== type ||
+        !fitsOriginalChart(views.initial, views.current))
+    )
+      return []
+    if (!compatibleShape({ ...choice, type }, requiresOriginal ? type : original?.['/innerType']))
+      return []
+    if (same && preserved.some(axis => !item.axes?.includes(axis))) return []
+    if (!same && preserved.length && !basicTypes.has(type)) return []
+    // The two axis-specific variants have the same legacy representation.
+    if (!original && type === 'chart-mix-dual-line') return []
+    return [{ value: type, label: item.label, ...(requiresOriginal && { requiresOriginal }) }]
+  })
+}
+
+export function validSingleChartChoice(
+  choice: SingleChartChoice,
+  dataset?: AuthoringDataset,
+  plan?: AuthoringPlan
+) {
+  if (
+    !dataset ||
+    choice.datasetId !== dataset.id ||
+    !compatibleShape(choice, nativeOperation(plan)?.values['/innerType']) ||
+    choice.dimensions.length > 16 ||
+    choice.metrics.length > 16
+  )
+    return false
+  const original = nativeOperation(plan)?.values
+  if (
+    original &&
+    !basicTypes.has(choice.type) &&
+    original['/bindings']?.datasetId !== choice.datasetId &&
+    keptAxes(plan).length
+  )
+    return false
+  const fields = new Map(dataset.fields.map(f => [f.id, f]))
+  const dims = choice.dimensions.map(d => d.fieldId)
+  if (
+    new Set(dims).size !== dims.length ||
+    new Set(choice.metrics.map(m => m.fieldId)).size !== choice.metrics.length
+  )
+    return false
+  return (
+    choice.dimensions.every(d => {
+      const field = fields.get(d.fieldId)
+      return field && field.id !== '-1' && !field.agg && (!d.dateStyle || field.deType === 1)
+    }) && choice.metrics.every(m => aggregationsFor(fields.get(m.fieldId)).includes(m.aggregation))
+  )
+}

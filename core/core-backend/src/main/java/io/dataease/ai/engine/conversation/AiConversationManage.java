@@ -454,7 +454,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
     private List<AiVisualizationScene.CompletedTurn> visualizationTurns(AiAccess.Identity owner, Open request) {
         var entries = request.visualization().dialogue();
-        if (entries.size() > 6 || !Set.of("add", "modify", "layout", "check").contains(request.visualization().action()))
+        if (entries.size() > 6 || !Set.of("add", "modify", "layout", "check", "route").contains(request.visualization().action()))
             throw AiErrors.error("invalid");
         var answers = new ArrayList<AiVisualizationScene.CompletedTurn>();
         var seen = new HashSet<String>();
@@ -782,8 +782,8 @@ public class AiConversationManage implements AiToolConversationFeature {
             var capture = stream.recovery().audit();
             if (capture != null) capture.acceptRequest();
             try {
-                if (scene(state.view.scene()) instanceof AiVisualizationScene visual && visual.hasSelectedFilter(state.context))
-                    complete(run, AnswerSource.FIELD_SELECTION, "Confirmed filter selection.");
+                if (scene(state.view.scene()) instanceof AiVisualizationScene visual && visual.hasSelectedDraft(state.context))
+                    complete(run, AnswerSource.DRAFT_SELECTION, "Confirmed authoring selection.");
                 else if (stream instanceof AiRuntimeManage.ToolStreaming tools) tools.send(input, () -> progress(run), text -> append(run, text), step -> toolStep(run, step), failure -> fail(run, failure));
                 else ((AiRuntimeManage.Streaming) stream).start(() -> progress(run), text -> append(run, text), () -> complete(run), failure -> fail(run, failure));
             } catch (RuntimeException failure) { fail(run, failure); throw failure; }
@@ -998,7 +998,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 run.events.add(new Event(++run.sequence, "TEXT", text, null));
         }
     }
-    private enum AnswerSource { MODEL_TEXT, TOOL_RESULT, REQUEST_LIMIT, FIELD_SELECTION }
+    private enum AnswerSource { MODEL_TEXT, TOOL_RESULT, REQUEST_LIMIT, DRAFT_SELECTION }
     private void complete(Run run) { complete(run, AnswerSource.MODEL_TEXT, null); }
     private void complete(Run run, AnswerSource source, String finalText) {
         synchronized (run.state) {

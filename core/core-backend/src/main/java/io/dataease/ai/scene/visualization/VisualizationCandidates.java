@@ -2,54 +2,13 @@ package io.dataease.ai.scene.visualization;
 
 import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
 import java.util.*;
-import java.util.regex.Pattern;
+import io.dataease.ai.support.AiErrors;
 
 import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.items;
 
-/** Local shortlist over the already authorized catalog; scores never constitute a business mapping. */
+/** Exact catalog label retrieval. This orders authorized metadata without interpreting the request. */
 final class VisualizationCandidates {
-    private static final Pattern WORD = Pattern.compile("[a-z][a-z0-9]+|[\\p{IsHan}]{2,}");
     private static final int LIMIT = 8;
-    private static final Pattern DATASET_REFERENCE = Pattern.compile(
-            "(从|從|取自|基于|基於|数据集|資料集|(?i:\\bfrom|\\busing (?:the )?dataset))\\s*[「“\"]([^」”\"]{1,128})[」”\"]");
-
-    private static final Pattern PLAIN_DATASET = Pattern.compile(
-            "(?iu)(?:使用|采用|採用|指定|取自|基于|基於|using(?: the)?|from(?: the)?)\\s*(?:数据集|資料集|dataset)\\s*[：:]?\\s*"
-                    + "([^「“\"，,。!！?？;；\\n]{1,128}?)(?=\\s*(?:[，,。!！?？;；]|$)|(?:中的|里的|來|来)(?:字段|欄位|绘|繪|制作|製作|生成|添加))");
-
-    static String missingName(Open request, List<Dataset> catalog) {
-        if (!items(request.datasetIds(), 128).isEmpty() || !Set.of("create", "add").contains(request.action())) return null;
-        String purpose = Objects.toString(request.purpose(), "");
-        var matcher = DATASET_REFERENCE.matcher(purpose);
-        while (matcher.find()) {
-            String requested = matcher.group(2).strip();
-            if (catalog.stream().anyMatch(ds -> ds.name().equalsIgnoreCase(requested))) continue;
-            // “Based on <chart>” selects that component's authorized dataset. Explicit dataset
-            // references retain their existing missing-name behavior even if a chart is its namesake.
-            String cue = matcher.group(1).toLowerCase(Locale.ROOT);
-            boolean explicit = cue.contains("dataset") || Set.of("数据集","資料集").contains(cue)
-                    || purpose.substring(matcher.end()).stripLeading().matches("(?is)^(?:数据集|資料集|dataset\\b).*");
-            boolean chart = !explicit && "add".equals(request.action()) && items(request.components(),128).stream()
-                    .anyMatch(c -> requested.equals(c.title()) && catalog.stream().anyMatch(ds -> ds.id().equals(c.datasetId())
-                            && ds.fields().stream().map(Field::id).collect(java.util.stream.Collectors.toSet())
-                            .containsAll(items(c.fieldIds(),64))));
-            if (!chart) return requested;
-        }
-        var plain = PLAIN_DATASET.matcher(purpose);
-        while (plain.find()) {
-            String requested = plain.group(1).strip();
-            if (!requested.isEmpty() && catalog.stream().noneMatch(ds -> ds.name().equalsIgnoreCase(requested))) return requested;
-        }
-        return null;
-    }
-
-    static String similarNames(String requested, List<Dataset> catalog) {
-        var clues = terms(requested);
-        return catalog.stream().map(ds -> Map.entry(ds.name(), overlap(terms(ds.name()), clues)))
-                .filter(entry -> entry.getValue() > 0)
-                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()))
-                .map(Map.Entry::getKey).distinct().limit(3).collect(java.util.stream.Collectors.joining(" / "));
-    }
 
     static Set<String> references(Open request) {
         Set<String> included = new HashSet<>();
@@ -82,62 +41,39 @@ final class VisualizationCandidates {
                 new NativeRead("canvasStyleData", null, "creationBindings"));
     }
 
-    static List<Long> named(Map<Long, String> visible, String purpose) {
-        String text = Objects.toString(purpose, "").toLowerCase(Locale.ROOT);
-        var matches = visible.entrySet().stream().filter(e -> e.getValue() != null && e.getValue().length() >= 2
-                && text.contains(e.getValue().toLowerCase(Locale.ROOT))).toList();
-        var quoted = matches.stream().filter(e -> {
-            String name = e.getValue().toLowerCase(Locale.ROOT);
-            return text.contains("「" + name + "」") || text.contains("“" + name + "”") || text.contains("\"" + name + "\"");
-        }).toList();
-        return (quoted.isEmpty() ? matches : quoted).stream().map(Map.Entry::getKey).toList();
+    static boolean mentions(String text, String name) {
+        return name != null && !name.isBlank()
+                && text.toLowerCase(Locale.ROOT).contains(name.toLowerCase(Locale.ROOT));
     }
 
-    static List<String> byName(Map<Long, String> visible, Set<String> required, String purpose) {
-        var included = new HashSet<>(required);
-        var clues = terms(purpose);
-        var rank = new TreeMap<Integer, List<String>>(Comparator.reverseOrder());
-        visible.forEach((id, name) -> {
-            int score = overlap(terms(name), clues);
-            if (score > 0) rank.computeIfAbsent(score, unused -> new ArrayList<>()).add(id.toString());
-        });
-        appendRanked(rank, included, 32);
-        if (included.stream().noneMatch(id -> visible.keySet().stream().anyMatch(key -> key.toString().equals(id)))
-                && VisualizationChartDefaults.genericRequest(purpose))
-            visible.keySet().stream().sorted().limit(32).map(String::valueOf).forEach(included::add);
+    static List<Long> named(Map<Long, String> visible, String search) {
+        String text = Objects.toString(search, "");
+        return visible.entrySet().stream().filter(e -> mentions(text, e.getValue()))
+                .map(Map.Entry::getKey).sorted().toList();
+    }
+
+    /** Keep the current canvas and exact-name hits even outside the initial directory page. */
+    static List<Long> shortlist(Map<Long, String> visible, List<Long> required, String search) {
+        var included = new TreeSet<>(required);
+        included.addAll(named(visible, search));
+        if (included.size() > 128) throw AiErrors.error("input_limit");
+        visible.keySet().stream().sorted().filter(id -> !included.contains(id))
+                .limit(Math.max(0, 32 - included.size())).forEach(included::add);
         return List.copyOf(included);
     }
 
-    private static void appendRanked(Map<Integer, List<String>> rank, Set<String> included, int limit) {
-        for (var group : rank.values()) {
-            if (included.size() + group.stream().filter(id -> !included.contains(id)).count() > limit) break;
-            included.addAll(group);
-        }
-    }
-
-    static VisualizationCatalog.Snapshot choose(VisualizationCatalog.Snapshot all, Open request) {
-        var included = references(request);
-        if ("create".equals(request.action()) || "add".equals(request.action()) || readsCreationBindings(request)) {
-            Set<String> clues = terms(request.purpose());
-            var rank = new TreeMap<Integer, List<String>>(Comparator.reverseOrder());
-            for (var ds : all.datasets()) {
-                int score = overlap(terms(ds.name()), clues) * 3;
-                Set<String> fieldWords = new HashSet<>();
-                ds.fields().forEach(f -> {
-                    fieldWords.addAll(terms(f.name()));
-                    fieldWords.addAll(terms(f.semantic()));
-                });
-                score += overlap(fieldWords, clues);
-                if (score > 0 || all.datasets().size() <= LIMIT)
-                    rank.computeIfAbsent(score, unused -> new ArrayList<>()).add(ds.id());
-            }
-            if (rank.size() > 1) rank.remove(0);
-            appendRanked(rank, included, LIMIT);
-        }
-        if (all.datasets().stream().noneMatch(ds -> included.contains(ds.id()))
-                && VisualizationChartDefaults.genericRequest(request.purpose())) {
-            all.datasets().stream().filter(ds -> !ds.fields().isEmpty()).limit(LIMIT)
-                    .map(Dataset::id).forEach(included::add);
+    static VisualizationCatalog.Snapshot choose(VisualizationCatalog.Snapshot all, Open request, Collection<Long> required) {
+        String text = Objects.toString(request.purpose(), "");
+        var included = new HashSet<String>();
+        required.stream().map(String::valueOf).forEach(included::add);
+        for (var ds : all.datasets()) if (mentions(text, ds.name())) included.add(ds.id());
+        // Prioritize exact field-name hits among the fetched, permission-filtered metadata.
+        // The model still sees their roles and decides which dataset/fields match the request.
+        var ordered = all.datasets().stream().sorted(Comparator.comparing((Dataset ds) ->
+                ds.fields().stream().noneMatch(f -> mentions(text, f.name())))).toList();
+        for (var ds : ordered) {
+            if (included.size() >= LIMIT) break;
+            included.add(ds.id());
         }
         var datasets = new ArrayList<Dataset>();
         var revisions = new ArrayList<String>();
@@ -150,22 +86,5 @@ final class VisualizationCandidates {
         return new VisualizationCatalog.Snapshot(List.copyOf(datasets), List.copyOf(revisions));
     }
 
-    private static int overlap(Set<String> words, Set<String> clues) {
-        words.retainAll(clues);
-        return words.size();
-    }
-    private static Set<String> terms(String input) {
-        var words = new HashSet<String>();
-        var matcher = WORD.matcher(Objects.toString(input, "").toLowerCase(Locale.ROOT));
-        while (matcher.find()) {
-            String word = matcher.group();
-            words.add(word);
-            if (Character.UnicodeScript.of(word.codePointAt(0)) == Character.UnicodeScript.HAN) {
-                var points = word.codePoints().toArray();
-                for (int i = 1; i < points.length; i++) words.add(new String(points, i - 1, 2));
-            }
-        }
-        return words;
-    }
     private VisualizationCandidates() { }
 }

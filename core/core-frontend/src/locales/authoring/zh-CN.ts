@@ -12,6 +12,21 @@ export default {
     sources: '本次解读使用的图表'
   },
   editor: {
+    chart_config_count: '查看图表配置（{count} 项）',
+    config_key: '配置项',
+    proposed_value: '建议值',
+    adjust_match: '调整匹配',
+    match_evidence: '查看匹配依据与口径',
+    match_selected_source: '使用本次指定的数据集。下方列出预览实际使用的字段和统计口径。',
+    match_canvas_source:
+      '与当前页的「{name}」使用同一数据集。下方列出本图实际使用的字段和统计口径。',
+    match_catalog_source: '从有权使用的数据集中自动匹配。下方列出预览实际使用的字段和统计口径。',
+    suggested_chart_type: '建议图表类型',
+    update_chart_preview: '更新预览',
+    chart_preview_draft: '尚未写入画布',
+    reset_chart_match: '恢复最初匹配',
+    chart_match_adjusted: '已调整图表的数据匹配',
+    chart_type_adjusted: '已调整图表类型',
     refined_filter: '调整筛选字段',
     updated_in_draft: '已更新草稿中的「{names}」。',
     added_to_draft: '已将「{names}」添加到草稿。',

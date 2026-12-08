@@ -38,6 +38,7 @@ final class NativeComponentAdditions {
     }
 
     private record Key(String kind, String type) { }
+    private enum BindingMode { MODEL_RESPONSE, MODEL_CONTEXT, RECEIPT }
 
     private final Map<Key, AddableComponent> directory = new LinkedHashMap<>();
     private final VisualizationPlanValidator validator;
@@ -132,7 +133,7 @@ final class NativeComponentAdditions {
             values.keySet().retainAll(Set.of(KIND,"/resourceName","/sourceName","/adaptTheme",NativeStructureEdits.PLACEMENT));
         } else {
             if (values.get(MATERIAL) instanceof Map<?,?> image) values.put(MATERIAL, Map.of("materialName", image.get("materialName")));
-            if (values.containsKey(BINDINGS)) values.put(BINDINGS, bindings(values.get(BINDINGS),(String)values.get(TYPE),dataset,field,true));
+            if (values.containsKey(BINDINGS)) values.put(BINDINGS, bindings(values.get(BINDINGS), (String)values.get(TYPE), dataset, field, BindingMode.MODEL_CONTEXT));
         }
         return new NativeChange(OP, "componentData", null, values, null, null);
     }
@@ -196,7 +197,7 @@ final class NativeComponentAdditions {
         }
         if (values.containsKey(BINDINGS)) {
             if (!"UserView".equals(kind) || Set.of("rich-text","picture-group").contains(type)) throw invalid();
-            result.put(BINDINGS, bindings(values.get(BINDINGS),type,dataset,field,false));
+            result.put(BINDINGS, bindings(values.get(BINDINGS), type, dataset, field, receipt ? BindingMode.RECEIPT : BindingMode.MODEL_RESPONSE));
         }
         return new NativeChange(OP, "componentData", null, result, null, null);
     }
@@ -250,7 +251,8 @@ final class NativeComponentAdditions {
         return result;
     }
 
-    private Map<String,Object> bindings(Object value, String type, Function<String,String> dataset, Function<String,String> field, boolean encode) {
+    private Map<String,Object> bindings(Object value, String type, Function<String,String> dataset, Function<String,String> field, BindingMode mode) {
+        boolean encode = mode == BindingMode.MODEL_CONTEXT;
         if (!(value instanceof Map<?,?> input) || !Set.of("datasetId","axes","dimensions","metrics","filters").containsAll(input.keySet())
                 || !(input.get("datasetId") instanceof String token) || dataset.apply(token) == null) throw invalid();
         String source = dataset.apply(token);
@@ -275,7 +277,7 @@ final class NativeComponentAdditions {
             }
             result.put("axes", mapped);
         }
-        NativeChartSpec.options(input,result,field,type,encode ? null : validator);
+        NativeChartSpec.options(input, result, field, type, encode ? null : validator, mode == BindingMode.MODEL_RESPONSE);
         return result;
     }
 }

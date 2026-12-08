@@ -12,6 +12,21 @@ export default {
     sources: '本次解讀使用的圖表'
   },
   editor: {
+    chart_config_count: '查看圖表設定（{count} 項）',
+    config_key: '設定項',
+    proposed_value: '建議值',
+    adjust_match: '調整配對',
+    match_evidence: '查看配對依據與口徑',
+    match_selected_source: '使用本次指定的資料集。下方列出預覽實際使用的欄位和統計口徑。',
+    match_canvas_source:
+      '與目前頁面的「{name}」使用相同資料集。下方列出本圖實際使用的欄位和統計口徑。',
+    match_catalog_source: '從有權使用的資料集中自動配對。下方列出預覽實際使用的欄位和統計口徑。',
+    suggested_chart_type: '建議圖表類型',
+    update_chart_preview: '更新預覽',
+    chart_preview_draft: '尚未寫入畫布',
+    reset_chart_match: '恢復最初配對',
+    chart_match_adjusted: '已調整圖表的資料配對',
+    chart_type_adjusted: '已調整圖表類型',
     refined_filter: '調整篩選欄位',
     updated_in_draft: '已更新草稿中的「{names}」。',
     added_to_draft: '已將「{names}」新增到草稿。',

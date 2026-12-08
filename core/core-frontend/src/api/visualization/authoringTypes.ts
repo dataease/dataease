@@ -1,5 +1,22 @@
 export type AuthoringCanvasType = 'dashboard' | 'dataV'
 export type AuthoringAction = 'create' | 'add' | 'modify' | 'layout' | 'check'
+export interface AuthoringRoute {
+  action: AuthoringAction
+  layer: string
+  layerName?: string
+  delivery: 'preview' | 'apply' | 'chooseFields'
+  placementIntent?: 'specified'
+}
+export interface AuthoringRouteContext {
+  activeLayer: string
+  previousLayer?: string
+  preferredAction?: AuthoringAction
+  layers: {
+    key: string
+    name: string
+    components: { id: string; selected?: boolean }[]
+  }[]
+}
 export type AuthoringChartType = 'indicator' | 'bar' | 'line' | 'pie' | 'table' | 'dual'
 export type AuthoringControl = 'date-range' | 'single' | 'multiple' | 'text'
 
@@ -197,6 +214,7 @@ export interface AuthoringFilterCondition extends AuthoringFilterField {
 }
 
 export interface AuthoringPlan {
+  route?: AuthoringRoute
   deletionMovableIds?: string[]
   filterChoices?: AuthoringFilterChoice[]
   changes?: NativeEditChange[]

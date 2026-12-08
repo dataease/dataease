@@ -207,7 +207,7 @@ public class VisualizationCatalog {
 
     Destination destination(String action, String type, String resource) {
         if (!Set.of("dashboard", "dataV").contains(Objects.toString(type, ""))
-                || !Set.of("create", "add", "modify", "layout", "check").contains(Objects.toString(action, "")))
+                || !Set.of("create", "add", "modify", "layout", "check", "route").contains(Objects.toString(action, "")))
             throw AiErrors.error("invalid");
         var editor = UNSAVED_CANVAS.matcher(Objects.toString(resource, ""));
         boolean unsaved = editor.matches();
@@ -229,10 +229,25 @@ public class VisualizationCatalog {
         }
     }
 
+    Snapshot routeCandidates(Open request) {
+        var visible = sources();
+        var ids = VisualizationPlanValidator.items(request.components(), 128).stream()
+                .map(io.dataease.api.ai.conversation.AiVisualizationDtos.Component::datasetId)
+                .filter(value -> value != null && !value.isBlank()).distinct().toList();
+        return fields(visible, selected(visible, ids, true));
+    }
+
     Snapshot candidates(Open request) {
         var visible = sources();
         var explicit = VisualizationPlanValidator.items(request.datasetIds(), 128);
         boolean inspecting = Set.of("check", "layout").contains(request.action());
+        if (request.chartChoice() != null) {
+            var selected = new TreeSet<>(selected(visible, explicit, inspecting));
+            selected.addAll(selected(visible, List.copyOf(VisualizationCandidates.references(request)), true));
+            selected.addAll(selected(visible, List.of(request.chartChoice().datasetId()), false));
+            if (selected.size() > 128) throw AiErrors.error("input_limit");
+            return fields(visible, List.copyOf(selected));
+        }
         if (!explicit.isEmpty()) return fields(visible, selected(visible, explicit, inspecting));
         var required = VisualizationCandidates.references(request);
         if (request.filterChoice()!=null) {
@@ -264,31 +279,15 @@ public class VisualizationCatalog {
                 }
             }
             if (ids.size() > 128) throw AiErrors.error("input_limit");
-            if (!ids.isEmpty() || !VisualizationCandidates.readsCreationBindings(request)
-                    && !VisualizationChartDefaults.genericRequest(request.purpose()))
+            if (!VisualizationCandidates.readsCreationBindings(request))
                 return fields(visible, List.copyOf(ids));
-            // On a blank layer the author may specify fields without naming a dataset.
-            // Load the same bounded shortlist as the add tab only when the model requests bindings.
-            var candidates = visible.size() <= 32 ? List.copyOf(visible.keySet())
-                    : selected(visible, VisualizationCandidates.byName(visible, required, request.purpose()), true);
-            return VisualizationCandidates.choose(fields(visible, candidates), request);
+            var candidates = VisualizationCandidates.shortlist(visible, List.copyOf(ids), request.purpose());
+            return VisualizationCandidates.choose(fields(visible, candidates), request, ids);
         }
-        if (!Set.of("create", "add").contains(request.action())) {
-            return fields(visible, selected(visible, List.copyOf(required), true));
-        }
-        var named = VisualizationCandidates.named(visible, request.purpose());
-        if (!named.isEmpty()) {
-            var nativeIds = new TreeSet<>(named);
-            // Whole-page revisions may retain charts from other explicitly accepted datasets.
-            if (request.plan() != null && "create".equals(request.action())) nativeIds.addAll(selected(visible, List.copyOf(required), true));
-            if (nativeIds.size() > 128) throw AiErrors.error("input_limit");
-            return fields(visible, List.copyOf(nativeIds));
-        }
-        // Large workspaces narrow by authorized dataset names before fetching column metadata.
-        // An ambiguous name match leaves the user a searchable catalog for explicit selection.
-        var universe = visible.keySet().size() <= 32 ? List.copyOf(visible.keySet())
-                : selected(visible, VisualizationCandidates.byName(visible, required, request.purpose()), true);
-        return VisualizationCandidates.choose(fields(visible, universe), request);
+        var current = selected(visible, List.copyOf(required), true);
+        if (!Set.of("create", "add").contains(request.action())) return fields(visible, current);
+        var candidates = VisualizationCandidates.shortlist(visible, current, request.purpose());
+        return VisualizationCandidates.choose(fields(visible, candidates), request, current);
     }
 
     Snapshot read(List<String> ids) {

@@ -179,7 +179,7 @@ final class NativeVisualEdit {
     private final Map<String, Set<String>> seriesNames;
     private final Map<Target, Map<String, Cell>> catalog = new LinkedHashMap<>();
     private final Set<NativeRead> expanded = new LinkedHashSet<>();
-    private final SelectedMetricUnit selectedMetricUnit;
+    private final Map<String, NativeMetricDisplay> metricDisplays = new HashMap<>();
 
     NativeVisualEdit(Open open, List<String> unavailable, Map<String, Set<String>> seriesNames) {
         this(open, unavailable, seriesNames, List.of());
@@ -271,13 +271,17 @@ final class NativeVisualEdit {
             check(hasGroup(read));
             expanded.add(read);
         }
-        String selected = open.targetId();
-        var values = new LinkedHashMap<String, Object>();
-        if (selected != null && writable(selected)) {
-            catalog.getOrDefault(new Target(VIEW, selected), Map.of()).forEach((path, cell) -> values.put(path, cell.current()));
+        for (var item : items.values()) {
+            if (!writable(item.id()) || !seriesNames.containsKey(item.id())) continue;
+            var display = NativeMetricDisplay.from(item, components.get(item.id()), sources, formatValues(item.id()));
+            if (display != null) metricDisplays.put(item.id(), display);
         }
-        selectedMetricUnit = values.isEmpty() ? null
-                : SelectedMetricUnit.resolve(open, items.get(selected), components.get(selected), sources, values);
+    }
+
+    private Map<String,Object> formatValues(String id) {
+        var values = new LinkedHashMap<String,Object>();
+        catalog.getOrDefault(new Target(VIEW, id), Map.of()).forEach((path, cell) -> values.put(path, cell.current()));
+        return values;
     }
 
     private void index(String scope, NativeItem item, Map<String, Object> values) {
@@ -344,12 +348,7 @@ final class NativeVisualEdit {
             data.put("resource", project(new Target(RESOURCE, null), available, definitions));
         }
         var summary = new ArrayList<Map<String, Object>>();
-        if (selectedMetricUnit != null) {
-            data.put("selectedMetricFormat", Map.of("id", modelIds.get(selectedMetricUnit.id()),
-                    "field", selectedMetricUnit.field(), "displayUnit", selectedMetricUnit.display()));
-        }
         for (var item : items.values()) {
-            if (selectedMetricUnit != null && !selectedMetricUnit.id().equals(item.id())) continue;
             var component = components.get(item.id());
             var info = new LinkedHashMap<String, Object>();
             info.put("id", modelIds.get(item.id()));
@@ -359,6 +358,8 @@ final class NativeVisualEdit {
             info.put("movable", writable(item.id()) && (!grid.containsKey(item.id()) || grid.get(item.id()).movable()));
             if (accessible) {
                 info.put("kind", item.kind());
+                var display = metricDisplays.get(item.id());
+                if (display != null) info.put("metricDisplay", display.description());
                 var axes = bindings.sourceAxes(component);
                 if (!axes.isEmpty()) info.put("axes",axes);
                 if ("UserView".equals(item.kind()) && component.hasFixedFilters() != null)
@@ -436,9 +437,7 @@ final class NativeVisualEdit {
         boolean accessible = target.id() == null || !denied.contains(target.id());
         fields.forEach((path,cell) -> {
             String group = cell.field().group();
-            boolean selectedFormat = selectedMetricUnit != null && VIEW.equals(target.scope()) && selectedMetricUnit.id().equals(target.id())
-                    && selectedMetricUnit.writes().containsKey(path);
-            if (GEOMETRY.equals(group) || "chartType".equals(group) || selectedFormat || expanded.contains(new NativeRead(target.scope(), target.id(), group))) {
+            if (GEOMETRY.equals(group) || "chartType".equals(group) || expanded.contains(new NativeRead(target.scope(), target.id(), group))) {
                 boolean location = Set.of("url", "asset", "orderValues").contains(cell.field().kind());
                 if (NativeRichText.SELECTION.equals(path)) {
                     values.put(path, NativeRichText.excerpt(cell.current()));
@@ -466,7 +465,7 @@ final class NativeVisualEdit {
         return values;
     }
 
-    private String nativeId(String alias) {
+    String nativeId(String alias) {
         String id = nativeIds.get(alias);
         response(id != null, "Choose the exact component identifier from items.");
         return id;
@@ -504,10 +503,6 @@ final class NativeVisualEdit {
     }
 
     Plan answer(JsonNode node, String name) throws com.fasterxml.jackson.core.JsonProcessingException {
-        return answer(node, name, open.purpose());
-    }
-
-    Plan answer(JsonNode node, String name, String request) throws com.fasterxml.jackson.core.JsonProcessingException {
         response(node.isObject() && node.path("v").isIntegralNumber() && node.path("v").canConvertToInt() && node.path("v").intValue() == 1
                 && node.path("revision").isTextual() && modelRevision.equals(node.path("revision").textValue()),
                 "Return v=1 and revision=\"" + modelRevision + "\".");
@@ -521,27 +516,24 @@ final class NativeVisualEdit {
         };
         response(node.size() == 4 && node.hasNonNull(payload), "Use only v, revision, status and the corresponding payload.");
         var body = node.get(payload);
-        if (selectedMetricUnit != null) {
-            // This exact request is already fully determined by the selected authorized native
-            // metric. Use the effective display scopes together, even if the model read unrelated
-            // charts, proposed only the bound field, or overlooked an existing duplicate suffix.
-            String title = components.get(selectedMetricUnit.id()).title();
-            if (selectedMetricUnit.writes().isEmpty()) {
-                String question = io.dataease.i18n.Translator.get("i18n_ai_unit_source_needed", title, selectedMetricUnit.display());
-                return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(question), List.of(), null);
-            }
-            var changes = validateChanges(List.of(selectedMetricUnit.change()));
-            String message = io.dataease.i18n.Translator.get(changes.isEmpty() ? "i18n_ai_unit_unchanged" : "i18n_ai_unit_proposal",
-                    title, selectedMetricUnit.display());
-            return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(), List.of(message), null, null, changes, null);
-        }
         List<NativeChange> changes = null;
         List<NativeRead> reads = null;
         List<String> questions = List.of(), advice = List.of();
         if (status.equals("propose")) {
             response(body.isArray() && !body.isEmpty() && body.size() <= 384, "Provide a nonempty, bounded changes list.");
             var proposed = new ArrayList<NativeChange>();
+            String formattedUnit = null;
             for (JsonNode n : body) {
+                if ("formatMetric".equals(n.path("op").asText())) {
+                    response(n.size() == 4 && VIEW.equals(n.path("scope").asText()), "Use formatMetric on a chart with metricDisplay.");
+                    String id = nativeId(n.path("id").asText());
+                    var display = metricDisplays.get(id);
+                    response(display != null, "Choose a chart with metricDisplay, or read the chart's native formatter groups.");
+                    var format = NativeNumberFormat.read(n.path("values"));
+                    formattedUnit = format.displayUnit();
+                    proposed.add(display.change(items.get(id), components.get(id), formatValues(id), format));
+                    continue;
+                }
                 if (NativeComponentAdditions.OP.equals(n.path("op").asText())) {
                     response(n.size() == 3, "Use only op, scope and values to add a component.");
                     proposed.add(translate(JSON.treeToValue(n, NativeChange.class), false));
@@ -567,7 +559,12 @@ final class NativeVisualEdit {
                         : n.size() == 5 && n.path("relativeTo").isTextual() && n.path("place").isTextual(), "Invalid edit shape.");
                 proposed.add(translate(JSON.treeToValue(n, NativeChange.class), false));
             }
-            changes = validateChanges(DashboardAdditionGrid.resolveTop(open, proposed), Objects.toString(request, ""));
+            changes = validateChanges(DashboardAdditionGrid.resolveTop(open, proposed), true);
+            if (changes.isEmpty() && formattedUnit != null && proposed.size() == 1) {
+                var chart = components.get(proposed.getFirst().id());
+                var message = io.dataease.i18n.Translator.get("i18n_ai_unit_unchanged", chart.title(), formattedUnit);
+                return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(), List.of(message), null, null, List.of(), null);
+            }
             response(!changes.isEmpty(), "No field or layer actually changed. Supply the required edits or return unchanged with the current value.");
         } else if (status.equals("needContext")) {
             response(body.isArray() && !body.isEmpty() && body.size() <= 512,"Request specific available groups.");
@@ -599,10 +596,10 @@ final class NativeVisualEdit {
         if (!ok) throw new InvalidAnswer(diagnostic);
     }
     List<NativeChange> validateChanges(List<NativeChange> proposed) {
-        return validateChanges(proposed, null);
+        return validateChanges(proposed, false);
     }
 
-    private List<NativeChange> validateChanges(List<NativeChange> proposed, String request) {
+    private List<NativeChange> validateChanges(List<NativeChange> proposed, boolean modelOutput) {
         response(proposed.size() <= 384, "Too many changes.");
         var materials = new HashMap<String,String>();
         var writes = new LinkedHashMap<Target, Map<String,Object>>();
@@ -670,7 +667,7 @@ final class NativeVisualEdit {
                             "Select a different accessible page of the same canvas type for this embedded page.");
                 }
                 Object selectedValue = NativeMaterialSelection.convert(path, entry.getValue(), name -> materials.computeIfAbsent(name,materialSelector), false);
-                if (request != null && path.endsWith("/unit") && allowed.containsKey(path + "Language")) {
+                if (modelOutput && path.endsWith("/unit") && allowed.containsKey(path + "Language")) {
                     selectedValue = NativeNumberFormat.divisor(selectedValue);
                 }
                 response(cell.field().accepts(selectedValue) || selectedValue != entry.getValue() && NativeMaterialSelection.resolved(selectedValue), "Invalid value for " + path + ". Use its declared type and range.");
@@ -717,10 +714,6 @@ final class NativeVisualEdit {
         // Finish all indexed writes before comparing against the draft and binding the native receipt.
         for (var entry : writes.entrySet()) {
             var cells = catalog.get(entry.getKey());
-            if (request != null) NativeNumberFormat.normalize(entry.getValue(), cells.keySet(), p -> {
-                var cell = cells.get(p);
-                return cell == null ? null : cell.current();
-            }, request);
             var paths = entry.getValue().keySet();
             response(!(paths.contains(NativeRichText.SELECTION) && paths.contains(NativeRichText.CONTENT)),
                     "Apply a rich text selection or replace the entire document in this revision.");

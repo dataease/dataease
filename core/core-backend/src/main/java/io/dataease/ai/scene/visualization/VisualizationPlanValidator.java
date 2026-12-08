@@ -160,6 +160,10 @@ final class VisualizationPlanValidator {
         return type != null && TYPES.contains(type);
     }
 
+    Chart checkedChart(Chart chart) {
+        return chart(chart, true);
+    }
+
     Chart nativeFields(Chart chart) {
         return chart(chart, false, true);
     }

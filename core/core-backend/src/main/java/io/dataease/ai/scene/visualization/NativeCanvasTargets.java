@@ -62,8 +62,10 @@ final class NativeCanvasTargets {
     }
 
     List<Map<String,String>> directory(String purpose) {
-        String text = Objects.toString(purpose, "").toLowerCase(Locale.ROOT);
-        return entries.values().stream().sorted(Comparator.comparing(e -> !text.contains(e.name().toLowerCase(Locale.ROOT))))
+        String text = Objects.toString(purpose, "");
+        // Prefer fully qualified paths when different published canvases have the same name.
+        return entries.values().stream().sorted(Comparator.comparing((Entry e) -> !VisualizationCandidates.mentions(text, e.path()))
+                        .thenComparing(e -> !VisualizationCandidates.mentions(text, e.name())))
                 .limit(72).map(e -> Map.of("id", aliases.get(e.id()), "type", e.type(), "name", e.name(), "path", e.path())).toList();
     }
 

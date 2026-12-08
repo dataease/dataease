@@ -12,6 +12,23 @@ export default {
     sources: 'Charts used in this analysis'
   },
   editor: {
+    chart_config_count: 'View chart configuration ({count})',
+    config_key: 'Setting',
+    proposed_value: 'Proposed value',
+    adjust_match: 'Adjust matching',
+    match_evidence: 'View matching criteria and definitions',
+    match_selected_source:
+      'This chart uses the selected dataset. Its field bindings and calculations are shown below.',
+    match_canvas_source:
+      'This chart uses the same dataset as “{name}” on this page. Its field bindings and calculations are shown below.',
+    match_catalog_source:
+      'The dataset was matched from those you can access. The field bindings and calculations used in the preview are shown below.',
+    suggested_chart_type: 'Suggested chart type',
+    update_chart_preview: 'Update preview',
+    chart_preview_draft: 'Not yet on the canvas',
+    reset_chart_match: 'Restore original match',
+    chart_match_adjusted: 'Adjusted chart data matching',
+    chart_type_adjusted: 'Changed chart type',
     refined_filter: 'Update filter fields',
     updated_in_draft: 'Updated {names} in this draft.',
     added_to_draft: 'Added {names} to this draft.',
