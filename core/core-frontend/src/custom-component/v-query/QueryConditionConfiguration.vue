@@ -32,6 +32,7 @@ import {
   normalizeConditionName as normalizeConditionNameUtil,
   shouldApplyAsyncResult
 } from './condition-name-utils'
+import { buildConfirmPersistState } from './confirm-persist-utils'
 import { getCustomTime } from './time-format'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import {
@@ -1586,9 +1587,9 @@ const handleBeforeClose = () => {
   defaultConfigurationRef.value?.mult()
   defaultConfigurationRef.value?.single()
   handleDialogClick()
-  if (curComponent.value) {
-    curComponent.value.id = ''
-  }
+  // 断开引用即可，禁止 curComponent.value.id = ''（会误改条件对象本身）
+  curComponent.value = null
+  confirmSubmitting.value = false
   relationshipChartIndex.value = 0
   dialogVisible.value = false
 }
@@ -1616,13 +1617,20 @@ const normalizeConditionName = (ele, index = 0) => {
 }
 // 条件切换世代号：丢弃过期异步回写，避免串写把名称/字段打空
 let conditionSwitchToken = 0
+// 确认防重入：快速双击确认时，第二次会把空 id 写入 propValue
+const confirmSubmitting = ref(false)
 
 const confirmClick = () => {
+  if (confirmSubmitting.value || !dialogVisible.value) return
+  confirmSubmitting.value = true
   // 退出重命名态，避免未提交的空名称残留
   activeConditionForRename.id = ''
   // 落库前强制清洗空名称，杜绝脏数据再次写入
   conditions.value.forEach((ele, index) => normalizeConditionName(ele, index))
-  if (validate()) return
+  if (validate()) {
+    confirmSubmitting.value = false
+    return
+  }
   defaultConfigurationRef.value?.mult()
   defaultConfigurationRef.value?.single()
   handleDialogClick()
@@ -1635,10 +1643,15 @@ const confirmClick = () => {
         : curComponent.value.multiple
     )
   })
+  // 先固化快照再断开编辑指针，避免 curComponent 别名误伤 conditions
+  const { persistedConditions, nextCurComponent } = buildConfirmPersistState(
+    conditions.value,
+    cloneDeep
+  )
   const oldArr = cloneDeep(unref(queryElement.value.propValue))
   queryElement.value.propValue = []
   nextTick(() => {
-    conditions.value.forEach(itx => {
+    persistedConditions.forEach(itx => {
       cascadeArr.forEach(ele => {
         ele.forEach(item => {
           if (item.datasetId.split('--')[1] === itx.id && itx.defaultValueCheck) {
@@ -1651,12 +1664,14 @@ const confirmClick = () => {
     })
     queryElement.value.cascade = cloneDeep(cascadeArr)
     cascadeArr = []
-    queryElement.value.propValue = cloneDeep(conditions.value)
+    queryElement.value.propValue = persistedConditions
     snapshotStore.recordSnapshotCache('confirmClick')
-    curComponent.value.id = ''
+    // 断开引用，绝不能 curComponent.value.id = ''（会把最后一条条件 id 写成空字符串）
+    curComponent.value = nextCurComponent
     relationshipChartIndex.value = 0
+    confirmSubmitting.value = false
     nextTick(() => {
-      emits('reRenderAll', oldArr, cloneDeep(unref(conditions)))
+      emits('reRenderAll', oldArr, cloneDeep(persistedConditions))
       emits('queryData')
     })
   })
@@ -1738,6 +1753,7 @@ const init = (queryId: string) => {
   relationshipChartIndex.value = 0
   renameInput.value = []
   activeConditionForRename.id = ''
+  confirmSubmitting.value = false
   handleCondition({ id: queryId })
   cascadeArr = cloneDeep(queryElement.value.cascade || [])
   dialogVisible.value = true
@@ -3705,7 +3721,12 @@ defineExpose({
           t('v_query.component_cascade_configuration')
         }}</el-button>
         <el-button @click="cancelClick">{{ t('chart.cancel') }} </el-button>
-        <el-button @click="confirmClick" type="primary">{{ t('chart.confirm') }} </el-button>
+        <el-button
+          :disabled="confirmSubmitting"
+          @click="confirmClick"
+          type="primary"
+          >{{ t('chart.confirm') }}
+        </el-button>
       </div>
     </template>
   </el-dialog>
