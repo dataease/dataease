@@ -14,12 +14,28 @@ async function open(page, query = '') {
 }
 
 test('locates the parent, sorts siblings and restores the selection after clearing search', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
   const { dialog, requests, submit } = await open(page)
   const tree = dialog.getByRole('tree')
   const names = tree.locator('.move-node-name')
   const search = dialog.getByRole('textbox', { name: '搜索' })
   await expect(dialog.locator('.resource-move-dialog')).toHaveCSS('width', '600px')
+  await expect(dialog.locator('.resource-move-dialog')).toHaveCSS('height', '618px')
+  await expect(dialog.locator('.ed-dialog__header')).toHaveCSS('padding-bottom', '24px')
+  await expect(dialog.locator('.move-directory')).toHaveCSS('height', '368px')
+  await expect(dialog.locator('.move-directory')).toHaveCSS('padding-bottom', '8px')
+  await expect(dialog.locator('.move-directory')).toHaveCSS(
+    'box-shadow',
+    'rgb(222, 224, 227) 0px 0px 0px 1px inset'
+  )
+  await expect(dialog.locator('.move-options')).toHaveCSS('margin-top', '16px')
+  await expect(submit).toHaveCSS('margin-left', '10px')
+  await expect(
+    dialog.getByText('下级目录及资源一并移动，内部层级保持不变。', { exact: true })
+  ).toHaveCount(0)
   await expect(tree.getByText('当前位置')).toBeVisible()
+  await expect(tree.locator('.move-selected .move-node-name')).toHaveCSS('color', 'rgb(51, 112, 255)')
+  await expect(dialog.locator('.move-options')).toHaveCSS('row-gap', '8px')
   await expect(tree.getByText('M 当前父目录')).toBeVisible()
   await expect(tree.getByText('应排除的后代')).toHaveCount(0)
   await expect(submit).toBeDisabled()
@@ -28,6 +44,11 @@ test('locates the parent, sorts siblings and restores the selection after cleari
   await expect(submit).toBeDisabled()
   await expect(names).toHaveText(['根目录', 'Z 同组织', 'Z 备选', 'M 当前父目录', 'A 归档', 'A 只读目录', 'M 跨组织'])
   await tree.getByText('A 归档').click()
+  const permissionLabels = dialog.locator('.move-option .ed-checkbox__label')
+  await expect(permissionLabels).toHaveCount(3)
+  for (const label of await permissionLabels.all()) {
+    await expect(label).toHaveCSS('font-weight', '400')
+  }
   const keepUser = dialog.getByRole('checkbox', { name: '保留原用户授权' })
   await expect(keepUser).toBeChecked()
   await dialog.getByText('保留原用户授权', { exact: true }).click()
@@ -45,7 +66,10 @@ test('locates the parent, sorts siblings and restores the selection after cleari
   }
 
   await search.fill('12345')
-  await expect(dialog.getByText('没有找到相关内容')).toBeVisible()
+  const emptyText = dialog.getByText('没有找到相关内容')
+  await expect(emptyText).toBeVisible()
+  await expect(emptyText).toHaveCSS('color', 'rgb(100, 106, 115)')
+  await expect(emptyText).toHaveCSS('line-height', '22px')
   await expect(submit).toBeDisabled()
   await search.fill('Z 备选')
   await expect(tree.getByText('Z 备选')).toBeVisible()
@@ -53,6 +77,7 @@ test('locates the parent, sorts siblings and restores the selection after cleari
   await search.clear()
   await expect(tree.locator('.move-selected .move-node-name')).toHaveText('A 归档')
   await expect(submit).toBeEnabled()
+  await expect(submit).toHaveCSS('background-color', 'rgb(51, 112, 255)')
   await tree.getByText('M 当前父目录').click()
   await expect(tree.locator('.move-selected .move-node-name')).toHaveText('M 当前父目录')
   await expect(submit).toBeDisabled()
@@ -111,11 +136,73 @@ test('tooltips are focusable before choosing a target without toggling the check
 test('community uses the same tree without authorization options or inter-organization confirmation', async ({ page }) => {
   const { dialog, requests, submit } = await open(page, '?edition=community')
   await expect(dialog.getByRole('checkbox')).toHaveCount(0)
+  await expect(dialog.getByText('下级目录及资源一并移动，内部层级保持不变。')).toBeVisible()
   await dialog.getByText('M 跨组织', { exact: true }).click()
   await submit.click()
   await expect(dialog).toBeHidden()
   expect(requests).toEqual([{ id: '90000000000000002', pid: '51', name: '待移动目录', expectedSourcePid: 22, type: 'dashboard', nodeType: 'folder' }])
 })
+
+test('current location badge meets the contrast requirement for 12px text', async ({ page }) => {
+  const { dialog } = await open(page)
+  const badge = dialog.getByText('当前位置', { exact: true })
+  await expect(badge).toBeVisible()
+  await expect(badge).toHaveCSS('font-size', '12px')
+  await expect(badge).toHaveCSS('background-color', 'rgb(255, 241, 223)')
+  const contrast = await badge.evaluate(element => {
+    const style = getComputedStyle(element)
+    const luminance = color => {
+      const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color)
+      if (!rgb) throw new Error(`Expected an opaque sRGB color: ${color}`)
+      const [r, g, b] = rgb.slice(1).map(channel => {
+        const value = Number(channel) / 255
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    const foreground = luminance(style.color)
+    const background = luminance(style.backgroundColor)
+    return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05)
+  })
+  expect(contrast).toBeGreaterThanOrEqual(4.5)
+})
+
+test('selected folder and confirmation button use enterprise theme colors', async ({ page }) => {
+  const { dialog, submit } = await open(page)
+  await page.evaluate(() => {
+    const root = document.documentElement.style
+    root.setProperty('--ed-color-primary', '#a03250')
+    root.setProperty('--ed-color-primary-1a', '#a032501a')
+    root.setProperty('--ed-color-primary-light-3', '#ae516a')
+    root.setProperty('--ed-color-primary-light-5', '#c68496')
+  })
+  await dialog.getByText('A 归档', { exact: true }).click()
+  const selected = dialog.locator('.ed-tree-node__content:has(> .move-selected)')
+  await expect(selected).toHaveCSS('background-color', 'rgba(160, 50, 80, 0.1)')
+  await expect(selected.locator('.move-node-name')).toHaveCSS('color', 'rgb(160, 50, 80)')
+  await expect(submit).toBeEnabled()
+  await expect(submit).toHaveCSS('background-color', 'rgb(160, 50, 80)')
+  await expect(submit).toHaveCSS('border-top-color', 'rgb(160, 50, 80)')
+  await dialog.getByRole('button', { name: '取消', exact: true }).focus()
+  await page.keyboard.press('Tab')
+  await expect(submit).toBeFocused()
+  await expect(submit).toHaveCSS('outline-color', 'rgb(198, 132, 150)')
+  await submit.hover()
+  await expect(submit).toHaveCSS('background-color', 'rgb(174, 81, 106)')
+})
+
+for (const source of ['leaf-only', 'empty', 'leaf']) {
+  test(`enterprise scope hint with source type ${source}`, async ({ page }) => {
+    const { dialog } = await open(page, `?source=${source}`)
+    await expect(dialog.getByRole('checkbox')).toHaveCount(2)
+    await expect(dialog.getByRole('checkbox', { name: '同步处理下级目录及资源' })).toHaveCount(0)
+    const hint = dialog.getByText('下级目录及资源一并移动，内部层级保持不变。', {
+      exact: true
+    })
+    if (source === 'leaf') await expect(hint).toHaveCount(0)
+    else await expect(hint).toBeVisible()
+  })
+}
 
 test('folder load failure is distinct from an empty search result', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 720 })

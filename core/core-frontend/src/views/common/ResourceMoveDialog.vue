@@ -375,7 +375,9 @@ defineExpose({ open })
         </el-tree>
       </div>
     </div>
-    <p v-if="source && !source.leaf" class="move-hint">{{ t('resource_move.subtree') }}</p>
+    <p v-if="source && !source.leaf && (!enterprise || !showCascade)" class="move-hint">
+      {{ t('resource_move.subtree') }}
+    </p>
     <div v-if="enterprise" class="move-options">
       <div class="move-option">
         <el-checkbox v-model="keepUser" :disabled="locked || !target">{{
@@ -425,10 +427,16 @@ defineExpose({ open })
       {{ t('resource_move.hidden_target') }}
     </p>
     <template #footer>
-      <el-button secondary :disabled="locked" @click="visible = false">{{
+      <el-button class="move-action" secondary :disabled="locked" @click="visible = false">{{
         t('common.cancel')
       }}</el-button>
-      <el-button type="primary" :loading="busy" :disabled="locked || !canSubmit" @click="submit">
+      <el-button
+        class="move-action"
+        type="primary"
+        :loading="busy"
+        :disabled="locked || !canSubmit"
+        @click="submit"
+      >
         {{ t('common.sure') }}
       </el-button>
     </template>
@@ -438,7 +446,15 @@ defineExpose({ open })
 <style scoped>
 :global(.resource-move-dialog) {
   --ed-dialog-border-radius: 12px;
+  --ed-dialog-font-line-height: 24px;
   --ed-dialog-padding-primary: 24px;
+  --ed-dialog-title-font-size: 16px;
+  --ed-text-color-primary: #1f2329;
+}
+
+/* stylelint-disable-next-line selector-class-pattern -- Element Plus dialog header */
+:global(.resource-move-dialog .ed-dialog__header) {
+  padding-bottom: 24px;
 }
 
 .move-directory {
@@ -446,15 +462,20 @@ defineExpose({ open })
   flex-direction: column;
   height: min(368px, 45vh);
   min-height: 160px;
-  padding: 16px;
-  border: 1px solid var(--ed-border-color);
+  padding: 16px 16px 8px;
   border-radius: 12px;
+  box-shadow: inset 0 0 0 1px #dee0e3;
+  box-sizing: border-box;
 }
 
 .move-toolbar {
   display: flex;
   gap: 8px;
   margin-bottom: 8px;
+}
+
+.move-toolbar :deep(input::placeholder) {
+  color: #8f959e;
 }
 
 .move-sort,
@@ -493,12 +514,15 @@ defineExpose({ open })
 /* stylelint-disable selector-class-pattern -- Element Plus tree row classes */
 .move-tree :deep(.ed-tree-node__content) {
   min-height: 40px;
+  color: #1f2329;
   border-radius: 6px;
 }
 
 .move-tree :deep(.ed-tree-node__content:has(> .move-selected)) {
-  color: var(--ed-color-primary);
-  background: var(--ed-color-primary-light-9);
+  background: var(
+    --ed-color-primary-1a,
+    color-mix(in srgb, var(--ed-color-primary) 10%, transparent)
+  );
 }
 /* stylelint-enable selector-class-pattern */
 
@@ -508,7 +532,9 @@ defineExpose({ open })
   align-content: center;
   justify-items: center;
   gap: 12px;
-  color: var(--ed-text-color-secondary);
+  font-size: 14px;
+  line-height: 22px;
+  color: #646a73;
 }
 
 .move-empty img {
@@ -533,15 +559,23 @@ defineExpose({ open })
 
 .move-node-name {
   overflow: hidden;
+  font-size: 14px;
+  line-height: 22px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.move-selected .move-node-name {
+  font-weight: 500;
+  color: var(--ed-color-primary);
 }
 
 .move-current {
   flex: none;
   padding: 0 4px;
   font-size: 12px;
-  color: #b45e03;
+  line-height: 20px;
+  color: #a75300;
   background: #fff1df;
   border-radius: 4px;
 }
@@ -557,7 +591,8 @@ defineExpose({ open })
 
 .move-options {
   display: grid;
-  margin-top: 12px;
+  gap: 8px;
+  margin-top: 16px;
 }
 
 .move-hint {
@@ -565,6 +600,25 @@ defineExpose({ open })
 }
 
 .move-option :deep(.ed-checkbox) {
+  --ed-checkbox-text-color: #1f2329;
+
+  height: 22px;
   margin-right: 0;
+}
+
+/* stylelint-disable-next-line selector-class-pattern -- Element Plus checkbox label */
+.move-option :deep(.ed-checkbox__label) {
+  font-weight: 400;
+  line-height: 22px;
+}
+
+.move-action {
+  height: 32px;
+  min-width: 80px;
+  border-radius: 6px;
+}
+
+.move-action + .move-action {
+  margin-left: 10px;
 }
 </style>
