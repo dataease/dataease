@@ -8,9 +8,14 @@ const manual = "[items_id] * 2";
 const expressions = [first, second, "1", "2", "3", "4"];
 const button = (scope, name) =>
   scope.getByRole("button", { name, exact: true });
+const pauseNotice = (scope) =>
+  scope
+    .getByRole("status")
+    .filter({ hasText: /^当前对话已暂停。请点击「新对话」后继续。$/ });
 
 async function serveTurns(page) {
   const state = {
+    availability: { available: true },
     opens: [],
     checks: [],
     closed: [],
@@ -23,7 +28,7 @@ async function serveTurns(page) {
     const path = new URL(request.url()).pathname;
     if (/\/conversations\/[^/]+\/subscriptions$/.test(path)) return route.fulfill({ json: {} });
     const reply = (json) => route.fulfill({ json });
-    if (path.endsWith("/availability")) return reply({ available: true });
+    if (path.endsWith("/availability")) return reply(state.availability);
     if (path.endsWith("/conversations")) {
       const opening = request.postDataJSON();
       const index = state.opens.push(opening);
@@ -166,6 +171,40 @@ test("a timed-out model answer retains its original formula and retries under th
   expect(state.opens.map(open => open.sql)).toEqual([first]);
   expect(retryRequests).toEqual([{expectedAttemptId: "a1", retryKey: expect.any(String)}]);
 });
+
+for (const [stepKind, heading, reason] of [
+  ["MODEL", "模型调用阶段中断", "本轮在调用模型服务时中断，具体原因尚未确认。"],
+  ["TOOL", "工具执行失败 · read_dialect_guide", "本轮在执行工具时中断，具体原因尚未确认。"],
+]) {
+  test(`an unknown ${stepKind} failure identifies its confirmed phase`, async ({ page }) => {
+    await serveTurns(page);
+    const events = [];
+    if (stepKind === "TOOL") {
+      events.push({
+        sequence: 1,
+        type: "TOOL",
+        tool: { callId: "tool-1", name: "read_dialect_guide", status: "FAILED" },
+      });
+    }
+    events.push({ sequence: events.length + 1, type: "FAILED", error: "upstream_failed" });
+    await page.route("**/executions/e1/events?*", (route) => route.fulfill({
+      json: {
+        sessionId: "s1", executionId: "e1", contextVersion: "v1", attemptId: "a1",
+        retryEligible: true, status: "FAILED", cursor: events.length,
+        recovery: { stepKind, technicalRetries: 0, corrections: 0 }, events,
+      },
+    }));
+    await page.goto("/");
+    const drawer = await openDrawer(page);
+    await ask(drawer, "计算订单差额");
+    const failure = drawer.getByRole("article").getByRole("alert");
+    await expect(failure.locator("strong")).toHaveText(heading);
+    await expect(failure).toContainText(reason);
+    await failure.getByText("诊断详情", { exact: true }).click();
+    await expect(failure).toContainText("执行编号（用于查询 AI 执行审计）：e1");
+    await expect(button(failure, "重试")).toBeEnabled();
+  });
+}
 
 test("a step limit explains why the answer stopped after a successful model call", async ({ page }) => {
   await serveTurns(page);
@@ -655,17 +694,77 @@ test("closing a pending drawer drops its late result and starts another editing 
   expect(state.closed).toContain("s1");
 });
 
-test("a changed user clears formula suggestions while preserving the author's draft", async ({ page }) => {
+for (const scope of ["user", "workspace", "proxy"]) {
+  test(
+    scope + " changes retain read-only formula history until the author starts a new conversation",
+    async ({ page }) => {
+      const state = await serveTurns(page);
+      await page.goto("/");
+      const drawer = await openDrawer(page);
+      await drawer.locator(".cm-content").fill(manual);
+      await ask(drawer, "建议一个比例");
+      const old = await completed(drawer, 1);
+      await page.evaluate((scope) => window.aiSwitchUser(scope), scope);
+      await expect(pauseNotice(drawer)).toBeVisible();
+      await expect(old).toContainText("建议一个比例");
+      await expect(old).toContainText("已生成公式。");
+      await expect(old).toContainText("历史对话 · 仅供查看");
+      await expect(button(old, "应用到当前草稿")).toHaveCount(0);
+      await expect(button(old, "基于此建议追问")).toHaveCount(0);
+      await drawer.locator("textarea").fill("锁定期间的问题");
+      await expect(button(drawer, "发送")).toBeDisabled();
+      await drawer.locator("textarea").press("Enter");
+      await expect(drawer.getByRole("article")).toHaveCount(1);
+      expect(state.opens).toHaveLength(1);
+      expect(state.closed).toEqual([]);
+
+      await button(drawer, "新对话").click();
+      await expect(pauseNotice(drawer)).toHaveCount(0);
+      await expect(drawer.getByRole("article")).toHaveCount(0);
+      await expect(drawer.locator(".cm-content")).toHaveText(manual);
+      await ask(drawer, "新对话中的公式问题");
+      await completed(drawer, 1);
+      expect(state.opens[1].previousSessionId).toBeUndefined();
+      expect(state.opens[1].editorId).not.toBe(state.opens[0].editorId);
+      expect(state.opens[1].sql).toBe(manual);
+    }
+  );
+}
+
+test("open formula history explains availability restrictions until service returns", async ({ page }) => {
   const state = await serveTurns(page);
   await page.goto("/");
   const drawer = await openDrawer(page);
-  await drawer.locator(".cm-content").fill(manual);
-  await ask(drawer, "建议一个比例");
+  await ask(drawer, "停用前的公式问题");
+  const old = await completed(drawer, 1);
+  const notice = drawer.getByRole("status").filter({ hasText: "恢复后可开启新对话。" });
+
+  for (const [reason, message] of [
+    ["disabled", "AI 服务已关闭。"],
+    ["organization_disabled", "当前组织已停用 AI 服务。"],
+    ["fixture_unconfirmed", "助手当前不可用。"],
+  ]) {
+    state.availability = { available: false, reason };
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(notice).toContainText(message);
+    await expect(pauseNotice(drawer)).toHaveCount(0);
+  }
+  await expect(old).toContainText("停用前的公式问题");
+  await expect(old).toContainText("历史对话 · 仅供查看");
+  await drawer.locator("textarea").fill("服务恢复前不能发送");
+  await expect(button(drawer, "发送")).toBeDisabled();
+
+  state.availability = { available: true };
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(notice).toHaveCount(0);
+  await expect(pauseNotice(drawer)).toBeVisible();
+  await expect(button(drawer, "发送")).toBeDisabled();
+  expect(state.opens).toHaveLength(1);
+
+  await button(drawer, "新对话").click();
+  await ask(drawer, "恢复后重新提问");
   await completed(drawer, 1);
-  await page.evaluate(() => window.aiSwitchUser());
-  await expect(drawer.getByRole("article")).toHaveCount(0);
-  await expect(drawer.locator(".cm-content")).toHaveText(manual);
-  expect(state.closed).toEqual([]);
+  expect(state.opens[1].previousSessionId).toBeUndefined();
 });
 
 for (const loss of editorLosses) {
@@ -693,7 +792,7 @@ for (const loss of editorLosses) {
   });
 }
 
-test("a changed calculation parameter invalidates a proposal's field bindings", async ({
+test("a changed calculation parameter blocks applying and explains an archived reference", async ({
   page,
 }) => {
   const state = await serveTurns(page);
@@ -715,9 +814,28 @@ test("a changed calculation parameter invalidates a proposal's field bindings", 
   await button(old, "应用到当前草稿").click();
   const warning = page.locator(".ed-message-box:visible");
   if (await warning.isVisible()) await button(warning, "确定").click();
-  await expect(drawer.getByRole("alert")).toBeVisible();
+  await expect(drawer.getByRole("alert")).toContainText("目标或草稿已变化");
+  await expect(pauseNotice(drawer)).toHaveCount(0);
   await expect(drawer.locator(".cm-content")).toHaveText("");
   expect(state.checks).toEqual([]);
+
+  await button(old, "复制公式").click();
+  await expect(drawer.getByRole("alert")).toContainText(
+    "计算字段、参数或数据集上下文已变化，无法沿用原建议。请基于当前草稿开启新对话。"
+  );
+  await expect(pauseNotice(drawer)).toBeVisible();
+  await expect(old).toContainText("按比例计算差额");
+  await expect(old).toContainText("历史对话 · 仅供查看");
+  await expect(button(old, "应用到当前草稿")).toHaveCount(0);
+  await expect(button(old, "复制公式")).toHaveCount(0);
+  expect(state.checks).toEqual([]);
+
+  await drawer.locator(".cm-content").fill(manual);
+  await button(drawer, "新对话").click();
+  await ask(drawer, "基于现有草稿调整公式");
+  await completed(drawer, 1);
+  expect(state.opens[1]).toMatchObject({ sql: manual });
+  expect(state.opens[1].previousSessionId).toBeUndefined();
 });
 
 test("a single blank basis keeps the discussion and recomputes the next formula reference", async ({
@@ -1001,6 +1119,7 @@ test("rejected HTTP admission shows the public reason and request ID in the copi
   await page.route("**/s1/executions?*", (route) =>
     route.fulfill({
       status: 409,
+      headers: { "X-DE-AI-Audit-Request": "1" },
       json: {
         code: 50005,
         category: "CONFLICT",
@@ -1024,11 +1143,34 @@ test("rejected HTTP admission shows the public reason and request ID in the copi
   await button(error, "复制诊断信息").click();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(copied).toContain(
-    "请求编号（用于查询本次接口请求的日志）：" + requestId
+    "请求编号（用于查询 AI 调用记录）：" + requestId
   );
   expect(copied).not.toContain("执行编号");
   expect(copied).toContain("编辑版本已更新");
   expect(copied).not.toContain("internal-fixture-only");
+});
+
+test("admission errors do not display an unindexed request ID", async ({ page }) => {
+  await serveTurns(page);
+  const requestId = "deadbeef00112233445566778899aabb";
+  await page.route("**/s1/executions?*", (route) =>
+    route.fulfill({
+      status: 409,
+      json: {
+        category: "CONFLICT",
+        messageKey: "i18n_ai_conflict",
+        msg: "当前编辑版本已变化，请重新提问。",
+        requestId,
+      },
+    })
+  );
+  await page.goto("/");
+  const drawer = await openDrawer(page);
+  await ask(drawer, "检查版本");
+  const error = drawer.getByRole("alert");
+  await expect(error).toContainText("当前编辑版本已变化，请重新提问。");
+  await expect(error).not.toContainText(requestId);
+  await expect(error.getByText("诊断详情", { exact: true })).toHaveCount(0);
 });
 
 test("new conversation retries the exact old session close after a route error", async ({
@@ -1307,6 +1449,7 @@ test("a definite retry rejection has its own copyable public reason and request 
   await page.route("**/e1/retry?*", (route) =>
     route.fulfill({
       status: 409,
+      headers: { "X-DE-AI-Audit-Request": "1" },
       json: {
         category: "CONFLICT",
         messageKey: "i18n_ai_conflict",
@@ -1330,14 +1473,16 @@ test("a definite retry rejection has its own copyable public reason and request 
   await button(error, "复制诊断信息").click();
   const info = await page.evaluate(() => navigator.clipboard.readText());
   expect(info).toContain(
-    "重试请求编号（用于查询重试提交的日志）：" + requestId
+    "重试请求编号（用于查询 AI 调用记录）：" + requestId
   );
   expect(info).toContain("这次重答的上下文已更新。");
   expect(info).not.toContain("hidden-retry-detail");
+  await expect(pauseNotice(drawer)).toHaveCount(0);
 
   await page.route("**/e1/retry?*", (route) =>
     route.fulfill({
       status: 403,
+      headers: { "X-DE-AI-Audit-Request": "1" },
       json: {
         category: "FORBIDDEN",
         messageKey: "i18n_ai_forbidden",
@@ -1347,12 +1492,18 @@ test("a definite retry rejection has its own copyable public reason and request 
     })
   );
   await button(error, "重试").click();
-  await expect(error.locator("strong")).toHaveText("重试提交失败");
-  await error.getByText("诊断详情", { exact: true }).click();
-  await button(error, "复制诊断信息").click();
+  await expect(pauseNotice(drawer)).toBeVisible();
+  const old = drawer.getByRole("article").first();
+  await expect(old).toContainText("历史对话 · 仅供查看");
+  await expect(button(old, "重试")).toHaveCount(0);
+  const rejection = drawer.getByRole("alert").filter({
+    has: page.getByText("重试提交失败", { exact: true }),
+  });
+  await rejection.getByText("诊断详情", { exact: true }).click();
+  await button(rejection, "复制诊断信息").click();
   const denied = await page.evaluate(() => navigator.clipboard.readText());
   expect(denied).toContain(
-    "重试请求编号（用于查询重试提交的日志）：" + requestId
+    "重试请求编号（用于查询 AI 调用记录）：" + requestId
   );
   expect(denied).not.toContain("执行编号");
 });

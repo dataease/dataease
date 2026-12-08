@@ -413,7 +413,7 @@ final class AiAuditQuery {
                 row.getIncomplete(), row.getGapCount(), row.getLastSequence(), actor == null ? null : actor.name(),
                 actor == null ? null : actor.account(), lookup(organizations, row.getOrganizationId()), resourceId,
                 lookup(resources, resourceId), AiAuditEvidence.duration(row.getStartedAt(), row.getFinishedAt()),
-                stats.usage(), stats.modelCount());
+                stats.usage(), stats.modelCount(), row.getCancellationReason(), row.getFailureCode());
     }
 
     private record Filters(String actorName, String actorAccount, String resourceName, String resourceId,

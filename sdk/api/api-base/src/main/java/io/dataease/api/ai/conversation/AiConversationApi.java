@@ -20,5 +20,6 @@ public interface AiConversationApi {
     @PostMapping("/{id}/executions/{execution}/stop") Events stop(@PathVariable String id, @PathVariable String execution);
     @PostMapping("/{id}/executions/{execution}/check-application") Result checkApplication(@PathVariable String id, @PathVariable String execution, @Valid @RequestBody Application request);
     @DeleteMapping("/openings/{openKey}") void cancelOpening(@PathVariable String openKey);
-    @DeleteMapping("/{id}") void close(@PathVariable String id);
+    @DeleteMapping("/{id}") void close(@PathVariable String id,
+            @RequestParam(name = "userInitiated", defaultValue = "false") boolean userInitiated);
 }

@@ -15,6 +15,7 @@ export interface AnswerFailure {
     | 'execution_step'
     | 'incomplete'
     | 'validation_step'
+    | 'sql_validation_step'
     | 'submission_step'
     | 'retry_submission_step'
     | 'stopped_step'
@@ -34,6 +35,10 @@ const failureSteps: Partial<Record<string, AnswerFailure['step']>> = {
   input_limit: 'input_step',
   output_limit: 'output_step',
   response_truncated: 'output_step',
+  sql_validation_failed: 'sql_validation_step',
+  sql_read_query_required: 'sql_validation_step',
+  sql_references_unverified: 'sql_validation_step',
+  sql_unsupported_shape: 'sql_validation_step',
   provider_authentication: 'model_step'
 }
 
@@ -63,20 +68,22 @@ export function terminalFailure(
   const { t } = useI18n()
   const code = event.error
   const stage = code && Object.hasOwn(failureSteps, code) ? failureSteps[code] : undefined
+  const unknown = code === 'upstream_failed' || aiFailureKey(code ?? null) === 'test_failed'
   let step: AnswerFailure['step'] = stage || 'execution_step'
-  if (!stage && (stepKind === 'TOOL' || lastTool?.status === 'FAILED')) step = 'tool_step'
-  else if (!stage && stepKind === 'MODEL')
-    step =
-      code === 'upstream_failed' || aiFailureKey(code ?? null) === 'test_failed'
-        ? 'model_interrupted'
-        : 'model_step'
-  const reason =
-    code === 'step_limit' && event.modelRequests != null && event.maxModelRequests != null
-      ? t('ai_conversation.model_request_limit', {
-          used: event.modelRequests,
-          limit: event.maxModelRequests
-        })
-      : conversationFailureReason(code)
+  if (!stage && stepKind === 'MODEL') step = unknown ? 'model_interrupted' : 'model_step'
+  else if (!stage && (stepKind === 'TOOL' || (!stepKind && lastTool?.status === 'FAILED')))
+    step = 'tool_step'
+  let reason = conversationFailureReason(code)
+  if (code === 'step_limit' && event.modelRequests != null && event.maxModelRequests != null) {
+    reason = t('ai_conversation.model_request_limit', {
+      used: event.modelRequests,
+      limit: event.maxModelRequests
+    })
+  } else if (unknown && step === 'model_interrupted') {
+    reason = t('ai_conversation.model_failure_unconfirmed')
+  } else if (unknown && step === 'tool_step') {
+    reason = t('ai_conversation.tool_failure_unconfirmed')
+  }
   return {
     step,
     reason,

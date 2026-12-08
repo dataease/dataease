@@ -157,6 +157,15 @@ final class DatasetSqlAuthorOutput {
         return visible.isEmpty() ? null : AiToolProtocol.result(visible);
     }
 
+    static String proposalFailureCode(String result) {
+        return switch (read(result).path("code").asText()) {
+            case "read_query" -> "sql_read_query_required";
+            case "table_unchecked", "column_unchecked", "ambiguous" -> "sql_references_unverified";
+            case "unsupported_shape" -> "sql_unsupported_shape";
+            default -> "sql_validation_failed";
+        };
+    }
+
     private static void proposal(JsonNode data, Map<String, Object> visible, Locale locale) {
         switch (data.path("status").asText()) {
             case "NOT_RUN" -> {

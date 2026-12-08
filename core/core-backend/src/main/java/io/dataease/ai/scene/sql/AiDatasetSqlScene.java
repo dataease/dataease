@@ -100,6 +100,10 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     @Override public String visibleToolResult(String name, String result, Locale locale) {
         return DatasetSqlAuthorOutput.toolResult(name, result, locale);
     }
+    @Override public String invalidToolResultCode(String name, String result) {
+        return PROPOSE.name().equals(name) ? DatasetSqlAuthorOutput.proposalFailureCode(result)
+                : super.invalidToolResultCode(name, result);
+    }
     @Override public void authorizeRetry(Context context) {
         var preview = preview(context);
         if (preview != null && preview.diagnosis().outcome() != null && preview.outcome() == null)

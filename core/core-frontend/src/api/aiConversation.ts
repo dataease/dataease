@@ -77,8 +77,9 @@ export interface AiConversationAnswer {
   text: string
 }
 const data = <T>(promise: Promise<{ data: T }>) => promise.then(result => result.data)
+export type AiAvailabilityReason = 'disabled' | 'organization_disabled'
 export const getAiAvailability = (signal?: AbortSignal) =>
-  data<{ available: boolean; revision?: string | null }>(
+  data<{ available: boolean; revision?: string | null; reason?: AiAvailabilityReason | null }>(
     request.get({ url: '/ai/availability', signal, handleErrorLocally: true })
   )
 export const getConversationResources = () =>
@@ -121,8 +122,12 @@ export const cancelConversationOpening = (openKey: string) =>
     url: `/ai/conversations/openings/${encodeURIComponent(openKey)}`,
     handleErrorLocally: true
   })
-export const closeConversation = (id: string) =>
-  request.delete({ url: `/ai/conversations/${id}`, handleErrorLocally: true })
+export const closeConversation = (id: string, userInitiated = false) =>
+  request.delete({
+    url: `/ai/conversations/${id}`,
+    params: userInitiated ? { userInitiated } : undefined,
+    handleErrorLocally: true
+  })
 
 export interface AiConversationExecution {
   sessionId: string

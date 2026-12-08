@@ -10,6 +10,8 @@ import io.dataease.ai.support.AiPromptResources;
 
 import io.dataease.api.ai.conversation.AiConversationDtos.*;
 import io.dataease.api.ai.runtime.*;
+import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
 import io.dataease.permission.util.V3UserUtil;
 import io.dataease.utils.CommunityUtils;
 import jakarta.annotation.PreDestroy;
@@ -720,7 +722,10 @@ public class AiConversationManage implements AiToolConversationFeature {
             task.latest = run; if (task.first == null) task.first = run;
             if (retryKey != null) task.retries.put(retryKey, run);
             var capture = stream.recovery().audit();
-            if (capture != null) capture.acceptRequest();
+            if (capture != null) {
+                if (state.editor != null) capture.bindConversation(state.view.sessionId());
+                capture.acceptRequest();
+            }
             try {
                 if (stream instanceof AiRuntimeManage.ToolStreaming tools) tools.send(input, () -> progress(run), text -> append(run, text), step -> toolStep(run, step), failure -> fail(run, failure));
                 else ((AiRuntimeManage.Streaming) stream).start(() -> progress(run), text -> append(run, text), () -> complete(run), failure -> fail(run, failure));
@@ -819,6 +824,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                     return null;
                 });
             } catch (RuntimeException failure) {
+                if (permissionReadConflict(failure)) throw failure;
                 if (failure instanceof AiErrors.Failure known && Set.of("conflict", "disabled", "organization_disabled", "model_unavailable", "configuration_unavailable").contains(known.safeCode())) {
                     if (!"RUNNING".equals(run.status)) throw failure;
                     run.text = new StringBuilder(); run.events.clear(); run.deferredTools.clear(); run.steps.clear(); run.suggestions.clear(); run.result = null;
@@ -850,7 +856,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         synchronized (state) {
             Run run = run(state, execution);
             // Ownership is enough to clean up one's execution even after resource permission was lost.
-            terminate(run, "CANCELLED", "cancelled");
+            terminate(run, "CANCELLED", "cancelled", "USER_CANCELLED");
             try { authorized(state, () -> { check(state); return null; }); }
             catch (RuntimeException failure) { invalidate(state); throw failure; }
             return view(run, run.cursorBeforeTermination);
@@ -1353,7 +1359,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             // Alternatives already belong to this reply. Testing another one needs no model correction round.
             if (!formulaBatch && AiToolProtocol.invalidResult(result)) {
                 if (!stream.recovery().correct(canonical)) {
-                    if (!retained) throw AiErrors.error("invalid");
+                    if (!retained) throw AiErrors.error(scene.invalidToolResultCode(call.name(), result));
                     finish = true;
                 }
             } else if (!formulaBatch && retained) finish = true;
@@ -1381,6 +1387,9 @@ public class AiConversationManage implements AiToolConversationFeature {
         }
     }
     private void terminate(Run run, String status, String error) {
+        terminate(run, status, error, null);
+    }
+    private void terminate(Run run, String status, String error, String cancellationReason) {
         if (!"RUNNING".equals(run.status)) return;
         var usage = run.stream.recovery().usage();
         run.metering = usage.finish(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - run.startedNanos));
@@ -1406,18 +1415,22 @@ public class AiConversationManage implements AiToolConversationFeature {
         if (run.state.single) run.state.singleFinished = true;
         if (run.state.active == run) { run.state.active = null; run.state.executing.set(false); }
         run.resultTools.clear(); run.tools = null; run.question = null; run.transcript = new ArrayList<>(); run.toolIds.clear(); run.toolRequests.clear(); run.retainedFailures.clear();
-        run.stream.finishAudit(status); run.stream.close();
+        run.stream.finishAudit(status, cancellationReason, "FAILED".equals(status) ? error : null);
+        run.stream.close();
     }
     private void invalidate(State state) {
         invalidate(state, false);
     }
     private void invalidate(State state, boolean revoked) {
+        invalidate(state, revoked, "SESSION_INVALIDATED");
+    }
+    private void invalidate(State state, boolean revoked, String cancellationReason) {
         synchronized (state) {
             if (state.closed) return;
             state.endedOffline = !revoked && state.editor != null && state.expired();
             if (state.editor != null) offlineExpiry.put(state.view.sessionId(), state.endedOffline);
             state.closed = true;
-            if (state.active != null) terminate(state.active, "CANCELLED", "scope_changed");
+            if (state.active != null) terminate(state.active, "CANCELLED", "scope_changed", cancellationReason);
             synchronized (operations) {
                 for (OperationKey key : state.operations) {
                     var binding = lookup(key);
@@ -1449,9 +1462,15 @@ public class AiConversationManage implements AiToolConversationFeature {
         }
     }
     public void close(String id) {
+        close(id, false);
+    }
+    public void close(String id, boolean userInitiated) {
         synchronized (sessions) {
             try {
-                if (sessions.containsKey(id)) invalidate(owned(id));
+                if (sessions.containsKey(id)) {
+                    State state = owned(id);
+                    invalidate(state, false, userInitiated ? "USER_CANCELLED" : "SESSION_INVALIDATED");
+                }
                 else {
                     identity();
                     editorRoute.requireOrigin(id);
@@ -1461,13 +1480,26 @@ public class AiConversationManage implements AiToolConversationFeature {
             }
         }
     }
+
+    public String recordRequestFailure(String sessionId, String executionId, RuntimeException failure, boolean progressRead) {
+        var engine = runtime.getIfAvailable();
+        if (engine == null) return null;
+        String code = failure instanceof AiErrors.Failure known ? known.safeCode()
+                : failure instanceof DEException error && error.getCategory() == ErrorCategory.CONFLICT
+                ? "conflict" : "upstream_failed";
+        boolean missingConversation = progressRead && failure instanceof AiErrors.Failure known && known.missingConversation();
+        return engine.recordConversationFailure(sessionId, executionId, code, missingConversation);
+    }
     @Override public void authorize(AiExecutionContext context) {
         State state = sessions.get(context.scope().reference());
         if (state == null || !Objects.equals(context.scope().permissionVersion(), state.view.contextVersion())
                 || !Objects.equals(context.actorId(), state.owner.actor()) || !Objects.equals(context.organizationId(), state.owner.organization())
                 || !Objects.equals(context.proxyOrganizationId(), state.owner.proxy())) throw AiErrors.error("forbidden");
         try { authorized(state, () -> { check(state); return null; }); }
-        catch (RuntimeException failure) { invalidate(state); throw failure; }
+        catch (RuntimeException failure) {
+            if (!permissionReadConflict(failure)) invalidate(state);
+            throw failure;
+        }
     }
     @Override public String auditReference(AiExecutionContext context) {
         var state = sessions.get(context.scope().reference());
@@ -1485,23 +1517,36 @@ public class AiConversationManage implements AiToolConversationFeature {
         if (state.expired()) throw state.editor != null ? ended(state.owner) : AiErrors.error("scope_changed");
     }
     private void check(State state) {
-        requireLive(state);
-        try {
-            authorized(state, () -> {
-                if (!same(access.capture(), state.owner)) throw AiErrors.error("forbidden");
-                var scopes = new LinkedHashMap<String, AiConversationScene.Context>();
-                scopes.put(scopeKey(state.context), state.context);
-                if (state.suggestionOrigin != null) scopes.putIfAbsent(scopeKey(state.suggestionOrigin), state.suggestionOrigin);
-                for (var target : state.historyTargets) scopes.putIfAbsent(scopeKey(target.context()), target.context());
-                for (var answer : state.stepHistory.answers()) scopes.putIfAbsent(scopeKey(answer.context()), answer.context());
-                for (var context : scopes.values()) scene(state.view.scene()).authorize(context);
-                return null;
-            });
-        } catch (RuntimeException failure) {
-            // A resource check that finishes after the deadline still takes precedence over expiry.
-            invalidate(state, true);
-            throw failure instanceof AiErrors.Failure ? failure : AiErrors.error("forbidden");
+        for (int attempt = 0; ; attempt++) {
+            requireLive(state);
+            try {
+                authorized(state, () -> {
+                    if (!same(access.capture(), state.owner)) throw AiErrors.error("forbidden");
+                    var scopes = new LinkedHashMap<String, AiConversationScene.Context>();
+                    scopes.put(scopeKey(state.context), state.context);
+                    if (state.suggestionOrigin != null) scopes.putIfAbsent(scopeKey(state.suggestionOrigin), state.suggestionOrigin);
+                    for (var target : state.historyTargets) scopes.putIfAbsent(scopeKey(target.context()), target.context());
+                    for (var answer : state.stepHistory.answers()) scopes.putIfAbsent(scopeKey(answer.context()), answer.context());
+                    for (var context : scopes.values()) scene(state.view.scene()).authorize(context);
+                    return null;
+                });
+                return;
+            } catch (RuntimeException failure) {
+                if (permissionReadConflict(failure)) {
+                    // A concurrent resource update can make the permission read inconclusive.
+                    if (attempt == 0) continue;
+                    throw failure;
+                }
+                // A resource check that finishes after the deadline still takes precedence over expiry.
+                invalidate(state, true);
+                throw failure instanceof AiErrors.Failure ? failure : AiErrors.error("forbidden");
+            }
         }
+    }
+
+    private static boolean permissionReadConflict(RuntimeException failure) {
+        return failure instanceof DEException error && error.getCategory() == ErrorCategory.CONFLICT
+                && "i18n_error_conflict".equals(error.getMessageKey());
     }
     private String scopeKey(AiConversationScene.Context context) {
         return fingerprint(context.resourceId(), context.revision(), context.selectedTables(), context.isCross(), context.editorResource());
@@ -1530,6 +1575,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             editorRoute.requireOrigin(id);
             if (editorRoute.confirmsLoss(id, owner, editor, offlineExpiry.get(id)))
                 throw ended(owner);
+            if (editorRoute.matchesOwner(id, owner)) throw AiErrors.missingConversation();
             throw AiErrors.error("forbidden");
         }
         if (!same(owner, state.owner)) {

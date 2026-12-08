@@ -20,8 +20,8 @@ export default {
   ai_conversation: {
     model_request_limit: '本轮已向模型请求 {used} 次，达到上限 {limit} 次，无法继续请求。',
     diagnostic_execution: '执行编号（用于查询 AI 执行审计）：{id}',
-    diagnostic_request: '请求编号（用于查询本次接口请求的日志）：{id}',
-    diagnostic_retry_request: '重试请求编号（用于查询重试提交的日志）：{id}',
+    diagnostic_request: '请求编号（用于查询 AI 调用记录）：{id}',
+    diagnostic_retry_request: '重试请求编号（用于查询 AI 调用记录）：{id}',
     retry_submission: '重试提交：{reason}',
     diagnostic_details: '诊断详情',
     resize_panel: '调整助手宽度',
@@ -43,6 +43,7 @@ export default {
     tool_step: '工具执行失败',
     execution_step: '回答失败',
     validation_step: '业务校验未通过',
+    sql_validation_step: 'SQL 校验未通过',
     stopped_step: '回答已停止',
     submission_step: '提交问题失败',
     retry_submission_step: '重试提交失败',
@@ -102,7 +103,13 @@ export default {
     readonly_history: '历史对话 · 仅供查看',
     session_ended: '原对话已结束。历史问答仍可查看，发送新消息将开始新对话。',
     session_timeout: '原对话连接已超时。历史问答仍可查看，发送新消息将开始新对话。',
-    history_unavailable: '先前对话已不可用。',
+    conversation_paused: '当前对话已暂停。请点击「新对话」后继续。',
+    calc_scope_changed:
+      '计算字段、参数或数据集上下文已变化，无法沿用原建议。请基于当前草稿开启新对话。',
+    availability_unavailable: '助手当前不可用。',
+    availability_resume: '恢复后可开启新对话。',
+    model_failure_unconfirmed: '本轮在调用模型服务时中断，具体原因尚未确认。',
+    tool_failure_unconfirmed: '本轮在执行工具时中断，具体原因尚未确认。',
     new_query: '另写查询',
     numbered_suggestion: '建议',
     editor_draft: '编辑器草稿',
@@ -308,6 +315,7 @@ export default {
     usage_partial: '{value}（部分）',
     usage_complete: '{value}（完整）',
     status_SUCCEEDED: '成功',
+    status_VALIDATION_FAILED: '校验未通过',
     steps: '调用步骤',
     step_count: '{value} 个步骤',
     model_request_count: '{value} 次模型请求',
@@ -373,6 +381,14 @@ export default {
     list_failed: '调用记录加载失败，请重试。',
     summary_failed: '无法查看此执行记录。记录可能已到期或权限已变更。',
     summary: '执行摘要',
+    cancellation_reason: '取消原因',
+    cancellation_user: '用户主动取消',
+    cancellation_session: '会话失效',
+    cancellation_unrecorded: '未记录',
+    failure_reason: '失败原因',
+    execution_failed: '执行失败',
+    failure_unrecorded: '这次执行未记录具体失败原因。',
+    failure_unconfirmed: '无法从这条执行记录确认具体失败原因。',
     execution_id: '执行编号',
     task_id: '任务编号',
     attempt_number: '尝试次数',
@@ -405,7 +421,8 @@ export default {
     seconds: '{value} 秒',
     feature_sql: '数据集 SQL 助手',
     feature_calc: '计算字段助手',
-    feature_sql_demo: 'SQL 助手演示'
+    feature_sql_demo: 'SQL 助手演示',
+    feature_assistant_request: 'AI 助手请求'
   },
   ai_audit_diagnostic: {
     submit: '查找',
@@ -415,7 +432,8 @@ export default {
     lookup: '按编号查找',
     scope_hint: '按完整编号查找，不受调用日期和其他筛选条件限制。',
     failed: '编号查询失败，请重试。',
-    unavailable: '没有可查看的记录'
+    unavailable: '没有可查看的记录',
+    unavailable_hint: '请核对完整编号。若有执行编号，也可用执行编号查找。'
   },
   ai_service: {
     failure_task_queue_full: '后台任务队列已满，请稍后重试。',
@@ -456,8 +474,17 @@ export default {
     failure_provider_rate_limit: '模型服务限流，请稍后重试。',
     failure_provider_rejected: '模型服务拒绝请求，请检查接口地址、模型标识和参数兼容性。',
     failure_forbidden: '无权使用此 AI 功能或配置。',
+    failure_session_invalidated: '当前 AI 对话已失效，无法继续读取本轮进度。',
     failure_conflict: '配置或引用已变化，请刷新后重新操作。',
     failure_invalid: 'AI 配置参数不合法。',
+    failure_sql_validation_failed:
+      '助手生成的 SQL 未通过校验。请明确要查询的表、字段或筛选条件后重试。',
+    failure_sql_read_query_required:
+      '助手生成的 SQL 不符合单条只读查询要求。请缩小查询范围，并让助手只生成一条只读查询。',
+    failure_sql_references_unverified:
+      '助手无法核实 SQL 引用的表或字段。请补充准确的表名或字段名后重试。',
+    failure_sql_unsupported_shape:
+      '助手无法校验这条 SQL 的结构。请缩小查询范围，或将查询拆分为较简单的部分后重试。',
     failure_key_unavailable: 'AI 服务端密钥未配置或不可用，请联系系统管理员。',
     draft_expired: '配置会话已过期，请刷新后继续。',
     draft_enter_key: '配置会话已刷新，请重新输入 API Key。',

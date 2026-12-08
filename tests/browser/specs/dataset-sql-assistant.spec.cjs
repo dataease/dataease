@@ -6,6 +6,11 @@ const initial = "select 1";
 const control = (page, part) =>
   page.getByTestId("dataset-sql-assistant-" + part);
 const editor = (page) => page.locator(".sql-drawer-fullscreen:visible");
+const composer = (page) =>
+  control(page, "input")
+    .locator("textarea")
+    .or(page.locator('textarea[data-testid="dataset-sql-assistant-input"]'));
+const pauseWarning = "当前对话已暂停。请点击「新对话」后继续。";
 async function enter(page, options = "") {
   await page.goto("/?sqlNode=1" + options);
   await expect(page.locator(".sql-result .preview-data")).toContainText(
@@ -30,11 +35,26 @@ async function expand(page) {
   await expect(control(page, "panel")).toBeVisible();
 }
 async function ask(page, question = "按已确认支付口径汇总实付金额") {
-  await control(page, "input")
-    .locator("textarea")
-    .or(page.locator('textarea[data-testid="dataset-sql-assistant-input"]'))
-    .fill(question);
+  await composer(page).fill(question);
   await control(page, "send").click();
+}
+async function expectPaused(page) {
+  const toggle = control(page, "toggle");
+  await expect(toggle).toBeVisible();
+  if ((await toggle.getAttribute("aria-expanded")) === "false")
+    await expand(page);
+  const panel = control(page, "panel");
+  await expect(panel.getByText(pauseWarning, { exact: true })).toBeVisible();
+  await composer(page).fill("暂停期间不应发送");
+  await expect(control(page, "send")).toBeDisabled();
+  await composer(page).press("Enter");
+}
+async function startNewConversation(page) {
+  const panel = control(page, "panel");
+  await panel.getByRole("button", { name: "新对话", exact: true }).click();
+  await expect(panel.getByRole("article")).toHaveCount(0);
+  await expect(panel.getByText(pauseWarning, { exact: true })).toHaveCount(0);
+  await expect(composer(page)).toHaveValue("");
 }
 async function switchMode(page) {
   await editor(page).locator(".ed-switch__core").click();
@@ -79,7 +99,11 @@ async function backend(page, options = {}) {
     const body = req.postDataJSON() || {};
     const reply = (json) => route.fulfill({ json });
     if (path === "/fixture-api/ai/availability")
-      return reply({ available: state.available, revision: "r1" });
+      return reply({
+        available: state.available,
+        revision: "r1",
+        reason: state.availabilityReason,
+      });
     if (path === "/fixture-api/ai/conversations") {
       state.opens.push(body);
       if (body.previousSessionId && state.denyHistory)
@@ -377,7 +401,7 @@ test("only a suggestion applies to a blank draft", async ({ page }) => {
   expect(state.checks).toBe(1);
   await assertUnrun(page, state);
 });
-test("availability and reauthorization control the editor entry and application", async ({
+test("availability off and on keeps SQL history paused, and an application denial also pauses it", async ({
   page,
 }) => {
   const state = await backend(page, { available: false, checkDenied: true });
@@ -386,13 +410,39 @@ test("availability and reauthorization control the editor entry and application"
   state.available = true;
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expand(page);
-  await ask(page);
-  await control(page, "apply").click();
-  await expect(control(page, "panel").getByRole("alert")).toBeVisible();
-  await expect(editor(page).locator(".cm-content")).toHaveText("");
+  await ask(page, "停用前的 SQL 问题");
+  await expect(control(page, "apply")).toBeVisible();
   state.available = false;
+  state.availabilityReason = "organization_disabled";
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect(control(page, "toggle")).toHaveCount(0);
+  const panel = control(page, "panel");
+  await expect(panel.getByRole("status")).toContainText("当前组织已停用 AI 服务。");
+  await expect(panel.getByRole("status")).toContainText("恢复后可开启新对话。");
+  const old = panel.getByRole("article");
+  await expect(old).toContainText("停用前的 SQL 问题");
+  await expect(old).toContainText("已核对两笔已支付订单。");
+  await expect(old).toContainText("历史对话 · 仅供查看");
+  await expect(control(page, "apply")).toHaveCount(0);
+
+  const availableAgain = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/ai/availability")
+  );
+  state.available = true;
+  state.availabilityReason = null;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  expect(await (await availableAgain).json()).toMatchObject({ available: true });
+  await expectPaused(page);
+  expect(state.starts).toBe(1);
+
+  await startNewConversation(page);
+  await ask(page, "手动新开对话后的 SQL 问题");
+  await control(page, "apply").click();
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await expectPaused(page);
+  await expect(old).toContainText("手动新开对话后的 SQL 问题");
+  await expect(old).toContainText("历史对话 · 仅供查看");
+  await expect(editor(page).locator(".cm-content")).toHaveText("");
+  expect(state.opens[1].previousSessionId).toBeUndefined();
   expect(state.checks).toBe(1);
   await assertUnrun(page, state);
 });
@@ -408,7 +458,11 @@ for (const [code, stage, reason] of [
   ["output_limit", "输出处理未完成", "本轮输出超过长度限制"],
   ["response_truncated", "输出处理未完成", "回答已被截断"],
   ["timeout", "模型调用失败", "本轮执行超过允许的时间"],
-  ["upstream_failed", "模型调用阶段中断", "尚未确认具体原因"],
+  ["upstream_failed", "模型调用阶段中断", "本轮在调用模型服务时中断，具体原因尚未确认。"],
+  ["sql_validation_failed", "SQL 校验未通过", "助手生成的 SQL 未通过校验。"],
+  ["sql_read_query_required", "SQL 校验未通过", "助手生成的 SQL 不符合单条只读查询要求。"],
+  ["sql_references_unverified", "SQL 校验未通过", "助手无法核实 SQL 引用的表或字段。"],
+  ["sql_unsupported_shape", "SQL 校验未通过", "助手无法校验这条 SQL 的结构。"],
   ["step_limit", "未完成", "本轮已向模型请求 3 次，达到上限 3 次"],
 ]) {
   test(
@@ -423,6 +477,11 @@ for (const [code, stage, reason] of [
       const alert = control(page, "panel").getByRole("alert");
       await expect(alert.locator("strong")).toHaveText(stage);
       await expect(alert).toContainText(reason);
+      if (code.startsWith("sql_")) {
+        await expect(alert).not.toContainText("请核对建议及校验结果后重试。");
+        await alert.getByText("诊断详情", { exact: true }).click();
+        await expect(alert.getByText("执行编号（用于查询 AI 执行审计）：run-session-1", { exact: true })).toBeVisible();
+      }
     }
   );
 }
@@ -539,12 +598,15 @@ test("a failed metadata tool leaves earlier authorized SQL available", async ({
   await ask(page);
   await expect(control(page, "apply")).toBeVisible();
   state.failedKind = "TOOL";
-  state.failed = { error: "invalid" };
+  state.failed = { error: "upstream_failed" };
   await ask(page, "再查一次字段");
   const panel = control(page, "panel");
   await expect(
     panel.getByRole("article").last().getByRole("alert")
   ).toContainText("工具执行失败");
+  await expect(panel.getByRole("article").last().getByRole("alert")).toContainText(
+    "本轮在执行工具时中断，具体原因尚未确认。"
+  );
   await expect(panel.getByRole("article")).toHaveCount(2);
   await expect(control(page, "apply")).toHaveCount(1);
   await control(page, "apply").click();
@@ -555,7 +617,7 @@ test("a failed metadata tool leaves earlier authorized SQL available", async ({
   await expect(editor(page).locator(".cm-content")).toHaveText(proposal);
   expect(state.closes).toBe(0);
 });
-test("revocation during a progress read clears protected history without offering resume", async ({
+test("revocation during a progress read pauses history and preserves diagnostic identifiers", async ({
   page,
 }) => {
   const state = await backend(page);
@@ -563,21 +625,66 @@ test("revocation during a progress read clears protected history without offerin
   await expand(page);
   await ask(page);
   await expect(control(page, "apply")).toBeVisible();
+  const requestId = "deadbeef00112233445566778899aabb";
   await page.route(
-    "**/fixture-api/ai/conversations/*/executions/*/events?**",
+    "**/session-2/executions/run-session-2/events?**",
     (route) =>
-      route.fulfill({ status: 403, json: { messageKey: "i18n_ai_forbidden" } })
+      route.fulfill({
+        status: 403,
+        headers: { "X-DE-AI-Audit-Request": "1" },
+        json: { messageKey: "i18n_ai_forbidden", requestId },
+      })
   );
   await ask(page, "继续检查字段");
   const panel = control(page, "panel");
-  const alert = panel.getByRole("alert");
-  await expect(alert).toContainText("进度读取中断");
-  await expect(panel.getByRole("article")).toHaveCount(0);
-  await expect.poll(() => state.closes).toBe(2);
-  await expect(panel.getByText("继续读取原执行", { exact: true })).toHaveCount(
-    0
-  );
+  const alert = panel.getByRole("alert").filter({ hasText: "进度读取中断" });
+  await expect(alert).toContainText("无权使用此 AI 功能或配置。");
+  await alert.getByText("诊断详情", { exact: true }).click();
+  await expect(
+    alert.getByText("执行编号（用于查询 AI 执行审计）：run-session-2", { exact: true })
+  ).toBeVisible();
+  await expect(
+    alert.getByText("请求编号（用于查询 AI 调用记录）：" + requestId, { exact: true })
+  ).toBeVisible();
+  const articles = panel.getByRole("article");
+  await expect(articles).toHaveCount(2);
+  await expect(articles.first()).toContainText("已核对两笔已支付订单。");
+  await expect(articles.last()).toContainText("继续检查字段");
+  await expect(panel.getByText("历史对话 · 仅供查看", { exact: true })).toHaveCount(2);
+  await expectPaused(page);
+  await expect(control(page, "apply")).toHaveCount(0);
+  await expect(control(page, "reference")).toHaveCount(0);
+  await expect(control(page, "resume")).toHaveCount(0);
   await expect(editor(page).locator(".cm-content")).toHaveText(initial);
+  expect(state.starts).toBe(2);
+  expect(state.opens).toHaveLength(2);
+
+  await startNewConversation(page);
+  await ask(page, "单独检查字段");
+  await expect(control(page, "apply")).toBeVisible();
+  expect(state.starts).toBe(3);
+  expect(state.opens).toHaveLength(3);
+  expect(state.opens[2].previousSessionId).toBeUndefined();
+});
+test("confirmed session invalidation during a progress read explains why the chat paused", async ({
+  page,
+}) => {
+  const state = await backend(page);
+  await enter(page);
+  await expand(page);
+  await page.route("**/session-1/executions/run-session-1/events?**", (route) =>
+    route.fulfill({
+      status: 403,
+      json: { category: "FORBIDDEN", messageKey: "i18n_ai_session_invalidated" },
+    })
+  );
+  await ask(page, "会话失效前已受理的问题");
+  const panel = control(page, "panel");
+  const alert = panel.getByRole("alert").filter({ hasText: "进度读取中断" });
+  await expect(alert).toContainText("当前 AI 对话已失效，无法继续读取本轮进度。");
+  await expect(panel.getByRole("article")).toContainText("会话失效前已受理的问题");
+  await expectPaused(page);
+  expect(state.starts).toBe(1);
 });
 test("closing the real drawer discards its late result and any old turn", async ({
   page,
@@ -737,16 +844,23 @@ test("closing the SQL draft discards an unsaved execution mode change", async ({
 });
 
 for (const scope of ["user", "workspace", "proxy"]) {
-  test(scope + " invalidates the prior editor activity", async ({ page }) => {
+  test(scope + " change preserves the prior editor activity as read-only", async ({ page }) => {
     const state = await backend(page);
     await enter(page);
     await expand(page);
-    await ask(page);
+    await ask(page, "身份变化前的 SQL 问题");
     await expect(control(page, "apply")).toBeVisible();
     await page.evaluate((scope) => window.aiSwitchUser(scope), scope);
+    await expectPaused(page);
+    const old = control(page, "panel").getByRole("article");
+    await expect(old).toContainText("身份变化前的 SQL 问题");
+    await expect(old).toContainText("已核对两笔已支付订单。");
+    await expect(old).toContainText("历史对话 · 仅供查看");
     await expect(control(page, "apply")).toHaveCount(0);
+    await expect(control(page, "reference")).toHaveCount(0);
     await expect(editor(page).locator(".cm-content")).toHaveText(initial);
     expect(state.checks).toBe(0);
+    expect(state.starts).toBe(1);
   });
 }
 
@@ -780,7 +894,7 @@ test("the author can choose an older basis or start another query with the same 
   ).toHaveCount(0);
 });
 
-test("a revoked source cannot supply history or deliver an older suggestion into the new draft", async ({
+test("a source continuation denied by permissions pauses SQL history until a manual new conversation", async ({
   page,
 }) => {
   const state = await backend(page);
@@ -791,14 +905,23 @@ test("a revoked source cannot supply history or deliver an older suggestion into
   await editor(page).locator(".ds-list").click();
   await page.getByRole("treeitem", { name: "Warehouse B" }).click();
   state.denyHistory = true;
-  await ask(page);
-  await expect.poll(() => state.opens.length).toBe(3);
+  await ask(page, "独立核对当前数据源");
+  await expectPaused(page);
+  const old = control(page, "panel").getByRole("article").first();
+  await expect(old).toContainText("已核对两笔已支付订单。");
+  await expect(old).toContainText("历史对话 · 仅供查看");
+  await expect(control(page, "apply")).toHaveCount(0);
+  expect(state.opens).toHaveLength(2);
+  expect(state.opens[1].previousSessionId).toBe("session-1");
+  expect(state.starts).toBe(1);
+
+  await startNewConversation(page);
+  await ask(page, "独立核对当前数据源");
+  await expect(control(page, "apply")).toHaveCount(1);
+  expect(state.opens).toHaveLength(3);
   expect(state.opens[2]).toMatchObject({ resourceId: "second", sql: initial });
   expect(state.opens[2].previousSessionId).toBeUndefined();
-  await expect(control(page, "apply")).toHaveCount(1);
-  await expect(control(page, "panel").getByRole("alert")).toContainText(
-    "先前对话"
-  );
+  expect(state.starts).toBe(2);
   await assertUnrun(page, state);
 });
 
@@ -812,9 +935,8 @@ test("a natural reference cannot restart on a different datasource after history
   await page.getByRole("treeitem", { name: "Warehouse B" }).click();
   state.denyHistory = true;
   await ask(page, "刚才 orders 的时间字段");
-  await expect.poll(() => state.opens.length).toBe(2);
-  await control(page, "input").fill("新问题");
-  await expect(control(page, "send")).toBeEnabled();
+  await expectPaused(page);
+  expect(state.opens).toHaveLength(2);
   expect(state.starts).toBe(1);
   expect(state.opens[1].previousSessionId).toBe("session-1");
 });
@@ -1088,7 +1210,8 @@ test("system variable catalog follows workspace changes in an open editor", asyn
     ];
     window.aiSwitchUser("workspace");
   });
-  await expand(page);
+  await expectPaused(page);
+  await startNewConversation(page);
   await ask(page, "哪些系统变量可供查询？");
   await expect.poll(() => state.opens.length).toBe(2);
   expect(state.opens[1].systemVariableNames).toContain("新空间变量");
@@ -1190,7 +1313,12 @@ test("disabling AI during a manual preview preserves its table result", async ({
   await expect.poll(() => pending).toBe(true);
   try {
     state.available = false;
+    state.availabilityReason = "disabled";
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const panel = control(page, "panel");
+    await expect(panel.getByRole("status")).toContainText("AI 服务已关闭。");
+    await expect(panel.getByRole("status")).toContainText("恢复后可开启新对话。");
+    await panel.getByRole("button", { name: "新对话", exact: true }).click();
     await expect(control(page, "toggle")).toHaveCount(0);
   } finally {
     release();
@@ -1253,7 +1381,13 @@ test("a late older preview cannot replace the newer result or cross datasource b
   await draft.fill("SELECT 2");
   state.denyHistory = true;
   await ask(page, "刚才为什么报错");
-  await expect.poll(() => state.opens.length).toBe(3);
+  await expectPaused(page);
+  expect(state.opens).toHaveLength(2);
+  expect(state.starts).toBe(1);
+  await startNewConversation(page);
+  await ask(page, "检查当前草稿");
+  await expect(control(page, "apply")).toBeVisible();
+  expect(state.opens).toHaveLength(3);
   for (const open of state.opens.slice(1)) {
     expect(open).toMatchObject({ resourceId: "second", sql: "SELECT 2" });
     expect(open.preview).toBeUndefined();
@@ -1324,6 +1458,54 @@ test("stop during continuation keeps the new idle context for the following ques
   await expect(control(page, "apply")).toHaveCount(2);
   expect(state.opens[2].previousSessionId).toBe("session-2");
   expect(state.starts).toBe(2);
+  expect(state.closes).toBe(0);
+});
+
+test("permission-version conflict during a progress read retries the same execution, while ordinary 409 only fails that turn", async ({
+  page,
+}) => {
+  const state = await backend(page);
+  await enter(page);
+  await expand(page);
+  await ask(page);
+  await expect(control(page, "apply")).toHaveCount(1);
+
+  const cursors = [];
+  await page.route("**/session-2/executions/run-session-2/events?**", (route) => {
+    cursors.push(new URL(route.request().url()).searchParams.get("after"));
+    if (cursors.length === 1)
+      return route.fulfill({
+        status: 409,
+        json: { category: "CONFLICT", messageKey: "i18n_error_conflict" },
+      });
+    return route.fallback();
+  });
+  await ask(page, "继续检查字段");
+  await expect(control(page, "apply")).toHaveCount(2);
+  await expect(control(page, "panel").getByRole("article")).toHaveCount(2);
+  expect(cursors).toEqual(["0", "0"]);
+  expect(state.starts).toBe(2);
+  expect(state.opens).toHaveLength(2);
+  expect(state.closes).toBe(0);
+
+  let conflictReads = 0;
+  await page.route("**/session-3/executions/run-session-3/events?**", (route) => {
+    conflictReads++;
+    return route.fulfill({
+      status: 409,
+      json: { category: "CONFLICT", messageKey: "i18n_ai_conflict" },
+    });
+  });
+  await ask(page, "遇到普通冲突的 SQL 问题");
+  const panel = control(page, "panel");
+  await expect(panel.getByRole("article")).toHaveCount(3);
+  await expect(panel.getByRole("alert")).toContainText("进度读取中断");
+  await expect(panel.getByText(pauseWarning, { exact: true })).toHaveCount(0);
+  await expect(control(page, "apply")).toHaveCount(2);
+  await composer(page).fill("普通冲突后的第四问");
+  await expect(control(page, "send")).toBeEnabled();
+  expect(conflictReads).toBe(1);
+  expect(state.starts).toBe(3);
   expect(state.closes).toBe(0);
 });
 

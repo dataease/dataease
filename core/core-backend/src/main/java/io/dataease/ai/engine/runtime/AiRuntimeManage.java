@@ -162,6 +162,11 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         if (audit != null) audit.recordRequest(executionId, null, null);
     }
 
+    public String recordConversationFailure(String sessionId, String executionId, String failureCode,
+                                            boolean missingConversation) {
+        return audit == null ? null : audit.recordConversationFailure(sessionId, executionId, failureCode, missingConversation);
+    }
+
     public void recordTaskRequest(Long taskId, Long attemptId) {
         if (audit != null) audit.recordRequest(null, taskId.toString(), attemptId == null ? null : attemptId.toString());
     }
@@ -178,6 +183,9 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         long deadline();
         void verifyDelivery();
         default void finishAudit(String status) { if (recovery().audit() != null) recovery().audit().end(status); }
+        default void finishAudit(String status, String cancellationReason, String failureCode) {
+            if (recovery().audit() != null) recovery().audit().end(status, cancellationReason, failureCode);
+        }
         @Override void close();
     }
     public final class Streaming implements StreamHandle {

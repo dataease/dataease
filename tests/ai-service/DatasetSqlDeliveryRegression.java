@@ -2,8 +2,12 @@ package io.dataease.ai;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import io.dataease.ai.engine.conversation.AiConversationManage;
+import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
+import io.dataease.exception.ErrorResponses;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -13,7 +17,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static io.dataease.ai.ToolConversationRegression.*;
@@ -31,10 +37,24 @@ final class DatasetSqlDeliveryRegression {
         var messages = request.path("messages");
         var last = messages.get(messages.size() - 1);
         return switch (mode) {
-            case "sql-delivery-text" -> chunks();
+            case "sql-delivery-text", "sql-delivery-permission-conflict" -> chunks();
             case "sql-delivery-rejected" -> "user".equals(last.path("role").asText())
                     ? call("provider_call_id", "propose_sql", JSON.writeValueAsString(Map.of("sql", DENIED_SQL)))
                     : chunks();
+            case "sql-delivery-terminal-read", "sql-delivery-terminal-references", "sql-delivery-terminal-shape",
+                 "sql-delivery-terminal-generic", "sql-delivery-terminal-other-tool" -> {
+                long corrections = messages.findValuesAsText("role").stream().filter("tool"::equals).count();
+                String callId = "provider_call_id" + corrections;
+                if (mode.equals("sql-delivery-terminal-other-tool"))
+                    yield call(callId, "get_table_fields", JSON.writeValueAsString(Map.of("table", "unchecked_tool_argument" + corrections)));
+                String sql = switch (mode) {
+                    case "sql-delivery-terminal-read" -> DENIED_SQL + corrections;
+                    case "sql-delivery-terminal-references" -> FREE_SQL + corrections;
+                    case "sql-delivery-terminal-shape" -> "SELECT " + "(".repeat(161) + corrections + ")".repeat(161);
+                    default -> "SELECT " + corrections + " FROM WHERE";
+                };
+                yield call(callId, "propose_sql", JSON.writeValueAsString(Map.of("sql", sql)));
+            }
             case "sql-delivery-rename" -> "user".equals(last.path("role").asText())
                     ? call("rename", "propose_sql", JSON.writeValueAsString(Map.of("sql", RENAMED_SQL))) : chunks();
             case "sql-delivery-history" -> "user".equals(last.path("role").asText())
@@ -84,8 +104,208 @@ final class DatasetSqlDeliveryRegression {
         }
     }
 
+    record BeforeModel(CountDownLatch entered, CountDownLatch release, Thread caller, AtomicBoolean rejectRead) {
+        BeforeModel() { this(new CountDownLatch(1), new CountDownLatch(1), Thread.currentThread(), new AtomicBoolean()); }
+
+        boolean deniesCaller() { return rejectRead.get() && caller == Thread.currentThread(); }
+
+        void hold() {
+            entered.countDown();
+            try {
+                if (!release.await(15, TimeUnit.SECONDS)) throw new AssertionError("The SQL test did not release authorization");
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    static void verifyCancellationAudit(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests,
+                                        AtomicReference<BeforeModel> beforeModel, AtomicBoolean resourceAllowed) throws Exception {
+        mode.set("sql-delivery-text");
+        int before = requests.size();
+        String stoppedSessionPath = null;
+        try {
+            for (String action : List.of("stop", "close", "new", "revoke")) {
+                var session = openForAudit(mvc, action);
+                String sessionPath = "/ai/conversations/" + session.path("sessionId").asText();
+                var gate = new BeforeModel();
+                beforeModel.set(gate);
+                try {
+                    String run = start(mvc, session, "查询");
+                    if (!gate.entered().await(5, TimeUnit.SECONDS)) throw new AssertionError("SQL READ did not reach the model worker");
+                    String execution = run.substring(run.lastIndexOf('/') + 1);
+                    var cancellation = switch (action) {
+                        case "stop" -> post(run + "/stop");
+                        case "close" -> delete(sessionPath);
+                        case "new" -> delete(sessionPath).param("userInitiated", "true");
+                        case "revoke" -> get(run + "/events").header(ErrorResponses.CONTRACT, "2");
+                        default -> throw new AssertionError(action);
+                    };
+                    boolean revoke = action.equals("revoke");
+                    gate.rejectRead().set(revoke);
+                    var reply = mvc.perform(cancellation).andReturn().getResponse();
+                    gate.rejectRead().set(false);
+                    String revokeRequestId = revoke ? forbiddenRequestId(reply, "i18n_ai_forbidden") : null;
+                    if (!revoke && reply.getStatus() != 200)
+                        throw new AssertionError("The SQL execution was not cancelled by " + action);
+                    var byExecution = lookup(mvc, execution);
+                    String reason = action.equals("close") || revoke ? "SESSION_INVALIDATED" : "USER_CANCELLED";
+                    var result = byExecution.path(0);
+                    if (byExecution.size() != 1 || !execution.equals(result.path("executionId").asText())
+                            || !"CANCELLED".equals(result.path("status").asText()) || !reason.equals(result.path("cancellationReason").asText())
+                            || result.hasNonNull("startedAt") || result.path("lastSequence").asInt(-1) != 0 || requests.size() != before)
+                        throw new AssertionError("Incorrect audit classification or unexpected model work after " + action + ": " + byExecution);
+                    if (revoke && (!"forbidden".equals(result.path("failureCode").asText()) || !lookup(mvc, revokeRequestId).equals(byExecution)))
+                        throw new AssertionError("A live READ denial must record its original permission failure on the execution");
+                    if (action.equals("stop")) {
+                        stoppedSessionPath = sessionPath;
+                        if (mvc.perform(get(run + "/events")).andReturn().getResponse().getStatus() != 200)
+                            throw new AssertionError("Stopping an execution must keep its events readable");
+                    }
+                    if (action.equals("close") || revoke) {
+                        var deniedRead = mvc.perform(get(run + "/events").header(ErrorResponses.CONTRACT, "2")).andReturn().getResponse();
+                        var byRequest = lookup(mvc, forbiddenRequestId(deniedRead, "i18n_ai_session_invalidated"));
+                        String auditReason = revoke ? "forbidden" : "session_invalidated";
+                        if (!"1".equals(deniedRead.getHeader("X-DE-AI-Audit-Request")) || !lookup(mvc, execution).equals(byRequest)
+                                || !execution.equals(byRequest.path(0).path("executionId").asText())
+                                || !auditReason.equals(byRequest.path(0).path("failureCode").asText()))
+                            throw new AssertionError("The missing session 403 must link the execution and preserve the first audit reason");
+                    }
+                    if (action.equals("close")) {
+                        var wrongPair = mvc.perform(get(stoppedSessionPath + "/executions/" + execution + "/events")
+                                .header(ErrorResponses.CONTRACT, "2")).andReturn().getResponse();
+                        assertUnaccepted(mvc, wrongPair);
+                    }
+                    if (action.equals("new")) {
+                        var deniedRead = mvc.perform(get(run + "/events").header(ErrorResponses.CONTRACT, "2")).andReturn().getResponse();
+                        forbiddenRequestId(deniedRead, "i18n_ai_forbidden");
+                    }
+                } finally {
+                    beforeModel.set(null);
+                    gate.release().countDown();
+                    mvc.perform(delete(sessionPath));
+                }
+            }
+            var refusedSession = openForAudit(mvc, "denied");
+            String sessionPath = "/ai/conversations/" + refusedSession.path("sessionId").asText();
+            try {
+                resourceAllowed.set(false);
+                var deniedStart = mvc.perform(post(sessionPath + "/executions").header(ErrorResponses.CONTRACT, "2")
+                        .contentType(MediaType.APPLICATION_JSON).content(JSON.writeValueAsBytes(Map.of(
+                                "contextVersion", refusedSession.path("contextVersion").asText(), "text", "查询"))))
+                        .andReturn().getResponse();
+                assertUnaccepted(mvc, deniedStart);
+                if (requests.size() != before) throw new AssertionError("A refused SQL submission reached the model");
+            } finally {
+                resourceAllowed.set(true);
+                mvc.perform(delete(sessionPath));
+            }
+        } finally {
+            mode.set("general");
+            requests.clear();
+        }
+        System.out.println("PASS SQL cancellation reasons before model dispatch and diagnostic lookup after a real progress or submission 403");
+    }
+
+    private static JsonNode openForAudit(MockMvc mvc, String action) throws Exception {
+        var reply = mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "sql-audit-" + action, "sql", ""))))
+                .andReturn().getResponse();
+        if (reply.getStatus() != 200) throw new AssertionError("SQL test conversation did not open");
+        return JSON.readTree(reply.getContentAsByteArray());
+    }
+
+    private static String forbiddenRequestId(MockHttpServletResponse response, String messageKey) throws Exception {
+        var error = JSON.readTree(response.getContentAsByteArray());
+        String requestId = error.path("requestId").asText();
+        if (response.getStatus() != 403 || error.path("code").asInt() != 70001 || !messageKey.equals(error.path("messageKey").asText())
+                || !requestId.matches("[0-9a-f]{32}") || !requestId.equals(response.getHeader(ErrorResponses.REQUEST_ID)))
+            throw new AssertionError("Expected a real 403 with one matching request identifier: " + error);
+        return requestId;
+    }
+
+    private static void assertUnaccepted(MockMvc mvc, MockHttpServletResponse reply) throws Exception {
+        String requestId = forbiddenRequestId(reply, "i18n_ai_forbidden");
+        var refused = lookup(mvc, requestId);
+        var evidence = refused.path(0);
+        if (!"1".equals(reply.getHeader("X-DE-AI-Audit-Request")) || refused.size() != 1
+                || !requestId.equals(evidence.path("executionId").asText()) || !"FAILED".equals(evidence.path("status").asText())
+                || !"forbidden".equals(evidence.path("failureCode").asText()) || evidence.hasNonNull("modelId")
+                || evidence.path("lastSequence").asInt(-1) != 0)
+            throw new AssertionError("An unaccepted 403 needs an independent no-model failure record: " + refused);
+    }
+
+    private static JsonNode lookup(MockMvc mvc, String number) throws Exception {
+        var reply = mvc.perform(get("/ai/audit/lookup").param("number", number)).andReturn().getResponse();
+        if (reply.getStatus() != 200) throw new AssertionError("SQL audit lookup failed");
+        return JSON.readTree(reply.getContentAsByteArray());
+    }
+
+    static void verifyPermissionConflict(MockMvc mvc, AiConversationManage conversations, AtomicReference<String> mode,
+                                         List<JsonNode> requests, ThreadLocal<Integer> permissionConflicts,
+                                         CountDownLatch releaseReply, AtomicBoolean resourceAllowed) throws Exception {
+        mode.set("sql-delivery-permission-conflict");
+        var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"scene\":\"dataset-sql\",\"resourceId\":\"11\",\"editorId\":\"sql-delivery-conflict\",\"sql\":\"\"}"))
+                .andReturn().getResponse().getContentAsByteArray());
+        String sessionId = session.path("sessionId").asText();
+        int before = requests.size();
+        try {
+            String run = start(mvc, session, "查询");
+            String executionId = run.substring(run.lastIndexOf('/') + 1);
+            var delivery = subscribe(conversations, sessionId, executionId, "sql-delivery-conflict", 0);
+            var active = CompletableFuture.supplyAsync(() -> {
+                try {
+                    permissionConflicts.set(2);
+                    try {
+                        delivery.read(0, true, () -> true);
+                        throw new AssertionError("Delivery must withhold events while READ authorization is still conflicting");
+                    } catch (DEException failure) {
+                        if (failure.getCategory() != ErrorCategory.CONFLICT || !"i18n_error_conflict".equals(failure.getMessageKey())
+                                || permissionConflicts.get() != 0)
+                            throw new AssertionError("A permission-version conflict must survive one recheck as a conflict", failure);
+                    }
+                    permissionConflicts.set(1);
+                    var page = delivery.read(0, true, () -> true);
+                    if (permissionConflicts.get() != 0) throw new AssertionError("Delivery did not recheck READ permission");
+                    return page;
+                } finally { permissionConflicts.remove(); }
+            }).get(5, TimeUnit.SECONDS);
+            if (!"RUNNING".equals(active.status()) || !executionId.equals(active.executionId()))
+                throw new AssertionError("Delivery must resume the original active SQL execution after a transient conflict");
+
+            releaseReply.countDown();
+            var answer = terminal(mvc, run);
+            if (!"COMPLETED".equals(answer.path("status").asText()) || !sessionId.equals(answer.path("sessionId").asText())
+                    || !executionId.equals(answer.path("executionId").asText()) || requests.size() != before + 1)
+                throw new AssertionError("A permission-version conflict must preserve the session and complete the original model request");
+
+            resourceAllowed.set(false);
+            denied(mvc, run);
+            resourceAllowed.set(true);
+            denied(mvc, run);
+        } finally {
+            releaseReply.countDown();
+            resourceAllowed.set(true);
+            mvc.perform(delete("/ai/conversations/" + sessionId));
+            mode.set("general");
+            requests.clear();
+        }
+        System.out.println("PASS SQL delivery retries a permission-version conflict while keeping the original execution, and revokes on actual READ denial");
+    }
+
+    private static AiConversationManage.Delivery subscribe(AiConversationManage conversations, String sessionId,
+                                                            String executionId, String editor, long after) {
+        var previousRequest = RequestContextHolder.getRequestAttributes();
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest()));
+        try {
+            return conversations.subscribe(sessionId, executionId, editor, 1L, after);
+        } finally { RequestContextHolder.setRequestAttributes(previousRequest); }
+    }
+
     static void verify(MockMvc mvc, AiConversationManage conversations, AtomicReference<String> mode,
                        List<JsonNode> requests) throws Exception {
+        verifyValidationFailures(mvc, mode, requests);
         var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"scene\":\"dataset-sql\",\"resourceId\":\"11\",\"editorId\":\"sql-delivery\",\"sql\":\"\"}"))
                 .andReturn().getResponse().getContentAsByteArray());
@@ -109,14 +329,7 @@ final class DatasetSqlDeliveryRegression {
 
             // A new connection starts from a retained cursor, through the same delivery path as WebSocket replay.
             String execution = rejected.substring(rejected.lastIndexOf('/') + 1);
-            AiConversationManage.Delivery delivery;
-            var previousRequest = RequestContextHolder.getRequestAttributes();
-            RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest()));
-            try {
-                delivery = conversations.subscribe(sessionId, execution, "sql-delivery", 1L, 1L);
-            } finally {
-                RequestContextHolder.setRequestAttributes(previousRequest);
-            }
+            var delivery = subscribe(conversations, sessionId, execution, "sql-delivery", 1L);
             var restored = JSON.valueToTree(CompletableFuture.supplyAsync(() -> delivery.read(1L, true, () -> true))
                     .get(5, TimeUnit.SECONDS));
             safe(restored);
@@ -195,6 +408,59 @@ final class DatasetSqlDeliveryRegression {
         verifyRenamedOutput(mvc, mode);
         requests.clear();
         System.out.println("PASS formal SQL controlled text and locale, rejected steps, reconnect, historical lookup, verified cards and direct delivery of renamed or expanded projections");
+    }
+
+    private static void verifyValidationFailures(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests) throws Exception {
+        record Rejection(String scenario, String toolCode, String failureCode) { }
+        for (var expected : List.of(new Rejection("read", "read_query", "sql_read_query_required"),
+                new Rejection("references", "table_unchecked", "sql_references_unverified"),
+                new Rejection("shape", "unsupported_shape", "sql_unsupported_shape"),
+                new Rejection("generic", "parse", "sql_validation_failed"),
+                new Rejection("other-tool", "table_outside_task", "invalid"))) {
+            var session = openForAudit(mvc, "proposal-" + expected.scenario());
+            int before = requests.size();
+            try {
+                mode.set("sql-delivery-terminal-" + expected.scenario());
+                String run = start(mvc, session, "Show the records in the current data source", Locale.US);
+                String execution = run.substring(run.lastIndexOf('/') + 1);
+                var answer = terminal(mvc, run);
+                safe(answer);
+                var events = answer.path("events");
+                var terminal = events.path(events.size() - 1);
+                var failedTool = events.path(events.size() - 2);
+                var rejected = events.findParents("outcome").stream()
+                        .filter(tool -> "INVALID".equals(tool.path("outcome").asText())).toList();
+                if (!"FAILED".equals(answer.path("status").asText()) || !execution.equals(answer.path("executionId").asText())
+                        || rejected.size() != 2 || rejected.stream().map(tool -> tool.path("result").asText())
+                        .anyMatch(result -> !result.contains("\"code\":\"" + expected.toolCode() + "\""))
+                        || !expected.failureCode().equals(terminal.path("error").asText())
+                        || !expected.failureCode().equals(failedTool.path("error").asText())
+                        || !"FAILED".equals(failedTool.at("/tool/status").asText()) || failedTool.at("/tool/result").isTextual()
+                        || requests.size() - before != 3 || terminal.path("modelRequests").asInt(-1) != 3
+                        || answer.at("/recovery/corrections").asInt(-1) != 2 || !answer.path("suggestions").isEmpty())
+                    throw new AssertionError("Expected a bounded SQL rejection on the original run " + expected + ": " + answer);
+
+                var audit = lookup(mvc, execution);
+                var evidence = audit.path(0);
+                if (audit.size() != 1 || !execution.equals(evidence.path("executionId").asText())
+                        || !"FAILED".equals(evidence.path("status").asText())
+                        || !expected.failureCode().equals(evidence.path("failureCode").asText()))
+                    throw new AssertionError("Expected the original execution to record " + expected.failureCode() + ": " + audit);
+                var stepsResponse = mvc.perform(get("/ai/audit/" + execution + "/entries"))
+                        .andReturn().getResponse();
+                var steps = JSON.readTree(stepsResponse.getContentAsByteArray()).path("items");
+                var refusedTools = steps.findParents("validationFailed").stream()
+                        .filter(step -> step.path("validationFailed").asBoolean()).toList();
+                if (stepsResponse.getStatus() != 200 || steps.size() != 6 || refusedTools.size() != 3
+                        || steps.findValuesAsText("status").stream().anyMatch(status -> !"SUCCEEDED".equals(status))
+                        || refusedTools.stream().anyMatch(step -> !"TOOL".equals(step.path("kind").asText())))
+                    throw new AssertionError("Expected successful calls, three tool-level rejections and a failed execution: " + steps);
+            } finally {
+                mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+                mode.set("general");
+            }
+        }
+        System.out.println("PASS bounded SQL proposal failures and matching audit reasons on the original execution");
     }
 
     private static void verifyExplanation(MockMvc mvc, AtomicReference<String> mode) throws Exception {

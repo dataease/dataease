@@ -1,11 +1,12 @@
 import dayjs from 'dayjs'
-import type { AiAuditSummary, AiAuditTokenUsage } from '@/api/aiAudit'
+import type { AiAuditEntry, AiAuditSummary, AiAuditTokenUsage } from '@/api/aiAudit'
 import { useI18n } from '@/hooks/web/useI18n'
 
 const statusTypes = {
   RUNNING: 'primary',
   COMPLETED: 'success',
   SUCCEEDED: 'success',
+  VALIDATION_FAILED: 'warning',
   FAILED: 'danger',
   CANCELLED: 'info',
   INTERRUPTED: 'warning'
@@ -44,6 +45,8 @@ export function useAuditLabels() {
     status && Object.hasOwn(statusTypes, status)
       ? t(`ai_records.status_${status}`)
       : status ?? missing
+  const stepStatus = ({ kind, status, validationFailed }: AiAuditEntry) =>
+    kind === 'TOOL' && status === 'SUCCEEDED' && validationFailed ? 'VALIDATION_FAILED' : status
   const featureName = (feature: string | null) => {
     switch (feature) {
       case 'dataset-sql':
@@ -52,6 +55,8 @@ export function useAuditLabels() {
         return t('ai_records.feature_calc')
       case 'sql':
         return t('ai_records.feature_sql_demo')
+      case 'assistant-request':
+        return t('ai_records.feature_assistant_request')
       case 'structure-mutex':
         return t('ai_records.feature_structure')
       case 'datasource-semantics':
@@ -78,6 +83,7 @@ export function useAuditLabels() {
     formatTokenUsage,
     statusType,
     statusLabel,
+    stepStatus,
     featureLabel,
     featureName,
     missing

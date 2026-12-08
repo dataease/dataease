@@ -12,6 +12,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.UUID;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -56,13 +57,21 @@ final class EditorConversationRoute {
 
     boolean confirmsLoss(String id, AiAccess.Identity owner, String editor, Boolean expiredHere) {
         var match = ID.matcher(id);
-        if (!match.matches()) return false;
+        if (!match.matches() || !matchesOwner(match, owner)) return false;
         String nonce = match.group(3);
-        if (!match.group(4).equals(hash(nonce, AiAccess.binding(owner)))
-                || editor != null && !match.group(5).equals(hash(nonce, editor))) return false;
+        if (editor != null && !match.group(5).equals(hash(nonce, editor))) return false;
         if (!process.equals(match.group(2))) return true;
         if (expiredHere == null) throw AiErrors.error("execution_route_unavailable");
         return expiredHere;
+    }
+
+    boolean matchesOwner(String id, AiAccess.Identity owner) {
+        var match = ID.matcher(id);
+        return match.matches() && matchesOwner(match, owner);
+    }
+
+    private boolean matchesOwner(Matcher match, AiAccess.Identity owner) {
+        return match.group(4).equals(hash(match.group(3), AiAccess.binding(owner)));
     }
 
     private static String random() {

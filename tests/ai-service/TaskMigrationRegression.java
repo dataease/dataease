@@ -8,6 +8,7 @@ import io.dataease.dao.auto.repo.DeStandaloneVersionRepository;
 import io.dataease.extensions.datasource.utils.SpringContextUtil;
 import io.dataease.listener.InitSqlListener;
 import io.dataease.listener.sql.AiAuditEvidenceInit;
+import io.dataease.listener.sql.AiAuditExecutionMetadataInit;
 import io.dataease.listener.sql.AiTaskDeliveryInit;
 import io.dataease.listener.sql.AiTaskInit;
 import io.dataease.listener.sql.AiTaskSchedulingInit;
@@ -40,6 +41,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class TaskMigrationRegression {
     private static final List<String> AUDIT_EVIDENCE_COLUMNS =
             List.of("tool_name", "recovery_reason", "capture_truncated", "validation_failed");
+    private static final List<String> AUDIT_EXECUTION_METADATA_COLUMNS =
+            List.of("conversation_id", "cancellation_reason", "failure_code");
     public static void main(String[] args) {
         upgrade("2.44");
         upgrade("2.45");
@@ -52,7 +55,7 @@ public final class TaskMigrationRegression {
         upgrade("2.54");
         upgrade("2.55");
         upgrade("2.56");
-        System.out.println("PASS dev-v3 and legacy AI upgrades including audit 2.65/2.66, collision protection, retry and repeat startup");
+        System.out.println("PASS dev-v3 and legacy AI upgrades including audit 2.65–2.67, collision protection, retry and repeat startup");
     }
 
     private static void upgrade(String installedVersion) {
@@ -85,6 +88,7 @@ public final class TaskMigrationRegression {
                 }
             };
             var auditEvidence = new AiAuditEvidenceInit(auditDdl, factory);
+            var auditExecutionMetadata = new AiAuditExecutionMetadataInit(jdbc, factory);
             jdbc.execute("create table de_standalone_version (installed_rank integer primary key, version varchar(50), description varchar(200) not null, type varchar(20) not null, script varchar(1000) not null, checksum integer, installed_by varchar(100) not null, installed_on timestamp not null, execution_time integer not null, success boolean not null)");
             boolean hasLegacyAi = !List.of("2.44", "2.45", "2.46").contains(installedVersion);
             boolean failedMenu = "2.45".equals(installedVersion);
@@ -117,6 +121,7 @@ public final class TaskMigrationRegression {
             repository.afterPropertiesSet();
             beans.registerSingleton("versions", repository.getObject());
             // Register out of order so production startup must sort by migration version.
+            beans.registerSingleton("auditExecutionMetadata", auditExecutionMetadata);
             beans.registerSingleton("auditEvidence", auditEvidence);
             beans.registerSingleton("auditRequest", new io.dataease.listener.sql.AiAuditRequestInit(jdbc, factory, em, manager));
             beans.registerSingleton("auditRecovery", new io.dataease.listener.sql.AiAuditRecoveryInit(jdbc, factory));
@@ -185,7 +190,7 @@ public final class TaskMigrationRegression {
             var expected = new ArrayList<String>();
             expected.add(failedMenu ? "2.44" : installedVersion);
             for (int minor = 45; minor <= 62; minor++) expected.add("2." + minor);
-            expected.addAll(List.of("2.65", "2.66"));
+            expected.addAll(List.of("2.65", "2.66", "2.67"));
             if (hasLegacyAi && (jdbc.queryForObject("select deadline from core_ai_audit_execution where id='legacy-audit'", Long.class) != 301000
                     || jdbc.queryForObject("select retention_days from core_ai_audit_execution where id='legacy-audit'", Integer.class) != 30))
                 throw new AssertionError("startup must apply 2.58 audit recovery after retention settings exist");
@@ -209,7 +214,14 @@ public final class TaskMigrationRegression {
                     || jdbc.queryForObject("select delivery_retention_days from core_ai_setting where id=1", Integer.class) != 7) throw new AssertionError("retention defaults unavailable after ordered startup");
             jdbc.queryForObject("select count(*) from core_ai_audit_retired", Long.class);
             jdbc.queryForObject("select count(*) from core_ai_audit_request", Long.class);
-            if (hasLegacyAi) verifyAuditEvidence(jdbc, partialAuditUpgrade, false);
+            if (hasLegacyAi) {
+                verifyAuditEvidence(jdbc, partialAuditUpgrade, false);
+                var legacy = jdbc.queryForMap("select conversation_id,cancellation_reason,failure_code from core_ai_audit_execution where id='retained-audit'");
+                if (legacy.values().stream().anyMatch(java.util.Objects::nonNull))
+                    throw new AssertionError("The upgrade must preserve unknown legacy execution metadata");
+            }
+            jdbc.update("insert into core_ai_audit_execution(id,status,conversation_id,cancellation_reason,failure_code) "
+                    + "values('cancelled-audit','CANCELLED','editor-conversation','SESSION_INVALIDATED','forbidden')");
             jdbc.queryForObject("select count(delivery_purged_at) from core_ai_task_attempt", Long.class);
             if (jdbc.queryForObject("select max_model_requests from core_ai_setting where id=1", Integer.class) != 12)
                 throw new AssertionError("fresh and upgraded configurations must allow 12 model requests");
@@ -220,6 +232,12 @@ public final class TaskMigrationRegression {
             int installedRecords = jdbc.queryForObject("select count(*) from de_standalone_version", Integer.class);
             listener.run(null);
             new AiModelRequestLimitInit(jdbc, factory).execute();
+            auditExecutionMetadata.execute();
+            var cancelled = jdbc.queryForMap("select conversation_id,cancellation_reason,failure_code from core_ai_audit_execution where id='cancelled-audit'");
+            if (!"editor-conversation".equals(cancelled.get("conversation_id"))
+                    || !"SESSION_INVALIDATED".equals(cancelled.get("cancellation_reason"))
+                    || !"forbidden".equals(cancelled.get("failure_code")))
+                throw new AssertionError("Repeat startup must preserve execution metadata");
             if (hasLegacyAi) {
                 if (partialAuditUpgrade) jdbc.update("update core_ai_audit_entry set validation_failed=false where id=902");
                 auditEvidence.execute();
@@ -232,7 +250,7 @@ public final class TaskMigrationRegression {
                     || jdbc.queryForObject("select count(*) from core_ai_task_attempt where id = 1", Integer.class) != 1) throw new AssertionError("repeat startup must preserve task and migration records");
             if ("2.44".equals(installedVersion)) {
                 // Restore the historical version numbers and remove migration records the old branch cannot have.
-                jdbc.update("delete from de_standalone_version where version in ('2.62','2.65','2.66')");
+                jdbc.update("delete from de_standalone_version where version in ('2.62','2.65','2.66','2.67')");
                 for (int minor = 45; minor <= 61; minor++) {
                     String oldVersion = "2." + (minor - 1);
                     jdbc.update("update de_standalone_version set version=?, script=? where version=?",
@@ -281,6 +299,7 @@ public final class TaskMigrationRegression {
         if (List.of("2.54", "2.55", "2.56").contains(installedVersion)) new io.dataease.listener.sql.AiTaskResourceInit(jdbc, factory, em, manager).execute();
         new io.dataease.listener.sql.AiAuditInit(jdbc, factory, em, manager).execute();
         for (String column : List.of("deadline", "retention_days", "recovered_at")) jdbc.execute("alter table core_ai_audit_execution drop column " + column);
+        for (String column : AUDIT_EXECUTION_METADATA_COLUMNS) jdbc.execute("alter table core_ai_audit_execution drop column " + column);
         for (String column : AUDIT_EVIDENCE_COLUMNS) jdbc.execute("alter table core_ai_audit_entry drop column " + column);
         jdbc.update("insert into core_ai_audit_execution(id,status,started_at) values('legacy-audit','RUNNING',1000)");
         jdbc.update("insert into core_ai_audit_execution(id,status,started_at,finished_at,retention_expires_at,last_sequence) values('retained-audit','COMPLETED',1000,2000,?,2)",
