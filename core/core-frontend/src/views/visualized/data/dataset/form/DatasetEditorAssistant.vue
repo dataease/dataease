@@ -303,18 +303,24 @@ const endSession = (notice?: EndNotice, userInitiated = false) => {
   failure.value = ''
 }
 const newConversation = () => {
+  cancelAvailability()
   endSession(undefined, true)
   if (!available.value) {
     availabilityReason.value = undefined
     expanded.value = false
   }
+  void refresh()
 }
 const pauseConversation = () => {
   if (conversationPaused.value) return
   endSession('conversation_paused')
 }
 const hasConversation = () =>
-  expanded.value || displayedTurns.value.length > 0 || !!input.value || sessions.size > 0
+  expanded.value ||
+  displayedTurns.value.length > 0 ||
+  !!input.value ||
+  sessions.size > 0 ||
+  !!pendingOpening
 const pauseDisplayedConversation = () => {
   if (hasConversation()) pauseConversation()
 }
@@ -420,6 +426,7 @@ onBeforeUnmount(() => {
 })
 
 const accessLost = (error: unknown) => editorSessionFailure(error) === 'denied'
+const scopeChanged = (error: unknown) => error instanceof Error && error.message === 'scope_changed'
 const publicFailureReason = (error: unknown, fallback: string) => {
   if (!isRequestError(error)) return fallback
   const body = error.response?.data
@@ -445,13 +452,12 @@ const publicFailureReason = (error: unknown, fallback: string) => {
 const fail = (error: unknown, turn?: Turn) => {
   if (editorSessionFailure(error) === 'ended') return endSession('session_ended')
   const messageKey = isRequestError(error) && 'messageKey' in error ? error.messageKey : undefined
-  const scopeChanged = error instanceof Error && error.message === 'scope_changed'
   const calcScopeChanged =
     error instanceof Error && !isRequestError(error) && error.message === 'calc_scope_changed'
   const progress = !!turn?.executionId
-  if (accessLost(error) || scopeChanged || calcScopeChanged) pauseConversation()
+  if (accessLost(error) || scopeChanged(error) || calcScopeChanged) pauseConversation()
   let message = turn ? tr('unknown_failure') : tr('failed')
-  if (scopeChanged) message = t('ai_service.failure_scope_changed')
+  if (scopeChanged(error)) message = t('ai_service.failure_scope_changed')
   if (calcScopeChanged) message = tr('calc_scope_changed')
   if (messageKey === 'i18n_ai_calc_sql_manual') message = tr('calc_sql_manual')
   const reason =
@@ -826,13 +832,15 @@ const clarification = (text: string) => {
     return { question, choices }
   }
 }
-const applyPage = (turn: Turn, page: AiConversationEvents) => {
+const checkPageScope = (turn: Turn, page: AiConversationEvents) => {
   if (
     page.sessionId !== turn.session?.sessionId ||
     page.executionId !== turn.executionId ||
     page.contextVersion !== turn.session.contextVersion
   )
     throw new Error('scope_changed')
+}
+const applyPage = (turn: Turn, page: AiConversationEvents) => {
   if (turn.status !== 'FAILED' && turn.issue?.step === 'progress_step') turn.issue = undefined
   turn.attemptId = page.attemptId ?? turn.attemptId
   turn.retryEligible = page.retryEligible
@@ -909,6 +917,7 @@ const poll = async (turn: Turn, read: AbortController) => {
       cursor: () => turn.cursor ?? 0,
       update: page => {
         if (!currentEditor(token)) return
+        checkPageScope(turn, page)
         applyPage(turn, page)
         connection?.receivedEvents(page.sessionId)
       },
@@ -1206,14 +1215,16 @@ const send = async () => {
     turn.executionId = run.executionId
     turn.attemptId = run.attemptId
     turn.deadline = run.deadline
-    if (turn.stopRequested) await stopRun(turn, token)
-    else await poll(turn, read)
+    if (turn.stopRequested) {
+      turn.stopRequested = false
+      await stopRun(turn, token)
+    } else await poll(turn, read)
   } catch (error) {
     if (!current()) return
     if (openingInterrupted.value || (submissionUnknown.value && editorSessionFailure(error)))
       return fail(error)
     awaitingReceipt = undefined
-    if (!turn.executionId && accessLost(error)) turn.unsentInput = original
+    if (!turn.executionId && editorSessionFailure(error)) turn.unsentInput = original
     fail(error, turn)
   } finally {
     if (current() || (token === version && request === read && !turn.executionId)) {
@@ -1351,6 +1362,7 @@ const stopRun = async (turn: Turn, token: number) => {
   try {
     let page = await stopConversationExecution(turn.session!.sessionId, turn.executionId!)
     if (!currentEditor(token)) return
+    checkPageScope(turn, page)
     if (page.status === 'RUNNING') throw new Error('response_invalid')
     const after = turn.cursor ?? 0
     if (page.cursor > after && page.events[0]?.sequence !== after + 1) {
@@ -1361,12 +1373,13 @@ const stopRun = async (turn: Turn, token: number) => {
         new AbortController().signal
       )
       if (!currentEditor(token)) return
+      checkPageScope(turn, page)
     }
     failure.value = ''
     applyPage(turn, page)
   } catch (error) {
     if (currentEditor(token)) {
-      if (editorSessionFailure(error)) fail(error)
+      if (editorSessionFailure(error) || scopeChanged(error)) fail(error)
       else unreachable(turn)
     }
   } finally {
@@ -1401,23 +1414,30 @@ const stop = async () => {
   busy.value = true
   await stopRun(turn, version)
 }
+const suggestionTarget = (turn: Turn) => {
+  const { resourceId, isCross, targetRevision } = props
+  return {
+    resourceId,
+    isCross,
+    unchanged: () =>
+      resourceId === props.resourceId &&
+      isCross === props.isCross &&
+      targetRevision === props.targetRevision &&
+      (!props.calcFieldDraft || turn.calcScope === calcScope(props.calcFieldDraft()))
+  }
+}
 const copySuggestion = async (turn: Turn, result: AiAssistanceResult) => {
   identityChanged()
   if (turn.archived || busy.value || applying.value) return
   const token = version
-  const { resourceId, isCross, targetRevision } = props
+  const target = suggestionTarget(turn)
   applying.value = true
   failure.value = ''
   try {
-    const checked = await checkedSuggestion(turn, result, resourceId, isCross, true)
+    const checked = await checkedSuggestion(turn, result, target.resourceId, target.isCross, true)
     const text = suggestionText(checked)
     if (!currentEditor(token) || !text) return
-    if (
-      resourceId !== props.resourceId ||
-      isCross !== props.isCross ||
-      targetRevision !== props.targetRevision ||
-      (props.calcFieldDraft && turn.calcScope !== calcScope(props.calcFieldDraft()))
-    ) {
+    if (!target.unchanged()) {
       failure.value = tr('stale_draft')
       return
     }
@@ -1444,18 +1464,11 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
     return
   const token = version
   const draft = props.readDraft()
-  const source = props.resourceId
-  const isCross = props.isCross
-  const targetRevision = props.targetRevision
+  const target = suggestionTarget(turn)
   const revision = props.draftRevision
   const historical = !!result.sql && !onCurrentTarget(turn)
   const unchanged = () =>
-    draft === props.readDraft() &&
-    source === props.resourceId &&
-    isCross === props.isCross &&
-    targetRevision === props.targetRevision &&
-    revision === props.draftRevision &&
-    (!props.calcFieldDraft || turn.calcScope === calcScope(props.calcFieldDraft()))
+    draft === props.readDraft() && revision === props.draftRevision && target.unchanged()
   applying.value = true
   failure.value = ''
   try {
@@ -1486,7 +1499,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
       failure.value = tr('stale_draft')
       return
     }
-    const checked = await checkedSuggestion(turn, result, source, isCross)
+    const checked = await checkedSuggestion(turn, result, target.resourceId, target.isCross)
     if (!currentEditor(token)) return
     if (!unchanged()) {
       failure.value = tr('stale_draft')
