@@ -49,7 +49,7 @@ const cascade = ref(false)
 let generation = 0
 const enterprise = computed(() => app.getXpackValid)
 const locked = computed(() => busy.value || confirming.value)
-const showCascade = computed(() => source.value?.children?.some(child => !child.leaf))
+const showCascade = computed(() => source.value?.leaf === false && !!source.value.children?.length)
 const keyword = computed(() => search.value.trim().toLocaleLowerCase())
 const currentFolder = (node: MoveNode) => String(node.id) === String(source.value?.pid)
 const nodeLabel = (node: MoveNode) =>

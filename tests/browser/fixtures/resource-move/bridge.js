@@ -1,4 +1,5 @@
 import messages from '@/locales/zh-CN'
+import { ElMessage } from 'element-plus-secondary'
 
 const params = new URLSearchParams(location.search)
 export const useAppStoreWithOut = () => ({ getXpackValid: params.get('edition') !== 'community' })
@@ -6,7 +7,7 @@ export const useI18n = () => ({
   t: key => key.split('.').reduce((value, part) => value?.[part], messages) ?? key
 })
 export class DataEaseError extends Error {}
-export const presentError = () => undefined
+export const presentError = error => ElMessage.error(error.message)
 
 const folder = (id, pid, name, orgId, children = []) => ({ id, pid, name, orgId, weight: 9, children })
 const sourceId = '90000000000000002'
@@ -18,7 +19,7 @@ export const source = {
     22,
     '待移动目录',
     '7',
-    sourceType === 'empty' || sourceType === 'leaf'
+    sourceType === 'empty' || sourceType === 'leaf' || sourceType === 'hidden'
       ? []
       : [{ ...child, leaf: sourceType === 'leaf-only' }]
   ),
@@ -39,7 +40,11 @@ async function list() {
 export { list as tree, list as queryTreeApi, list as getDatasetTree, list as listDatasources, list as listDataFillingForms }
 
 export async function move(payload) {
-  await fetch('/fixture/move', { method: 'POST', body: JSON.stringify(payload) })
+  const response = await fetch('/fixture/move', { method: 'POST', body: JSON.stringify(payload) })
+  if (!response.ok) {
+    const body = await response.json()
+    throw Object.assign(new DataEaseError(body.msg), body)
+  }
 }
 
 export { move as moveResource, move as moveDatasetTree }

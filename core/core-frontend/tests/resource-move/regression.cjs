@@ -25,6 +25,7 @@ const fixture = community => {
     orgId: '7',
     name: 'source',
     weight: 9,
+    leaf: false,
     children: [
       { id: '11', name: 'nested', weight: 7 },
       { id: '12', name: 'sheet', leaf: true }
@@ -143,13 +144,13 @@ test('refuses stale or unreadable selection, distinguishes explicit null org fro
   assert.equal(state.canOfferMove({ ...folder, orgRoot: true }, true), false)
   assert.equal(state.canOfferMove({ ...folder, weight: 7 }, false), false)
 })
-test('leaf-only subtrees hide cascade and never send it as enabled', async () => {
+test('folders containing only resources can send cascade', async () => {
   const { state, folder, same, all, calls } = fixture(false)
   folder.children = folder.children.filter(n => n.leaf)
   await state.open('dataV', folder, all)
   state.select(same)
   state.cascade.value = true
-  assert.equal(state.showCascade.value, false)
+  assert.equal(state.showCascade.value, true)
   await state.submit()
-  assert.equal(calls[0].payload.cascade, false)
+  assert.equal(calls[0].payload.cascade, true)
 })
