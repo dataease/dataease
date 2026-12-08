@@ -844,6 +844,7 @@ onMounted(() => {
 const tagColor = computed(() => {
   if (
     !customStyle ||
+    !customStyle.background ||
     ['#FFFFFF', 'rgba(255, 255, 255, 1)', 'rgb(255, 255, 255)'].includes(customStyle.background)
   )
     return ''
@@ -851,6 +852,7 @@ const tagColor = computed(() => {
   const hexColor = customStyle.background.startsWith('#')
     ? customStyle.background
     : colorStringToHex(customStyle.background)
+  if (!hexColor) return ''
 
   return colorFunctions
     .mix(new colorTree('ffffff'), new colorTree(hexColor.substr(1)), { value: 20 })
