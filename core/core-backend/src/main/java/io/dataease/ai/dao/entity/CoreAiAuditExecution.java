@@ -90,7 +90,7 @@ public class CoreAiAuditExecution {
     @Comment("Known foreground cancellation cause: USER_CANCELLED or SESSION_INVALIDATED")
     private String cancellationReason;
     @Column(name = "failure_code", length = 64)
-    @Comment("Safe symbolic failure or request diagnostic code")
+    @Comment("Safe symbolic execution failure code")
     private String failureCode;
     @Column(name = "incomplete")
     @Comment("Evidence is partial, degraded or has a capture gap")

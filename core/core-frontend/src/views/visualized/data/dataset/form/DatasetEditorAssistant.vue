@@ -131,7 +131,7 @@ const unavailableNotice = computed(() => {
 const expanded = ref(false)
 const input = ref('')
 const failure = ref('')
-const boundaryIssue = ref<AnswerFailure & { executionId?: string }>()
+const boundaryIssue = ref<AnswerFailure>()
 // Only live turns participate in generation, references and attempt recovery.
 const turns = ref<Turn[]>([])
 const history = ref<Turn[]>([])
@@ -351,12 +351,11 @@ onBeforeUnmount(() => {
 })
 
 const accessLost = (error: unknown) => editorSessionFailure(error) === 'denied'
-const publicFailure = (error: unknown, fallback: string) => {
-  if (!isRequestError(error)) return { reason: fallback, requestId: undefined }
+const publicFailureReason = (error: unknown, fallback: string) => {
+  if (!isRequestError(error)) return fallback
   const body = error.response?.data
   const code = 'messageKey' in error ? error.messageKey?.replace(/^i18n_ai_/, '') : undefined
   const key = aiFailureKey(code || null)
-  let reason = key === 'test_failed' ? fallback : conversationFailureReason(code)
   if (
     'category' in error &&
     error.category &&
@@ -370,13 +369,12 @@ const publicFailure = (error: unknown, fallback: string) => {
     typeof body.msg === 'string' &&
     body.msg === error.message
   )
-    reason = body.msg
-  const id = 'requestId' in error ? error.requestId : undefined
-  const indexed = error.response?.headers?.['x-de-ai-audit-request'] === '1'
-  return { reason, requestId: indexed && id && /^[a-f0-9]{32}$/i.test(id) ? id : undefined }
+    return body.msg
+  return key === 'test_failed' ? fallback : conversationFailureReason(code)
 }
 const fail = (error: unknown, turn?: Turn) => {
   if (editorSessionFailure(error) === 'ended') return endSession('session_ended')
+  const messageKey = isRequestError(error) && 'messageKey' in error ? error.messageKey : undefined
   const scopeChanged = error instanceof Error && error.message === 'scope_changed'
   const calcScopeChanged =
     error instanceof Error && !isRequestError(error) && error.message === 'calc_scope_changed'
@@ -386,21 +384,19 @@ const fail = (error: unknown, turn?: Turn) => {
   if (calcScopeChanged) message = tr('calc_scope_changed')
   if (isRequestError(error) && error.response?.status === 403)
     message = t('ai_service.failure_forbidden')
-  if (
-    isRequestError(error) &&
-    'messageKey' in error &&
-    error.messageKey === 'i18n_ai_calc_sql_manual'
-  )
-    message = tr('calc_sql_manual')
-  const diagnostic = publicFailure(error, message)
+  if (messageKey === 'i18n_ai_calc_sql_manual') message = tr('calc_sql_manual')
+  const reason =
+    turn?.executionId && messageKey === 'i18n_ai_forbidden'
+      ? tr('progress_forbidden')
+      : publicFailureReason(error, message)
   if (turn) {
     const issue: AnswerFailure = {
       step: turn.executionId ? 'progress_step' : 'submission_step',
-      ...diagnostic
+      reason
     }
     if (turns.value.includes(turn)) turn.issue = issue
-    else boundaryIssue.value = { ...issue, executionId: turn.executionId }
-  } else failure.value = diagnostic.reason
+    else boundaryIssue.value = issue
+  } else failure.value = reason
   void refresh()
 }
 // Displayed turn numbers also work as references in a free-text follow-up.
@@ -770,7 +766,10 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
     turn.cursor = event.sequence
     if (event.type === 'FAILED') {
       const tool = turn.process.entries.filter(entry => entry.tool).at(-1)?.tool
-      turn.issue = terminalFailure(event, turn.recovery?.stepKind, tool)
+      turn.issue = {
+        ...terminalFailure(event, turn.recovery?.stepKind, tool),
+        executionId: turn.executionId
+      }
     }
   }
   if (page.metering) turn.metering = page.metering
@@ -787,6 +786,7 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
     if (formula && failedFormula(turn.result)) {
       turn.issue = {
         step: 'validation_step',
+        executionId: turn.executionId,
         reason:
           formula.reason === 'unsupported_formula_function'
             ? formula.function
@@ -800,10 +800,18 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
     if (options) turn.choices = options.choices
   }
   if (page.status === 'CANCELLED' && page.retryEligible) {
-    turn.issue = { step: 'stopped_step', reason: tr('incomplete') }
+    turn.issue = {
+      step: 'stopped_step',
+      reason: tr('incomplete'),
+      executionId: turn.executionId
+    }
   }
   if (page.status === 'FAILED') {
-    turn.issue ??= { step: 'execution_step', reason: tr('unknown_failure') }
+    turn.issue ??= {
+      step: 'execution_step',
+      reason: tr('unknown_failure'),
+      executionId: turn.executionId
+    }
     void refresh()
   }
 }
@@ -1150,10 +1158,7 @@ const retryAnswer = async (source: Turn) => {
   let next: Turn | undefined
   try {
     pendingRetry.value = source
-    if (source.issue) {
-      source.issue.retryMessage = undefined
-      source.issue.retryRequestId = undefined
-    }
+    if (source.issue) source.issue.retryMessage = undefined
     const run = await submitEditorExecution(
       connection,
       subscription =>
@@ -1204,19 +1209,17 @@ const retryAnswer = async (source: Turn) => {
   } catch (error) {
     if (token !== version || read.signal.aborted) return
     if (!next && source.issue) {
-      const diagnostic = publicFailure(error, tr('failed'))
+      const reason = publicFailureReason(error, tr('failed'))
       if (editorSessionFailure(error) === 'ended') return endSession('session_ended')
       if (accessLost(error)) {
         fail(error)
         failure.value = ''
         boundaryIssue.value = {
           step: 'retry_submission_step',
-          reason: diagnostic.reason,
-          retryRequestId: diagnostic.requestId
+          reason
         }
       } else {
-        source.issue.retryMessage = diagnostic.reason
-        source.issue.retryRequestId = diagnostic.requestId
+        source.issue.retryMessage = reason
       }
     } else if (next && !editorSessionFailure(error)) unreachable(next)
     else fail(error, next)
@@ -1560,7 +1563,6 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           v-if="turn.issue"
           :assistant="title()"
           :issue="turn.issue"
-          :execution-id="turn.executionId"
           :can-retry="turn.retryEligible && !!turn.attemptId"
           :disabled="busy || applying || connecting || disconnected"
           :no-formula="
@@ -1589,7 +1591,6 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           v-if="boundaryIssue"
           :assistant="title()"
           :issue="boundaryIssue"
-          :execution-id="boundaryIssue.executionId"
           :disabled="false"
           :no-formula="false"
         />

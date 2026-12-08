@@ -162,9 +162,8 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         if (audit != null) audit.recordRequest(executionId, null, null);
     }
 
-    public String recordConversationFailure(String sessionId, String executionId, String failureCode,
-                                            boolean missingConversation) {
-        return audit == null ? null : audit.recordConversationFailure(sessionId, executionId, failureCode, missingConversation);
+    public boolean wasConversationInvalidated(String sessionId, String executionId) {
+        return audit != null && audit.wasConversationInvalidated(sessionId, executionId);
     }
 
     public void recordTaskRequest(Long taskId, Long attemptId) {

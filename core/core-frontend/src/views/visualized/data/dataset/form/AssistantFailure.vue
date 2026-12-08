@@ -8,7 +8,6 @@ import type { AnswerFailure } from './assistantFailure'
 const props = defineProps<{
   assistant: string
   issue: AnswerFailure
-  executionId?: string
   canRetry?: boolean
   disabled: boolean
   noFormula: boolean
@@ -21,12 +20,10 @@ const action = computed(() => {
   if (props.issue.step === 'validation_step') return tr('check_proposal')
   return ''
 })
-const identifiers = computed(() =>
-  [
-    ['diagnostic_execution', props.executionId],
-    ['diagnostic_request', props.issue.requestId],
-    ['diagnostic_retry_request', props.issue.retryRequestId]
-  ].flatMap(([key, id]) => (id ? [t('ai_conversation.' + key, { id })] : []))
+const executionNumber = computed(() =>
+  props.issue.executionId
+    ? t('ai_conversation.diagnostic_execution', { id: props.issue.executionId })
+    : ''
 )
 const retryReason = computed(() =>
   props.issue.retryMessage
@@ -44,7 +41,7 @@ const copy = async () => {
         props.noFormula && tr('no_formula'),
         action.value,
         retryReason.value,
-        ...identifiers.value
+        executionNumber.value
       ]
         .filter(Boolean)
         .join('\n')
@@ -63,9 +60,9 @@ const copy = async () => {
     <p v-if="noFormula">{{ tr('no_formula') }}</p>
     <p v-if="action">{{ action }}</p>
     <p v-if="retryReason">{{ retryReason }}</p>
-    <details v-if="identifiers.length">
+    <details v-if="executionNumber">
       <summary>{{ tr('diagnostic_details') }}</summary>
-      <small v-for="identifier in identifiers" :key="identifier">{{ identifier }}</small>
+      <small>{{ executionNumber }}</small>
       <el-button text @click="copy">{{ tr('copy_diagnostic') }}</el-button>
     </details>
     <el-button v-if="canRetry" :disabled="disabled" @click="$emit('retry')">{{

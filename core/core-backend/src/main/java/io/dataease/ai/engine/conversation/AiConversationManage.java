@@ -740,7 +740,21 @@ public class AiConversationManage implements AiToolConversationFeature {
                 .filter(event -> !"TEXT".equals(event.type()) && (keepToolEvents || event.tool() == null)).toList());
     }
     public Events events(String id, String execution, long after) {
-        return events(owned(id), execution, after, true);
+        State state;
+        try {
+            state = owned(id);
+        } catch (AiErrors.Failure failure) {
+            if (failure.missingConversation()) {
+                var engine = runtime.getIfAvailable();
+                if (engine != null && engine.wasConversationInvalidated(id, execution)) {
+                    var invalidated = AiErrors.error("session_invalidated");
+                    invalidated.initCause(failure);
+                    throw invalidated;
+                }
+            }
+            throw failure;
+        }
+        return events(state, execution, after, true);
     }
 
     private State ownedEditor(String id, String editor, Long socketActor) {
@@ -1481,15 +1495,6 @@ public class AiConversationManage implements AiToolConversationFeature {
         }
     }
 
-    public String recordRequestFailure(String sessionId, String executionId, RuntimeException failure, boolean progressRead) {
-        var engine = runtime.getIfAvailable();
-        if (engine == null) return null;
-        String code = failure instanceof AiErrors.Failure known ? known.safeCode()
-                : failure instanceof DEException error && error.getCategory() == ErrorCategory.CONFLICT
-                ? "conflict" : "upstream_failed";
-        boolean missingConversation = progressRead && failure instanceof AiErrors.Failure known && known.missingConversation();
-        return engine.recordConversationFailure(sessionId, executionId, code, missingConversation);
-    }
     @Override public void authorize(AiExecutionContext context) {
         State state = sessions.get(context.scope().reference());
         if (state == null || !Objects.equals(context.scope().permissionVersion(), state.view.contextVersion())

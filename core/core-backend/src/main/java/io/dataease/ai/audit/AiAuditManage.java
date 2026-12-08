@@ -496,7 +496,6 @@ public class AiAuditManage {
                     }
                     if (current != null) {
                         if (current.getConversationId() != null) row.setConversationId(current.getConversationId());
-                        if (row.getFailureCode() == null) row.setFailureCode(current.getFailureCode());
                         row.setDeadline(current.getDeadline()); row.setRetentionDays(current.getRetentionDays());
                         row.setRecoveredAt(current.getRecoveredAt());
                         row.setIncomplete(Boolean.TRUE.equals(current.getIncomplete()) || Boolean.TRUE.equals(row.getIncomplete()));
@@ -641,72 +640,27 @@ public class AiAuditManage {
         }
     }
 
-    /** Returns the recorded public reason, or null when the request has no audit record. */
-    public String recordConversationFailure(String sessionId, String executionId, String failureCode,
-                                            boolean missingConversation) {
-        String requestId = AiDiagnosticRequest.currentId();
-        if (requestId == null) return null;
+    /** Uses the retained execution to distinguish a known invalidation from a generic progress denial. */
+    public boolean wasConversationInvalidated(String sessionId, String executionId) {
+        if (sessionId == null || executionId == null || executionId.length() > 100) return false;
         try {
             var identity = access.capture();
-            return tx.execute(status -> {
-                // A failed re-submission can already be linked by the actual accepted attempt.
-                var receipt = em.find(CoreAiAuditRequest.class, requestId);
-                if (receipt != null && receipt.getExecutionId() != null) {
-                    var accepted = em.find(CoreAiAuditExecution.class, receipt.getExecutionId(), jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-                    if (accepted != null && !expired(accepted)) {
-                        if (accepted.getFailureCode() == null) accepted.setFailureCode(failureCode);
-                        return failureCode;
-                    }
-                }
-                if (sessionId != null && executionId != null && executionId.length() <= 100) {
-                    var accepted = em.find(CoreAiAuditExecution.class, executionId, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-                    if (accepted != null && executionId.equals(accepted.getId()) && !expired(accepted)
-                            && sessionId.equals(accepted.getConversationId())
-                            && Objects.equals(identity.actor(), accepted.getActorId())
-                            && Objects.equals(identity.organization(), accepted.getOrganizationId())
-                            && Objects.equals(identity.proxy(), accepted.getProxyOrganizationId())
-                            && Objects.equals(identity.deployment().mode().name(), accepted.getDeploymentMode())) {
-                        persistRequest(requestId, executionId, null, null);
-                        if (missingConversation && "CANCELLED".equals(accepted.getStatus())
-                                && "SESSION_INVALIDATED".equals(accepted.getCancellationReason())) {
-                            if (accepted.getFailureCode() == null) {
-                                accepted.setFailureCode("session_invalidated");
-                            }
-                            return "session_invalidated";
-                        }
-                        if (accepted.getFailureCode() == null) accepted.setFailureCode(failureCode);
-                        return failureCode;
-                    }
-                }
-
-                // The request itself failed. Record its safe reason without attributing it to a guessed execution.
-                var settings = em.find(CoreAiSetting.class, 1L);
-                int retentionDays = settings == null || settings.getAuditRetentionDays() == null ? 30 : settings.getAuditRetentionDays();
-                long now = System.currentTimeMillis();
-                var diagnostic = new CoreAiAuditExecution();
-                diagnostic.setId(requestId);
-                diagnostic.setFeature("assistant-request");
-                diagnostic.setActorId(identity.actor());
-                diagnostic.setOrganizationId(identity.organization());
-                diagnostic.setProxyOrganizationId(identity.proxy());
-                diagnostic.setDeploymentMode(identity.deployment().mode().name());
-                diagnostic.setStartedAt(now);
-                diagnostic.setFinishedAt(now);
-                diagnostic.setStatus("FAILED");
-                diagnostic.setFailureCode(failureCode);
-                diagnostic.setRetentionDays(retentionDays);
-                diagnostic.setRetentionExpiresAt(now + TimeUnit.DAYS.toMillis(retentionDays));
-                diagnostic.setIncomplete(false);
-                diagnostic.setGapCount(0L);
-                diagnostic.setLastSequence(0);
-                em.persist(diagnostic);
-                return failureCode;
-            });
+            return Boolean.TRUE.equals(tx.execute(status -> {
+                var accepted = em.find(CoreAiAuditExecution.class, executionId);
+                return accepted != null && executionId.equals(accepted.getId()) && !expired(accepted)
+                        && "CANCELLED".equals(accepted.getStatus())
+                        && "SESSION_INVALIDATED".equals(accepted.getCancellationReason())
+                        && sessionId.equals(accepted.getConversationId())
+                        && Objects.equals(identity.actor(), accepted.getActorId())
+                        && Objects.equals(identity.organization(), accepted.getOrganizationId())
+                        && Objects.equals(identity.proxy(), accepted.getProxyOrganizationId())
+                        && Objects.equals(identity.deployment().mode().name(), accepted.getDeploymentMode());
+            }));
         } catch (AiErrors.Failure denied) {
-            return null;
+            return false;
         } catch (RuntimeException unavailable) {
-            LOG.warn("AI conversation failure audit unavailable");
-            return null;
+            LOG.warn("AI conversation invalidation lookup unavailable");
+            return false;
         }
     }
 

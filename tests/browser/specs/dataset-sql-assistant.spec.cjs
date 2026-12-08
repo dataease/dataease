@@ -617,7 +617,7 @@ test("a failed metadata tool leaves earlier authorized SQL available", async ({
   await expect(editor(page).locator(".cm-content")).toHaveText(proposal);
   expect(state.closes).toBe(0);
 });
-test("revocation during a progress read pauses history and preserves diagnostic identifiers", async ({
+test("revocation during a progress read pauses history and shows the public reason without identifiers", async ({
   page,
 }) => {
   const state = await backend(page);
@@ -638,14 +638,10 @@ test("revocation during a progress read pauses history and preserves diagnostic 
   await ask(page, "继续检查字段");
   const panel = control(page, "panel");
   const alert = panel.getByRole("alert").filter({ hasText: "进度读取中断" });
-  await expect(alert).toContainText("无权使用此 AI 功能或配置。");
-  await alert.getByText("诊断详情", { exact: true }).click();
-  await expect(
-    alert.getByText("执行编号（用于查询 AI 执行审计）：run-session-2", { exact: true })
-  ).toBeVisible();
-  await expect(
-    alert.getByText("请求编号（用于查询 AI 调用记录）：" + requestId, { exact: true })
-  ).toBeVisible();
+  await expect(alert).toContainText("当前权限不足，无法继续查看本轮回答。");
+  await expect(alert.getByText("诊断详情", { exact: true })).toHaveCount(0);
+  await expect(alert).not.toContainText("run-session-2");
+  await expect(alert).not.toContainText(requestId);
   const articles = panel.getByRole("article");
   await expect(articles).toHaveCount(2);
   await expect(articles.first()).toContainText("已核对两笔已支付订单。");

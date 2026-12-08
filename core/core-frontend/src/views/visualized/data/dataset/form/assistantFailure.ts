@@ -20,10 +20,9 @@ export interface AnswerFailure {
     | 'retry_submission_step'
     | 'stopped_step'
   reason: string
-  requestId?: string
+  executionId?: string
   tool?: string
   retryMessage?: string
-  retryRequestId?: string
 }
 
 const failureSteps: Partial<Record<string, AnswerFailure['step']>> = {
