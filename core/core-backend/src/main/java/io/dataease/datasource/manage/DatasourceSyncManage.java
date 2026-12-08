@@ -136,12 +136,15 @@ public class DatasourceSyncManage {
                 if (updateType.equals(DatasourceServer.UpdateType.all_scope)) {
                     createEngineTable(TableUtils.tmpName(datasourceRequest.getTable()), tableFields);
                 }
-                extractExcelData(datasourceRequest, updateType, tableFields);
+                int rows = extractExcelData(datasourceRequest, updateType, tableFields);
                 if (updateType.equals(DatasourceServer.UpdateType.all_scope)) {
                     replaceTable(datasourceRequest.getTable());
                 }
                 datasetTableTaskLog.setInfo(datasetTableTaskLog.getInfo() + "/n End to sync datatable: " + datasourceRequest.getTable());
                 datasetTableTaskLog.setTaskStatus(TaskStatus.Completed.toString());
+                datasetTableTaskLog.setInsertedRows(rows);
+                datasetTableTaskLog.setUpdatedRows(0);
+                datasetTableTaskLog.setSkippedRows(0);
             } catch (Exception e) {
                 try {
                     if (updateType.equals(DatasourceServer.UpdateType.all_scope)) {
@@ -165,7 +168,7 @@ public class DatasourceSyncManage {
 
 
     public ExcelAppendBatchResult appendUploadedExcel(CoreDatasource coreDatasource, ExcelFileData fileData,
-                                                      ExcelAppendConfirmRequest request, boolean dryRun) throws Exception {
+                                                      ExcelAppendConfirmRequest request, String triggerType, boolean dryRun) throws Exception {
         if (!dryRun && coreDatasourceRepository.tryMarkUnderExecution(coreDatasource.getId()) != 1) {
             throw new IllegalStateException("datasource is busy");
         }
@@ -356,7 +359,7 @@ public class DatasourceSyncManage {
                     sheetResults.add(result);
                     mergeAppendFailure(coreDatasource.getId(), result.getSheetName(), result);
                     CoreDatasourceTaskLog log = datasourceTaskServer.initTaskLog(coreDatasource.getId(), null,
-                            result.getSheetName(), MANUAL.toString());
+                            result.getSheetName(), triggerType);
                     log.setTaskStatus(TaskStatus.Error.toString());
                     log.setInfo("append uploaded excel failed: " + errors.size() + " rows invalid");
                     log.setFileFingerprint(fileFingerprint);
@@ -390,7 +393,7 @@ public class DatasourceSyncManage {
                 if (!dryRun) {
                     resolveAppendNotifications(coreDatasource.getId(), result.getSheetName());
                     CoreDatasourceTaskLog log = datasourceTaskServer.initTaskLog(coreDatasource.getId(), null,
-                            target.getTableName(), MANUAL.toString());
+                            target.getTableName(), triggerType);
                     log.setTaskStatus(TaskStatus.Completed.toString());
                     log.setInfo("append uploaded excel: read=" + readRows + ", blank=" + blankRows
                             + ", inserted=" + inserted + ", updated=" + updated + ", skipped=" + skipped);
@@ -410,7 +413,7 @@ public class DatasourceSyncManage {
                 result.setErrors(List.of(error));
                 mergeAppendFailure(coreDatasource.getId(), result.getSheetName(), result);
                 CoreDatasourceTaskLog log = datasourceTaskServer.initTaskLog(coreDatasource.getId(), null,
-                        result.getSheetName(), MANUAL.toString());
+                        result.getSheetName(), triggerType);
                 log.setTaskStatus(TaskStatus.Error.toString());
                 log.setInfo("append uploaded excel failed: " + e.getMessage());
                 log.setFileFingerprint(fileFingerprint);
@@ -560,6 +563,7 @@ public class DatasourceSyncManage {
             LogUtil.error("Can not find datasource: " + datasourceId);
             return;
         }
+        coreDatasource.setConfiguration((String) io.dataease.utils.EncryptUtils.aesDecrypt(coreDatasource.getConfiguration()));
         CoreDatasourceTask coreDatasourceTask = datasourceTaskServer.selectById(taskId);
         if (coreDatasourceTask == null) {
             return;
@@ -581,8 +585,9 @@ public class DatasourceSyncManage {
             }
             if (coreDatasource.getType().equalsIgnoreCase("ExcelRemote")) {
                 ExcelConfiguration config = JsonUtil.parseObject(coreDatasource.getConfiguration(), ExcelConfiguration.class);
-                if (config != null && StringUtils.isNotBlank(config.getExcelAppendRule())) {
-                    appendRemoteExcelScheduled(taskId, coreDatasource, config, coreDatasourceTask.getSyncRate());
+                if (DatasourceServer.UpdateType.add_scope.equals(updateType)
+                        && config != null && StringUtils.isNotBlank(config.getExcelAppendRule())) {
+                    appendRemoteExcelScheduled(taskId, coreDatasource, config, coreDatasourceTask.getSyncRate(), true);
                 } else {
                     extractedExcelData(taskId, coreDatasource, updateType, coreDatasourceTask.getSyncRate());
                 }
@@ -599,6 +604,11 @@ public class DatasourceSyncManage {
 
     public void appendRemoteExcelScheduled(Long taskId, CoreDatasource coreDatasource,
                                            ExcelConfiguration config, String scheduleType) throws Exception {
+        appendRemoteExcelScheduled(taskId, coreDatasource, config, scheduleType, false);
+    }
+
+    public void appendRemoteExcelScheduled(Long taskId, CoreDatasource coreDatasource,
+                                           ExcelConfiguration config, String scheduleType, boolean force) throws Exception {
         RemoteExcelRequest remoteExcelRequest = new RemoteExcelRequest();
         remoteExcelRequest.setUrl(config.getUrl());
         remoteExcelRequest.setUserName(config.getUserName());
@@ -614,7 +624,8 @@ public class DatasourceSyncManage {
         confirmRequest.setDatasourceId(coreDatasource.getId());
         confirmRequest.setDedupRule(rule.getDedupRule());
         confirmRequest.setSheets(rule.getSheets());
-        appendUploadedExcel(coreDatasource, fileData, confirmRequest, false);
+        confirmRequest.setForce(force);
+        appendUploadedExcel(coreDatasource, fileData, confirmRequest, scheduleType, false);
     }
 
     public void extractedData(Long taskId, CoreDatasource coreDatasource, DatasourceServer.UpdateType updateType, String scheduleType) {
@@ -631,12 +642,15 @@ public class DatasourceSyncManage {
                 if (updateType.equals(DatasourceServer.UpdateType.all_scope)) {
                     createEngineTable(TableUtils.tmpName(datasourceRequest.getTable()), tableFields);
                 }
-                extractApiData(datasourceRequest, updateType, tableFields);
+                int[] counts = extractApiData(datasourceRequest, updateType, tableFields);
                 if (updateType.equals(DatasourceServer.UpdateType.all_scope)) {
                     replaceTable(datasourceRequest.getTable());
                 }
                 datasetTableTaskLog.setInfo(datasetTableTaskLog.getInfo() + "/n End to sync datatable: " + datasourceRequest.getTable());
                 datasetTableTaskLog.setTaskStatus(TaskStatus.Completed.toString());
+                datasetTableTaskLog.setInsertedRows(counts[0]);
+                datasetTableTaskLog.setUpdatedRows(counts[1]);
+                datasetTableTaskLog.setSkippedRows(0);
                 datasetTableTaskLog.setEndTime(System.currentTimeMillis());
             } catch (Exception e) {
                 try {
@@ -669,12 +683,15 @@ public class DatasourceSyncManage {
                 if (updateType.equals(DatasourceServer.UpdateType.all_scope)) {
                     createEngineTable(TableUtils.tmpName(datasourceRequest.getTable()), tableFields);
                 }
-                extractExcelData(datasourceRequest, updateType, tableFields);
+                int rows = extractExcelData(datasourceRequest, updateType, tableFields);
                 if (updateType.equals(DatasourceServer.UpdateType.all_scope)) {
                     replaceTable(datasourceRequest.getTable());
                 }
                 datasetTableTaskLog.setInfo(datasetTableTaskLog.getInfo() + "/n End to sync datatable: " + datasourceRequest.getTable());
                 datasetTableTaskLog.setTaskStatus(TaskStatus.Completed.toString());
+                datasetTableTaskLog.setInsertedRows(rows);
+                datasetTableTaskLog.setUpdatedRows(0);
+                datasetTableTaskLog.setSkippedRows(0);
                 datasetTableTaskLog.setEndTime(System.currentTimeMillis());
             } catch (Exception e) {
                 try {
@@ -716,12 +733,15 @@ public class DatasourceSyncManage {
                     if (updateType.equals(DatasourceServer.UpdateType.all_scope)) {
                         createEngineTable(TableUtils.tmpName(datasourceRequest.getTable()), tableFields);
                     }
-                    extractApiData(datasourceRequest, updateType, tableFields);
+                    int[] counts = extractApiData(datasourceRequest, updateType, tableFields);
                     if (updateType.equals(DatasourceServer.UpdateType.all_scope)) {
                         replaceTable(datasourceRequest.getTable());
                     }
                     datasetTableTaskLog.setInfo(datasetTableTaskLog.getInfo() + "/n End to sync datatable: " + datasourceRequest.getTable());
                     datasetTableTaskLog.setTaskStatus(TaskStatus.Completed.name());
+                    datasetTableTaskLog.setInsertedRows(counts[0]);
+                    datasetTableTaskLog.setUpdatedRows(counts[1]);
+                    datasetTableTaskLog.setSkippedRows(0);
                     datasetTableTaskLog.setEndTime(System.currentTimeMillis());
                 } catch (Exception e) {
                     try {
@@ -740,7 +760,7 @@ public class DatasourceSyncManage {
         }
     }
 
-    private void extractApiData(DatasourceRequest request, DatasourceServer.UpdateType extractType, List<TableField> tableFields) throws Exception {
+    private int[] extractApiData(DatasourceRequest request, DatasourceServer.UpdateType extractType, List<TableField> tableFields) throws Exception {
         Map<String, Object> result = (Map<String, Object>) datasourceInvokeManage.invokeMethod(request.getDatasource().getType(), "fetchApiResultField", DatasourceRequest.class, request);
         List<String[]> dataList = (List<String[]>) result.get("dataList");
         CoreDeEngine engine = engineConfigManage.info();
@@ -750,9 +770,42 @@ public class DatasourceSyncManage {
         BeanUtils.copyBean(coreDatasource, engine);
         datasourceRequest.setDatasource(coreDatasource);
         EngineProvider engineProvider = ProviderUtil.getEngineProvider(engine.getType());
+
+        int inserted = 0;
+        int updated = 0;
+        List<String> primaryKeys = tableFields.stream()
+                .filter(TableField::isPrimaryKey)
+                .map(TableField::getName)
+                .toList();
+        if (DatasourceServer.UpdateType.add_scope.equals(extractType) && !primaryKeys.isEmpty()) {
+            try {
+                DatasourceDTO engineDs = new DatasourceDTO();
+                BeanUtils.copyBean(engineDs, engine);
+                DatasourceRequest engineRequest = new DatasourceRequest();
+                engineRequest.setDatasource(engineDs);
+                engineRequest.setTable(request.getTable());
+                Set<String> existingKeys = loadExistingKeys(provider, engineRequest, request.getTable(), primaryKeys);
+                for (String[] row : dataList) {
+                    String key = buildApiRowKey(row, tableFields, primaryKeys);
+                    if (existingKeys.contains(key)) {
+                        updated++;
+                    } else {
+                        inserted++;
+                        existingKeys.add(key);
+                    }
+                }
+            } catch (Exception e) {
+                LogUtil.warn("count api inserted/updated failed, fallback to inserted count: " + e.getMessage());
+                inserted = dataList.size();
+                updated = 0;
+            }
+        } else {
+            inserted = dataList.size();
+        }
+
         if (engine.getType().equalsIgnoreCase("StarRocks")) {
             ((StarRocksEngineProvider) engineProvider).streamLoadInsert(request.getTable(), extractType, dataList, tableFields, engine);
-            return;
+            return new int[]{inserted, updated};
         }
         int pageNumber = 1000; //一次插入 1000条
         if (engine.getType().equalsIgnoreCase(DatasourceConfiguration.DatasourceType.oracle.name())) {
@@ -768,9 +821,26 @@ public class DatasourceSyncManage {
             datasourceRequest.setQuery(engineProvider.insertSql(DatasourceConfiguration.DatasourceType.API.name(), request.getTable(), extractType, dataList, page, pageNumber, tableFields, engine));
             provider.execDDL(datasourceRequest);
         }
+        return new int[]{inserted, updated};
     }
 
-    private void extractExcelData(DatasourceRequest request, DatasourceServer.UpdateType extractType, List<TableField> tableFields) throws Exception {
+    private String buildApiRowKey(String[] row, List<TableField> tableFields, List<String> primaryKeys) {
+        StringJoiner key = new StringJoiner("\u0000");
+        for (String primaryKey : primaryKeys) {
+            int index = -1;
+            for (int i = 0; i < tableFields.size(); i++) {
+                if (tableFields.get(i).getName().equals(primaryKey)) {
+                    index = i;
+                    break;
+                }
+            }
+            String value = index >= 0 && index < row.length ? row[index] : "";
+            key.add(value == null ? "" : value);
+        }
+        return key.toString();
+    }
+
+    private int extractExcelData(DatasourceRequest request, DatasourceServer.UpdateType extractType, List<TableField> tableFields) throws Exception {
         CoreDeEngine engine = engineConfigManage.info();
         Provider provider = ProviderFactory.getProvider(engine.getType());
         DatasourceRequest datasourceRequest = new DatasourceRequest();
@@ -781,8 +851,10 @@ public class DatasourceSyncManage {
         boolean starRocks = engine.getType().equalsIgnoreCase("StarRocks");
         final int pageNumber = engine.getType().equalsIgnoreCase(DatasourceConfiguration.DatasourceType.oracle.name()) ? 1 : 1000;
         final List<Integer> includeColumnIndexes = buildSelectedColumnIndexes(tableFields);
+        java.util.concurrent.atomic.AtomicInteger rows = new java.util.concurrent.atomic.AtomicInteger();
         ExcelUtils excelUtils = new ExcelUtils();
         excelUtils.consumeDataByBatch(request, tableFields.size(), pageNumber, includeColumnIndexes, batch -> {
+            rows.addAndGet(batch.size());
             if (starRocks) {
                 ((StarRocksEngineProvider) engineProvider).streamLoadInsert(request.getTable(), extractType, batch, tableFields, engine);
                 return;
@@ -791,6 +863,7 @@ public class DatasourceSyncManage {
             LogUtil.debug(datasourceRequest.getQuery());
             provider.execDDL(datasourceRequest);
         });
+        return rows.get();
     }
 
     private List<Integer> buildSelectedColumnIndexes(List<TableField> tableFields) {

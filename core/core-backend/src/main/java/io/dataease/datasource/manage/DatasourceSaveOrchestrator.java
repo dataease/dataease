@@ -263,9 +263,11 @@ public class DatasourceSaveOrchestrator {
     /** Wait for the edit transaction, releasing the execution lock before the worker reads or extracts data. */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public boolean awaitCommittedEdit(Long datasourceId, Long executionId) {
+        // No execution record means the schedule was published independently of an edit transaction,
+        // so there is nothing to wait for; only block while the pending edit record still exists.
         return executionRepository.lockScheduledEdit(executionId, datasourceId)
                 .map(state -> STATUS_SUCCESS.equals(state.getStatus()) && "CONFIRM".equals(state.getStep()))
-                .orElse(false);
+                .orElse(true);
     }
 
     /** Run from the caller after the transaction proxy has returned and released its connection. */

@@ -308,12 +308,18 @@ const next = () => {
 }
 
 const complete = (params, successCb, finallyCb) => {
+  dsLoading.value = true
   const onSuccess = () => {
     pid.value = params?.pid
     successCb?.()
+    emits('refresh')
   }
-  excel?.value?.saveExcelDs(params, onSuccess, finallyCb)
-  excelRemote?.value?.saveExcelDs(params, onSuccess, finallyCb)
+  const onFinally = () => {
+    dsLoading.value = false
+    finallyCb?.()
+  }
+  excel?.value?.saveExcelDs(params, onSuccess, onFinally)
+  excelRemote?.value?.saveExcelDs(params, onSuccess, onFinally)
   return
 }
 
@@ -443,7 +449,7 @@ const doValidateDs = request => {
   dsLoading.value = true
   if (currentDsType.value === 'ExcelRemote') {
     excelRemote.value
-      .validateAppendRuleData()
+      .validateRemoteExcel()
       .then(ok => {
         remoteValidated.value = ok
       })
@@ -719,6 +725,9 @@ const init = (nodeInfo: Form | Param, id?: string, res?: object, supportSetKey: 
   editDs.value = !!nodeInfo
   showFinishPage.value = false
   remoteValidated.value = false
+  nextTick(() => {
+    excelRemote.value?.resetAppendValidate?.()
+  })
 
   if (!!nodeInfo) {
     if (nodeInfo.type.startsWith('Excel')) {
@@ -995,7 +1004,7 @@ defineExpose({
         </div>
       </div>
       <div class="editor-footer">
-        <span v-if="currentDsType === 'ExcelRemote' && activeApiStep === 2" class="footer-note">
+        <span v-if="currentDsType === 'ExcelRemote'" class="footer-note">
           {{
             remoteValidated
               ? t('data_source.append_validated_hint')

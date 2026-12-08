@@ -82,7 +82,8 @@ public class ScheduleManager {
             triggerBuilder.withIdentity(triggerKey);
             triggerBuilder.usingJobData(triggerData);
 
-            Date nTimeByCron = getNTimeByCron(cron, startTime);
+            Date effectiveStart = startTime == null || startTime.getTime() <= 0 ? new Date() : startTime;
+            Date nTimeByCron = getNTimeByCron(cron, effectiveStart);
             triggerBuilder.startAt(nTimeByCron);
 
             if (endTime != null) {
@@ -132,7 +133,11 @@ public class ScheduleManager {
             triggerBuilder.withIdentity(triggerKey);
             triggerBuilder.usingJobData(triggerData);
 
-            triggerBuilder.startAt(date).startNow();
+            if (date != null && date.after(new Date())) {
+                triggerBuilder.startAt(date);
+            } else {
+                triggerBuilder.startNow();
+            }
             Trigger trigger = triggerBuilder.build();
 
             scheduler.scheduleJob(jobDetail, trigger);
@@ -176,7 +181,8 @@ public class ScheduleManager {
             triggerBuilder.withIdentity(triggerKey);// 触发器名,触发器组
             triggerBuilder.usingJobData(triggerData);
 
-            Date nTimeByCron = getNTimeByCron(cron, startTime);
+            Date effectiveStart = startTime == null || startTime.getTime() <= 0 ? new Date() : startTime;
+            Date nTimeByCron = getNTimeByCron(cron, effectiveStart);
             triggerBuilder.startAt(nTimeByCron);
 
             if (endTime != null) {
@@ -194,6 +200,10 @@ public class ScheduleManager {
             Trigger trigger = triggerBuilder.build();// 创建Trigger对象
 
             scheduler.rescheduleJob(triggerKey, trigger);// 修改一个任务的触发时间
+            Trigger.TriggerState state = scheduler.getTriggerState(triggerKey);
+            if (state == Trigger.TriggerState.PAUSED) {
+                scheduler.resumeTrigger(triggerKey);
+            }
         } catch (Exception e) {
             DEException.throwException(e);
         }

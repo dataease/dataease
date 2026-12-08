@@ -404,6 +404,9 @@ const recordTriggerText = triggerType => {
   if (nodeInfo.type === 'Excel') {
     return t('data_source.local_upload')
   }
+  if (nodeInfo.type === 'ExcelRemote' && triggerType === 'MANUAL') {
+    return t('datasource.execute_once')
+  }
   switch (triggerType) {
     case 'CRON':
       return t('datasource.cron_config')
@@ -754,7 +757,7 @@ const updateRemoteExcelDs = () => {
     return
   }
   syncRemoteExcelDsLoading.value = true
-  syncApiDs({ datasourceId: nodeInfo.id })
+  syncApiDs({ datasourceId: nodeInfo.id, force: true })
     .then(() => {
       ElMessage.success(t('datasource.req_completed'))
       if (showRecord.value) {
@@ -1080,6 +1083,9 @@ const handleClick = (tabName: TabPaneName) => {
 }
 const refresh = () => {
   listDs()
+  if (nodeInfo.id) {
+    handleNodeClick({ ...nodeInfo, leaf: true })
+  }
 }
 
 let fileList = null
@@ -2199,6 +2205,11 @@ const getMenuList = (val: boolean, data?: any) => {
               <template v-if="nodeInfo.type === 'Excel'">
                 {{ t('data_source.local_upload') }}
               </template>
+              <template
+                v-else-if="nodeInfo.type === 'ExcelRemote' && scope.row.triggerType === 'MANUAL'"
+              >
+                {{ t('datasource.execute_once') }}
+              </template>
               <template v-else>
                 <template v-if="scope.row.triggerType === 'CRON'">
                   {{ t('datasource.cron_config') }}
@@ -2228,12 +2239,7 @@ const getMenuList = (val: boolean, data?: any) => {
         </el-table-column>
         <el-table-column :label="t('data_source.append_add_skip')">
           <template #default="scope">
-            <span v-if="nodeInfo.type === 'Excel'">
-              {{ scope.row.insertedRows ?? 0 }} / {{ scope.row.updatedRows ?? 0 }}
-            </span>
-            <span v-else>
-              {{ scope.row.insertedRows ?? 0 }} / {{ scope.row.skippedRows ?? 0 }}
-            </span>
+            <span> {{ scope.row.insertedRows ?? 0 }} / {{ scope.row.updatedRows ?? 0 }} </span>
           </template>
         </el-table-column>
         <el-table-column prop="taskStatus" :label="t('data_source.update_result')">

@@ -1005,11 +1005,19 @@ public class DatasourceServer implements DatasourceApi {
         Long datasourceId = Long.valueOf(req.get("datasourceId"));
         CoreDatasourceTask coreDatasourceTask = datasourceTaskServer.selectByDSId(datasourceId);
         CoreDatasource coreDatasource = dataSourceManage.getCoreDatasource(datasourceId);
+        String updateTypeStr = StringUtils.defaultIfBlank(coreDatasourceTask.getUpdateType(),
+                DatasourceServer.UpdateType.add_scope.name());
+        DatasourceServer.UpdateType updateType = DatasourceServer.UpdateType.valueOf(updateTypeStr);
+        boolean force = Boolean.parseBoolean(req.get("force"));
         if (coreDatasource.getType().equalsIgnoreCase("ExcelRemote")) {
-            DatasourceServer.UpdateType updateType = DatasourceServer.UpdateType.valueOf(coreDatasourceTask.getUpdateType());
-            datasourceSyncManage.extractedExcelData(null, coreDatasource, updateType, MANUAL.toString());
+            ExcelConfiguration config = JsonUtil.parseObject(coreDatasource.getConfiguration(), ExcelConfiguration.class);
+            if (DatasourceServer.UpdateType.add_scope.equals(updateType)
+                    && config != null && StringUtils.isNotBlank(config.getExcelAppendRule())) {
+                datasourceSyncManage.appendRemoteExcelScheduled(null, coreDatasource, config, MANUAL.toString(), force);
+            } else {
+                datasourceSyncManage.extractedExcelData(null, coreDatasource, updateType, MANUAL.toString());
+            }
         } else {
-            DatasourceServer.UpdateType updateType = DatasourceServer.UpdateType.valueOf(coreDatasourceTask.getUpdateType());
             datasourceSyncManage.extractedData(null, coreDatasource, updateType, MANUAL.toString());
         }
 
@@ -1195,7 +1203,11 @@ public class DatasourceServer implements DatasourceApi {
                     .filter(s -> normalizeExcelField(s).equals(normalizeExcelField(target)))
                     .findFirst().orElse(null);
             if (source == null) {
-                source = confirmedByTarget.get(target);
+                String confirmed = confirmedByTarget.get(target);
+                if (confirmed != null && sourceColumns.stream()
+                        .anyMatch(s -> normalizeExcelField(s).equals(normalizeExcelField(confirmed)))) {
+                    source = confirmed;
+                }
             }
             if (source == null) {
                 missingFields.add(target);
@@ -1258,7 +1270,7 @@ public class DatasourceServer implements DatasourceApi {
                 String fileKey = request.getFileKey();
                 String fileName = StringUtils.substringAfterLast(fileKey.replace('\\', '/'), '/');
                 ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName);
-                datasourceSyncManage.appendUploadedExcel(ds, fileData, request, false);
+                datasourceSyncManage.appendUploadedExcel(ds, fileData, request, MANUAL.toString(), false);
             } catch (IllegalStateException e) {
                 LogUtil.error("async append failed: " + e.getMessage(), e);
             } catch (Exception e) {
@@ -1286,7 +1298,7 @@ public class DatasourceServer implements DatasourceApi {
         String fileName = StringUtils.substringAfterLast(fileKey.replace('\\', '/'), '/');
         ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName);
         try {
-            return datasourceSyncManage.appendUploadedExcel(ds, fileData, request, true);
+            return datasourceSyncManage.appendUploadedExcel(ds, fileData, request, MANUAL.toString(), true);
         } catch (IllegalStateException e) {
             throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT, e.getMessage());
         } catch (Exception e) {

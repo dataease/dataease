@@ -29,7 +29,9 @@ import {
   update,
   previewAppend,
   validateAppend,
-  saveAppendRule
+  saveAppendRule,
+  getAppendRule,
+  syncApiDs
 } from '@/api/datasource'
 import FieldMappingTable from './FieldMappingTable.vue'
 import { Base64 } from 'js-base64'
@@ -93,6 +95,7 @@ const props = defineProps({
 })
 
 const { form, isSupportSetKey, activeStep } = toRefs(props)
+const isEdit = computed(() => !!form.value.id && String(form.value.id) !== '0')
 const defaultSheetObj = {
   tableName: ' ',
   sheetExcelId: '',
@@ -176,6 +179,10 @@ const currentAppendRuleVersion = computed(() => {
     return 1
   }
 })
+const nextAppendRuleVersion = computed(() => {
+  if (!isEdit.value) return 1
+  return currentAppendRuleVersion.value + 1
+})
 watch(
   () => form.value.configuration?.url,
   () => {
@@ -212,7 +219,43 @@ const activeSheetHasMissing = computed(() => {
   const sheet = activeTargetSheet.value
   if (!sheet) return false
   const mapping = appendRule.mappings[sheet.sheetName] || {}
-  return (sheet.targetFields || []).some(field => !mapping[field])
+  const missing = (sheet.targetFields || []).some(field => !mapping[field])
+  if (missing) return true
+  const mappedSources = new Set(Object.values(mapping).filter(Boolean))
+  const sourceSheet = activeSourceSheet.value || sheet
+  const news = (sourceSheet?.sourceColumns || []).filter(
+    col => !(sheet.targetFields || []).includes(col) && !mappedSources.has(col)
+  ).length
+  return news > 0
+})
+
+const remotePreviewColumns = computed(() => {
+  if (!isEdit.value || !appendRule.loaded) return multipleSelection.value
+  const sheet = activeTargetSheet.value
+  const source = activeSourceSheet.value || sheet
+  if (!source) return multipleSelection.value
+  return (source.sourceColumns || []).map(field => ({
+    key: field,
+    dataKey: field,
+    title: field,
+    width: 150
+  }))
+})
+
+const remotePreviewData = computed(() => {
+  if (!isEdit.value || !appendRule.loaded) return sheetObj.jsonArray || []
+  const sheet = activeTargetSheet.value
+  const source = activeSourceSheet.value || sheet
+  if (!source) return sheetObj.jsonArray || []
+  const sourceColumns = source.sourceColumns || []
+  const rows = source.data || []
+  return rows.map(row => {
+    const item = {}
+    sourceColumns.forEach((column, index) => {
+      item[column] = index < row.length ? row[index] : ''
+    })
+    return item
+  })
 })
 
 let time
@@ -351,6 +394,23 @@ const validateExcel = () => {
     return false
   }
   return true
+}
+
+const validateRemoteExcel = () => {
+  if (!isEdit.value) {
+    const hasData = state.excelData?.[0]?.sheets?.length
+    if (!hasData) {
+      return loadData().then(() => {
+        const ok = validateExcel()
+        appendValidateSuccess.value = ok
+        return ok
+      })
+    }
+    const ok = validateExcel()
+    appendValidateSuccess.value = ok
+    return Promise.resolve(ok)
+  }
+  return validateAppendRuleData()
 }
 
 const clearForm = () => {
@@ -506,8 +566,12 @@ const generateColumns = (arr: Field[]) =>
   }))
 
 const loadData = () => {
-  remoteExcelForm.value.validate(val => {
-    if (val) {
+  return new Promise<boolean>(resolve => {
+    remoteExcelForm.value.validate(val => {
+      if (!val) {
+        resolve(false)
+        return
+      }
       const request = JSON.parse(JSON.stringify(form.value.configuration))
       request.userName = Base64.encode(request.userName)
       request.passwd = Base64.encode(request.passwd)
@@ -516,12 +580,15 @@ const loadData = () => {
       request.editType = form.value.editType
       request.persist = true
       loading.value = true
-      return loadRemoteFile(request)
+      loadRemoteFile(request)
         .then(res => {
           loading.value = false
           uploadSuccess(res)
-          loadAppendPreview(res)
+          if (isEdit.value) {
+            loadAppendPreview(res)
+          }
           loading.value = false
+          resolve(true)
         })
         .catch(error => {
           state.excelData = []
@@ -545,8 +612,9 @@ const loadData = () => {
             })
           }
           loading.value = false
+          resolve(false)
         })
-    }
+    })
   })
 }
 
@@ -587,10 +655,31 @@ const uploadSuccess = response => {
   sheet && handleTabClick(sheet)
 }
 
-const loadAppendPreview = response => {
+const loadAppendPreview = async response => {
   if (!response?.data?.path) return
   appendRule.fileKey = response.data.path
-  previewAppend({ datasourceId: form.value.id || 0, fileKey: response.data.path }).then(pr => {
+  let confirmedMappings = []
+  if (isEdit.value && form.value.id) {
+    try {
+      const ruleRes = await getAppendRule(form.value.id)
+      if (ruleRes?.code === 0 && ruleRes.data) {
+        form.value.configuration.excelAppendRule = JSON.stringify(ruleRes.data)
+        confirmedMappings = (ruleRes.data?.sheets || []).flatMap(sheet =>
+          (sheet.mappings || []).map(mapping => ({
+            targetField: mapping.targetField,
+            sourceColumn: mapping.sourceColumn
+          }))
+        )
+      }
+    } catch (e) {
+      // 读取已有规则失败时，按无确认映射处理
+    }
+  }
+  previewAppend({
+    datasourceId: form.value.id || 0,
+    fileKey: response.data.path,
+    confirmedMappings
+  }).then(pr => {
     if (pr?.code !== 0) return
     const sheetList = pr.data?.sheets || []
     appendRule.fileFingerprint = pr.data?.fileFingerprint || ''
@@ -777,7 +866,9 @@ const saveExcelDs = (params, successCb, finallyCb) => {
   if (params) {
     form.value.name = params.name
   }
-  form.value.configuration.sheets = selectedSheet
+  if (!isEdit.value) {
+    form.value.configuration.sheets = selectedSheet
+  }
   if (!props.form.id) {
     table = {
       id: props.form.id,
@@ -853,12 +944,51 @@ const buildAppendRuleSheets = () => {
   }))
 }
 
-const saveAppendRuleData = (datasourceId: string | number) => {
-  if (!appendRule.loaded) return Promise.resolve(null)
+const buildInitialRuleSheets = () => {
+  const sheets = state.excelData?.[0]?.sheets || []
+  return sheets
+    .filter(sheet => sheet.sheet)
+    .map(sheet => ({
+      sheetName: sheet.excelLabel,
+      mappings: (sheet.fields || [])
+        .filter(field => field.checked)
+        .map(field => ({
+          targetField: field.name,
+          sourceColumn: field.name
+        }))
+    }))
+}
+
+const buildExistingRuleSheets = () => {
+  try {
+    const rule = form.value.configuration?.excelAppendRule
+    const parsed = typeof rule === 'string' ? JSON.parse(rule) : rule
+    return parsed?.sheets || []
+  } catch (e) {
+    return []
+  }
+}
+
+const saveAppendRuleData = async (datasourceId: string | number) => {
   if (!appendRule.dedupChecked && !appendRule.incrementalConfirmed) {
     ElMessage.warning(t('data_source.append_incremental_confirm'))
-    return Promise.resolve(null)
+    return null
   }
+  if (isEdit.value && datasourceId) {
+    try {
+      const existingRes = await getAppendRule(datasourceId)
+      if (existingRes?.code === 0 && existingRes.data) {
+        form.value.configuration.excelAppendRule = JSON.stringify(existingRes.data)
+      }
+    } catch (e) {
+      // 读取失败时继续使用当前配置中的版本
+    }
+  }
+  const sheets = appendRule.loaded
+    ? buildAppendRuleSheets()
+    : isEdit.value
+    ? buildExistingRuleSheets()
+    : buildInitialRuleSheets()
   return saveAppendRule({
     datasourceId,
     cron: form.value.syncSetting.cron,
@@ -866,13 +996,27 @@ const saveAppendRuleData = (datasourceId: string | number) => {
       appendRule.dedupChecked && appendRule.dedupKeys.length
         ? { keys: appendRule.dedupKeys }
         : null,
-    sheets: buildAppendRuleSheets()
+    sheets,
+    version: currentAppendRuleVersion.value
   })
 }
 
 const validateAppendRuleData = () => {
   if (!appendRule.loaded || !appendRule.fileKey) {
     ElMessage.warning(t('datasource.load_data'))
+    return Promise.resolve(false)
+  }
+  const missingTargetIndex = appendRule.sheets.findIndex(
+    sheet => sheet.status === 'MISSING_SHEET' || !(sheet.targetFields || []).length
+  )
+  if (missingTargetIndex >= 0) {
+    const sheet = appendRule.sheets[missingTargetIndex]
+    ElMessage.warning(t('data_source.append_missing_target_sheet', { sheet: sheet.sheetName }))
+    appendValidateSuccess.value = false
+    remoteMappingTab.value = 'mapping'
+    if (tabList.value[missingTargetIndex]) {
+      handleTabClick(tabList.value[missingTargetIndex])
+    }
     return Promise.resolve(false)
   }
   const diffIndex = appendRule.sheets.findIndex(sheet => {
@@ -934,23 +1078,45 @@ const saveExcelData = (sheetFileMd5, table, params, successCb, finallyCb) => {
   method(table)
     .then(res => {
       emitter.emit('showFinishPage', res)
-      successCb?.()
+      const afterSave = () => successCb?.()
       if (form.value.syncSetting.updateType === 'add_scope') {
-        saveAppendRuleData(table.id || form.value.id).then(ruleRes => {
+        saveAppendRuleData(res.id || table.id || form.value.id).then(ruleRes => {
           const version = ruleRes?.data?.version || 1
+          if (ruleRes?.data) {
+            form.value.configuration.excelAppendRule = JSON.stringify(ruleRes.data)
+          }
           ElMessage.success(t('data_source.append_rule_saved', { version }))
+          if (form.value.syncSetting.syncRate === 'RIGHTNOW') {
+            const datasourceId = res.id || table.id || form.value.id
+            if (datasourceId) {
+              syncApiDs({ datasourceId })
+            }
+          }
+          afterSave()
         })
       } else {
         ElMessage({
           message: t('commons.save_success'),
           type: 'success'
         })
+        if (form.value.syncSetting.syncRate === 'RIGHTNOW') {
+          const datasourceId = res.id || table.id || form.value.id
+          if (datasourceId) {
+            syncApiDs({ datasourceId })
+          }
+        }
+        afterSave()
       }
     })
     .finally(() => {
       finallyCb?.()
       loading.value = false
     })
+}
+
+const resetAppendValidate = () => {
+  appendValidateSuccess.value = false
+  remoteMappingTab.value = 'preview'
 }
 
 defineExpose({
@@ -961,7 +1127,9 @@ defineExpose({
   submitSyncSettingForm,
   validateExcel,
   saveExcelDs,
-  validateAppendRuleData
+  validateAppendRuleData,
+  validateRemoteExcel,
+  resetAppendValidate
 })
 </script>
 
@@ -972,7 +1140,7 @@ defineExpose({
         {{
           t('data_source.append_validate_full_success') +
           '；' +
-          t('data_source.append_rule_saved', { version: currentAppendRuleVersion + 1 })
+          t('data_source.append_rule_saved', { version: nextAppendRuleVersion })
         }}
       </div>
       <div class="info-update">
@@ -1072,7 +1240,7 @@ defineExpose({
         ></SheetTabs>
 
         <div
-          v-if="appendRule.loaded && appendRule.sheets.length && form.editType !== 0"
+          v-if="appendRule.loaded && appendRule.sheets.length && isEdit"
           class="remote-mapping-tabs"
           v-show="activeStep !== 2"
         >
@@ -1139,7 +1307,7 @@ defineExpose({
           </div>
         </div>
 
-        <div class="table-select_mode" v-if="form.editType === 0" v-show="activeStep !== 2">
+        <div class="table-select_mode" v-if="!isEdit" v-show="activeStep !== 2">
           <div class="btn-select">
             <el-button
               @click="changeCurrentMode('preview')"
@@ -1159,16 +1327,16 @@ defineExpose({
         </div>
         <div
           class="info-table"
-          :class="form.editType === 0 && 'info-table_height'"
+          :class="!isEdit && 'info-table_height'"
           v-if="isResize"
-          v-show="activeStep !== 2 && (form.editType === 0 || remoteMappingTab === 'preview')"
+          v-show="activeStep !== 2 && (!isEdit || remoteMappingTab === 'preview')"
         >
           <el-auto-resizer v-if="currentMode === 'preview'">
             <template #default="{ height, width }">
               <el-table-v2
-                :columns="multipleSelection"
+                :columns="isEdit ? remotePreviewColumns : multipleSelection"
                 header-class="excel-header-cell"
-                :data="sheetObj.jsonArray"
+                :data="isEdit ? remotePreviewData : sheetObj.jsonArray"
                 :width="width"
                 :height="height"
                 fixed

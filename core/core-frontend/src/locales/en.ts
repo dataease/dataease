@@ -1252,6 +1252,8 @@ export default {
     append_status_empty: 'No data',
     append_duplicate_source: 'The same source column cannot be mapped repeatedly',
     append_unmatched_sheet: '「{sheet}」 has unmatched fields. Resolve differences first',
+    append_missing_target_sheet:
+      '{sheet} does not match any target table. Confirm the source sheet.',
     append_nothing: 'Nothing to append',
     append_rule_text:
       'Align by name or saved mapping; new columns are ignored; missing selected fields fail this table for this run.',
