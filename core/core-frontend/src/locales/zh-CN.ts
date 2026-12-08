@@ -27,6 +27,7 @@ export default {
     copy_sql: '复制 SQL',
     copy_code_failed: '复制失败',
     progress_step: '进度读取中断',
+    access_denied: '当前请求被拒绝，无法确认访问资格。',
     progress_forbidden: '当前权限不足，无法继续查看本轮回答。',
     input_step: '输入准备未完成',
     output_step: '输出处理未完成',

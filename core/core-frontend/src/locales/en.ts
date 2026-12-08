@@ -31,6 +31,7 @@ export default {
     copy_sql: 'Copy SQL',
     copy_code_failed: 'Copy failed',
     progress_step: 'Progress interrupted',
+    access_denied: 'The request was denied. Your access could not be verified.',
     progress_forbidden: 'You no longer have permission to view this answer.',
     input_step: 'Input preparation stopped',
     output_step: 'Output processing stopped',

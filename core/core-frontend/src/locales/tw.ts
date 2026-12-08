@@ -28,6 +28,7 @@ export default {
     copy_sql: '複製 SQL',
     copy_code_failed: '複製失敗',
     progress_step: '進度讀取中斷',
+    access_denied: '目前的請求遭拒，無法確認存取資格。',
     progress_forbidden: '目前權限不足，無法繼續查看本輪回答。',
     input_step: '輸入準備未完成',
     output_step: '輸出處理未完成',

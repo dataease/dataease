@@ -12,6 +12,7 @@ import { applyProcessEvent, hasFormulaProposal, type AnswerProcess } from './ass
 import useClipboard from 'vue-clipboard3'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { isRequestError } from '@/config/axios/error'
+import { useCache } from '@/hooks/web/useCache'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import {
@@ -107,6 +108,7 @@ interface Turn {
   process: AnswerProcess
   metering?: AiAnswerMetering
   session?: AiConversationSession
+  archivedTarget?: Pick<AiConversationSession, 'resourceId' | 'resourceName' | 'isCross'>
   cursor?: number
   deadline?: number
   recovering?: boolean
@@ -174,7 +176,8 @@ const sendStatus = computed(() =>
     ? { text: tr('reconnecting_short'), detail: tr('connection_recovering') }
     : undefined
 )
-let cancelOpening: (() => void) | undefined
+type PendingOpening = { key: string; owner: string; userInitiated?: boolean }
+let pendingOpening: PendingOpening | undefined
 let restorePendingInput: (() => void) | undefined
 let recoveryTimer: number | undefined
 let connection: ReturnType<typeof createEditorConnection> | undefined
@@ -188,8 +191,21 @@ let availabilityTimer: number | undefined
 let version = 0
 let disposed = false
 
-const identityScope = () =>
-  JSON.stringify([user.uid, user.oid, user.proxyInfo?.proxy, user.proxyInfo?.proxyOid])
+// Another tab can change the identity used by HTTP before this page's store updates.
+const { wsCache } = useCache()
+const identityScope = () => {
+  const proxy = wsCache.get('user.proxyInfo')
+  return JSON.stringify([
+    user.uid,
+    user.oid,
+    user.proxyInfo?.proxy,
+    user.proxyInfo?.proxyOid,
+    wsCache.get('user.uid'),
+    wsCache.get('user.oid'),
+    proxy?.proxy,
+    proxy?.proxyOid
+  ])
+}
 const sessions = new Map<string, ReturnType<typeof identityScope>>()
 async function replayOperation<T>(operation: () => Promise<T>, current: () => boolean): Promise<T> {
   for (let attempt = 0; ; attempt++) {
@@ -215,7 +231,6 @@ const releaseConnection = () => {
 }
 const clearSession = () => {
   copiedSuggestion.value = undefined
-  sessions.clear()
   boundaryIssue.value = undefined
   pendingRetry.value = undefined
   latestSession = undefined
@@ -223,18 +238,21 @@ const clearSession = () => {
   selectedBasis.value = 'auto'
   turns.value = []
 }
-const clearHistory = (userInitiated: boolean) => {
-  sessions.forEach((owner, id) => close(id, owner, userInitiated))
-  clearSession()
-  history.value = []
-  ended.value = undefined
-}
 const endSession = (notice?: EndNotice, userInitiated = false) => {
   version++
   // A delayed open for the old editorId must never retire the new conversation on the server.
   editorId = uuid.v4()
-  cancelOpening?.()
-  cancelOpening = undefined
+  // A read denial only detaches this page. Keep release ownership until a real close.
+  if (notice !== 'conversation_paused') {
+    if (pendingOpening) {
+      const { key, owner } = pendingOpening
+      pendingOpening.userInitiated = userInitiated
+      release(owner, () => cancelConversationOpening(key))
+      pendingOpening = undefined
+    }
+    if (!notice) sessions.forEach((owner, id) => close(id, owner, userInitiated))
+    sessions.clear()
+  }
   request?.abort()
   request = undefined
   releaseConnection()
@@ -251,16 +269,25 @@ const endSession = (notice?: EndNotice, userInitiated = false) => {
       turn.archived = true
       turn.recovering = turn.retryEligible = false
       if (['RUNNING', 'STOPPING', 'UNREACHABLE'].includes(turn.status)) {
-        turn.status = 'CANCELLED'
         turn.issue = undefined
       }
+      // Keep display data, including any already issued diagnostic in turn.issue.
+      if (turn.session) {
+        const { resourceId, resourceName, isCross } = turn.session
+        turn.archivedTarget = { resourceId, resourceName, isCross }
+      }
+      turn.session = turn.executionId = turn.attemptId = undefined
+      turn.cursor = turn.deadline = undefined
+      turn.preview = turn.previewSql = turn.calcScope = undefined
       history.value.push(turn)
     }
     clearSession()
     ended.value = notice
     emit('invalidate-preview')
   } else {
-    clearHistory(userInitiated)
+    clearSession()
+    history.value = []
+    ended.value = undefined
     input.value = ''
   }
   capacityReached.value = false
@@ -270,7 +297,6 @@ const endSession = (notice?: EndNotice, userInitiated = false) => {
 const newConversation = () => endSession(undefined, true)
 const pauseConversation = () => {
   if (conversationPaused.value) return
-  sessions.forEach((owner, id) => close(id, owner))
   endSession('conversation_paused')
 }
 const pauseDisplayedConversation = () => {
@@ -315,17 +341,19 @@ const cancelAvailability = () => {
   availabilityRead?.abort()
   availabilityRead = undefined
 }
-watch(
-  identityScope,
-  () => {
-    cancelAvailability()
-    pauseDisplayedConversation()
-    availabilityReason.value = undefined
-    available.value = false
-    void refresh()
-  },
-  { flush: 'sync' }
-)
+let observedIdentity = identityScope()
+const identityChanged = () => {
+  const current = identityScope()
+  if (current === observedIdentity) return
+  observedIdentity = current
+  cancelAvailability()
+  pauseDisplayedConversation()
+  if (conversationPaused.value) failure.value = t('ai_service.failure_scope_changed')
+  availabilityReason.value = undefined
+  available.value = false
+  void refresh()
+}
+watch(identityScope, identityChanged, { flush: 'sync' })
 const wake = () => {
   connection?.wake()
   resumeLast()
@@ -336,6 +364,7 @@ const visibilityChanged = () => {
 }
 onMounted(() => {
   void refresh()
+  window.addEventListener('storage', identityChanged)
   window.addEventListener('focus', refresh)
   window.addEventListener('online', wake)
   document.addEventListener('visibilitychange', visibilityChanged)
@@ -343,6 +372,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposed = true
   cancelAvailability()
+  window.removeEventListener('storage', identityChanged)
   window.removeEventListener('focus', refresh)
   window.removeEventListener('online', wake)
   document.removeEventListener('visibilitychange', visibilityChanged)
@@ -356,6 +386,7 @@ const publicFailureReason = (error: unknown, fallback: string) => {
   const body = error.response?.data
   const code = 'messageKey' in error ? error.messageKey?.replace(/^i18n_ai_/, '') : undefined
   const key = aiFailureKey(code || null)
+  if (accessLost(error) && key === 'test_failed') return tr('access_denied')
   if (
     'category' in error &&
     error.category &&
@@ -378,24 +409,26 @@ const fail = (error: unknown, turn?: Turn) => {
   const scopeChanged = error instanceof Error && error.message === 'scope_changed'
   const calcScopeChanged =
     error instanceof Error && !isRequestError(error) && error.message === 'calc_scope_changed'
+  const progress = !!turn?.executionId
   if (accessLost(error) || scopeChanged || calcScopeChanged) pauseConversation()
   let message = turn ? tr('unknown_failure') : tr('failed')
   if (scopeChanged) message = t('ai_service.failure_scope_changed')
   if (calcScopeChanged) message = tr('calc_scope_changed')
-  if (isRequestError(error) && error.response?.status === 403)
-    message = t('ai_service.failure_forbidden')
   if (messageKey === 'i18n_ai_calc_sql_manual') message = tr('calc_sql_manual')
   const reason =
-    turn?.executionId && messageKey === 'i18n_ai_forbidden'
+    progress && messageKey === 'i18n_ai_forbidden'
       ? tr('progress_forbidden')
       : publicFailureReason(error, message)
   if (turn) {
     const issue: AnswerFailure = {
-      step: turn.executionId ? 'progress_step' : 'submission_step',
+      step: progress ? 'progress_step' : 'submission_step',
       reason
     }
-    if (turns.value.includes(turn)) turn.issue = issue
-    else boundaryIssue.value = issue
+    if (turns.value.includes(turn)) {
+      turn.unsentInput = undefined
+      turn.status = 'FAILED'
+      turn.issue = issue
+    } else boundaryIssue.value = issue
   } else failure.value = reason
   void refresh()
 }
@@ -464,9 +497,10 @@ const suggestionLabel = (turn: Turn, result: AiAssistanceResult) => {
   const title = result.calcField ? result.calcField.name : questionExcerpt(turn.question)
   return title ? number + ' · ' + title : number
 }
-const originalMode = (turn: Turn) => turn.session?.isCross ?? turn.isCross
+const targetOf = (turn: Turn) => turn.session ?? turn.archivedTarget
+const originalMode = (turn: Turn) => targetOf(turn)?.isCross ?? turn.isCross
 const onCurrentTarget = (turn: Turn) =>
-  turn.session?.resourceId === props.resourceId &&
+  targetOf(turn)?.resourceId === props.resourceId &&
   (!!props.calcFieldDraft || originalMode(turn) === props.isCross)
 const sameTargetRevision = (turn: Turn) =>
   onCurrentTarget(turn) && turn.targetRevision === props.targetRevision
@@ -475,7 +509,11 @@ const targetLabel = (id: string, name: string, isCross: boolean) =>
   ' · ' +
   (isCross ? `${t('common.cross_source')} (Calcite)` : t('common.single_source'))
 const sourceDescription = (turn: Turn) =>
-  targetLabel(turn.session?.resourceId ?? '', turn.session?.resourceName ?? '', originalMode(turn))
+  targetLabel(
+    targetOf(turn)?.resourceId ?? '',
+    targetOf(turn)?.resourceName ?? '',
+    originalMode(turn)
+  )
 const currentDescription = () => targetLabel(props.resourceId, props.resourceLabel, props.isCross)
 const suggestionReference = (turn: Turn, result: AiAssistanceResult): AiSuggestionReference => ({
   sessionId: turn.session!.sessionId,
@@ -858,12 +896,6 @@ const poll = async (turn: Turn, read: AbortController) => {
     turn.recovering = false
   }
 }
-const failTurn = (turn: Turn, error: unknown) => {
-  if (editorSessionFailure(error) === 'ended') return endSession('session_ended')
-  turn.unsentInput = undefined
-  turn.status = 'FAILED'
-  fail(error, turn)
-}
 const resumeLast = () => {
   const turn = turns.value.at(-1)
   if (turn?.status === 'UNREACHABLE') void resume(turn)
@@ -877,7 +909,7 @@ const resume = async (turn: Turn) => {
   try {
     await poll(turn, read)
   } catch (error) {
-    if (!read.signal.aborted) failTurn(turn, error)
+    if (!read.signal.aborted) fail(error, turn)
   } finally {
     if (!read.signal.aborted) {
       busy.value = false
@@ -1039,29 +1071,23 @@ const send = async () => {
     const active = () => current() && channel === connection && sameOwner()
     // Opening may already have advanced the editor context. Recover that context
     // by openKey, but let the author send the restored draft explicitly.
-    const open = async () => {
-      const key = opening.openKey
-      const cancel = () => release(owner, () => cancelConversationOpening(key))
-      cancelOpening = cancel
-      try {
-        for (;;) {
-          try {
-            return await openConversation(opening, read.signal)
-          } catch (error) {
-            if (!active() || !uncertainResponse(error)) throw error
-            restorePendingInput?.()
-            await new Promise(resolve => window.setTimeout(resolve, 1500))
-            if (!active()) throw error
-          }
-        }
-      } finally {
-        if (cancelOpening === cancel) cancelOpening = undefined
-      }
-    }
+    const pending: PendingOpening = { key: opening.openKey, owner }
+    pendingOpening = pending
     let session: AiConversationSession
     try {
-      session = await open()
+      for (;;) {
+        try {
+          session = await openConversation(opening, read.signal)
+          break
+        } catch (error) {
+          if (!active() || !uncertainResponse(error)) throw error
+          restorePendingInput?.()
+          await new Promise(resolve => window.setTimeout(resolve, 1500))
+          if (!active()) throw error
+        }
+      }
     } catch (error) {
+      if (pendingOpening === pending && !conversationPaused.value) pendingOpening = undefined
       if (
         active() &&
         isRequestError(error) &&
@@ -1075,9 +1101,16 @@ const send = async () => {
       throw error
     }
     if (!active()) {
-      close(session.sessionId, owner)
+      if (pendingOpening === pending) {
+        // The open completed during a pause. Defer release with the other contexts.
+        sessions.set(session.sessionId, owner)
+        pendingOpening = undefined
+      } else if (pending.userInitiated !== undefined) {
+        close(session.sessionId, owner, pending.userInitiated)
+      }
       return
     }
+    pendingOpening = undefined
     ended.value = undefined
     turn.session = latestSession = session
     latestRetryExecution = undefined
@@ -1124,7 +1157,10 @@ const send = async () => {
     if (turn.stopRequested) await stopRun(turn, token)
     else await poll(turn, read)
   } catch (error) {
-    if (current()) failTurn(turn, error)
+    if (!current()) return
+    if (!turn.executionId && !submissionUnknown.value && accessLost(error))
+      turn.unsentInput = original
+    fail(error, turn)
   } finally {
     if (current() || (token === version && request === read && !turn.executionId)) {
       restorePendingInput = undefined
@@ -1208,7 +1244,7 @@ const retryAnswer = async (source: Turn) => {
     else await poll(next, read)
   } catch (error) {
     if (token !== version || read.signal.aborted) return
-    if (next) return failTurn(next, error)
+    if (next) return fail(error, next)
     if (source.issue) {
       const reason = publicFailureReason(error, tr('failed'))
       if (editorSessionFailure(error) === 'ended') return endSession('session_ended')
@@ -1405,6 +1441,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
       input-test-id="dataset-sql-assistant-input"
       send-test-id="dataset-sql-assistant-send"
       v-model="input"
+      :readonly="conversationPaused"
       :title="title()"
       :turns="displayedTurns"
       :progress="turns.at(-1)?.cursor"
@@ -1436,7 +1473,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           {{ tr('editor_recovering') }}
         </p>
         <p
-          v-else-if="turn.status === 'RUNNING' && !submissionUnknown"
+          v-else-if="!turn.archived && turn.status === 'RUNNING' && !submissionUnknown"
           class="answer-status"
           role="status"
         >
@@ -1447,10 +1484,10 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           {{ tr('technical_retries') }} {{ turn.recovery.technicalRetries }} ·
           {{ tr('corrections') }} {{ turn.recovery.corrections }}
         </p>
-        <p v-if="!calcFieldDraft && turn.session" class="answer-target">
+        <p v-if="!calcFieldDraft && targetOf(turn)" class="answer-target">
           {{ tr('original_target') }} · {{ sourceDescription(turn) }}
         </p>
-        <p v-if="!calcFieldDraft && turn.session && !onCurrentTarget(turn)" class="answer-target">
+        <p v-if="!calcFieldDraft && targetOf(turn) && !onCurrentTarget(turn)" class="answer-target">
           {{ tr('current_target') }} · {{ currentDescription() }}
         </p>
         <div
@@ -1463,10 +1500,12 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
               <div class="basis-heading">
                 <strong>{{ tr(calcFieldDraft ? 'referenced_formula' : 'referenced_sql') }}</strong>
                 <small
-                  v-if="calcFieldDraft && (turn.session?.resourceName || turn.session?.resourceId)"
+                  v-if="
+                    calcFieldDraft && (targetOf(turn)?.resourceName || targetOf(turn)?.resourceId)
+                  "
                 >
-                  {{ tr('resource') }} · {{ turn.session.resourceName }}
-                  <span v-if="turn.session.resourceId">({{ turn.session.resourceId }})</span>
+                  {{ tr('resource') }} · {{ targetOf(turn)?.resourceName }}
+                  <span v-if="targetOf(turn)?.resourceId">({{ targetOf(turn)?.resourceId }})</span>
                 </small>
               </div>
               <pre
@@ -1480,7 +1519,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
             :process="turn.process"
             :elapsed="turn.metering && elapsedLabel(turn.metering.elapsedMillis)"
             :status="turn.status"
-            :session-id="turn.archived ? undefined : turn.session?.sessionId"
+            :session-id="turn.session?.sessionId"
             :execution-id="turn.executionId"
             @update:open="turn.process.open = $event"
             @detail-error="error => !turn.archived && editorSessionFailure(error) && fail(error)"
@@ -1495,6 +1534,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           :text="turn.answer"
           :suggestions="turnSuggestions(turn).map(result => suggestionText(result) ?? '')"
           :formula-suggestion="!!calcFieldDraft"
+          :readonly="turn.archived"
         />
         <div v-if="turn.choices" class="clarification-choices">
           <el-button
