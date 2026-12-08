@@ -460,6 +460,7 @@ const getDsIconName = data => {
 
 const handleTabClick = tab => {
   activeTab.value = tab.value
+  if (!nodeInfo.id) return
   handleLoadExcel({ table: tab.value, id: nodeInfo.id })
 }
 
@@ -566,13 +567,17 @@ const listDs = () => {
       updateTreeExpand()
       const id = nodeInfo.id
       if (!!id) {
-        Object.assign(nodeInfo, cloneDeep(defaultInfo))
-        dfsDatasourceTree(state.datasourceTree, id)
+        const found = dfsDatasourceTree(state.datasourceTree, id)
+        if (!found) {
+          Object.assign(nodeInfo, cloneDeep(defaultInfo))
+        }
         setTimeout(() => {
           if (dsName.value) {
             dsListTree.value.filter(dsName.value)
           }
-          dsListTree.value.setCurrentKey(nodeInfo.id, true)
+          if (nodeInfo.id) {
+            dsListTree.value.setCurrentKey(nodeInfo.id, true)
+          }
         }, 100)
       }
     })
@@ -601,13 +606,13 @@ const changeDsStatus = (ds, id, extraFlag) => {
 }
 
 const dfsDatasourceTree = (ds, id) => {
-  ds.some(ele => {
+  return ds.some(ele => {
     if (ele.id === id) {
       handleNodeClick(ele)
       return true
     }
     if (!!ele.children?.length) {
-      dfsDatasourceTree(ele.children, id)
+      return dfsDatasourceTree(ele.children, id)
     }
     return false
   })
