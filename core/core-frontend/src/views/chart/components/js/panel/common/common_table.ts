@@ -2297,6 +2297,10 @@ export async function exportRowQuotaGridPivot(instance: PivotSheet, chart: Chart
     }
     cell.value = value
     cell.alignment = { vertical: 'middle', horizontal: 'center' }
+    // 单指标汇总行没有指标子节点，汇总单元格需横跨剩余行头列。
+    if (node.isTotals && writeColIndex < rowHeaderColumns) {
+      worksheet.mergeCells(writeRowIndex, writeColIndex, writeRowIndex, rowHeaderColumns)
+    }
     cell.border = {
       right: { style: 'thick', color: { argb: '00000000' } }
     }
