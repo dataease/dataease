@@ -8,6 +8,7 @@ import io.dataease.exception.ErrorResponses;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -119,7 +120,7 @@ final class DatasetSqlDeliveryRegression {
         }
     }
 
-    static void verifyCancellationAudit(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests,
+    static void verifyCancellationAudit(MockMvc mvc, AiConversationManage conversations, AtomicReference<String> mode, List<JsonNode> requests,
                                         AtomicReference<BeforeModel> beforeModel, AtomicBoolean resourceAllowed) throws Exception {
         mode.set("sql-delivery-text");
         int before = requests.size();
@@ -173,6 +174,9 @@ final class DatasetSqlDeliveryRegression {
                         var wrongPair = mvc.perform(get(stoppedSessionPath + "/executions/" + execution + "/events")
                                 .header(ErrorResponses.CONTRACT, "2")).andReturn().getResponse();
                         assertUnauditedForbidden(mvc, wrongPair, "i18n_ai_forbidden");
+                        verifyEvictedMarker(mvc, conversations, session.path("sessionId").asText(), execution);
+                        if (!lookup(mvc, execution).equals(byExecution))
+                            throw new AssertionError("Progress reads after marker eviction changed the execution audit");
                     }
                     if (action.equals("new")) {
                         var deniedRead = mvc.perform(get(run + "/events").header(ErrorResponses.CONTRACT, "2")).andReturn().getResponse();
@@ -195,12 +199,70 @@ final class DatasetSqlDeliveryRegression {
                 resourceAllowed.set(true);
                 mvc.perform(delete(sessionPath));
             }
+            verifyAcceptedStartupFailure(mvc, requests);
             verifyCompletedProgressAudit(mvc, resourceAllowed);
         } finally {
             mode.set("general");
             requests.clear();
         }
         System.out.println("PASS SQL audit retains accepted executions and actual outcomes after denied submissions and progress reads");
+    }
+
+    private static void verifyAcceptedStartupFailure(MockMvc mvc, List<JsonNode> requests) throws Exception {
+        var session = openForAudit(mvc, "startup-failure");
+        String path = "/ai/conversations/" + session.path("sessionId").asText();
+        int before = requests.size();
+        try {
+            // The question fits admission, but the complete model payload exceeds the configured input limit.
+            String executions = path + "/executions";
+            var first = assertStartupFailure(mvc, executions, "", Map.of(
+                    "contextVersion", session.path("contextVersion").asText(), "submissionKey", "startup", "text", "问".repeat(30000)));
+            String original = first.path("executionId").asText();
+            var retry = assertStartupFailure(mvc, executions, "/" + original + "/retry", Map.of(
+                    "retryKey", "startup-retry", "expectedAttemptId", first.path("attemptId").asText()));
+            if (original.equals(retry.path("executionId").asText()) || requests.size() != before)
+                throw new AssertionError("Retry must have its own execution ID and neither attempt should reach the model");
+        } finally {
+            mvc.perform(delete(path));
+        }
+        System.out.println("PASS accepted SQL startup failures retain execution IDs, failure reasons and replay links on submit and retry");
+    }
+
+    private static JsonNode assertStartupFailure(MockMvc mvc, String executions, String suffix, Map<String, String> body) throws Exception {
+        var request = post(executions + suffix).header(ErrorResponses.CONTRACT, "2").contentType(MediaType.APPLICATION_JSON)
+                .content(JSON.writeValueAsBytes(body));
+        var accepted = mvc.perform(request).andReturn().getResponse();
+        String execution = acceptedExecution(accepted);
+        var events = terminal(mvc, executions + "/" + execution);
+        if (!"FAILED".equals(events.path("status").asText()) || !events.path("retryEligible").asBoolean()
+                || !"input_limit".equals(events.at("/events/0/error").asText()))
+            throw new AssertionError("Expected a readable input limit failure before model dispatch");
+        var replay = mvc.perform(request).andReturn().getResponse();
+        var audit = lookup(mvc, execution);
+        if (!execution.equals(acceptedExecution(replay)) || audit.size() != 1 || !"FAILED".equals(audit.at("/0/status").asText())
+                || !"input_limit".equals(audit.at("/0/failureCode").asText())
+                || !audit.equals(lookup(mvc, accepted.getHeader(ErrorResponses.REQUEST_ID)))
+                || !audit.equals(lookup(mvc, replay.getHeader(ErrorResponses.REQUEST_ID))))
+            throw new AssertionError("Submission and replay must both locate the same failed execution");
+        return events;
+    }
+
+    private static void verifyEvictedMarker(MockMvc mvc, AiConversationManage conversations, String session, String execution) throws Exception {
+        // Simulate eviction without opening thousands of unrelated editors.
+        if (!(ReflectionTestUtils.getField(conversations, "offlineExpiry") instanceof Map<?, ?> markers)
+                || !Boolean.FALSE.equals(markers.remove(session)))
+            throw new AssertionError("Expected a local marker for the invalidated editor");
+        String path = "/ai/conversations/" + session + "/executions/";
+        var confirmed = mvc.perform(get(path + execution + "/events").header(ErrorResponses.CONTRACT, "2")).andReturn().getResponse();
+        assertUnauditedForbidden(mvc, confirmed, "i18n_ai_session_invalidated");
+        var unknown = mvc.perform(get(path + "unknown/events").header(ErrorResponses.CONTRACT, "2")).andReturn().getResponse();
+        var otherEndpoint = mvc.perform(get(path + execution + "/events").header(ErrorResponses.CONTRACT, "2")
+                .with(request -> { request.setLocalPort(request.getLocalPort() + 1); return request; })).andReturn().getResponse();
+        for (var reply : List.of(unknown, otherEndpoint)) {
+            var error = JSON.readTree(reply.getContentAsByteArray());
+            if (reply.getStatus() != 502 || !"i18n_ai_execution_route_unavailable".equals(error.path("messageKey").asText()))
+                throw new AssertionError("Unconfirmed progress must retain the route error: " + error);
+        }
     }
 
     private static void verifyCompletedProgressAudit(MockMvc mvc, AtomicBoolean resourceAllowed) throws Exception {
