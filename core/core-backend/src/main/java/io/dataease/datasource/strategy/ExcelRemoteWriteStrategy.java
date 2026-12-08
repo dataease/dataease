@@ -13,6 +13,7 @@ import io.dataease.extensions.datasource.dto.DatasetTableDTO;
 import io.dataease.extensions.datasource.dto.TableField;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import io.dataease.utils.BeanUtils;
+import io.dataease.utils.LogUtil;
 import jakarta.annotation.Resource;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
@@ -56,7 +57,11 @@ public class ExcelRemoteWriteStrategy implements DatasourceWriteStrategy {
         Long taskId = task.getId();
         Long datasourceId = task.getDsId();
         receipt.record(() -> datasourceTaskServer.deleteCreatedTask(taskId, datasourceId));
-        datasourceSyncManage.addScheduleForCreate(task, receipt);
+        boolean immediate = StringUtils.equalsIgnoreCase(task.getSyncRate(),
+                DatasourceTaskServer.ScheduleType.RIGHTNOW.toString());
+        if (!immediate) {
+            datasourceSyncManage.addScheduleForCreate(task, receipt);
+        }
         orchestrator.mark(executionId, "SCHEDULE", DatasourceSaveOrchestrator.STATUS_PENDING, null);
     }
 
@@ -175,7 +180,7 @@ public class ExcelRemoteWriteStrategy implements DatasourceWriteStrategy {
         coreDatasourceTask.setName(coreDatasource.getName() + "-task");
         coreDatasourceTask.setDsId(coreDatasource.getId());
         if (StringUtils.equalsIgnoreCase(coreDatasourceTask.getSyncRate(), DatasourceTaskServer.ScheduleType.RIGHTNOW.toString())) {
-            coreDatasourceTask.setStartTime(System.currentTimeMillis() - 20 * 1000);
+            coreDatasourceTask.setStartTime(System.currentTimeMillis() + 2 * 1000);
             coreDatasourceTask.setCron(null);
         } else {
             if (coreDatasourceTask.getStartTime() == null) {

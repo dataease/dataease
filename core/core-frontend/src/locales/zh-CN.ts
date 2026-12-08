@@ -1138,6 +1138,7 @@ export default {
     append_status_empty: '无数据',
     append_duplicate_source: '同一来源字段不可重复映射',
     append_unmatched_sheet: '「{sheet}」存在未匹配字段，请先处理差异',
+    append_missing_target_sheet: '{sheet}未匹配到目标表，请确认来源 Sheet。',
     append_nothing: '暂无可追加内容',
     append_rule_text: '按名称或已保存映射对齐；新增列忽略；缺少已选字段时本表本次失败。',
     append_process_title: '追加处理',

@@ -362,6 +362,7 @@ const saveDataset = () => {
         })
         return
       }
+      loading.value = true
       emits('finish', params, successCb, finallyCb, cmd.value, dsType)
     }
   })
@@ -463,7 +464,9 @@ const emits = defineEmits(['finish', 'handleShowFinishPage'])
     </el-form>
     <template #footer>
       <el-button secondary @click="resetForm">{{ t('dataset.cancel') }} </el-button>
-      <el-button type="primary" @click="saveDataset">{{ t('dataset.confirm') }} </el-button>
+      <el-button type="primary" :loading="loading" @click="saveDataset">
+        {{ t('dataset.confirm') }}
+      </el-button>
     </template>
   </el-dialog>
 </template>

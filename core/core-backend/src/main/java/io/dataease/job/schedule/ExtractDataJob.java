@@ -25,7 +25,9 @@ public class ExtractDataJob extends DeScheduleJob {
         if (executionId != null) {
             var saves = CommonBeanFactory.getBean(DatasourceSaveOrchestrator.class);
             try {
-                if (!saves.awaitCommittedEdit(data.getLong("datasetTableId"), Long.valueOf(executionId))) return;
+                if (!saves.awaitCommittedEdit(data.getLong("datasetTableId"), Long.valueOf(executionId))) {
+                    return;
+                }
             } catch (ConcurrencyFailureException exception) {
                 throw new JobExecutionException("Could not read the datasource update execution",
                         exception, context.getRefireCount() < 2);

@@ -1138,6 +1138,7 @@ export default {
     append_status_empty: '無資料',
     append_duplicate_source: '同一來源欄位不可重複對應',
     append_unmatched_sheet: '「{sheet}」存在未對應欄位，請先處理差異',
+    append_missing_target_sheet: '{sheet}未匹配到目標表，請確認來源 Sheet。',
     append_nothing: '暫無可追加內容',
     append_rule_text: '依名稱或已儲存對應對齊；新增欄位忽略；缺少已選欄位時本表本次失敗。',
     append_process_title: '追加處理',
