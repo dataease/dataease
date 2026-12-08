@@ -31,8 +31,13 @@ public class NormalDbWriteStrategy implements DatasourceWriteStrategy {
     @Override
     public void executeCreate(DatasourceDTO dto, CoreDatasource coreDatasource, Long executionId, DatasourceCreateReceipt receipt) throws Exception {
         if (ProviderFactory.isCalciteDatasource(dto.getType())) {
-            Runnable release = calciteProvider.registerForCreate(dto);
-            receipt.record(release::run);
+            try {
+                Runnable release = calciteProvider.registerForCreate(dto);
+                receipt.record(release::run);
+            } catch (Exception e) {
+                // 状态校验不通过不影响保存：元数据仍落库，连接失败的数据源保存为 Error 状态。
+                LogUtil.error("registerForCreate failed, save datasource with error status: " + e.getMessage(), e);
+            }
         }
         orchestrator.mark(executionId, "CALCITE_UPDATE", DatasourceSaveOrchestrator.STATUS_PENDING, null);
     }
