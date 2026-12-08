@@ -3564,6 +3564,7 @@ export default {
     running_results: '运行结果',
     preview_discarded_after_edit:
       '草稿已更改，本次运行结果将被忽略。请重新运行以查看当前草稿的结果。',
+    preview_stale_after_edit: 'SQL 已修改，下方展示的是上次运行结果，请重新运行以获取最新数据。',
     parameter_type: '参数类型',
     run_failed: '运行失败',
     select_data_table: '选择数据表',

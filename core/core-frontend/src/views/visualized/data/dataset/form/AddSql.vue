@@ -88,7 +88,6 @@ const replaceDraft = (query: string) => {
   codeCom.value.dispatch({
     changes: { from: 0, to: codeCom.value.state.doc.length, insert: query }
   })
-  invalidatePreview()
 }
 const onDraftChange = () => {
   changeFlagCode.value = true
@@ -553,6 +552,7 @@ const latestPreview = shallowRef<
 >()
 let previewSequence = 0
 let feedbackGeneration = 0
+const previewStale = ref(false)
 const forgetFeedback = () => {
   feedbackGeneration++
   latestPreview.value = undefined
@@ -560,12 +560,15 @@ const forgetFeedback = () => {
 const invalidatePreview = () => {
   previewSequence++
   dataPreviewLoading.value = false
+  previewStale.value = false
   state.plxTableData = []
   state.fields = []
 }
 const invalidateDraftPreview = () => {
   const wasRunning = dataPreviewLoading.value
-  invalidatePreview()
+  previewSequence++
+  dataPreviewLoading.value = false
+  if (state.fields.length) previewStale.value = true
   if (wasRunning) ElMessage.info(t('deDataset.preview_discarded_after_edit'))
 }
 watch(
@@ -615,6 +618,7 @@ const getSQLPreview = async () => {
     if (sequence !== previewSequence) return
     state.plxTableData = res.data.data
     state.fields = generateColumns(res.data.fields)
+    previewStale.value = false
     if (generation === feedbackGeneration) {
       latestPreview.value = { ...snapshot, outcome: 'SUCCESS', evidence: res.previewEvidence }
     }
@@ -1049,7 +1053,17 @@ const mousedownDrag = () => {
             <el-tab-pane :label="t('deDataset.running_results')" name="result" />
           </el-tabs>
         </div>
-        <div v-show="tabActive === 'result'" class="table-sql">
+        <div
+          v-show="tabActive === 'result'"
+          class="table-sql"
+          :class="{ 'with-stale-tip': previewStale }"
+        >
+          <div v-if="previewStale" class="sql-stale-tip">
+            <el-icon>
+              <Icon name="icon_info_colorful"><icon_info_colorful class="svg-icon" /></Icon>
+            </el-icon>
+            {{ t('deDataset.preview_stale_after_edit') }}
+          </div>
           <div class="table-scroll" v-if="state.fields.length">
             <el-auto-resizer>
               <template #default="{ height, width }">
@@ -1598,6 +1612,27 @@ const mousedownDrag = () => {
         width: 100%;
         overflow: auto;
         box-sizing: border-box;
+
+        &.with-stale-tip .table-scroll {
+          height: calc(100% - 32px);
+        }
+
+        .sql-stale-tip {
+          display: flex;
+          align-items: center;
+          height: 32px;
+          padding: 0 24px;
+          font-size: 12px;
+          line-height: 22px;
+          color: #646a73;
+          background: #fff7e9;
+          box-shadow: inset 0 -1px 0 #ebc383;
+
+          .ed-icon {
+            margin-right: 4px;
+            color: var(--deWarning, #ff8800);
+          }
+        }
 
         .table-scroll {
           .ed-table-v2 {

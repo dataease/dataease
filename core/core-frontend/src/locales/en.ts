@@ -3723,6 +3723,8 @@ export default {
     running_results: 'Run results',
     preview_discarded_after_edit:
       'The draft changed during the run. This result will be ignored. Run again to preview the current draft.',
+    preview_stale_after_edit:
+      'The SQL has changed. The result below is from the last run. Run again to refresh the data.',
     parameter_type: 'Parameter type',
     run_failed: 'Run failed',
     select_data_table: 'Select data table',
