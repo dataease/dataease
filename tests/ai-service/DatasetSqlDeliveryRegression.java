@@ -131,9 +131,10 @@ final class DatasetSqlDeliveryRegression {
                 var gate = new BeforeModel();
                 beforeModel.set(gate);
                 try {
-                    String run = start(mvc, session, "查询");
+                    var accepted = submitForAudit(mvc, sessionPath, session);
+                    String execution = acceptedExecution(accepted);
+                    String run = sessionPath + "/executions/" + execution;
                     if (!gate.entered().await(5, TimeUnit.SECONDS)) throw new AssertionError("SQL READ did not reach the model worker");
-                    String execution = run.substring(run.lastIndexOf('/') + 1);
                     var cancellation = switch (action) {
                         case "stop" -> post(run + "/stop");
                         case "close" -> delete(sessionPath);
@@ -145,7 +146,7 @@ final class DatasetSqlDeliveryRegression {
                     gate.rejectRead().set(revoke);
                     var reply = mvc.perform(cancellation).andReturn().getResponse();
                     gate.rejectRead().set(false);
-                    String revokeRequestId = revoke ? forbiddenRequestId(reply, "i18n_ai_forbidden") : null;
+                    if (revoke) assertUnauditedForbidden(mvc, reply, "i18n_ai_forbidden");
                     if (!revoke && reply.getStatus() != 200)
                         throw new AssertionError("The SQL execution was not cancelled by " + action);
                     var byExecution = lookup(mvc, execution);
@@ -153,10 +154,10 @@ final class DatasetSqlDeliveryRegression {
                     var result = byExecution.path(0);
                     if (byExecution.size() != 1 || !execution.equals(result.path("executionId").asText())
                             || !"CANCELLED".equals(result.path("status").asText()) || !reason.equals(result.path("cancellationReason").asText())
-                            || result.hasNonNull("startedAt") || result.path("lastSequence").asInt(-1) != 0 || requests.size() != before)
+                            || result.hasNonNull("failureCode") || result.hasNonNull("startedAt")
+                            || result.path("lastSequence").asInt(-1) != 0 || requests.size() != before
+                            || !lookup(mvc, accepted.getHeader(ErrorResponses.REQUEST_ID)).equals(byExecution))
                         throw new AssertionError("Incorrect audit classification or unexpected model work after " + action + ": " + byExecution);
-                    if (revoke && (!"forbidden".equals(result.path("failureCode").asText()) || !lookup(mvc, revokeRequestId).equals(byExecution)))
-                        throw new AssertionError("A live READ denial must record its original permission failure on the execution");
                     if (action.equals("stop")) {
                         stoppedSessionPath = sessionPath;
                         if (mvc.perform(get(run + "/events")).andReturn().getResponse().getStatus() != 200)
@@ -164,21 +165,18 @@ final class DatasetSqlDeliveryRegression {
                     }
                     if (action.equals("close") || revoke) {
                         var deniedRead = mvc.perform(get(run + "/events").header(ErrorResponses.CONTRACT, "2")).andReturn().getResponse();
-                        var byRequest = lookup(mvc, forbiddenRequestId(deniedRead, "i18n_ai_session_invalidated"));
-                        String auditReason = revoke ? "forbidden" : "session_invalidated";
-                        if (!"1".equals(deniedRead.getHeader("X-DE-AI-Audit-Request")) || !lookup(mvc, execution).equals(byRequest)
-                                || !execution.equals(byRequest.path(0).path("executionId").asText())
-                                || !auditReason.equals(byRequest.path(0).path("failureCode").asText()))
-                            throw new AssertionError("The missing session 403 must link the execution and preserve the first audit reason");
+                        assertUnauditedForbidden(mvc, deniedRead, "i18n_ai_session_invalidated");
+                        if (!lookup(mvc, execution).equals(byExecution))
+                            throw new AssertionError("Reading an invalidated session changed the execution audit");
                     }
                     if (action.equals("close")) {
                         var wrongPair = mvc.perform(get(stoppedSessionPath + "/executions/" + execution + "/events")
                                 .header(ErrorResponses.CONTRACT, "2")).andReturn().getResponse();
-                        assertUnaccepted(mvc, wrongPair);
+                        assertUnauditedForbidden(mvc, wrongPair, "i18n_ai_forbidden");
                     }
                     if (action.equals("new")) {
                         var deniedRead = mvc.perform(get(run + "/events").header(ErrorResponses.CONTRACT, "2")).andReturn().getResponse();
-                        forbiddenRequestId(deniedRead, "i18n_ai_forbidden");
+                        assertUnauditedForbidden(mvc, deniedRead, "i18n_ai_forbidden");
                     }
                 } finally {
                     beforeModel.set(null);
@@ -190,21 +188,45 @@ final class DatasetSqlDeliveryRegression {
             String sessionPath = "/ai/conversations/" + refusedSession.path("sessionId").asText();
             try {
                 resourceAllowed.set(false);
-                var deniedStart = mvc.perform(post(sessionPath + "/executions").header(ErrorResponses.CONTRACT, "2")
-                        .contentType(MediaType.APPLICATION_JSON).content(JSON.writeValueAsBytes(Map.of(
-                                "contextVersion", refusedSession.path("contextVersion").asText(), "text", "查询"))))
-                        .andReturn().getResponse();
-                assertUnaccepted(mvc, deniedStart);
+                var deniedStart = submitForAudit(mvc, sessionPath, refusedSession);
+                assertUnauditedForbidden(mvc, deniedStart, "i18n_ai_forbidden");
                 if (requests.size() != before) throw new AssertionError("A refused SQL submission reached the model");
             } finally {
                 resourceAllowed.set(true);
                 mvc.perform(delete(sessionPath));
             }
+            verifyCompletedProgressAudit(mvc, resourceAllowed);
         } finally {
             mode.set("general");
             requests.clear();
         }
-        System.out.println("PASS SQL cancellation reasons before model dispatch and diagnostic lookup after a real progress or submission 403");
+        System.out.println("PASS SQL audit retains accepted executions and actual outcomes after denied submissions and progress reads");
+    }
+
+    private static void verifyCompletedProgressAudit(MockMvc mvc, AtomicBoolean resourceAllowed) throws Exception {
+        var session = openForAudit(mvc, "completed");
+        String sessionPath = "/ai/conversations/" + session.path("sessionId").asText();
+        try {
+            var accepted = submitForAudit(mvc, sessionPath, session);
+            String execution = acceptedExecution(accepted);
+            String run = sessionPath + "/executions/" + execution;
+            if (!"COMPLETED".equals(terminal(mvc, run).path("status").asText()))
+                throw new AssertionError("SQL must finish before READ permission is revoked");
+            var original = lookup(mvc, execution);
+            if (original.size() != 1 || !"COMPLETED".equals(original.at("/0/status").asText())
+                    || !original.at("/0/failureCode").isNull())
+                throw new AssertionError("Expected a successful SQL execution audit: " + original);
+
+            resourceAllowed.set(false);
+            var denied = mvc.perform(get(run + "/events").header(ErrorResponses.CONTRACT, "2")).andReturn().getResponse();
+            resourceAllowed.set(true);
+            assertUnauditedForbidden(mvc, denied, "i18n_ai_forbidden");
+            if (!lookup(mvc, execution).equals(original) || !lookup(mvc, accepted.getHeader(ErrorResponses.REQUEST_ID)).equals(original))
+                throw new AssertionError("A denied progress read changed the completed audit or its accepted request association");
+        } finally {
+            resourceAllowed.set(true);
+            mvc.perform(delete(sessionPath));
+        }
     }
 
     private static JsonNode openForAudit(MockMvc mvc, String action) throws Exception {
@@ -215,24 +237,31 @@ final class DatasetSqlDeliveryRegression {
         return JSON.readTree(reply.getContentAsByteArray());
     }
 
-    private static String forbiddenRequestId(MockHttpServletResponse response, String messageKey) throws Exception {
-        var error = JSON.readTree(response.getContentAsByteArray());
-        String requestId = error.path("requestId").asText();
-        if (response.getStatus() != 403 || error.path("code").asInt() != 70001 || !messageKey.equals(error.path("messageKey").asText())
-                || !requestId.matches("[0-9a-f]{32}") || !requestId.equals(response.getHeader(ErrorResponses.REQUEST_ID)))
-            throw new AssertionError("Expected a real 403 with one matching request identifier: " + error);
-        return requestId;
+    private static MockHttpServletResponse submitForAudit(MockMvc mvc, String path, JsonNode session) throws Exception {
+        return mvc.perform(post(path + "/executions").header(ErrorResponses.CONTRACT, "2").locale(Locale.SIMPLIFIED_CHINESE)
+                .contentType(MediaType.APPLICATION_JSON).content(JSON.writeValueAsBytes(Map.of(
+                        "contextVersion", session.path("contextVersion").asText(), "text", "查询"))))
+                .andReturn().getResponse();
     }
 
-    private static void assertUnaccepted(MockMvc mvc, MockHttpServletResponse reply) throws Exception {
-        String requestId = forbiddenRequestId(reply, "i18n_ai_forbidden");
+    private static String acceptedExecution(MockHttpServletResponse response) throws Exception {
+        String execution = JSON.readTree(response.getContentAsByteArray()).path("executionId").asText();
+        String requestId = response.getHeader(ErrorResponses.REQUEST_ID);
+        if (response.getStatus() != 200 || execution.isBlank() || requestId == null || !requestId.matches("[0-9a-f]{32}"))
+            throw new AssertionError("Expected an accepted SQL execution and its HTTP request identifier");
+        return execution;
+    }
+
+    private static void assertUnauditedForbidden(MockMvc mvc, MockHttpServletResponse reply, String messageKey) throws Exception {
+        var error = JSON.readTree(reply.getContentAsByteArray());
+        String requestId = error.path("requestId").asText();
+        if (reply.getStatus() != 403 || error.path("code").asInt() != 70001 || !messageKey.equals(error.path("messageKey").asText())
+                || !requestId.matches("[0-9a-f]{32}") || !requestId.equals(reply.getHeader(ErrorResponses.REQUEST_ID)))
+            throw new AssertionError("Expected a real 403 with one matching request identifier: " + error);
         var refused = lookup(mvc, requestId);
-        var evidence = refused.path(0);
-        if (!"1".equals(reply.getHeader("X-DE-AI-Audit-Request")) || refused.size() != 1
-                || !requestId.equals(evidence.path("executionId").asText()) || !"FAILED".equals(evidence.path("status").asText())
-                || !"forbidden".equals(evidence.path("failureCode").asText()) || evidence.hasNonNull("modelId")
-                || evidence.path("lastSequence").asInt(-1) != 0)
-            throw new AssertionError("An unaccepted 403 needs an independent no-model failure record: " + refused);
+        if (reply.getHeader("X-DE-AI-Audit-Request") != null || !refused.isArray() || !refused.isEmpty()
+                || mvc.perform(get("/ai/audit/" + requestId + "/summary")).andReturn().getResponse().getStatus() != 403)
+            throw new AssertionError("A 403 request identifier must have no execution association or summary: " + refused);
     }
 
     private static JsonNode lookup(MockMvc mvc, String number) throws Exception {

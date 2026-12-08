@@ -24,8 +24,6 @@ export default {
     model_request_limit:
       'This answer used {used} model requests and reached its limit of {limit}. No further request can be sent.',
     diagnostic_execution: 'Execution ID (for the AI execution audit): {id}',
-    diagnostic_request: 'Request ID (look up in AI call records): {id}',
-    diagnostic_retry_request: 'Retry request ID (look up in AI call records): {id}',
     retry_submission: 'Retry submission: {reason}',
     diagnostic_details: 'Diagnostic details',
     resize_panel: 'Resize assistant panel',
@@ -33,6 +31,7 @@ export default {
     copy_sql: 'Copy SQL',
     copy_code_failed: 'Copy failed',
     progress_step: 'Progress interrupted',
+    progress_forbidden: 'You no longer have permission to view this answer.',
     input_step: 'Input preparation stopped',
     output_step: 'Output processing stopped',
     tool_protocol_step: 'Tool call validation failed',
@@ -428,8 +427,9 @@ export default {
     cancellation_user: 'Cancelled by the user',
     cancellation_session: 'Session invalidated',
     cancellation_unrecorded: 'Not recorded',
-    failure_reason: 'Failure reason',
     execution_failed: 'Execution failed',
+    failure_connection_interrupted:
+      'The connection was interrupted before this execution could finish.',
     failure_unrecorded: 'No specific failure reason was recorded for this execution.',
     failure_unconfirmed: 'This execution record does not identify a specific cause.',
     execution_id: 'Execution ID',

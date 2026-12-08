@@ -46,20 +46,12 @@ const cancellationReason = computed(() => {
 })
 const failureReason = computed(() => {
   const row = summary.value
-  if (!row?.failureCode) {
-    return row?.status === 'FAILED' ? tr('failure_unrecorded') : undefined
-  }
-  if (
-    row.status === 'CANCELLED' &&
-    row.cancellationReason === 'SESSION_INVALIDATED' &&
-    row.failureCode === 'forbidden'
-  )
-    return
+  if (row?.status !== 'FAILED') return
+  if (!row.failureCode) return tr('failure_unrecorded')
+  if (row.failureCode === 'connection_interrupted') return tr('failure_connection_interrupted')
   const key = aiFailureKey(row.failureCode)
   if (key === 'test_failed' || row.failureCode === 'upstream_failed') {
-    return row.status === 'FAILED'
-      ? tr('failure_unconfirmed')
-      : t('ai_conversation.unknown_failure')
+    return tr('failure_unconfirmed')
   }
   return t(`ai_service.${key}`)
 })
@@ -220,10 +212,6 @@ onBeforeUnmount(() => {
             <span class="ai-audit-overview-context">{{ tr('cancellation_reason') }}</span>
             <span>{{ cancellationReason }}</span>
           </div>
-          <div v-if="failureReason && summary.status !== 'FAILED'" class="ai-audit-overview-row">
-            <span class="ai-audit-overview-context">{{ tr('failure_reason') }}</span>
-            <span>{{ failureReason }}</span>
-          </div>
         </div>
         <el-button
           link
@@ -236,7 +224,7 @@ onBeforeUnmount(() => {
           {{ tr('summary') }}
         </el-button>
         <el-alert
-          v-if="summary.status === 'FAILED' && failureReason"
+          v-if="failureReason"
           :title="tr('execution_failed')"
           :description="failureReason"
           type="error"

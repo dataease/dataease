@@ -407,9 +407,10 @@ public final class AuditRegression {
                     .andReturn().getResponse();
             String refusedId = refused.getHeader("X-DE-Request-ID");
             requireIssuedId(refusedId, diagnosticId);
-            if (refused.getStatus() != 409 || !refusedId.equals(json.readTree(refused.getContentAsString()).path("requestId").asText())
-                    || !"1".equals(refused.getHeader("X-DE-AI-Audit-Request")))
-                throw new AssertionError("A rejected retry confirms its recorded diagnostic request ID");
+            var refusal = json.readTree(refused.getContentAsString());
+            if (refused.getStatus() != 409 || refusal.path("code").asInt() != 50005 || !refusedId.equals(refusal.path("requestId").asText())
+                    || !"i18n_ai_conflict".equals(refusal.path("messageKey").asText()) || refused.getHeader("X-DE-AI-Audit-Request") != null)
+                throw new AssertionError("A rejected retry must return the safe conflict without an audit confirmation");
             await(mvc, json, repeated, "COMPLETED");
             var attemptIds = json.readTree(mvc.perform(get("/ai/audit")).andReturn().getResponse().getContentAsString()).path("items").findValuesAsText("executionId");
             String repeatedId = repeated.path("executionId").asText();
@@ -418,13 +419,9 @@ public final class AuditRegression {
                 throw new AssertionError("Manual retry adds one audit row and idempotent replay preserves its execution");
             assertDiagnosticMatch(mvc, json, retryDiagnosticId, repeatedId);
             assertDiagnosticMatch(mvc, json, replayResponse.getHeader("X-DE-Request-ID"), repeatedId);
-            assertDiagnosticMatch(mvc, json, refusedId, refusedId);
-            var refusedSummary = json.readTree(mvc.perform(get("/ai/audit/" + refusedId + "/summary"))
-                    .andReturn().getResponse().getContentAsString());
-            if (!"FAILED".equals(refusedSummary.path("status").asText())
-                    || !"conflict".equals(refusedSummary.path("failureCode").asText())
-                    || !refusedSummary.path("taskId").isNull())
-                throw new AssertionError("A retry rejected before acceptance must have its own failure summary: " + refusedSummary);
+            assertDiagnosticMatch(mvc, json, refusedId, null);
+            if (mvc.perform(get("/ai/audit/" + refusedId + "/summary")).andReturn().getResponse().getStatus() != 403)
+                throw new AssertionError("A retry rejected before acceptance must have no audit summary");
             assertDiagnosticMatch(mvc, json, diagnosticId, partialId);
             var taskMatches = json.readTree(mvc.perform(get("/ai/audit/lookup").param("number", partial.path("taskId").asText()))
                     .andReturn().getResponse().getContentAsString());

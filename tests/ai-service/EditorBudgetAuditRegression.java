@@ -191,6 +191,12 @@ final class EditorBudgetAuditRegression {
                 throw new AssertionError("Expected both original suggestions and " + status + " / " + ending + ": " + page);
             if (completed && !candidates.get(1).path("candidateId").equals(page.at("/result/candidateId")))
                 throw new AssertionError("The last allowed model request must complete with the last candidate");
+            if ("lease".equals(ending)) {
+                var summary = JSON.readTree(mvc.perform(get("/ai/audit/" + page.path("executionId").asText() + "/summary"))
+                        .andReturn().getResponse().getContentAsByteArray());
+                if (!status.equals(summary.path("status").asText()) || !reason.equals(summary.path("failureCode").asText()))
+                    throw new AssertionError("Lease expiry must retain connection_interrupted in the execution audit: " + summary);
+            }
             var resumed = JSON.readTree(mvc.perform(get(run + "/events").param("after", page.path("cursor").asText()))
                     .andReturn().getResponse().getContentAsByteArray());
             if (!candidates.equals(resumed.path("suggestions")) || !resumed.path("events").isEmpty())

@@ -986,6 +986,11 @@ for (const [status, error, label, reason] of [
     }
     await expect(detail).toHaveCount(1);
     await expect(detail.getByText(reason, { exact: false })).toBeVisible();
+    if (status === "FAILED") {
+      const alert = drawer.getByRole("article").getByRole("alert");
+      await alert.getByText("诊断详情", { exact: true }).click();
+      await expect(alert).toContainText("执行编号（用于查询 AI 执行审计）：e1");
+    }
   });
 }
 
@@ -1110,68 +1115,36 @@ test("formula correction shows both validation outcomes and keeps the detail bei
   ).toBeVisible();
 });
 
-test("rejected HTTP admission shows the public reason and request ID in the copied diagnostic", async ({
-  page,
-  context,
-}) => {
-  await serveTurns(page);
-  const requestId = "deadbeef00112233445566778899aabb";
-  await page.route("**/s1/executions?*", (route) =>
-    route.fulfill({
-      status: 409,
-      headers: { "X-DE-AI-Audit-Request": "1" },
-      json: {
-        code: 50005,
-        category: "CONFLICT",
-        messageKey: "i18n_ai_conflict",
-        msg: "编辑版本已更新，请确认后重新提问。",
-        requestId,
-        data: { privateValue: "internal-fixture-only" },
-      },
-    })
-  );
-  await page.goto("/");
-  const drawer = await openDrawer(page);
-  await ask(drawer, "检查版本");
-  const error = drawer.getByRole("alert");
-  await expect(error).toContainText("编辑版本已更新，请确认后重新提问。", {
-    timeout: 3000,
+for (const legacyHeader of [true, false]) {
+  test(`rejected HTTP admission shows only the public reason (legacy audit header: ${legacyHeader})`, async ({
+    page,
+  }) => {
+    await serveTurns(page);
+    const requestId = "deadbeef00112233445566778899aabb";
+    await page.route("**/s1/executions?*", (route) =>
+      route.fulfill({
+        status: 409,
+        headers: legacyHeader ? { "X-DE-AI-Audit-Request": "1" } : undefined,
+        json: {
+          code: 50005,
+          category: "CONFLICT",
+          messageKey: "i18n_ai_conflict",
+          msg: "编辑版本已更新，请确认后重新提问。",
+          requestId,
+          data: { privateValue: "internal-fixture-only" },
+        },
+      })
+    );
+    await page.goto("/");
+    const drawer = await openDrawer(page);
+    await ask(drawer, "检查版本");
+    const error = drawer.getByRole("alert");
+    await expect(error).toContainText("编辑版本已更新，请确认后重新提问。");
+    await expect(error).not.toContainText(requestId);
+    await expect(error).not.toContainText("internal-fixture-only");
+    await expect(error.getByText("诊断详情", { exact: true })).toHaveCount(0);
   });
-  await expect(error).toContainText(requestId);
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await error.getByText("诊断详情", { exact: true }).click();
-  await button(error, "复制诊断信息").click();
-  const copied = await page.evaluate(() => navigator.clipboard.readText());
-  expect(copied).toContain(
-    "请求编号（用于查询 AI 调用记录）：" + requestId
-  );
-  expect(copied).not.toContain("执行编号");
-  expect(copied).toContain("编辑版本已更新");
-  expect(copied).not.toContain("internal-fixture-only");
-});
-
-test("admission errors do not display an unindexed request ID", async ({ page }) => {
-  await serveTurns(page);
-  const requestId = "deadbeef00112233445566778899aabb";
-  await page.route("**/s1/executions?*", (route) =>
-    route.fulfill({
-      status: 409,
-      json: {
-        category: "CONFLICT",
-        messageKey: "i18n_ai_conflict",
-        msg: "当前编辑版本已变化，请重新提问。",
-        requestId,
-      },
-    })
-  );
-  await page.goto("/");
-  const drawer = await openDrawer(page);
-  await ask(drawer, "检查版本");
-  const error = drawer.getByRole("alert");
-  await expect(error).toContainText("当前编辑版本已变化，请重新提问。");
-  await expect(error).not.toContainText(requestId);
-  await expect(error.getByText("诊断详情", { exact: true })).toHaveCount(0);
-});
+}
 
 test("new conversation retries the exact old session close after a route error", async ({
   page,
@@ -1426,7 +1399,7 @@ test("stopping a pending manual retry records that attempt and the next retry ha
   expect(keys[0].retryKey).not.toBe(keys.at(-1).retryKey);
 });
 
-test("a definite retry rejection has its own copyable public reason and request ID", async ({
+test("a definite retry rejection shows its public reason and preserves the failed execution's diagnostic", async ({
   page,
   context,
 }) => {
@@ -1439,9 +1412,12 @@ test("a definite retry rejection has its own copyable public reason and request 
         executionId: "e1",
         attemptId: "a1",
         status: "FAILED",
-        cursor: 1,
+        cursor: 2,
         retryEligible: true,
-        events: [{ sequence: 1, type: "FAILED", error: "timeout" }],
+        events: [
+          { sequence: 1, type: "TEXT", text: "已收到部分回答。" },
+          { sequence: 2, type: "FAILED", error: "timeout" },
+        ],
       },
     })
   );
@@ -1467,15 +1443,15 @@ test("a definite retry rejection has its own copyable public reason and request 
   await expect(error).toContainText("这次重答的上下文已更新。", {
     timeout: 3000,
   });
-  await expect(error).toContainText(requestId);
+  await expect(error).not.toContainText(requestId);
+  await expect(drawer.getByRole("article")).toContainText("已收到部分回答。");
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await error.getByText("诊断详情", { exact: true }).click();
   await button(error, "复制诊断信息").click();
   const info = await page.evaluate(() => navigator.clipboard.readText());
-  expect(info).toContain(
-    "重试请求编号（用于查询 AI 调用记录）：" + requestId
-  );
+  expect(info).toContain("执行编号（用于查询 AI 执行审计）：e1");
   expect(info).toContain("这次重答的上下文已更新。");
+  expect(info).not.toContain(requestId);
   expect(info).not.toContain("hidden-retry-detail");
   await expect(pauseNotice(drawer)).toHaveCount(0);
 
@@ -1495,17 +1471,17 @@ test("a definite retry rejection has its own copyable public reason and request 
   await expect(pauseNotice(drawer)).toBeVisible();
   const old = drawer.getByRole("article").first();
   await expect(old).toContainText("历史对话 · 仅供查看");
+  await expect(old).toContainText("已收到部分回答。");
+  await expect(old.getByRole("alert")).toContainText(
+    "执行编号（用于查询 AI 执行审计）：e1"
+  );
   await expect(button(old, "重试")).toHaveCount(0);
   const rejection = drawer.getByRole("alert").filter({
     has: page.getByText("重试提交失败", { exact: true }),
   });
-  await rejection.getByText("诊断详情", { exact: true }).click();
-  await button(rejection, "复制诊断信息").click();
-  const denied = await page.evaluate(() => navigator.clipboard.readText());
-  expect(denied).toContain(
-    "重试请求编号（用于查询 AI 调用记录）：" + requestId
-  );
-  expect(denied).not.toContain("执行编号");
+  await expect(rejection).toContainText("当前无权重试。");
+  await expect(rejection).not.toContainText(requestId);
+  await expect(rejection.getByText("诊断详情", { exact: true })).toHaveCount(0);
 });
 
 test("a clarification after retry keeps the selected alternate suggestion as its basis", async ({

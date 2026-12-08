@@ -566,6 +566,11 @@ for (const { scenario, failureCode, reason } of [
     reason: '助手已达到本轮执行步骤上限，未能完成本次请求。'
   },
   {
+    scenario: '连接中断',
+    failureCode: 'connection_interrupted',
+    reason: '连接中断，本次执行未能完成。'
+  },
+  {
     scenario: '未记录原因',
     failureCode: null,
     reason: '这次执行未记录具体失败原因。'
@@ -596,6 +601,23 @@ for (const { scenario, failureCode, reason } of [
     await expect(steps.getByRole('button', { name: /失败/ })).toHaveCount(0)
   })
 }
+
+test('已取消的执行显示取消原因', async ({ page }) => {
+  state.auditSummary = {
+    ...auditSummary,
+    status: 'CANCELLED',
+    cancellationReason: 'USER_CANCELLED',
+    failureCode: 'forbidden'
+  }
+  await page.goto('/?view=ai-menu&access=records')
+  const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+  await row.getByRole('button', { name: '查看详情', exact: true }).click()
+  const drawer = page.getByRole('dialog', { name: '调用详情' })
+  const summary = drawer.getByRole('region', { name: '执行摘要', exact: true })
+  await expect(summary.getByText('用户主动取消', { exact: true })).toBeVisible()
+  await expect(summary.getByText('失败原因', { exact: true })).toHaveCount(0)
+  await expect(summary.getByRole('alert')).toHaveCount(0)
+})
 
 test('成功返回的工具调用未通过校验时在步骤和详情中标记校验结果', async ({ page }) => {
   state.auditSummary = { ...auditSummary, status: 'FAILED', failureCode: null }
