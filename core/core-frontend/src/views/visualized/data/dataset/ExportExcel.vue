@@ -66,7 +66,6 @@ const handleClose = () => {
   clearInterval(timer)
 }
 const { wsCache } = useCache()
-const openType = wsCache.get('open-backend') === '1' ? '_self' : '_blank'
 const desktop = wsCache.get('app.desktop')
 
 const refreshOnExportFinished = debounce(() => {
@@ -177,18 +176,28 @@ onMounted(() => {
   }
 })
 
+const triggerDownload = uri => {
+  const link = document.createElement('a')
+  link.style.display = 'none'
+  link.href = PATH_URL + uri
+  link.download = ''
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+}
+
 const downLoadAll = () => {
   if (multipleSelection.value.length === 0) {
     tableData.value.forEach(item => {
       generateDownloadUri(item.id).then(uri => {
-        window.open(PATH_URL + uri)
+        triggerDownload(uri)
       })
     })
     return
   }
   multipleSelection.value.map(ele => {
     generateDownloadUri(ele.id).then(uri => {
-      window.open(PATH_URL + uri)
+      triggerDownload(uri)
     })
   })
 }
@@ -207,7 +216,7 @@ import { PATH_URL } from '@/config/axios/service'
 import GridTable from '../../../../components/grid-table/src/GridTable.vue'
 const downloadClick = item => {
   generateDownloadUri(item.id).then(uri => {
-    window.open(PATH_URL + uri, openType)
+    triggerDownload(uri)
   })
 }
 
