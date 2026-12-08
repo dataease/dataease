@@ -256,21 +256,22 @@ export interface ConversationDelivery {
 // The callback is private to the STOMP session/subscription. HTTP binds it to one verified execution.
 export function followConversationSocket(options: ConversationDelivery): Promise<boolean> {
   const { session, executionId, signal, update, cursor } = options
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
     if (signal.aborted) return resolve(true)
     let closed = false
     let binding: string | undefined
     let lastReceipt = 0
     let timer: number
     const read = new AbortController()
-    const finish = (done: boolean) => {
+    const finish = (done: boolean, error?: unknown) => {
       if (closed) return
       closed = true
       read.abort()
       signal.removeEventListener('abort', abort)
       window.clearTimeout(timer)
       subscription?.close()
-      resolve(done)
+      if (error !== undefined) reject(error)
+      else resolve(done)
     }
     const abort = () => finish(true)
     const deadline = (ms: number) => {
@@ -318,7 +319,12 @@ export function followConversationSocket(options: ConversationDelivery): Promise
         }
       }
       if (closed || page.cursor < cursor()) return
-      update(page)
+      try {
+        update(page)
+      } catch (error) {
+        // The editor rejected this page. A transport fallback would read the same context again.
+        return finish(false, error)
+      }
       if (page.status !== 'RUNNING') finish(true)
       else if ('denied' in frame) finish(false)
       else if (binding && Date.now() - lastReceipt >= 3000) {
@@ -332,7 +338,9 @@ export function followConversationSocket(options: ConversationDelivery): Promise
       body => {
         if (closed) return
         deadline(8500)
-        handling = handling.then(() => receive(JSON.parse(body))).catch(() => finish(false))
+        handling = handling
+          .then(() => receive(JSON.parse(body)))
+          .catch(error => finish(false, editorSessionFailure(error) ? error : undefined))
       },
       () => finish(false)
     )

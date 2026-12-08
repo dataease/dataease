@@ -1008,3 +1008,46 @@ test('an offline editor can finish the answer by HTTP without opening another so
   assert.equal(requests[0].searchParams.get('after'), '2')
   assert.equal(sockets.length, 1, 'only the platform notification socket is open')
 })
+
+test('a denied subscription, denied catch-up or rejected context stops delivery without another read', async () => {
+  for (const [status, frame] of [
+    [401, { subscription: 'answer' }],
+    [403, { denied: true }],
+    [200, { read: true, executionId: 'e' }]
+  ]) {
+    const failure =
+      status === 200
+        ? new Error('scope_changed')
+        : new errors.DataEaseError({ status, headers: {} })
+    const { recoverAnswer, sockets, requests } = page(
+      'https://example.invalid/',
+      false,
+      undefined,
+      () => {
+        if (status !== 200) throw failure
+        return {
+          data: { sessionId: 's', executionId: 'e', contextVersion: 'other', cursor: 3, events: [] }
+        }
+      }
+    )
+    const done = recoverAnswer({
+      session: { sessionId: 's', editorId: 'editor', contextVersion: 'v' },
+      executionId: 'e',
+      signal: new AbortController().signal,
+      cursor: () => 2,
+      update: batch => {
+        if (batch.contextVersion !== 'v') throw failure
+      },
+      canSubscribe: () => true,
+      readFirst: false,
+      recovering: () => undefined,
+      terminalReadError: error => error === failure
+    })
+    const client = sockets[1].client
+    client.accept()
+    client.deliver('/app/ai/conversation', JSON.stringify(frame))
+    await assert.rejects(done, error => error === failure)
+    assert.equal(requests.length, 1)
+    assert.equal(client.connected, false)
+  }
+})

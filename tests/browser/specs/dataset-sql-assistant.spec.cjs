@@ -45,7 +45,7 @@ async function expectPaused(page) {
     await expand(page);
   const panel = control(page, "panel");
   await expect(panel.getByText(pauseWarning, { exact: true })).toBeVisible();
-  await composer(page).fill("暂停期间不应发送");
+  await expect(composer(page)).not.toBeEditable();
   await expect(control(page, "send")).toBeDisabled();
   await composer(page).press("Enter");
 }
@@ -73,6 +73,7 @@ async function backend(page, options = {}) {
     checks: 0,
     stops: 0,
     closes: 0,
+    releases: [],
     reads: 0,
     previews: [],
     ...options,
@@ -133,6 +134,7 @@ async function backend(page, options = {}) {
       sc = sessions.get(id);
     if (req.method() === "DELETE") {
       state.closes++;
+      state.releases.push([id, new URL(req.url()).searchParams.get("userInitiated")]);
       return reply({});
     }
     if (!sc) throw Error("Unexpected session: " + path);
@@ -654,8 +656,14 @@ test("revocation during a progress read pauses history and shows the public reas
   await expect(editor(page).locator(".cm-content")).toHaveText(initial);
   expect(state.starts).toBe(2);
   expect(state.opens).toHaveLength(2);
+  expect(state.stops).toBe(0);
+  expect(state.releases).toEqual([]);
 
   await startNewConversation(page);
+  await expect.poll(() => [...state.releases].sort()).toEqual([
+    ["session-1", "true"],
+    ["session-2", "true"],
+  ]);
   await ask(page, "单独检查字段");
   await expect(control(page, "apply")).toBeVisible();
   expect(state.starts).toBe(3);
@@ -681,6 +689,9 @@ test("confirmed session invalidation during a progress read explains why the cha
   await expect(panel.getByRole("article")).toContainText("会话失效前已受理的问题");
   await expectPaused(page);
   expect(state.starts).toBe(1);
+  expect(state.releases).toEqual([]);
+  await closeEditor(page);
+  await expect.poll(() => state.releases).toEqual([["session-1", null]]);
 });
 test("closing the real drawer discards its late result and any old turn", async ({
   page,
@@ -903,6 +914,7 @@ test("a source continuation denied by permissions pauses SQL history until a man
   state.denyHistory = true;
   await ask(page, "独立核对当前数据源");
   await expectPaused(page);
+  await expect(composer(page)).toHaveValue("独立核对当前数据源");
   const old = control(page, "panel").getByRole("article").first();
   await expect(old).toContainText("已核对两笔已支付订单。");
   await expect(old).toContainText("历史对话 · 仅供查看");

@@ -694,6 +694,76 @@ test("closing a pending drawer drops its late result and starts another editing 
   expect(state.closed).toContain("s1");
 });
 
+for (const status of [401, 403]) {
+  test("a generic " + status + " freezes partial output and input until explicit release", async ({ page }) => {
+    const state = await serveTurns(page);
+    const cursors = [];
+    let deny;
+    const ready = new Promise((resolve) => (deny = resolve));
+    await page.route("**/executions/e2/events?*", async (route) => {
+      const after = new URL(route.request().url()).searchParams.get("after");
+      cursors.push(after);
+      if (after === "0") {
+        return route.fulfill({
+          json: {
+            sessionId: "s2", executionId: "e2", contextVersion: "v2",
+            status: "RUNNING", cursor: 1,
+            events: [{ sequence: 1, type: "TEXT", text: "已收到部分回答。\n\n```\n1 + 1\n```" }],
+          },
+        });
+      }
+      await ready;
+      return route.fulfill({ status, json: {} });
+    });
+    await page.goto("/");
+    const drawer = await openDrawer(page);
+    await ask(drawer, "最初的问题");
+    const old = await completed(drawer, 1);
+    await ask(drawer, "继续检查");
+    await expect(drawer.getByRole("log")).toContainText("已收到部分回答。");
+    await expect(button(drawer, "复制代码")).toBeVisible();
+    const input = drawer.locator("textarea");
+    await input.fill("尚未发送的问题");
+    await button(drawer, "计算字段助手").click();
+    deny();
+    await expect.poll(() => cursors).toEqual(["0", "1"]);
+    await button(drawer, "计算字段助手").click();
+    await expect(pauseNotice(drawer)).toBeVisible();
+    await expect(drawer.getByRole("alert")).toContainText("当前请求被拒绝，无法确认访问资格。");
+    await expect(drawer.getByRole("log")).toContainText("已收到部分回答。");
+    await expect(input).toHaveValue("尚未发送的问题");
+    await expect(input).not.toBeEditable();
+    await expect(button(old, "复制公式")).toHaveCount(0);
+    await expect(button(old, "应用到当前草稿")).toHaveCount(0);
+    await expect(button(drawer, "复制代码")).toHaveCount(0);
+    await expect(button(drawer, "停止生成")).toHaveCount(0);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    expect(state.closed).toEqual([]);
+    if (status === 401) await page.evaluate(() => window.aiSwitchUser("proxy"));
+    await button(drawer, "取消").click();
+    await expect(drawer).toBeHidden();
+    const released = status === 401 ? [] : ["s1", "s2"];
+    await expect.poll(() => [...state.closed].sort()).toEqual(released);
+    expect(cursors).toEqual(["0", "1"]);
+  });
+}
+
+test("a refused formula submission restores the question before freezing input", async ({ page }) => {
+  const state = await serveTurns(page);
+  await page.route("**/s1/executions?*", (route) => route.fulfill({ status: 403, json: {} }));
+  await page.goto("/");
+  const drawer = await openDrawer(page);
+  await ask(drawer, "保留未受理的问题");
+  await expect(pauseNotice(drawer)).toBeVisible();
+  await expect(drawer.locator("textarea")).toHaveValue("保留未受理的问题");
+  await expect(drawer.locator("textarea")).not.toBeEditable();
+  await expect(drawer.getByRole("article")).toHaveCount(0);
+  expect(state.closed).toEqual([]);
+  await button(drawer, "新对话").click();
+  await expect.poll(() => state.closed).toEqual(["s1"]);
+  await expect(drawer.locator("textarea")).toHaveValue("");
+});
+
 for (const scope of ["user", "workspace", "proxy"]) {
   test(
     scope + " changes retain read-only formula history until the author starts a new conversation",
@@ -704,6 +774,7 @@ for (const scope of ["user", "workspace", "proxy"]) {
       await drawer.locator(".cm-content").fill(manual);
       await ask(drawer, "建议一个比例");
       const old = await completed(drawer, 1);
+      await drawer.locator("textarea").fill("锁定前的问题");
       await page.evaluate((scope) => window.aiSwitchUser(scope), scope);
       await expect(pauseNotice(drawer)).toBeVisible();
       await expect(old).toContainText("建议一个比例");
@@ -711,7 +782,8 @@ for (const scope of ["user", "workspace", "proxy"]) {
       await expect(old).toContainText("历史对话 · 仅供查看");
       await expect(button(old, "应用到当前草稿")).toHaveCount(0);
       await expect(button(old, "基于此建议追问")).toHaveCount(0);
-      await drawer.locator("textarea").fill("锁定期间的问题");
+      await expect(drawer.locator("textarea")).toHaveValue("锁定前的问题");
+      await expect(drawer.locator("textarea")).not.toBeEditable();
       await expect(button(drawer, "发送")).toBeDisabled();
       await drawer.locator("textarea").press("Enter");
       await expect(drawer.getByRole("article")).toHaveCount(1);
@@ -724,6 +796,7 @@ for (const scope of ["user", "workspace", "proxy"]) {
       await expect(drawer.locator(".cm-content")).toHaveText(manual);
       await ask(drawer, "新对话中的公式问题");
       await completed(drawer, 1);
+      expect(state.closed).toEqual([]);
       expect(state.opens[1].previousSessionId).toBeUndefined();
       expect(state.opens[1].editorId).not.toBe(state.opens[0].editorId);
       expect(state.opens[1].sql).toBe(manual);
@@ -1197,7 +1270,15 @@ test("new conversation releases a lost opening by its original key", async ({ pa
   const drawer = await openDrawer(page);
   await ask(drawer, "回执丢失");
   await expect.poll(() => opens.length).toBeGreaterThan(0);
-  await expect(drawer.getByRole("textbox", { name: "消息", exact: true })).toHaveValue("回执丢失");
+  const input = drawer.getByRole("textbox", { name: "消息", exact: true });
+  await expect(input).toHaveValue("回执丢失");
+  state.availability = { available: false };
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(input).not.toBeEditable();
+  expect(cancelled).toEqual([]);
+  state.availability = { available: true };
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(pauseNotice(drawer)).toBeVisible();
   await button(drawer, "新对话").click();
   await expect.poll(() => cancelled).toEqual([opens[0]]);
   await ask(drawer, "新的问题");
