@@ -167,6 +167,14 @@ public final class ToolConversationRegression {
         } catch (jakarta.servlet.ServletException failure) { if (failure.getCause() instanceof AiErrors.Failure) return; throw failure; }
         throw new AssertionError("revoked tool events/history must be inaccessible");
     }
+    static void enableService(AiConfigurationManage config, boolean enabled) {
+        var s = config.setting();
+        var impact = config.impact("SETTINGS", s.getDefaultModelId() + ":" + enabled);
+        config.saveSettings(new SettingsChange(s.getRowVersion(), enabled, s.getDefaultModelId(), s.getAllowSamples(),
+                s.getRequestTimeoutSeconds(), s.getMaxInputChars(), s.getMaxOutputTokens(), s.getInteractiveConcurrency(),
+                s.getBackgroundConcurrency(), impact.token(), null, null, null, java.math.BigDecimal.valueOf(s.getMaxModelRequests())));
+    }
+
     public static void run(AiConfigurationManage config, CoreAiOrgPolicyRepository policies, AiSecrets keys, AiAdmission admission, AiAccess access,
             java.util.function.Function<AiAccess, io.dataease.ai.audit.AiAuditManage> audits) throws Exception {
         DatasetSqlSemanticRegression.main(new String[0]);
@@ -661,7 +669,7 @@ public final class ToolConversationRegression {
                 DatasetSqlPreviewRegression.verify(probeMvc, previewMvc, keys, calculated, mode, sent, sourceRevision, firstResourceAllowed);
                 if (Boolean.getBoolean("ai.test.datasetSqlDeliveryOnly")) return;
                 mode.set("editor-budget-audit");
-                EditorBudgetAuditRegression.verify(probeMvc, manage, sent, calculated, firstResourceAllowed);
+                EditorBudgetAuditRegression.verify(probeMvc, manage, sent, calculated, firstResourceAllowed, config);
             } finally {
                 audit.close();
                 mode.set("general"); sent.clear(); reads.clear(); readTargets.clear(); authorizations.clear();
@@ -823,6 +831,7 @@ public final class ToolConversationRegression {
             }
             mvc.perform(delete("/ai/conversations/" + detailFollowup.path("sessionId").asText()));
             mvc.perform(detailOpening); // another question retires this context
+            enableService(config, false);
             var detail = JSON.readTree(mvc.perform(get(detailPath)).andReturn().getResponse().getContentAsString());
             var modelMessages = originalMessages;
             var authorFields = JSON.readTree(detail.path("result").asText());
@@ -848,6 +857,7 @@ public final class ToolConversationRegression {
                 if (!(denied.getCause() instanceof AiErrors.Failure)) throw denied;
             } finally {
                 firstResourceAllowed.set(true);
+                enableService(config, true);
             }
             mvc.perform(delete("/ai/conversations/" + detailSession.path("sessionId").asText()));
             reads.clear(); readTargets.clear();
@@ -970,6 +980,7 @@ public final class ToolConversationRegression {
                 parentId = continued.path("sessionId").asText(); editorContexts.add(parentId);
             }
             editorMillis.addAndGet(TimeUnit.MINUTES.toMillis(31));
+            enableService(config, false);
             var copy = JSON.readTree(mvc.perform(post(editorRun + "/check-application").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("contextVersion", editor.path("contextVersion").asText(),
                             "draftVersion", editor.path("draftVersion").asText(), "targetResourceId", "12", "targetIsCross", false)))).andReturn().getResponse().getContentAsString());
@@ -982,7 +993,10 @@ public final class ToolConversationRegression {
             } catch (jakarta.servlet.ServletException denied) {
                 if (!(denied.getCause() instanceof AiErrors.Failure failure) || !"forbidden".equals(failure.safeCode()))
                     throw denied;
-            } finally { firstResourceAllowed.set(true); }
+            } finally {
+                firstResourceAllowed.set(true);
+                enableService(config, true);
+            }
             mvc.perform(delete("/ai/conversations/" + editor.path("sessionId").asText()));
             // The manual preview request carries a classified outcome; the server supplies its meaning.
             editorProposal.set("SELECT ID AS scalar_id FROM AI_PROBE");

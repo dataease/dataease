@@ -866,6 +866,11 @@ test("global shutdown lets an accepted formula finish and allows manual follow-u
   const old = await completed(drawer, 1);
   await expect(button(old, "基于此建议追问")).toBeDisabled();
   await expect(button(drawer, "发送")).toBeDisabled();
+  await expect(old).toContainText("预览校验通过");
+  await expect(drawer.locator(".cm-content")).toHaveText("");
+  await button(old, "应用到当前草稿").click();
+  await expect(drawer.locator(".cm-content")).toHaveText(first);
+  expect(state.checks).toEqual(["s1"]);
   state.availability = { available: true, revision: "2:1" };
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(button(drawer, "发送")).toBeEnabled();
@@ -875,6 +880,42 @@ test("global shutdown lets an accepted formula finish and allows manual follow-u
   await button(drawer, "发送").click();
   await completed(drawer, 2);
   expect(state.opens[1].previousSessionId).toBe("s1");
+});
+
+test("shutdown preserves the selected formula until an application check denies access", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const state = await serveTurns(page);
+  state.initialAlternate = manual;
+  await page.goto("/");
+  const drawer = await openDrawer(page);
+  await ask(drawer, "给出两个公式");
+  const turn = drawer.getByRole("article");
+  const alternate = turn.locator(".suggestion").filter({ hasText: "#1.1" });
+  await expect(alternate).toContainText("预览校验通过");
+  state.availability = { available: false, reason: "organization_disabled" };
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(button(alternate, "基于此建议追问")).toBeDisabled();
+  await button(alternate, "复制公式").click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(manual);
+  const draft = drawer.locator(".cm-content");
+  await expect(draft).toHaveText("");
+  await button(alternate, "应用到当前草稿").click();
+  await expect(draft).toHaveText(manual);
+  expect(state.checks).toEqual(["s1", "s1"]);
+  expect(await page.evaluate(() => window.saved)).toBeUndefined();
+
+  await page.route("**/check-application**", route => route.fulfill({ status: 403, json: {} }));
+  const denied = page.waitForResponse(response =>
+    response.url().includes("/check-application") && response.status() === 403
+  );
+  await button(turn, "复制公式").last().click();
+  await denied;
+  await expect(turn).toContainText("历史对话 · 仅供查看");
+  await expect(button(turn, "复制公式")).toHaveCount(0);
+  await expect(button(turn, "应用到当前草稿")).toHaveCount(0);
+  await expect(draft).toHaveText(manual);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(manual);
+  expect(state.closed).toEqual([]);
 });
 
 test("unconfirmed availability after explicit shutdown still pauses formula history", async ({ page }) => {
@@ -934,7 +975,9 @@ for (const loss of editorLosses) {
 
 test("a changed calculation parameter blocks applying and explains an archived reference", async ({
   page,
+  context,
 }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const state = await serveTurns(page);
   state.expressions[0] = "[orders_id] * [比例]";
   await page.goto("/");
@@ -946,19 +989,42 @@ test("a changed calculation parameter blocks applying and explains an archived r
   await button(param, "确认").click();
   await ask(drawer, "按比例计算差额");
   const old = await completed(drawer, 1);
-  const item = drawer.locator(".item-quota").filter({ hasText: /^比例$/ });
-  await item.hover();
-  await item.locator(".icon-right .hover-icon").first().click();
-  await param.getByRole("textbox").fill("新比例");
-  await button(param, "确认").click();
+  state.availability = { available: false, reason: "disabled" };
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(button(old, "基于此建议追问")).toBeDisabled();
+  await page.evaluate(() => navigator.clipboard.writeText("unchanged"));
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const checking = page.waitForRequest("**/check-application**");
+  await page.route("**/check-application**", async route => {
+    await pending;
+    await route.fallback();
+  });
+  try {
+    await button(old, "复制公式").click();
+    await checking;
+    const item = drawer.locator(".item-quota").filter({ hasText: /^比例$/ });
+    await item.hover();
+    await item.locator(".icon-right .hover-icon").first().click();
+    await param.getByRole("textbox").fill("新比例");
+    await button(param, "确认").click();
+  } finally {
+    release();
+  }
+  await expect(drawer.getByRole("alert")).toContainText("目标或草稿已变化");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("unchanged");
+  await expect(button(old, "应用到当前草稿")).toBeEnabled();
   await button(old, "应用到当前草稿").click();
   const warning = page.locator(".ed-message-box:visible");
   if (await warning.isVisible()) await button(warning, "确定").click();
   await expect(drawer.getByRole("alert")).toContainText("目标或草稿已变化");
   await expect(pauseNotice(drawer)).toHaveCount(0);
   await expect(drawer.locator(".cm-content")).toHaveText("");
-  expect(state.checks).toEqual([]);
+  expect(state.checks).toEqual(["s1"]);
 
+  state.availability = { available: true };
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(button(old, "基于此建议追问")).toBeEnabled();
   await button(old, "复制公式").click();
   await expect(drawer.getByRole("alert")).toContainText(
     "计算字段、参数或数据集上下文已变化，无法沿用原建议。请基于当前草稿开启新对话。"
@@ -968,7 +1034,7 @@ test("a changed calculation parameter blocks applying and explains an archived r
   await expect(old).toContainText("历史对话 · 仅供查看");
   await expect(button(old, "应用到当前草稿")).toHaveCount(0);
   await expect(button(old, "复制公式")).toHaveCount(0);
-  expect(state.checks).toEqual([]);
+  expect(state.checks).toEqual(["s1"]);
 
   await drawer.locator(".cm-content").fill(manual);
   await button(drawer, "新对话").click();

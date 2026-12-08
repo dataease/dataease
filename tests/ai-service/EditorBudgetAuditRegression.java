@@ -2,6 +2,7 @@ package io.dataease.ai;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.dataease.ai.configuration.AiConfigurationManage;
 import io.dataease.ai.engine.conversation.AiConversationManage;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -50,7 +51,7 @@ final class EditorBudgetAuditRegression {
     }
 
     static void verify(MockMvc mvc, AiConversationManage manage, List<JsonNode> sends, CalcFieldRegression calculated,
-                       AtomicBoolean firstResourceAllowed) throws Exception {
+                       AtomicBoolean firstResourceAllowed, AiConfigurationManage config) throws Exception {
         var settings = settings(mvc);
         int previous = settings.path("maxModelRequests").asInt();
         configure(mvc, settings, 2);
@@ -118,7 +119,7 @@ final class EditorBudgetAuditRegression {
                     mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
                 }
             }
-            for (boolean calc : List.of(false, true)) verifyVersions(mvc, sends, calc, "completed", firstResourceAllowed);
+            for (boolean calc : List.of(false, true)) verifyVersions(mvc, sends, calc, "completed", firstResourceAllowed, config);
             if ("1".equals(System.getenv("AI_EDITOR_BUDGET_BROWSER"))) {
                 var service = ConversationSocketRegression.editorServer(manage);
                 try {
@@ -140,12 +141,12 @@ final class EditorBudgetAuditRegression {
             configure(mvc, settings(mvc), 3);
             for (boolean calc : List.of(false, true)) {
                 for (String ending : List.of("stop", "model-error"))
-                    verifyVersions(mvc, sends, calc, ending, firstResourceAllowed);
+                    verifyVersions(mvc, sends, calc, ending, firstResourceAllowed, config);
             }
             configure(mvc, settings(mvc).put("requestTimeoutSeconds", 60), 3);
-            verifyVersions(mvc, sends, false, "lease", firstResourceAllowed);
+            verifyVersions(mvc, sends, false, "lease", firstResourceAllowed, config);
             configure(mvc, settings(mvc).put("requestTimeoutSeconds", 5), 3);
-            verifyVersions(mvc, sends, true, "timeout", firstResourceAllowed);
+            verifyVersions(mvc, sends, true, "timeout", firstResourceAllowed, config);
         } finally {
             calculated.previewMode = "";
             configure(mvc, settings(mvc).put("requestTimeoutSeconds", settings.path("requestTimeoutSeconds").asInt()), previous);
@@ -153,7 +154,7 @@ final class EditorBudgetAuditRegression {
     }
 
     private static void verifyVersions(MockMvc mvc, List<JsonNode> sends, boolean calc, String ending,
-                                       AtomicBoolean firstResourceAllowed) throws Exception {
+                                       AtomicBoolean firstResourceAllowed, AiConfigurationManage config) throws Exception {
         String opening = calc ? CalcFieldRegression.opening() : JSON.writeValueAsString(Map.of(
                 "scene", "dataset-sql", "resourceId", "11", "editorId", "sql-versions", "sql", "SELECT 1 AS id"));
         var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType("application/json").content(opening))
@@ -168,8 +169,10 @@ final class EditorBudgetAuditRegression {
                 // The third actual request is sent only after both distinct proposals were validated.
                 for (int attempt = 0; sends.size() < expectedSends && attempt < 200; attempt++) Thread.sleep(20);
                 if (sends.size() != expectedSends) throw new AssertionError("Third controlled model request did not start");
-                if ("stop".equals(ending)) mvc.perform(post(run + "/stop"));
-                else Thread.sleep(31_000);
+                if ("stop".equals(ending)) {
+                    enableService(config, false);
+                    mvc.perform(post(run + "/stop"));
+                } else Thread.sleep(31_000);
             }
             var page = terminal(mvc, run);
             String status = completed ? "COMPLETED" : "stop".equals(ending) ? "CANCELLED" : "FAILED";
@@ -209,6 +212,7 @@ final class EditorBudgetAuditRegression {
                 List<String> expected = calc ? List.of("[102] * 2", "[102] * 3")
                         : List.of("SELECT 1 AS id", "SELECT 2 AS id");
                 if (response.getStatus() != 200 || !candidate.path("candidateId").equals(result.path("candidateId"))
+                        || (calc && !"DETAIL_PASS".equals(result.at("/calcField/validation").asText()))
                         || !expected.get(index).equals(result.at(calc ? "/calcField/boundExpression" : "/sql").asText())
                         || sends.size() != expectedSends)
                     throw new AssertionError("Applying each candidate must preserve its original version: " + result);
@@ -223,13 +227,14 @@ final class EditorBudgetAuditRegression {
                         || !candidates.equals(terminal(mvc, run).path("suggestions")) || sends.size() != 4)
                     throw new AssertionError("Retry must keep the original candidates attached to the original answer");
             }
-            if ("stop".equals(ending) && !calc) {
+            if ("stop".equals(ending)) {
                 firstResourceAllowed.set(false);
                 try {
                     if (mvc.perform(post(run + "/check-application").contentType("application/json").content(application(session, candidates.get(0))))
                             .andReturn().getResponse().getStatus() < 400) throw new AssertionError("Current READ permission must still be required");
                 } catch (jakarta.servlet.ServletException denied) {
-                    if (!(denied.getCause() instanceof io.dataease.ai.support.AiErrors.Failure)) throw denied;
+                    if (!(denied.getCause() instanceof io.dataease.ai.support.AiErrors.Failure failure)
+                            || !"forbidden".equals(failure.safeCode())) throw denied;
                 } finally { firstResourceAllowed.set(true); }
             }
             System.out.println("PASS " + (calc ? "calc-field" : "dataset-sql") + " suggestions " + ending
@@ -237,6 +242,7 @@ final class EditorBudgetAuditRegression {
         } finally {
             blockedReply.countDown();
             blockedReply = null;
+            if ("stop".equals(ending)) enableService(config, true);
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
         }
     }

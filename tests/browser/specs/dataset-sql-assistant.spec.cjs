@@ -802,6 +802,10 @@ test("older suggestions can be copied to another source after a combined edit wa
     previousSessionId: "session-1",
   });
   const old = control(page, "apply").first();
+  state.available = false;
+  state.availabilityReason = "organization_disabled";
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(control(page, "reference").first()).toBeDisabled();
   await old.click();
   const dialog = page.locator(".ed-message-box:visible");
   await expect(dialog).toContainText("Fixture MySQL");
@@ -815,6 +819,11 @@ test("older suggestions can be copied to another source after a combined edit wa
   expect(state.lastCheck).toEqual({ id: "session-1", target: "second" });
   expect(state.checks).toBe(1);
   await assertUnrun(page, state);
+  await expect(control(page, "panel").getByText("建议 SQL（未运行）").first()).toBeVisible();
+  await editor(page).getByRole("button", { name: "运行", exact: true }).click();
+  await expect(editor(page).locator(".table-scroll")).toContainText("200");
+  expect(state.previews).toHaveLength(1);
+  expect(await page.evaluate(() => window.saved)).toBeUndefined();
 });
 
 test("a late direct-mode suggestion remains historical after switching the same source to Calcite", async ({ page }) => {
@@ -878,6 +887,41 @@ test("switching the target away and back while copy authorization is pending pre
   release();
   await expect(control(page, "panel")).toContainText("目标或草稿已变化");
   await expect(draft).toHaveText(initial);
+  await assertUnrun(page, state);
+});
+
+test("copy rechecks the SQL target after authorization during shutdown", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const state = await backend(page);
+  await enter(page);
+  await expand(page);
+  await ask(page);
+  const panel = control(page, "panel");
+  const copy = panel.getByRole("button", { name: "复制 SQL" });
+  await expect(copy).toBeEnabled();
+  state.available = false;
+  state.availabilityReason = "disabled";
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(control(page, "reference")).toBeDisabled();
+  await page.evaluate(() => navigator.clipboard.writeText("unchanged"));
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  state.onCheck = () => pending;
+  try {
+    await copy.click();
+    await expect.poll(() => state.checks).toBe(1);
+    await switchMode(page);
+  } finally {
+    release();
+  }
+  await expect(panel.getByRole("alert")).toContainText("目标或草稿已变化");
+  await expect(copy).toBeEnabled();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("unchanged");
+  await copy.click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(proposal);
+  expect(state.targetIsCross).toBe(true);
+  expect(state.checks).toBe(2);
+  await expect(editor(page).locator(".cm-content")).toHaveText(initial);
   await assertUnrun(page, state);
 });
 
@@ -1723,7 +1767,7 @@ test.describe("touch reference inspection", () => {
 });
 
 async function checkCompletedSqlProcess(page, searchTool) {
-  await backend(page);
+  const state = await backend(page);
   const scope = {
     sessionId: "session-1",
     contextVersion: "context-session-1",
@@ -1733,6 +1777,7 @@ async function checkCompletedSqlProcess(page, searchTool) {
   let reads = 0;
   await page.route("**/tools/4?*", (route) => {
     reads++;
+    if (reads > 1) return route.fulfill({ status: 403, json: {} });
     return route.fulfill({
       json: {
         callId: "fields",
@@ -1834,6 +1879,10 @@ async function checkCompletedSqlProcess(page, searchTool) {
   );
   expect(lineCount).toBeCloseTo(1, 1);
   expect(reads).toBe(0);
+  state.available = false;
+  state.availabilityReason = "disabled";
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(control(page, "reference")).toBeDisabled();
   const fields = process.locator("details").last();
   await expect(fields.locator("summary")).toHaveText(
     "步骤 2 · 读取 orders 表结构 · 80 个字段"
@@ -1843,6 +1892,16 @@ async function checkCompletedSqlProcess(page, searchTool) {
   const result = fields.locator("dd").filter({ hasText: field });
   expect(await result.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
   expect(reads).toBe(1);
+  await fields.locator("summary").click();
+  await fields.locator("summary").click();
+  await expect(article).toContainText("历史对话 · 仅供查看");
+  await expect(fields.getByText(new RegExp(field))).toBeVisible();
+  await expect(control(page, "apply")).toHaveCount(0);
+  await expect(composer(page)).not.toBeEditable();
+  await fields.locator("summary").click();
+  await fields.locator("summary").click();
+  expect(reads).toBe(2);
+  expect(state.closes).toBe(0);
 }
 
 for (const searchTool of ["search_registered_tables", "search_semantics"]) {
