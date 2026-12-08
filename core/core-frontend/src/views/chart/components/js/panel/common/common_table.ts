@@ -2234,9 +2234,12 @@ export async function exportGridPivot(instance: PivotSheet, chart: ChartObj) {
 
 export async function exportRowQuotaGridPivot(instance: PivotSheet, chart: ChartObj) {
   const layoutResult = instance.facet.getLayoutResult()
-  const {meta, fields} = instance.dataCfg
-  const rowLength = fields?.rows?.length || 0
-  const colNums = layoutResult.colLeafNodes.length + rowLength
+  const { meta, fields } = instance.dataCfg
+  const { rowLeafNodes, rowNodes, colLeafNodes, colNodes, colsHierarchy } = layoutResult
+  const rowHeaderColumns = (fields.rows?.length ?? 0) + 1
+  const colHeaderRows = Math.max(colsHierarchy.maxLevel + 1, 1)
+  const firstDataRow = colHeaderRows + 1
+  const colNums = colLeafNodes.length + rowHeaderColumns
   if (colNums > 16384) {
     ElMessage.warning(i18nt('chart.pivot_export_invalid_col_exceed'))
     return
@@ -2250,32 +2253,31 @@ export async function exportRowQuotaGridPivot(instance: PivotSheet, chart: Chart
     return p
   }, {})
   // 角头
-  const colHead = fields.columns?.[0]
-  if (colHead) {
-    const cell = worksheet.getCell(1, 1)
-    cell.value = metaMap[colHead]?.name ?? colHead
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
+  fields.columns?.slice(0, colHeaderRows - 1).forEach((column, index) => {
+    const row = index + 1
+    const cell = worksheet.getCell(row, 1)
+    cell.value = metaMap[column]?.name ?? column
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
     cell.border = {
-      right: {style: 'thick', color: {argb: '00000000'}}
+      right: { style: 'thick', color: { argb: '00000000' } }
     }
-    worksheet.mergeCells(1, 1, 1, rowLength + 1)
-  }
-  fields?.rows?.forEach((row, index) => {
-    const cell = worksheet.getCell(2, index + 1)
+    worksheet.mergeCells(row, 1, row, rowHeaderColumns)
+  })
+  fields.rows?.forEach((row, index) => {
+    const cell = worksheet.getCell(colHeaderRows, index + 1)
     cell.value = metaMap[row]?.name ?? row
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
-    cell.border = {bottom : {style: 'thick', color: {argb: '00000000'}}}
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
+    cell.border = { bottom: { style: 'thick', color: { argb: '00000000' } } }
   })
   const quotaColLabel = chart.customAttr.basicStyle.quotaColLabel ?? t('dataset.value')
-  const quotaColHeadCell = worksheet.getCell(2, rowLength + 1)
+  const quotaColHeadCell = worksheet.getCell(colHeaderRows, rowHeaderColumns)
   quotaColHeadCell.value = quotaColLabel
-  quotaColHeadCell.alignment = {vertical: 'middle', horizontal: 'center'}
+  quotaColHeadCell.alignment = { vertical: 'middle', horizontal: 'center' }
   quotaColHeadCell.border = {
-    bottom: {style: 'thick', color: {argb: '00000000'}},
-    right: {style: 'thick', color: {argb: '00000000'}}
+    bottom: { style: 'thick', color: { argb: '00000000' } },
+    right: { style: 'thick', color: { argb: '00000000' } }
   }
   // 行头
-  const {rowLeafNodes, rowsHierarchy, rowNodes} = layoutResult
   const notLeafNodeHeightMap: Record<string, number> = {}
   rowLeafNodes.forEach(node => {
     // 行头的高度由子节点相加决定，也就是行头子节点中包含的叶子节点数量
@@ -2285,8 +2287,8 @@ export async function exportRowQuotaGridPivot(instance: PivotSheet, chart: Chart
       notLeafNodeHeightMap[curNode.id] = height + 1
       curNode = curNode.parent
     }
-    const {rowIndex} = node
-    const writeRowIndex = rowIndex + 3
+    const { rowIndex } = node
+    const writeRowIndex = firstDataRow + rowIndex
     const writeColIndex = node.level + 1
     const cell = worksheet.getCell(writeRowIndex, writeColIndex)
     let value = node.value
@@ -2294,15 +2296,15 @@ export async function exportRowQuotaGridPivot(instance: PivotSheet, chart: Chart
       value = metaMap[value].name
     }
     cell.value = value
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
     cell.border = {
-      right: {style: 'thick', color: {argb: '00000000'}}
+      right: { style: 'thick', color: { argb: '00000000' } }
     }
   })
 
   const getNodeStartRowIndex = (node: Node) => {
     if (!node.children?.length) {
-      return node.rowIndex + 1
+      return node.rowIndex
     } else {
       return getNodeStartRowIndex(node.children[0])
     }
@@ -2313,11 +2315,11 @@ export async function exportRowQuotaGridPivot(instance: PivotSheet, chart: Chart
     }
     const rowIndex = getNodeStartRowIndex(node)
     const height = notLeafNodeHeightMap[node.id]
-    const writeRowIndex = rowIndex + 2
+    const writeRowIndex = firstDataRow + rowIndex
     const mergeColCount = node.children[0].level - node.level
     const cell = worksheet.getCell(writeRowIndex, node.level + 1)
     cell.value = node.value
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
     if (mergeColCount > 1 || height > 1) {
       worksheet.mergeCells(
         writeRowIndex,
@@ -2329,8 +2331,6 @@ export async function exportRowQuotaGridPivot(instance: PivotSheet, chart: Chart
   })
 
   // 列头
-  const {colLeafNodes, colNodes, colsHierarchy} = layoutResult
-  const maxColHeight = colsHierarchy.maxLevel + 1
   const notLeafNodeWidthMap: Record<string, number> = {}
   colLeafNodes.forEach(node => {
     // 列头的宽度由子节点相加决定，也就是列头子节点中包含的叶子节点数量
@@ -2340,23 +2340,23 @@ export async function exportRowQuotaGridPivot(instance: PivotSheet, chart: Chart
       notLeafNodeWidthMap[curNode.id] = width + 1
       curNode = curNode.parent
     }
-    const {colIndex} = node
+    const { colIndex } = node
     const writeRowIndex = node.level + 1
-    const writeColIndex = colIndex + rowLength + 2
+    const writeColIndex = rowHeaderColumns + colIndex + 1
     const cell = worksheet.getCell(writeRowIndex, writeColIndex)
     const value = node.value
     cell.value = value
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
-    if (writeRowIndex < maxColHeight) {
-      worksheet.mergeCells(writeRowIndex, writeColIndex, maxColHeight, writeColIndex)
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
+    if (writeRowIndex < colHeaderRows) {
+      worksheet.mergeCells(writeRowIndex, writeColIndex, colHeaderRows, writeColIndex)
     }
     cell.border = {
-      bottom: {style: 'thick', color: {argb: '00000000'}}
+      bottom: { style: 'thick', color: { argb: '00000000' } }
     }
   })
   const getNodeStartColIndex = (node: Node) => {
     if (!node.children?.length) {
-      return node.colIndex + 1
+      return node.colIndex
     } else {
       return getNodeStartColIndex(node.children[0])
     }
@@ -2369,20 +2369,15 @@ export async function exportRowQuotaGridPivot(instance: PivotSheet, chart: Chart
     const width = notLeafNodeWidthMap[node.id]
     const writeRowIndex = node.level + 1
     const value = node.value
-    const writeColIndex = colIndex + rowLength + 1
+    const writeColIndex = rowHeaderColumns + colIndex + 1
     const cell = worksheet.getCell(writeRowIndex, writeColIndex)
     cell.value = value
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
     if (width > 1) {
-      worksheet.mergeCells(
-        writeRowIndex,
-        writeColIndex,
-        writeRowIndex,
-        writeColIndex + width - 1
-      )
+      worksheet.mergeCells(writeRowIndex, writeColIndex, writeRowIndex, writeColIndex + width - 1)
     }
   })
-    const formatterMap = chart.yAxis.reduce((p, n) => {
+  const formatterMap = chart.yAxis.reduce((p, n) => {
     if (n.dataeaseName) {
       p[n.dataeaseName] = n.formatterCfg
     }
@@ -2392,12 +2387,12 @@ export async function exportRowQuotaGridPivot(instance: PivotSheet, chart: Chart
   for (let rowIndex = 0; rowIndex < rowLeafNodes.length; rowIndex++) {
     for (let colIndex = 0; colIndex < colLeafNodes.length; colIndex++) {
       const dataCellMeta = instance.facet.getCellMeta(rowIndex, colIndex)
-      const {fieldValue} = dataCellMeta
+      const { fieldValue } = dataCellMeta
       if (fieldValue === 0 || fieldValue) {
         const meta = metaMap[dataCellMeta.valueField]
-        const cell = worksheet.getCell(rowIndex + maxColHeight + 1, rowLength + colIndex + 2)
+        const cell = worksheet.getCell(firstDataRow + rowIndex, rowHeaderColumns + colIndex + 1)
         const value = meta?.formatter?.(fieldValue) || fieldValue.toString()
-        cell.alignment = {vertical: 'middle', horizontal: 'center'}
+        cell.alignment = { vertical: 'middle', horizontal: 'center' }
         if (typeof value === 'number') {
           cell.value = value
         } else if (typeof value === 'string') {
