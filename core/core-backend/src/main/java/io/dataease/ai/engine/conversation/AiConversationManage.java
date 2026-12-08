@@ -729,7 +729,11 @@ public class AiConversationManage implements AiToolConversationFeature {
             try {
                 if (stream instanceof AiRuntimeManage.ToolStreaming tools) tools.send(input, () -> progress(run), text -> append(run, text), step -> toolStep(run, step), failure -> fail(run, failure));
                 else ((AiRuntimeManage.Streaming) stream).start(() -> progress(run), text -> append(run, text), () -> complete(run), failure -> fail(run, failure));
-            } catch (RuntimeException failure) { fail(run, failure); throw failure; }
+            } catch (RuntimeException failure) {
+                fail(run, failure);
+                // The editor already owns this attempt and can read its terminal event by execution ID.
+                if (state.editor == null || task.synchronousHistory || state.closed || !"FAILED".equals(run.status)) throw failure;
+            }
             return execution(run, state.single);
         } catch (RuntimeException failure) { state.executing.set(false); throw failure; }
     }
@@ -740,26 +744,13 @@ public class AiConversationManage implements AiToolConversationFeature {
                 .filter(event -> !"TEXT".equals(event.type()) && (keepToolEvents || event.tool() == null)).toList());
     }
     public Events events(String id, String execution, long after) {
-        State state;
-        try {
-            state = owned(id);
-        } catch (AiErrors.Failure failure) {
-            if (failure.missingConversation()) {
-                var engine = runtime.getIfAvailable();
-                if (engine != null && engine.wasConversationInvalidated(id, execution)) {
-                    var invalidated = AiErrors.error("session_invalidated");
-                    invalidated.initCause(failure);
-                    throw invalidated;
-                }
-            }
-            throw failure;
-        }
+        State state = owned(id, null, null, execution);
         return events(state, execution, after, true);
     }
 
     private State ownedEditor(String id, String editor, Long socketActor) {
         if (editor == null) throw AiErrors.error("forbidden");
-        State state = owned(id, editor, socketActor);
+        State state = owned(id, editor, socketActor, null);
         if (state.editor == null) throw AiErrors.error("forbidden");
         return state;
     }
@@ -936,7 +927,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         if (continuation == null || !"dataset-sql".equals(continuation.view.scene())
                 || reference.sessionId() == null || reference.sessionId().isBlank()
                 || reference.executionId() == null || reference.executionId().isBlank()) throw AiErrors.error("invalid");
-        var original = owned(reference.sessionId(), continuation.view.editorId(), null);
+        var original = owned(reference.sessionId(), continuation.view.editorId(), null, null);
         synchronized (original) {
             if (original.editor != continuation.editor) throw AiErrors.error("forbidden");
             check(original);
@@ -1563,9 +1554,9 @@ public class AiConversationManage implements AiToolConversationFeature {
         return access.withAcceptedUsage(state.usage, () -> authorized(state.owner, operation));
     }
     private State owned(String id) {
-        return owned(id, null, null);
+        return owned(id, null, null, null);
     }
-    private State owned(String id, String editor, Long socketActor) {
+    private State owned(String id, String editor, Long socketActor, String progressExecution) {
         State state = sessions.get(id);
         AiAccess.Identity owner;
         try { owner = identity(); }
@@ -1577,11 +1568,15 @@ public class AiConversationManage implements AiToolConversationFeature {
         }
         if (socketActor != null && !Objects.equals(owner.actor(), socketActor)) throw AiErrors.error("forbidden");
         if (state == null) {
-            editorRoute.requireOrigin(id);
-            if (editorRoute.confirmsLoss(id, owner, editor, offlineExpiry.get(id)))
-                throw ended(owner);
-            if (editorRoute.matchesOwner(id, owner)) throw AiErrors.missingConversation();
-            throw AiErrors.error("forbidden");
+            Boolean expired = offlineExpiry.get(id);
+            if (editorRoute.restarted(id, owner, editor) || Boolean.TRUE.equals(expired)) throw ended(owner);
+            // A retained execution can still confirm invalidation after the local marker was evicted.
+            if (progressExecution != null) {
+                var engine = runtime.getIfAvailable();
+                if (engine != null && engine.wasConversationInvalidated(id, progressExecution))
+                    throw AiErrors.error("session_invalidated");
+            }
+            throw AiErrors.error(expired == null ? "execution_route_unavailable" : "forbidden");
         }
         if (!same(owner, state.owner)) {
             if (Objects.equals(owner.actor(), state.owner.actor())) invalidate(state, true);

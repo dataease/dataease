@@ -858,7 +858,7 @@ const poll = async (turn: Turn, read: AbortController) => {
     turn.recovering = false
   }
 }
-const admissionError = (turn: Turn, error: unknown) => {
+const failTurn = (turn: Turn, error: unknown) => {
   if (editorSessionFailure(error) === 'ended') return endSession('session_ended')
   turn.unsentInput = undefined
   turn.status = 'FAILED'
@@ -877,7 +877,7 @@ const resume = async (turn: Turn) => {
   try {
     await poll(turn, read)
   } catch (error) {
-    if (!read.signal.aborted) admissionError(turn, error)
+    if (!read.signal.aborted) failTurn(turn, error)
   } finally {
     if (!read.signal.aborted) {
       busy.value = false
@@ -1124,7 +1124,7 @@ const send = async () => {
     if (turn.stopRequested) await stopRun(turn, token)
     else await poll(turn, read)
   } catch (error) {
-    if (current()) admissionError(turn, error)
+    if (current()) failTurn(turn, error)
   } finally {
     if (current() || (token === version && request === read && !turn.executionId)) {
       restorePendingInput = undefined
@@ -1208,7 +1208,8 @@ const retryAnswer = async (source: Turn) => {
     else await poll(next, read)
   } catch (error) {
     if (token !== version || read.signal.aborted) return
-    if (!next && source.issue) {
+    if (next) return failTurn(next, error)
+    if (source.issue) {
       const reason = publicFailureReason(error, tr('failed'))
       if (editorSessionFailure(error) === 'ended') return endSession('session_ended')
       if (accessLost(error)) {
@@ -1221,8 +1222,7 @@ const retryAnswer = async (source: Turn) => {
       } else {
         source.issue.retryMessage = reason
       }
-    } else if (next && !editorSessionFailure(error)) unreachable(next)
-    else fail(error, next)
+    } else fail(error)
   } finally {
     if (pendingRetry.value === source) {
       pendingRetry.value = undefined

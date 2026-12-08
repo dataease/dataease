@@ -23,27 +23,20 @@ public final class AiErrors {
     }
     public static final class Failure extends DEException {
         private final String safeCode;
-        private final boolean missingConversation;
         private long retryAfterMillis;
         private Failure(String code) {
-            this(code, false);
+            this(code, contract(code));
         }
-        private Failure(String code, boolean missingConversation) {
-            this(code, contract(code), missingConversation);
-        }
-        private Failure(String code, Contract contract, boolean missingConversation) {
+        private Failure(String code, Contract contract) {
             super(contract.businessCode(), Translator.get("i18n_ai_" + code));
             safeCode = code;
-            this.missingConversation = missingConversation;
             if (contract.category() != null) setCategory(contract.category());
             if (contract.category() != null || "scope_changed".equals(code)) setMessageKey("i18n_ai_" + code);
         }
         public String safeCode() { return safeCode; }
-        public boolean missingConversation() { return missingConversation; }
         public long retryAfterMillis() { return retryAfterMillis; }
     }
     public static String code(Exception error) { return error instanceof Failure failure ? failure.safeCode() : "upstream_failed"; }
-    public static Failure missingConversation() { return new Failure("forbidden", true); }
     public static RuntimeException retryAfter(String code, long millis) { var failure = new Failure(code); failure.retryAfterMillis = Math.max(0, millis); return failure; }
     public static RuntimeException error(String code) {
         return new Failure(code);

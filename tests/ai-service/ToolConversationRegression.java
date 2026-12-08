@@ -645,7 +645,7 @@ public final class ToolConversationRegression {
                 beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), config, policies, keys, transport, JSON, dialogueAccess, audit));
                 var diagnosticMvc = MockMvcBuilders.standaloneSetup(new ConnectedEditor(manage), new io.dataease.ai.server.AiAuditServer(audit))
                         .setControllerAdvice(new GlobalExceptionHandler()).addFilters(new RequestIdFilter(), new AiDiagnosticRequest()).build();
-                DatasetSqlDeliveryRegression.verifyCancellationAudit(diagnosticMvc, mode, sent, holdBeforeModel, firstResourceAllowed);
+                DatasetSqlDeliveryRegression.verifyCancellationAudit(diagnosticMvc, manage, mode, sent, holdBeforeModel, firstResourceAllowed);
                 var probeMvc = MockMvcBuilders.standaloneSetup(new ConnectedEditor(manage), new io.dataease.ai.server.AiAuditServer(audit),
                         new io.dataease.ai.server.AiConfigurationServer(config, null)).build();
                 DatasetSqlDeliveryRegression.verifyPermissionConflict(probeMvc, manage, mode, sent, permissionConflicts,
