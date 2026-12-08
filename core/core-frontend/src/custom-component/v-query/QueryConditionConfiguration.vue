@@ -62,6 +62,7 @@ import { iconFieldMap } from '@/components/icon-group/field-list'
 import treeSort from '@/utils/treeSortUtils'
 import { useCache } from '@/hooks/web/useCache'
 import { cancelAllRequest } from '@/config/axios/service'
+import { guid } from '@/views/visualized/data/dataset/form/util'
 
 const { t } = useI18n()
 const { wsCache } = useCache()
@@ -1616,13 +1617,17 @@ const normalizeConditionName = (ele, index = 0) => {
 }
 // 条件切换世代号：丢弃过期异步回写，避免串写把名称/字段打空
 let conditionSwitchToken = 0
+// 确认提交锁：弹窗关闭动画期间按钮仍可点击，连续点击只允许提交一次
+let confirmSubmitting = false
 
 const confirmClick = () => {
+  if (confirmSubmitting) return
   // 退出重命名态，避免未提交的空名称残留
   activeConditionForRename.id = ''
   // 落库前强制清洗空名称，杜绝脏数据再次写入
   conditions.value.forEach((ele, index) => normalizeConditionName(ele, index))
   if (validate()) return
+  confirmSubmitting = true
   defaultConfigurationRef.value?.mult()
   defaultConfigurationRef.value?.single()
   handleDialogClick()
@@ -1653,7 +1658,6 @@ const confirmClick = () => {
     cascadeArr = []
     queryElement.value.propValue = cloneDeep(conditions.value)
     snapshotStore.recordSnapshotCache('confirmClick')
-    curComponent.value.id = ''
     relationshipChartIndex.value = 0
     nextTick(() => {
       emits('reRenderAll', oldArr, cloneDeep(unref(conditions)))
@@ -1709,7 +1713,11 @@ const setCondition = (queryId: string) => {
   conditions.value = (cloneDeep(props.queryElement.propValue) || []).map((ele, index) =>
     parameterCompletion(ele, index)
   )
-  init(queryId)
+  // 历史空 ID 会在 parameterCompletion 中补齐，按实际存在的条件重新定位
+  const activeId = conditions.value.some(ele => ele.id === queryId)
+    ? queryId
+    : conditions.value[0]?.id
+  init(activeId)
 }
 
 const setConditionOut = () => {
@@ -1734,6 +1742,7 @@ const setActiveSelectTab = (arr, id) => {
 }
 
 const init = (queryId: string) => {
+  confirmSubmitting = false
   initDataset()
   relationshipChartIndex.value = 0
   renameInput.value = []
@@ -1813,6 +1822,10 @@ const weightlessness = () => {
 }
 
 const parameterCompletion = (ele, index = 0) => {
+  // 历史草稿可能存在空条件 ID（重复 key 会导致多行共用输入框），打开时补齐
+  if (!ele.id) {
+    ele.id = guid()
+  }
   const attributes = {
     timeType: 'fixed',
     hideConditionSwitching: false,
