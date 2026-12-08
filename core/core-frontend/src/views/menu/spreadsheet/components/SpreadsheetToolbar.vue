@@ -18,6 +18,7 @@ const props = defineProps<{
   name: string
   saving?: boolean
   publishing?: boolean
+  publishDisabled?: boolean
   recovering?: boolean
   disabled?: boolean
   status: SpreadsheetPublishStatus
@@ -206,7 +207,7 @@ const handleOuterParams = () => {
             type="primary"
             class="publish-button"
             :loading="publishing"
-            :disabled="mutating"
+            :disabled="mutating || publishDisabled"
             @click="handlePublish"
           >
             {{ t('spreadsheet.publish') }}

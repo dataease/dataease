@@ -1,5 +1,17 @@
 export default {
   resource_move: {
+    search: '搜尋',
+    sort: '排序',
+    original_order: '原始順序',
+    current_position: '目前位置',
+    load_failed: '目標目錄載入失敗，請重新開啟後再試。',
+    hidden_target: '所選目錄不在搜尋結果中，請清除搜尋或選擇其他目錄。',
+    confirm_cross_org: '是否跨組織移動？',
+    keep_user_tip:
+      '勾選後，保留直接授予使用者的權限。舊路徑繼承的權限失效，移動後依新路徑重新計算。',
+    keep_role_tip: '勾選後，保留直接授予角色的權限。舊路徑繼承的權限失效，移動後依新路徑重新計算。',
+    cascade_tip:
+      '勾選後，前兩項設定同時套用到所有下級目錄和資源。下級目錄和資源一律隨所選目錄一併移動。',
     keep_user: '保留原使用者授權',
     keep_role: '保留原角色授權',
     cascade: '同步處理下級目錄及資源',
@@ -90,6 +102,7 @@ export default {
     session_capacity: '助手會話已達上限，無法開始新對話。請關閉其他對話後重試。',
     readonly_history: '歷史對話 · 僅供查看',
     session_ended: '原對話已結束。歷史問答仍可查看，傳送新訊息將開始新對話。',
+    session_timeout: '原對話連線已逾時。歷史問答仍可查看，傳送新訊息將開始新對話。',
     history_unavailable: '先前對話已無法使用。',
     new_query: '另寫查詢',
     numbered_suggestion: '建議',
@@ -3618,6 +3631,7 @@ export default {
     running_results: '運行結果',
     preview_discarded_after_edit:
       '草稿已變更，本次執行結果將被忽略。請重新執行以查看目前草稿的結果。',
+    preview_stale_after_edit: 'SQL 已修改，下方顯示的是上次執行結果，請重新執行以取得最新資料。',
     parameter_type: '參數型別',
     run_failed: '運行失敗',
     select_data_table: '選擇資料表',
@@ -6261,6 +6275,8 @@ export default {
     search_by_commit_name: '根據操作人名稱搜尋'
   },
   threshold: {
+    show_failure_reason: '查看檢測失敗原因',
+    check_failed: '檢測失敗',
     drawer_title: '設定閾值警報',
     table_name: '閾值警報名稱',
     status: '資料狀態',

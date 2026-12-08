@@ -1,5 +1,16 @@
 export default {
   resource_move: {
+    search: '搜索',
+    sort: '排序',
+    original_order: '原始顺序',
+    current_position: '当前位置',
+    load_failed: '目标目录加载失败，请重新打开后重试。',
+    hidden_target: '已选目录不在搜索结果中，请清除搜索或选择其他目录。',
+    confirm_cross_org: '是否跨组织移动？',
+    keep_user_tip: '勾选后，保留直接授予用户的权限。旧路径继承的权限失效，移动后按新路径重新计算。',
+    keep_role_tip: '勾选后，保留直接授予角色的权限。旧路径继承的权限失效，移动后按新路径重新计算。',
+    cascade_tip:
+      '勾选后，前两项设置同时应用到所有下级目录和资源。下级目录和资源始终随所选目录一并移动。',
     keep_user: '保留原用户授权',
     keep_role: '保留原角色授权',
     cascade: '同步处理下级目录及资源',
@@ -90,6 +101,7 @@ export default {
     session_capacity: '助手会话已达上限，无法开始新对话。请关闭其他对话后重试。',
     readonly_history: '历史对话 · 仅供查看',
     session_ended: '原对话已结束。历史问答仍可查看，发送新消息将开始新对话。',
+    session_timeout: '原对话连接已超时。历史问答仍可查看，发送新消息将开始新对话。',
     history_unavailable: '先前对话已不可用。',
     new_query: '另写查询',
     numbered_suggestion: '建议',
@@ -3637,6 +3649,7 @@ export default {
     running_results: '运行结果',
     preview_discarded_after_edit:
       '草稿已更改，本次运行结果将被忽略。请重新运行以查看当前草稿的结果。',
+    preview_stale_after_edit: 'SQL 已修改，下方展示的是上次运行结果，请重新运行以获取最新数据。',
     parameter_type: '参数类型',
     run_failed: '运行失败',
     select_data_table: '选择数据表',
@@ -6280,6 +6293,8 @@ export default {
     search_by_commit_name: '根据操作人名称搜索'
   },
   threshold: {
+    show_failure_reason: '查看检测失败原因',
+    check_failed: '检测失败',
     drawer_title: '设置阈值告警',
     table_name: '阈值告警名称',
     status: '数据状态',

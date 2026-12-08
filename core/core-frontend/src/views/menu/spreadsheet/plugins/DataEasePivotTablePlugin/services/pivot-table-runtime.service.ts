@@ -1,5 +1,5 @@
 import type { FUniver } from '@univerjs/core/facade'
-import { guid } from '@/views/visualized/data/dataset/form/util'
+import { copySpreadsheetField } from '../../../api/copy'
 import type { SpreadsheetPluginRuntime } from '../../../services/plugin-runtime.service'
 import { dispatchSpreadsheetContentChanged } from '../../../utils/events'
 import type { FieldItemData } from '../../../types/plugin'
@@ -32,15 +32,26 @@ export class PivotTableRuntimeService implements SpreadsheetPluginRuntime<PivotT
     private readonly pluginRenderStatusService: PluginRenderStatusService
   ) {}
 
-  ensureFieldOwnerId({ univerApi, config }: {
+  async copyField({
+    univerApi,
+    config,
+    fieldId
+  }: {
     univerApi: FUniver
     config: PivotTableConfig
-  }): string | undefined {
+    fieldId: string | number
+  }): Promise<string | undefined> {
     const unitId = univerApi.getActiveWorkbook()?.getId()
     if (!unitId) return
 
-    const storedConfig = this.pivotTableInstanceService.get(unitId).find(item => item.id === config.id)
-    const fieldOwnerId = config.fieldOwnerId || storedConfig?.fieldOwnerId || guid()
+    const storedConfig = this.pivotTableInstanceService
+      .get(unitId)
+      .find(item => item.id === config.id)
+    const fieldOwnerId = await copySpreadsheetField(
+      univerApi,
+      fieldId,
+      config.fieldOwnerId || storedConfig?.fieldOwnerId
+    )
     // 编辑配置与查询快照可能不是同一对象，只同步归属 ID，避免覆盖已渲染配置。
     config.fieldOwnerId = fieldOwnerId
     if (storedConfig) storedConfig.fieldOwnerId = fieldOwnerId

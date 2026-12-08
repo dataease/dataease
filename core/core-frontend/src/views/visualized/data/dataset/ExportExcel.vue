@@ -4,6 +4,7 @@ import deDelete from '@/assets/svg/de-delete.svg'
 import icon_fileExcel_colorful from '@/assets/svg/icon_file-excel_colorful.svg'
 import icon_refresh_outlined from '@/assets/svg/icon_refresh_outlined.svg'
 import { ref, onMounted, onUnmounted, computed, reactive } from 'vue'
+import { debounce } from 'lodash-es'
 import { EmptyBackground } from '@/components/empty-background'
 import { ElMessage, ElMessageBox, ElTabPane, ElTabs } from 'element-plus-secondary'
 import {
@@ -16,6 +17,7 @@ import {
   generateDownloadUri
 } from '@/api/dataset'
 import { useI18n } from '@/hooks/web/useI18n'
+import { useEmitt } from '@/hooks/web/useEmitt'
 import Icon from '@/components/icon-custom/src/Icon.vue'
 import { useCache } from '@/hooks/web/useCache'
 import { useAppStoreWithOut } from '@/store/modules/app'
@@ -67,8 +69,15 @@ const { wsCache } = useCache()
 const openType = wsCache.get('open-backend') === '1' ? '_self' : '_blank'
 const desktop = wsCache.get('app.desktop')
 
+const refreshOnExportFinished = debounce(() => {
+  if (drawer.value) {
+    getExportTasks()
+  }
+}, 300)
+
 onUnmounted(() => {
   clearInterval(timer)
+  refreshOnExportFinished.cancel()
 })
 const handleClick = tab => {
   if (tab) {
@@ -146,6 +155,11 @@ const getExportTasks = () => {
     tableData.value = res.data.records
   })
 }
+
+useEmitt({
+  name: 'task-export-topic-call',
+  callback: refreshOnExportFinished
+})
 
 const init = params => {
   drawer.value = true

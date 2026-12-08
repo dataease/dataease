@@ -9,6 +9,7 @@ export interface Menu {
   command: string
   divided?: boolean
   disabled?: boolean
+  disabledTip?: string
 }
 
 withDefaults(
@@ -56,7 +57,14 @@ const emit = defineEmits(['handleCommand'])
           <el-icon class="handle-icon" :style="{ fontSize: iconSize }" v-if="ele.svgName">
             <Icon><component class="svg-icon" :is="ele.svgName"></component></Icon>
           </el-icon>
-          {{ ele.label }}
+          <el-tooltip
+            v-if="ele.disabled && ele.disabledTip"
+            :content="ele.disabledTip"
+            placement="top-start"
+          >
+            <span class="disabled-menu-label">{{ ele.label }}</span>
+          </el-tooltip>
+          <template v-else>{{ ele.label }}</template>
         </el-dropdown-item>
       </el-dropdown-menu>
     </template>
@@ -66,6 +74,12 @@ const emit = defineEmits(['handleCommand'])
 <style lang="less">
 .menu-more_popper {
   margin-top: -2px !important;
+  // 让禁用项的图标和两侧留白也能触发提示。
+  .disabled-menu-label::after {
+    position: absolute;
+    inset: 0;
+    content: '';
+  }
   .handle-icon {
     color: #646a73;
   }

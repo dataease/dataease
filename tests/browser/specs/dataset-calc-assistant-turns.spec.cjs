@@ -1,6 +1,6 @@
 const { test, expect } = require("@playwright/test");
 
-const { expireEditor } = require("../fixtures/dataset-editor/conversations.cjs");
+const { editorLosses, expireEditor } = require("../fixtures/dataset-editor/conversations.cjs");
 
 const first = "[orders_id] - [items_id]";
 const second = "([orders_id] - [items_id]) / [orders_id]";
@@ -668,26 +668,30 @@ test("a changed user clears formula suggestions while preserving the author's dr
   expect(state.closed).toEqual([]);
 });
 
-test("online formula suggestions survive 30 minutes and become read-only on confirmed loss", async ({ page }) => {
-  await page.clock.install();
-  const state = await serveTurns(page);
-  await page.goto("/");
-  const drawer = await openDrawer(page);
-  await drawer.locator(".cm-content").fill(manual);
-  await ask(drawer, "原公式问题");
-  const old = await completed(drawer, 1);
-  await page.clock.fastForward(31 * 60 * 1000);
-  await expect(button(old, "应用到当前草稿")).toBeEnabled();
-  await expireEditor(page);
-  await expect(old).toContainText("原公式问题");
-  await expect(old).toContainText("已生成公式");
-  await expect(button(old, "应用到当前草稿")).toHaveCount(0);
-  await button(drawer, "发送").click();
-  await completed(drawer, 2);
-  expect(state.opens[1].previousSessionId).toBeFalsy();
-  expect(state.opens[1].sql).toBe(manual);
-  await expect(old).toContainText("原公式问题");
-});
+for (const loss of editorLosses) {
+  test("online formula suggestions survive 30 minutes and become read-only after " + loss, async ({ page }) => {
+    await page.clock.install();
+    const state = await serveTurns(page);
+    await page.goto("/");
+    const drawer = await openDrawer(page);
+    await drawer.locator(".cm-content").fill(manual);
+    await ask(drawer, "原公式问题");
+    const old = await completed(drawer, 1);
+    await page.clock.fastForward(31 * 60 * 1000);
+    await expect(button(old, "应用到当前草稿")).toBeEnabled();
+    await expireEditor(page, loss, "s1", state.opens[0].editorId);
+    await expect(old).toContainText("原公式问题");
+    await expect(old).toContainText("已生成公式");
+    await expect(button(old, "应用到当前草稿")).toHaveCount(0);
+    await button(drawer, "发送").click();
+    await completed(drawer, 2);
+    expect(state.opens[1].previousSessionId).toBeFalsy();
+    expect(state.opens[1].editorId).not.toBe(state.opens[0].editorId);
+    await expect(drawer.getByRole("article").last()).toContainText("保留这条草稿");
+    expect(state.opens[1].sql).toBe(manual);
+    await expect(old).toContainText("原公式问题");
+  });
+}
 
 test("a changed calculation parameter invalidates a proposal's field bindings", async ({
   page,

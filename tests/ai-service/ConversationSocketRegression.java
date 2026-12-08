@@ -59,6 +59,21 @@ public final class ConversationSocketRegression {
             return json.readTree(response.body());
         }
 
+        void expectStatus(String session, String editor, String user, String scope, int expected) throws Exception {
+            var reply = request("GET", session + "/status?editorId=" + editor, null, user, scope);
+            var body = json.readTree(reply.body());
+            boolean matches = switch (expected) {
+                case 200 -> reply.body().isEmpty();
+                case 403 -> "i18n_ai_forbidden".equals(body.path("messageKey").asText());
+                case 404 -> "i18n_ai_editor_ended".equals(body.path("messageKey").asText());
+                case 502 -> "i18n_ai_execution_route_unavailable".equals(body.path("messageKey").asText());
+                default -> false;
+            };
+            if (reply.statusCode() != expected || !matches || body.hasNonNull("data") || reply.body().contains("星河")
+                    || !"no-store".equals(reply.headers().firstValue("Cache-Control").orElse("")))
+                throw new AssertionError("expected uncached editor status " + expected + ", got " + reply.statusCode() + " " + reply.body());
+        }
+
         String startTurn(String session, String version, String text) throws Exception {
             String path = session + "/executions";
             return path + "/" + ok("POST", path, Map.of("contextVersion", version, "text", text)).path("executionId").asText();
@@ -361,7 +376,10 @@ public final class ConversationSocketRegression {
             }
             clock.addAndGet(299_999);
             if (!http.ok("POST", base, next).equals(second)) throw new AssertionError("lost context before deadline");
+            http.expectStatus(session, scene, "writer", null, 200);
             clock.incrementAndGet();
+            http.expectStatus(session, scene, "writer", null, 404);
+            http.expectStatus(session, "different", "writer", null, 403);
             try (var late = Tab.editor(port, client, "writer")) {
                 for (String id : List.of(session, first)) {
                     var bind = Map.of("subscription", late.challenge, "editorId", scene);
@@ -376,7 +394,7 @@ public final class ConversationSocketRegression {
             if (replay.statusCode() != 404 || !replay.body().contains("i18n_ai_editor_ended"))
                 throw new AssertionError("a late replay must never recreate the original opening");
         }
-        System.out.println("PASS " + scene + " shared lifetime, late disconnect, 299999 ms reconnect, 300000 ms expiry and HTTP isolation");
+        System.out.println("PASS " + scene + " shared lifetime, late disconnect, 299999 ms reconnect, 300000 ms expiry without status renewal and HTTP isolation");
     }
     private static Accepted start(WebSocketStompClient client, String base, String editor, String question) throws Exception {
         var session = post(base, Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", editor), true);
@@ -472,6 +490,7 @@ public final class ConversationSocketRegression {
         Accepted expires = start(client, base, "lost-route", "hold beyond grace");
         Accepted resumes = start(client, base, "resumed-route", "hold beyond grace");
         Accepted live = start(client, base, "live-route", "hold beyond grace");
+        var http = new EditorHttp();
         long resumeAfter;
         try (var silent = Tab.open(port, client, "writer"); var liveTab = Tab.open(port, client, "writer", true)) {
             if (!bindAndRead(expires, silent, 0).toString().contains("星河")) throw new AssertionError("first partial answer");
@@ -480,6 +499,7 @@ public final class ConversationSocketRegression {
                 resumeAfter = bindAndRead(resumes, second, 0).path("cursor").asLong();
             }
             Thread.sleep(18000);
+            http.expectStatus(expires.session, expires.editor, "writer", null, 200);
             if (!"RUNNING".equals(read(resumes, resumeAfter).path("status").asText())) throw new AssertionError("original run survives 18 seconds offline");
             Thread.sleep(13000);
             var interrupted = read(expires, 0);
@@ -497,7 +517,6 @@ public final class ConversationSocketRegression {
                 throw new AssertionError("completed original run replays only unread events");
         }
         if (modelRequests.size() - before != 3) throw new AssertionError("three accepted questions produce exactly three model requests");
-        var http = new EditorHttp();
         String fourth = http.ok("POST", base, Map.of("scene", "dataset-calc-field", "resourceId", "11", "editorId", "fourth"))
                 .path("sessionId").asText();
         var fifth = http.request("POST", base, Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "fifth"), "writer", null);
@@ -540,6 +559,7 @@ public final class ConversationSocketRegression {
                     throw new AssertionError("a different JVM must report a temporary route failure without disclosing execution state");
             }
             var otherSession = URI.create(run.session.replace(":" + origin + "/", ":" + other + "/"));
+            new EditorHttp().expectStatus(otherSession.toString(), run.editor, "writer", null, 502);
             var closeOnPeer = HttpClient.newHttpClient().send(HttpRequest.newBuilder(otherSession)
                     .header("X-DE-Error-Contract", "2").header("X-Test-Identity", "writer").DELETE().build(), HttpResponse.BodyHandlers.ofString());
             if (closeOnPeer.statusCode() != 502 || !closeOnPeer.body().contains("i18n_ai_execution_route_unavailable"))
@@ -666,6 +686,8 @@ public final class ConversationSocketRegression {
         service = editorServer(fresh, port);
         try {
             service.start();
+            http.expectStatus(session, "restart", "writer", null, 404);
+            http.expectStatus(session, "restart", "writer", "workspace", 403);
             try (var editor = Tab.editor(port, client, "writer")) {
                 var bind = Map.of("subscription", editor.challenge, "editorId", "restart");
                 var reply = http.request("POST", session + "/subscriptions", bind, "writer", null);
@@ -716,6 +738,9 @@ public final class ConversationSocketRegression {
                 var open = Map.of("scene", scene, "resourceId", "11", "editorId", scene, "openKey", scene);
                 var opening = http.ok("POST", base, open);
                 String session = base + "/" + opening.path("sessionId").asText();
+                http.expectStatus(session, scene, "other", null, 403);
+                http.expectStatus(session, "different", "writer", null, 403);
+                http.expectStatus(session, scene, "writer", null, 200);
                 var question = Map.of("contextVersion", opening.path("contextVersion").asText(), "text", "offline");
                 var response = http.request("POST", session + "/executions", question, "writer", null);
                 if (response.statusCode() != 409 || !response.body().contains("i18n_ai_editor_disconnected") || modelRequests.size() != beforeUnbound)
@@ -734,6 +759,9 @@ public final class ConversationSocketRegression {
                     if (heartbeat == null || !heartbeat.path("heartbeat").asBoolean())
                         throw new AssertionError("the bound editor stays connected without an active answer");
                 }
+                resourceAllowed.set(false);
+                try { http.expectStatus(session, scene, "writer", null, 403); }
+                finally { resourceAllowed.set(true); }
                 http.ok("DELETE", session, null);
                 lifetime(http, base, service.getPort(), client, editorMillis, scene);
             }
@@ -743,6 +771,7 @@ public final class ConversationSocketRegression {
                  var other = Tab.open(service.getPort(), client, "other")) {
                 var session = post(base, Map.of("scene","sql","resourceId","11","editorId","first-tab"), true);
                 String sessionUrl = base + "/" + session.path("sessionId").asText();
+                http.expectStatus(sessionUrl, "first-tab", "writer", null, 403);
                 var accepted = post(sessionUrl + "/executions", Map.of("contextVersion",session.path("contextVersion").asText(),"text","stream slowly"), true);
                 String execution = sessionUrl + "/executions/" + accepted.path("executionId").asText();
                 post(execution + "/subscriptions", Map.of("subscription",other.challenge,"editorId","first-tab","after",0), false);

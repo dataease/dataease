@@ -362,6 +362,7 @@ onMounted(async () => {
                 ref="xpackLoginHandler"
                 @switch-tab="switchTab"
                 @auto-callback="autoCallback"
+                @mfa-start="preheat = false"
                 @load-fail="handlerFail"
               />
               <InvalidPwd

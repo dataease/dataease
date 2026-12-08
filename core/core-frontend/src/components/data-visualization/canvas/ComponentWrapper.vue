@@ -677,10 +677,10 @@ onBeforeUnmount(() => {
 }
 .preview-UserView {
   .wrapper-edit-bar {
-    display: none;
+    visibility: hidden;
   }
   &:hover .wrapper-edit-bar {
-    display: inherit !important;
+    visibility: visible;
   }
 }
 

@@ -1,9 +1,23 @@
 export default {
   resource_move: {
+    search: 'Search',
+    sort: 'Sort',
+    original_order: 'Original order',
+    current_position: 'Current location',
+    load_failed: 'The destination folders could not be loaded. Reopen the dialog to try again.',
+    hidden_target:
+      'The selected folder is hidden by the search. Clear the search or select another folder.',
+    confirm_cross_org: 'Move to another organization?',
+    keep_user_tip:
+      'Keep permissions granted directly to users. Inherited permissions from the old location expire and are recalculated after the move.',
+    keep_role_tip:
+      'Keep permissions granted directly to roles. Inherited permissions from the old location expire and are recalculated after the move.',
+    cascade_tip:
+      'Apply both choices to all subfolders and resources. Subfolders and resources always move with the selected folder.',
     keep_user: 'Keep direct user permissions',
     keep_role: 'Keep direct role permissions',
     cascade: 'Apply these choices to all descendants',
-    subtree: 'All subfolders and resources move with this folder.',
+    subtree: 'All subfolders and resources move with this folder. Their structure stays the same.',
     refresh: 'Refresh the resource list and select the destination again.'
   },
   ai_conversation: {
@@ -109,6 +123,8 @@ export default {
     readonly_history: 'Past conversation · Read only',
     session_ended:
       'The conversation has ended. You can still read the history. Sending a message will start a new conversation.',
+    session_timeout:
+      'The connection timed out. You can still read the history. Sending a message will start a new conversation.',
     history_unavailable: 'Previous messages are no longer available.',
     new_query: 'New query',
     numbered_suggestion: 'Suggestion',
@@ -3803,6 +3819,8 @@ export default {
     running_results: 'Run results',
     preview_discarded_after_edit:
       'The draft changed during the run. This result will be ignored. Run again to preview the current draft.',
+    preview_stale_after_edit:
+      'The SQL has changed. The result below is from the last run. Run again to refresh the data.',
     parameter_type: 'Parameter type',
     run_failed: 'Run failed',
     select_data_table: 'Select data table',
@@ -6612,6 +6630,8 @@ export default {
     search_by_commit_name: 'Search by operator name'
   },
   threshold: {
+    show_failure_reason: 'View check failure reason',
+    check_failed: 'Check failed',
     drawer_title: 'Set threshold alarm',
     table_name: 'Threshold alarm name',
     status: 'Data status',

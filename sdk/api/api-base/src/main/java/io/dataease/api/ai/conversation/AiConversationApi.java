@@ -10,6 +10,7 @@ import java.util.List;
 public interface AiConversationApi {
     @GetMapping("/resources") List<Resource> resources();
     @PostMapping Session open(@Valid @RequestBody Open request);
+    @GetMapping("/{id}/status") void status(@PathVariable String id, @RequestParam String editorId);
     @PostMapping("/capabilities/{capability}") Execution invoke(@PathVariable String capability, @Valid @RequestBody Invoke request);
     @PostMapping("/{id}/turns") Answer turn(@PathVariable String id, @Valid @RequestBody Turn request);
     @PostMapping("/{id}/executions") Execution start(@PathVariable String id, @Valid @RequestBody Turn request);
