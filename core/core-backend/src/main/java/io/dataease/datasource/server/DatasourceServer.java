@@ -1489,9 +1489,25 @@ public class DatasourceServer implements DatasourceApi {
             }
             originals = JsonUtil.parseList(stored.getConfiguration(), listTypeReference);
         } else {
-            // 新建 API 数据源的测试请求：要求数据源菜单管理权限，避免任意登录用户触发 SSRF
-            if (V3UserUtil.getLink() != null || !corePermissionManage.checkAuth(
-                    new BusiPerCheckDTO(AuthResourceEnum.DATASOURCE.getMenuId(), BusiResourceEnum.MENU, AuthEnum.MANAGE))) {
+            // 新建 API 数据源的测试请求：要求数据源菜单管理权限，避免任意登录用户触发 SSRF；
+            // 组织管理员在菜单授权模型下同样具有数据源菜单管理权限，这里通过 UserApi 契约放行。
+            boolean authorized = false;
+            try {
+                authorized = V3UserUtil.getLink() == null && corePermissionManage.checkAuth(
+                        new BusiPerCheckDTO(AuthResourceEnum.DATASOURCE.getMenuId(), BusiResourceEnum.MENU, AuthEnum.MANAGE));
+            } catch (Exception e) {
+                LogUtil.warn("check api datasource menu auth failed: " + e.getMessage());
+            }
+            if (!authorized) {
+                try {
+                    io.dataease.api.permissions.user.api.UserApi userApi =
+                            CommonBeanFactory.getBean(io.dataease.api.permissions.user.api.UserApi.class);
+                    authorized = userApi != null && userApi.orgAdmin();
+                } catch (Exception e) {
+                    LogUtil.warn("check api datasource org admin failed: " + e.getMessage());
+                }
+            }
+            if (!authorized) {
                 throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
             }
         }
