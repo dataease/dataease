@@ -186,20 +186,17 @@ const triggerDownload = uri => {
   document.body.removeChild(link)
 }
 
-const downLoadAll = () => {
-  if (multipleSelection.value.length === 0) {
-    tableData.value.forEach(item => {
-      generateDownloadUri(item.id).then(uri => {
-        triggerDownload(uri)
-      })
-    })
-    return
-  }
-  multipleSelection.value.map(ele => {
-    generateDownloadUri(ele.id).then(uri => {
+const downLoadAll = async () => {
+  const tasks = multipleSelection.value.length === 0 ? tableData.value : multipleSelection.value
+  for (const item of tasks) {
+    try {
+      const uri = await generateDownloadUri(item.id)
       triggerDownload(uri)
-    })
-  })
+    } catch (error) {
+      console.error(error)
+    }
+    await new Promise(resolve => setTimeout(resolve, 300))
+  }
 }
 const showMsg = item => {
   msg.value = ''
