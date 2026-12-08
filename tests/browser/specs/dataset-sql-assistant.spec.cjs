@@ -179,6 +179,7 @@ async function backend(page, options = {}) {
         ...run,
         status: "CANCELLED",
         cursor: 1,
+        ...state.stoppedAttempt,
         events: [{ sequence: 1, type: "CANCELLED", error: "cancelled" }],
       });
     }
@@ -713,6 +714,34 @@ test("revocation during a progress read pauses history and shows the public reas
   expect(state.opens).toHaveLength(3);
   expect(state.opens[2].previousSessionId).toBeUndefined();
 });
+test("a new conversation refreshes availability and ignores a late denial", async ({ page }) => {
+  await backend(page);
+  await enter(page);
+  await expand(page);
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  let polls = 0;
+  await page.route("**/fixture-api/ai/availability", async (route) => {
+    if (++polls === 1) {
+      await held;
+      return route.fulfill({ status: 403, json: { messageKey: "i18n_ai_forbidden" } });
+    }
+    return route.fulfill({ json: { available: false, reason: "disabled" } });
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  try {
+    await expect.poll(() => polls).toBe(1);
+    await startNewConversation(page);
+    await expect.poll(() => polls).toBe(2);
+  } finally {
+    release();
+  }
+  await expect(control(page, "panel")).toContainText("AI 服务已关闭。");
+  await expect(composer(page)).toBeEditable();
+  await composer(page).fill("new draft");
+  await expect(control(page, "send")).toBeDisabled();
+});
+
 test("confirmed session invalidation during a progress read explains why the chat paused", async ({
   page,
 }) => {
@@ -935,6 +964,32 @@ test("closing the SQL draft discards an unsaved execution mode change", async ({
   await reopen(page);
   await expect(editor(page).locator(".cm-content")).toHaveText(initial);
   await expect(editor(page).getByRole("switch")).toHaveAttribute("aria-checked", "false");
+});
+
+test("a workspace change invalidates a lost opening even with an empty collapsed panel", async ({ page }) => {
+  await page.clock.install();
+  const state = await backend(page);
+  const opens = [];
+  await page.route("**/fixture-api/ai/conversations?*", (route) => {
+    opens.push(route.request().postDataJSON().openKey);
+    return route.abort("connectionreset");
+  });
+  await enter(page);
+  await expand(page);
+  await ask(page, "old workspace");
+  await expect.poll(() => opens.length).toBeGreaterThan(0);
+  await expect(composer(page)).toHaveValue("old workspace");
+  await composer(page).fill("");
+  await control(page, "toggle").click();
+  const beforeSwitch = opens.length;
+  const refreshed = page.waitForResponse("**/fixture-api/ai/availability");
+  await page.evaluate(() => window.aiSwitchUser("workspace"));
+  await refreshed;
+  await page.clock.fastForward(2000);
+  await expectPaused(page);
+  expect(opens).toHaveLength(beforeSwitch);
+  await startNewConversation(page);
+  expect(state.releases).toEqual([]);
 });
 
 for (const scope of ["user", "workspace", "proxy"]) {
@@ -1563,10 +1618,51 @@ test("stop during continuation keeps the new idle context for the following ques
   expect(state.closes).toBe(0);
 });
 
+for (const lookup of [false, true]) {
+  const outcome = lookup ? "lookup keeps the receipt unknown" : "submission restores the draft once";
+  test(`editor ended on ${outcome}`, async ({ page }) => {
+    const state = await backend(page);
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    const requests = [];
+    await page.route("**/session-1/executions?*", async (route) => {
+      requests.push(route.request().postDataJSON());
+      await held;
+      if (lookup && requests.length === 1) return route.abort("connectionreset");
+      return route.fulfill({
+        status: 404,
+        json: { category: "NOT_FOUND", messageKey: "i18n_ai_editor_ended" },
+      });
+    });
+    await enter(page);
+    await expand(page);
+    await ask(page, "original");
+    try {
+      await expect.poll(() => requests.length).toBe(1);
+      await composer(page).fill("next draft");
+    } finally {
+      release();
+    }
+    const panel = control(page, "panel");
+    await expect(panel).toContainText("原对话已结束");
+    await expect(composer(page)).toHaveValue(lookup ? "next draft" : "original\nnext draft");
+    await expect(panel.getByRole("article")).toHaveCount(lookup ? 1 : 0);
+    if (lookup) {
+      expect(requests[1].subscription).toBeUndefined();
+      await expect(panel.getByRole("article")).toContainText("无法确认这次提交是否已受理");
+    }
+    await ask(page, "new question");
+    await expect(control(page, "apply")).toBeVisible();
+    expect(state.opens[1].previousSessionId).toBeUndefined();
+  });
+}
+
 test("stop after submission waits for the same execution and leaves the next draft intact", async ({
   page,
 }) => {
-  const state = await backend(page);
+  const state = await backend(page, {
+    stoppedAttempt: { attemptId: "first", retryEligible: true },
+  });
   const submissions = [];
   let release;
   const pending = new Promise((resolve) => (release = resolve));
@@ -1596,7 +1692,72 @@ test("stop after submission waits for the same execution and leaves the next dra
   expect(submissions[0].subscription).toBeTruthy();
   expect(submissions[1].subscription).toBeUndefined();
   expect(submissions[1].submissionKey).toBe(submissions[0].submissionKey);
+  await page.route("**/run-session-1/retry?*", (route) =>
+    route.fulfill({ json: { executionId: "retry", attemptId: "second" } })
+  );
+  await page.route("**/retry/events?*", (route) =>
+    route.fulfill({
+      json: {
+        sessionId: "session-1",
+        contextVersion: "context-session-1",
+        executionId: "retry",
+        status: "COMPLETED",
+        cursor: 1,
+        events: [{ sequence: 1, type: "COMPLETED" }],
+        result: { type: "EXPLANATION", text: "重试正常完成" },
+      },
+    })
+  );
+  const panel = control(page, "panel");
+  await panel.getByRole("button", { name: "重试", exact: true }).click();
+  await expect(panel).toContainText("重试正常完成");
+  expect(state.stops).toBe(1);
 });
+
+for (const mismatch of ["stop", "stop with gap", "gap read"]) {
+  test(`scope mismatch on ${mismatch} pauses the editor without further reads`, async ({ page }) => {
+    const state = await backend(page);
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    let submitted = false;
+    await page.route("**/session-1/executions?*", async (route) => {
+      submitted = true;
+      await held;
+      return route.fallback();
+    });
+    const stopped = {
+      sessionId: "session-1",
+      executionId: "run-session-1",
+      contextVersion: "context-session-1",
+      status: "CANCELLED",
+      cursor: mismatch === "stop" ? 0 : 2,
+      events: [],
+    };
+    await page.route("**/run-session-1/stop?*", (route) =>
+      route.fulfill({
+        json: mismatch === "gap read" ? stopped : { ...stopped, executionId: "other" },
+      })
+    );
+    let reads = 0;
+    await page.route("**/run-session-1/events?*", (route) => {
+      reads++;
+      return route.fulfill({ json: { ...stopped, contextVersion: "other" } });
+    });
+    await enter(page);
+    await expand(page);
+    await ask(page, "original");
+    try {
+      await expect.poll(() => submitted).toBe(true);
+      await control(page, "stop").click();
+    } finally {
+      release();
+    }
+    await expectPaused(page);
+    await expect(control(page, "panel").getByRole("article")).toContainText("original");
+    expect(reads).toBe(mismatch === "gap read" ? 1 : 0);
+    expect(state.releases).toEqual([]);
+  });
+}
 
 test("permission-version conflict during a progress read retries the same execution, while ordinary 409 only fails that turn", async ({
   page,
