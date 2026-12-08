@@ -434,7 +434,7 @@ public final class ConversationRegression {
             var runtime = new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), configuration, policies, keys, transport, json, dialogueAccess);
             beans.addBean("runtime", runtime);
             if (Boolean.getBoolean("ai.test.conversationSocket")) {
-                ConversationSocketRegression.run(manage, create, editorMillis, allowed, sent, streamRelease, mode -> {
+                ConversationSocketRegression.run(manage, create, editorMillis, allowed, sent, streamRelease, enabled -> enable(configuration, enabled), mode -> {
                     unknownTool.set("unknown-write".equals(mode)); protocol.set(mode);
                 }, seconds -> configuration.saveSettings(new SettingsChange(configuration.setting().getRowVersion(), true, saved.id(),
                         false, seconds, 30000, 4096, 5, 2, configuration.impact("SETTINGS", saved.id() + ":true").token())));

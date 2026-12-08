@@ -1549,14 +1549,53 @@ test("stop during continuation keeps the new idle context for the following ques
   state.onOpen = () => pending;
   await ask(page, "continue");
   await expect.poll(() => state.opens.length).toBe(2);
+  await composer(page).fill("next draft");
   await control(page, "stop").click();
   release();
   await expect(control(page, "send")).toBeVisible();
+  await expect(composer(page)).toHaveValue("continue\nnext draft");
+  await expect(control(page, "panel").getByRole("article")).toHaveCount(1);
+  expect(state.stops).toBe(0);
   await ask(page, "which table did we use?");
   await expect(control(page, "apply")).toHaveCount(2);
   expect(state.opens[2].previousSessionId).toBe("session-2");
   expect(state.starts).toBe(2);
   expect(state.closes).toBe(0);
+});
+
+test("stop after submission waits for the same execution and leaves the next draft intact", async ({
+  page,
+}) => {
+  const state = await backend(page);
+  const submissions = [];
+  let release;
+  const pending = new Promise((resolve) => (release = resolve));
+  await page.route("**/session-1/executions?*", async (route) => {
+    submissions.push(route.request().postDataJSON());
+    if (submissions.length === 1) return route.abort("connectionreset");
+    await pending;
+    return route.fulfill({
+      json: { executionId: "run-session-1", status: "RUNNING" },
+    });
+  });
+  await enter(page);
+  await expand(page);
+  await ask(page, "original");
+  try {
+    await expect.poll(() => submissions.length).toBe(2);
+    await composer(page).fill("next draft");
+    await control(page, "stop").click();
+    expect(state.stops).toBe(0);
+  } finally {
+    release();
+  }
+  await expect.poll(() => state.stops).toBe(1);
+  await expect(control(page, "send")).toBeEnabled();
+  await expect(composer(page)).toHaveValue("next draft");
+  await expect(control(page, "panel").getByRole("article")).toHaveCount(1);
+  expect(submissions[0].subscription).toBeTruthy();
+  expect(submissions[1].subscription).toBeUndefined();
+  expect(submissions[1].submissionKey).toBe(submissions[0].submissionKey);
 });
 
 test("permission-version conflict during a progress read retries the same execution, while ordinary 409 only fails that turn", async ({

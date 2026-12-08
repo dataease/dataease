@@ -182,6 +182,7 @@ export default {
     connection_interrupted:
       'The connection was lost and this answer was interrupted. The partial response is still available.',
     progress_recovering: 'Reconnecting to the same execution',
+    submission_unconfirmed: 'We could not confirm whether this submission was accepted.',
     submission_unknown:
       'Delivery of this message is unconfirmed. We will check when the connection returns.',
     resume_progress: 'Read original execution',

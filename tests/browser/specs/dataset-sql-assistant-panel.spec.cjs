@@ -32,6 +32,36 @@ async function serveRetry(page, laterAnswer) {
   return retry;
 }
 
+for (const title of ["SQL 助手", "计算字段助手"]) {
+  test(
+    title + " keeps an unresolved submission distinct from a failed execution",
+    async ({ page }) => {
+      await serveAnswers(page, []);
+      const submissions = [];
+      await page.route("**/s1/executions?*", (route) => {
+        submissions.push(route.request().postDataJSON());
+        if (submissions.length === 1) return route.abort("connectionreset");
+        return route.fulfill({ status: 403, json: { msg: "拒绝读取" } });
+      });
+      const panel = await openAssistant(page, title);
+      await ask(panel, "解释当前草稿");
+      await expect(panel).toContainText("当前对话已暂停");
+      await expect(panel).toContainText("无法确认这次提交是否已受理。");
+      await expect(panel).not.toContainText("提交问题失败");
+      await expect(panel.getByRole("textbox")).toHaveValue("");
+      expect(submissions).toHaveLength(2);
+      expect(submissions[0].subscription).toBeTruthy();
+      expect(submissions[1]).toEqual(
+        Object.fromEntries(
+          Object.entries(submissions[0]).filter(
+            ([key]) => key !== "subscription"
+          )
+        )
+      );
+    }
+  );
+}
+
 test("retrying an earlier SQL question keeps its progress in view above a long later answer", async ({
   page,
 }) => {

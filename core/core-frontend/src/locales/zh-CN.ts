@@ -152,6 +152,7 @@ export default {
     editor_recovering: '连接中断，正在恢复',
     connection_interrupted: '本次回答因断线中断，已保留收到的部分。',
     progress_recovering: '正在恢复原执行进度',
+    submission_unconfirmed: '无法确认这次提交是否已受理。',
     submission_unknown: '这条消息的发送结果尚未确认。连接恢复后将核对。',
     resume_progress: '继续读取原执行',
     retry_attempt: '安全重试原任务',

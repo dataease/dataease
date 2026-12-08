@@ -153,6 +153,7 @@ export default {
     editor_recovering: '連線中斷，正在恢復',
     connection_interrupted: '本次回答因斷線中斷，已保留收到的部分。',
     progress_recovering: '正在恢復原執行進度',
+    submission_unconfirmed: '無法確認這次提交是否已受理。',
     submission_unknown: '這則訊息的傳送結果尚未確認。連線恢復後將核對。',
     resume_progress: '繼續讀取原執行',
     retry_attempt: '安全重試原任務',
