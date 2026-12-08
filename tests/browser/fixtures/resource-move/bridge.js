@@ -9,9 +9,21 @@ export class DataEaseError extends Error {}
 export const presentError = () => undefined
 
 const folder = (id, pid, name, orgId, children = []) => ({ id, pid, name, orgId, weight: 9, children })
-export const source = folder('90000000000000002', 22, '待移动目录', '7', [
-  folder('23', '90000000000000002', '应排除的后代', '7')
-])
+const sourceId = '90000000000000002'
+const sourceType = params.get('source')
+const child = folder('23', sourceId, '应排除的后代', '7')
+export const source = {
+  ...folder(
+    sourceId,
+    22,
+    '待移动目录',
+    '7',
+    sourceType === 'empty' || sourceType === 'leaf'
+      ? []
+      : [{ ...child, leaf: sourceType === 'leaf-only' }]
+  ),
+  leaf: sourceType === 'leaf'
+}
 const current = folder('22', '21', 'M 当前父目录', '7', [source])
 export const treeData = [
   folder('0', undefined, 'root', null, [

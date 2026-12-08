@@ -12,7 +12,7 @@ const server = await createServer({
   configFile: false,
   root,
   cacheDir: path.resolve(root, '../../output/resource-move-vite'),
-  plugins: [vue(), svg()],
+  plugins: [vue(), svg({ svgo: false })],
   optimizeDeps: { noDiscovery: true, include: ['vue', 'element-plus-secondary'] },
   resolve: {
     alias: [

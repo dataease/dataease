@@ -17,7 +17,7 @@ export default {
     keep_user: 'Keep direct user permissions',
     keep_role: 'Keep direct role permissions',
     cascade: 'Apply these choices to all descendants',
-    subtree: 'All subfolders and resources move with this folder.',
+    subtree: 'All subfolders and resources move with this folder. Their structure stays the same.',
     refresh: 'Refresh the resource list and select the destination again.'
   },
   ai_conversation: {
