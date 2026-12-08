@@ -9,6 +9,7 @@ public class XpackSettingConstants {
     public static final String PLATFORM_RID = "basic.platformRid";
     public static final String DIP = "basic.dip";
     public static final String PVP = "basic.pvp";
+    public static final String ALLOW_SELF_MODIFY_PWD = "basic.allowSelfModifyPwd";
     public static final String DEFAULT_LOGIN = "basic.defaultLogin";
     public static final String THRESHOLD_LOG_LIVE_TIME = "basic.thresholdLogLiveTime";
     public static final String THRESHOLD_LIMIT = "basic.thresholdLimit";

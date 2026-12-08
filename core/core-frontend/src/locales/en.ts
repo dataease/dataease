@@ -5389,6 +5389,7 @@ export default {
     pwdStrategy: 'Enable password policy',
     dip: 'Disable initial password',
     pvp: 'Password validity period',
+    allowSelfModifyPwd: 'Allow users to change expired passwords',
     defaultLogin: 'Default login method',
     shareDisable: 'Disable sharing',
     ignoreSslVerify: 'Ignore HTTPS SSL certificate verification',

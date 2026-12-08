@@ -313,6 +313,7 @@ defineExpose({
             item.pkey === 'autoCreateUser' ||
             item.pkey === 'pwdStrategy' ||
             item.pkey === 'dip' ||
+            item.pkey === 'allowSelfModifyPwd' ||
             item.pkey === 'shareDisable' ||
             item.pkey === 'sharePeRequire' ||
             item.pkey === 'ignoreSslVerify' ||

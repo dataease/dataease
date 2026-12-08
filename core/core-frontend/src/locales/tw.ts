@@ -5126,6 +5126,7 @@ export default {
     pwdStrategy: '開啟密碼策略',
     dip: '停用初始密碼',
     pvp: '密碼有效期限',
+    allowSelfModifyPwd: '到期允許自助改密',
     defaultLogin: '預設登入方式',
     shareDisable: '停用分享',
     ignoreSslVerify: '忽略 HTTPS SSL 憑證驗證',
