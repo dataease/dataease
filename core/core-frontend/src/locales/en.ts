@@ -130,6 +130,7 @@ export default {
     calc_scope_changed:
       'The calculated field, its parameters, or the dataset context changed. Start a new conversation using the current draft.',
     availability_unavailable: 'The assistant is currently unavailable.',
+    availability_continue: 'You can ask another question when the service is back on.',
     availability_resume: 'Start a new conversation when it becomes available again.',
     model_failure_unconfirmed: 'The model call was interrupted. The cause has not been confirmed.',
     tool_failure_unconfirmed: 'The tool call was interrupted. The cause has not been confirmed.',

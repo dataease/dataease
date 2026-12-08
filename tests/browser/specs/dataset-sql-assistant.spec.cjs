@@ -403,7 +403,7 @@ test("only a suggestion applies to a blank draft", async ({ page }) => {
   expect(state.checks).toBe(1);
   await assertUnrun(page, state);
 });
-test("availability off and on keeps SQL history paused, and an application denial also pauses it", async ({
+test("organization shutdown keeps SQL history live, but an application denial pauses it", async ({
   page,
 }) => {
   const state = await backend(page, { available: false, checkDenied: true });
@@ -419,35 +419,74 @@ test("availability off and on keeps SQL history paused, and an application denia
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   const panel = control(page, "panel");
   await expect(panel.getByRole("status")).toContainText("当前组织已停用 AI 服务。");
-  await expect(panel.getByRole("status")).toContainText("恢复后可开启新对话。");
-  const old = panel.getByRole("article");
+  await expect(panel.getByRole("status")).toContainText("恢复后可继续提问。");
+  const old = panel.getByRole("article").first();
   await expect(old).toContainText("停用前的 SQL 问题");
   await expect(old).toContainText("已核对两笔已支付订单。");
-  await expect(old).toContainText("历史对话 · 仅供查看");
-  await expect(control(page, "apply")).toHaveCount(0);
+  await expect(control(page, "reference")).toBeDisabled();
+  await expect(control(page, "apply")).toBeEnabled();
+  await composer(page).fill("恢复后继续问");
+  await composer(page).press("Enter");
+  await expect(control(page, "send")).toBeDisabled();
+  await control(page, "toggle").click();
+  await expand(page);
+  await expect(composer(page)).toHaveValue("恢复后继续问");
 
-  const availableAgain = page.waitForResponse((response) =>
-    new URL(response.url()).pathname.endsWith("/ai/availability")
-  );
   state.available = true;
   state.availabilityReason = null;
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  expect(await (await availableAgain).json()).toMatchObject({ available: true });
-  await expectPaused(page);
+  await expect(control(page, "send")).toBeEnabled();
   expect(state.starts).toBe(1);
-
-  await startNewConversation(page);
-  await ask(page, "手动新开对话后的 SQL 问题");
-  await control(page, "apply").click();
+  expect(state.closes).toBe(0);
+  await panel.getByRole("combobox", { name: "本轮引用来源" }).selectOption("none");
+  await control(page, "send").click();
+  await expect(control(page, "apply")).toHaveCount(2);
+  expect(state.opens[1].previousSessionId).toBe("session-1");
+  await control(page, "apply").last().click();
   await expect(panel.getByRole("alert")).toBeVisible();
   await expectPaused(page);
-  await expect(old).toContainText("手动新开对话后的 SQL 问题");
   await expect(old).toContainText("历史对话 · 仅供查看");
   await expect(editor(page).locator(".cm-content")).toHaveText("");
-  expect(state.opens[1].previousSessionId).toBeUndefined();
   expect(state.checks).toBe(1);
   await assertUnrun(page, state);
 });
+for (const followUp of [false, true]) {
+  test(`a disabled SQL ${followUp ? "follow-up" : "first question"} keeps the draft and bound editor`, async ({ page }) => {
+    const state = await backend(page);
+    const deniedSession = followUp ? 2 : 1;
+    await page.route(`**/conversations/session-${deniedSession}/executions?*`, route =>
+      route.fulfill({
+        status: 403,
+        json: { category: "FORBIDDEN", messageKey: "i18n_ai_disabled", requestId: "unaccepted" },
+      })
+    );
+    await enter(page);
+    await expand(page);
+    if (followUp) {
+      await ask(page);
+      await control(page, "reference").click();
+    }
+    await ask(page, "  还没有发出的问题  ");
+    const panel = control(page, "panel");
+    await expect(panel.getByRole("status")).toContainText("AI 服务已关闭。");
+    await expect(composer(page)).toHaveValue("  还没有发出的问题  ");
+    await expect(control(page, "send")).toBeDisabled();
+    await expect(panel.getByRole("article")).toHaveCount(deniedSession - 1);
+    await expect(panel).not.toContainText("unaccepted");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(control(page, "send")).toBeEnabled();
+    expect(state.opens).toHaveLength(deniedSession);
+    expect(state.closes).toBe(0);
+    if (followUp) {
+      await expect(panel.getByRole("combobox", { name: "本轮引用来源" })).toHaveValue("1");
+    }
+    await control(page, "send").click();
+    await expect(control(page, "apply")).toHaveCount(deniedSession);
+    expect(state.opens[deniedSession].previousSessionId).toBe("session-" + deniedSession);
+    expect(state.starts).toBe(deniedSession);
+  });
+}
+
 for (const [code, stage, reason] of [
   [
     "tool_batch_limit",
@@ -541,6 +580,10 @@ test("failed and stopped executions preserve the active draft", async ({
   state.slow = true;
   await ask(page);
   await expect.poll(() => state.reads).toBeGreaterThan(1);
+  state.available = false;
+  state.availabilityReason = "disabled";
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(control(page, "panel").getByText(/AI 服务已关闭/)).toBeVisible();
   await control(page, "stop").click();
   await expect.poll(() => state.stops).toBe(1);
   await expect(control(page, "send")).toBeVisible();
@@ -1325,7 +1368,10 @@ test("disabling AI during a manual preview preserves its table result", async ({
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     const panel = control(page, "panel");
     await expect(panel.getByRole("status")).toContainText("AI 服务已关闭。");
-    await expect(panel.getByRole("status")).toContainText("恢复后可开启新对话。");
+    await expect(panel.getByRole("status")).toContainText("恢复后可继续提问。");
+    await control(page, "toggle").click();
+    await expand(page);
+    await expect(panel.getByRole("status")).toContainText("AI 服务已关闭。");
     await panel.getByRole("button", { name: "新对话", exact: true }).click();
     await expect(control(page, "toggle")).toHaveCount(0);
   } finally {

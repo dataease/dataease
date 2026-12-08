@@ -281,6 +281,13 @@ public final class ToolConversationRegression {
                     } else content = "SELECTED".equals(input.path("currentTarget").path("selection").asText())
                             ? call("fresh-current-tables", "list_tables", "{}")
                             : frame(Map.of("content", "结果与之前一致，共 151 张表"), "stop");
+                } else if (mode.get().equals("snapshot-recovery") && sent.size() <= 4) {
+                    if (sent.size() == 2) {
+                        exchange.sendResponseHeaders(503, -1);
+                        return;
+                    }
+                    content = call("fix-" + sent.size(), "get_table_fields",
+                            JSON.writeValueAsString(Map.of("table", sent.size() == 3 ? "" : "AI_PROBE")));
                 } else if (mode.get().equals("arguments-correction") && sent.size() <= 2) {
                     content = call("args-" + sent.size(), "get_table_fields", sent.size() == 1 ? "{\"table\":\"\"}" : "{\"table\":\"AI_PROBE\"}");
                 } else if (mode.get().equals("preview-duplicates")) {
@@ -1480,12 +1487,15 @@ public final class ToolConversationRegression {
             config.saveSettings(new SettingsChange(setting.getRowVersion(), false, saved.id(), false, 5, 30000, 512, 5, 2,
                     config.impact("SETTINGS", saved.id() + ":false").token(), null, null, null, java.math.BigDecimal.ONE));
             Thread.sleep(5100); // The new timeout must not replace this attempt's original deadline.
+            mode.set("snapshot-recovery");
             toolRelease.get().countDown(); result = terminal(mvc, snapshotRun);
-            if (!"COMPLETED".equals(result.path("status").asText()) || sent.size() != 2
+            if (!"COMPLETED".equals(result.path("status").asText()) || sent.size() != 5
+                    || result.at("/recovery/technicalRetries").asInt() != 1 || result.at("/recovery/corrections").asInt() != 1
+                    || !reads.contains("fields")
                     || result.path("events").path(result.path("events").size() - 1).path("maxModelRequests").asInt() != 12
                     || sent.stream().anyMatch(body -> !"tool-chat".equals(body.path("model").asText()))
                     || authorizations.stream().anyMatch(value -> !"Bearer synthetic-key".equals(value))
-                    || sent.get(1).path("max_tokens").asInt() <= 512)
+                    || sent.stream().anyMatch(body -> body.path("max_tokens").asInt() <= 512))
                 throw new AssertionError("accepted tool continuation changed its model, credential, budget or deadline");
             if (usageChecks.get() != beforeContinuation) throw new AssertionError("tool continuation and delivery must not requery accepted user enablement");
             setting = config.setting(); config.saveSettings(new SettingsChange(setting.getRowVersion(), true, saved.id(), false, 60, 30000, 512, 5, 2,

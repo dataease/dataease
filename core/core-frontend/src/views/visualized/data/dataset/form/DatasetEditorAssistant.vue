@@ -125,11 +125,6 @@ interface Turn {
 }
 const available = ref(false)
 const availabilityReason = ref<AiAvailabilityReason>()
-const unavailableNotice = computed(() => {
-  const reason = availabilityReason.value
-  const message = reason ? t(`ai_service.failure_${reason}`) : tr('availability_unavailable')
-  return `${message} ${tr('availability_resume')}`
-})
 const expanded = ref(false)
 const input = ref('')
 const failure = ref('')
@@ -145,7 +140,15 @@ type EndNotice =
   | 'conversation_paused'
 const ended = ref<EndNotice>()
 const conversationPaused = computed(() => ended.value === 'conversation_paused')
-const assistantVisible = computed(() => available.value || conversationPaused.value)
+const unavailableNotice = computed(() => {
+  const reason = availabilityReason.value
+  const message = reason ? t(`ai_service.failure_${reason}`) : tr('availability_unavailable')
+  const hint = reason && !conversationPaused.value ? 'availability_continue' : 'availability_resume'
+  return `${message} ${tr(hint)}`
+})
+const assistantVisible = computed(
+  () => available.value || conversationPaused.value || !!availabilityReason.value
+)
 const capacityReached = ref(false)
 type SuggestionSource = number | `${number}.${number}`
 type BasisSource = SuggestionSource | 'draft' | 'preview' | 'none'
@@ -294,13 +297,34 @@ const endSession = (notice?: EndNotice, userInitiated = false) => {
   busy.value = applying.value = false
   failure.value = ''
 }
-const newConversation = () => endSession(undefined, true)
+const newConversation = () => {
+  endSession(undefined, true)
+  if (!available.value) {
+    availabilityReason.value = undefined
+    expanded.value = false
+  }
+}
 const pauseConversation = () => {
   if (conversationPaused.value) return
   endSession('conversation_paused')
 }
+const hasConversation = () =>
+  expanded.value || displayedTurns.value.length > 0 || !!input.value || sessions.size > 0
 const pauseDisplayedConversation = () => {
-  if (expanded.value || displayedTurns.value.length || input.value) pauseConversation()
+  if (hasConversation()) pauseConversation()
+}
+const disabledReason = (reason?: string | null): AiAvailabilityReason | undefined =>
+  reason === 'disabled' || reason === 'organization_disabled' ? reason : undefined
+const disabledResponse = (error: unknown): AiAvailabilityReason | undefined => {
+  if (!isRequestError(error) || error.response?.status !== 403 || !('messageKey' in error)) return
+  if (error.messageKey === 'i18n_ai_disabled') return 'disabled'
+  if (error.messageKey === 'i18n_ai_organization_disabled') return 'organization_disabled'
+}
+const setUnavailable = (reason?: AiAvailabilityReason) => {
+  if (!reason) pauseDisplayedConversation()
+  // Keep an existing panel reachable even after collapse, without adding an unused entry.
+  availabilityReason.value = hasConversation() || availabilityReason.value ? reason : undefined
+  available.value = false
 }
 const refresh = async () => {
   if (disposed || document.hidden || availabilityRead) return
@@ -311,22 +335,17 @@ const refresh = async () => {
   try {
     const status = await getAiAvailability(read.signal)
     if (availabilityRead !== read) return
-    if (!status.available && available.value) pauseDisplayedConversation()
-    availabilityReason.value =
-      !status.available &&
-      (status.reason === 'disabled' || status.reason === 'organization_disabled')
-        ? status.reason
-        : undefined
-    available.value = status.available
+    if (status.available !== true)
+      return setUnavailable(status.available === false ? disabledReason(status.reason) : undefined)
+    availabilityReason.value = undefined
+    available.value = true
   } catch (error) {
     if (
       availabilityRead === read &&
       isRequestError(error) &&
       [401, 403].includes(error.response?.status)
     ) {
-      pauseDisplayedConversation()
-      availabilityReason.value = undefined
-      available.value = false
+      setUnavailable(disabledResponse(error))
     }
   } finally {
     window.clearTimeout(timer)
@@ -340,6 +359,15 @@ const cancelAvailability = () => {
   window.clearTimeout(availabilityTimer)
   availabilityRead?.abort()
   availabilityRead = undefined
+}
+const submissionDisabled = (error: unknown) => {
+  const reason = disabledResponse(error)
+  if (!reason) return false
+  // A poll started before this refusal must not re-enable submission on a stale response.
+  cancelAvailability()
+  setUnavailable(reason)
+  availabilityTimer = window.setTimeout(refresh, 30000)
+  return true
 }
 let observedIdentity = identityScope()
 const identityChanged = () => {
@@ -952,7 +980,7 @@ const send = async () => {
   const ready = await channel.connect()
   if (token !== version || connection !== channel) return
   connecting.value = false
-  if (!ready || input.value !== original) return
+  if (!ready || !available.value || input.value !== original) return
   // The draft and selected reference can both change during the first handshake.
   const basis = currentBasis.value
   if (!basis) {
@@ -975,6 +1003,7 @@ const send = async () => {
   const read = new AbortController()
   request = read
   const current = () => token === version && !read.signal.aborted
+  const selection = selectedBasis.value
   selectedBasis.value = 'auto'
   const source = props.resourceId
   const calcField = props.calcFieldDraft?.()
@@ -1019,6 +1048,7 @@ const send = async () => {
     if (token !== version || turns.value.at(-1) !== turn) return
     turns.value.pop()
     if (previous) previous.selectedChoice = undefined
+    if (availabilityReason.value) selectedBasis.value = selection
     input.value = input.value ? original + '\n' + input.value : original
   }
   restorePendingInput = () => {
@@ -1032,6 +1062,7 @@ const send = async () => {
         )!
       : basis.previewSql ?? basis.sql
     if (!current() || openingInterrupted.value) return
+    if (!available.value) return unsent()
     if (
       source !== props.resourceId ||
       isCross !== props.isCross ||
@@ -1088,6 +1119,7 @@ const send = async () => {
       }
     } catch (error) {
       if (pendingOpening === pending && !conversationPaused.value) pendingOpening = undefined
+      if (active() && !openingInterrupted.value && submissionDisabled(error)) return unsent()
       if (
         active() &&
         isRequestError(error) &&
@@ -1123,6 +1155,7 @@ const send = async () => {
     }
     if (!active() || openingInterrupted.value) return
     restorePendingInput = undefined
+    if (!available.value) return unsent()
     if (turn.stopRequested) {
       turn.unsentInput = undefined
       turn.status = 'CANCELLED'
@@ -1146,7 +1179,10 @@ const send = async () => {
       () => {
         submissionUnknown.value = true
       }
-    )
+    ).catch(error => {
+      if (active() && submissionDisabled(error)) return
+      throw error
+    })
     if (!active()) return
     if (!run) return unsent()
     if (submissionUnknown.value) turn.status = 'UNREACHABLE'
@@ -1173,6 +1209,7 @@ const send = async () => {
 const retryAnswer = async (source: Turn) => {
   const session = source.session
   if (
+    !available.value ||
     busy.value ||
     applying.value ||
     turns.value.at(-1)?.status === 'UNREACHABLE' ||
@@ -1245,6 +1282,7 @@ const retryAnswer = async (source: Turn) => {
   } catch (error) {
     if (token !== version || read.signal.aborted) return
     if (next) return fail(error, next)
+    if (submissionDisabled(error)) return
     if (source.issue) {
       const reason = publicFailureReason(error, tr('failed'))
       if (editorSessionFailure(error) === 'ended') return endSession('session_ended')
@@ -1272,7 +1310,14 @@ const retryAnswer = async (source: Turn) => {
   }
 }
 const answerChoice = (turn: Turn, choice: string) => {
-  if (turn !== turns.value.at(-1) || busy.value || applying.value || disconnected.value) return
+  if (
+    !available.value ||
+    turn !== turns.value.at(-1) ||
+    busy.value ||
+    applying.value ||
+    disconnected.value
+  )
+    return
   input.value = choice
   void send()
 }
@@ -1446,6 +1491,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
       :turns="displayedTurns"
       :progress="turns.at(-1)?.cursor"
       :disabled="
+        !available ||
         conversationPaused ||
         connecting ||
         disconnected ||
@@ -1542,7 +1588,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
             :key="i"
             :aria-pressed="turn.selectedChoice === choice"
             :type="turn.selectedChoice === choice ? 'primary' : undefined"
-            :disabled="turn !== turns.at(-1) || busy || applying || disconnected"
+            :disabled="!available || turn !== turns.at(-1) || busy || applying || disconnected"
             @click="answerChoice(turn, choice)"
           >
             <span class="choice-number">{{ i + 1 }}.</span>
@@ -1592,7 +1638,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
             >
             <el-button
               text
-              :disabled="busy || applying"
+              :disabled="!available || busy || applying"
               data-testid="dataset-sql-assistant-reference"
               @click="!turn.archived && (selectedBasis = suggestionSource(turn, result))"
               >{{ tr('refer_to_suggestion') }}</el-button
@@ -1604,7 +1650,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           :assistant="title()"
           :issue="turn.issue"
           :can-retry="turn.retryEligible && !!turn.attemptId"
-          :disabled="busy || applying || connecting || disconnected"
+          :disabled="!available || busy || applying || connecting || disconnected"
           :no-formula="
             !!calcFieldDraft &&
             turn.status === 'FAILED' &&
@@ -1638,16 +1684,16 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
       </template>
       <template #reference="{ locateQuestion }">
         <p v-if="!available" role="status">{{ unavailableNotice }}</p>
-        <p v-else-if="submissionUnknown" role="status">{{ tr('submission_unknown') }}</p>
+        <p v-if="submissionUnknown" role="status">{{ tr('submission_unknown') }}</p>
         <p v-else-if="openingInterrupted || (disconnected && !turns.length)" role="alert">
           {{
             tr(openingInterrupted && turns.length ? 'opening_unsent' : 'connection_failed_unsent')
           }}
         </p>
         <p v-else-if="capacityReached" role="alert">{{ tr('session_capacity') }}</p>
-        <p v-else-if="ended" role="status">{{ tr(ended) }}</p>
+        <p v-else-if="ended && (available || !conversationPaused)" role="status">{{ tr(ended) }}</p>
         <AssistantReference
-          v-if="!busy && !conversationPaused"
+          v-if="available && !busy && !conversationPaused"
           :model-value="currentBasis?.fromScratch ? 'none' : selectedBasis"
           @update:model-value="selectedBasis = $event"
           :options="

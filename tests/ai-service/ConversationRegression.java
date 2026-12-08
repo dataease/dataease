@@ -505,7 +505,18 @@ public final class ConversationRegression {
             identityAllowed.set(false);
             try { mvc.perform(post(failedPath + "/retry").contentType(MediaType.APPLICATION_JSON).content(retryBody)); throw new AssertionError("disabled user cannot manually retry"); }
             catch (jakarta.servlet.ServletException failure) { if (!(failure.getCause() instanceof AiErrors.Failure known) || !known.safeCode().equals("forbidden")) throw failure; }
-            identityAllowed.set(true); int beforeRetry = requestIdentityChecks.get();
+            identityAllowed.set(true);
+            int beforeShutdownRetry = sent.size();
+            enable(configuration, false);
+            try {
+                mvc.perform(post(failedPath + "/retry").contentType(MediaType.APPLICATION_JSON).content(retryBody));
+                throw new AssertionError("shutdown must reject a new manual retry");
+            } catch (jakarta.servlet.ServletException failure) {
+                if (!(failure.getCause() instanceof AiErrors.Failure known) || !known.safeCode().equals("disabled")) throw failure;
+            }
+            if (sent.size() != beforeShutdownRetry) throw new AssertionError("shutdown refusal reached the model");
+            enable(configuration, true);
+            int beforeRetry = requestIdentityChecks.get();
             var retried = json.readTree(mvc.perform(post(failedPath + "/retry").contentType(MediaType.APPLICATION_JSON).content(retryBody)).andReturn().getResponse().getContentAsString());
             if (requestIdentityChecks.get() - beforeRetry != 1) throw new AssertionError("manual retry must freshly check usage once");
             String retriedPath = retryExecutions + "/" + retried.path("executionId").asText();

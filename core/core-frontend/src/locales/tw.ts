@@ -108,6 +108,7 @@ export default {
     calc_scope_changed:
       '計算欄位、參數或資料集上下文已變更，無法沿用原建議。請根據目前草稿開啟新對話。',
     availability_unavailable: '助手目前不可用。',
+    availability_continue: '恢復後可繼續提問。',
     availability_resume: '恢復後可開啟新對話。',
     model_failure_unconfirmed: '本輪在呼叫模型服務時中斷，具體原因尚未確認。',
     tool_failure_unconfirmed: '本輪在執行工具時中斷，具體原因尚未確認。',
