@@ -1378,11 +1378,22 @@ const stop = async () => {
 const copySuggestion = async (turn: Turn, result: AiAssistanceResult) => {
   if (turn.archived || busy.value || applying.value) return
   const token = version
+  const { resourceId, isCross, targetRevision } = props
   applying.value = true
+  failure.value = ''
   try {
-    const checked = await checkedSuggestion(turn, result, props.resourceId, props.isCross, true)
+    const checked = await checkedSuggestion(turn, result, resourceId, isCross, true)
     const text = suggestionText(checked)
     if (token !== version || !text) return
+    if (
+      resourceId !== props.resourceId ||
+      isCross !== props.isCross ||
+      targetRevision !== props.targetRevision ||
+      (props.calcFieldDraft && turn.calcScope !== calcScope(props.calcFieldDraft()))
+    ) {
+      failure.value = tr('stale_draft')
+      return
+    }
     await toClipboard(text)
     ElMessage.success(t('data_set.copied_successfully'))
   } catch (error) {
