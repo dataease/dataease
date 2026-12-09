@@ -28,6 +28,7 @@ const props = defineProps<{
   publishedData?: string
   disabled?: boolean
   dirty?: boolean
+  hideTrigger?: boolean
 }>()
 const { t } = useI18n()
 const { t: tr } = useI18n('spreadsheet.excel_export')
@@ -48,6 +49,7 @@ const filterValues = ref(new Map<string, Set<string>>())
 const selectedIds = computed(() => new Set(selected.value))
 const hasInvalidChars = computed(() => invalidName.test(fileName.value))
 const validName = computed(() => !!fileName.value.trim() && !hasInvalidChars.value)
+const canExport = computed(() => allowed.value || (props.source === 'edit' && !props.resourceId))
 const sourceLabel = computed(() => {
   if (props.source === 'preview') return tr('published')
   return props.dirty ? tr('unsaved') : tr('editing')
@@ -91,6 +93,7 @@ watch(
 )
 
 function open() {
+  if (props.disabled || !canExport.value) return
   if (!props.resourceId) {
     ElMessage.warning(tr('saveFirst'))
     return
@@ -189,15 +192,12 @@ async function submit() {
     submitting.value = false
   }
 }
+
+defineExpose({ open, canExport })
 </script>
 
 <template>
-  <el-button
-    v-if="allowed || (source === 'edit' && !resourceId)"
-    v-bind="$attrs"
-    :disabled="disabled"
-    @click="open"
-  >
+  <el-button v-if="!hideTrigger && canExport" v-bind="$attrs" :disabled="disabled" @click="open">
     {{ tr('title') }}
   </el-button>
   <el-dialog

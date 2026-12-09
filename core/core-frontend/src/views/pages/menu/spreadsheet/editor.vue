@@ -202,6 +202,16 @@ const importDateSystem = computed(() =>
 const importVisible = ref(false)
 const importExistingNames = ref<string[]>([])
 let applyingImport = false
+const excelExportRef = ref()
+const exportDisabled = computed(
+  () =>
+    !sessionAvailable.value ||
+    mutating.value ||
+    openingOuterParams.value ||
+    outerParamsVisible.value
+)
+const exportAvailable = computed(() => !!excelExportRef.value?.canExport)
+const openExcelExport = () => excelExportRef.value?.open()
 
 const openExcelImport = () => {
   const instance = univerSheetRef.value?.getUniverInstance()
@@ -1360,9 +1370,12 @@ onBeforeUnmount(() => {
       :publish-disabled="session.mode === 'copy'"
       :disabled="!sessionAvailable || openingOuterParams || outerParamsVisible || copyFieldBusy"
       :status="spreadsheetStatus"
+      :export-available="exportAvailable"
+      :export-disabled="exportDisabled"
       @back="handleBack"
       @save="handleSave"
       @import-excel="openExcelImport"
+      @export-excel="openExcelExport"
       @preview="handlePreview"
       @fullscreen-preview="handleFullscreenPreview"
       @publish="handlePublish"
@@ -1371,20 +1384,19 @@ onBeforeUnmount(() => {
       @replace-dataset="handleOpenWorkbookDatasetReplacement"
       @outer-params="handleOpenOuterParams"
       @rename="handleRename"
-    >
-      <template #export>
-        <SpreadsheetExcelExport
-          class="preview-button"
-          source="edit"
-          :resource-id="session.id"
-          :name="spreadsheetName"
-          :dirty="hasChanges"
-          :sheet="univerSheetRef"
-          :disabled="!sessionAvailable || mutating || openingOuterParams || outerParamsVisible"
-          :get-edit-data="getExportSheetData"
-        />
-      </template>
-    </SpreadsheetToolbar>
+    />
+
+    <SpreadsheetExcelExport
+      ref="excelExportRef"
+      source="edit"
+      :resource-id="session.id"
+      :name="spreadsheetName"
+      :dirty="hasChanges"
+      :sheet="univerSheetRef"
+      :disabled="exportDisabled"
+      :get-edit-data="getExportSheetData"
+      hide-trigger
+    />
 
     <div class="editor-main">
       <div class="editor-canvas">
