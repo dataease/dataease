@@ -54,8 +54,8 @@ public class NormalDbWriteStrategy implements DatasourceWriteStrategy {
         try {
             calciteProvider.update(dto);
         } catch (Exception e) {
-            LogUtil.error(e);
-            throw DatasourceSaveOrchestrator.EditFailure.calciteUpdate(e);
+            // 状态校验不通过不影响保存：更新元数据仍提交，连接失败的数据源保存为 Error 状态。
+            LogUtil.error("calcite update failed, save datasource with error status: " + e.getMessage(), e);
         }
         orchestrator.mark(executionId, "CALCITE_UPDATE", DatasourceSaveOrchestrator.STATUS_PENDING, null);
     }
