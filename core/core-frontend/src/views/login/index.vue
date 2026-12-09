@@ -19,6 +19,9 @@ import elementResizeDetectorMaker from 'element-resize-detector'
 import { cleanPlatformFlag } from '@/utils/utils'
 import xss from 'xss'
 const Handler = defineAsyncComponent(() => import('@/views/component/login/Handler.vue'))
+const SelfModifyPwd = defineAsyncComponent(
+  () => import('@/views/component/login/SelfModifyPwd.vue')
+)
 const InvalidPwd = defineAsyncComponent(() => import('@/views/component/login/InvalidPwd.vue'))
 const { wsCache } = useCache()
 const appStore = useAppStoreWithOut()
@@ -52,6 +55,15 @@ const loginErrorMsg = ref('')
 const xpackLoginHandler = ref()
 const showDempTips = ref(false)
 const xpackInvalidPwd = ref()
+const showSelfModifyPwd = ref(false)
+const selfModifyDialogOpen = ref(false)
+const selfModifyData = ref<{ challenge: string; expiresAt: number }>()
+const closeSelfModifyPwd = () => {
+  showSelfModifyPwd.value = false
+  selfModifyDialogOpen.value = false
+  selfModifyData.value = undefined
+  state.loginForm.password = ''
+}
 const demoTips = computed(() => {
   if (!showDempTips.value) {
     return ''
@@ -88,7 +100,7 @@ const enterHandler = e => {
 const formRef = ref<FormInstance | undefined>()
 const duringLogin = ref(true)
 const handleLogin = () => {
-  if (!formRef.value) return
+  if (!formRef.value || showSelfModifyPwd.value || duringLogin.value) return
   formRef.value.validate(async (valid: boolean) => {
     if (valid) {
       const name = state.loginForm.username.trim()
@@ -108,7 +120,26 @@ const handleLogin = () => {
       cleanPlatformFlag()
       loginApi(param)
         .then(res => {
-          const { token, exp, mfa } = res.data
+          const { token, exp, mfa, invalidPwd } = res.data
+          if (
+            !isLdap &&
+            appStore.getXpackValid &&
+            invalidPwd?.selfModifyAllowed === true &&
+            !invalidPwd.invalid &&
+            invalidPwd.validityPeriod === 0 &&
+            invalidPwd.selfModifyChallenge &&
+            invalidPwd.selfModifyExpiresAt > Date.now()
+          ) {
+            wsCache.delete('pwd-validity-period')
+            selfModifyData.value = {
+              challenge: invalidPwd.selfModifyChallenge,
+              expiresAt: invalidPwd.selfModifyExpiresAt
+            }
+            showSelfModifyPwd.value = true
+            state.loginForm.password = ''
+            duringLogin.value = false
+            return
+          }
           if (!isLdap && !xpackLoadFail.value && xpackInvalidPwd.value?.init) {
             xpackInvalidPwd?.value.init(res.data)
             return
@@ -291,13 +322,7 @@ onMounted(async () => {
       </div>
       <div class="login-form-content" v-loading="loading">
         <div class="login-form-center">
-          <el-form
-            ref="formRef"
-            :model="state.loginForm"
-            :rules="rules"
-            size="default"
-            :disabled="preheat"
-          >
+          <div>
             <div class="login-logo">
               <Icon
                 v-if="!loginLogoUrl && axiosFinished"
@@ -311,71 +336,92 @@ onMounted(async () => {
             <div v-if="showSlogan" class="login-welcome">
               {{ slogan || t('system.available_to_everyone') }}
             </div>
-            <div class="login-form border-radius-12">
-              <div
-                class="default-login-tabs"
-                v-if="activeName === 'simple' || activeName === 'ldap'"
+            <div
+              class="login-form border-radius-12"
+              :class="{ 'self-modify-pwd-card': showSelfModifyPwd && !selfModifyDialogOpen }"
+            >
+              <SelfModifyPwd
+                v-if="showSelfModifyPwd && selfModifyData"
+                class="self-modify-pwd-content"
+                :challenge="selfModifyData.challenge"
+                :expires-at="selfModifyData.expiresAt"
+                @close="closeSelfModifyPwd"
+                @dialog-change="selfModifyDialogOpen = $event"
+              />
+              <el-form
+                v-show="!showSelfModifyPwd || selfModifyDialogOpen"
+                ref="formRef"
+                :model="state.loginForm"
+                :rules="rules"
+                size="default"
+                :disabled="preheat || showSelfModifyPwd"
               >
-                <div class="login-form-title">
-                  <span>{{
-                    activeName === 'ldap' ? t('login.ldap_login') : t('login.account_login')
-                  }}</span>
-                </div>
-                <el-form-item class="login-form-item login-input-module" prop="username">
-                  <el-input
-                    v-model="state.loginForm.username"
-                    :placeholder="`${t('common.account')}${
-                      activeName === 'simple' ? '/' + t('commons.email') : ''
-                    }`"
-                    autofocus
-                  />
-                </el-form-item>
-                <el-form-item class="login-input-module" prop="password">
-                  <CustomPassword
-                    v-model="state.loginForm.password"
-                    :placeholder="t('common.pwd')"
-                    show-password
-                    maxlength="30"
-                    show-word-limit
-                    autocomplete="new-password"
-                    @keypress.enter.stop="enterHandler"
-                  />
-                </el-form-item>
-                <div class="login-btn">
-                  <el-button
-                    type="primary"
-                    class="submit"
-                    size="default"
-                    :disabled="duringLogin"
-                    @click="handleLogin"
-                  >
-                    {{ t('login.btn') }}
-                  </el-button>
-                  <div v-if="showDempTips" class="demo-tips">
-                    <span>{{ demoTips }}</span>
+                <div
+                  class="default-login-tabs"
+                  v-if="activeName === 'simple' || activeName === 'ldap'"
+                >
+                  <div class="login-form-title">
+                    <span>{{
+                      activeName === 'ldap' ? t('login.ldap_login') : t('login.account_login')
+                    }}</span>
+                  </div>
+                  <el-form-item class="login-form-item login-input-module" prop="username">
+                    <el-input
+                      v-model="state.loginForm.username"
+                      :placeholder="`${t('common.account')}${
+                        activeName === 'simple' ? '/' + t('commons.email') : ''
+                      }`"
+                      autofocus
+                    />
+                  </el-form-item>
+                  <el-form-item class="login-input-module" prop="password">
+                    <CustomPassword
+                      v-model="state.loginForm.password"
+                      :placeholder="t('common.pwd')"
+                      show-password
+                      maxlength="30"
+                      show-word-limit
+                      autocomplete="new-password"
+                      @keypress.enter.stop="enterHandler"
+                    />
+                  </el-form-item>
+                  <div class="login-btn">
+                    <el-button
+                      type="primary"
+                      class="submit"
+                      size="default"
+                      :disabled="duringLogin"
+                      @click="handleLogin"
+                    >
+                      {{ t('login.btn') }}
+                    </el-button>
+                    <div v-if="showDempTips" class="demo-tips">
+                      <span>{{ demoTips }}</span>
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <Handler
-                v-if="appStore.getXpackValid"
-                ref="xpackLoginHandler"
-                @switch-tab="switchTab"
-                @auto-callback="autoCallback"
-                @load-fail="handlerFail"
-              />
-              <InvalidPwd
-                v-if="appStore.getXpackValid"
-                ref="xpackInvalidPwd"
-                @load-fail="() => (xpackLoadFail = true)"
-                @call-back="invalidPwdCb"
-              />
+                <Handler
+                  v-if="appStore.getXpackValid"
+                  ref="xpackLoginHandler"
+                  @switch-tab="switchTab"
+                  @auto-callback="autoCallback"
+                  @mfa-start="preheat = false"
+                  @load-fail="handlerFail"
+                />
+                <InvalidPwd
+                  v-if="appStore.getXpackValid"
+                  ref="xpackInvalidPwd"
+                  @load-fail="() => (xpackLoadFail = true)"
+                  @call-back="invalidPwdCb"
+                />
+              </el-form>
             </div>
 
             <div class="login-msg">
               {{ msg }}
             </div>
-          </el-form>
+          </div>
         </div>
         <div v-if="showFoot" class="dynamic-login-foot" v-dompurify-html="footContent" />
       </div>
@@ -490,6 +536,15 @@ onMounted(async () => {
     box-shadow: 0px 6px 24px rgba(31, 35, 41, 0.08);
     border: 1px solid #dee0e3;
     border-radius: 6px;
+
+    &.self-modify-pwd-card {
+      padding: 40px;
+
+      .self-modify-pwd-content {
+        max-width: none;
+        padding: 0;
+      }
+    }
 
     .login-input-module {
       width: 100%;

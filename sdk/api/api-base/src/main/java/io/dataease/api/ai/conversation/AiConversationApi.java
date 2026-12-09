@@ -10,6 +10,7 @@ import java.util.List;
 public interface AiConversationApi {
     @GetMapping("/resources") List<Resource> resources();
     @PostMapping Session open(@Valid @RequestBody Open request);
+    @GetMapping("/{id}/status") void status(@PathVariable String id, @RequestParam String editorId);
     @PostMapping("/capabilities/{capability}") Execution invoke(@PathVariable String capability, @Valid @RequestBody Invoke request);
     @PostMapping("/{id}/turns") Answer turn(@PathVariable String id, @Valid @RequestBody Turn request);
     @PostMapping("/{id}/executions") Execution start(@PathVariable String id, @Valid @RequestBody Turn request);
@@ -19,5 +20,6 @@ public interface AiConversationApi {
     @PostMapping("/{id}/executions/{execution}/stop") Events stop(@PathVariable String id, @PathVariable String execution);
     @PostMapping("/{id}/executions/{execution}/check-application") Result checkApplication(@PathVariable String id, @PathVariable String execution, @Valid @RequestBody Application request);
     @DeleteMapping("/openings/{openKey}") void cancelOpening(@PathVariable String openKey);
-    @DeleteMapping("/{id}") void close(@PathVariable String id);
+    @DeleteMapping("/{id}") void close(@PathVariable String id,
+            @RequestParam(name = "userInitiated", defaultValue = "false") boolean userInitiated);
 }

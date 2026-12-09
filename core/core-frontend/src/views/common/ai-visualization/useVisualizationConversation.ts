@@ -15,6 +15,7 @@ import {
   editorSessionFailure,
   followConversation,
   submitEditorExecution,
+  temporaryReadConflict,
   uncertainResponse
 } from '@/api/aiConversationDelivery'
 import { checkVisualizationApplication, visualizationExecutionError } from '@/api/aiVisualization'
@@ -72,9 +73,9 @@ export function useVisualizationConversation() {
     request = read
     busy.value = true
     let sessionId: string | undefined
+    const current = () => !read.signal.aborted && request === read
     const checkCurrent = () => {
-      if (read.signal.aborted || request !== read)
-        throw new DOMException(t('stopped'), 'AbortError')
+      if (!current()) throw new DOMException(t('stopped'), 'AbortError')
     }
     try {
       const { resourceId, ...visualization } = context
@@ -101,20 +102,23 @@ export function useVisualizationConversation() {
       async function ask() {
         const previous = reads.length ? undefined : previousSessionId
         const openKey = uuid.v4()
-        const session = await openConversation({
-          scene: 'visualization-design',
-          resourceId,
-          visualization: {
-            ...visualization,
-            purpose: visualization.purpose || text,
-            ...(reads.length ? { nativeReads: reads } : {})
+        const session = await openConversation(
+          {
+            scene: 'visualization-design',
+            resourceId,
+            visualization: {
+              ...visualization,
+              purpose: visualization.purpose || text,
+              ...(reads.length ? { nativeReads: reads } : {})
+            },
+            previousSessionId: previous,
+            editorId: routed || visualization.dialogue ? dialogueEditorId : editorId,
+            sql: '',
+            openKey
           },
-          previousSessionId: previous,
-          editorId: routed || visualization.dialogue ? dialogueEditorId : editorId,
-          sql: '',
-          openKey
-        }).catch(error => {
-          if (uncertainResponse(error))
+          read.signal
+        ).catch(error => {
+          if (read.signal.aborted || uncertainResponse(error))
             void cancelConversationOpening(openKey).catch(() => undefined)
           throw error
         })
@@ -136,7 +140,7 @@ export function useVisualizationConversation() {
         }
         checkCurrent()
         async function submit(send: (subscription?: string) => Promise<AiConversationExecution>) {
-          const run = await submitEditorExecution(channel, send, read.signal, () => undefined)
+          const run = await submitEditorExecution(channel, send, current, () => undefined)
           if (run) return run
           checkCurrent()
           throw unsent()
@@ -155,11 +159,13 @@ export function useVisualizationConversation() {
             session,
             executionId: execution.executionId,
             signal: read.signal,
+            canSubscribe: () => !!channel.subscription,
             cursor: () => cursor,
             readFirst: true,
             modelDeadline: execution.deadline,
             recovering: () => undefined,
             terminalReadError: error => {
+              if (temporaryReadConflict(error)) return false
               const status = isRequestError(error) && error.response?.status
               return (
                 !!editorSessionFailure(error) ||
@@ -179,6 +185,7 @@ export function useVisualizationConversation() {
                 page.contextVersion !== session.contextVersion
               )
                 return
+              channel.receivedEvents(page.sessionId)
               cursor = page.cursor
               if (page.status !== 'RUNNING') terminal = page
             }
@@ -194,7 +201,8 @@ export function useVisualizationConversation() {
             text,
             submissionKey,
             undefined,
-            subscription
+            subscription,
+            read.signal
           )
         )
         let terminal = await readAttempt(execution)
@@ -218,7 +226,8 @@ export function useVisualizationConversation() {
               execution.executionId,
               attemptId,
               retryKey,
-              subscription
+              subscription,
+              read.signal
             )
           )
           terminal = await readAttempt(execution)

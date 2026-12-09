@@ -266,7 +266,7 @@ test.beforeEach(async ({ page }) => {
         usageJson: auditUsage
       }
     } else if (path === `${auditExecutionPath}/entries/${auditToolEntry.id}`) {
-      result = {
+      result = state.auditToolEvidence ?? {
         requestBody: JSON.stringify({
           name: auditToolEntry.toolName,
           arguments: { terms: 'synthetic orders lookup' }
@@ -499,6 +499,12 @@ test('仅有调用记录菜单时旧入口支持编号回查和查看证据，�
     .locator('.ai-records-filters')
     .getByRole('button', { name: '按编号查找', exact: true })
     .click()
+  const unknownNumber = '00000000000000000000000000000000'
+  await lookupNumber.fill(unknownNumber)
+  await lookupNumber.press('Enter')
+  const unavailable = page.locator('.ai-audit-diagnostic').getByRole('status')
+  await expect(unavailable).toContainText('没有可查看的记录')
+  await expect(unavailable).toContainText('请核对完整编号。若有执行编号，也可用执行编号查找。')
   await lookupNumber.fill(auditSummary.executionId)
   await lookupNumber.press('Enter')
   const drawer = page.getByRole('dialog', { name: '调用详情' })
@@ -539,16 +545,116 @@ test('仅有调用记录菜单时旧入口支持编号回查和查看证据，�
   await expect(body).toHaveJSProperty('textContent', auditUsage)
   await formats.getByText('可读', { exact: true }).click()
   await expect(readable).toContainText(auditUsage)
-  expect(requests.find(r => r.path === '/ai/audit/lookup')?.params.number).toBe(
+  expect(requests.filter(r => r.path === '/ai/audit/lookup').map(r => r.params.number)).toEqual([
+    unknownNumber,
     auditSummary.executionId
-  )
+  ])
   expect(requests.map(r => r.path)).toEqual([
     '/ai/audit',
+    '/ai/audit/lookup',
     '/ai/audit/lookup',
     `${auditExecutionPath}/summary`,
     `${auditExecutionPath}/entries`,
     evidencePath
   ])
+})
+
+for (const { scenario, failureCode, reason } of [
+  {
+    scenario: '达到步骤上限',
+    failureCode: 'step_limit',
+    reason: '助手已达到本轮执行步骤上限，未能完成本次请求。'
+  },
+  {
+    scenario: '连接中断',
+    failureCode: 'connection_interrupted',
+    reason: '连接中断，本次执行未能完成。'
+  },
+  {
+    scenario: '未记录原因',
+    failureCode: null,
+    reason: '这次执行未记录具体失败原因。'
+  },
+  {
+    scenario: '仅记录泛化错误代码',
+    failureCode: 'upstream_failed',
+    reason: '无法从这条执行记录确认具体失败原因。'
+  }
+]) {
+  test(`调用步骤均成功时仍显示执行失败原因（${scenario}）`, async ({ page }) => {
+    state.auditSummary = { ...auditSummary, status: 'FAILED', failureCode }
+    state.auditEntries = [auditEntry, auditToolEntry]
+    await page.goto('/?view=ai-menu&access=records')
+    const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+    await row.getByRole('button', { name: '查看详情', exact: true }).click()
+    const drawer = page.getByRole('dialog', { name: '调用详情' })
+    const summary = drawer.getByRole('region', { name: '执行摘要', exact: true })
+    await expect(summary.getByRole('button', { name: '执行摘要', exact: true })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    )
+    const failure = summary.getByRole('alert')
+    await expect(failure.getByText('执行失败', { exact: true })).toBeVisible()
+    await expect(failure).toContainText(reason)
+    const steps = drawer.getByRole('navigation', { name: '调用步骤' })
+    await expect(steps.getByRole('button', { name: /成功/ })).toHaveCount(2)
+    await expect(steps.getByRole('button', { name: /失败/ })).toHaveCount(0)
+  })
+}
+
+test('已取消的执行显示取消原因', async ({ page }) => {
+  state.auditSummary = {
+    ...auditSummary,
+    status: 'CANCELLED',
+    cancellationReason: 'USER_CANCELLED',
+    failureCode: 'forbidden'
+  }
+  await page.goto('/?view=ai-menu&access=records')
+  const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+  await row.getByRole('button', { name: '查看详情', exact: true }).click()
+  const drawer = page.getByRole('dialog', { name: '调用详情' })
+  const summary = drawer.getByRole('region', { name: '执行摘要', exact: true })
+  await expect(summary.getByText('用户主动取消', { exact: true })).toBeVisible()
+  await expect(summary.getByText('失败原因', { exact: true })).toHaveCount(0)
+  await expect(summary.getByRole('alert')).toHaveCount(0)
+})
+
+test('成功返回的工具调用未通过校验时在步骤和详情中标记校验结果', async ({ page }) => {
+  state.auditSummary = { ...auditSummary, status: 'FAILED', failureCode: null }
+  state.auditEntries = [
+    auditEntry,
+    { ...auditToolEntry, toolName: 'propose_sql', validationFailed: true }
+  ]
+  const message = '建议引用的命名空间不在当前数据源的核对范围内。'
+  state.auditToolEvidence = {
+    requestBody: JSON.stringify({ name: 'propose_sql', arguments: { sql: 'SELECT 1' } }),
+    responseBody: JSON.stringify({ status: 'INVALID', code: 'namespace', message }),
+    usageJson: null
+  }
+  await page.goto('/?view=ai-menu&access=records')
+  const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+  await row.getByRole('button', { name: '查看详情', exact: true }).click()
+  const drawer = page.getByRole('dialog', { name: '调用详情' })
+  await expect(drawer.getByRole('alert')).toContainText('这次执行未记录具体失败原因。')
+  const steps = drawer.getByRole('navigation', { name: '调用步骤' })
+  await expect(steps.getByRole('button', { name: /模型请求.*成功/ })).toBeVisible()
+  await expect(drawer.getByRole('tab', { name: '请求', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  await steps.getByRole('button', { name: /工具调用.*校验未通过.*propose_sql/ }).click()
+  const evidenceHeader = drawer.locator('.ai-audit-evidence-head')
+  await expect(evidenceHeader.getByRole('heading', { name: '工具调用 · propose_sql' })).toBeVisible()
+  await expect(evidenceHeader.getByText('校验未通过', { exact: true })).toBeVisible()
+  await expect(evidenceHeader.getByText('成功', { exact: true })).toHaveCount(0)
+  await expect(drawer.getByRole('tab', { name: '响应', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  const response = drawer.getByRole('region', { name: '可读', exact: true })
+  await expect(response.getByText('INVALID', { exact: true })).toBeVisible()
+  await expect(response.getByText('namespace', { exact: true })).toBeVisible()
+  await expect(response.getByText(message, { exact: true })).toBeVisible()
 })
 
 test('调用记录列表和详情标明多模型执行及总用量', async ({ page }) => {

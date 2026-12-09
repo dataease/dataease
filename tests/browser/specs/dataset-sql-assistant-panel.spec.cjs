@@ -6,10 +6,7 @@ const {
   serveAnswers,
 } = require("../fixtures/dataset-editor/reference.cjs");
 
-test("retrying an earlier SQL question keeps its progress in view above a long later answer", async ({
-  page,
-}) => {
-  const laterAnswer = "逐个说明订单字段。\n".repeat(90) + "说明结束。";
+async function serveRetry(page, laterAnswer) {
   await serveAnswers(page, [null, { type: "EXPLANATION", text: laterAnswer }]);
   const firstExecution = {
     sessionId: "s1",
@@ -32,6 +29,44 @@ test("retrying an earlier SQL question keeps its progress in view above a long l
   await page.route("**/executions/e1/retry?*", (route) =>
     route.fulfill({ json: { ...retry, status: "RUNNING" } })
   );
+  return retry;
+}
+
+for (const title of ["SQL 助手", "计算字段助手"]) {
+  test(
+    title + " keeps an unresolved submission distinct from a failed execution",
+    async ({ page }) => {
+      await serveAnswers(page, []);
+      const submissions = [];
+      await page.route("**/s1/executions?*", (route) => {
+        submissions.push(route.request().postDataJSON());
+        if (submissions.length === 1) return route.abort("connectionreset");
+        return route.fulfill({ status: 403, json: { msg: "拒绝读取" } });
+      });
+      const panel = await openAssistant(page, title);
+      await ask(panel, "解释当前草稿");
+      await expect(panel).toContainText("当前对话已暂停");
+      await expect(panel).toContainText("无法确认这次提交是否已受理。");
+      await expect(panel).not.toContainText("提交问题失败");
+      await expect(panel.getByRole("textbox")).toHaveValue("");
+      expect(submissions).toHaveLength(2);
+      expect(submissions[0].subscription).toBeTruthy();
+      expect(submissions[1]).toEqual(
+        Object.fromEntries(
+          Object.entries(submissions[0]).filter(
+            ([key]) => key !== "subscription"
+          )
+        )
+      );
+    }
+  );
+}
+
+test("retrying an earlier SQL question keeps its progress in view above a long later answer", async ({
+  page,
+}) => {
+  const laterAnswer = "逐个说明订单字段。\n".repeat(90) + "说明结束。";
+  const retry = await serveRetry(page, laterAnswer);
   let complete;
   const retryPending = new Promise((resolve) => (complete = resolve));
   await page.route("**/executions/retry1/events?*", async (route) => {
@@ -67,6 +102,66 @@ test("retrying an earlier SQL question keeps its progress in view above a long l
   });
   await expect(panel.getByRole("article")).toHaveCount(2);
   await expect(second).toContainText("说明结束。");
+});
+
+test("an accepted retry rereads a temporary conflict but reports a final conflict and allows the next question", async ({
+  page,
+}) => {
+  await serveRetry(page, "下一问已完成。");
+  const cursors = [];
+  await page.route("**/executions/retry1/events?*", (route) => {
+    cursors.push(new URL(route.request().url()).searchParams.get("after"));
+    return route.fulfill({
+      status: 409,
+      json: {
+        category: "CONFLICT",
+        messageKey:
+          cursors.length === 1 ? "i18n_error_conflict" : "i18n_ai_conflict",
+        msg:
+          cursors.length === 1 ? "请稍后再试。" : "本次执行的进度已不可读取。",
+      },
+    });
+  });
+  const panel = await openAssistant(page, "SQL 助手");
+  await ask(panel, "统计每天的订单");
+  await button(panel, "重试").click();
+  const issue = panel.getByRole("alert").filter({ hasText: "进度读取中断" });
+  await expect(issue).toContainText("本次执行的进度已不可读取。");
+  await expect(button(panel, "继续读取原执行")).toHaveCount(0);
+  await ask(panel, "再说明订单字段");
+  await expect(panel.getByText("下一问已完成。")).toBeVisible();
+  expect(cursors).toEqual(["0", "0"]);
+});
+
+test("an accepted retry pauses the conversation when progress belongs to a different scope", async ({
+  page,
+}) => {
+  const retry = await serveRetry(page, "新对话已完成。");
+  await page.route("**/executions/retry1/events?*", (route) =>
+    route.fulfill({
+      json: {
+        ...retry,
+        contextVersion: "other",
+        status: "COMPLETED",
+        cursor: 1,
+        events: [],
+        result: { type: "EXPLANATION", text: "其他范围的回答" },
+      },
+    })
+  );
+  const panel = await openAssistant(page, "SQL 助手");
+  await ask(panel, "统计每天的订单");
+  await button(panel, "重试").click();
+  await expect(
+    panel.getByText("输入或数据使用范围已变化，请重新检查权限并确认。")
+  ).toBeVisible();
+  await expect(
+    panel.getByText("当前对话已暂停。请点击「新对话」后继续。")
+  ).toBeVisible();
+  await expect(panel.getByText("其他范围的回答")).toHaveCount(0);
+  await button(panel, "新对话").click();
+  await ask(panel, "重新统计订单");
+  await expect(panel.getByText("新对话已完成。")).toBeVisible();
 });
 
 test("the shared panel accepts ordinary questions and answers without editor data", async ({

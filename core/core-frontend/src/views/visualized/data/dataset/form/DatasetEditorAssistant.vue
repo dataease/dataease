@@ -13,6 +13,7 @@ import { applyProcessEvent, hasFormulaProposal, type AnswerProcess } from './ass
 import useClipboard from 'vue-clipboard3'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { isRequestError } from '@/config/axios/error'
+import { useCache } from '@/hooks/web/useCache'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import {
@@ -21,6 +22,7 @@ import {
   followConversation,
   lostBinding,
   submitEditorExecution,
+  temporaryReadConflict,
   uncertainResponse
 } from '@/api/aiConversationDelivery'
 import { aiFailureKey } from '@/api/aiService'
@@ -35,13 +37,15 @@ import {
   startConversationExecution,
   stopConversationExecution,
   type AiAssistanceResult,
+  type AiAvailabilityReason,
   type AiAnswerMetering,
   type AiCalcFieldDraft,
   type AiCalcFieldSuggestion,
   type AiConversationEvents,
   type AiSqlPreview,
   type AiConversationSession,
-  type AiGenerationBasis
+  type AiGenerationBasis,
+  type AiSuggestionReference
 } from '@/api/aiConversation'
 
 const props = defineProps<{
@@ -52,7 +56,8 @@ const props = defineProps<{
   resourceId: string
   resourceLabel: string
   draftRevision: number
-  preview?: AiSqlPreview & { sql: string; sourceLabel: string }
+  targetRevision?: number
+  preview?: AiSqlPreview & { sql: string; executedSql: string; sourceLabel: string }
   calcFieldDraft?: () => AiCalcFieldDraft
   readDraft: () => string
 }>()
@@ -91,10 +96,13 @@ interface Turn {
   questionId: string
   basis: string
   baseSql: string
+  previewSql?: string
   generationBasis: AiGenerationBasis
   preview?: Parameters<typeof openConversation>[0]['preview']
   calcScope?: string
   draftRevision: number
+  targetRevision?: number
+  isCross: boolean
   question: string
   answer: string
   choices?: string[]
@@ -102,12 +110,14 @@ interface Turn {
   process: AnswerProcess
   metering?: AiAnswerMetering
   session?: AiConversationSession
+  archivedTarget?: Pick<AiConversationSession, 'resourceId' | 'resourceName' | 'isCross'>
   cursor?: number
   deadline?: number
   recovering?: boolean
   executionId?: string
   attemptId?: string
   retryEligible?: boolean
+  unconfirmed?: boolean
   stopRequested?: boolean
   isRetry?: boolean
   issue?: AnswerFailure
@@ -117,6 +127,7 @@ interface Turn {
   status: string
 }
 const available = ref(false)
+const availabilityReason = ref<AiAvailabilityReason>()
 const expanded = ref(false)
 const input = ref('')
 const handoffQuestion = inject(authoringSqlQuestion, undefined)
@@ -139,11 +150,27 @@ const boundaryIssue = ref<AnswerFailure>()
 const turns = ref<Turn[]>([])
 const history = ref<Turn[]>([])
 const displayedTurns = computed(() => [...history.value, ...turns.value])
-const ended = ref(false)
+type EndNotice =
+  | 'session_ended'
+  | 'session_timeout'
+  | 'connection_failed_unsent'
+  | 'conversation_paused'
+const ended = ref<EndNotice>()
+const conversationPaused = computed(() => ended.value === 'conversation_paused')
+const unavailableNotice = computed(() => {
+  const reason = availabilityReason.value
+  const message = reason ? t(`ai_service.failure_${reason}`) : tr('availability_unavailable')
+  const hint = reason && !conversationPaused.value ? 'availability_continue' : 'availability_resume'
+  return `${message} ${tr(hint)}`
+})
+const assistantVisible = computed(
+  () => available.value || conversationPaused.value || !!availabilityReason.value
+)
 const capacityReached = ref(false)
 type SuggestionSource = number | `${number}.${number}`
 type BasisSource = SuggestionSource | 'draft' | 'preview' | 'none'
 const selectedBasis = ref<BasisSource | 'auto'>('auto')
+const copiedSuggestion = ref<{ reference: AiSuggestionReference; afterTurn: number }>()
 const busy = ref(false)
 const connecting = ref(false)
 const disconnected = ref(false)
@@ -169,13 +196,15 @@ const sendStatus = computed(() =>
     ? { text: tr('reconnecting_short'), detail: tr('connection_recovering') }
     : undefined
 )
-let cancelOpening: (() => void) | undefined
+type PendingOpening = { key: string; owner: string; userInitiated?: boolean }
+let pendingOpening: PendingOpening | undefined
 let restorePendingInput: (() => void) | undefined
 let recoveryTimer: number | undefined
 let connection: ReturnType<typeof createEditorConnection> | undefined
 const applying = ref(false)
 let latestSession: AiConversationSession | undefined
 const pendingRetry = ref<Turn>()
+let awaitingReceipt: Turn | undefined
 let latestRetryExecution: string | undefined
 let request: AbortController | undefined
 let availabilityRead: AbortController | undefined
@@ -183,8 +212,21 @@ let availabilityTimer: number | undefined
 let version = 0
 let disposed = false
 
-const identityScope = () =>
-  JSON.stringify([user.uid, user.oid, user.proxyInfo?.proxy, user.proxyInfo?.proxyOid])
+// Another tab can change the identity used by HTTP before this page's store updates.
+const { wsCache } = useCache()
+const identityScope = () => {
+  const proxy = wsCache.get('user.proxyInfo')
+  return JSON.stringify([
+    user.uid,
+    user.oid,
+    user.proxyInfo?.proxy,
+    user.proxyInfo?.proxyOid,
+    wsCache.get('user.uid'),
+    wsCache.get('user.oid'),
+    proxy?.proxy,
+    proxy?.proxyOid
+  ])
+}
 const sessions = new Map<string, ReturnType<typeof identityScope>>()
 async function replayOperation<T>(operation: () => Promise<T>, current: () => boolean): Promise<T> {
   for (let attempt = 0; ; attempt++) {
@@ -201,14 +243,15 @@ const release = (owner: string, operation: () => Promise<unknown>) => {
   const sameOwner = () => owner === identityScope()
   if (sameOwner()) void replayOperation(operation, sameOwner).catch(() => undefined)
 }
-const close = (id: string, owner: string) => release(owner, () => closeConversation(id))
+const close = (id: string, owner: string, userInitiated = false) =>
+  release(owner, () => closeConversation(id, userInitiated))
 const releaseConnection = () => {
   connection?.close()
   connection = undefined
   connecting.value = disconnected.value = false
 }
 const clearSession = () => {
-  sessions.clear()
+  copiedSuggestion.value = undefined
   boundaryIssue.value = undefined
   pendingRetry.value = undefined
   latestSession = undefined
@@ -216,25 +259,30 @@ const clearSession = () => {
   selectedBasis.value = 'auto'
   turns.value = []
 }
-const clearHistory = () => {
-  sessions.forEach((owner, id) => close(id, owner))
-  clearSession()
-  history.value = []
-  ended.value = false
-}
-const endSession = (keepHistory: boolean) => {
+const endSession = (notice?: EndNotice, userInitiated = false) => {
   version++
   // A delayed open for the old editorId must never retire the new conversation on the server.
   editorId = uuid.v4()
-  cancelOpening?.()
-  cancelOpening = undefined
+  // A read denial only detaches this page. Keep release ownership until a real close.
+  if (notice !== 'conversation_paused') {
+    if (pendingOpening) {
+      const { key, owner } = pendingOpening
+      pendingOpening.userInitiated = userInitiated
+      release(owner, () => cancelConversationOpening(key))
+      pendingOpening = undefined
+    }
+    if (!notice) sessions.forEach((owner, id) => close(id, owner, userInitiated))
+    sessions.clear()
+  }
   request?.abort()
   request = undefined
   releaseConnection()
   window.clearTimeout(recoveryTimer)
   restorePendingInput = undefined
+  if (notice && awaitingReceipt) awaitingReceipt.unconfirmed = true
+  awaitingReceipt = undefined
   submissionUnknown.value = openingInterrupted.value = false
-  if (keepHistory) {
+  if (notice) {
     const last = turns.value.at(-1)
     if (last?.unsentInput) {
       input.value = input.value ? last.unsentInput + '\n' + input.value : last.unsentInput
@@ -244,27 +292,65 @@ const endSession = (keepHistory: boolean) => {
       turn.archived = true
       turn.recovering = turn.retryEligible = false
       if (['RUNNING', 'STOPPING', 'UNREACHABLE'].includes(turn.status)) {
-        turn.status = 'CANCELLED'
         turn.issue = undefined
       }
+      // Keep display data, including any already issued diagnostic in turn.issue.
+      if (turn.session) {
+        const { resourceId, resourceName, isCross } = turn.session
+        turn.archivedTarget = { resourceId, resourceName, isCross }
+      }
+      turn.session = turn.executionId = turn.attemptId = undefined
+      turn.cursor = turn.deadline = undefined
+      turn.preview = turn.previewSql = turn.calcScope = undefined
       history.value.push(turn)
     }
     clearSession()
-    ended.value = true
+    ended.value = notice
     emit('invalidate-preview')
   } else {
-    clearHistory()
+    clearSession()
+    history.value = []
+    ended.value = undefined
     input.value = ''
   }
   capacityReached.value = false
   busy.value = applying.value = false
   failure.value = ''
 }
-const newConversation = () => endSession(false)
-const reset = () => {
-  newConversation()
-  expanded.value = false
-  emit('invalidate-preview')
+const newConversation = () => {
+  cancelAvailability()
+  endSession(undefined, true)
+  if (!available.value) {
+    availabilityReason.value = undefined
+    expanded.value = false
+  }
+  void refresh()
+}
+const pauseConversation = () => {
+  if (conversationPaused.value) return
+  endSession('conversation_paused')
+}
+const hasConversation = () =>
+  expanded.value ||
+  displayedTurns.value.length > 0 ||
+  !!input.value ||
+  sessions.size > 0 ||
+  !!pendingOpening
+const pauseDisplayedConversation = () => {
+  if (hasConversation()) pauseConversation()
+}
+const disabledReason = (reason?: string | null): AiAvailabilityReason | undefined =>
+  reason === 'disabled' || reason === 'organization_disabled' ? reason : undefined
+const disabledResponse = (error: unknown): AiAvailabilityReason | undefined => {
+  if (!isRequestError(error) || error.response?.status !== 403 || !('messageKey' in error)) return
+  if (error.messageKey === 'i18n_ai_disabled') return 'disabled'
+  if (error.messageKey === 'i18n_ai_organization_disabled') return 'organization_disabled'
+}
+const setUnavailable = (reason?: AiAvailabilityReason) => {
+  if (!reason) pauseDisplayedConversation()
+  // Keep an existing panel reachable even after collapse, without adding an unused entry.
+  availabilityReason.value = hasConversation() || availabilityReason.value ? reason : undefined
+  available.value = false
 }
 const refresh = async () => {
   if (disposed || document.hidden || availabilityRead) return
@@ -275,16 +361,17 @@ const refresh = async () => {
   try {
     const status = await getAiAvailability(read.signal)
     if (availabilityRead !== read) return
-    if (!status.available && available.value) reset()
-    available.value = status.available
+    if (status.available !== true)
+      return setUnavailable(status.available === false ? disabledReason(status.reason) : undefined)
+    availabilityReason.value = undefined
+    available.value = true
   } catch (error) {
     if (
       availabilityRead === read &&
       isRequestError(error) &&
       [401, 403].includes(error.response?.status)
     ) {
-      reset()
-      available.value = false
+      setUnavailable(disabledResponse(error))
     }
   } finally {
     window.clearTimeout(timer)
@@ -299,78 +386,110 @@ const cancelAvailability = () => {
   availabilityRead?.abort()
   availabilityRead = undefined
 }
-watch(
-  () => [user.uid, user.oid, user.proxyInfo?.proxy, user.proxyInfo?.proxyOid],
-  () => {
-    cancelAvailability()
-    reset()
-    available.value = false
-    void refresh()
-  },
-  { flush: 'sync' }
-)
+const submissionDisabled = (error: unknown) => {
+  const reason = disabledResponse(error)
+  if (!reason) return false
+  // A poll started before this refusal must not re-enable submission on a stale response.
+  cancelAvailability()
+  setUnavailable(reason)
+  availabilityTimer = window.setTimeout(refresh, 30000)
+  return true
+}
+let observedIdentity = identityScope()
+const identityChanged = () => {
+  const current = identityScope()
+  if (current === observedIdentity) return
+  observedIdentity = current
+  cancelAvailability()
+  pauseDisplayedConversation()
+  if (conversationPaused.value) failure.value = t('ai_service.failure_scope_changed')
+  availabilityReason.value = undefined
+  available.value = false
+  void refresh()
+}
+// Storage events may arrive after the HTTP response or the next lookup timer.
+const currentEditor = (token: number) => {
+  if (token !== version) return false
+  identityChanged()
+  return token === version
+}
+watch(identityScope, identityChanged, { flush: 'sync' })
+const wake = () => {
+  connection?.wake()
+  resumeLast()
+}
+const visibilityChanged = () => {
+  if (!document.hidden) wake()
+  void refresh()
+}
 onMounted(() => {
   void refresh()
+  window.addEventListener('storage', identityChanged)
   window.addEventListener('focus', refresh)
-  window.addEventListener('online', resumeLast)
-  document.addEventListener('visibilitychange', refresh)
+  window.addEventListener('online', wake)
+  document.addEventListener('visibilitychange', visibilityChanged)
 })
 onBeforeUnmount(() => {
   disposed = true
   cancelAvailability()
+  window.removeEventListener('storage', identityChanged)
   window.removeEventListener('focus', refresh)
-  window.removeEventListener('online', resumeLast)
-  document.removeEventListener('visibilitychange', refresh)
-  reset()
+  window.removeEventListener('online', wake)
+  document.removeEventListener('visibilitychange', visibilityChanged)
+  endSession()
+  emit('invalidate-preview')
 })
 
 const accessLost = (error: unknown) => editorSessionFailure(error) === 'denied'
-const publicFailure = (error: unknown, fallback: string) => {
-  if (!isRequestError(error)) return { reason: fallback, requestId: undefined }
+const scopeChanged = (error: unknown) => error instanceof Error && error.message === 'scope_changed'
+const publicFailureReason = (error: unknown, fallback: string) => {
+  if (!isRequestError(error)) return fallback
   const body = error.response?.data
   const code = 'messageKey' in error ? error.messageKey?.replace(/^i18n_ai_/, '') : undefined
   const key = aiFailureKey(code || null)
-  let reason = key === 'test_failed' ? fallback : conversationFailureReason(code)
+  if (accessLost(error) && key === 'test_failed') return tr('access_denied')
   if (
     'category' in error &&
     error.category &&
     error.category !== 'INTERNAL' &&
     code !== 'provider_authentication' &&
     code !== 'upstream_failed' &&
+    code !== 'session_invalidated' &&
     body &&
     typeof body === 'object' &&
     'msg' in body &&
     typeof body.msg === 'string' &&
     body.msg === error.message
   )
-    reason = body.msg
-  const id = 'requestId' in error ? error.requestId : undefined
-  return { reason, requestId: id && /^[a-f0-9]{32}$/i.test(id) ? id : undefined }
+    return body.msg
+  return key === 'test_failed' ? fallback : conversationFailureReason(code)
 }
 const fail = (error: unknown, turn?: Turn) => {
-  if (editorSessionFailure(error) === 'ended') return endSession(true)
-  if (accessLost(error) || (error instanceof Error && error.message === 'scope_changed')) {
-    emit('invalidate-preview')
-    endSession(false)
-  }
+  if (editorSessionFailure(error) === 'ended') return endSession('session_ended')
+  const messageKey = isRequestError(error) && 'messageKey' in error ? error.messageKey : undefined
+  const calcScopeChanged =
+    error instanceof Error && !isRequestError(error) && error.message === 'calc_scope_changed'
+  const progress = !!turn?.executionId
+  if (accessLost(error) || scopeChanged(error) || calcScopeChanged) pauseConversation()
   let message = turn ? tr('unknown_failure') : tr('failed')
-  if (isRequestError(error) && error.response?.status === 403)
-    message = t('ai_service.failure_forbidden')
-  if (
-    isRequestError(error) &&
-    'messageKey' in error &&
-    error.messageKey === 'i18n_ai_calc_sql_manual'
-  )
-    message = tr('calc_sql_manual')
-  const diagnostic = publicFailure(error, message)
+  if (scopeChanged(error)) message = t('ai_service.failure_scope_changed')
+  if (calcScopeChanged) message = tr('calc_scope_changed')
+  if (messageKey === 'i18n_ai_calc_sql_manual') message = tr('calc_sql_manual')
+  const reason =
+    progress && messageKey === 'i18n_ai_forbidden'
+      ? tr('progress_forbidden')
+      : publicFailureReason(error, message)
   if (turn) {
     const issue: AnswerFailure = {
-      step: turn.executionId ? 'progress_step' : 'submission_step',
-      ...diagnostic
+      step: progress ? 'progress_step' : 'submission_step',
+      reason
     }
-    if (turns.value.includes(turn)) turn.issue = issue
-    else boundaryIssue.value = issue
-  } else failure.value = diagnostic.reason
+    if (turns.value.includes(turn)) {
+      turn.unsentInput = undefined
+      turn.status = 'FAILED'
+      turn.issue = issue
+    } else boundaryIssue.value = issue
+  } else failure.value = reason
   void refresh()
 }
 // Displayed turn numbers also work as references in a free-text follow-up.
@@ -438,6 +557,29 @@ const suggestionLabel = (turn: Turn, result: AiAssistanceResult) => {
   const title = result.calcField ? result.calcField.name : questionExcerpt(turn.question)
   return title ? number + ' · ' + title : number
 }
+const targetOf = (turn: Turn) => turn.session ?? turn.archivedTarget
+const originalMode = (turn: Turn) => targetOf(turn)?.isCross ?? turn.isCross
+const onCurrentTarget = (turn: Turn) =>
+  targetOf(turn)?.resourceId === props.resourceId &&
+  (!!props.calcFieldDraft || originalMode(turn) === props.isCross)
+const sameTargetRevision = (turn: Turn) =>
+  onCurrentTarget(turn) && turn.targetRevision === props.targetRevision
+const targetLabel = (id: string, name: string, isCross: boolean) =>
+  (name ? `${name} (${id})` : id || tr('no_resource')) +
+  ' · ' +
+  (isCross ? `${t('common.cross_source')} (Calcite)` : t('common.single_source'))
+const sourceDescription = (turn: Turn) =>
+  targetLabel(
+    targetOf(turn)?.resourceId ?? '',
+    targetOf(turn)?.resourceName ?? '',
+    originalMode(turn)
+  )
+const currentDescription = () => targetLabel(props.resourceId, props.resourceLabel, props.isCross)
+const suggestionReference = (turn: Turn, result: AiAssistanceResult): AiSuggestionReference => ({
+  sessionId: turn.session!.sessionId,
+  executionId: turn.executionId!,
+  candidateId: result.candidateId
+})
 const selectedChoice = (turn: Turn, question: string) =>
   turn.choices?.find((choice, i) => question === choice || question === String(i + 1))
 const chooseBasis = (inputText: string, selection?: BasisSource) => {
@@ -482,7 +624,7 @@ const chooseBasis = (inputText: string, selection?: BasisSource) => {
       (preview.resourceId === props.resourceId && preview.isCross === props.isCross)) &&
     (requested === 'preview' || (requested === undefined && asksAboutPreview))
   ) {
-    const { sql, sourceLabel, ...facts } = preview
+    const { sql, executedSql, sourceLabel, ...facts } = preview
     const label =
       tr(preview.outcome === 'SUCCESS' ? 'successful_preview' : 'failed_preview') +
       ' · ' +
@@ -497,6 +639,7 @@ const chooseBasis = (inputText: string, selection?: BasisSource) => {
     return {
       label,
       sql,
+      previewSql: executedSql,
       preview: {
         ...facts,
         currentResourceId: props.resourceId,
@@ -509,7 +652,7 @@ const chooseBasis = (inputText: string, selection?: BasisSource) => {
   if (requested === undefined && last?.isRetry && last.choices) {
     if (
       last.draftRevision === revision &&
-      last.session?.resourceId === props.resourceId &&
+      sameTargetRevision(last) &&
       (!last.preview ||
         (last.preview.currentResourceId === props.resourceId &&
           last.preview.currentIsCross === props.isCross))
@@ -517,6 +660,7 @@ const chooseBasis = (inputText: string, selection?: BasisSource) => {
       return {
         label: last.basis,
         sql: last.baseSql,
+        previewSql: last.previewSql,
         frozenBasis: last.generationBasis,
         preview: last.preview
       }
@@ -536,7 +680,9 @@ const chooseBasis = (inputText: string, selection?: BasisSource) => {
     result &&
     sql &&
     (requested !== undefined ||
-      (turn.session?.resourceId === props.resourceId && turn.draftRevision === revision))
+      ((!copiedSuggestion.value || turn.number > copiedSuggestion.value.afterTurn) &&
+        sameTargetRevision(turn) &&
+        turn.draftRevision === revision))
   ) {
     const source = suggestionSource(turn, result)
     return {
@@ -628,11 +774,12 @@ const checkedSuggestion = async (
   turn: Turn,
   result: AiAssistanceResult,
   target: string,
+  targetIsCross: boolean,
   referenceOnly = false
 ) => {
   const session = turn.session!
   if (props.calcFieldDraft && turn.calcScope !== calcScope(props.calcFieldDraft())) {
-    throw new Error('scope_changed')
+    throw new Error('calc_scope_changed')
   }
   let checked: AiAssistanceResult
   if (referenceOnly && failedFormula(result)) {
@@ -650,10 +797,12 @@ const checkedSuggestion = async (
       page.sessionId !== session.sessionId ||
       page.contextVersion !== session.contextVersion ||
       target !== props.resourceId ||
-      session.resourceId !== target ||
-      turn.calcScope !== calcScope(props.calcFieldDraft?.())
+      session.resourceId !== target
     ) {
       throw new Error('scope_changed')
+    }
+    if (turn.calcScope !== calcScope(props.calcFieldDraft?.())) {
+      throw new Error('calc_scope_changed')
     }
     checked = page.result
   } else {
@@ -662,8 +811,9 @@ const checkedSuggestion = async (
       turn.executionId!,
       session.contextVersion,
       session.draftVersion,
-      target,
-      result.candidateId
+      target || undefined,
+      result.candidateId,
+      !props.calcFieldDraft && target ? targetIsCross : undefined
     )
   }
   if (
@@ -697,13 +847,15 @@ const clarification = (text: string) => {
     return { question, choices }
   }
 }
-const applyPage = (turn: Turn, page: AiConversationEvents) => {
+const checkPageScope = (turn: Turn, page: AiConversationEvents) => {
   if (
     page.sessionId !== turn.session?.sessionId ||
     page.executionId !== turn.executionId ||
     page.contextVersion !== turn.session.contextVersion
   )
     throw new Error('scope_changed')
+}
+const applyPage = (turn: Turn, page: AiConversationEvents) => {
   if (turn.status !== 'FAILED' && turn.issue?.step === 'progress_step') turn.issue = undefined
   turn.attemptId = page.attemptId ?? turn.attemptId
   turn.retryEligible = page.retryEligible
@@ -714,7 +866,10 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
     turn.cursor = event.sequence
     if (event.type === 'FAILED') {
       const tool = turn.process.entries.filter(entry => entry.tool).at(-1)?.tool
-      turn.issue = terminalFailure(event, turn.recovery?.stepKind, tool)
+      turn.issue = {
+        ...terminalFailure(event, turn.recovery?.stepKind, tool),
+        executionId: turn.executionId
+      }
     }
   }
   if (page.metering) turn.metering = page.metering
@@ -731,6 +886,7 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
     if (formula && failedFormula(turn.result)) {
       turn.issue = {
         step: 'validation_step',
+        executionId: turn.executionId,
         reason:
           formula.reason === 'unsupported_formula_function'
             ? formula.function
@@ -744,10 +900,18 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
     if (options) turn.choices = options.choices
   }
   if (page.status === 'CANCELLED' && page.retryEligible) {
-    turn.issue = { step: 'stopped_step', reason: tr('incomplete') }
+    turn.issue = {
+      step: 'stopped_step',
+      reason: tr('incomplete'),
+      executionId: turn.executionId
+    }
   }
   if (page.status === 'FAILED') {
-    turn.issue ??= { step: 'execution_step', reason: tr('unknown_failure') }
+    turn.issue ??= {
+      step: 'execution_step',
+      reason: tr('unknown_failure'),
+      executionId: turn.executionId
+    }
     void refresh()
   }
 }
@@ -759,12 +923,19 @@ const unreachable = (turn: Turn) => {
   recoveryTimer = window.setTimeout(resumeLast, 5000)
 }
 const poll = async (turn: Turn, read: AbortController) => {
+  const token = version
   try {
     const finished = await followConversation({
       session: turn.session!,
       executionId: turn.executionId!,
+      canSubscribe: () => !!connection?.subscription,
       cursor: () => turn.cursor ?? 0,
-      update: page => applyPage(turn, page),
+      update: page => {
+        if (!currentEditor(token)) return
+        checkPageScope(turn, page)
+        applyPage(turn, page)
+        connection?.receivedEvents(page.sessionId)
+      },
       signal: read.signal,
       modelDeadline: turn.deadline,
       readFirst: turn.status === 'UNREACHABLE',
@@ -772,7 +943,9 @@ const poll = async (turn: Turn, read: AbortController) => {
         turn.recovering = value
       },
       terminalReadError: error => {
-        const status = isRequestError(error) && error.response?.status
+        if (!isRequestError(error)) return false
+        const status = error.response?.status
+        if (temporaryReadConflict(error)) return false
         return (
           !!editorSessionFailure(error) ||
           Boolean(
@@ -785,12 +958,6 @@ const poll = async (turn: Turn, read: AbortController) => {
   } finally {
     turn.recovering = false
   }
-}
-const admissionError = (turn: Turn, error: unknown) => {
-  if (editorSessionFailure(error) === 'ended') return endSession(true)
-  turn.unsentInput = undefined
-  turn.status = 'FAILED'
-  fail(error, turn)
 }
 const resumeLast = () => {
   const turn = turns.value.at(-1)
@@ -805,7 +972,7 @@ const resume = async (turn: Turn) => {
   try {
     await poll(turn, read)
   } catch (error) {
-    if (!read.signal.aborted) admissionError(turn, error)
+    if (!read.signal.aborted) fail(error, turn)
   } finally {
     if (!read.signal.aborted) {
       busy.value = false
@@ -814,13 +981,17 @@ const resume = async (turn: Turn) => {
   }
 }
 const editorConnection = () =>
-  (connection ??= createEditorConnection((online, error) => {
-    disconnected.value = !online
-    if (editorSessionFailure(error)) fail(error)
-    else if (!online) restorePendingInput?.()
-    else resumeLast()
-  }))
+  (connection ??= createEditorConnection(
+    (online, error) => {
+      disconnected.value = !online
+      if (editorSessionFailure(error)) fail(error)
+      else if (!online) restorePendingInput?.()
+      else resumeLast()
+    },
+    () => endSession(latestSession ? 'session_timeout' : ended.value ?? 'connection_failed_unsent')
+  ))
 const send = async () => {
+  identityChanged()
   const original = input.value
   const question = original.trim()
   if (
@@ -830,6 +1001,7 @@ const send = async () => {
     pendingRetry.value ||
     busy.value ||
     applying.value ||
+    conversationPaused.value ||
     !available.value ||
     turns.value.at(-1)?.status === 'UNREACHABLE'
   )
@@ -839,12 +1011,12 @@ const send = async () => {
     return
   }
   const token = version
-  let channel = editorConnection()
+  const channel = editorConnection()
   connecting.value = true
   const ready = await channel.connect()
-  if (token !== version || connection !== channel) return
+  if (!currentEditor(token) || connection !== channel) return
   connecting.value = false
-  if (!ready || input.value !== original) return
+  if (!ready || !available.value || input.value !== original) return
   // The draft and selected reference can both change during the first handshake.
   const basis = currentBasis.value
   if (!basis) {
@@ -866,11 +1038,20 @@ const send = async () => {
   }
   const read = new AbortController()
   request = read
-  const current = () => token === version && !read.signal.aborted
+  const current = () => !read.signal.aborted && currentEditor(token)
+  const selection = selectedBasis.value
   selectedBasis.value = 'auto'
   const source = props.resourceId
   const calcField = props.calcFieldDraft?.()
   const isCross = props.isCross
+  const targetRevision = props.targetRevision
+  const draftRevision = props.draftRevision
+  const origin =
+    !calcField && basis.prior
+      ? suggestionReference(basis.prior.turn, basis.prior.result)
+      : !calcField && generationBasis.kind === 'DRAFT'
+      ? copiedSuggestion.value?.reference
+      : undefined
   const previous = turns.value.at(-1)
   if (previous?.choices) {
     previous.selectedChoice = selectedChoice(previous, question)
@@ -883,10 +1064,13 @@ const send = async () => {
       question,
       basis: basis.label,
       baseSql: basis.sql,
+      previewSql: basis.previewSql,
       generationBasis,
       preview: basis.preview,
       calcScope: calcScope(calcField),
-      draftRevision: props.draftRevision,
+      draftRevision,
+      targetRevision,
+      isCross: basis.preview?.isCross ?? isCross,
       process: { entries: [] },
       answer: '',
       status: 'RUNNING'
@@ -900,6 +1084,7 @@ const send = async () => {
     if (token !== version || turns.value.at(-1) !== turn) return
     turns.value.pop()
     if (previous) previous.selectedChoice = undefined
+    if (availabilityReason.value) selectedBasis.value = selection
     input.value = input.value ? original + '\n' + input.value : original
   }
   restorePendingInput = () => {
@@ -908,10 +1093,23 @@ const send = async () => {
   }
   try {
     const sql = basis.prior
-      ? suggestionText(await checkedSuggestion(basis.prior.turn, basis.prior.result, source, true))!
-      : basis.sql
+      ? suggestionText(
+          await checkedSuggestion(basis.prior.turn, basis.prior.result, source, isCross, true)
+        )!
+      : basis.previewSql ?? basis.sql
     if (!current() || openingInterrupted.value) return
-    let opening = {
+    if (!available.value) return unsent()
+    if (
+      source !== props.resourceId ||
+      isCross !== props.isCross ||
+      targetRevision !== props.targetRevision ||
+      draftRevision !== props.draftRevision ||
+      draft !== props.readDraft()
+    ) {
+      failure.value = tr('stale_draft')
+      return unsent()
+    }
+    const opening = {
       scene: calcField ? ('dataset-calc-field' as const) : ('dataset-sql' as const),
       calcField:
         calcField && draft !== sql ? { ...calcField, currentExpression: draft } : calcField,
@@ -931,39 +1129,44 @@ const send = async () => {
       sql,
       openKey: uuid.v4(),
       previousSessionId: latestSession?.sessionId,
-      previousExecutionId: latestRetryExecution
+      previousExecutionId: latestRetryExecution,
+      suggestionReference: origin
     }
     const owner = identityScope()
     const submissionKey = uuid.v4()
-    const sameOwner = () => owner === identityScope()
-    const active = () => current() && channel === connection && sameOwner()
+    const active = () => current() && channel === connection
     // Opening may already have advanced the editor context. Recover that context
     // by openKey, but let the author send the restored draft explicitly.
-    const open = async () => {
-      const key = opening.openKey
-      const cancel = () => release(owner, () => cancelConversationOpening(key))
-      cancelOpening = cancel
-      try {
-        for (;;) {
-          try {
-            return await openConversation(opening)
-          } catch (error) {
-            if (!active() || !uncertainResponse(error)) throw error
-            restorePendingInput?.()
-            await new Promise(resolve => window.setTimeout(resolve, 1500))
-            if (!active()) throw error
-          }
-        }
-      } finally {
-        if (cancelOpening === cancel) cancelOpening = undefined
-      }
-    }
+    const pending: PendingOpening = { key: opening.openKey, owner }
+    pendingOpening = pending
     let session: AiConversationSession
+    let checkingOpening = false
     try {
-      session = await open()
+      for (;;) {
+        try {
+          session = await openConversation(opening, read.signal)
+          break
+        } catch (error) {
+          if (!active()) throw error
+          // A disabled lookup can overtake the original open. Keep checking that key.
+          const disabled = checkingOpening && submissionDisabled(error)
+          if (
+            !disabled &&
+            !uncertainResponse(error) &&
+            !(checkingOpening && temporaryReadConflict(error))
+          )
+            throw error
+          checkingOpening = true
+          restorePendingInput?.()
+          await new Promise(resolve => window.setTimeout(resolve, 1500))
+          if (!active()) throw error
+        }
+      }
     } catch (error) {
+      if (!active()) return
+      if (!(checkingOpening && accessLost(error))) pendingOpening = undefined
+      if (submissionDisabled(error)) return unsent()
       if (
-        active() &&
         isRequestError(error) &&
         'messageKey' in error &&
         error.messageKey === 'i18n_ai_session_capacity'
@@ -972,37 +1175,20 @@ const send = async () => {
         if (!latestSession) releaseConnection()
         return unsent()
       }
-      if (
-        !active() ||
-        openingInterrupted.value ||
-        turn.stopRequested ||
-        opening.previousExecutionId ||
-        previous?.selectedChoice ||
-        /步[骤驟]|第.{1,8}步|第.{1,10}(?:回答|答[复覆]|回[复覆])|(?:刚才|剛才|之前|当时|當時|上一[次轮輪]).*(?:表|字段|欄位|校[验驗]|公式)|\b(?:step|earlier|previous|last (?:validation|formula|table|answer))\b/i.test(
-          question
-        ) ||
-        basis.prior ||
-        basis.preview ||
-        !opening.previousSessionId ||
-        latestSession?.resourceId === source ||
-        !accessLost(error)
-      )
-        throw error
-      clearHistory()
-      turn.number = 1
-      turns.value.push(turn)
-      failure.value = tr('history_unavailable')
-      releaseConnection()
-      channel = editorConnection()
-      if (!(await channel.connect()) || !active()) return unsent()
-      opening = { ...opening, previousSessionId: undefined, openKey: uuid.v4() }
-      session = await open()
+      throw error
     }
     if (!active()) {
-      close(session.sessionId, owner)
+      if (pendingOpening === pending) {
+        // The open completed during a pause. Defer release with the other contexts.
+        sessions.set(session.sessionId, owner)
+        pendingOpening = undefined
+      } else if (pending.userInitiated !== undefined) {
+        close(session.sessionId, owner, pending.userInitiated)
+      }
       return
     }
-    ended.value = false
+    pendingOpening = undefined
+    ended.value = undefined
     turn.session = latestSession = session
     latestRetryExecution = undefined
     sessions.set(session.sessionId, owner)
@@ -1014,13 +1200,10 @@ const send = async () => {
     }
     if (!active() || openingInterrupted.value) return
     restorePendingInput = undefined
-    if (turn.stopRequested) {
-      turn.unsentInput = undefined
-      turn.status = 'CANCELLED'
-      return
-    }
+    if (!available.value || turn.stopRequested) return unsent()
     turn.unsentInput = undefined
     const { sessionId, contextVersion } = session
+    awaitingReceipt = turn
     const run = await submitEditorExecution(
       channel,
       subscription =>
@@ -1030,24 +1213,34 @@ const send = async () => {
           question,
           submissionKey,
           generationBasis,
-          subscription
+          subscription,
+          read.signal
         ),
-      read.signal,
+      current,
       () => {
         submissionUnknown.value = true
-      }
+      },
+      submissionDisabled
     )
     if (!active()) return
+    awaitingReceipt = undefined
     if (!run) return unsent()
     if (submissionUnknown.value) turn.status = 'UNREACHABLE'
     submissionUnknown.value = false
     turn.executionId = run.executionId
     turn.attemptId = run.attemptId
     turn.deadline = run.deadline
-    if (turn.stopRequested) await stopRun(turn, token)
-    else await poll(turn, read)
+    if (turn.stopRequested) {
+      turn.stopRequested = false
+      await stopRun(turn, token)
+    } else await poll(turn, read)
   } catch (error) {
-    if (current()) admissionError(turn, error)
+    if (!current()) return
+    if (openingInterrupted.value || (submissionUnknown.value && editorSessionFailure(error)))
+      return fail(error)
+    awaitingReceipt = undefined
+    if (!turn.executionId && editorSessionFailure(error)) turn.unsentInput = original
+    fail(error, turn)
   } finally {
     if (current() || (token === version && request === read && !turn.executionId)) {
       restorePendingInput = undefined
@@ -1058,8 +1251,10 @@ const send = async () => {
   }
 }
 const retryAnswer = async (source: Turn) => {
+  identityChanged()
   const session = source.session
   if (
+    !available.value ||
     busy.value ||
     applying.value ||
     turns.value.at(-1)?.status === 'UNREACHABLE' ||
@@ -1077,14 +1272,13 @@ const retryAnswer = async (source: Turn) => {
   const read = new AbortController()
   busy.value = true
   request = read
+  const current = () => !read.signal.aborted && currentEditor(token)
   const key = uuid.v4()
   let next: Turn | undefined
   try {
     pendingRetry.value = source
-    if (source.issue) {
-      source.issue.retryMessage = undefined
-      source.issue.retryRequestId = undefined
-    }
+    awaitingReceipt = source
+    if (source.issue) source.issue.retryMessage = undefined
     const run = await submitEditorExecution(
       connection,
       subscription =>
@@ -1093,14 +1287,18 @@ const retryAnswer = async (source: Turn) => {
           source.executionId!,
           source.attemptId!,
           key,
-          subscription
+          subscription,
+          read.signal
         ),
-      read.signal,
+      current,
       () => {
         submissionUnknown.value = true
-      }
+      },
+      submissionDisabled
     )
-    if (token !== version || !run) return
+    if (!current()) return
+    awaitingReceipt = undefined
+    if (!run) return
     const recovered = submissionUnknown.value
     submissionUnknown.value = false
     pendingRetry.value = undefined
@@ -1113,9 +1311,12 @@ const retryAnswer = async (source: Turn) => {
         question: source.question,
         basis: source.basis,
         baseSql: source.baseSql,
+        previewSql: source.previewSql,
         generationBasis: source.generationBasis,
         preview: source.preview,
         draftRevision: source.draftRevision,
+        targetRevision: source.targetRevision,
+        isCross: source.isCross,
         calcScope: source.calcScope,
         session,
         executionId: run.executionId,
@@ -1129,24 +1330,24 @@ const retryAnswer = async (source: Turn) => {
     if (source.stopRequested) await stopRun(next, token)
     else await poll(next, read)
   } catch (error) {
-    if (token !== version || read.signal.aborted) return
-    if (!next && source.issue) {
-      const diagnostic = publicFailure(error, tr('failed'))
-      if (editorSessionFailure(error) === 'ended') return endSession(true)
+    if (!current()) return
+    if (next) return fail(error, next)
+    if (submissionUnknown.value && editorSessionFailure(error)) return fail(error)
+    awaitingReceipt = undefined
+    if (source.issue) {
+      const reason = publicFailureReason(error, tr('failed'))
+      if (editorSessionFailure(error) === 'ended') return endSession('session_ended')
       if (accessLost(error)) {
         fail(error)
         failure.value = ''
         boundaryIssue.value = {
           step: 'retry_submission_step',
-          reason: diagnostic.reason,
-          retryRequestId: diagnostic.requestId
+          reason
         }
       } else {
-        source.issue.retryMessage = diagnostic.reason
-        source.issue.retryRequestId = diagnostic.requestId
+        source.issue.retryMessage = reason
       }
-    } else if (next && !editorSessionFailure(error)) unreachable(next)
-    else fail(error)
+    } else fail(error)
   } finally {
     if (pendingRetry.value === source) {
       pendingRetry.value = undefined
@@ -1160,7 +1361,14 @@ const retryAnswer = async (source: Turn) => {
   }
 }
 const answerChoice = (turn: Turn, choice: string) => {
-  if (turn !== turns.value.at(-1) || busy.value || applying.value || disconnected.value) return
+  if (
+    !available.value ||
+    turn !== turns.value.at(-1) ||
+    busy.value ||
+    applying.value ||
+    disconnected.value
+  )
+    return
   input.value = choice
   void send()
 }
@@ -1168,7 +1376,8 @@ const stopRun = async (turn: Turn, token: number) => {
   turn.status = 'STOPPING'
   try {
     let page = await stopConversationExecution(turn.session!.sessionId, turn.executionId!)
-    if (token !== version) return
+    if (!currentEditor(token)) return
+    checkPageScope(turn, page)
     if (page.status === 'RUNNING') throw new Error('response_invalid')
     const after = turn.cursor ?? 0
     if (page.cursor > after && page.events[0]?.sequence !== after + 1) {
@@ -1178,13 +1387,14 @@ const stopRun = async (turn: Turn, token: number) => {
         after,
         new AbortController().signal
       )
-      if (token !== version) return
+      if (!currentEditor(token)) return
+      checkPageScope(turn, page)
     }
     failure.value = ''
     applyPage(turn, page)
   } catch (error) {
-    if (token === version) {
-      if (editorSessionFailure(error)) fail(error)
+    if (currentEditor(token)) {
+      if (editorSessionFailure(error) || scopeChanged(error)) fail(error)
       else unreachable(turn)
     }
   } finally {
@@ -1195,6 +1405,7 @@ const stopRun = async (turn: Turn, token: number) => {
   }
 }
 const stop = async () => {
+  identityChanged()
   const turn = turns.value.at(-1)
   if (
     !turn ||
@@ -1218,23 +1429,43 @@ const stop = async () => {
   busy.value = true
   await stopRun(turn, version)
 }
+const suggestionTarget = (turn: Turn) => {
+  const { resourceId, isCross, targetRevision } = props
+  return {
+    resourceId,
+    isCross,
+    unchanged: () =>
+      resourceId === props.resourceId &&
+      isCross === props.isCross &&
+      targetRevision === props.targetRevision &&
+      (!props.calcFieldDraft || turn.calcScope === calcScope(props.calcFieldDraft()))
+  }
+}
 const copySuggestion = async (turn: Turn, result: AiAssistanceResult) => {
+  identityChanged()
   if (turn.archived || busy.value || applying.value) return
   const token = version
+  const target = suggestionTarget(turn)
   applying.value = true
+  failure.value = ''
   try {
-    const checked = await checkedSuggestion(turn, result, props.resourceId, true)
+    const checked = await checkedSuggestion(turn, result, target.resourceId, target.isCross, true)
     const text = suggestionText(checked)
-    if (token !== version || !text) return
+    if (!currentEditor(token) || !text) return
+    if (!target.unchanged()) {
+      failure.value = tr('stale_draft')
+      return
+    }
     await toClipboard(text)
-    ElMessage.success(t('data_set.copied_successfully'))
+    if (currentEditor(token)) ElMessage.success(t('data_set.copied_successfully'))
   } catch (error) {
-    if (token === version) fail(error)
+    if (currentEditor(token)) fail(error)
   } finally {
     if (token === version) applying.value = false
   }
 }
 const apply = async (turn: Turn, result: AiAssistanceResult) => {
+  identityChanged()
   const { session, executionId } = turn
   if (
     turn.archived ||
@@ -1242,33 +1473,30 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
     applying.value ||
     !session ||
     !executionId ||
+    (result.sql && !props.resourceId) ||
     !suggestionText(result)
   )
     return
   const token = version
   const draft = props.readDraft()
-  const source = props.resourceId
+  const target = suggestionTarget(turn)
   const revision = props.draftRevision
+  const historical = !!result.sql && !onCurrentTarget(turn)
+  const unchanged = () =>
+    draft === props.readDraft() && revision === props.draftRevision && target.unchanged()
   applying.value = true
   failure.value = ''
   try {
     const warnings = []
-    if (source !== session.resourceId) {
+    if (historical)
       warnings.push(
-        tr('source_copy') +
-          ' ' +
-          session.resourceName +
-          ' (' +
-          session.resourceId +
-          ') → ' +
-          (props.resourceLabel || source) +
-          ' (' +
-          source +
-          ')'
+        t('ai_conversation.source_copy', {
+          source: sourceDescription(turn),
+          target: currentDescription()
+        })
       )
-    }
     if (revision !== turn.draftRevision) warnings.push(tr('overwrite_edits'))
-    else if (draft.trim() && draft !== suggestionText(result))
+    else if (!historical && draft.trim() && draft !== suggestionText(result))
       warnings.push(tr(props.calcFieldDraft ? 'replace_formula' : 'replace_draft'))
     if (warnings.length) {
       try {
@@ -1281,22 +1509,26 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
         return
       }
     }
-    if (token !== version) return
-    const checked = await checkedSuggestion(turn, result, source)
-    if (token !== version) return
-    if (
-      draft !== props.readDraft() ||
-      source !== props.resourceId ||
-      revision !== props.draftRevision ||
-      (props.calcFieldDraft && turn.calcScope !== calcScope(props.calcFieldDraft()))
-    ) {
+    if (!currentEditor(token)) return
+    if (!unchanged()) {
+      failure.value = tr('stale_draft')
+      return
+    }
+    const checked = await checkedSuggestion(turn, result, target.resourceId, target.isCross)
+    if (!currentEditor(token)) return
+    if (!unchanged()) {
       failure.value = tr('stale_draft')
       return
     }
     if (checked.calcField) emit('apply-formula', checked.calcField)
-    else if (checked.sql) emit('apply', checked.sql)
+    else if (checked.sql) {
+      copiedSuggestion.value = historical
+        ? { reference: suggestionReference(turn, result), afterTurn: turns.value.length }
+        : undefined
+      emit('apply', checked.sql)
+    }
   } catch (error) {
-    if (token === version) fail(error)
+    if (currentEditor(token)) fail(error)
   } finally {
     if (token === version) applying.value = false
   }
@@ -1305,7 +1537,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
 
 <template>
   <el-button
-    v-if="available"
+    v-if="assistantVisible"
     text
     data-testid="dataset-sql-assistant-toggle"
     :aria-expanded="expanded"
@@ -1315,16 +1547,19 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
   </el-button>
   <Teleport :to="host">
     <AssistantConversationPanel
-      v-if="available && expanded"
+      v-if="assistantVisible && expanded"
       class="dataset-sql-assistant"
       data-testid="dataset-sql-assistant-panel"
       input-test-id="dataset-sql-assistant-input"
       send-test-id="dataset-sql-assistant-send"
       v-model="input"
+      :readonly="conversationPaused"
       :title="title()"
       :turns="displayedTurns"
       :progress="turns.at(-1)?.cursor"
       :disabled="
+        !available ||
+        conversationPaused ||
         connecting ||
         disconnected ||
         busy ||
@@ -1347,11 +1582,12 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
       >
       <template #attempt="{ turn }">
         <small v-if="turn.archived">{{ tr('readonly_history') }}</small>
+        <p v-if="turn.unconfirmed" role="status">{{ tr('submission_unconfirmed') }}</p>
         <p v-if="turn.recovering" class="answer-status" role="status">
           {{ tr('editor_recovering') }}
         </p>
         <p
-          v-else-if="turn.status === 'RUNNING' && !submissionUnknown"
+          v-else-if="!turn.archived && turn.status === 'RUNNING' && !submissionUnknown"
           class="answer-status"
           role="status"
         >
@@ -1362,6 +1598,12 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           {{ tr('technical_retries') }} {{ turn.recovery.technicalRetries }} ·
           {{ tr('corrections') }} {{ turn.recovery.corrections }}
         </p>
+        <p v-if="!calcFieldDraft && targetOf(turn)" class="answer-target">
+          {{ tr('original_target') }} · {{ sourceDescription(turn) }}
+        </p>
+        <p v-if="!calcFieldDraft && targetOf(turn) && !onCurrentTarget(turn)" class="answer-target">
+          {{ tr('current_target') }} · {{ currentDescription() }}
+        </p>
         <div
           v-if="turn.baseSql.trim() || turn.process.entries.length || singleSqlSuggestion(turn)"
           class="answer-details"
@@ -1371,9 +1613,13 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
             <div class="basis-snapshot">
               <div class="basis-heading">
                 <strong>{{ tr(calcFieldDraft ? 'referenced_formula' : 'referenced_sql') }}</strong>
-                <small v-if="turn.session?.resourceName || turn.session?.resourceId">
-                  {{ tr('resource') }} · {{ turn.session.resourceName }}
-                  <span v-if="turn.session.resourceId">({{ turn.session.resourceId }})</span>
+                <small
+                  v-if="
+                    calcFieldDraft && (targetOf(turn)?.resourceName || targetOf(turn)?.resourceId)
+                  "
+                >
+                  {{ tr('resource') }} · {{ targetOf(turn)?.resourceName }}
+                  <span v-if="targetOf(turn)?.resourceId">({{ targetOf(turn)?.resourceId }})</span>
                 </small>
               </div>
               <pre
@@ -1387,7 +1633,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
             :process="turn.process"
             :elapsed="turn.metering && elapsedLabel(turn.metering.elapsedMillis)"
             :status="turn.status"
-            :session-id="turn.archived ? undefined : turn.session?.sessionId"
+            :session-id="turn.session?.sessionId"
             :execution-id="turn.executionId"
             @update:open="turn.process.open = $event"
             @detail-error="error => !turn.archived && editorSessionFailure(error) && fail(error)"
@@ -1402,6 +1648,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           :text="turn.answer"
           :suggestions="turnSuggestions(turn).map(result => suggestionText(result) ?? '')"
           :formula-suggestion="!!calcFieldDraft"
+          :readonly="turn.archived"
         />
         <div v-if="turn.choices" class="clarification-choices">
           <el-button
@@ -1409,7 +1656,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
             :key="i"
             :aria-pressed="turn.selectedChoice === choice"
             :type="turn.selectedChoice === choice ? 'primary' : undefined"
-            :disabled="turn !== turns.at(-1) || busy || applying || disconnected"
+            :disabled="!available || turn !== turns.at(-1) || busy || applying || disconnected"
             @click="answerChoice(turn, choice)"
           >
             <span class="choice-number">{{ i + 1 }}.</span>
@@ -1451,14 +1698,15 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
               :disabled="
                 busy ||
                 applying ||
+                (!!result.sql && !resourceId) ||
                 (!!result.calcField && !canApplyCalcField(result.calcField.validation))
               "
               @click="apply(turn, result)"
-              >{{ tr('apply') }}</el-button
+              >{{ tr(result.sql && !onCurrentTarget(turn) ? 'copy_to_draft' : 'apply') }}</el-button
             >
             <el-button
               text
-              :disabled="busy || applying"
+              :disabled="!available || busy || applying"
               data-testid="dataset-sql-assistant-reference"
               @click="!turn.archived && (selectedBasis = suggestionSource(turn, result))"
               >{{ tr('refer_to_suggestion') }}</el-button
@@ -1469,9 +1717,8 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           v-if="turn.issue"
           :assistant="title()"
           :issue="turn.issue"
-          :execution-id="turn.executionId"
           :can-retry="turn.retryEligible && !!turn.attemptId"
-          :disabled="busy || applying || connecting || disconnected"
+          :disabled="!available || busy || applying || connecting || disconnected"
           :no-formula="
             !!calcFieldDraft &&
             turn.status === 'FAILED' &&
@@ -1504,6 +1751,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
         <p v-if="failure" role="alert">{{ failure }}</p>
       </template>
       <template #reference="{ locateQuestion }">
+        <p v-if="!available" role="status">{{ unavailableNotice }}</p>
         <p v-if="submissionUnknown" role="status">{{ tr('submission_unknown') }}</p>
         <p v-else-if="openingInterrupted || (disconnected && !turns.length)" role="alert">
           {{
@@ -1511,9 +1759,9 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           }}
         </p>
         <p v-else-if="capacityReached" role="alert">{{ tr('session_capacity') }}</p>
-        <p v-else-if="ended" role="status">{{ tr('session_ended') }}</p>
+        <p v-else-if="ended && (available || !conversationPaused)" role="status">{{ tr(ended) }}</p>
         <AssistantReference
-          v-if="!busy"
+          v-if="available && !busy && !conversationPaused"
           :model-value="currentBasis?.fromScratch ? 'none' : selectedBasis"
           @update:model-value="selectedBasis = $event"
           :options="
@@ -1633,6 +1881,10 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
 .suggestion,
 .suggestion-code {
   min-width: 0;
+}
+.answer-target {
+  margin: 4px 0 0;
+  font-size: 12px;
 }
 .suggestion-code {
   border: 1px solid var(--ed-border-color);

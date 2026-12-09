@@ -243,7 +243,22 @@ const getLatestUseTypes = () => {
 getLatestUseTypes()
 
 const activeApiStep = ref(0)
-
+const remoteValidated = ref(false)
+const remoteRuleVersion = computed(() => {
+  try {
+    const config =
+      typeof form2.configuration === 'string'
+        ? JSON.parse(form2.configuration)
+        : form2.configuration || {}
+    const rule =
+      typeof config?.excelAppendRule === 'string'
+        ? JSON.parse(config.excelAppendRule)
+        : config?.excelAppendRule
+    return rule?.version || 1
+  } catch (e) {
+    return 1
+  }
+})
 const setNextStep = () => {
   activeApiStep.value = activeStep.value + 1
   if (
@@ -293,12 +308,18 @@ const next = () => {
 }
 
 const complete = (params, successCb, finallyCb) => {
+  dsLoading.value = true
   const onSuccess = () => {
     pid.value = params?.pid
     successCb?.()
+    emits('refresh')
   }
-  excel?.value?.saveExcelDs(params, onSuccess, finallyCb)
-  excelRemote?.value?.saveExcelDs(params, onSuccess, finallyCb)
+  const onFinally = () => {
+    dsLoading.value = false
+    finallyCb?.()
+  }
+  excel?.value?.saveExcelDs(params, onSuccess, onFinally)
+  excelRemote?.value?.saveExcelDs(params, onSuccess, onFinally)
   return
 }
 
@@ -427,30 +448,15 @@ const validateDS = () => {
 const doValidateDs = request => {
   dsLoading.value = true
   if (currentDsType.value === 'ExcelRemote') {
-    let excelRequest = JSON.parse(JSON.stringify(form2.configuration))
-    excelRequest.copySourceId = form2.copySourceId
-    excelRequest.datasourceId = form2.id || 0
-    excelRequest.editType = form2.editType
-    excelRequest.userName = Base64.encode(excelRequest.userName)
-    excelRequest.passwd = Base64.encode(excelRequest.passwd)
-    return loadRemoteFile(excelRequest)
-      .then(res => {
-        dsLoading.value = false
-        if (!res) {
-          ElMessage.warning(res.msg)
-          return
-        }
-        if (res?.code !== 0) {
-          ElMessage.warning(res.msg)
-          return
-        }
-        ElMessage.success(t('datasource.validate_success'))
+    excelRemote.value
+      .validateRemoteExcel()
+      .then(ok => {
+        remoteValidated.value = ok
+      })
+      .finally(() => {
         dsLoading.value = false
       })
-      .catch(() => {
-        ElMessage.error(t('data_source.verification_failed'))
-        dsLoading.value = false
-      })
+    return
   }
   validate(request)
     .then(res => {
@@ -620,7 +626,11 @@ const doSaveDs = request => {
               .then(res => {
                 if (res !== undefined) {
                   handleShowFinishPage({ id: res.id, name: res.name })
-                  ElMessage.success(t('data_source.source_saved_successfully'))
+                  ElMessage.success(
+                    request.type === 'Excel'
+                      ? t('datasource.req_completed')
+                      : t('data_source.source_saved_successfully')
+                  )
                 }
               })
               .finally(() => {
@@ -637,7 +647,11 @@ const doSaveDs = request => {
           .then(res => {
             if (res !== undefined) {
               handleShowFinishPage({ id: res.id, name: res.name })
-              ElMessage.success(t('data_source.source_saved_successfully'))
+              ElMessage.success(
+                request.type === 'Excel'
+                  ? t('datasource.req_completed')
+                  : t('data_source.source_saved_successfully')
+              )
             }
           })
           .finally(() => {
@@ -671,6 +685,15 @@ const origin = reactive<Form>(cloneDeep(defaultForm))
 const form = reactive<Form>(cloneDeep(defaultForm))
 const form2 = reactive<Param>(cloneDeep(defaultForm2))
 
+watch(
+  () => form2.configuration?.url,
+  () => {
+    if (currentDsType.value === 'ExcelRemote') {
+      remoteValidated.value = false
+    }
+  }
+)
+
 const visible = ref(false)
 const editDs = ref(false)
 const pid = ref('0')
@@ -701,6 +724,10 @@ const init = (nodeInfo: Form | Param, id?: string, res?: object, supportSetKey: 
   isSupportSetKey.value = supportSetKey
   editDs.value = !!nodeInfo
   showFinishPage.value = false
+  remoteValidated.value = false
+  nextTick(() => {
+    excelRemote.value?.resetAppendValidate?.()
+  })
 
   if (!!nodeInfo) {
     if (nodeInfo.type.startsWith('Excel')) {
@@ -977,6 +1004,14 @@ defineExpose({
         </div>
       </div>
       <div class="editor-footer">
+        <span v-if="currentDsType === 'ExcelRemote'" class="footer-note">
+          {{
+            remoteValidated
+              ? t('data_source.append_validated_hint')
+              : t('data_source.append_validate_before_save_hint', { version: remoteRuleVersion })
+          }}
+        </span>
+        <span class="spacer" />
         <el-button secondary @click="beforeClose"> {{ t('common.cancel') }}</el-button>
         <el-button
           v-show="!(activeStep === 0 || (editDs && activeApiStep <= 1))"
@@ -1001,6 +1036,7 @@ defineExpose({
               (currentDsType.startsWith('API') || currentDsType === 'ExcelRemote'))
           "
           type="primary"
+          :disabled="currentDsType === 'ExcelRemote' && !remoteValidated"
           @click="next"
         >
           {{ t('common.next') }}</el-button
@@ -1014,6 +1050,7 @@ defineExpose({
               (currentDsType.startsWith('API') || currentDsType === 'ExcelRemote'))
           "
           type="primary"
+          :disabled="currentDsType === 'ExcelRemote' && activeApiStep === 2 && !remoteValidated"
           @click="saveDS"
         >
           {{ t('common.save') }}</el-button
@@ -1170,6 +1207,16 @@ defineExpose({
       position: relative;
       z-index: 10;
       background: #fff;
+
+      .footer-note {
+        padding-left: 24px;
+        font-size: 12px;
+        color: #8f959e;
+      }
+
+      .spacer {
+        flex: 1;
+      }
     }
   }
 }

@@ -13,6 +13,7 @@ import io.dataease.dao.auto.entity.CoreDatasource;
 import io.dataease.dataset.constant.DatasetTableType;
 import io.dataease.dataset.utils.DatasetTableTypeConstants;
 import io.dataease.dataset.utils.SqlUtils;
+import io.dataease.extensions.datasource.utils.SqlUtil;
 import io.dataease.dataset.utils.TableUtils;
 import io.dataease.datasource.manage.DataSourceManage;
 import io.dataease.datasource.manage.EngineConfigManage;
@@ -516,6 +517,11 @@ public class DatasetSqlCompiler {
             s = provider.replaceComment(s);
             SqlVariableHandleResult sqlResult = new SqlparserUtils().handleVariableDefaultValueWithPreparedParams(s, currentDs.getSqlVariableDetails(), false, isFromDataSet, parameters, isCross, dsMap, pluginManage, getUserEntity());
             String sql = sqlResult.getSql();
+            try {
+                SqlUtil.checkSql(sql);
+            } catch (Exception e) {
+                DEException.throwException(Translator.get("i18n_sql_invalid"));
+            }
             tableFieldWithValues.addAll(sqlResult.getTableFieldWithValues());
             // add table schema
             if (isCross) {
@@ -538,6 +544,18 @@ public class DatasetSqlCompiler {
         // 通过datasource id校验数据源权限
         BusiPerCheckDTO dto = new BusiPerCheckDTO(ds.getDatasourceId(), BusiResourceEnum.DATASOURCE, AuthEnum.READ);
         boolean checked = corePermissionManage.checkAuth(dto);
+        int retry = 0;
+        while (!checked && retry < 3) {
+            // 权限缓存尚未刷新时可能短暂误判：等待 1 秒后重试，最多 5 次，仍失败再拒绝。
+            try {
+                Thread.sleep(1000L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            checked = corePermissionManage.checkAuth(dto);
+            retry++;
+        }
         if (!checked) {
             DEException.throwException(Translator.get("i18n_no_datasource_permission"));
         }

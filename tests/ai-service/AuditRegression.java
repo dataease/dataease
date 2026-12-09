@@ -223,7 +223,7 @@ public final class AuditRegression {
             beans.addBean("runtime", runtime);
             var mvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(conversations),
                             new io.dataease.ai.server.AiAuditServer(audit), new io.dataease.ai.server.AiConfigurationServer(configuration, null),
-                            new io.dataease.ai.server.AiTaskServer(tasks))
+                            new io.dataease.ai.server.AiTaskServer(tasks), new io.dataease.ai.server.AiAvailabilityServer(access, runtime))
                     .setControllerAdvice(new io.dataease.exception.GlobalExceptionHandler())
                     .addFilters(new io.dataease.filter.RequestIdFilter(), new io.dataease.ai.audit.AiDiagnosticRequest()).build();
             var retention = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
@@ -343,6 +343,9 @@ public final class AuditRegression {
             off.put("expectedVersion", off.path("rowVersion").asLong()); off.put("enabled", false);
             off.put("impactToken", json.readTree(mvc.perform(get("/ai/settings/impact").param("defaultModelId", off.path("defaultModelId").asText()).param("enabled", "false")).andReturn().getResponse().getContentAsString()).path("token").asText());
             if (mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(off))).andReturn().getResponse().getStatus() != 200) throw new AssertionError("public AI shutdown accepted");
+            var unavailable = json.readTree(mvc.perform(get("/ai/availability")).andReturn().getResponse().getContentAsString());
+            if (unavailable.path("available").asBoolean(true) || !"disabled".equals(unavailable.path("reason").asText()))
+                throw new AssertionError("Availability identifies the disabled service: " + unavailable);
             if (mvc.perform(get("/ai/audit/" + execution)).andReturn().getResponse().getStatus() != 200) throw new AssertionError("AI shutdown must preserve independent authorized administrator audit detail");
             var disabledList = json.readTree(mvc.perform(get("/ai/audit")).andReturn().getResponse().getContentAsString());
             if (!disabledList.path("items").findValuesAsText("executionId").contains(execution)
@@ -404,8 +407,10 @@ public final class AuditRegression {
                     .andReturn().getResponse();
             String refusedId = refused.getHeader("X-DE-Request-ID");
             requireIssuedId(refusedId, diagnosticId);
-            if (refused.getStatus() != 409 || !refusedId.equals(json.readTree(refused.getContentAsString()).path("requestId").asText()))
-                throw new AssertionError("A rejected retry echoes the server-issued request ID through the public error contract");
+            var refusal = json.readTree(refused.getContentAsString());
+            if (refused.getStatus() != 409 || refusal.path("code").asInt() != 50005 || !refusedId.equals(refusal.path("requestId").asText())
+                    || !"i18n_ai_conflict".equals(refusal.path("messageKey").asText()) || refused.getHeader("X-DE-AI-Audit-Request") != null)
+                throw new AssertionError("A rejected retry must return the safe conflict without an audit confirmation");
             await(mvc, json, repeated, "COMPLETED");
             var attemptIds = json.readTree(mvc.perform(get("/ai/audit")).andReturn().getResponse().getContentAsString()).path("items").findValuesAsText("executionId");
             String repeatedId = repeated.path("executionId").asText();
@@ -415,6 +420,8 @@ public final class AuditRegression {
             assertDiagnosticMatch(mvc, json, retryDiagnosticId, repeatedId);
             assertDiagnosticMatch(mvc, json, replayResponse.getHeader("X-DE-Request-ID"), repeatedId);
             assertDiagnosticMatch(mvc, json, refusedId, null);
+            if (mvc.perform(get("/ai/audit/" + refusedId + "/summary")).andReturn().getResponse().getStatus() != 403)
+                throw new AssertionError("A retry rejected before acceptance must have no audit summary");
             assertDiagnosticMatch(mvc, json, diagnosticId, partialId);
             var taskMatches = json.readTree(mvc.perform(get("/ai/audit/lookup").param("number", partial.path("taskId").asText()))
                     .andReturn().getResponse().getContentAsString());

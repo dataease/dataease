@@ -43,7 +43,11 @@ const send = async (method, option) => {
       category: body.category,
       requestId: body.requestId,
       httpStatus: response.status,
-      response: { status: response.status, data: body }
+      response: {
+        status: response.status,
+        data: body,
+        headers: Object.fromEntries(response.headers)
+      }
     })
   }
   const body = await response.text()

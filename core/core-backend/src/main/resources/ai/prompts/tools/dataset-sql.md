@@ -72,3 +72,55 @@
 ## propose_sql.invalid
 
 请提交一条以 SELECT 或 WITH 开头的完整只读查询。
+
+## propose_sql.read_query
+
+建议需要是单条只读查询。请检查语句类型和查询边界。
+
+## propose_sql.parse
+
+当前执行模式无法完整解析这条查询。请简化写法并重新核对引用。
+
+## propose_sql.native_syntax
+
+建议使用了与当前执行方言不兼容的函数或语法。请查阅当前方言的对应写法。
+
+## propose_sql.explanation_only
+
+作者请求解释。系统会按当前草稿结构或所问概念给出说明，本轮无需提交 SQL 建议。
+
+## propose_sql.unsupported_shape
+
+当前执行模式无法静态核对这种查询结构、函数或语法。可以说明受限部分，或改用能核对的写法。
+
+## propose_sql.identifier
+
+当前执行链无法准确表示该物理标识符。核对原始名称与执行方言的定界符。
+
+## propose_sql.namespace
+
+物理表的限定名必须匹配当前节点核对的命名空间。跨源模式由 DataEase 绑定节点的数据源，SQL 中使用该源内的表原名。
+
+## propose_sql.table_unchecked
+
+建议引用了本轮尚未核对的物理表。请在当前节点的数据源内按需核对相关表。
+
+## propose_sql.column_unchecked
+
+建议中有列无法映射到本轮核对的物理字段或已定义的查询别名。请核对原名、大小写和作用域。
+
+## propose_sql.ambiguous
+
+当前元数据或查询作用域无法唯一识别引用。请确认对象或明确引用限定。
+
+## propose_sql.wildcard_scope
+
+通配符的完整字段范围尚未核对。请核对完整表结构或改为显式投影。
+
+## propose_sql.table_outside_task
+
+只能用作者本轮提到的词检索，或核对作者指定、当前草稿使用、或由本轮原词唯一匹配的表。未确定对象时请作者提供确切表名或更具体的业务名称。
+
+## propose_sql.preview_unconfirmed
+
+这次预览缺少可用于修正的事实或该工具超出本次诊断范围。请根据已确认的预览状态说明缺项。仅核对原数据源中涉及的表字段，作者可在编辑器手动运行。

@@ -48,6 +48,29 @@ public interface SpreadsheetApi {
     @PostMapping("/create")
     SpreadsheetVO create(@RequestBody SpreadsheetEditor editor);
 
+    @Operation(summary = "打开独立的电子表格副本编辑稿")
+    @DePermit({"#p0+':manage'"})
+    @PostMapping("/copy/{sourceId}")
+    SpreadsheetVO prepareCopy(@PathVariable("sourceId") Long sourceId);
+
+    @Operation(summary = "首次保存电子表格副本")
+    @DePermit({"#p0+':manage'"})
+    @PostMapping("/copy/{sourceId}/{draftId}/save")
+    SpreadsheetVO saveCopy(@PathVariable("sourceId") Long sourceId, @PathVariable("draftId") Long draftId,
+                           @RequestBody SpreadsheetEditor editor);
+
+    @Operation(summary = "在副本编辑稿内复制数据集字段")
+    @DePermit({"#p0+':manage'"})
+    @PostMapping("/copy/{sourceId}/{draftId}/fields/{ownerId}/{fieldId}")
+    String copyDraftField(@PathVariable("sourceId") Long sourceId, @PathVariable("draftId") Long draftId,
+                          @PathVariable("ownerId") Long ownerId, @PathVariable("fieldId") Long fieldId);
+
+    @Operation(summary = "删除副本编辑稿自己的字段")
+    @DePermit({"#p0+':manage'"})
+    @PostMapping("/copy/{sourceId}/{draftId}/fields/{fieldId}/delete")
+    void deleteDraftField(@PathVariable("sourceId") Long sourceId, @PathVariable("draftId") Long draftId,
+                          @PathVariable("fieldId") Long fieldId);
+
     @Operation(summary = "更新电子表格")
     @DePermit({"#p0.id+':manage'"})
     @PostMapping("/update")

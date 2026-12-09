@@ -1,194 +1,252 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, useId } from 'vue'
+import type { DataEaseFunctionDropdownProps } from '../controllers/function-menu'
 
-type FunctionItem = {
-  name: string
-  desc?: string
-}
+const props = defineProps<DataEaseFunctionDropdownProps>()
 
-type FunctionCategory = {
-  key: string
-  label: string
-  functions: FunctionItem[]
-}
-
-const props = withDefaults(
-  defineProps<{
-    categories?: FunctionCategory[]
-    emptyText: string
-    onChange?: (value: string) => void
-  }>(),
-  {
-    categories: () => []
-  }
-)
-
-const activeCategoryKey = ref(props.categories[0]?.key || '')
-
+const submenuId = useId()
+const submenu = ref<HTMLElement>()
+const activeCategoryKey = ref('')
+const activeTrigger = ref<HTMLButtonElement>()
 const activeCategory = computed(() =>
-  props.categories.find(category => category.key === activeCategoryKey.value) || props.categories[0]
+  props.categories.find(category => category.key === activeCategoryKey.value)
 )
 
-watch(
-  () => props.categories,
-  categories => {
-    if (!categories.some(category => category.key === activeCategoryKey.value)) {
-      activeCategoryKey.value = categories[0]?.key || ''
-    }
-  },
-  { deep: true }
-)
+const closeSubmenu = () => {
+  activeCategoryKey.value = ''
+}
 
-const handleFunctionClick = (item: FunctionItem) => {
-  props.onChange?.(item.name)
+const handleMouseLeave = () => {
+  if (!submenu.value?.contains(submenu.value.ownerDocument.activeElement)) closeSubmenu()
+}
+
+const openCategory = (key: string, event: MouseEvent | KeyboardEvent) => {
+  activeTrigger.value = event.currentTarget as HTMLButtonElement
+  activeCategoryKey.value = key
+
+  // 键盘展开后直接进入函数列表，鼠标悬停时保留当前焦点。
+  if (event.type === 'keydown' || (event.type === 'click' && event.detail === 0)) {
+    void nextTick(() => submenu.value?.querySelector('button')?.focus({ preventScroll: true }))
+  }
+}
+
+const focusCategory = () => {
+  activeTrigger.value?.focus()
+  closeSubmenu()
 }
 </script>
 
 <template>
-  <div class="dataease-function-dropdown" @click.stop>
-    <div v-if="categories.length" class="dataease-function-dropdown__content">
-      <el-scrollbar max-height="280px" class="dataease-function-dropdown__categories">
+  <div class="dataease-function-dropdown" @click.stop @wheel.stop @mouseleave="handleMouseLeave">
+    <div class="dataease-function-dropdown__primary">
+      <div @mouseenter="closeSubmenu" @focusin="closeSubmenu">
+        <button
+          v-for="name in commonFunctions"
+          :key="name"
+          type="button"
+          class="dataease-function-dropdown__item"
+          @click="onChange?.(name)"
+        >
+          {{ name }}
+        </button>
+        <button
+          type="button"
+          class="dataease-function-dropdown__item"
+          @click="onToggleAllFunctions"
+        >
+          {{ allFunctionsLabel }}
+        </button>
+      </div>
+
+      <template v-if="categories.length">
+        <div class="dataease-function-dropdown__divider" role="separator"></div>
         <button
           v-for="category in categories"
           :key="category.key"
+          :id="`${submenuId}-${category.key}`"
           type="button"
-          class="dataease-function-dropdown__category"
-          :class="{
-            'dataease-function-dropdown__category--active': category.key === activeCategory?.key
-          }"
-          @mouseenter="activeCategoryKey = category.key"
-          @click="activeCategoryKey = category.key"
+          class="dataease-function-dropdown__item dataease-function-dropdown__category"
+          aria-haspopup="dialog"
+          :aria-expanded="category.key === activeCategoryKey"
+          :aria-controls="category.key === activeCategoryKey ? submenuId : undefined"
+          @mouseenter="openCategory(category.key, $event)"
+          @click="openCategory(category.key, $event)"
+          @keydown.right.prevent="openCategory(category.key, $event)"
         >
-          <span class="dataease-function-dropdown__category-name">{{ category.label }}</span>
-          <span class="dataease-function-dropdown__category-count">
-            {{ category.functions.length }}
+          <span class="dataease-function-dropdown__text" :title="category.label">
+            {{ category.label }}
           </span>
+          <span class="dataease-function-dropdown__arrow" aria-hidden="true"></span>
         </button>
-      </el-scrollbar>
-
-      <el-scrollbar max-height="280px" class="dataease-function-dropdown__functions">
-        <button
-          v-for="item in activeCategory?.functions"
-          :key="item.name"
-          type="button"
-          class="dataease-function-dropdown__function"
-          @click="handleFunctionClick(item)"
-        >
-          <span class="dataease-function-dropdown__function-name">{{ item.name }}</span>
-          <span v-if="item.desc" class="dataease-function-dropdown__function-desc">
-            {{ item.desc }}
-          </span>
-        </button>
-      </el-scrollbar>
+      </template>
     </div>
 
-    <div v-else class="dataease-function-dropdown__empty">{{ emptyText }}</div>
+    <!-- 二级菜单留在 Univer 浮层内，跨菜单移动和点击时沿用同一套关闭逻辑。 -->
+    <el-popover
+      :visible="!!activeCategory"
+      :reference-el="activeTrigger"
+      virtual-triggering
+      :teleported="false"
+      :persistent="false"
+      placement="right-start"
+      :fallback-placements="['left-start']"
+      :offset="3"
+      :width="280"
+      role="dialog"
+      :aria-labelledby="`${submenuId}-${activeCategoryKey}`"
+      popper-class="dataease-function-submenu"
+    >
+      <div
+        v-if="activeCategory"
+        :id="submenuId"
+        ref="submenu"
+        class="dataease-function-dropdown__submenu"
+        @keydown.left.prevent.stop="focusCategory"
+      >
+        <div :key="activeCategory.key" class="dataease-function-dropdown__functions">
+          <button
+            v-for="item in activeCategory.functions"
+            :key="item.name"
+            type="button"
+            class="dataease-function-dropdown__item dataease-function-dropdown__function"
+            :title="item.desc || undefined"
+            @click="onChange?.(item.name)"
+          >
+            <span class="dataease-function-dropdown__text">{{ item.name }}</span>
+            <span
+              v-if="item.desc"
+              class="dataease-function-dropdown__text dataease-function-dropdown__description"
+            >
+              {{ item.desc }}
+            </span>
+          </button>
+        </div>
+        <button
+          type="button"
+          class="dataease-function-dropdown__item"
+          @click="onToggleAllFunctions"
+        >
+          {{ allFunctionsLabel }}
+        </button>
+      </div>
+    </el-popover>
   </div>
 </template>
 
 <style scoped lang="less">
-.dataease-function-dropdown {
+/* 一级内部滚动，Univer 外层允许二级菜单伸到右侧或左侧。 */
+:global([data-slot='popover-content']:has(.dataease-function-dropdown)) {
   box-sizing: border-box;
-  width: 420px;
-  max-width: calc(100vw - 32px);
-  padding: 6px;
+  width: 160px;
+  max-width: calc(100vw - 24px);
+  overflow: visible;
+  border: 1px solid #dee0e3;
+}
+
+:global(.dataease-function-submenu.ed-popper.ed-popover) {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: calc(100vw - 24px);
+  padding: 4px;
+  border: 1px solid #dee0e3;
+  border-radius: 6px;
+}
+
+.dataease-function-dropdown,
+.dataease-function-dropdown__submenu {
   color: #1f2329;
   font-family: var(--de-custom_font, 'PingFang SC', 'Microsoft YaHei', Arial, sans-serif);
+  font-size: 14px;
 }
 
-.dataease-function-dropdown__content {
-  display: grid;
-  grid-template-columns: 136px minmax(0, 1fr);
-  gap: 6px;
-}
-
-.dataease-function-dropdown__categories {
-  padding-right: 4px;
-  border-right: 1px solid rgba(31, 35, 41, 0.12);
-}
-
-.dataease-function-dropdown__category,
-.dataease-function-dropdown__function {
+.dataease-function-dropdown__primary {
   box-sizing: border-box;
+  max-height: min(calc(100dvh - 24px), calc(var(--radix-popper-available-height, 100dvh) - 2px));
+  padding: 4px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.dataease-function-dropdown__item {
+  box-sizing: border-box;
+  display: block;
   width: 100%;
+  min-height: 32px;
+  padding: 0 8px;
   border: 0;
+  border-radius: 4px;
   background: transparent;
   color: inherit;
   cursor: pointer;
   font: inherit;
+  line-height: 20px;
   text-align: left;
+
+  &:hover,
+  &[aria-expanded='true'] {
+    background: #eff0f1;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #1456f0;
+    outline-offset: -2px;
+  }
+}
+
+.dataease-function-dropdown__divider {
+  height: 1px;
+  margin: 4px 0;
+  background: #dee0e3;
 }
 
 .dataease-function-dropdown__category {
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 4px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12px;
-  line-height: 20px;
+}
 
-  &:hover,
-  &--active {
-    background: rgba(20, 86, 240, 0.08);
-    color: #1456f0;
+.dataease-function-dropdown__arrow {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-right: 3px;
+  border-top: 1px solid #646a73;
+  border-right: 1px solid #646a73;
+  transform: rotate(45deg);
+}
+
+.dataease-function-dropdown__submenu {
+  display: flex;
+  max-height: min(480px, calc(100dvh - 32px));
+  flex-direction: column;
+
+  > .dataease-function-dropdown__item {
+    flex-shrink: 0;
   }
-}
-
-.dataease-function-dropdown__category-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dataease-function-dropdown__category-count {
-  flex-shrink: 0;
-  color: #8f959e;
-  font-size: 11px;
 }
 
 .dataease-function-dropdown__functions {
-  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .dataease-function-dropdown__function {
-  min-height: 36px;
-  padding: 6px 8px;
-  border-radius: 4px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 2px;
-
-  &:hover {
-    background: rgba(31, 35, 41, 0.08);
-  }
+  padding: 4px 8px;
 }
 
-.dataease-function-dropdown__function-name {
-  color: #1f2329;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 18px;
-}
-
-.dataease-function-dropdown__function-desc {
-  color: #646a73;
-  font-size: 11px;
-  line-height: 16px;
+.dataease-function-dropdown__text {
+  display: block;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.dataease-function-dropdown__empty {
-  min-width: 180px;
-  padding: 12px;
-  color: #8f959e;
+.dataease-function-dropdown__description {
+  color: #646a73;
   font-size: 12px;
-  text-align: center;
+  line-height: 18px;
 }
 </style>

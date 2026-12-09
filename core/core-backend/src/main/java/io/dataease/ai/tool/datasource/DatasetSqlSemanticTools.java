@@ -13,6 +13,7 @@ import java.util.stream.Collectors;
 /** Search the local registration before inspecting a selected table's current physical structure. */
 @Component
 public class DatasetSqlSemanticTools {
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
     private static final String TABLE_NOT_FOUND = AiToolProtocol.result(Map.of(
             "status", "NO_MATCH", "code", "table_not_found", "nextTool", "search_physical_tables"));
     private final AiDatasourceTools metadata;
@@ -30,7 +31,11 @@ public class DatasetSqlSemanticTools {
             var structure = metadata.editorFields(scope, table);
             active.run();
             if (structure == null) return TABLE_NOT_FOUND;
-            return AiToolProtocol.result(inspect(scope, structure.table(), structure));
+            var evidence = inspect(scope, structure.table(), structure);
+            scope.recordChecked(structure, true, List.of());
+            var projection = JSON.<com.fasterxml.jackson.databind.node.ObjectNode>valueToTree(evidence);
+            projection.set("namespaceParts", JSON.valueToTree(scope.executionNamespace(structure.table())));
+            return AiToolProtocol.result(projection);
         });
     }
 
@@ -45,9 +50,10 @@ public class DatasetSqlSemanticTools {
             active.run();
             if (physical == null) return TABLE_NOT_FOUND;
             var selected = inspect(scope, physical.table(), physical).fields();
+            scope.recordChecked(physical, false, names);
             var found = selected.stream().map(FieldEvidence::name).collect(Collectors.toSet());
             return AiToolProtocol.result(Map.of("source", "CURRENT_READ", "table", physical.table(), "fields", selected,
-                    "absentFields", names.stream().filter(n -> !found.contains(n)).toList()));
+                    "namespaceParts", scope.executionNamespace(physical.table()), "absentFields", names.stream().filter(n -> !found.contains(n)).toList()));
         });
     }
 

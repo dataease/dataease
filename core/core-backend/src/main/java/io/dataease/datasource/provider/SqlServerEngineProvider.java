@@ -66,21 +66,21 @@ public class SqlServerEngineProvider extends EngineProvider {
                         rowValues.add("null");
                     }
                 } else {
-                    String escaped = strings[i].replace("\\", "\\\\").replace("'", "\\'");
                     Integer deExtractType = tableField.getDeExtractType();
                     if (Integer.valueOf(0).equals(deExtractType)) {
-                        rowValues.add("N'" + escaped + "'");
+                        rowValues.add(quoteUnicodeTextLiteral(strings[i]));
                     } else if (Integer.valueOf(1).equals(deExtractType)) {
-                        rowValues.add("'" + escaped + "'");
+                        rowValues.add(quoteTextLiteral(strings[i]));
                     } else {
-                        rowValues.add(escaped);
+                        rowValues.add(numericLiteral(strings[i], tableField));
                     }
                 }
             }
             values.append("(").append(String.join(",", rowValues)).append("),");
         }
         String insetSql = insertSql + values.substring(0, values.length() - 1);
-        if (dsType.contains(DatasourceConfiguration.DatasourceType.API.name())) {
+        if (dsType.contains(DatasourceConfiguration.DatasourceType.API.name())
+                || dsType.contains(DatasourceConfiguration.DatasourceType.Excel.name())) {
             List<TableField> keys = tableFields.stream().filter(tableField -> tableField.isPrimaryKey() && tableField.isChecked()).toList();
             List<TableField> notKeys = tableFields.stream().filter(tableField -> tableField.isChecked() && !tableField.isPrimaryKey()).toList();
             if (CollectionUtils.isNotEmpty(keys) && extractType.equals(DatasourceServer.UpdateType.add_scope)) {

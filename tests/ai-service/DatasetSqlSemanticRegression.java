@@ -21,7 +21,7 @@ public final class DatasetSqlSemanticRegression {
         var allowed = new AtomicBoolean(true);
         var revokeAfterRead = new AtomicBoolean();
         var source = new AiDatasourceTools(null, null, null, null) {
-            @Override public Datasource resolve(String id) { return new Datasource(id, "fixture", "1", "mysql"); }
+            @Override public Datasource resolve(String id) { return new Datasource(id, "fixture", "1", "pg"); }
             @Override public Datasource authorize(Scope scope) {
                 if (!allowed.get()) throw new SecurityException("READ revoked");
                 return resolve(scope.resourceId());
@@ -65,7 +65,8 @@ public final class DatasetSqlSemanticRegression {
         if (suggested.size() != 1 || !"orders".equals(suggested.get(0).path("table").asText())
                 || !suggested.get(0).path("matchedTerms").equals(json.valueToTree(List.of("销售订单", "待结算说明"))))
             throw new AssertionError("Both generated table and field descriptions must be searchable: " + suggested);
-        var details = scene.execute(context, "get_table_fields", Map.of("table", "orders"));
+        var fullTurn = scene.beginTurn(context, "Query orders with all columns and a constant column quoted");
+        var details = fullTurn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
         if (!details.contains("实付金额") || !details.contains("已支付") || !details.contains("每订单一行")
                 || !details.contains("销售订单") || !details.contains("待结算说明")
                 || details.contains("obsolete-") || details.contains("example-only")) {
@@ -75,7 +76,7 @@ public final class DatasetSqlSemanticRegression {
         if (targeted.path("fields").size() != 1 || !"待结算说明".equals(targeted.at("/fields/0/description").asText()))
             throw new AssertionError("Named reads must expose the requested field's generated description: " + targeted);
         String sql = "SELECT o.actual_amt, 'due_amt' AS quoted FROM orders o WHERE o.pay_code = 'P'";
-        var proposal = scene.execute(context, "propose_sql", Map.of("sql", sql));
+        var proposal = fullTurn.execute("propose_sql", Map.of("sql", sql), () -> {}, Long.MAX_VALUE);
         var tools = List.of(new io.dataease.api.ai.conversation.AiConversationDtos.Tool("read", "get_table_fields", "SUCCEEDED", Map.of("table", "orders"), details),
                 new io.dataease.api.ai.conversation.AiConversationDtos.Tool("proposal", "propose_sql", "SUCCEEDED", Map.of("sql", sql), proposal));
         var result = json.valueToTree(scene.result(context, "examined due_amt too", tools, "node", "1"));
@@ -83,23 +84,29 @@ public final class DatasetSqlSemanticRegression {
         if (!evidence.contains("orders") || !evidence.contains("actual_amt") || !evidence.contains("已支付")
                 || evidence.contains("due_amt") || evidence.contains("changed") || evidence.contains("待结算说明"))
             throw new AssertionError("wrong proposal evidence: " + result);
-        var namedArgs = Map.of("table", "orders", "fields", "actual_amt,pay_code");
+        var namedArgs = Map.of("table", "orders", "fields", "actual_amt");
+        var namedTurn = scene.beginTurn(context, "Read orders actual_amt");
         var named = new Tool("named", "get_named_table_fields", "SUCCEEDED", namedArgs,
-                scene.execute(context, "get_named_table_fields", namedArgs));
-        var onlyNamed = scene.result(context, "", List.of(named, tools.getLast()), "node", "1").evidence().getFirst();
+                namedTurn.execute("get_named_table_fields", namedArgs, () -> {}, Long.MAX_VALUE));
+        String selectedSql = "SELECT actual_amt FROM orders";
+        var selected = new Tool("selected", "propose_sql", "SUCCEEDED", Map.of("sql", selectedSql),
+                namedTurn.execute("propose_sql", Map.of("sql", selectedSql), () -> {}, Long.MAX_VALUE));
+        var onlyNamed = scene.result(context, "", List.of(named, selected), "node", "1").evidence().getFirst();
         if (onlyNamed.inspected() || onlyNamed.fields().size() != 1
                 || !"latest amount".equals(onlyNamed.fields().getFirst().comment()))
             throw new AssertionError("A named read verifies only its returned columns: " + onlyNamed);
 
-        String allSql = "SELECT * FROM orders";
-        var allArgs = Map.of("sql", allSql);
-        var all = new Tool("all", "propose_sql", "SUCCEEDED", allArgs, scene.execute(context, "propose_sql", allArgs));
-        var combined = scene.result(context, "", List.of(tools.getFirst(), named, all, tools.getFirst()), "node", "1").evidence().getFirst();
+        var allArgs = Map.of("sql", "SELECT * FROM orders");
+        var updated = new Tool("updated", "get_named_table_fields", "SUCCEEDED", namedArgs,
+                fullTurn.execute("get_named_table_fields", namedArgs, () -> {}, Long.MAX_VALUE));
+        var all = new Tool("all", "propose_sql", "SUCCEEDED", allArgs,
+                fullTurn.execute("propose_sql", allArgs, () -> {}, Long.MAX_VALUE));
+        var combined = scene.result(context, "", List.of(tools.getFirst(), updated, all, tools.getFirst()), "node", "1").evidence().getFirst();
         if (!combined.inspected() || !combined.fields().stream().map(f -> f.name()).toList()
-                .equals(List.of("actual_amt", "due_amt", "changed", "pending"))
+                .equals(List.of("actual_amt", "pay_code", "due_amt", "changed", "pending"))
                 || !"latest amount".equals(combined.fields().getFirst().comment()) || !"每订单一行".equals(combined.grain())
                 || !"销售订单".equals(combined.description()) || !"待结算说明".equals(combined.fields().getLast().description()))
-            throw new AssertionError("Newer checks update verified columns and remove known absences before this proposal: " + combined);
+            throw new AssertionError("A fresh named read updates its verified field without widening the expansion: " + combined);
         var replaced = scene.result(context, "", List.of(named, tools.getFirst(), all), "node", "1").evidence().getFirst();
         if (!replaced.inspected() || replaced.fields().size() != 5 || !"DECIMAL".equals(replaced.fields().getFirst().type()))
             throw new AssertionError("A later full structure replaces previous partial facts: " + replaced);

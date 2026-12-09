@@ -142,7 +142,7 @@ export async function interpretVisualization(
     startConversationExecution,
     stopConversationExecution
   } = await import('@/api/aiConversation')
-  const { followConversation } = await import('@/api/aiConversationDelivery')
+  const { followConversation, temporaryReadConflict } = await import('@/api/aiConversationDelivery')
   const { t } = useI18n('ai_authoring')
   const { resourceId, ...interpretation } = input
   signal.throwIfAborted()
@@ -170,12 +170,15 @@ export async function interpretVisualization(
       session,
       executionId,
       signal,
+      canSubscribe: () => !signal.aborted,
       cursor: () => cursor,
       readFirst: true,
       modelDeadline: run.deadline,
       recovering: () => undefined,
       terminalReadError: e =>
-        isRequestError(e) && [401, 403, 404, 409, 410].includes(e.response?.status ?? 0),
+        isRequestError(e) &&
+        !temporaryReadConflict(e) &&
+        [401, 403, 404, 409, 410].includes(e.response?.status ?? 0),
       update: page => {
         if (
           page.sessionId !== session.sessionId ||

@@ -57,18 +57,19 @@ public class DmEngineProvider extends EngineProvider {
                         if (type.equals("LONG") || type.equals("DOUBLE")) {
                             strings1[length] = "0";
                         } else {
-                            strings1[length] = null;
+                            strings1[length] = "null";
                         }
                     } else {
-                        strings1[length] = strings[i].replace("\\", "\\\\").replace("'", "\\'");
+                        strings1[length] = quoteTextLiteral(strings[i]);
                     }
                     length++;
                 }
             }
-            values.append("('").append(String.join("','", Arrays.asList(strings1))).append("'),");
+            values.append("(").append(String.join(",", Arrays.asList(strings1))).append("),");
         }
-        String insetSql = (insertSql + values.substring(0, values.length() - 1)).replaceAll("'null'", "null");
-        if (dsType.contains(DatasourceConfiguration.DatasourceType.API.name())) {
+        String insetSql = insertSql + values.substring(0, values.length() - 1);
+        if (dsType.contains(DatasourceConfiguration.DatasourceType.API.name())
+                || dsType.contains(DatasourceConfiguration.DatasourceType.Excel.name())) {
             List<TableField> keys = tableFields.stream().filter(tableField -> tableField.isPrimaryKey() && tableField.isChecked()).toList();
             List<TableField> notKeys = tableFields.stream().filter(tableField -> tableField.isChecked() && !tableField.isPrimaryKey()).toList();
             if (CollectionUtils.isNotEmpty(keys) && extractType.equals(DatasourceServer.UpdateType.add_scope)) {

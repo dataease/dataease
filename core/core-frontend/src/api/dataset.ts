@@ -279,7 +279,7 @@ export const getDatasetDetails = async (id): Promise<Dataset> => {
   })
 }
 
-export const getPreviewSql = async (data): Promise<IResponse> => {
+export const getPreviewSql = async (data): Promise<IResponse & { previewEvidence?: string }> => {
   return request.post({ url: '/datasetData/previewSql', data }).then(res => {
     return res?.data
   })

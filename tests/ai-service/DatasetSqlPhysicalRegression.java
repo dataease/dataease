@@ -17,6 +17,8 @@ import java.util.*;
 public final class DatasetSqlPhysicalRegression {
     public static void main(String[] args) throws Exception {
         new io.dataease.i18n.Translator().setMessageSource(new org.springframework.context.support.StaticMessageSource());
+        verifyOracleProposal();
+        verifyDialectBindingAndProjection();
         var reads = new ArrayList<String>();
         var allowed = new AtomicBoolean(true);
         var empty = new AtomicBoolean(false);
@@ -92,7 +94,7 @@ public final class DatasetSqlPhysicalRegression {
         }
         var names = Map.of("table", qualified, "fields", "channel_id");
         var detail = turn.execute("get_named_table_fields", names, () -> {}, Long.MAX_VALUE);
-        String sql = "SELECT c.channel_id FROM " + qualified + " c";
+        String sql = "SELECT c.channel_id FROM `sales-test`.`Channel_Live` c";
         var proposal = call(turn, "propose_sql", "sql", sql);
         var context = scene.resolve("11", "");
         var evidence = scene.result(context, "", List.of(
@@ -114,6 +116,157 @@ public final class DatasetSqlPhysicalRegression {
                 || !reads.equals(List.of("directory", "Channel_Live", "T300", "T304", "Channel_Live", "directory"))) throw new AssertionError(reads);
         verifyQuotedNames();
         for (int size : List.of(591, 10_000, 100_000)) verifyBusinessAndPhysicalNames(size);
+    }
+
+    private static void verifyOracleProposal() throws Exception {
+        var metadata = new AiDatasourceTools(null, null, null, null) {
+            @Override public Datasource resolve(String id) { return new Datasource(id, "fixture", "1", "oracle"); }
+            @Override public Datasource authorize(Scope scope) { return resolve(scope.resourceId()); }
+            @Override protected PhysicalTableCatalog openCatalog(long id) {
+                var table = new DatasetTableDTO();
+                table.setTableName("order.items");
+                return new PhysicalTableCatalog("Sales", List.of(table), name -> {
+                    var field = new TableField();
+                    field.setOriginName("net.amount");
+                    field.setFieldType("INTEGER");
+                    return List.of(field);
+                });
+            }
+        };
+        var scene = new AiDatasetSqlScene(metadata, new AiQueryDialect(new EngineManage(), null),
+                new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()),
+                DatasetSqlRelationRegression.registry(List.of()));
+        var turn = scene.beginTurn(scene.resolve("11", ""));
+        var json = new ObjectMapper();
+        String qualified = "SELECT o.\"net.amount\" FROM \"Sales\".\"order.items\" o";
+        if ("NOT_RUN".equals(json.readTree(call(turn, "propose_sql", "sql", qualified)).path("status").asText()))
+            throw new AssertionError("Proposal cannot use physical columns missing this turn's checks");
+        call(turn, "get_table_fields", "table", "order.items");
+        for (String risky : List.of("SELECT o.\"net.amount\" FROM \"Other\".\"order.items\" o",
+                "SELECT o.\"net.amount\" FROM \"order.items\" o", "SELECT o.missing FROM \"Sales\".\"order.items\" o",
+                "SELECT broken FROM", "SELECT * FROM \"Sales\".\"order.items\"")) {
+            if ("NOT_RUN".equals(json.readTree(call(turn, "propose_sql", "sql", risky)).path("status").asText()))
+                throw new AssertionError("Unverified proposal became applicable: " + risky);
+        }
+        var verified = json.readTree(call(turn, "propose_sql", "sql", qualified));
+        if (!"NOT_RUN".equals(verified.path("status").asText())
+                || !List.of("net.amount").equals(json.convertValue(verified.at("/references/order.items"), List.class)))
+            throw new AssertionError("Quoted names with dots must remain individual physical identifiers: " + verified);
+        assertStatus(turn, "propose_sql", "sql", qualified + " LIMIT 10", "native_syntax");
+        assertStatus(turn, "propose_sql", "sql", qualified.replace("SELECT", "SELECT TOP 10"), "native_syntax");
+        assertStatus(turn, "propose_sql", "sql", qualified + " FETCH FIRST 10 ROWS ONLY", "NOT_RUN");
+    }
+
+    private static void verifyDialectBindingAndProjection() throws Exception {
+        var source = new java.util.concurrent.atomic.AtomicReference<>("pg");
+        var reads = new ArrayList<String>();
+        var metadata = new AiDatasourceTools(null, null, null, null) {
+            @Override public Datasource resolve(String id) { return new Datasource(id, "fixture", "1", source.get()); }
+            @Override public Datasource authorize(Scope scope) { return resolve(scope.resourceId()); }
+            @Override protected PhysicalTableCatalog openCatalog(long id) {
+                var tables = new ArrayList<DatasetTableDTO>();
+                for (String name : List.of("Orders", "History", "Order]Headers", "Order`Headers")) {
+                    var table = new DatasetTableDTO();
+                    table.setTableName(name);
+                    table.setName("Orders".equals(name) ? "Active sales" : "");
+                    tables.add(table);
+                }
+                return new PhysicalTableCatalog("Sales", tables, name -> {
+                    reads.add(name);
+                    if ("History".equals(name)) return List.of(field("NetAmount"), field("netamount"));
+                    return List.of(field("NetAmount"), field("Label]Text"), field("Label`Text"));
+                });
+            }
+        };
+        var scene = new AiDatasetSqlScene(metadata, new AiQueryDialect(new EngineManage(), null),
+                new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()),
+                DatasetSqlRelationRegression.registry(List.of()));
+        var context = scene.resolve("11", "");
+        var turn = scene.beginTurn(context, "Summarize active sales");
+        assertStatus(turn, "get_table_fields", "table", "History", "table_outside_task");
+        if (!reads.isEmpty()) throw new AssertionError("A read outside task scope reached the driver: " + reads);
+        String discovery = call(turn, "search_physical_tables", "terms", "active sales");
+        if (!discovery.contains("Orders")) throw new AssertionError(discovery);
+        turn.execute("get_named_table_fields", Map.of("table", "Orders", "fields", "NetAmount"), () -> {}, Long.MAX_VALUE);
+        assertStatus(turn, "propose_sql", "sql", "SELECT o.* FROM \"Sales\".\"Orders\" o", "wildcard_scope");
+        call(turn, "get_table_fields", "table", "Orders");
+        assertStatus(turn, "propose_sql", "sql", "SELECT o.* FROM \"Sales\".\"Orders\" o", "NOT_RUN");
+        assertStatus(turn, "propose_sql", "sql", "SELECT COUNT(*) FROM \"Sales\".\"Orders\"", "NOT_RUN");
+        assertStatus(turn, "propose_sql", "sql", "SELECT NetAmount FROM \"Sales\".\"Orders\"", "column_unchecked");
+        assertStatus(turn, "propose_sql", "sql", "SELECT \"NetAmount\" FROM \"Catalog\".\"Sales\".\"Orders\"", "namespace");
+        assertStatus(turn, "propose_sql", "sql", "SELECT \"NetAmount\" FROM \"Sales\".\"Orders\" LIMIT 1, 10", "native_syntax");
+        assertStatus(turn, "propose_sql", "sql", "SELECT \"NetAmount\" FROM \"Sales\".\"Orders\" LIMIT 10 OFFSET 1", "NOT_RUN");
+        assertStatus(turn, "propose_sql", "sql", "WITH x AS (SELECT \"NetAmount\" AS \"Total\" FROM \"Sales\".\"Orders\") "
+                + "SELECT x.\"Total\" AS sales FROM x ORDER BY sales", "NOT_RUN");
+        assertStatus(turn, "propose_sql", "sql", "SELECT \"NetAmount\" FROM \"Sales\".\"Orders\" "
+                + "WHERE $DE_PARAM{\"NetAmount\" = $[amount]} AND \"NetAmount\" > ${minimum} "
+                + "AND \"NetAmount\" <> $f2cde[visible]", "NOT_RUN");
+
+        String draft = "SELECT \"NetAmount\" AS subtotal FROM \"Sales\".\"Orders\"";
+        var editing = scene.resolve("11", draft);
+        var cte = scene.resolve("11", "WITH \"History\" AS (SELECT \"NetAmount\" FROM \"Sales\".\"Orders\") SELECT \"NetAmount\" FROM \"History\"");
+        var cteTurn = scene.beginTurn(cte, "Repair this draft");
+        assertStatus(cteTurn, "get_table_fields", "table", "History", "table_outside_task");
+        var revision = scene.beginTurn(editing, "rename subtotal");
+        call(revision, "get_table_fields", "table", "Orders");
+        String changed = "SELECT \"NetAmount\" AS total FROM \"Sales\".\"Orders\"";
+        assertStatus(revision, "propose_sql", "sql", changed, "NOT_RUN");
+        assertStatus(revision, "propose_sql", "sql", changed.replace(" AS total", " AS another"), "NOT_RUN");
+
+        var joined = scene.beginTurn(editing, "Compare the draft with History");
+        call(joined, "get_table_fields", "table", "Orders");
+        call(joined, "get_table_fields", "table", "History");
+        String join = " FROM \"Sales\".\"Orders\" o JOIN \"Sales\".\"History\" h ON o.\"NetAmount\" = h.\"NetAmount\"";
+        String report = "SELECT o.\"Label]Text\", COUNT(*)" + join + " WHERE h.netamount > 0 GROUP BY o.\"Label]Text\"";
+        var json = new ObjectMapper();
+        var verified = json.readTree(call(joined, "propose_sql", "sql", report));
+        if (!"NOT_RUN".equals(verified.path("status").asText())
+                || !List.of("NetAmount", "Label]Text").equals(json.convertValue(verified.at("/references/Orders"), List.class))
+                || !List.of("NetAmount", "netamount").equals(json.convertValue(verified.at("/references/History"), List.class)))
+            throw new AssertionError("Record the fields used in projection, joins, filters and grouping against their own tables: " + verified);
+        for (String invalid : List.of(
+                report.replace("SELECT o.\"Label]Text\"", "SELECT h.\"Label]Text\""),
+                report.replace("ON o.\"NetAmount\"", "ON o.netamount"),
+                report.replace("WHERE h.netamount", "WHERE o.netamount"),
+                report.replace("GROUP BY o.\"Label]Text\"", "GROUP BY h.\"Label]Text\""))) {
+            assertStatus(joined, "propose_sql", "sql", invalid, "column_unchecked");
+        }
+
+        source.set("sqlServer");
+        var brackets = scene.beginTurn(scene.resolve("11", ""), "Show Label]Text in Order]Headers");
+        call(brackets, "get_table_fields", "table", "Order]Headers");
+        assertStatus(brackets, "propose_sql", "sql", "SELECT [Label]]Text] FROM [Sales].[Order]]Headers]", "NOT_RUN");
+        assertStatus(brackets, "propose_sql", "sql", "SELECT \"Label]Text\" FROM [Sales].[Order]]Headers]", "identifier");
+
+        source.set("mysql");
+        var ticks = scene.beginTurn(scene.resolve("11", ""), "Show Label`Text in Order`Headers");
+        call(ticks, "get_table_fields", "table", "Order`Headers");
+        assertStatus(ticks, "propose_sql", "sql", "SELECT `Label``Text` FROM `Sales`.`Order``Headers`", "NOT_RUN");
+        assertStatus(ticks, "propose_sql", "sql", "SELECT `Label``Text` FROM `Sales`.`Order``Headers` LIMIT 10 OFFSET 1", "NOT_RUN");
+        var ambiguous = scene.beginTurn(scene.resolve("11", ""), "Show History");
+        ambiguous.execute("get_named_table_fields", Map.of("table", "History", "fields", "NetAmount"), () -> {}, Long.MAX_VALUE);
+        assertStatus(ambiguous, "propose_sql", "sql", "SELECT `NetAmount` FROM `Sales`.`History`", "ambiguous");
+
+        var cross = scene.resolve(new io.dataease.api.ai.conversation.AiConversationDtos.Open(
+                "dataset-sql", "11", "node", "", null, null, true));
+        var calcite = scene.beginTurn(cross, "Show NetAmount in Orders");
+        call(calcite, "get_table_fields", "table", "Orders");
+        assertStatus(calcite, "propose_sql", "sql", "SELECT `NetAmount` FROM `Orders`", "NOT_RUN");
+        assertStatus(calcite, "propose_sql", "sql", "SELECT `NetAmount` FROM `Sales`.`Orders`", "namespace");
+    }
+
+    private static TableField field(String name) {
+        var field = new TableField();
+        field.setOriginName(name);
+        field.setFieldType("INTEGER");
+        return field;
+    }
+
+    private static void assertStatus(AiConversationScene.ToolExecution turn, String name, String key, String value, String expected)
+            throws Exception {
+        var result = new ObjectMapper().readTree(call(turn, name, key, value));
+        String actual = result.path("code").asText(result.path("status").asText());
+        if (!expected.equals(actual)) throw new AssertionError(value + " expected " + expected + " but got " + result);
     }
 
     private static void verifyQuotedNames() {

@@ -13,7 +13,11 @@ import { useAuditLabels } from './auditLabels'
 const props = defineProps<{ executionId: string; entry: AiAuditEntry }>()
 const { t } = useI18n()
 const tr = (key: string) => t(`ai_records.${key}`)
-const { formatTime, formatDuration, formatTokenUsage } = useAuditLabels()
+const { formatTime, formatDuration, formatTokenUsage, stepStatus } = useAuditLabels()
+const rejectedToolResult = computed(() => stepStatus(props.entry) === 'VALIDATION_FAILED')
+const showValidationWarning = computed(
+  () => props.entry.validationFailed && !rejectedToolResult.value
+)
 
 const technicalFields = computed(() => {
   const step = props.entry
@@ -44,7 +48,9 @@ const technicalFields = computed(() => {
 
 const evidence = shallowRef<AiAuditEntryEvidence>()
 const failed = ref(false)
-const activeTab = ref<'request' | 'response' | 'technical'>('request')
+const activeTab = ref<'request' | 'response' | 'technical'>(
+  rejectedToolResult.value ? 'response' : 'request'
+)
 const view = ref<'readable' | 'json'>('readable')
 let request: AbortController | undefined
 
@@ -82,14 +88,14 @@ onBeforeUnmount(() => request?.abort())
   <div class="ai-audit-evidence-panel">
     <div
       v-if="
-        entry.validationFailed ||
+        showValidationWarning ||
         entry.captureTruncated ||
         entry.errorCode === 'response_truncated' ||
         entry.incomplete
       "
       class="ai-audit-step-warnings"
     >
-      <p v-if="entry.validationFailed">{{ tr('validation_failed') }}</p>
+      <p v-if="showValidationWarning">{{ tr('validation_failed') }}</p>
       <p v-if="entry.captureTruncated">{{ tr('capture_truncated') }}</p>
       <p v-if="entry.errorCode === 'response_truncated'">{{ tr('provider_truncated') }}</p>
       <p v-if="entry.incomplete && !entry.captureTruncated">{{ tr('entry_incomplete') }}</p>

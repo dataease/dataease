@@ -26,7 +26,9 @@ import io.dataease.utils.SnowFlake;
 import jakarta.persistence.*;
 import org.hibernate.cfg.Configuration;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
-import org.springframework.context.support.StaticMessageSource;
+import io.dataease.i18n.DeI18nMessageConfig;
+import io.dataease.i18n.DynamicI18nUtils;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.data.jpa.repository.support.JpaRepositoryFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -51,7 +53,7 @@ public class Regression {
             messages.load(input);
         }
         check("AI 服务".equals(messages.getProperty("i18n_menu.ai-service")), "AI menu survives default properties encoding");
-        new Translator().setMessageSource(new StaticMessageSource());
+        initializeMessages();
         new IDUtils().setSnowFlake(new SnowFlake()); V3UserUtil.setUid(1L);
         if (Boolean.getBoolean("ai.test.modelSaveOnly")) { persistence(); return; }
         if (Boolean.getBoolean("ai.test.identityScopeOnly")) { ModeRegression.run(); return; }
@@ -59,6 +61,13 @@ public class Regression {
         if (Boolean.getBoolean("ai.test.communityOnly") || Boolean.getBoolean("ai.test.modelLimitsOnly") || Boolean.getBoolean("ai.test.conversationOnly") || Boolean.getBoolean("ai.test.runtimeOnly") || Boolean.getBoolean("ai.test.retentionOnly") || Boolean.getBoolean("ai.test.auditOnly") || Boolean.getBoolean("ai.test.recoveryOnly") || Boolean.getBoolean("ai.test.recoveryToolsOnly")) { persistence(); return; }
         SqlStaticValidationRegression.run(); ModeRegression.run(); ConversationPermissionRegression.run(); ApiRoutingRegression.run(); crypto(); prompt(); TaskSchemaRegression.run(); persistence(); if (!Boolean.getBoolean("ai.test.taskContractsOnly")) { TaskProgressRegression.main(new String[0]); TaskStructureNodeRegression.main(new String[0]); TaskClusterRegression.run(); } if (!Boolean.getBoolean("ai.test.onlyTasks")) KeyringRegression.run();
         System.out.println("PASS AI regression " + checks + " assertions (in-memory H2, no application or provider)");
+    }
+    static void initializeMessages() {
+        var config = new DeI18nMessageConfig();
+        ReflectionTestUtils.setField(config, "messageBaseName", "i18n/core");
+        var source = config.messageSource();
+        new Translator().setMessageSource(source);
+        new DynamicI18nUtils().setMessageSource(source);
     }
     private static Candidate editing(Model model) {
         Candidate c = new Candidate();

@@ -31,6 +31,7 @@ public final class DatasetSqlRelationRegression {
         return switch (table) {
             case "orders" -> List.of("tenant_id", "oid", "buyer_id", "ship_customer_id", "actual_amt");
             case "customers" -> List.of("tenant_id", "cid", "name");
+            case "items" -> List.of("item_id");
             default -> throw new AssertionError("unselected table");
         };
     }
@@ -46,6 +47,7 @@ public final class DatasetSqlRelationRegression {
             @Override public Datasource resolve(String id) { return new Datasource(id, "fixture", "1", "mysql"); }
             @Override public Datasource authorize(Scope scope) { return resolve(scope.resourceId()); }
             @Override public boolean hasPhysicalTable(Scope scope, String table) { return Set.of("orders", "customers").contains(table); }
+            @Override public TableFields editorFields(Scope scope, String table) { return fields(scope, table, true); }
             @Override public TableFields fields(Scope scope, String table, boolean nativeType) {
                 return new TableFields(table, DatasetSqlRelationRegression.fields(table).stream().map(n -> new Field(n,"BIGINT","")).toList());
             }
@@ -54,6 +56,9 @@ public final class DatasetSqlRelationRegression {
         var scene = new AiDatasetSqlScene(source, new AiQueryDialect(new EngineManage(), null), new DatasetSqlSemanticTools(source, DatasetSqlSemanticRegression.registry()), registry(registered));
         var context = scene.resolve("11", "");
         var argsMap = Map.of("fromTable", "orders", "toTable", "customers");
+        var turn = scene.beginTurn(context, "Show orders oid and customers name, checking orders, customers and items");
+        for (String table : List.of("orders", "customers", "items"))
+            turn.execute("get_table_fields", Map.of("table", table), () -> {}, Long.MAX_VALUE);
         var json = new ObjectMapper();
         var result = json.readTree(scene.execute(context, "read_relations", argsMap));
         if (!"REGISTERED".equals(result.path("status").asText()) || result.path("relations").size() != 1)
@@ -73,7 +78,7 @@ public final class DatasetSqlRelationRegression {
                 || !candidates.contains("下单客户") || !candidates.contains("收货客户"))
             throw new AssertionError("ambiguous roles or unavailable paths: " + candidates);
         String sql = "SELECT o.oid,c.name FROM orders o LEFT JOIN customers c ON (c.cid=o.buyer_id AND o.tenant_id=c.tenant_id)";
-        String proposal = scene.execute(context, "propose_sql", Map.of("sql", sql));
+        String proposal = turn.execute("propose_sql", Map.of("sql", sql), () -> {}, Long.MAX_VALUE);
         var steps = List.of(new io.dataease.api.ai.conversation.AiConversationDtos.Tool("r", "read_relations", "SUCCEEDED", argsMap, candidates),
                 new io.dataease.api.ai.conversation.AiConversationDtos.Tool("p", "propose_sql", "SUCCEEDED", Map.of("sql",sql), proposal));
         String evidence = json.valueToTree(scene.result(context, "", steps, "order", "1")).path("evidence").toString();
@@ -83,7 +88,7 @@ public final class DatasetSqlRelationRegression {
             String reversed = "SELECT c.name FROM customers c " + type + " JOIN orders o "
                     + "ON o.buyer_id=c.cid AND c.tenant_id=o.tenant_id";
             var proposed = new io.dataease.api.ai.conversation.AiConversationDtos.Tool("p2", "propose_sql", "SUCCEEDED",
-                    Map.of("sql", reversed), scene.execute(context, "propose_sql", Map.of("sql", reversed)));
+                    Map.of("sql", reversed), turn.execute("propose_sql", Map.of("sql", reversed), () -> {}, Long.MAX_VALUE));
             var relation = scene.result(context, "", List.of(steps.getFirst(), proposed), "order", "2").evidence()
                     .stream().flatMap(t -> t.relations().stream()).findFirst().orElseThrow();
             var actual = json.valueToTree(relation).path("actual");
@@ -91,10 +96,10 @@ public final class DatasetSqlRelationRegression {
                     || !"customers".equals(actual.path("leftTable").asText()) || !"orders".equals(actual.path("rightTable").asText()))
                 throw new AssertionError("display registered direction and actual SQL independently: " + actual);
         }
-        String wrong = "SELECT * FROM orders o JOIN customers c ON true JOIN items i "
+        String wrong = "SELECT o.oid FROM orders o JOIN customers c ON 1 = 1 JOIN items i "
                 + "ON o.buyer_id=c.cid AND o.tenant_id=c.tenant_id";
         var unrelated = new io.dataease.api.ai.conversation.AiConversationDtos.Tool("p3", "propose_sql", "SUCCEEDED",
-                Map.of("sql", wrong), scene.execute(context, "propose_sql", Map.of("sql", wrong)));
+                Map.of("sql", wrong), turn.execute("propose_sql", Map.of("sql", wrong), () -> {}, Long.MAX_VALUE));
         if (scene.result(context, "", List.of(steps.getFirst(), unrelated), "order", "3").evidence()
                 .stream().anyMatch(t -> !t.relations().isEmpty()))
             throw new AssertionError("equalities on the wrong join cannot confirm a relationship");

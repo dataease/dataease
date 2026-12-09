@@ -266,6 +266,17 @@ final class CalcFieldRegression {
                             f.getId() == 302L && month.equals(f.getOriginName()))) throw new AssertionError("Lost month binding: " + value);
                     return "DETAIL_PASS";
                 }
+                if ("calc-provider-month".equals(previewMode)) {
+                    boolean postgres = "pg".equals(connector);
+                    String sibling = postgres ? "EXTRACT(MONTH FROM [102])" : "MONTH([102])";
+                    if (draft.getAllFields().stream().noneMatch(f -> f.getId() == 302L && sibling.equals(f.getOriginName())))
+                        throw new AssertionError("The Provider must receive the authorized sibling unchanged");
+                    if (postgres && "1".equals(value)) return "DETAIL_PASS";
+                    if (!"MONTH([102]) + [302]".equals(value) || deadline <= System.currentTimeMillis())
+                        throw new AssertionError("Wrong bound month expression: " + value);
+                    if (postgres) throw new java.sql.SQLException("private-driver-value", "42883");
+                    return "DETAIL_PASS";
+                }
                 if (Set.of("calc-mysql", "calc-calcite", "calc-pg", "calc-plugin").contains(previewMode)) {
                     boolean extract = previewMode.equals("calc-calcite") || previewMode.equals("calc-pg");
                     String expected = extract ? "EXTRACT(MONTH FROM [102])" : "MONTH([102])";
@@ -390,11 +401,14 @@ final class CalcFieldRegression {
             case "calc-mysql" -> step == 1 ? "MONTH([Missing date])" : "MONTH([Order date])";
             case "calc-date-override" -> ("pg".equals(ordersPlugin.getAiSqlBaseDialect()) ? "MONTH([Order date])"
                     : "EXTRACT(MONTH FROM [Order date])") + " + [Previous month]";
+            case "calc-provider-month" -> "MONTH([Order date]) + [Previous month]";
             case "calc-plugin" -> step == 1 ? "VENDOR_MONTH([Missing date])" : "MONTH([Order date])";
             case "calc-pg" -> step == 1 && "pg".equals(connector) ? "ABS([Order date])"
                     : step == 1 ? "MONTH([Missing date])" : "EXTRACT(MONTH FROM [Order date])";
             case "calc-calcite" -> step == 1 ? "MONTH([Missing date])" : "EXTRACT(MONTH FROM [Order date])";
             case "calc-manual-function" -> MANUAL_FORMULA;
+            case "calc-manual-function-missing" -> "DATE_FORMAT([Missing], '%Y')";
+            case "calc-manual-function-incomplete" -> "DATE_FORMAT([Price], )";
             case "calc-draft-output" -> "[id] * 2";
             case "calc-invalid" -> "[Unknown] * 2";
             case "calc-exhaust" -> "[Missing" + step + "] + 1";
@@ -546,7 +560,17 @@ final class CalcFieldRegression {
     void verify(AiConversationManage manage, MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests,
                 AtomicBoolean secondResourceAllowed, AtomicLong editorMillis) throws Exception {
         String opening = opening();
-        verifyManualFunction(mvc, mode, requests, opening);
+        try {
+            for (String type : List.of("mysql", "pg", "orders-plugin")) {
+                connector = type;
+                ordersPlugin.setAiSqlBaseDialect("pg");
+                verifyManualFunction(mvc, mode, requests, opening);
+            }
+            verifyManualFunction(mvc, mode, requests, opening.replace("\"isCross\":false", "\"isCross\":true"));
+        } finally {
+            connector = "mysql";
+            ordersPlugin.setAiSqlBaseDialect("calcite");
+        }
         verifyDateTimeFormats(mvc, mode, requests, opening);
         ToolConversationRegression.verifyTopicTrace(mvc, mode, requests, opening);
         verifyColumnAccess(mvc, mode, requests, opening);
@@ -1316,6 +1340,15 @@ final class CalcFieldRegression {
                     .content(apply)).andReturn().getResponse().getContentAsByteArray());
             if (!candidate.equals(checked.path("calcField")) || previews.get() != previousPreviews)
                 throw new AssertionError("The formula must be available to apply to the draft for manual validation");
+            for (String invalid : List.of("missing", "incomplete")) {
+                requests.clear();
+                mode.set("calc-manual-function-" + invalid);
+                var unusable = terminal(mvc, start(mvc, session, "Correct the formula")).at("/result/calcField");
+                if (!"INVALID".equals(unusable.path("validation").asText())
+                        || !"invalid_formula".equals(unusable.path("reason").asText())
+                        || unusable.hasNonNull("boundExpression") || previews.get() != previousPreviews)
+                    throw new AssertionError("Invalid references and malformed calls cannot be applied: " + unusable);
+            }
         } finally {
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
             requests.clear();
@@ -1525,6 +1558,32 @@ final class CalcFieldRegression {
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
         }
         pluginDate = PLUGIN_DATE;
+        previewMode = "calc-provider-month";
+        mode.set(previewMode);
+        ordersPlugin.setAiSqlBaseDialect("pg");
+        for (String type : List.of("orders-plugin", "pg")) {
+            requests.clear();
+            connector = type;
+            boolean postgres = "pg".equals(type);
+            var editor = (com.fasterxml.jackson.databind.node.ObjectNode) JSON.readTree(opening.replace("Price", "Order date"));
+            ((com.fasterxml.jackson.databind.node.ArrayNode) editor.at("/calcField/dataset/allFields")).addObject()
+                    .put("id", "302").put("name", "Previous month").put("deType", 2).put("extField", 2)
+                    .put("checked", true).put("originName", postgres ? "EXTRACT(MONTH FROM [102])" : "MONTH([102])");
+            var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                    .content(JSON.writeValueAsBytes(editor))).andReturn().getResponse().getContentAsByteArray());
+            try {
+                var path = start(mvc, session, "Add the two months");
+                var field = terminal(mvc, path).at("/result/calcField");
+                String expected = postgres ? "INVALID" : "DETAIL_PASS";
+                boolean providerVerdict = postgres
+                        ? "formula_execution_failed".equals(field.path("reason").asText()) && !field.hasNonNull("boundExpression")
+                        : "MONTH([102]) + [302]".equals(field.path("boundExpression").asText());
+                if (!expected.equals(field.path("validation").asText()) || !providerVerdict)
+                    throw new AssertionError(type + " Provider verdict must determine whether the formula can be applied: " + field);
+            } finally {
+                mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            }
+        }
         connector = "pg";
         for (var example : Map.of("42501", "preview_permission_denied", "08001", "preview_connection_failed",
                 "28000", "preview_authentication_failed", "28P01", "preview_authentication_failed",

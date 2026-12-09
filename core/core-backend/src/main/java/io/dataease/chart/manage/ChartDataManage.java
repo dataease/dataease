@@ -41,6 +41,8 @@ import io.dataease.system.manage.CorePermissionManage;
 import io.dataease.utils.BeanUtils;
 import io.dataease.utils.IDUtils;
 import jakarta.annotation.Resource;
+import org.apache.calcite.config.Lex;
+import org.apache.calcite.sql.parser.SqlParser;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
@@ -107,6 +109,7 @@ public class ChartDataManage {
         List<DataSetRowPermissionsTreeDTO> rowPermissionsTree = permissionManage.getRowPermissionsTree(dataset.getId(), userId);
 
         // 临时字段不保存，只投影当前公式；其他字段用于解析引用和计算参数。
+        validateCalcFieldExpression(request.getOriginName());
         ChartViewFieldDTO field = new ChartViewFieldDTO();
         field.setId(IDUtils.snowID());
         field.setOriginName(request.getOriginName());
@@ -152,6 +155,20 @@ public class ChartDataManage {
             datasourceRequest.setTableFieldWithValues(tableFieldWithValues.stream().map(TableFieldWithValue::copy).toList());
         }
         provider.fetchResultField(datasourceRequest);
+    }
+
+    private void validateCalcFieldExpression(String expression) {
+        if (StringUtils.isBlank(expression)) {
+            return;
+        }
+        // 将 [字段ID] 占位符替换为合法标识符后再交给 Calcite 表达式解析器校验语法，
+        // 拒绝无法解析或包含非法语法结构的公式，避免原样进入 CALC_FIELD_PLACEHOLDER。
+        String normalized = expression.replaceAll("\\[(\\d+)]", "\"f_$1\"");
+        try {
+            SqlParser.create(normalized, SqlParser.Config.DEFAULT.withLex(Lex.JAVA)).parseExpression();
+        } catch (Exception e) {
+            DEException.throwException(Translator.get("i18n_sql_invalid"));
+        }
     }
 
     public ChartViewDTO calcData(ChartViewDTO view) throws Exception {

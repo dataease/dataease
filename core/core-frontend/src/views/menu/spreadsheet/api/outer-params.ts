@@ -24,7 +24,7 @@ export const findOuterParams = async (
 }
 
 export const saveOuterParams = async (
-  data: SpreadsheetOuterParamsConfig
+  data: Omit<SpreadsheetOuterParamsConfig, 'version'> & { expectedVersion: number }
 ): Promise<SpreadsheetOuterParamsConfig> => {
   const res = await request.post<{ data: SpreadsheetOuterParamsConfig }>({
     url: '/spreadsheet/outerParams/save',

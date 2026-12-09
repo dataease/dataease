@@ -109,8 +109,17 @@ public final class TaskClusterRegression {
             String taskPath = "/ai/tasks/" + task.path("taskId").asText();
             if (organization) call(port, "/ai/org-policies/batch", "POST", "{\"organizations\":[{\"id\":\"777\",\"expectedVersion\":null}],\"mode\":\"DISABLED\"}");
             else enabled(port, false);
+            var unavailable = TaskNode.JSON.readTree(call(port, "/ai/availability", "GET", "", "1", proxy).body());
+            check(!unavailable.path("available").asBoolean(true) && reason.equals(unavailable.path("reason").asText()),
+                    "availability identifies an explicitly disabled service or organization");
+            var unauthorized = TaskNode.JSON.readTree(call(port, "/ai/availability", "GET", "", "3", proxy).body());
+            check(!unauthorized.path("available").asBoolean(true) && !unauthorized.hasNonNull("reason"),
+                    "availability does not disclose settings to a caller without usage access");
             check(call(port, "/ai/settings", "GET", "", "1").statusCode() == 200, "administrator settings remain readable during " + reason);
-            if (organization) check(TaskNode.JSON.readTree(call(port, "/ai/availability", "GET", "", "1", "888").body()).path("available").asBoolean(), "organization shutdown leaves another scope available");
+            if (organization) {
+                var other = TaskNode.JSON.readTree(call(port, "/ai/availability", "GET", "", "1", "888").body());
+                check(other.path("available").asBoolean() && !other.hasNonNull("reason"), "organization shutdown leaves another scope available");
+            }
             var paths = List.of("/ai/tasks", taskPath + "/retry", taskPath);
             var methods = List.of("POST", "POST", "GET");
             var bodies = List.of(body(reason + "-new"), TaskNode.JSON.writeValueAsString(Map.of("retryKey", reason + "-retry", "expectedAttemptId", task.path("attemptId").asText())), "");
@@ -224,7 +233,10 @@ public final class TaskClusterRegression {
         check(call(b, runningPath, "GET", "", "1").statusCode() != 200, "disabled AI never delivers old task output");
         enabled(accepting, true); signal(policyA, "CONT");
         var oldStart = call(a, "/ai/conversations/" + oldSession.path("sessionId").asText() + "/executions", "POST", TaskNode.JSON.writeValueAsString(Map.of("contextVersion", oldSession.path("contextVersion").asText(), "text", "old-policy-session")), "1");
-        check(oldStart.statusCode() != 200 && !sends.containsKey("old-policy-session"), "node missing the entire off/on interval cannot revive old foreground session");
+        check(oldStart.statusCode() == 200, "a valid foreground session survives a missed global off/on interval");
+        String continued = TaskNode.JSON.readTree(oldStart.body()).path("executionId").asText();
+        await(a, "/ai/conversations/" + oldSession.path("sessionId").asText() + "/executions/" + continued + "/events", "COMPLETED");
+        check(sends.getOrDefault("old-policy-session", 0) == 1, "only the explicit follow-up reaches the model");
         var cancelledQueue = call(a, queuedPath, "GET", "");
         check("CANCELLED".equals(cancelledQueue.path("status").asText()) && "disabled".equals(cancelledQueue.path("errorCode").asText()), "off synchronously fences queued work even when immediately re-enabled");
         check("CANCELLED".equals(call(b, runningPath, "GET", "").path("status").asText()), "off fences remote running attempt before reopening admission");
@@ -270,9 +282,9 @@ public final class TaskClusterRegression {
         for (var row : call(accepting, "/ai/org-policies", "GET", "").path("items")) if (row.path("id").asText().equals("777")) policyRow = row;
         call(accepting, "/ai/org-policies/batch", "POST", TaskNode.JSON.writeValueAsString(Map.of("organizations", List.of(Map.of("id", "777", "expectedVersion", policyRow.path("rowVersion").asLong())), "mode", "INHERIT")));
         signal(policyA, "CONT");
-        var rejectedScope = call(a, "/ai/conversations/" + scopeA.path("sessionId").asText() + "/executions", "POST", TaskNode.JSON.writeValueAsString(Map.of("contextVersion", scopeA.path("contextVersion").asText(), "text", "old-org-policy-session")), "1", "777");
+        var restoredScope = call(a, "/ai/conversations/" + scopeA.path("sessionId").asText() + "/executions", "POST", TaskNode.JSON.writeValueAsString(Map.of("contextVersion", scopeA.path("contextVersion").asText(), "text", "old-org-policy-session")), "1", "777");
         var retainedScope = call(b, "/ai/conversations/" + scopeB.path("sessionId").asText() + "/executions", "POST", TaskNode.JSON.writeValueAsString(Map.of("contextVersion", scopeB.path("contextVersion").asText(), "text", "unaffected-org-policy-session")), "1", "888");
-        check(rejectedScope.statusCode() != 200 && retainedScope.statusCode() == 200, "organization off/on fences only the affected foreground scope on a node missing the entire interval");
+        check(restoredScope.statusCode() == 200 && retainedScope.statusCode() == 200, "valid foreground sessions in both organizations accept new questions after re-enable");
         var scopedEnd = TaskNode.JSON.readTree(call(a, scopedPath, "GET", "", "1", "777").body());
         check("CANCELLED".equals(scopedEnd.path("status").asText()) && "organization_disabled".equals(scopedEnd.path("errorCode").asText()), "organization shutdown records its distinct terminal reason and does not resume background work");
         release.get("slow-policy-org").countDown();

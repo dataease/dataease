@@ -69,16 +69,49 @@ public class AiDatasourceTools {
         public boolean isCross() { return isCross; }
         @Nullable public DatasourceExecutionVersion executionVersion() { return executionVersion; }
 
-        /** Proposal lineage may reuse a field read's catalog without probing a datasource just to draft SQL. */
+        /** A physical object only enters proposal scope after an authorized, current-turn field read. */
+        public void recordChecked(TableFields physical, boolean full, List<String> requested) {
+            var previous = turnCatalog.checked.get(physical.table());
+            var known = new LinkedHashMap<String, Field>();
+            if (!full && previous != null) previous.fields().forEach(field -> known.put(field.name(), field));
+            var observed = physical.fields().stream().map(Field::name).collect(java.util.stream.Collectors.toSet());
+            requested.stream().filter(name -> !observed.contains(name)).forEach(known::remove);
+            boolean unique = physical.fields().stream().map(Field::name).distinct().count() == physical.fields().size();
+            physical.fields().forEach(field -> known.put(field.name(), field));
+            boolean complete = full || previous != null && previous.complete()
+                    && previous.fields().stream().map(Field::name).toList().equals(List.copyOf(known.keySet()));
+            var directory = turnCatalog.directory;
+            boolean ambiguous = !unique || !full && previous != null && previous.ambiguous()
+                    || directory != null && directory.ambiguous(physical.table(), false);
+            boolean foldedAmbiguous = ambiguous || directory != null && directory.ambiguous(physical.table(), true);
+            turnCatalog.checked.put(physical.table(), new CheckedTable(directory == null ? null : directory.namespace(),
+                    complete, ambiguous, foldedAmbiguous, turnCatalog.ambiguousFields.getOrDefault(physical.table(), Set.of()),
+                    List.copyOf(known.values())));
+        }
+
+        public CheckedTable checkedTable(String name) {
+            return turnCatalog.checked.get(name);
+        }
+
+        public List<String> executionNamespace(String table) {
+            var checked = checkedTable(table);
+            return isCross || checked == null || checked.namespace() == null || checked.namespace().isBlank()
+                    ? List.of() : List.of(checked.namespace());
+        }
+
         public String knownTable(String reference) {
-            return turnCatalog == null || turnCatalog.directory == null ? null : turnCatalog.directory.resolveTable(reference);
+            return turnCatalog.directory == null ? null : turnCatalog.directory.resolveTable(reference);
         }
     }
 
     private static final class TurnCatalog {
         private PhysicalTableCatalog directory;
         private final Map<String, TableFields> fields = new HashMap<>();
+        private final Map<String, CheckedTable> checked = new HashMap<>();
+        private final Map<String, Set<String>> ambiguousFields = new HashMap<>();
     }
+    public record CheckedTable(String namespace, boolean complete, boolean ambiguous, boolean foldedAmbiguous,
+                               Set<String> ambiguousFields, List<Field> fields) {}
     public record Datasource(String id, String name, String revision, String type) { }
     public record Table(String name, String comment) { }
     public record Field(String name, String type, String comment) { }
@@ -262,7 +295,8 @@ public class AiDatasourceTools {
         return authorizedTables(scope).stream().map(table -> new Table(safe(table.getTableName(), 256), safe(table.getName(), 512))).toList();
     }
     Map<String, String> editorTableLabels(Scope scope) {
-        return directory(scope).labels();
+        var catalog = directory(scope);
+        return catalog.systemNamespace() ? Map.of() : catalog.labels();
     }
     /** Preserve validator semantics: absent exact table is null; ambiguous case is an empty list. */
     public List<String> validationFields(Scope scope, String table, Runnable active) {
@@ -287,6 +321,7 @@ public class AiDatasourceTools {
 
     public TableFields editorFields(Scope scope, String reference) {
         var catalog = directory(scope);
+        if (catalog.systemNamespace()) return null;
         String name = catalog.resolveTable(reference);
         return name == null ? null : readCachedFields(scope, catalog, name);
     }
@@ -294,8 +329,10 @@ public class AiDatasourceTools {
     private TableFields readCachedFields(Scope scope, PhysicalTableCatalog catalog, String table) {
         var current = scope.turnCatalog.fields.get(table);
         if (current == null) {
-            current = projectFields(table, catalog.fields(table), true);
+            var fields = catalog.fields(table);
+            current = projectPhysicalFields(table, fields);
             authorize(scope);
+            scope.turnCatalog.ambiguousFields.put(table, foldedColumnCollisions(fields));
             scope.turnCatalog.fields.put(table, current);
         }
         return current;
@@ -304,7 +341,7 @@ public class AiDatasourceTools {
     public TableFields fields(Scope scope, String table, boolean nativeType) {
         if (scope.turnCatalog != null && nativeType) {
             var catalog = directory(scope);
-            if (!catalog.labels().containsKey(table)) throw AiErrors.error("forbidden");
+            if (catalog.systemNamespace() || !catalog.labels().containsKey(table)) throw AiErrors.error("forbidden");
             return readCachedFields(scope, catalog, table);
         }
         if (table == null || table.length() > 256 || authorizedTables(scope).stream().noneMatch(value -> Objects.equals(table, value.getTableName())))
@@ -318,6 +355,7 @@ public class AiDatasourceTools {
 
     public TableFields namedFields(Scope scope, String table, List<String> names) {
         var catalog = directory(scope);
+        if (catalog.systemNamespace()) return null;
         table = catalog.resolveTable(table);
         if (table == null) return null;
         if (names.isEmpty()) return new TableFields(table, List.of());
@@ -325,10 +363,25 @@ public class AiDatasourceTools {
         var fields = catalog.fields(table);
         authorize(scope);
         if (fields == null) throw AiErrors.error("upstream_failed");
-        var selected = fields.stream()
-                .filter(field -> names.contains(Objects.toString(field.getOriginName(), field.getName())))
-                .toList();
-        return projectFields(table, selected, true);
+        scope.turnCatalog.ambiguousFields.put(table, foldedColumnCollisions(fields));
+        var selected = fields.stream().filter(field -> names.contains(field.getOriginName())).toList();
+        return projectPhysicalFields(table, selected);
+    }
+
+    private Set<String> foldedColumnCollisions(List<TableField> fields) {
+        var names = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+        var duplicates = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+        for (var field : fields) {
+            String name = field.getOriginName();
+            if (name != null && !names.add(name)) duplicates.add(name);
+        }
+        return Collections.unmodifiableSet(duplicates);
+    }
+
+    private TableFields projectPhysicalFields(String table, List<TableField> fields) {
+        if (fields == null || fields.stream().anyMatch(field -> field.getOriginName() == null || field.getOriginName().isBlank()))
+            throw AiErrors.error("upstream_failed");
+        return projectFields(table, fields, true);
     }
 
     private TableFields projectFields(String table, List<TableField> fields, boolean nativeType) {

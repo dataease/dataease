@@ -15,7 +15,8 @@ import static io.dataease.ai.ToolConversationRegression.*;
 final class DatasetSqlHistoryRegression extends ConversationSocketRegression.ConnectedEditorHttp {
     private static final String INSPECT = "先读取 orders 再读取 items";
     private static final String QUESTION = "步骤 1 里的 paid_at 和 created_at 各是什么类型？";
-    private static final String OUTCOMES = "核对 SQL 建议、表关联和表搜索";
+    private static final String OUTCOMES = "生成常量列 result_tag，核对 orders 与 items 的关联并搜索虚构测试表";
+    private static final String OUTCOME_SQL = "SELECT 'original_projection_marker' AS result_tag";
     final AtomicInteger authorizationChecks = new AtomicInteger();
     final AtomicInteger selectedSnapshots = new AtomicInteger();
     private volatile int snapshotsBeforeNaturalLookup;
@@ -35,7 +36,8 @@ final class DatasetSqlHistoryRegression extends ConversationSocketRegression.Con
         }
         if (!"orders".equals(table)) throw new AssertionError(table);
         var fields = new ArrayList<TableField>();
-        var names = List.of("paid_at", "created_at", "type", "step", "date", "id", "and", "include", "present", "temporal", "column,part", "#count");
+        var names = List.of("paid_at", "created_at", "type", "step", "date", "id", "and", "include", "present", "temporal",
+                "column,part", "#count", "metric.rate", "other name");
         for (int i = 0; i < 80; i++) {
             var field = new TableField();
             field.setOriginName(i < names.size() ? names.get(i) : "other_column_" + i);
@@ -91,9 +93,9 @@ final class DatasetSqlHistoryRegression extends ConversationSocketRegression.Con
         if (OUTCOMES.equals(question)) {
             return switch (last.path("tool_call_id").asText("")) {
                 case "" -> call("invalid-query", "propose_sql", "{\"sql\":\"not a query\"}");
-                case "invalid-query" -> call("valid-query", "propose_sql", "{\"sql\":\"SELECT 1 AS original_projection_marker\"}");
+                case "invalid-query" -> call("valid-query", "propose_sql", JSON.writeValueAsString(Map.of("sql", OUTCOME_SQL)));
                 case "valid-query" -> call("relation", "read_relations", "{\"fromTable\":\"orders\",\"toTable\":\"items\"}");
-                case "relation" -> call("search", "search_physical_tables", "{\"terms\":\"unknown_search_marker\"}");
+                case "relation" -> call("search", "search_physical_tables", "{\"terms\":\"虚构测试表,unknown_search_marker\"}");
                 default -> frame(Map.of("content", "已完成核对"), "stop");
             };
         }
@@ -288,7 +290,7 @@ final class DatasetSqlHistoryRegression extends ConversationSocketRegression.Con
         String session = base + "/" + opened.path("sessionId").asText();
         String version = opened.path("contextVersion").asText();
         var original = finish(startTurn(session, version, OUTCOMES));
-        if (!"SELECT 1 AS original_projection_marker".equals(original.at("/result/sql").asText()))
+        if (!OUTCOME_SQL.equals(original.at("/result/sql").asText()))
             throw new AssertionError("The corrected proposal must remain available to the editor: " + original);
         int readsBefore = reads.size();
         var expected = List.of("INVALID", "NOT_RUN", "NO_REGISTERED_PATH", "NO_MATCH");
@@ -322,8 +324,13 @@ final class DatasetSqlHistoryRegression extends ConversationSocketRegression.Con
                     .filter(t -> t.path("stepNumber").asInt() == 1 && "SUCCEEDED".equals(t.path("status").asText())).findFirst().orElseThrow();
             String detail = original + "/tools/" + originalStep.path("resultSequence").asLong();
             String visible = ok("GET", detail, null).path("result").asText();
-            if (JSON.readTree(visible).path("fields").size() != 80 || !visible.contains(marker(79)) || sent.size() != 2
-                    || !sent.getLast().toString().contains(marker(79))) throw new AssertionError("Full current-turn protocol and editor detail required");
+            var projection = JSON.readTree(visible);
+            var visibleNames = projection.path("fields").findValuesAsText("name");
+            if (projection.path("fieldCount").asInt() != 80 || visibleNames.size() != 80
+                    || !visibleNames.containsAll(List.of("paid_at", "column,part", "#count", "metric.rate", "other\\u0020name", "other_column_79"))
+                    || visible.contains(marker(79))
+                    || sent.size() != 2 || !sent.getLast().toString().contains(marker(79)))
+                throw new AssertionError("Keep complete model evidence and expose only controlled name/type facts in author details");
             int checks = authorizationChecks.get(), snapshots = selectedSnapshots.get(), count = reads.size(), first = sent.size();
             var answered = finish(startTurn(session, version, QUESTION));
             verifyRequests("http", List.copyOf(sent.subList(first, sent.size())), reads.size() - count,

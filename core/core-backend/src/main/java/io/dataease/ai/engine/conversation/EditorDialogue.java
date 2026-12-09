@@ -19,6 +19,58 @@ record EditorDialogue(List<Message> original, int omitted, List<Map<String, Obje
     private static final Pattern CONTINUATION = Pattern.compile("(?iu)^(?:continue(?: please| example)?|tell me more|next(?: example)?|再举例|再舉例|请解释|請解釋|继续|繼續)(?:\\s*#?\\d+)?[。.!！]?$");
     private static final Pattern QUESTION = Pattern.compile("(?iu)^(?:how|what|why|when|where|which|can|could|would|please explain|continue|explain|show me)\\b|[?？]$");
 
+    private static final Pattern REPLY_LANGUAGE = Pattern.compile(
+            "(?iu)(?:用|以|改成|改為|改为|切換到|切换到|回[复覆應应]|回答|(?:reply|respond|answer|write|speak|use)\\s+(?:in\\s+)?)\\s*"
+                    + "(繁[体體](?:中文|字)?|正體中文|簡體(?:中文|字)?|简体(?:中文|字)?|中文|英文|英語|英语|"
+                    + "traditional chinese|simplified chinese|english|chinese)|"
+                    + "^(traditional chinese|simplified chinese|english|英文|英語|英语|繁[体體]中文|[简簡][体體]中文)"
+                    + "(?:\\s+(?:please|only)|回答|回复|回覆)?[.!。！\\s]*$");
+    private static final Pattern CONVERSATION_LANGUAGE = Pattern.compile(
+            "(?iu)(?:接下來|接下来|之後都|之后都|今[后後]|一直|全程|[这這]次[对對][话話]|"
+                    + "for (?:the rest of )?(?:this|the) (?:chat|conversation)|from now on|always|going forward)");
+    private static final Pattern FOLLOW_UP = Pattern.compile(
+            "(?iu)^(?:再|繼續|继续|還有|还有|那麼|那么|同樣|同样|剛才|刚才|同一|按照|"
+                    + "(?:and|also|same|then|what about|how about|continue)\\b)");
+
+    static Locale replyLocale(EditorDialogue dialogue, String question, Locale fallback) {
+        var original = dialogue == null ? List.<Message>of() : dialogue.original();
+        Locale conversation = fallback;
+        Locale topic = null;
+        for (int index = 0; index <= original.size(); index += 2) {
+            boolean current = index == original.size();
+            String author = current ? question : original.get(index).content();
+            String previous = index == 0 ? "" : original.get(index - 1).content();
+            String text = author.strip();
+            Locale requested = requestedLocale(text);
+            if (!FOLLOW_UP.matcher(text).find() && !CONTINUATION.matcher(text).matches()
+                    && !AGREED.matcher(text).matches() && selectedOption(previous, text) == null) topic = null;
+            if (current) return requested != null ? requested : topic != null ? topic : conversation;
+            if (requested == null || ONCE.matcher(text).find()) continue;
+            if (CONVERSATION_LANGUAGE.matcher(text).find()) { conversation = requested; topic = null; }
+            else topic = requested;
+        }
+        return fallback;
+    }
+
+    private static Locale requestedLocale(String text) {
+        Locale locale = null;
+        boolean code = false;
+        for (String line : text.split("\\R")) {
+            if (line.stripLeading().startsWith("```")) { code = !code; continue; }
+            if (code || line.stripLeading().matches("(?i)^(?:select|with)\\b.*")) continue;
+            var matcher = REPLY_LANGUAGE.matcher(line.replaceAll("`[^`]*`", " "));
+            while (matcher.find()) {
+                String language = Objects.requireNonNullElse(matcher.group(1), matcher.group(2)).toLowerCase(Locale.ROOT);
+                locale = switch (language) {
+                    case "english", "英文", "英语", "英語" -> Locale.US;
+                    case "traditional chinese", "繁體", "繁体", "繁體字", "繁体字", "繁體中文", "繁体中文", "正體中文" -> Locale.TAIWAN;
+                    default -> Locale.SIMPLIFIED_CHINESE;
+                };
+            }
+        }
+        return locale;
+    }
+
     static EditorDialogue project(List<Message> messages, String question, IntFunction<String> resourceId) {
         var original = List.copyOf(messages);
         int total = original.stream().mapToInt(message -> message.content().length()).sum();

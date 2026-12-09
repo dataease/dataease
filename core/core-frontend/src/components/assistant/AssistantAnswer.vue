@@ -10,6 +10,7 @@ const props = defineProps<{
   text: string
   suggestions?: string[]
   formulaSuggestion?: boolean
+  readonly?: boolean
 }>()
 const { t } = useI18n()
 const { toClipboard } = useClipboard()
@@ -98,7 +99,7 @@ watchEffect(
         }
       }
     }
-    for (const pre of fragment.querySelectorAll('pre')) {
+    for (const pre of props.readonly ? [] : fragment.querySelectorAll('pre')) {
       const button = document.createElement('button')
       button.type = 'button'
       button.textContent = t('ai_conversation.copy_code')
@@ -114,7 +115,7 @@ watchEffect(
 )
 
 const copyExample = async (event: MouseEvent) => {
-  if (!(event.target instanceof HTMLButtonElement)) return
+  if (props.readonly || !(event.target instanceof HTMLButtonElement)) return
   const code = event.target.previousElementSibling?.querySelector('code')
   if (!code) return
   try {

@@ -318,18 +318,29 @@ const fieldColumns = computed(() => [
   { key: 'businessName', title: tr('businessName'), width: 120, flexGrow: 1 },
   { key: 'description', title: tr('description'), width: 190, flexGrow: 2 },
   { key: 'valueReferences', title: tr('valueReferences'), width: 160 },
-  { key: 'status', title: tr('status'), width: 100 },
+  { key: 'status', title: tr('semanticSource'), width: 100 },
   ...(props.canManage ? [{ key: 'actions', title: tr('actions'), width: 180 }] : [])
 ])
 const fieldsVisible = ref(false)
 const currentPage = ref(1)
 const pageSize = ref(10)
 const tableSearch = ref('')
+const sourceFilter = ref('')
 const filteredTables = computed(() => {
   const keyword = tableSearch.value.trim().toLowerCase()
-  return activeTables.value.filter(table => table.tableName.toLowerCase().includes(keyword))
+  return activeTables.value.filter(table => {
+    const source = table.confirmed
+      ? 'confirmed'
+      : table.description?.trim()
+      ? 'pending'
+      : 'incomplete'
+    return (
+      table.tableName.toLowerCase().includes(keyword) &&
+      (!sourceFilter.value || source === sourceFilter.value)
+    )
+  })
 })
-watch(tableSearch, () => {
+watch([tableSearch, sourceFilter], () => {
   currentPage.value = 1
 })
 const pagination = computed(() => ({
@@ -379,6 +390,16 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
             ><el-icon><icon_searchOutline_outlined class="svg-icon" /></el-icon
           ></template>
         </el-input>
+        <el-select
+          v-model="sourceFilter"
+          clearable
+          :placeholder="tr('allSources')"
+          class="metadata-source-filter"
+        >
+          <el-option :label="tr('confirmed')" value="confirmed" />
+          <el-option :label="tr('pending')" value="pending" />
+          <el-option :label="tr('incomplete')" value="incomplete" />
+        </el-select>
         <div v-if="canManage" class="metadata-table-actions">
           <el-button :disabled="saving || loadingTables" @click="openMembership">{{
             tr('addTables')
@@ -400,7 +421,7 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
         <grid-table
           :pagination="pagination"
           :table-data="pagedTables"
-          :is-search="!!tableSearch.trim()"
+          :is-search="!!(tableSearch.trim() || sourceFilter)"
           :empty-desc="tr('noSemanticTables')"
           @current-change="currentPage = $event"
           @size-change="pageSize = $event"
@@ -430,7 +451,7 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
             min-width="240"
             show-overflow-tooltip
           />
-          <el-table-column :label="tr('status')" min-width="110"
+          <el-table-column :label="tr('semanticSource')" min-width="110"
             ><template #default="{ row }"
               ><el-tag
                 :type="row.confirmed ? 'success' : row.description?.trim() ? 'warning' : 'info'"
@@ -975,10 +996,14 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
   width: 280px;
 }
 
+.metadata-source-filter {
+  width: 160px;
+}
+
 .metadata-list-toolbar {
+  gap: 12px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   margin-bottom: 16px;
 }
 
@@ -1006,7 +1031,8 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
 
   :deep(.ed-table-v2__row-cell .metadata-description) {
     min-width: 0;
-    width: 100%;
+    width: fit-content;
+    max-width: 100%;
     max-height: 40px;
     overflow: hidden;
     line-height: 20px;

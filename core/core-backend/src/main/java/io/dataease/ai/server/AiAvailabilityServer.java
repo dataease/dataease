@@ -13,7 +13,14 @@ public class AiAvailabilityServer implements AiAvailabilityApi {
     private final AiRuntimeManage runtime;
     public AiAvailabilityServer(AiAccess access, AiRuntimeManage runtime) { this.access = access; this.runtime = runtime; }
     public Availability availability() {
-        try { return new Availability(true, runtime.usageRevision(access.capture())); }
-        catch (AiErrors.Failure unavailable) { return new Availability(false, null); }
+        try {
+            return new Availability(true, runtime.usageRevision(access.capture()), null);
+        } catch (AiErrors.Failure unavailable) {
+            String reason = switch (unavailable.safeCode()) {
+                case "disabled", "organization_disabled" -> unavailable.safeCode();
+                default -> null;
+            };
+            return new Availability(false, null, reason);
+        }
     }
 }

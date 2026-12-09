@@ -15,6 +15,7 @@ import io.dataease.result.PageResult;
 import io.swagger.v3.oas.annotations.Hidden;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.data.domain.Page;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -199,6 +200,41 @@ public interface DatasourceApi {
     @Operation(summary = "加载文件")
     @ConfigurationSecurity(encryptedRequest = true)
     ExcelFileData loadRemoteFile(@RequestBody RemoteExcelRequest remoteExcelRequeste) throws DEException, IOException;
+
+    @PostMapping("/append/preview")
+    @Operation(summary = "Excel 追加预览")
+    @DePermit({"#p0.datasourceId+':read'"})
+    ExcelAppendPreviewVO previewAppend(@RequestBody ExcelAppendPreviewRequest request) throws DEException;
+
+    @PostMapping("/append/confirm")
+    @Operation(summary = "Excel 追加确认")
+    @DePermit({"#p0.datasourceId+':manage'"})
+    ExcelAppendBatchResult confirmAppend(@RequestBody ExcelAppendConfirmRequest request) throws DEException;
+
+    @PostMapping("/append/validate")
+    @Operation(summary = "Excel 追加完整校验（不写入）")
+    @DePermit({"#p0.datasourceId+':read'"})
+    ExcelAppendBatchResult validateAppend(@RequestBody ExcelAppendConfirmRequest request) throws DEException;
+
+    @GetMapping("/append/errors/{batchId}")
+    @Operation(summary = "Excel 追加错误明细下载")
+    @DePermit
+    void exportAppendErrors(@PathVariable("batchId") Long batchId, HttpServletResponse response) throws Exception;
+
+    @PostMapping("/append/rule/save")
+    @Operation(summary = "保存远程 Excel 追加规则")
+    @DePermit({"#p0.datasourceId+':manage'"})
+    ExcelAppendRuleSaveRequest saveAppendRule(@RequestBody ExcelAppendRuleSaveRequest request) throws DEException;
+
+    @GetMapping("/append/rule/{datasourceId}")
+    @Operation(summary = "读取远程 Excel 追加规则")
+    @DePermit({"#p0+':read'"})
+    ExcelAppendRuleSaveRequest getAppendRule(@PathVariable("datasourceId") Long datasourceId) throws DEException;
+
+    @GetMapping("/append/notifications/{datasourceId}")
+    @Operation(summary = "Excel 追加失败通知（合并）")
+    @DePermit({"#p0+':read'"})
+    List<ExcelAppendNotification> appendNotifications(@PathVariable("datasourceId") Long datasourceId) throws DEException;
 
     @Hidden
     DatasourceDTO getById(@PathVariable("datasourceId") Long datasourceId) throws DEException;

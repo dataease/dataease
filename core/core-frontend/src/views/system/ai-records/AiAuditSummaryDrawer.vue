@@ -7,6 +7,7 @@ import {
   type AiAuditEntryPage,
   type AiAuditSummary
 } from '@/api/aiAudit'
+import { aiFailureKey } from '@/api/aiService'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useAuditLabels } from './auditLabels'
 import AiAuditStepEvidence from './AiAuditStepEvidence.vue'
@@ -22,6 +23,7 @@ const {
   modelLabel,
   statusLabel,
   statusType,
+  stepStatus,
   featureLabel
 } = useAuditLabels()
 const visible = ref(true)
@@ -30,6 +32,29 @@ const summaryId = useId()
 const evidenceId = useId()
 const summaryExpanded = ref(false)
 const failed = ref(false)
+const cancellationReason = computed(() => {
+  const row = summary.value
+  if (row?.status !== 'CANCELLED') return
+  switch (row.cancellationReason) {
+    case 'USER_CANCELLED':
+      return tr('cancellation_user')
+    case 'SESSION_INVALIDATED':
+      return tr('cancellation_session')
+    default:
+      return tr('cancellation_unrecorded')
+  }
+})
+const failureReason = computed(() => {
+  const row = summary.value
+  if (row?.status !== 'FAILED') return
+  if (!row.failureCode) return tr('failure_unrecorded')
+  if (row.failureCode === 'connection_interrupted') return tr('failure_connection_interrupted')
+  const key = aiFailureKey(row.failureCode)
+  if (key === 'test_failed' || row.failureCode === 'upstream_failed') {
+    return tr('failure_unconfirmed')
+  }
+  return t(`ai_service.${key}`)
+})
 const overviewMetrics = computed(() => {
   const row = summary.value
   if (!row) return []
@@ -183,6 +208,10 @@ onBeforeUnmount(() => {
               field.value
             }}</span>
           </div>
+          <div v-if="cancellationReason" class="ai-audit-overview-row">
+            <span class="ai-audit-overview-context">{{ tr('cancellation_reason') }}</span>
+            <span>{{ cancellationReason }}</span>
+          </div>
         </div>
         <el-button
           link
@@ -194,6 +223,15 @@ onBeforeUnmount(() => {
         >
           {{ tr('summary') }}
         </el-button>
+        <el-alert
+          v-if="failureReason"
+          :title="tr('execution_failed')"
+          :description="failureReason"
+          type="error"
+          :closable="false"
+          show-icon
+          class="ai-audit-execution-failure"
+        />
         <dl v-show="summaryExpanded" :id="summaryId" class="ai-audit-execution-details">
           <div v-for="field in executionDetails" :key="field.key">
             <dt>{{ tr(field.key) }}</dt>
@@ -258,8 +296,8 @@ onBeforeUnmount(() => {
                       <span
                         v-if="entry.status"
                         class="ai-audit-state"
-                        :style="{ color: statusColor(entry.status) }"
-                        >{{ statusLabel(entry.status) }}</span
+                        :style="{ color: statusColor(stepStatus(entry)) }"
+                        >{{ statusLabel(stepStatus(entry)) }}</span
                       >
                     </span>
                     <span v-if="entry.toolName" class="ai-audit-step-meta ai-audit-tool-name">
@@ -294,8 +332,8 @@ onBeforeUnmount(() => {
                 <span
                   v-if="activeStep.status"
                   class="ai-audit-state"
-                  :style="{ color: statusColor(activeStep.status) }"
-                  >{{ statusLabel(activeStep.status) }}</span
+                  :style="{ color: statusColor(stepStatus(activeStep)) }"
+                  >{{ statusLabel(stepStatus(activeStep)) }}</span
                 >
               </div>
               <div
@@ -374,6 +412,11 @@ onBeforeUnmount(() => {
 
 .ai-audit-overview-context {
   color: var(--ed-text-color-secondary);
+}
+
+.ai-audit-execution-failure {
+  flex: 0 0 100%;
+  margin-top: 4px;
 }
 
 .ai-audit-execution-details {

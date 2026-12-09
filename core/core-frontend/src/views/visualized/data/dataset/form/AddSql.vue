@@ -13,7 +13,10 @@ import icon_info_colorful from '@/assets/svg/icon_info_colorful.svg'
 import icon_playRound_outlined from '@/assets/svg/icon_play-round_outlined.svg'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import { authoringSqlQuestion } from '@/views/common/ai-visualization/datasetHandoff'
-import type { AiSqlPreview, SqlPreviewOutcome } from '@/api/aiConversation'
+import type { AiSqlPreview } from '@/api/aiConversation'
+import { isRequestError, type ErrorBody } from '@/config/axios/error'
+import { presentError } from '@/config/axios/errorPresenter'
+import { uuid } from 'vue-uuid'
 import { searchVariableApi } from '@/api/variable'
 import {
   ref,
@@ -81,6 +84,7 @@ const codeCom = ref()
 const assistantWidth = ref(360)
 const assistantHost = ref<HTMLDivElement>()
 const draftRevision = ref(0)
+const targetRevision = ref(0)
 const readDraft = (): string => codeCom.value.state.doc.toString()
 const replaceDraft = (query: string) => {
   codeCom.value.dispatch({
@@ -90,6 +94,7 @@ const replaceDraft = (query: string) => {
 const onDraftChange = () => {
   changeFlagCode.value = true
   draftRevision.value++
+  invalidateDraftPreview()
 }
 const dialogTitle = t('sql_variable.variable_mgm') + ' '
 const tabActive = ref('result')
@@ -117,7 +122,16 @@ const state = reactive({
 })
 
 const datasourceTableData = shallowRef([])
-const isCross = inject<Ref>('isCross')
+const datasetIsCross = inject<Ref<boolean>>('isCross')
+const confirmExecutionMode = inject<(isCrossMode: boolean) => boolean | Promise<boolean>>(
+  'confirmDatasetExecutionMode'
+)
+const draftIsCross = ref<boolean>()
+const isCross = computed(() => draftIsCross.value ?? datasetIsCross.value)
+const changeExecutionMode = (mode: string | number | boolean) => {
+  draftIsCross.value = Boolean(mode)
+  setFlag()
+}
 const singleValData = inject<Ref>('singleVal')
 const currentDsId = inject<Ref>('currentDsId')
 
@@ -499,6 +513,7 @@ const save = () => {
     return
   }
   sqlNode.value.sql = Base64.encode(sql)
+  if (draftIsCross.value !== undefined) datasetIsCross.value = draftIsCross.value
   emits(
     'save',
     {
@@ -515,8 +530,7 @@ const save = () => {
 
 const close = () => {
   searchTable.value = ''
-  state.plxTableData = []
-  state.fields = []
+  invalidatePreview()
   if (codeCom.value) {
     insertParamToCodeMirror(setNameIdTrans('id', 'name', Base64.decode(sqlNode.value.sql)))
   }
@@ -545,9 +559,12 @@ const handleClose = () => {
 }
 
 const dataPreviewLoading = ref(false)
-const latestPreview = shallowRef<AiSqlPreview & { sql: string; sourceLabel: string }>()
+const latestPreview = shallowRef<
+  AiSqlPreview & { sql: string; executedSql: string; sourceLabel: string }
+>()
 let previewSequence = 0
 let feedbackGeneration = 0
+const previewStale = ref(false)
 const forgetFeedback = () => {
   feedbackGeneration++
   latestPreview.value = undefined
@@ -555,10 +572,25 @@ const forgetFeedback = () => {
 const invalidatePreview = () => {
   previewSequence++
   dataPreviewLoading.value = false
+  previewStale.value = false
   state.plxTableData = []
   state.fields = []
 }
-watch(() => [sqlNode.value.datasourceId, isCross.value], invalidatePreview, { flush: 'sync' })
+const invalidateDraftPreview = () => {
+  const wasRunning = dataPreviewLoading.value
+  previewSequence++
+  dataPreviewLoading.value = false
+  if (state.fields.length) previewStale.value = true
+  if (wasRunning) ElMessage.info(t('deDataset.preview_discarded_after_edit'))
+}
+watch(
+  () => [sqlNode.value.datasourceId, isCross.value],
+  () => {
+    targetRevision.value++
+    invalidatePreview()
+  },
+  { flush: 'sync' }
+)
 watch(
   () => [sqlNode.value.id, user.uid, user.oid, user.proxyInfo?.proxyOid],
   () => {
@@ -569,35 +601,16 @@ watch(
 )
 onBeforeUnmount(invalidatePreview)
 
-// Driver errors can include expanded SQL, connection information and bound values.
-// Only a known classification ever leaves this editor.
-const previewFailure = (error: unknown): SqlPreviewOutcome => {
-  const message = error instanceof Error ? error.message : ''
-  if (/ambiguous column|column .*ambiguous/i.test(message)) return 'AMBIGUOUS_COLUMN'
-  if (
-    /unknown column|invalid identifier|column .*?(?:not found|does not exist)|no such column/i.test(
-      message
-    )
-  )
-    return 'UNKNOWN_COLUMN'
-  if (
-    /unknown table|table .*?(?:not found|doesn't exist|does not exist)|no such table|relation .*does not exist/i.test(
-      message
-    )
-  )
-    return 'UNKNOWN_TABLE'
-  if (/syntax error|sql syntax|parse error/i.test(message)) return 'SYNTAX'
-  if (/timeout|timed out/i.test(message)) return 'TIMEOUT'
-  return 'FAILED'
-}
-
 const getSQLPreview = async () => {
   if (!validateVariableNames()) return
   parseVariable()
   const generation = feedbackGeneration
   const sequence = ++previewSequence
+  const sql = readDraft()
   const snapshot = {
-    sql: readDraft(),
+    sql,
+    executedSql: setNameIdTrans('name', 'id', sql),
+    runId: uuid.v4(),
     sourceLabel: resourceLabel.value,
     revision: draftRevision.value,
     resourceId: String(sqlNode.value.datasourceId ?? ''),
@@ -608,18 +621,35 @@ const getSQLPreview = async () => {
   try {
     const res = await getPreviewSql({
       isCross: snapshot.isCross,
-      sql: Base64.encode(setNameIdTrans('name', 'id', snapshot.sql)),
-      datasourceId: sqlNode.value.datasourceId,
-      sqlVariableDetails: JSON.stringify(state.variables)
+      sql: Base64.encode(snapshot.executedSql),
+      datasourceId: snapshot.resourceId,
+      sqlVariableDetails: JSON.stringify(state.variables),
+      draftRevision: snapshot.revision,
+      previewRunId: snapshot.runId
     })
     if (sequence !== previewSequence) return
     state.plxTableData = res.data.data
     state.fields = generateColumns(res.data.fields)
-    if (generation === feedbackGeneration) latestPreview.value = { ...snapshot, outcome: 'SUCCESS' }
+    previewStale.value = false
+    if (generation === feedbackGeneration) {
+      latestPreview.value = { ...snapshot, outcome: 'SUCCESS', evidence: res.previewEvidence }
+    }
   } catch (error) {
-    if (sequence !== previewSequence || generation !== feedbackGeneration) return
-    // The HTTP interceptor presents the original error to the author.
-    latestPreview.value = { ...snapshot, outcome: previewFailure(error) }
+    if (sequence !== previewSequence) return
+    presentError(error)
+    if (generation !== feedbackGeneration) return
+    const details = isRequestError(error)
+      ? (error.response?.data as ErrorBody | undefined)?.data
+      : undefined
+    const token =
+      details && typeof details === 'object' && 'previewEvidence' in details
+        ? details.previewEvidence
+        : undefined
+    latestPreview.value = {
+      ...snapshot,
+      outcome: 'FAILED',
+      evidence: typeof token === 'string' ? token : undefined
+    }
   } finally {
     if (sequence === previewSequence) dataPreviewLoading.value = false
   }
@@ -781,7 +811,12 @@ const parseVariable = () => {
 }
 
 const saveVariable = () => {
-  state.variables = JSON.parse(JSON.stringify(state.variablesTmp))
+  const parameters = JSON.stringify(state.variablesTmp)
+  if (parameters !== JSON.stringify(state.variables)) {
+    draftRevision.value++
+    invalidateDraftPreview()
+  }
+  state.variables = JSON.parse(parameters)
   showVariableMgm.value = false
   changeFlagCode.value = true
   ElMessage.success(t('data_set.parameters_set_successfully'))
@@ -807,6 +842,7 @@ const mousedownDrag = () => {
         :preview="latestPreview"
         @invalidate-preview="forgetFeedback"
         :draft-revision="draftRevision"
+        :target-revision="targetRevision"
         :resource-label="resourceLabel"
         @apply="replaceDraft"
       />
@@ -883,6 +919,15 @@ const mousedownDrag = () => {
           :data="state.dataSourceList"
           :render-after-expand="false"
         />
+        <el-switch
+          v-if="!singleValData && confirmExecutionMode"
+          :model-value="isCross"
+          :before-change="() => confirmExecutionMode(!isCross)"
+          :aria-label="t('ai_conversation.execution_mode')"
+          :active-text="t('common.cross_source')"
+          :inactive-text="t('common.single_source')"
+          @change="changeExecutionMode"
+        />
         <p class="select-ds table-num">
           {{ t('datasource.data_table')
           }}<span class="num">
@@ -910,7 +955,7 @@ const mousedownDrag = () => {
       <div v-if="!datasourceTableData.length && searchTable !== ''" class="el-empty">
         <div
           class="el-empty__description"
-          style="margin-top: 80px; color: #5e6d82; text-align: center"
+          style="margin-top: 80px; color: #5e6d82; text-align: center; font-size: 14px"
         >
           {{ t('data_set.relevant_content_found') }}
         </div>
@@ -1020,7 +1065,17 @@ const mousedownDrag = () => {
             <el-tab-pane :label="t('deDataset.running_results')" name="result" />
           </el-tabs>
         </div>
-        <div v-show="tabActive === 'result'" class="table-sql">
+        <div
+          v-show="tabActive === 'result'"
+          class="table-sql"
+          :class="{ 'with-stale-tip': previewStale }"
+        >
+          <div v-if="previewStale" class="sql-stale-tip">
+            <el-icon>
+              <Icon name="icon_info_colorful"><icon_info_colorful class="svg-icon" /></Icon>
+            </el-icon>
+            {{ t('deDataset.preview_stale_after_edit') }}
+          </div>
           <div class="table-scroll" v-if="state.fields.length">
             <el-auto-resizer>
               <template #default="{ height, width }">
@@ -1569,6 +1624,27 @@ const mousedownDrag = () => {
         width: 100%;
         overflow: auto;
         box-sizing: border-box;
+
+        &.with-stale-tip .table-scroll {
+          height: calc(100% - 32px);
+        }
+
+        .sql-stale-tip {
+          display: flex;
+          align-items: center;
+          height: 32px;
+          padding: 0 24px;
+          font-size: 12px;
+          line-height: 22px;
+          color: #646a73;
+          background: #fff7e9;
+          box-shadow: inset 0 -1px 0 #ebc383;
+
+          .ed-icon {
+            margin-right: 4px;
+            color: var(--deWarning, #ff8800);
+          }
+        }
 
         .table-scroll {
           .ed-table-v2 {

@@ -13,6 +13,7 @@ public class SystemSettingUtils {
                 XpackSettingConstants.PLATFORM_OID,
                 XpackSettingConstants.DIP,
                 XpackSettingConstants.PVP,
+                XpackSettingConstants.ALLOW_SELF_MODIFY_PWD,
                 XpackSettingConstants.PLATFORM_RID,
                 XpackSettingConstants.DEFAULT_LOGIN,
                 XpackSettingConstants.THRESHOLD_LOG_LIVE_TIME,

@@ -12,16 +12,14 @@ import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.vo.DatasourceAiDialect;
 import io.dataease.extensions.datasource.vo.DatasourceAiTopicCatalog;
 import io.dataease.extensions.datasource.vo.XpackPluginsDatasourceVO;
-import io.dataease.i18n.Translator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
-import org.springframework.context.support.StaticMessageSource;
 
 /** Reauthorization used for SQL editor continuations, historical steps and applying an offered query. */
 public final class DatasetSqlDialectSessionRegression {
     public static void main(String[] args) {
-        new Translator().setMessageSource(new StaticMessageSource());
+        Regression.initializeMessages();
         var mysql = new DatasourceAiDialect("Orders", "mysql", null, null, true);
         var registration = new AtomicReference<>(DatasourceAiTopicCatalog.legacy(mysql));
         var plugins = new PluginManageApi() {
@@ -31,6 +29,9 @@ public final class DatasetSqlDialectSessionRegression {
             }
         };
         var metadata = new AiDatasourceTools(null, null, null, null) {
+            @Override public TableFields editorFields(Scope scope, String table) {
+                return new TableFields(table, List.of(new Field("created_at", "DATE", "")));
+            }
             @Override public Datasource resolve(String id) {
                 return new Datasource(id, "orders", "same-source-revision", "orders_fixture");
             }
@@ -41,7 +42,9 @@ public final class DatasetSqlDialectSessionRegression {
                 DatasetSqlRelationRegression.registry(List.of()));
         Context single = open(scene, false);
         Context cross = open(scene, true);
-        var offered = scene.execute(single, "propose_sql", Map.of("sql", "SELECT MONTH(created_at) FROM orders"));
+        var turn = scene.beginTurn(single, "Show the month of created_at from orders");
+        turn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
+        var offered = turn.execute("propose_sql", Map.of("sql", "SELECT MONTH(created_at) FROM orders"), () -> {}, Long.MAX_VALUE);
         if (!offered.contains("NOT_RUN")) throw new AssertionError("Expected an unrun MySQL proposal");
         scene.authorize(single);
 

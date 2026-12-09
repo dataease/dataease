@@ -107,6 +107,7 @@ const tooltips = [
 const loginSettings = [
   'setting_basic.dip',
   'setting_basic.pvp',
+  'setting_basic.allowSelfModifyPwd',
   'setting_basic.defaultLogin',
   'setting_basic.loginLimit',
   'setting_basic.loginLimitRate',
@@ -180,6 +181,7 @@ const search = cb => {
       if (
         item.pkey === 'basic.autoCreateUser' ||
         item.pkey === 'basic.dip' ||
+        item.pkey === 'basic.allowSelfModifyPwd' ||
         item.pkey === 'basic.pwdStrategy' ||
         item.pkey === 'basic.shareDisable' ||
         item.pkey === 'basic.sharePeRequire' ||

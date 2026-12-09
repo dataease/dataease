@@ -19,7 +19,7 @@ test.beforeAll(async () => {
 import zh from '${frontend}/src/locales/zh-CN';
 export const t=key=>key.split('.').reduce((value,part)=>value?.[part],zh)||key;
 export const useI18n=()=>({t});export const useUserStoreWithOut=()=>({getUid:'administrator'});
-export const EMAIL_REGEX=/^[^@]+@[^@]+$/;
+export { EMAIL_REGEX, isBlankName } from '${frontend}/src/utils/validate';
 export const useClipboard=()=>({toClipboard:async()=>undefined});
 export const Icon={render:()=>null};
 const variable={id:'unit',name:'单位代码',type:'text'};

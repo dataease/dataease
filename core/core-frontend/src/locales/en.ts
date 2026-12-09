@@ -3,18 +3,30 @@ import aiAuthoring from './authoring/en'
 export default {
   ai_authoring: aiAuthoring,
   resource_move: {
+    search: 'Search',
+    sort: 'Sort',
+    original_order: 'Original order',
+    current_position: 'Current location',
+    load_failed: 'The destination folders could not be loaded. Reopen the dialog to try again.',
+    hidden_target:
+      'The selected folder is hidden by the search. Clear the search or select another folder.',
+    confirm_cross_org: 'Move to another organization?',
+    keep_user_tip:
+      'Keep permissions granted directly to users. Inherited permissions from the old location expire and are recalculated after the move.',
+    keep_role_tip:
+      'Keep permissions granted directly to roles. Inherited permissions from the old location expire and are recalculated after the move.',
+    cascade_tip:
+      'Apply both choices to all subfolders and resources. Subfolders and resources always move with the selected folder.',
     keep_user: 'Keep direct user permissions',
     keep_role: 'Keep direct role permissions',
     cascade: 'Apply these choices to all descendants',
-    subtree: 'All subfolders and resources move with this folder.',
+    subtree: 'All subfolders and resources move with this folder. Their structure stays the same.',
     refresh: 'Refresh the resource list and select the destination again.'
   },
   ai_conversation: {
     model_request_limit:
       'This answer used {used} model requests and reached its limit of {limit}. No further request can be sent.',
     diagnostic_execution: 'Execution ID (for the AI execution audit): {id}',
-    diagnostic_request: 'Request ID (for the server log of this request): {id}',
-    diagnostic_retry_request: 'Retry request ID (for the server log of the retry submission): {id}',
     retry_submission: 'Retry submission: {reason}',
     diagnostic_details: 'Diagnostic details',
     resize_panel: 'Resize assistant panel',
@@ -22,6 +34,8 @@ export default {
     copy_sql: 'Copy SQL',
     copy_code_failed: 'Copy failed',
     progress_step: 'Progress interrupted',
+    access_denied: 'The request was denied. Your access could not be verified.',
+    progress_forbidden: 'You no longer have permission to view this answer.',
     input_step: 'Input preparation stopped',
     output_step: 'Output processing stopped',
     tool_protocol_step: 'Tool call validation failed',
@@ -37,6 +51,7 @@ export default {
     tool_step: 'Tool execution failed',
     execution_step: 'Answer failed',
     validation_step: 'Validation failed',
+    sql_validation_step: 'SQL validation failed',
     stopped_step: 'Answer stopped',
     submission_step: 'Submission failed',
     retry_submission_step: 'Retry submission failed',
@@ -112,14 +127,27 @@ export default {
     readonly_history: 'Past conversation · Read only',
     session_ended:
       'The conversation has ended. You can still read the history. Sending a message will start a new conversation.',
-    history_unavailable: 'Previous messages are no longer available.',
+    session_timeout:
+      'The connection timed out. You can still read the history. Sending a message will start a new conversation.',
+    conversation_paused: 'This conversation is paused. Select New conversation to continue.',
+    calc_scope_changed:
+      'The calculated field, its parameters, or the dataset context changed. Start a new conversation using the current draft.',
+    availability_unavailable: 'The assistant is currently unavailable.',
+    availability_continue: 'You can ask another question when the service is back on.',
+    availability_resume: 'Start a new conversation when it becomes available again.',
+    model_failure_unconfirmed: 'The model call was interrupted. The cause has not been confirmed.',
+    tool_failure_unconfirmed: 'The tool call was interrupted. The cause has not been confirmed.',
     new_query: 'New query',
     numbered_suggestion: 'Suggestion',
     editor_draft: 'Editor draft',
     generated_from: 'Generated from',
     referenced_sql: 'Referenced SQL',
     referenced_formula: 'Referenced formula',
-    source_copy: 'Copy from datasource to current datasource',
+    source_copy:
+      'Copy the original SQL from {source} into the draft for {target}? Verify it on the current target.',
+    copy_to_draft: 'Copy to draft',
+    current_target: 'Current target',
+    execution_mode: 'Execution mode',
     overwrite_edits: 'This will overwrite edits made after this suggestion was requested.',
     unavailable_reference: 'The referenced suggestion is unavailable.',
     editor_title: 'SQL assistant',
@@ -157,6 +185,7 @@ export default {
     connection_interrupted:
       'The connection was lost and this answer was interrupted. The partial response is still available.',
     progress_recovering: 'Reconnecting to the same execution',
+    submission_unconfirmed: 'We could not confirm whether this submission was accepted.',
     submission_unknown:
       'Delivery of this message is unconfirmed. We will check when the connection returns.',
     resume_progress: 'Read original execution',
@@ -207,8 +236,7 @@ export default {
     interrupt: 'Confirm interruption',
     keep_running: 'Keep generating',
 
-    stale_draft:
-      'The target or draft has changed. Return to the original target and generate a new suggestion.',
+    stale_draft: 'The target or draft has changed. Review the current draft and try again.',
     original_target: 'Original target',
     no_resource: 'No datasource selected',
     suggestion: 'SQL suggestion (not saved)',
@@ -332,6 +360,7 @@ export default {
     usage_partial: '{value} (partial)',
     usage_complete: '{value} (complete)',
     status_SUCCEEDED: 'Succeeded',
+    status_VALIDATION_FAILED: 'Validation failed',
     steps: 'Call steps',
     step_count: 'Steps: {value}',
     model_request_count: 'Model requests: {value}',
@@ -400,6 +429,15 @@ export default {
     summary_failed:
       'This execution is unavailable. It may have expired or your permissions may have changed.',
     summary: 'Execution summary',
+    cancellation_reason: 'Cancellation reason',
+    cancellation_user: 'Cancelled by the user',
+    cancellation_session: 'Session invalidated',
+    cancellation_unrecorded: 'Not recorded',
+    execution_failed: 'Execution failed',
+    failure_connection_interrupted:
+      'The connection was interrupted before this execution could finish.',
+    failure_unrecorded: 'No specific failure reason was recorded for this execution.',
+    failure_unconfirmed: 'This execution record does not identify a specific cause.',
     execution_id: 'Execution ID',
     task_id: 'Task ID',
     attempt_number: 'Attempt number',
@@ -434,7 +472,8 @@ export default {
     feature_calc: 'Calculated field assistant',
     feature_visualization_design: 'Dashboard and screen authoring assistant',
     feature_visualization_read: 'Dashboard and screen AI insights',
-    feature_sql_demo: 'SQL assistant demo'
+    feature_sql_demo: 'SQL assistant demo',
+    feature_assistant_request: 'AI assistant request'
   },
   ai_audit_diagnostic: {
     submit: 'Search',
@@ -444,7 +483,9 @@ export default {
     lookup: 'Find by ID',
     scope_hint: 'Enter the full ID to search across all dates, regardless of list filters.',
     failed: 'Lookup failed. Try again.',
-    unavailable: 'No record is available to view'
+    unavailable: 'No record is available to view',
+    unavailable_hint:
+      'Check the full identifier. If you have the execution ID, try searching with it.'
   },
   ai_service: {
     failure_task_queue_full: 'The background task queue is full. Try again later.',
@@ -494,8 +535,18 @@ export default {
     failure_provider_rejected:
       'The provider rejected the request. Check the base URL, model identifier and supported parameters.',
     failure_forbidden: 'AI access denied.',
+    failure_session_invalidated:
+      'This AI conversation is no longer active. Its progress can’t be retrieved.',
     failure_conflict: 'Configuration changed. Refresh and retry.',
     failure_invalid: 'Invalid AI configuration.',
+    failure_sql_validation_failed:
+      'The generated SQL did not pass validation. Specify the tables, columns, or filters you need and try again.',
+    failure_sql_read_query_required:
+      'The generated SQL did not meet the requirements for a single read-only query. Narrow the scope and ask for one read-only query.',
+    failure_sql_references_unverified:
+      'The assistant could not verify a table or column referenced in the SQL. Provide the exact table or column name and try again.',
+    failure_sql_unsupported_shape:
+      'The assistant could not validate the structure of this SQL query. Narrow the scope or split the query into simpler parts and try again.',
     failure_key_unavailable: 'AI server keys are unavailable. Contact an administrator.',
     draft_expired: 'The configuration session has expired. Refresh it to continue.',
     draft_enter_key: 'Session refreshed. Enter the API key again.',
@@ -1189,6 +1240,97 @@ export default {
     no_data_source: 'No Datasource',
     replace_data: 'Replace data',
     append_data: 'Append data',
+    append_add_skip: 'Added / Updated',
+    append_field_mapping: 'Field mapping',
+    append_data_preview: 'Data preview',
+    append_same_match: 'Same-name match',
+    append_confirmed_mapping: 'Confirmed mapping',
+    append_unmatched: 'Unmatched',
+    append_select_source: 'Select a source column',
+    append_target_field: 'Existing field',
+    append_field_type: 'Field type',
+    append_source_column: 'Source column',
+    append_match_result: 'Match result',
+    append_skip_by_key: 'Skip existing records by business unique key',
+    append_skip_by_key_name: 'Skip existing records by business unique key {key}',
+    append_business_key: 'Business unique key',
+    local_upload: 'Local upload',
+    append_missing_hint: 'Missing {missing} selected field(s), found {news} new column(s).',
+    append_handle_diff: 'Resolve differences',
+    append_file_label: 'File',
+    append_mapping_only:
+      'Mapping applies to this append only; existing field names remain unchanged.',
+    append_mapping_saved_hint: 'Saved mappings are used for later manual and scheduled runs',
+    append_validated_hint: 'Validation passed. Saved rules are used for manual and scheduled runs',
+    append_validate_before_save_hint:
+      'Current rule v{version}. Validate the latest file before saving',
+    append_unmatched_tip: 'Fields unmatched. Resolve differences first',
+    append_no_change_tip: 'Append does not change existing fields or history',
+    append_total_rows: 'Parsed rows',
+    append_blank_rows: 'Blank rows',
+    append_skip_rows: 'Dedup skipped',
+    append_expected_rows: 'Expected new rows',
+    append_validate_pass: 'Full file validation passed. Confirm to append to the target table.',
+    append_duplicate_imported: 'This file content has been imported. Skipped by default.',
+    append_force_reappend: 'Append again anyway; duplicate records may be created',
+    append_confirm_skip: 'Confirm skip',
+    append_confirm_add: 'Confirm append',
+    append_added_rows: 'Append succeeded, {rows} rows added',
+    append_failed: 'Append failed, existing data unchanged',
+    append_skipped_dup: 'File content already imported, skipped this time',
+    append_result: 'Append result',
+    append_result_added: 'Added',
+    append_result_updated: 'Updated',
+    append_result_skipped: 'Skipped',
+    append_result_error: 'Error',
+    append_status_success: 'Success',
+    append_status_failed: 'Failed',
+    append_status_duplicate: 'Duplicate skipped',
+    append_status_empty: 'No data',
+    append_duplicate_source: 'The same source column cannot be mapped repeatedly',
+    append_unmatched_sheet: '「{sheet}」 has unmatched fields. Resolve differences first',
+    append_missing_target_sheet:
+      '{sheet} does not match any target table. Confirm the source sheet.',
+    append_nothing: 'Nothing to append',
+    append_rule_text:
+      'Align by name or saved mapping; new columns are ignored; missing selected fields fail this table for this run.',
+    append_process_title: 'Append processing',
+    append_policy_text:
+      'Append processing: new columns are ignored; missing selected fields fail this table.',
+    view_field_mapping: 'View field mapping',
+    rule_version: 'Rule v{version}',
+    append_notify_title: 'Exception notification',
+    append_shared_rule_note:
+      'Manual and scheduled runs share the saved rules; structure changes will not rebuild tables or modify historical data.',
+    append_notify_text:
+      'Notify the data source owner; merge continuous failures; notify once after recovery',
+    append_target_table: 'Target table: ',
+    append_source_sheet: 'Source sheet',
+    append_incremental_confirm:
+      'I confirm the file is an incremental batch and understand the risk of full-file append duplication',
+    append_field_count: '{count} existing fields',
+    append_row_count: '{rows} rows this time',
+    append_remove_file: 'Remove file',
+    append_validation_result: 'Validation result',
+    append_validation_failed: 'Full file validation failed. No data has been written.',
+    append_validation_failed_detail:
+      'Full file validation failed: {detail}. No data has been written.',
+    append_validate_full_success: 'Latest file structure and full data validation passed',
+    append_rule_saved: 'Saved successfully. Rule v{version} generated',
+    append_download_errors: 'Download error details',
+    append_no_data: 'No data to append',
+    append_sheet_missing:
+      '{sheet} is missing the selected field "{field}" and cannot be submitted this time.',
+    append_new_columns_ignored:
+      'New column(s) "{columns}" will be ignored. Existing fields remain unchanged.',
+    append_partial_pass:
+      'Some tables failed validation. Only the selected passed tables will be appended.',
+    append_empty_hint: 'Field validation passed and there is no data to append.',
+    append_select: 'Select',
+    append_table: 'Table',
+    append_check_result: 'Validation result',
+    append_check_pass: 'Passed',
+    append_dedup_hint: 'When dedup is disabled, old records in the file will also be appended.',
     latest_update_status: 'Latest update status',
     latest_update_time: 'Latest update time',
     data_time: 'Data time:',
@@ -1196,6 +1338,8 @@ export default {
     on_the_left: 'Please select a Datasource on the left',
     update_result: 'Update result',
     failure_details: 'Failure details',
+    update_details: 'Update details',
+    append_detail_success: 'Data that passed full validation has been appended.',
     the_request_address: 'Please enter the request address',
     name_already_exists: 'Parameter with the same name already exists:',
     name_already_exists_de: 'Parameter table with the same name already exists',
@@ -1995,10 +2139,13 @@ export default {
     retry: 'Retry',
     search: 'Search relationships or tables',
     allTables: 'All tables',
+    allSources: 'All sources',
+    relationSource: 'Relation source',
+    semanticSource: 'Description source',
     allStatuses: 'All statuses',
     confirmed: 'Manually confirmed',
     pending: 'AI generated',
-    incomplete: 'Incomplete',
+    incomplete: 'None',
     discover: 'Discover with AI',
     addRelation: 'Add relationship',
     relationName: 'Relationship name',
@@ -2313,7 +2460,10 @@ export default {
     remote_file_load_interrupted:
       'Remote file loading was interrupted. Check your network connection or the remote server and try again.',
     remote_excel_url_empty: 'Please enter the remote Excel/CSV address',
-    load_data: 'Load Data'
+    load_data: 'Load Data',
+    advanced_settings: 'Advanced settings',
+    max_file_size_mb: 'Max file size (MB)',
+    transfer_timeout_seconds: 'Transfer timeout (seconds)'
   },
   chart: {
     axis_limit_invalid: 'Too many fields for this axis',
@@ -3707,6 +3857,10 @@ export default {
     by_table_name: 'Search by table name',
     run_a_query: 'Run query',
     running_results: 'Run results',
+    preview_discarded_after_edit:
+      'The draft changed during the run. This result will be ignored. Run again to preview the current draft.',
+    preview_stale_after_edit:
+      'The SQL has changed. The result below is from the last run. Run again to refresh the data.',
     parameter_type: 'Parameter type',
     run_failed: 'Run failed',
     select_data_table: 'Select data table',
@@ -4311,7 +4465,7 @@ export default {
     jump_no_banding_tips: 'The current chart has no bound query conditions.',
     set_as_tips: 'Set as',
     rich_text_tips: 'Double click to enter text',
-    save_conflict_tips: 'has been updated by others, overwrite and save?',
+    save_conflict_tips: ' has been updated by others, overwrite and save?',
     text_decoration: 'underline',
     select_target_resource: 'Please select the target resource',
     target_dashboard_dataV: 'Target Dashboard/Screen',
@@ -5243,6 +5397,7 @@ export default {
     pwdStrategy: 'Enable password policy',
     dip: 'Disable initial password',
     pvp: 'Password validity period',
+    allowSelfModifyPwd: 'Allow users to change expired passwords',
     defaultLogin: 'Default login method',
     shareDisable: 'Disable sharing',
     ignoreSslVerify: 'Ignore HTTPS SSL certificate verification',
@@ -6516,6 +6671,8 @@ export default {
     search_by_commit_name: 'Search by operator name'
   },
   threshold: {
+    show_failure_reason: 'View check failure reason',
+    check_failed: 'Check failed',
     drawer_title: 'Set threshold alarm',
     table_name: 'Threshold alarm name',
     status: 'Data status',
@@ -6686,6 +6843,33 @@ export default {
     clock_skew_range: 'Clock skew range is 1-{0} seconds'
   },
   setting_mfa: {
+    identity_verified_notice: 'Identity verified. Set a new password, then sign in again.',
+    new_password_rule:
+      'Use 8–20 characters with uppercase and lowercase letters, numbers and special characters. The password must differ from your current password.',
+    confirm_new_password: 'Confirm new password',
+    save_new_password: 'Save new password',
+    mfa_timeout_title: 'Identity verification timed out',
+    mfa_timeout_notice: 'This verification has expired.',
+    change_timeout_title: 'Password-change authorization timed out',
+    change_timeout_notice: 'This authorization has expired. Your password has not been changed.',
+    retry_verification: 'Return to login and verify your identity again.',
+    password_saved: 'Password changed',
+    password_saved_notice: 'Your password has been changed successfully.',
+    login_with_new_password: 'Return to login and sign in with your new password.',
+    identity_unavailable: 'Unable to verify identity',
+    identity_unavailable_notice:
+      'You cannot continue without verification using your linked authenticator.',
+    contact_admin_recovery:
+      'Contact your administrator to verify your identity and restore your authentication method.',
+    return_to_login: 'Return to login',
+    verify_identity: 'Verify identity',
+    set_new_password: 'Set new password',
+    expired_notice:
+      'Your password has expired. Verify your identity before setting a new password.',
+    authenticator_code_hint: 'Enter the 6-digit code from your linked authenticator.',
+    code_placeholder: '6-digit code',
+    verify_continue: 'Verify and continue',
+    authenticator_unavailable: 'Unable to use your authenticator?',
     title: 'MFA Settings',
     status: 'Global MFA Authentication Enabled',
     platformEnable: 'Third-party Authentication Enables MFA',
@@ -6908,6 +7092,13 @@ export default {
     unpublished: 'Unpublished',
     publish_success: 'Published successfully',
     publish_error: 'Failed to publish',
+    publish_version_conflict:
+      'The spreadsheet was saved, but it changed again before publication. Reload and review the latest draft before publishing.',
+    operation_version_conflict: 'The spreadsheet has changed. Reload it before trying again.',
+    outer_params_version_conflict:
+      'The spreadsheet has changed. Reopen the external parameter settings.',
+    draft_version_conflict:
+      'The spreadsheet on the server may have changed. Restore your unsaved local edits?',
     publish_status: 'Publish status',
     recover_publish: 'Recover published version',
     recover_publish_confirm:

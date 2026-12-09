@@ -13,4 +13,6 @@ public class ExcelConfiguration {
     private String userName;
     private String passwd;
     private String domain;
+    /** 远程 Excel 追加规则 JSON，仅追加模式使用。 */
+    private String excelAppendRule;
 }

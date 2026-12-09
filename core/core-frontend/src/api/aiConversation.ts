@@ -7,19 +7,13 @@ export interface AiConversationResource {
   id: string
   name: string
 }
-export type SqlPreviewOutcome =
-  | 'SUCCESS'
-  | 'UNKNOWN_COLUMN'
-  | 'UNKNOWN_TABLE'
-  | 'AMBIGUOUS_COLUMN'
-  | 'SYNTAX'
-  | 'TIMEOUT'
-  | 'FAILED'
 export interface AiSqlPreview {
   resourceId: string
   isCross: boolean
-  outcome: SqlPreviewOutcome
+  outcome: 'SUCCESS' | 'FAILED'
   revision: number
+  runId: string
+  evidence?: string
 }
 export interface AiCalcFieldDraft {
   currentExpression?: string
@@ -70,6 +64,12 @@ export interface AiConversationSession {
   expiresAt: number // 0 for editor sessions retained by a WebSocket binding.
   resourceVersion: string
   draftVersion: string
+  isCross?: boolean
+}
+export interface AiSuggestionReference {
+  sessionId: string
+  executionId: string
+  candidateId?: string
 }
 export interface AiConversationAnswer {
   sessionId: string
@@ -79,40 +79,46 @@ export interface AiConversationAnswer {
   text: string
 }
 const data = <T>(promise: Promise<{ data: T }>) => promise.then(result => result.data)
+export type AiAvailabilityReason = 'disabled' | 'organization_disabled'
 export const getAiAvailability = (signal?: AbortSignal) =>
-  data<{ available: boolean; revision?: string | null }>(
+  data<{ available: boolean; revision?: string | null; reason?: AiAvailabilityReason | null }>(
     request.get({ url: '/ai/availability', signal, handleErrorLocally: true })
   )
 export const getConversationResources = () =>
   data<AiConversationResource[]>(request.get({ url: '/ai/conversations/resources' }))
-export const openConversation = (value: {
-  scene:
-    | 'sql'
-    | 'dataset-sql'
-    | 'dataset-calc-field'
-    | 'visualization-design'
-    | 'visualization-read'
-  interpretation?: Omit<VisualizationRead, 'resourceId'>
-  visualization?: VisualizationOpen
-  calcField?: AiCalcFieldDraft
-  resourceId: string
-  editorId: string
-  sql: string
-  isCross?: boolean
-  systemVariableNames?: string[]
-  preview?: AiSqlPreview & {
-    currentRevision: number
-    currentResourceId?: string
-    currentIsCross?: boolean
-  }
-  openKey?: string
-  previousSessionId?: string
-  previousExecutionId?: string
-}) =>
+export const openConversation = (
+  value: {
+    scene:
+      | 'sql'
+      | 'dataset-sql'
+      | 'dataset-calc-field'
+      | 'visualization-design'
+      | 'visualization-read'
+    interpretation?: Omit<VisualizationRead, 'resourceId'>
+    visualization?: VisualizationOpen
+    calcField?: AiCalcFieldDraft
+    resourceId: string
+    editorId: string
+    sql: string
+    isCross?: boolean
+    systemVariableNames?: string[]
+    preview?: AiSqlPreview & {
+      currentRevision: number
+      currentResourceId?: string
+      currentIsCross?: boolean
+    }
+    openKey?: string
+    previousSessionId?: string
+    previousExecutionId?: string
+    suggestionReference?: AiSuggestionReference
+  },
+  signal?: AbortSignal
+) =>
   data<AiConversationSession>(
     request.post({
       url: '/ai/conversations',
       data: value,
+      signal,
       handleErrorLocally: value.scene !== 'sql'
     })
   )
@@ -125,8 +131,12 @@ export const cancelConversationOpening = (openKey: string) =>
     url: `/ai/conversations/openings/${encodeURIComponent(openKey)}`,
     handleErrorLocally: true
   })
-export const closeConversation = (id: string) =>
-  request.delete({ url: `/ai/conversations/${id}`, handleErrorLocally: true })
+export const closeConversation = (id: string, userInitiated = false) =>
+  request.delete({
+    url: `/ai/conversations/${id}`,
+    params: userInitiated ? { userInitiated } : undefined,
+    handleErrorLocally: true
+  })
 
 export interface AiConversationExecution {
   sessionId: string
@@ -251,12 +261,14 @@ export const startConversationExecution = (
   text: string,
   submissionKey?: string,
   generationBasis?: AiGenerationBasis,
-  subscription?: string
+  subscription?: string,
+  signal?: AbortSignal
 ) =>
   data<AiConversationExecution>(
     request.post({
       url: `/ai/conversations/${id}/executions`,
       data: { contextVersion, text, submissionKey, generationBasis, subscription },
+      signal,
       handleErrorLocally: true
     })
   )
@@ -302,6 +314,14 @@ export const getConversationToolDetail = (
       handleErrorLocally: true
     })
   )
+export const checkEditorSession = (session: AiConversationSession, signal: AbortSignal) =>
+  request.get({
+    url: `/ai/conversations/${session.sessionId}/status`,
+    params: { editorId: session.editorId },
+    signal,
+    handleErrorLocally: true
+  })
+
 export const bindEditorSubscription = (
   session: AiConversationSession,
   subscription: string,
@@ -341,12 +361,13 @@ export const checkSqlApplication = (
   contextVersion: string,
   draftVersion: string,
   targetResourceId?: string,
-  candidateId?: string
+  candidateId?: string,
+  targetIsCross?: boolean
 ) =>
   data<AiAssistanceResult>(
     request.post({
       url: `/ai/conversations/${id}/executions/${execution}/check-application`,
-      data: { contextVersion, draftVersion, targetResourceId, candidateId },
+      data: { contextVersion, draftVersion, targetResourceId, candidateId, targetIsCross },
       handleErrorLocally: true
     })
   )
@@ -356,12 +377,14 @@ export const retryConversationExecution = (
   execution: string,
   expectedAttemptId: string,
   retryKey: string,
-  subscription?: string
+  subscription?: string,
+  signal?: AbortSignal
 ) =>
   data<AiConversationExecution>(
     request.post({
       url: `/ai/conversations/${id}/executions/${execution}/retry`,
       data: { expectedAttemptId, retryKey, subscription },
+      signal,
       handleErrorLocally: true
     })
   )

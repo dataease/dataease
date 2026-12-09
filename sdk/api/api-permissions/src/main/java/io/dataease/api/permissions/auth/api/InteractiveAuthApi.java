@@ -114,6 +114,9 @@ public interface InteractiveAuthApi {
     @PostMapping("/checkAuth")
     void checkAuth(@RequestBody BusiPerCheckDTO checkDTO);
 
+    @PostMapping("/checkMenu")
+    void checkMenu(@RequestBody BusiPerCheckDTO checkDTO);
+
     /** Authorize a real destination directory before creating or moving resources.
      * Older permission providers must reject this operation rather than bypass authorization.
      */

@@ -11,6 +11,7 @@ const props = defineProps<{
   title: string
   turns: T[]
   disabled?: boolean
+  readonly?: boolean
   progress?: number
   workspace?: HTMLElement | null
   editorReserve?: number
@@ -216,6 +217,7 @@ const resizeKey = (event: KeyboardEvent) => {
         type="textarea"
         :data-testid="inputTestId"
         v-model="input"
+        :readonly="readonly"
         :aria-label="t('ai_conversation.message')"
         :placeholder="t('ai_conversation.message')"
         @compositionstart="composing = true"

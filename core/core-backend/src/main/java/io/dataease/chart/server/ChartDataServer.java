@@ -22,6 +22,7 @@ import io.dataease.exportCenter.util.ExportCenterUtils;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.view.dto.*;
 import io.dataease.i18n.Lang;
+import io.dataease.i18n.Translator;
 import io.dataease.license.manage.F2CLicLimitedManage;
 import io.dataease.log.DeLog;
 import io.dataease.result.ResultCode;
@@ -115,8 +116,10 @@ public class ChartDataServer implements ChartDataApi {
             }
             chartDataManage.validateCalcField(request);
         } catch (Exception e) {
-            // 校验失败使用普通业务异常，避免图表取数错误码被前端当作成功响应。
-            DEException.throwException(e.getMessage());
+            // 校验失败使用普通业务异常，避免图表取数错误码被前端当作成功响应，
+            // 同时不向前端回显原始 JDBC SQL 错误。
+            LogUtil.error("validate calc field failed: " + e.getMessage(), e);
+            DEException.throwException(Translator.get("i18n_sql_invalid"));
         }
     }
 

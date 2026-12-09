@@ -11,7 +11,37 @@
 
 在线期间没有从创建或最后一轮回答起算的固定期限。两个编辑器的 `expiresAt` 返回 0。服务端从发现绑定断开或回执超时起计时，连续失联满 5 分钟就释放上下文和名额。未完成首次绑定的会话也有回收期限。只有原编辑活动的 WebSocket 绑定和回执能维持会话。普通 HTTP 请求、另一页的连接和旧连接的迟到回执均不能延长该期限。助手专用 SockJS 只使用 WebSocket。
 
-短暂失联时保留输入并暂停发送，恢复后由作者发送未提交的问题。已经发出但受理结果不明的请求沿用原提交标识核对。核对请求省略连接凭据，只能找回已受理的执行。若丢失的是创建上下文的响应，客户端按原打开标识核对上下文，仍由作者发送问题。只有服务端确认原会话结束后，页面才把已显示问答转为只读，保留未发输入，下一问使用当前草稿新开会话。授权失效沿用权限处理。页面刷新后无法恢复本地记录。
+短暂失联时保留输入并暂停发送，恢复后由作者发送未提交的问题。若丢失的是创建上下文的响应，页面只按原打开标识核对上下文，恢复输入后仍由作者主动发问。
+
+首问、续问或手动重试的受理结果不明时，页面只在原身份和原会话内沿用同一提交标识核对。核对请求省略连接凭据，停用期间也可找回原执行，沿用原尝试、游标和截止时间。作者已点「停止生成」时，找回后对该执行请求停止。
+
+核对可能先于原提交到达。首次未命中时页面重新绑定，待新绑定使原连接凭据失效后再次核对。仍未命中才确认未受理，恢复一次输入或保留原重试入口。临时权限读取冲突可继续核对，普通终止性冲突按本轮失败处理。暂停、确认会话结束或恢复超时后仍不能确认是否受理时，页面如实提示。迟到回执不能恢复旧对话。
+
+页面从首次发现本次断联起最多尝试恢复 5 分钟。普通连接失败后，前 10 秒等待 2 秒再试，满 10 秒、30 秒、1 分钟后分别等待 5、10、15 秒。恢复联网或页面重新可见时检查实际经过的时间，期限内可立即尝试。已有会话必须成功重新绑定才能重置计时。同一用户更新登录凭据时仍立即重连。
+
+断联第 5 秒和第 1、2、3、4 分钟，页面通过原路由请求 `GET /ai/conversations/{id}/status?editorId=...`。若最近 5 秒已通过原会话的回答事件确认可访问，则跳过当次检查。接口核验身份、编辑器和资源权限，成功时不返回业务数据，不续期，也不触发模型调用。普通网关错误或路由暂不可用时继续恢复。
+
+服务端明确返回 `404` 和 `i18n_ai_editor_ended` 时，页面立即提示原对话已结束。连续 5 分钟未恢复绑定时，页面提示连接超时，停止重连、核对和补读。前后端各自从发现失联时开始计时，页面超时时服务端可能尚未回收。两种情况下，已显示的问答转为只读，未发输入保留，下一问使用当前草稿新开会话。
+
+全局 AI 服务关闭或适用的当前空间停用时，两个编辑器都禁止新问、追问和手动重试。可用性刷新明确返回 `disabled` 或 `organization_disabled`，或提交收到对应的停用错误时，页面立即禁用发送入口，保留待发输入和原会话。已受理的回答继续按原配置和期限执行。收起、重连、补读、停止以及按原权限查看和使用建议均不受停用本身影响。恢复可用后由作者主动续问。只要原会话仍有效，短暂关开或仅策略版本变化都不会清除上下文。社区模式只适用全局开关。
+
+进度读取明确被拒（含普通 401、403）、无法确认使用资格、账号或空间（含代理）变化、权限或上下文校验失败时，当前编辑器暂停会话。切换数据源后若历史授权校验失败，也按此处理。已有问答、未发输入或已展开的面板仍有入口。页面只读保留已显示的问答、部分输出和未发输入，停止读取、续租与重连，禁止补读旧步骤、引用、重试、复制或应用旧建议。恢复可用后仍需作者点击「新对话」，清空历史和输入，再按当前资格基于编辑器草稿发问。关闭编辑器或刷新页面会清除这些内存内容。
+
+暂停本身不发送停止或关闭请求，也不推断原执行的结果。除只读展示外，页面保留释放所需的原会话 ID（打开尚未确认时保留原打开键）及身份。作者点击「新对话」或关闭编辑器时，页面核对账号、空间和代理，仅在归属相同时尽力释放。前者关闭会话时传 `userInitiated=true`，后者省略该参数，沿用普通释放。仍活跃的执行分别记 `USER_CANCELLED` 和 `SESSION_INVALIDATED`。已有终态保持不变。未送达或未获准的释放由服务端按原机制回收，期间可能仍占用同身份的 4 个名额之一。
+
+这一规则适用于自定义 SQL 和计算字段两个编辑器。已受理执行本身失败时，错误卡片显示执行编号。普通模型或工具失败、可恢复的网络或进度错误，沿用本轮失败、重试或继续对话的处理。登录、账号切换引发的刷新和导航仍由 DataEase 页面处理，助手不额外持久化问答，也不改变认证或授权判定。
+
+已受理的编辑器问题在模型请求之前记录执行元数据。「停止生成」和点击「新对话」结束活跃执行时记为用户主动取消，服务端回收或编辑器自动释放活跃会话时记为会话失效。历史记录没有原因时显示未记录。已完成的模型或工具步骤随原执行保留。
+
+未受理的新问或重试以及读取进度失败时，编辑器只展示可确认的原因。此类请求不生成调用记录或排查编号，也不改变已有执行状态及终止原因。已受理的执行即使在发送模型请求前失败，仍保留原执行记录。已受理提交和成功核对受理结果的请求编号可回查原执行，查询沿用原有权限和留存策略。
+
+进度读取发现原会话已不存在，且会话身份与仍在留存期内的会话失效记录吻合时，返回 `403 / i18n_ai_session_invalidated`，页面提示当前对话已失效。本次读取触发的资源授权拒绝使用权限错误，身份或归属无法确认的请求沿用通用拒绝。
+
+已通过身份及使用权限校验的可用性请求可以说明系统关闭或当前组织停用。无法确认原因时，编辑器仅说明助手当前不可用。恢复可用后，暂停的历史仍需由作者主动开启新对话。编辑器检测到计算字段草稿或参数变化时，会说明旧建议已经不适用。
+
+正式数据集 SQL 助手在用尽现有纠错机会后，执行摘要保留 SQL 校验失败原因。只在校验明确确认单条只读查询要求、表字段引用或 SQL 结构问题时给出具体处理方法。模型或工具异常仅按已经确认的阶段提示。
+
+调用详情在执行摘要中单独显示整轮失败说明。执行因连接中断而结束时，摘要直接说明这一原因。旧记录没有保存整轮失败码时，摘要说明原因未记录。工具正常返回校验拒绝时，调用步骤显示「校验未通过」，打开该步骤可查看原响应中的校验结果。
 
 ## 单轮回答
 
@@ -39,7 +69,7 @@ WebSocket 和 HTTP 指向不同节点时，可由原节点的 HTTP 补齐。
 宽限先到时，服务端结束执行，保留已授权的部分回答及手动重答入口。
 原调用先到期时记录模型超时。
 进程重启会丢失临时执行。编辑器会话标识携带节点与进程的摘要，供服务端区分原进程已丢失和请求发往其他节点。节点判断使用机器标识、主机信息和监听地址及端口。重启后这些信息改变或无法核实时，页面可能继续提示恢复，作者仍可主动开启新对话。节点增减或健康状态变化时，路由键可能被重新分配，已有执行仍需回到原进程才能续接。
-原节点持续不可达时，编辑器提示状态未确认，恢复联网后可继续核对。
+原节点持续不可达时，页面只在本次恢复期限内继续核对。
 
 ## 每次提问的模型请求次数
 
@@ -49,11 +79,15 @@ WebSocket 和 HTTP 指向不同节点时，可由原节点的 HTTP 补齐。
 
 两个正式编辑器在场景确认建议可以应用时，按原执行保存建议及其校验状态和依据。回答结束后，每份建议可单独应用，回答的失败或停止原因和用量仍按实际结果显示。按游标补读可取回同一批建议，主动重答的建议归新执行。应用核验使用所选候选的标识，复核原编辑器上下文、草稿版本和资源权限。
 
-## 中断后应用编辑器建议
+## 停用或中断后查看步骤和使用建议
 
 当工具生成符合场景规则的建议时，服务端在原执行中保留对应候选及其校验结论。回答完成、失败或停止后，作者都可以选择已确认可应用的建议。中断原因继续显示，断线恢复后补读原执行，同一候选只显示一次。手动重答产生新的执行尝试，已确认的候选留在原回答。
 
-应用指向服务端保留的具体候选，并复查当前身份、资源权限、编辑器和草稿范围。应用只写入草稿，无需再请求模型。SQL 仍标记为「未运行」，由作者发起运行和保存。计算字段保留实际校验状态，待手动校验的草稿按原规则在编辑器校验。
+全局或当前空间停用期间，作者仍可展开历史步骤。补读详情、复制和应用建议都要通过原有服务端复核，包括身份、历史资源权限和版本。停用前后就绪的建议遵守相同规则。基于历史追问需要等服务恢复。复核被拒时，已显示的内容按会话暂停规则只读保留。
+
+复制和应用按所选候选核对编辑目标。复核期间切换 SQL 数据源、执行模式或改变公式依赖及参数时，页面会拦截过期操作。应用还会检查草稿是否又被编辑。覆盖修改或将其他目标的 SQL 复制为草稿时，仍需作者确认。
+
+应用只写入草稿，无需再请求模型。SQL 仍标记为「未运行」，由作者发起运行和保存。计算字段保留实际校验状态，待手动校验的草稿按原规则在编辑器校验。
 
 ## 按历史步骤追问
 
@@ -70,7 +104,7 @@ SQL 追问选取相关字段。计算字段追问返回原步骤提交的公式�
 
 前台每次提问（含一次性辅助、同步 turns 和手动重试）受理时重新检查一次当前用户启用状态及 AI 使用资格，校验当前 AI 开关及适用空间策略，并固定模型、凭据、输入/输出限额、超时、恢复及审计配置。该轮模型请求、自动重试和工具续调使用同一快照，不因模型编辑、全局/空间 AI 关闭或关闭后重开而换模或失效；下一次提问和手动重试读取最新配置。已受理操作的幂等重发只核对原执行，不创建新快照。前台增量读取、结果应用和活动巡检不再查询用户启用状态、AI 设置、空间策略或模型配置。打开新上下文及资源列表入口仍检查当前使用资格；继续在同一上下文提问必须重新检查，不以会话已存在代替新提问准入。
 
-后端临时会话扫描每秒先按内存中的有效期清理过期会话；仅对存在活动执行的会话继续检查期限、读取租约及当前身份/资源权限。空闲会话、已退役上下文和已完成的一次性结果不在扫描中查库。HTTP 当前身份/空间不匹配、部署模式变化或资源撤权仍拒绝访问或清理会话；空闲期间在下一次受保护操作发现这些变化。账号中途停用不再通过 AI 自己的巡检终止已受理前台回答，而是在下一次提问/手动重试时拒绝。接口原有登录认证不变。AI 配置变化不清空会话历史，原有停止、关闭、超时和丢失客户端租约处理保持。
+后端临时会话扫描每秒先按内存中的有效期清理过期会话；仅对存在活动执行的会话继续检查期限、读取租约及当前身份/资源权限。空闲会话、已退役上下文和已完成的一次性结果不在扫描中查库。HTTP 当前身份/空间不匹配、部署模式变化或资源撤权仍拒绝访问或清理会话；空闲期间在下一次受保护操作发现这些变化。账号中途停用不再通过 AI 自己的巡检终止已受理前台回答，而是在下一次提问/手动重试时拒绝。接口沿用原有登录认证。服务端仍按原有规则处理停止、关闭、超时和客户端租约丢失。
 
 前台保存仅由服务端成功校验后生成的使用资格凭据，随受控上下文/执行保存，不接受客户端传入。每次业务边界显式安装该凭据，同身份的嵌套使用资格检查复用受理结果；账号、空间、代理和部署版本必须精确匹配。资源 READ、资源版本和历史范围继续实时检查，配置管理权限不复用。部署模式及版本仍在作用域前后检查；线程局部状态在正常/异常退出时清理，嵌套退出恢复上一层，不自动传播到其他线程。新提问/手动重试即使处于旧作用域内，也强制重新读取使用资格。普通后台任务、原生 SDK 和管理员入口保持各自检查规则。
 
@@ -102,17 +136,19 @@ SQL 追问选取相关字段。计算字段追问返回原步骤提交的公式�
 
 新增自定义 SQL 节点和编辑已有节点都从 `DatasetUnion.vue` 打开 `AddSql.vue`。作者在弹框中展开「SQL 助手」后，可针对完整草稿提问。收起面板会保留本次对话，关闭弹框会结束编辑活动。身份、工作空间和资源读取权限沿用共享会话的检查。
 
-每条建议标明本轮采用的 SQL 版本。作者可沿用尚未应用的上一版、改写手动编辑后的草稿，或选回指定的建议。点击「应用」时，后端复核原建议的交付权限。草稿已有不同内容，或建议源与当前数据源不同时，编辑器会提示确认。应用只替换 CodeMirror 中的整段 SQL。作者手动点击「运行」才会预览，点击「保存」才会写回节点。
+作者可在 SQL 编辑器里切换单源直连与跨源 Calcite，按选择的模式续改和预览。保存 SQL 节点后，选择的模式同步到数据集画布。关闭未保存的 SQL 草稿时，画布沿用原模式。
 
-正式入口的场景码为 `dataset-sql`。作者点名表或改写已有 SQL 时沿用相应引用。按业务问题找表时，助手先查询已登记的表与字段说明，匹配不足时用业务词和可能的物理命名搜索目录，一次最多返回五个物理候选。
-AI 生成和人工保存的表说明、字段说明都可以参与检索。助手读取候选表的实时字段，核对访问权限、登记状态和可用性。整表读取和按名读取都只附加名称、物理类型仍匹配的字段说明。业务名称、说明和明确的取值含义可用于判断口径，别名和样例只用于寻找候选。口径仍有歧义时请作者澄清。
+每条建议标明本轮采用的 SQL 版本、数据源和执行模式。作者可沿用尚未应用的上一版、改写手动编辑后的草稿，或选回指定的建议。当前数据源或执行模式与建议原目标不同时，作者可确认「复制为草稿」。后端复核原建议与当前目标的访问权限，编辑器确认目标和草稿版本后写入建议原文。续改按当前目标重新授权并读取元数据，历史建议和步骤保留原目标。作者手动点击「运行」才会预览，点击「保存」才会写回节点。
+
+正式入口的场景码为 `dataset-sql`。本轮表范围来自作者点名、当前草稿引用，或作者本轮原词在当前数据源内得到的唯一匹配。助手先查询已登记的表与字段说明，匹配不足时用原词搜索物理目录，一次最多返回五个物理候选。多个候选无法消歧时，作者可以提供确切表名或更具体的业务名称。
+AI 生成和人工保存的表说明、字段说明都可以参与检索。助手在本轮范围内读取表的实时字段，核对访问权限、登记状态和可用性。整表读取和按名读取都只附加名称、物理类型仍匹配的字段说明。业务名称、说明和明确的取值含义可用于判断口径。
 每条 SQL 建议的「用表与字段依据」只展示本条建议实际用到的依据。字段说明可能来自 AI 或人工，界面统一标为「字段说明」。
 
 同源 JOIN 可以使用有效的登记关联，包括 AI 生成的关联。工具核对两端表和每一对物理键。只有一条可用路径时返回 `REGISTERED`，存在多种角色时返回 `CLARIFY_ROLE` 并请作者选择。没有可用路径时返回 `NO_REGISTERED_PATH`，需要推断连接键时先请作者确认。追问历史步骤时，服务端将旧结果 `CONFIRMED`、`NO_CONFIRMED_PATH` 分别映射到对应的新名称，保留原始记录。状态只描述当时的读取结果。
 单源模式使用实际执行引擎的方言，跨源模式使用 Calcite；一个 SQL 节点始终绑定一个选中数据源。
 跨库关联由作者在数据集画布上配置。
 
-编辑器将可用系统变量的显示名提供给助手，应用 SQL 后仍通过原参数设置配置类型和默认值。作者追问一次手动运行时，助手接收对应版本的 SQL、执行模式和结果状态。失败原因使用分类摘要，预览明细和变量实值留在原业务流程。修复建议也需要作者确认应用并手动重跑。
+编辑器将可用系统变量的显示名提供给助手，应用 SQL 后仍通过原参数设置配置类型和默认值。正式编辑器手动运行时，服务端签发一份 10 分钟内有效的预览凭据，绑定运行标识、数据源版本、执行模式、展开前的 SQL、草稿版本、参数摘要和作者身份。追问时复查运行依据和数据源读取权限，只向模型提供经过确认的结果分类。原始驱动异常、预览明细和参数实值留在手动预览流程。证据无效、缺失或原因无法确认时，助手会说明缺少的依据。作者可以在原预览数据源内确认相关表列。有依据的修正仍通过只读、方言和表列引用核对，应用后由作者手动重跑。
 
 正式抽屉的浏览器回归入口为 `npm --prefix tests/browser test -- --config=playwright.dataset-sql-assistant.config.cjs`。用例从数据集编辑界面打开真实抽屉，使用合成 API 响应。后端会话与工具行为通过 `tests/ai-service/run.py --recovery-tools` 的受控模型 HTTP 链路验证，依赖准备见下方 AI 服务验证说明。
 
@@ -132,10 +168,10 @@ flowchart TD
     Intent -->|生成或修改 SQL| Propose["模型通过 propose_sql 提交整条 SQL"]
     Propose --> Ready{"支持生成建议？"}
     Ready -->|否| Unsupported["返回 UNSUPPORTED_DIALECT"]
-    Ready -->|是| ReadOnly{"通过单条只读查询规则？"}
-    ReadOnly -->|否| Invalid["返回 INVALID，模型可按反馈修正"]
+    Ready -->|是| ReadOnly{"通过只读、方言和表列引用核对？"}
+    ReadOnly -->|否| Invalid["返回 INVALID，按原因修正或等待作者确认"]
     Invalid --> Propose
-    ReadOnly -->|是| Suggest["返回 NOT_RUN<br/>展示 SQL 建议和可提取的依据"]
+    ReadOnly -->|是| Suggest["返回 NOT_RUN<br/>展示 SQL 建议和已核对的表列依据"]
     Suggest -->|继续修改建议| Ask
     Suggest -->|作者点击应用| Apply["如需覆盖草稿或跨数据源复制，先请作者确认"]
     Apply --> Verify["后端复核权限，前端核对草稿版本"]
@@ -145,7 +181,7 @@ flowchart TD
     Preview -->|追问结果或修复错误| Ask
 ```
 
-追问预览时，助手收到的是运行当时的 SQL、数据源、模式和结果状态。即使作者后来改了草稿或切换了数据源，也能区分这次预览和当前编辑内容。预览结果行留在编辑器内。
+追问已完成的预览时，助手收到的是运行当时的 SQL、数据源、模式和结果状态。即使作者后来改了草稿或切换了数据源，也能区分这次预览和当前编辑内容。手动预览尚未返回时更改草稿或参数，编辑器会提示重新运行，之前的预览结果会被舍弃。已发出的助手提问继续使用发问时选定的内容。预览结果行留在编辑器内。
 
 ### 一条 SQL 建议在代码中如何生成
 
@@ -166,19 +202,19 @@ sequenceDiagram
         C->>M: 将工具结果加入会话，继续生成
     end
     alt 需要澄清或只需解释
-        M-->>C: 返回问题或解释
-        C-->>E: EXPLANATION
+        M-->>C: 结束本轮模型生成
+        C-->>E: 展示受控澄清或解释
     else 生成 SQL 建议
         M->>C: 调用 propose_sql，参数为完整 SQL
         C->>S: 复核权限并检查执行方言是否支持生成
         alt 方言未适配
             S-->>C: UNSUPPORTED_DIALECT
             C->>M: 返回方言限制
-        else 未通过 SqlUtil.isSingleReadQuery
+        else 未通过只读、方言或表列引用核对
             S-->>C: INVALID
             C->>M: 返回原因，模型可修改后重新提交
-        else 通过单条只读查询规则
-            S-->>C: NOT_RUN，附可提取的表、字段和 JOIN 引用
+        else 通过本轮核对
+            S-->>C: NOT_RUN，附已核对的表、字段和可提取的 JOIN 引用
             opt 本轮继续请求模型
                 C->>M: 回传工具结果
                 M-->>C: 解释本次建议
@@ -188,7 +224,7 @@ sequenceDiagram
     end
 ```
 
-服务端按节点的实际执行引擎选择方言。跨源节点使用 Apache Calcite。单源直连 MySQL 和 PostgreSQL 分别使用各自的方言，Excel 和 API 等导入源取当前配置的数据引擎。已注册的旧插件即使没有声明基础方言或提供专题，助手也可依据连接器名称与授权元数据生成尚未运行的 SQL 草稿。尚未适配的内置引擎和无效的插件方言声明仍返回 `UNSUPPORTED_DIALECT`。[场景指令](../../core/core-backend/src/main/resources/ai/prompts/editor-dataset-sql.md) · [执行方言选择](../../core/core-backend/src/main/java/io/dataease/ai/dialect/AiQueryDialect.java)
+服务端按节点的实际执行引擎选择方言。跨源节点使用 Apache Calcite。单源直连 MySQL 和 PostgreSQL 分别使用各自的方言，Excel 和 API 等导入源取当前配置的数据引擎。单源插件可声明兼容的基础方言。独立或旧插件可使用已注册的标识符定界符与授权物理表列生成尚未运行的 SQL 草稿。无法确定大小写折叠规则时，使用定界符按元数据原名逐段引用。无法核对标识符、内置方言尚未适配或插件方言声明无效时返回 `UNSUPPORTED_DIALECT`。[场景指令](../../core/core-backend/src/main/resources/ai/prompts/editor-dataset-sql.md) · [执行方言选择](../../core/core-backend/src/main/java/io/dataease/ai/dialect/AiQueryDialect.java)
 
 两个编辑器可以直接起草常规投影、筛选或算术。遇到专有函数、版本差异、容易产生歧义的运算，或已有校验反馈指向方言问题时，通过 `list_dialect_topics` 查询本次执行方言的目录。目录分页，仅返回 ID、标题和读取条件。模型用 `read_dialect_guide` 按 ID 取单篇正文。DataEase 的粒度、关联及参数等通用示例由 `read_sql_guide` 提供。
 
@@ -208,11 +244,11 @@ sequenceDiagram
 
 新增内置方言或插件专题时，开发验收分别核对检索命中、参照专题后的实库结果，以及真实模型面对自然提问时的查阅行为。[助手方言专题验收](../development/validation.md#助手方言专题验收)
 
-图中的 `propose_sql` 属于正式编辑器的 `dataset-sql` 场景。`NOT_RUN` 表示候选 SQL 已通过单条只读规则，可供作者应用。提取表、字段和 JOIN 引用失败时也会返回 `NOT_RUN`，用表依据为空。实际数据预览由作者点击「运行」触发。通用 `sql` 场景注册了另一个同名工具，使用静态校验器的 `PASS` 作为可应用条件。[建议结果组装](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/AbstractSqlConversationScene.java) · [依据提取](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlEvidence.java) · [通用 SQL 工具定义](../../core/core-backend/src/main/java/io/dataease/ai/tool/sql/AiSqlTools.java)
+图中的 `propose_sql` 属于正式编辑器的 `dataset-sql` 场景。助手默认显式列出任务所需的字段。服务端核对查询中实际引用的物理表列，包括投影、筛选、关联和分组中的引用。出现未核对、无法解析或有歧义的引用时返回 `INVALID`。`NOT_RUN` 表示建议通过单条只读、方言兼容性和表列引用的静态检查，可以应用到草稿。作者点击「运行」时才会执行预览。通用 `sql` 场景注册了另一个同名工具，使用静态校验器的 `PASS` 作为可应用条件。[建议核对](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlProposal.java) · [依据提取](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlEvidence.java) · [通用 SQL 工具定义](../../core/core-backend/src/main/java/io/dataease/ai/tool/sql/AiSqlTools.java)
 
 ## 数据集计算字段助手
 
-作者新建或编辑数据集计算字段时，计算字段抽屉与 SQL 编辑器均按 `/ai/availability` 的结果显示助手入口。提问时服务端检查数据源读取权限、已有数据集的管理权限或新建数据集的目标目录权限。自动校验按实际执行方言选择公式语法，画布须由物理表或自定义 SQL 节点组成一棵关联树。取月份和转换 Unix 时间戳时，计算字段场景通过 `read_dialect_guide` 读取与 SQL 编辑器共用的日期专题。方言未适配或画布未就绪时，助手提示原因，作者可以继续编辑并使用“校验”按钮。
+作者新建或编辑数据集计算字段时，计算字段抽屉与 SQL 编辑器均按 `/ai/availability` 的结果显示助手入口。提问时服务端检查数据源读取权限、已有数据集的管理权限或新建数据集的目标目录权限。画布须由物理表或自定义 SQL 节点组成一棵关联树。助手按当前执行方言读取专题，服务端核对公式结构并绑定已授权字段和参数，符合自动预览条件的公式由实际执行引擎校验。已绑定但超出自动预览范围的公式标为「需手动校验」，作者可以回填草稿后使用编辑器的「校验」按钮。语法无法绑定、字段未授权或画布未就绪时，助手提示当前限制。
 
 助手只使用当前可见且允许引用的字段。表说明和字段说明分别优先采用数据集草稿中的内容，AI 生成和人工保存的说明都可以使用。只有对应说明整体为空且能核实物理表来源时，才回退到该数据源的登记说明。例如，草稿里已有字段取值含义但缺少表说明时，沿用草稿中的字段定义，只从数据源补充表说明。自定义 SQL 输出和计算字段使用数据集自身定义。读取过程不会写回说明。
 
@@ -444,7 +480,7 @@ Every typed model request conservatively counts the entire serialized JSON in Un
 
 Clients can send an `openKey` for one context-opening operation and a `submissionKey` for each accepted chat/button task. Reconcile an unknown HTTP acceptance response with those original keys. A duplicate key with changed input is a conflict; a normal new user submission uses a new key. The legacy synchronous `/turns` contract and Java DTO constructors remain compatible; clients omitting keys do not gain submission idempotency.
 
-Foreground tasks remain bounded in memory and expire with their temporary session. Unknown submissions keep their original immutable keys in a bounded ten-operation page cache; explicitly changed input may create a different task without discarding earlier unknown operations. The cache rejects new unknown operations at capacity. A closed-key tombstone retains only owner/key/fingerprint/expiry through the original 30-minute window, rejects replay after closing and does not retain prompt/history/result data. The global operation-key bound rejects new keys rather than discarding live idempotency facts. The page does not resubmit an expired reconciliation key. Each task freezes its original context, complete server-built prompt or tool input, and history version. `POST /ai/conversations/{id}/executions/{execution}/retry` accepts only `retryKey` and `expectedAttemptId`: it creates a new attempt of the same task, with a new execution and current model/recovery settings. Replaying the retry key returns that attempt. A single-use button still rejects follow-up, but can retry its own safe failed/cancelled task. An older failed branch can return an independent result without overwriting a later successful conversation. Closing, refreshing or changing identity clears temporary foreground state; background notifications never restore it.
+Foreground tasks remain bounded in memory and expire with their temporary session. Unknown submissions keep their original immutable keys in a bounded ten-operation page cache; explicitly changed input may create a different task without discarding earlier unknown operations. The cache rejects new unknown operations at capacity. A closed-key tombstone retains only owner/key/fingerprint/expiry through the original 30-minute window, rejects replay after closing and does not retain prompt/history/result data. The global operation-key bound rejects new keys rather than discarding live idempotency facts. The page does not resubmit an expired reconciliation key. Each task freezes its original context, complete server-built prompt or tool input, and history version. `POST /ai/conversations/{id}/executions/{execution}/retry` accepts only `retryKey` and `expectedAttemptId`: it creates a new attempt of the same task, with a new execution and current model/recovery settings. Replaying the retry key returns that attempt. A single-use button still rejects follow-up, but can retry its own safe failed/cancelled task. An older failed branch can return an independent result without overwriting a later successful conversation. Closing or refreshing the editor clears its in-memory history. An identity change ends the old server-side conversation. If DataEase keeps the editor mounted, its displayed history remains read-only until the author starts a new conversation. Background notifications cannot restore cleared history.
 
 Replacing an idle chat for the same editor retires its interaction/history and releases its chat quota, retaining only bounded task/result records for application or safe retry. Completed SQL suggestions remain applicable through same-context follow-up, subject to the existing permission, resource revision and editor draft checks. Retired contexts cannot receive a background conversation import.
 
@@ -452,7 +488,7 @@ Technical recovery shares one attempt counter across model and trusted safe tool
 
 Model correction has a separate two-round bound. Only malformed arguments for a registered tool or explicit invalid validation results can receive safe correction feedback; a repeated invalid request stops, and unknown/out-of-scope tools are rejected. Tools explicitly declare trusted read-only or reliable idempotent safety. Unknown safety permits one controlled call, records that the task cannot be replayed before entering the tool, and requires outcome verification instead of automatic or manual blind replay. Legacy persisted attempts without a trusted safety fact are also not replayable.
 
-Transient progress failures re-read the same execution and cursor at most three times within ten seconds. Exhaustion displays an unreachable read state, preserving the last authoritative task status and partial output; it never synthesizes a server `FAILED` state or submits new model work. Explicit re-read starts another bounded read cycle. Temporary offline events use this recovery path; explicit session ending, page lifecycle and identity changes retain their cleanup behavior.
+Transient progress failures re-read the same execution and cursor at most three times within ten seconds. Exhaustion displays an unreachable read state, preserving the last authoritative task status and partial output; it never synthesizes a server `FAILED` state or submits new model work. Explicit re-read starts another bounded read cycle. Temporary offline events use this recovery path. Confirmed session endings and identity changes follow the editor rules above for ending the old session and displaying its history.
 
 Safe projections include task/attempt/source-attempt/execution identifiers, current step kind/id, technical retry and correction counts and a bounded safe reason. `AiExecutionLink` and the attempt-scoped recovery observer provide explicit lifecycle coordinates for execution auditing; neither ordinary API results nor these hooks expose audit request bodies or credentials.
 

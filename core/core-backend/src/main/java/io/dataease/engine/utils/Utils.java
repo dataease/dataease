@@ -22,6 +22,9 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 public class Utils {
+    private static final Pattern CALC_PARAM_VALUE = Pattern.compile(
+            "^-?\\d+(\\.\\d+)?$|^\\d{4}-\\d{2}-\\d{2}([ T]\\d{2}:\\d{2}(:\\d{2})?)?$");
+
     public static final List<Pattern> SQL_INJECTION_PATTERNS = Arrays.asList(
         Pattern.compile("[\\'\";`]"),
         Pattern.compile("--\\s*|#"),
@@ -98,11 +101,12 @@ public class Utils {
             if (CollectionUtils.isEmpty(ids)) {
                 return originField;
             }
-            // 替换参数
+            // 替换参数：仅接受已声明的参数，按字面量替换并严格校验数值/日期格式。
             if (ObjectUtils.isNotEmpty(paramMap)) {
-                Set<Map.Entry<String, String>> entries = paramMap.entrySet();
-                for (Map.Entry<String, String> ele : entries) {
-                    originField = originField.replaceAll("\\[" + ele.getKey() + "]", ele.getValue());
+                for (Map.Entry<String, String> ele : paramMap.entrySet()) {
+                    validateCalcParamValue(ele.getValue());
+                    originField = originField.replaceAll(Pattern.quote("[" + ele.getKey() + "]"),
+                            Matcher.quoteReplacement(StringUtils.defaultString(ele.getValue())));
                 }
             }
             // 替换字段引用
@@ -507,15 +511,25 @@ public class Utils {
         Map<String, String> map = new HashMap<>();
         if (ObjectUtils.isNotEmpty(fieldParam)) {
             for (CalParam param : fieldParam) {
-                map.put(param.getId(), param.getValue());
+                if (param != null && StringUtils.isNotBlank(param.getId())) {
+                    map.put(param.getId(), param.getValue());
+                }
             }
         }
-        if (ObjectUtils.isNotEmpty(chartParam)) {
+        if (ObjectUtils.isNotEmpty(chartParam) && !map.isEmpty()) {
             for (CalParam param : chartParam) {
-                map.put(param.getId(), param.getValue());
+                if (param != null && map.containsKey(param.getId())) {
+                    map.put(param.getId(), param.getValue());
+                }
             }
         }
         return map;
+    }
+
+    private static void validateCalcParamValue(String value) {
+        if (!CALC_PARAM_VALUE.matcher(StringUtils.defaultString(value)).matches()) {
+            DEException.throwException("Illegal calc param value");
+        }
     }
 
     private static DsTypeDTO getDs(PluginManageApi pluginManage, String type) {

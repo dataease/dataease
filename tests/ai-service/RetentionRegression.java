@@ -191,6 +191,7 @@ public final class RetentionRegression {
         try {
             var mvc = MockMvcBuilders.standaloneSetup(new io.dataease.ai.server.AiAuditServer(audit)).build();
             if (!mvc.perform(get("/ai/audit/retained-audit")).andReturn().getResponse().getContentAsString().contains("private-response")) throw new AssertionError("unexpired administrator audit body remains readable");
+            executionMetadata(audit, mvc, jdbc);
             var session = audit.session(new AuditContext("late-audit"), new AiRuntimeManage.ModelSnapshot(1L,1L,1L,"owned-model"), 1L, null, "owned-resource", 45);
             var exchange = session.begin("MODEL", "late-request", null); exchange.output("late-response"); exchange.finish(true, null); session.end("COMPLETED");
             if (jdbc.queryForObject("select retention_expires_at-finished_at from core_ai_audit_execution where id='late-audit'", Long.class) != java.util.concurrent.TimeUnit.DAYS.toMillis(45)) throw new AssertionError("audit keeps its own configured retention snapshot");
@@ -211,6 +212,52 @@ public final class RetentionRegression {
             recoveredAudits(audit, mvc, jdbc, cleanupClass, cleanup);
         } finally { audit.close(); }
         System.out.println("PASS retention independent audit expiry, atomic child-parent removal, fault retry, scheduled gap repair and late-write retirement");
+    }
+    private static void executionMetadata(AiAuditManage audit, org.springframework.test.web.servlet.MockMvc mvc,
+            org.springframework.jdbc.core.JdbcTemplate jdbc) throws Exception {
+        var json = new ObjectMapper();
+        var model = new AiRuntimeManage.ModelSnapshot(1L, 1L, 1L, "owned-model");
+        var pending = audit.session(new AuditContext("cancel-before-model"), model, 1L, null, "owned-resource");
+        pending.bindConversation("trusted-conversation");
+        pending.bindConversation("different-conversation");
+        var request = new org.springframework.mock.web.MockHttpServletRequest("POST", "/ai/conversations/trusted-conversation/executions");
+        var response = new org.springframework.mock.web.MockHttpServletResponse();
+        var previous = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(new org.springframework.web.context.request.ServletRequestAttributes(request));
+        try {
+            new io.dataease.ai.audit.AiDiagnosticRequest().doFilter(request, response, (req, res) -> pending.acceptRequest());
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(previous);
+        }
+        String requestId = response.getHeader("X-DE-Request-ID");
+        var accepted = json.readTree(mvc.perform(get("/ai/audit/lookup").param("number", requestId)).andReturn().getResponse().getContentAsString());
+        if (!"cancel-before-model".equals(accepted.at("/0/executionId").asText())
+                || !"RUNNING".equals(accepted.at("/0/status").asText()) || accepted.at("/0/startedAt").asText(null) != null
+                || accepted.at("/0/lastSequence").asInt(-1) != 0)
+            throw new AssertionError("The accepted request must resolve before the model is contacted without creating an audit step");
+        pending.end("CANCELLED", "USER_CANCELLED", "upstream_failed");
+        var cancelled = json.readTree(mvc.perform(get("/ai/audit/cancel-before-model/summary")).andReturn().getResponse().getContentAsString());
+        if (!"USER_CANCELLED".equals(cancelled.path("cancellationReason").asText())
+                || cancelled.path("failureCode").asText(null) != null || cancelled.path("startedAt").asText(null) != null
+                || cancelled.has("conversationId") || !"trusted-conversation".equals(jdbc.queryForObject(
+                        "select conversation_id from core_ai_audit_execution where id='cancel-before-model'", String.class)))
+            throw new AssertionError("Cancellation before model dispatch must record only the trusted cause and private conversation binding");
+
+        var active = audit.session(new AuditContext("cancel-during-model"), model, 1L, null, "owned-resource");
+        var exchange = active.begin("MODEL", "synthetic request", null);
+        active.end("CANCELLED", "SESSION_INVALIDATED");
+        jdbc.update("update core_ai_audit_execution set failure_code='forbidden' where id='cancel-during-model'");
+        exchange.finish(false, "cancelled");
+        var invalidated = json.readTree(mvc.perform(get("/ai/audit/cancel-during-model/summary")).andReturn().getResponse().getContentAsString());
+        if (!"SESSION_INVALIDATED".equals(invalidated.path("cancellationReason").asText())
+                || !"forbidden".equals(invalidated.path("failureCode").asText()) || invalidated.path("lastSequence").asInt() != 1)
+            throw new AssertionError("Late model evidence must keep the execution's cancellation and request diagnostics");
+
+        var malformed = audit.session(new AuditContext("unsafe-audit-reason"), model, 1L, null, "owned-resource");
+        malformed.end("FAILED", "SESSION_INVALIDATED", "Unsafe diagnostic text");
+        var failed = json.readTree(mvc.perform(get("/ai/audit/unsafe-audit-reason/summary")).andReturn().getResponse().getContentAsString());
+        if (failed.path("cancellationReason").asText(null) != null || failed.path("failureCode").asText(null) != null)
+            throw new AssertionError("Audit rejects cancellation causes for other statuses and arbitrary failure text");
     }
     private static void recoveredAudits(AiAuditManage audit, org.springframework.test.web.servlet.MockMvc mvc,
             org.springframework.jdbc.core.JdbcTemplate jdbc, Class<?> cleanupClass, Object cleanup) throws Exception {

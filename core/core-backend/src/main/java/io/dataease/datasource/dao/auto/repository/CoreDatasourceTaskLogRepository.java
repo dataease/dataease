@@ -9,6 +9,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 public interface CoreDatasourceTaskLogRepository extends JpaRepository<CoreDatasourceTaskLog, Long>, JpaSpecificationExecutor<CoreDatasourceTaskLog> {
 
+    boolean existsByDsIdAndTableNameAndFileFingerprintAndTaskStatus(Long dsId, String tableName,
+                                                                    String fileFingerprint, String taskStatus);
 
     @Transactional
     default void deleteByStartTimeLessThan(long threshold){

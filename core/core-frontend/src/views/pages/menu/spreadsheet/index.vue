@@ -12,6 +12,8 @@ import icon_searchOutline_outlined from '@/assets/svg/icon_search-outline_outlin
 import dvSortAsc from '@/assets/svg/dv-sort-asc.svg'
 import dvSortDesc from '@/assets/svg/dv-sort-desc.svg'
 import dvFolder from '@/assets/svg/dv-folder.svg'
+import dvCopyDark from '@/assets/svg/dv-copy-dark.svg'
+import { SPREADSHEET_EVENTS } from '@/views/menu/spreadsheet/utils/events'
 import icon_add_outlined from '@/assets/svg/icon_add_outlined.svg'
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import icon_spreadsheet from '@/assets/svg/icon_spreadsheet.svg'
@@ -47,6 +49,7 @@ import type { BusiTreeNode, BusiTreeRequest } from '@/models/tree/TreeNode'
 import {
   deleteResource,
   findById,
+  getSpreadsheetConflictVersion,
   updateStatus,
   SpreadsheetPublishStatus
 } from '@/views/menu/spreadsheet/api'
@@ -142,6 +145,7 @@ const selectedNodeInfo = reactive({
   updater: '',
   updateTime: undefined as number | undefined,
   createBy: '',
+  version: undefined as number | undefined,
   status: SpreadsheetPublishStatus.Unpublished
 })
 
@@ -199,7 +203,8 @@ const getSpreadsheetTree = () => {
   return treeWithAuth(request)
     .then(res => {
       const nodeData = (res?.treeNodes as unknown as BusiTreeNode[]) || []
-      if (nodeData.length && nodeData[0]['id'] === '0' && nodeData[0]['name'] === 'root') {
+      rootManage.value = false
+      if (nodeData.length && String(nodeData[0].id) === '0' && nodeData[0].name === 'root') {
         rootManage.value = nodeData[0]['weight'] >= 7
         state.spreadsheetTree = nodeData[0]['children'] || []
         originResourceTree.value = JSON.parse(JSON.stringify(unref(state.spreadsheetTree)))
@@ -292,6 +297,11 @@ const cancelPublishMenuItem = {
 
 const menuList = [
   {
+    label: t('visualization.copy'),
+    svgName: dvCopyDark,
+    command: 'copy'
+  },
+  {
     label: t('visualization.move_to'),
     svgName: icon_intoItem_outlined,
     command: 'move'
@@ -309,19 +319,28 @@ const menuList = [
   }
 ]
 
-const getMenuList = (data?: SpreadsheetTreeNode) => {
+const getMenuList = (data: SpreadsheetTreeNode, parent?: BusiTreeNode) => {
   const filteredMenu = menuList.filter(item => {
+    if (item.command === 'copy') {
+      const canCreate =
+        String(data.pid ?? 0) === '0' ? rootManage.value : (parent?.weight ?? 0) >= 7
+      return data.leaf && data.weight >= 7 && canCreate
+    }
     if (item.command === 'move') return canOfferMove(data, !appStore.getXpackValid)
     return true
   })
   const status = data ? getSpreadsheetStatus(data) : SpreadsheetPublishStatus.Unpublished
-  const canCancelPublish =
+  const hasPublishedVersion =
     status === SpreadsheetPublishStatus.Published ||
     status === SpreadsheetPublishStatus.SavedUnpublished
-  if (data?.leaf && canCancelPublish) {
+  if (data?.leaf && hasPublishedVersion) {
     return [cancelPublishMenuItem, ...filteredMenu]
   }
-  return filteredMenu
+  // 与仪表板一致，未发布的资源保留复制菜单项并置灰。
+  return filteredMenu.map(item => {
+    if (item.command !== 'copy') return item
+    return { ...item, disabled: true, disabledTip: t('visualization.publish_tips2', [item.label]) }
+  })
 }
 
 const spreadsheetTypeList = computed(() => {
@@ -414,6 +433,7 @@ const loadSpreadsheetPreview = async (id: number, weight?: number) => {
       selectedNodeInfo.createTime = data.createTime
       selectedNodeInfo.updater = data.updater || data.updateBy || ''
       selectedNodeInfo.updateTime = data.updateTime
+      selectedNodeInfo.version = data.version
       selectedNodeInfo.status = data.status ?? SpreadsheetPublishStatus.Unpublished
       if (selectedNodeInfo.status === SpreadsheetPublishStatus.Unpublished) {
         favoriteLoading.value = false
@@ -479,18 +499,18 @@ const createNewSpreadsheet = async (data?: BusiTreeNode, draft?: ExcelImportDraf
 const createFromExcel = (sheets: ImportedSheet[], name: string) =>
   createNewSpreadsheet(excelImportFolder.value, { name, sheets })
 
-const handleEdit = (id: number) => {
+const handleEdit = (id: string | number, opt: 'edit' | 'copy' = 'edit') => {
   if (isEmbedded.value) {
     embeddedStore.clearState()
     embeddedStore.setResourceId(String(id))
-    embeddedStore.setOpt('edit')
+    embeddedStore.setOpt(opt)
     emitter.emit('changeCurrentComponent', 'SpreadsheetEditor')
     return
   }
   const openType = wsCache.get('open-backend') === '1' ? '_self' : '_blank'
   const routeObj = {
     path: '/spreadsheet-editor',
-    query: { id, opt: 'edit' }
+    query: opt === 'copy' ? { sourceId: id, opt } : { id, opt }
   }
   if (openType === '_self') {
     router.push(routeObj)
@@ -555,6 +575,7 @@ const resetPreview = async () => {
   selectedNodeInfo.updater = ''
   selectedNodeInfo.updateTime = undefined
   selectedNodeInfo.createBy = ''
+  selectedNodeInfo.version = undefined
   selectedNodeInfo.status = SpreadsheetPublishStatus.Unpublished
   favorited.value = false
   favoriteLoading.value = false
@@ -611,26 +632,41 @@ const toggleFavorite = async () => {
 }
 
 const operation = async (cmd: string, data: SpreadsheetTreeNode, nodeType: 'folder' | 'sheet') => {
+  if (cmd === 'copy') {
+    handleEdit(data.id, 'copy')
+    return
+  }
   if (cmd === 'move') {
     moveDialog.value?.open('spreadsheet', data, originResourceTree.value)
     return
   }
   if (cmd === 'cancelPublish') {
     try {
-      await ElMessageBox.confirm(t('commons.prompt'), {
-        tip: t('spreadsheet.cancel_publish_confirm'),
-        confirmButtonText: t('commons.confirm'),
-        cancelButtonText: t('commons.cancel'),
-        type: 'warning',
-        autofocus: false,
-        showClose: false
-      })
-    } catch {
-      return
-    }
-    try {
+      // 权限树不携带工作簿版本，未预览的节点在弹出确认框前读取。
+      const sheet = isSameResource(data.id, selectedNodeInfo.id)
+        ? selectedNodeInfo
+        : await findById(data.id)
+      const expectedVersion = sheet?.version
+      if (expectedVersion == null || sheet.status === SpreadsheetPublishStatus.Unpublished) {
+        ElMessage.warning(t('spreadsheet.operation_version_conflict'))
+        await getSpreadsheetTree()
+        return
+      }
+      try {
+        await ElMessageBox.confirm(t('commons.prompt'), {
+          tip: t('spreadsheet.cancel_publish_confirm'),
+          confirmButtonText: t('commons.confirm'),
+          cancelButtonText: t('commons.cancel'),
+          type: 'warning',
+          autofocus: false,
+          showClose: false
+        })
+      } catch {
+        return
+      }
       const result = await updateStatus({
         id: data.id,
+        expectedVersion,
         status: SpreadsheetPublishStatus.Unpublished
       })
       data.status = result.status
@@ -641,6 +677,10 @@ const operation = async (cmd: string, data: SpreadsheetTreeNode, nodeType: 'fold
       await getSpreadsheetTree()
       ElMessage.success(t('spreadsheet.cancel_publish_success'))
     } catch (error) {
+      if (getSpreadsheetConflictVersion(error) !== undefined) {
+        ElMessage.warning(t('spreadsheet.operation_version_conflict'))
+        return
+      }
       console.error(error)
       presentError(error, t('spreadsheet.cancel_publish_error'))
     }
@@ -747,11 +787,19 @@ onBeforeMount(async () => {
   await openRouteSpreadsheet()
 })
 
+const refreshAfterCopy = (event: MessageEvent) => {
+  if (event.origin === window.location.origin && event.data === SPREADSHEET_EVENTS.COPY_SAVED) {
+    void getSpreadsheetTree()
+  }
+}
+
 onMounted(() => {
+  window.addEventListener('message', refreshAfterCopy)
   document.addEventListener('fullscreenchange', handleFullscreenChange)
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('message', refreshAfterCopy)
   excelImportVisible.value = false
   document.removeEventListener('fullscreenchange', handleFullscreenChange)
   clearTimeout(requestId)
@@ -980,7 +1028,7 @@ onBeforeUnmount(() => {
                   </el-icon>
                   <handle-more
                     @handle-command="cmd => operation(cmd, data, data.leaf ? 'sheet' : 'folder')"
-                    :menu-list="getMenuList(data)"
+                    :menu-list="getMenuList(data, node.parent?.data)"
                   ></handle-more>
                 </div>
               </span>

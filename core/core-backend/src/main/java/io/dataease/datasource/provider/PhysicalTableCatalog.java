@@ -15,6 +15,7 @@ public final class PhysicalTableCatalog {
     private final Map<String, String> labels;
     private final Function<String, List<TableField>> reader;
     private final String namespace;
+    private final Set<String> duplicateNames;
     private static final String PART = "(?:[\\p{L}\\p{N}_$]+|\"(?:[^\"]|\"\")*+\"|`(?:[^`]|``)*+`|\\[(?:[^\\]]|\\]\\])*+\\])";
     private static final Pattern REFERENCE = Pattern.compile("(?:(" + PART + ")\\s*\\.\\s*)?(" + PART + ")");
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -27,14 +28,38 @@ public final class PhysicalTableCatalog {
     public PhysicalTableCatalog(String namespace, List<DatasetTableDTO> tables, Function<String, List<TableField>> reader) {
         this.namespace = namespace;
         var names = new LinkedHashMap<String, String>();
+        var duplicates = new HashSet<String>();
         for (var table : tables) {
-            if (table.getTableName() != null) names.putIfAbsent(table.getTableName(), Objects.toString(table.getName(), ""));
+            String name = table.getTableName();
+            if (name != null && names.putIfAbsent(name, Objects.toString(table.getName(), "")) != null) duplicates.add(name);
         }
         labels = Collections.unmodifiableMap(names);
+        duplicateNames = Set.copyOf(duplicates);
         this.reader = reader;
     }
 
     public Map<String, String> labels() { return labels; }
+    public String namespace() { return namespace; }
+
+    public boolean systemNamespace() {
+        if (namespace == null) return false;
+        String key = namespace.toLowerCase(Locale.ROOT);
+        return Set.of("information_schema", "pg_catalog", "performance_schema", "mysql", "sys", "system",
+                "sysibm", "syscat", "sysstat", "dbms_metadata").contains(key) || key.startsWith("pg_toast");
+    }
+
+    /** Interpret just the syntax, without making an assertion about whether the name exists. */
+    public static String referenceName(String reference) {
+        if (reference == null || reference.length() > 1024) return null;
+        var match = REFERENCE.matcher(reference.strip());
+        return match.matches() ? unquote(match.group(2)) : null;
+    }
+
+    /** Some catalogues cannot distinguish identically labelled objects, even with exact spelling. */
+    public boolean ambiguous(String name, boolean ignoreCase) {
+        return duplicateNames.contains(name) || ignoreCase
+                && labels.keySet().stream().anyMatch(other -> !name.equals(other) && name.equalsIgnoreCase(other));
+    }
 
     public static String configuredNamespace(String type, String configuration) {
         if (configuration == null || DatasourceConfiguration.usesDeEngine(type)) return null;
@@ -57,12 +82,12 @@ public final class PhysicalTableCatalog {
 
     /** A qualified reference must name this catalog's configured namespace, including its case. */
     public String resolveTable(String reference) {
-        if (labels.containsKey(reference)) return reference;
+        if (labels.containsKey(reference)) return duplicateNames.contains(reference) ? null : reference;
         if (reference == null || reference.length() > 1024) return null;
         var match = REFERENCE.matcher(reference.strip());
         if (!match.matches() || match.group(1) != null && !unquote(match.group(1)).equals(namespace)) return null;
         String table = unquote(match.group(2));
-        return labels.containsKey(table) ? table : null;
+        return labels.containsKey(table) && !duplicateNames.contains(table) ? table : null;
     }
 
     private static String unquote(String name) {
@@ -73,7 +98,7 @@ public final class PhysicalTableCatalog {
     }
 
     public List<TableField> fields(String name) {
-        if (!labels.containsKey(name)) throw new IllegalArgumentException("Table is outside this datasource catalog");
+        if (!labels.containsKey(name) || duplicateNames.contains(name)) throw new IllegalArgumentException("Table is outside this datasource catalog");
         return reader.apply(name);
     }
 }

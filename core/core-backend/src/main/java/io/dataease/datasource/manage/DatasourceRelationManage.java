@@ -73,6 +73,16 @@ public class DatasourceRelationManage {
         var datasource = access.lock(datasourceId);
         boolean create = relation.id() == null;
         var row = create ? new CoreDatasourceRelation() : relation(datasourceId, relation.id());
+        if (confirmed) {
+            var relationKey = key(relation);
+            boolean duplicate = repository.findWithConditions(datasourceId).stream()
+                    .filter(existing -> !Objects.equals(existing.getId(), relation.id()))
+                    .map(this::relationView)
+                    .anyMatch(existing -> relationKey.equals(key(existing)));
+            if (duplicate) {
+                DEException.throwException(Translator.get("i18n_datasource_metadata_duplicate_relation"));
+            }
+        }
         if (create) {
             row.setId(IDUtils.snowID());
             row.setCreateBy(Objects.toString(V3UserUtil.getUid(), null));

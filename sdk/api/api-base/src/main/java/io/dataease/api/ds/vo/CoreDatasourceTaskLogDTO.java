@@ -66,4 +66,19 @@ public class CoreDatasourceTaskLogDTO implements Serializable {
 
     private String triggerType;
 
+    /**
+     * 新增行数（Excel 追加）
+     */
+    private Integer insertedRows;
+
+    /**
+     * 更新行数（Excel 追加，主键冲突时更新）
+     */
+    private Integer updatedRows;
+
+    /**
+     * 跳过行数（Excel 追加）
+     */
+    private Integer skippedRows;
+
 }
