@@ -157,6 +157,12 @@ public class DatasetDataManage {
                 s = provider.replaceComment(s);
                 SqlVariableHandleResult sqlResult = new SqlparserUtils().handleVariableDefaultValueWithPreparedParams(s, datasetTableDTO.getSqlVariableDetails(), true, false, null, datasourceRequest.getIsCross(), datasourceRequest.getDsList(), pluginManage, getUserEntity());
                 String originSql = sqlResult.getSql();
+                try {
+                    SqlUtil.checkSql(originSql);
+                } catch (Exception e) {
+                    LogUtil.error(e);
+                    DEException.throwException(Translator.get("i18n_sql_invalid"));
+                }
                 datasourceRequest.setTableFieldWithValues(sqlResult.getTableFieldWithValues());
                 // add sql table schema
 
