@@ -1078,6 +1078,7 @@ public class DatasourceServer implements DatasourceApi {
         if (remoteExcelRequest == null || StringUtils.isBlank(remoteExcelRequest.getUrl())) {
             throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
+        checkLoadRemoteFilePermission(remoteExcelRequest.getDatasourceId());
         try {
             remoteExcelRequest.setUserName(new String(Base64.getDecoder().decode(
                     java.util.Objects.toString(remoteExcelRequest.getUserName(), "")), java.nio.charset.StandardCharsets.UTF_8));
@@ -1107,6 +1108,28 @@ public class DatasourceServer implements DatasourceApi {
             }
         }
         return excelFileData;
+    }
+
+    private void checkLoadRemoteFilePermission(Long datasourceId) {
+        if (V3UserUtil.getUid() == null || V3UserUtil.getLink() != null) {
+            throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
+        }
+        if (datasourceId == null || datasourceId <= 0) {
+            // 新建远程 Excel 的加载请求：要求数据源菜单管理权限，避免任意登录用户触发外连。
+            InteractiveAuthApi authApi = CommonBeanFactory.getBean(InteractiveAuthApi.class);
+            if (authApi != null) {
+                authApi.checkMenu(new BusiPerCheckDTO(AuthResourceEnum.DATASOURCE.getMenuId(),
+                        BusiResourceEnum.MENU, AuthEnum.MANAGE));
+            } else if (!corePermissionManage.checkAuth(
+                    new BusiPerCheckDTO(AuthResourceEnum.DATASOURCE.getMenuId(), BusiResourceEnum.MENU, AuthEnum.MANAGE))) {
+                throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
+            }
+            return;
+        }
+        if (!corePermissionManage.checkAuth(
+                new BusiPerCheckDTO(datasourceId, BusiResourceEnum.DATASOURCE, AuthEnum.MANAGE))) {
+            throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
+        }
     }
 
 
