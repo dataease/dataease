@@ -1,7 +1,6 @@
 import { useI18n } from '@/hooks/web/useI18n'
 import {
   inspectionColorKey as colorKey,
-  inspectionContrastColor,
   type StyleChoices as Choices,
   type InspectionStyleField as Field,
   type StyleKind as Kind
@@ -131,6 +130,10 @@ interface Sample {
 }
 
 function displaySample(sample: Sample, t: ReturnType<typeof useI18n>['t']) {
+  if (sample.legend)
+    return [sample.legend.hPosition, sample.legend.vPosition]
+      .map(position => t('chart.text_pos_' + position))
+      .join(' · ')
   return sample.choices ? t(sample.key) : displayValue(sample.key, sample.kind, t)
 }
 
@@ -166,11 +169,16 @@ function peerStyleRepair(
       ]
     }
   }
-  let raw = expected === reference.key ? reference.raw : expected
-  if (current.kind === 'color' && expected !== reference.key && expected.endsWith('ff')) {
-    // Native renderers which apply their own opacity expect an opaque six-digit color.
-    raw = expected.slice(0, 7)
+  if (current.legend && reference.legend) {
+    return {
+      path,
+      value: reference.legend.hPosition,
+      ...(current.legend.vPosition !== reference.legend.vPosition && {
+        alsoSet: { path: [...base, 'vPosition'], value: reference.legend.vPosition }
+      })
+    }
   }
+  let raw = reference.raw
   if (
     current.tooltipPartner &&
     reference.tooltipPartner &&
@@ -198,30 +206,12 @@ function peerStyleRepair(
   if (current.choices && current.choices[String(raw)] !== expected) {
     const match = Object.keys(current.choices).find(value => current.choices[value] === expected)
     if (match !== undefined) raw = match
-    else if (current.legend && reference.legend) {
-      // A native legend may be centred along one axis only. Move its other axis
-      // to the reference edge in the same preview, as the native selector does.
-      const horizontal = path.at(-1) === 'hPosition'
-      const other = horizontal ? 'vPosition' : 'hPosition'
-      return {
-        path,
-        value: raw,
-        alsoSet: { path: [...base, other], value: reference.legend[other] },
-        details: [
-          {
-            label: t(horizontal ? 'chart.text_v_position' : 'chart.text_h_position'),
-            before: t('chart.text_pos_' + current.legend[other]),
-            after: t('chart.text_pos_' + reference.legend[other])
-          }
-        ]
-      }
-    }
   }
   if (current.tableColor && tableColorKey(raw, current.tableColor) !== expected) {
     if (current.tableColor.allowsExplicitAlpha) return { path, value: expected }
     // S2 text always gets its alpha from the shared table opacity. Make that
     // wider change explicit so the author can see it before choosing this fix.
-    const alpha = expected === reference.key ? reference.tableColor.alpha : 100
+    const alpha = reference.tableColor.alpha
     return {
       path,
       value: expected.slice(0, 7),
@@ -314,7 +304,12 @@ function styleSamples(
           field === 'tableBorderColor')
           ? tableColorOptions(field)
           : undefined
-      const key = tableColor ? tableColorKey(raw, tableColor) : comparable(raw, kind, choices)
+      const legend = kind === 'legendPosition' ? view?.customStyle?.legend : undefined
+      const key = legend
+        ? legend.hPosition + '/' + legend.vPosition
+        : tableColor
+        ? tableColorKey(raw, tableColor)
+        : comparable(raw, kind, choices)
       if (key === undefined) continue
       const property = [scope, ...parts, field].join('.')
       let compareIn = comparisonKey || property
@@ -363,10 +358,7 @@ function styleSamples(
         ...(kind === 'palette' && {
           palette: { colors: raw as string[], scheme: object.colorScheme || 'default' }
         }),
-        ...(path === 'customStyle.legend' &&
-          (field === 'vPosition' || field === 'hPosition') && {
-            legend: { hPosition: object.hPosition, vPosition: object.vPosition }
-          }),
+        ...(legend && { legend: { hPosition: legend.hPosition, vPosition: legend.vPosition } }),
         choices,
         backdrop,
         backdropSharesAlpha,
@@ -395,6 +387,17 @@ function styleSamples(
   return samples
 }
 
+function majority(samples: Sample[], key: (sample: Sample) => string, total = samples.length) {
+  const buckets = new Map<string, Sample[]>()
+  for (const sample of samples) {
+    const value = key(sample)
+    const group = buckets.get(value)
+    if (group) group.push(sample)
+    else buckets.set(value, [sample])
+  }
+  return [...buckets.values()].find(group => group.length > total / 2)
+}
+
 /** Only properties with the same native visual role vote together within one container. */
 export function inspectPeerStyle(
   canvas: NativeCanvasSnapshot,
@@ -402,7 +405,7 @@ export function inspectPeerStyle(
   locations = inspectableComponents(canvas, type)
 ): PeerFinding[] {
   const { t } = useI18n()
-  const properties = new Map<string, Sample[]>()
+  const properties = new Map<string, Map<string, Sample | null>>()
   const transparent = new Set<InspectionLocation['item']>()
   for (const location of locations) {
     const { item } = location
@@ -415,90 +418,56 @@ export function inspectPeerStyle(
     }
     for (const sample of styleSamples(canvas, type, location)) {
       const key = JSON.stringify([location.canvasId, sample.kind, sample.compareIn])
-      const peers = properties.get(key)
-      if (peers) peers.push(sample)
-      else properties.set(key, [sample])
+      if (!properties.has(key)) properties.set(key, new Map())
+      const voters = properties.get(key)!
+      const id = String(item.id)
+      const previous = voters.get(id)
+      if (previous === undefined) voters.set(id, sample)
+      // A component with multiple independently editable controls for this role cannot
+      // establish a single value. Repeated registrations of the same control still vote once.
+      else if (previous && (previous.property !== sample.property || previous.key !== sample.key))
+        voters.set(id, null)
     }
   }
 
   const findings = new Map<InspectionLocation, PeerDifference[]>()
-  for (const peers of properties.values()) {
-    if (peers.length < 2) continue
-    const values = new Map<string, Sample[]>()
-    for (const peer of peers) {
-      const matching = values.get(peer.key)
-      if (matching) matching.push(peer)
-      else values.set(peer.key, [peer])
-    }
-    if (values.size < 2) continue
-    const ranked = [...values.values()].sort((a, b) => b.length - a.length)
-    let reference = ranked[0]
-    let expected = reference[0].key
-    if (peers[0].kind === 'fontSize') {
-      reference = ranked.find(group => Number(group[0].key) >= 12) || reference
-      expected = String(Math.max(12, Number(reference[0].key)))
-    } else if (peers[0].kind === 'color') {
-      const surfaces = new Set(peers.map(peer => peer.backdrop).filter(Boolean))
-      const visible = ranked.find(group =>
-        peers.every(peer => !matchesBackdrop(peer, group[0].key))
-      )
-      if (visible) {
-        reference = visible
-        expected = reference[0].key
-      } else {
-        // Tooltip foreground and fill have a pair of editable native controls. Prefer
-        // an actual readable pair, so selecting both corrections yields the same pair.
-        const pairs = new Map<string, Sample[]>()
-        if (peers.every(peer => peer.tooltipPartner))
-          for (const peer of peers) {
-            if (peer.key === peer.backdrop) continue
-            const pair = peer.key + '|' + peer.backdrop
-            if (!pairs.has(pair)) pairs.set(pair, [])
-            pairs.get(pair)!.push(peer)
-          }
-        const pair = [...pairs.values()].sort((a, b) => b.length - a.length)[0]
-        if (pair) {
-          reference = pair
-          expected = pair[0].key
-        } else expected = inspectionContrastColor([...surfaces])
+  for (const voters of properties.values()) {
+    const peers = [...voters.values()].filter((entry): entry is Sample => entry !== null)
+    if (peers.length < 3) continue
+    const reference = majority(peers, sample => sample.key)
+    if (!reference || reference.length === peers.length) continue
+    const expected = reference[0].key
+    if (reference[0].kind === 'fontSize' && Number(expected) < 12) continue
+    const referenceIds = reference.map(sample => String(sample.location.item.id))
+    for (const current of peers) {
+      if (current.key === expected) continue
+      let source = reference.find(sample => sample.backdrop === current.backdrop) || reference[0]
+      if (current.kind === 'color' && matchesBackdrop(current, expected)) {
+        if (!current.tooltipPartner) continue
+        // Copy a second tooltip control only when the full readable pair also has a majority.
+        const pair = majority(reference, sample => sample.backdrop || '', peers.length)
+        if (!pair?.[0].backdrop || pair[0].backdrop === expected || !pair[0].tooltipPartner)
+          continue
+        source = pair[0]
       }
-    }
-    const hasMajority = expected === reference[0].key && reference.length > peers.length / 2
-    for (const group of ranked) {
-      if (group[0].key === expected) continue
-      const other = group === reference ? ranked[1] : reference
-      for (const current of group) {
-        const sameSurface = other.filter(sample => sample.backdrop === current.backdrop)
-        const refs = sameSurface.length ? sameSurface : other
-        const source = refs[0]
-        const newStandard = expected !== source.key
-        const difference: PeerDifference = {
-          property: current.property,
-          scope: current.scope,
-          style: {
-            role: current.compareIn,
-            expected,
-            ...(newStandard && { reference: source.key })
-          },
-          ...(current.kind === 'fontSize' && { fontSize: true }),
-          label: current.labels.map(k => t(k)).join(' · '),
-          before: displaySample(current, t),
-          after: displaySample(source, t),
-          ...(newStandard && {
-            previewAfter: displayValue(expected, current.kind, t),
-            ...(current.kind === 'color' && { previewColors: [expected] })
-          }),
-          ...((current.kind === 'color' || current.kind === 'palette') && {
-            swatches: { before: current.key.split(', '), after: source.key.split(', ') }
-          }),
-          referenceIds: refs.map(sample => String(sample.location.item.id)),
-          ...peerStyleRepair(current, source, expected, t),
-          ...((!hasMajority || refs.length < 2 || !sameSurface.length) && { comparisonOnly: true })
-        }
-        const differences = findings.get(current.location)
-        if (differences) differences.push(difference)
-        else findings.set(current.location, [difference])
+      if (current.choices && !Object.values(current.choices).includes(expected)) continue
+      const difference: PeerDifference = {
+        property: current.property,
+        scope: current.scope,
+        style: { role: current.compareIn, expected, sampleCount: peers.length },
+        ...(current.kind === 'fontSize' && { fontSize: true }),
+        label: current.labels.map(k => t(k)).join(' · '),
+        before: displaySample(current, t),
+        after: displaySample(source, t),
+        ...((current.kind === 'color' || current.kind === 'palette') && {
+          swatches: { before: current.key.split(', '), after: expected.split(', ') }
+        }),
+        referenceIds,
+        ...peerStyleRepair(current, source, expected, t)
       }
+      const differences = findings.get(current.location)
+      if (differences) differences.push(difference)
+      else findings.set(current.location, [difference])
     }
   }
   return [...findings].map(([target, differences]) => ({ target, differences }))
@@ -520,7 +489,7 @@ export function selectedStylesMatch(
   }
   return selected.every(({ id, peer }) => {
     if (!peer?.style) return true
-    const { role, expected, reference } = peer.style
+    const { role, expected } = peer.style
     return (
       samples(id).some(
         s =>
@@ -530,7 +499,7 @@ export function selectedStylesMatch(
           (s.kind !== 'color' || !matchesBackdrop(s, s.key))
       ) &&
       peer.referenceIds.every(ref =>
-        samples(ref).some(s => s.compareIn === role && (s.key === expected || s.key === reference))
+        samples(ref).some(s => s.compareIn === role && s.key === expected)
       )
     )
   })

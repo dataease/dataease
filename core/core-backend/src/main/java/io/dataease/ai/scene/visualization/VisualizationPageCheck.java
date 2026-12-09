@@ -139,7 +139,9 @@ final class VisualizationPageCheck {
         var layoutSuggestions = layout.suggestions(model.path("layoutSuggestions"), focus);
         var suggestedTargets = layout.suggestedTargets(layoutSuggestions);
         var seen = new HashSet<List<String>>();
-        boolean summaryGrounded = true;
+        var offeredLayouts = model.path("layoutSuggestions");
+        boolean summaryGrounded = !modelFirst || offeredLayouts.isMissingNode() ||
+                offeredLayouts.isArray() && offeredLayouts.size() == (layoutSuggestions == null ? 0 : layoutSuggestions.size());
         for (var row : rows) {
             require(row.isObject() && only(row, Set.of("componentId", "basis", "reason", "impact", "action", "suggestedTitle")),
                     "阅读建议使用 componentId、basis、reason、impact、action；改写可编辑标题时另提供 suggestedTitle。");
@@ -172,8 +174,15 @@ final class VisualizationPageCheck {
                     "basis 必须是该组件在本轮范围内已有的依据；同一组件和依据最多返回一条建议。");
             if (!"layoutGeometry".equals(basis) || !suggestedTargets.contains(id)) suggestions.add(suggestion);
         }
-        String summary = prose(model, "summary", 1000);
-        return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(), summaryGrounded ? List.of(summary) : List.of(), null,
+        var summary = model.path("summary");
+        boolean hasVerifiedResult = !suggestions.isEmpty() || layoutSuggestions != null && !layoutSuggestions.isEmpty();
+        boolean summaryAbsent = summary.isMissingNode() || summary.isNull() || summary.isTextual() && summary.textValue().isBlank();
+        List<String> advice = List.of();
+        if (!(modelFirst && hasVerifiedResult && summaryAbsent)) {
+            String text = prose(model, "summary", 1000);
+            if (summaryGrounded) advice = List.of(text);
+        }
+        return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(), advice, null,
                 null, null, null, null, null, null, List.copyOf(suggestions), focus, layoutSuggestions,
                 layout.verifiedGridCandidateIds(focus), layout.verifiedLayoutComponentIds(focus));
     }

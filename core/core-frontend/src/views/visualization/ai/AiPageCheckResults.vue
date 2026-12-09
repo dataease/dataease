@@ -56,6 +56,7 @@ function toggle(issue: Issue, event: Event) {
   emit('toggle', issue)
 }
 function findingTitle(issue: Issue) {
+  if (issue.layout?.candidate.kind === 'modelGrid') return t('review.dashboard_layout_plan')
   return t(
     issue.layout?.candidate.kind === 'fillGrid'
       ? 'review.grid_coverage'
@@ -64,7 +65,7 @@ function findingTitle(issue: Issue) {
 }
 function fixLabel(issue: Issue) {
   const peer = issue.peer
-  if (!peer?.comparisonOnly || peer.style?.reference) return t('review.adopt')
+  if (!peer?.comparisonOnly) return t('review.adopt')
   return t(peer.unit ? 'review.match_axis_unit' : 'review.match_style', {
     property: peer.label,
     target: props.titles[issue.id] || issue.title,
@@ -208,10 +209,6 @@ const unchecked = computed(() => props.issues.filter(i => i.kind === 'unchecked'
           <dd><InspectionColorSwatches :colors="issue.peer.swatches.before" /></dd>
           <dt>{{ t('review.reference_color') }}</dt>
           <dd><InspectionColorSwatches :colors="issue.peer.swatches.after" /></dd>
-          <template v-if="issue.peer.previewColors">
-            <dt>{{ t('review.suggested_palette') }}</dt>
-            <dd><InspectionColorSwatches :colors="issue.peer.previewColors" /></dd>
-          </template>
         </dl>
         <p v-else>
           {{
@@ -221,7 +218,7 @@ const unchecked = computed(() => props.issues.filter(i => i.kind === 'unchecked'
             })
           }}
         </p>
-        <p v-if="issue.peer.previewAfter && !issue.peer.previewColors">
+        <p v-if="issue.peer.previewAfter">
           {{ t('review.suggested_value', { value: issue.peer.previewAfter }) }}
         </p>
         <div v-for="detail in issue.peer.details" :key="detail.label">
@@ -231,6 +228,14 @@ const unchecked = computed(() => props.issues.filter(i => i.kind === 'unchecked'
           </template>
           <template v-else>{{ detail.label }} · {{ detail.before }} → {{ detail.after }}</template>
         </div>
+        <p v-if="issue.peer.style">
+          {{
+            t('review.peer_majority', {
+              total: issue.peer.style.sampleCount,
+              count: issue.peer.referenceIds.length
+            })
+          }}
+        </p>
         <div class="links">
           <span>{{ t('review.references') }}</span>
           <button

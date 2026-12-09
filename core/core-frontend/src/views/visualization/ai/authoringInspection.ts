@@ -28,6 +28,7 @@ import { inspectAxisUnits } from './inspectionAxisUnits'
 import {
   applyInspectionLayout,
   buildInspectionLayout,
+  modelGridCandidates,
   validInspectionLayout
 } from './inspectionLayoutReview'
 import { inspectPeerStyle, selectedStylesMatch } from './inspectionPeerStyle'
@@ -552,7 +553,7 @@ export function modelLayoutIssues(
   const candidates = Array.from(new Set([...verified, ...proposed.keys()]))
     .map(key => review.candidates.find(c => c.id === key))
     .filter((candidate): candidate is NonNullable<typeof candidate> => !!candidate)
-  return layoutIssues(canvas, type, review.layers, candidates, proposed)
+  return layoutIssues(canvas, type, review.layers, candidates, proposed).slice(0, 8)
 }
 
 /** Run after the model responds, and again against the current draft when applying. */
@@ -588,7 +589,9 @@ export function reviewedLayoutIssues(
       .filter(note => note.basis === 'layoutGeometry')
       .map(note => note.componentId)
   )
-  if (!observed.size && !(includeGridChecks && type === 'dashboard')) return []
+  const suggestions = type === 'dashboard' ? plan.layoutSuggestions || [] : []
+  if (!suggestions.length && !observed.size && !(includeGridChecks && type === 'dashboard'))
+    return []
   const authorized = new Set(plan.verifiedLayoutComponentIds)
   const inputLayers = requestLayout.layers.filter(layer =>
     layer.items.every(rect => authorized.has(rect.id))
@@ -598,10 +601,13 @@ export function reviewedLayoutIssues(
     canvas,
     type,
     allowed,
-    includeGridChecks ? undefined : observed
+    includeGridChecks ? undefined : observed,
+    true
   )
-  const stableLayers = review.layers.filter(layer =>
-    inputLayers.some(input => isEqual(input, layer))
+  // Viewport rows and writable IDs describe how the model may use an input layer.
+  // Current geometry is measured independently and must still match that exact layer.
+  const stableLayers = inputLayers.filter(({ unit, width, height, items }) =>
+    review.layers.some(layer => isEqual(layer, { unit, width, height, items }))
   )
   const stableIds = new Set(stableLayers.flatMap(layer => layer.items.map(rect => rect.id)))
   const candidates = review.candidates.filter(candidate => {
@@ -620,7 +626,19 @@ export function reviewedLayoutIssues(
     }
     return candidate.placements.every(rect => observed.has(rect.id))
   })
-  return layoutIssues(canvas, type, stableLayers, candidates)
+  const proposed = modelGridCandidates(canvas, stableLayers, suggestions)
+  const model = layoutIssues(
+    canvas,
+    type,
+    stableLayers,
+    proposed,
+    new Map(suggestions.map(s => [s.candidateId, s]))
+  )
+  const local = layoutIssues(canvas, type, stableLayers, candidates)
+  return [...model, ...local.filter(issue => !model.some(m => alternativeLayouts(m, issue)))].slice(
+    0,
+    8
+  )
 }
 
 function layoutIssues(
@@ -639,7 +657,6 @@ function layoutIssues(
   )
   const issues: Issue[] = []
   for (const candidate of candidates) {
-    if (issues.length === 8) break
     if (!candidate.placements.length) continue
     const suggestion = proposed?.get(candidate.id)
     const id = candidate.placements[0].id
@@ -729,21 +746,13 @@ export function fixSelectedIssues(
     if (
       peers.some(other => {
         if (other === issue || other.peer!.scope !== peer.scope) return false
-        const otherStyle = other.peer!.style
-        const converge =
-          peer.style &&
-          otherStyle &&
-          peer.style.role === otherStyle.role &&
-          peer.style.expected === otherStyle.expected &&
-          (peer.style.reference || otherStyle.reference)
         const otherPath = other.peer!.path
         const overlap = peer.path
           .slice(0, Math.min(peer.path.length, otherPath.length))
           .every((key, index) => key === otherPath[index])
         return (
           (issue.id === other.id && overlap) ||
-          (!converge &&
-            peer.referenceIds.includes(other.id) &&
+          (peer.referenceIds.includes(other.id) &&
             (peer.property === other.peer!.property || overlap))
         )
       }) ||
@@ -872,9 +881,7 @@ export function inspectionFixDiff(
         label,
         before,
         after: previewAfter ?? after,
-        ...(swatches && {
-          swatches: { before: swatches.before, after: issue.peer.previewColors ?? swatches.after }
-        })
+        ...(swatches && { swatches })
       },
       ...(issue.peer.details || [])
     ]

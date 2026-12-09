@@ -19,10 +19,9 @@ export interface PeerDifference extends InspectionDifferenceRow {
   scope: 'view' | 'component'
   path: string[]
   value: string | number | boolean | string[] | Partial<BaseFormatter>
-  style?: { role: string; expected: string; reference?: string }
+  style?: { role: string; expected: string; sampleCount: number }
   alsoSet?: { path: string[]; value: string | number | boolean }
   previewAfter?: string
-  previewColors?: string[]
   details?: InspectionDifferenceRow[]
   comparisonOnly?: boolean
   unit?: boolean

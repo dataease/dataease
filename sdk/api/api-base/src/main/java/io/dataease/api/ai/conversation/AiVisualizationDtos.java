@@ -130,7 +130,12 @@ public final class AiVisualizationDtos {
 
     /** Zero-based rectangles in a single layer, in dashboard cells or screen pixels. */
     public record CheckRect(String id, double x, double y, double w, double h) { }
-    public record CheckLayer(double width, double height, List<CheckRect> items, @JsonInclude(JsonInclude.Include.NON_NULL) String unit) {
+    public record CheckLayer(double width, double height, List<CheckRect> items, @JsonInclude(JsonInclude.Include.NON_NULL) String unit,
+                             @JsonInclude(JsonInclude.Include.NON_NULL) List<String> writableIds,
+                             @JsonInclude(JsonInclude.Include.NON_NULL) Integer viewportRows) {
+        public CheckLayer(double width, double height, List<CheckRect> items, String unit) {
+            this(width, height, items, unit, null, null);
+        }
         public CheckLayer(double width, double height, List<CheckRect> items) { this(width, height, items, null); }
     }
     public record LayoutCandidate(String id, String kind, List<String> references, List<CheckRect> placements) { }
@@ -138,7 +143,13 @@ public final class AiVisualizationDtos {
                               @JsonInclude(JsonInclude.Include.NON_NULL) Boolean modelFirst) {
         public CheckLayout(List<CheckLayer> layers, List<LayoutCandidate> candidates) { this(layers, candidates, null); }
     }
-    public record LayoutSuggestion(String candidateId, String reason, String impact) { }
+    public record LayoutSuggestion(String candidateId, String reason, String impact,
+                                   @JsonInclude(JsonInclude.Include.NON_NULL) List<String> references,
+                                   @JsonInclude(JsonInclude.Include.NON_NULL) List<CheckRect> placements) {
+        public LayoutSuggestion(String candidateId, String reason, String impact) {
+            this(candidateId, reason, impact, null, null);
+        }
+    }
 
     public record Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
                        List<String> questions, List<String> advice, Integer fontSize,

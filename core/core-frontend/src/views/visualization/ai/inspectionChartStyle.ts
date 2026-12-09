@@ -63,12 +63,21 @@ export function inspectionChartStyles(
       }
       if (legend.vPosition !== 'center') horizontal.center = 'chart.text_pos_center'
       if (legend.hPosition !== 'center') vertical.center = 'chart.text_pos_center'
-      const fields: Field[] = [
-        fontSize,
-        fontColor,
-        ['hPosition', 'chart.text_h_position', 'choice', undefined, undefined, horizontal],
-        ['vPosition', 'chart.text_v_position', 'choice', undefined, undefined, vertical]
-      ]
+      const fields: Field[] = [fontSize, fontColor]
+      const controls = definition.propertyInner['legend-selector']
+      if (controls?.includes('hPosition') && controls.includes('vPosition')) {
+        // The native selector excludes centre/centre. One vote represents an actual position.
+        if (
+          Object.hasOwn(horizontal, legend.hPosition) &&
+          Object.hasOwn(vertical, legend.vPosition)
+        )
+          fields.push(['hPosition', 'chart.text_position', 'legendPosition'])
+      } else {
+        fields.push(
+          ['hPosition', 'chart.text_h_position', 'choice', undefined, undefined, horizontal],
+          ['vPosition', 'chart.text_v_position', 'choice', undefined, undefined, vertical]
+        )
+      }
       if (definition.legendCapabilities?.orient)
         fields.push([
           'orient',

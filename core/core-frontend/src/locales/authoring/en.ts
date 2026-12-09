@@ -61,6 +61,7 @@ export default {
       'These fixes set the same control differently. Selecting a new fix replaces the conflicting choice.',
     layout_alternative:
       'Several layouts are available here. Selecting this option replaces any conflicting selection.',
+    dashboard_layout_plan: 'Dashboard layout proposal',
     grid_coverage: 'Fill dashboard grid gaps',
     grid_edge_gap:
       'At the right edge of row(s) {rows}, {n} empty column(s) will be filled by “{target}”.',
@@ -81,6 +82,7 @@ export default {
     title_peerStyle: 'Style differs within the group',
     title_peerAlignment: 'Group alignment differs',
     references: 'Reference components',
+    peer_majority: '{count} of the {total} comparable components use this setting.',
     peer_difference: 'Current value {before} · Group reference {after}',
     peer_manual: 'Review the surrounding layout and adjust this component manually.',
     conflict:

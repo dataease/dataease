@@ -133,7 +133,8 @@ export function inspectGridCoverage(
   width: number,
   roleOf: (m: Member) => string | undefined,
   writable: (m: Member) => boolean,
-  offer: (changes: Change[], references: Member[]) => boolean
+  offer: (changes: Change[], references: Member[]) => boolean,
+  sameMetricCardType?: (members: Member[]) => boolean
 ) {
   const rows = gridRows(layer, width, roleOf)
   const preserved = repeatedColumnGutters(rows)
@@ -201,8 +202,12 @@ export function inspectGridCoverage(
       height > Math.min(...heights) &&
       height - Math.min(...heights) <= Math.max(1, Math.floor(Math.min(...heights) / 4))
     if (!fillX && !fillY) continue
-    const even = role === 'quota' && Math.max(...widths) <= Math.min(...widths) * 1.4
     const allWritable = members.every(writable)
+    const even =
+      role === 'quota' &&
+      (sameMetricCardType
+        ? allWritable && sameMetricCardType(members)
+        : Math.max(...widths) <= Math.min(...widths) * 1.4)
     const useReference =
       fillX && ref && allWritable && columnGaps(ref.members).every((g, i) => g === desiredGaps[i])
     for (let i = 0; i < members.length; ) {

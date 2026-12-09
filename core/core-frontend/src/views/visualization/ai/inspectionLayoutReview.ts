@@ -2,11 +2,12 @@ import type {
   AuthoringCanvasType,
   AuthoringCheckLayout,
   AuthoringLayoutCandidate,
-  AuthoringLayoutRect
+  AuthoringLayoutRect,
+  AuthoringLayoutSuggestion
 } from '@/api/visualization/authoringTypes'
 import { useI18n } from '@/hooks/web/useI18n'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
-import { inspectableComponents } from './inspectionPeers'
+import { inspectableComponents, type InspectionLocation } from './inspectionPeers'
 import { inspectGridCoverage } from './inspectionGridCoverage'
 import {
   fitsInspectionLayer,
@@ -187,20 +188,44 @@ function* measuredLayers(
 export function captureInspectionLayout(
   canvas: NativeCanvasSnapshot,
   type: AuthoringCanvasType,
-  visibleIds: Set<string>
+  visibleIds: Set<string>,
+  viewport?: { columns: number; rows: number }
 ): AuthoringCheckLayout {
-  return {
-    modelFirst: true,
-    layers: Array.from(measuredLayers(canvas, type, visibleIds), entry => entry.evidence),
-    candidates: []
-  }
+  const layers = Array.from(measuredLayers(canvas, type, visibleIds), ({ layer, evidence }) => {
+    if (
+      !viewport ||
+      evidence.unit !== 'grid' ||
+      layer[0].location.canvasId !== 'canvas-main' ||
+      viewport.columns !== evidence.width ||
+      !Number.isSafeInteger(viewport.rows) ||
+      viewport.rows <= 0 ||
+      viewport.rows > evidence.width
+    )
+      return evidence
+    return {
+      ...evidence,
+      viewportRows: viewport.rows,
+      writableIds: layer.filter(member => modelGridWritable(canvas, member)).map(idOf)
+    }
+  })
+  return { modelFirst: true, layers, candidates: [] }
+}
+
+function modelGridWritable(canvas: NativeCanvasSnapshot, member: Member) {
+  const { location, rect } = member
+  return (
+    location.canvasId === 'canvas-main' &&
+    !!reviewRole(canvas, member, true) &&
+    hasWritableGeometry(canvas, location, 'dashboard', rect, true)
+  )
 }
 
 export function buildInspectionLayout(
   canvas: NativeCanvasSnapshot,
   type: AuthoringCanvasType,
   visibleIds?: Set<string>,
-  targetIds?: Set<string>
+  targetIds?: Set<string>,
+  modelFirst = false
 ): AuthoringCheckLayout {
   const result: AuthoringCheckLayout = { layers: [], candidates: [] }
   const proposals: { score: number; candidate: AuthoringLayoutCandidate }[] = []
@@ -258,7 +283,14 @@ export function buildInspectionLayout(
             }
           })
           return true
-        }
+        },
+        modelFirst
+          ? members => {
+              const kind = (member: Member) =>
+                canvas.canvasViewInfo[idOf(member)]?.type || member.location.item.innerType
+              return members.every(member => kind(member) === kind(members[0]))
+            }
+          : undefined
       )
     }
 
@@ -361,8 +393,89 @@ export function validInspectionLayout(
   return validPeerLayout(before, after, type, changedIds, true)
 }
 
-/** Materialize a locally offered placement into the preview clone. Validate the whole batch before
- * writing any position. The measured cell size must come from the pre-resize grid. */
+/** Resolve the complete set of proposed rectangles together. Neighbors moved by the same
+ * proposal vacate their old cells; every other component remains an obstacle. */
+function layoutMoves(
+  canvas: NativeCanvasSnapshot,
+  type: AuthoringCanvasType,
+  candidate: AuthoringLayoutCandidate,
+  locations: InspectionLocation[],
+  members: Member[]
+) {
+  const modelGrid = candidate.kind === 'modelGrid'
+  if (!candidate.placements.length || candidate.placements.length > (modelGrid ? 32 : 8)) return
+  const directory = new Map(members.map(m => [idOf(m), m]))
+  const moves: { member: Member; grid: boolean; rect: Rect }[] = []
+  for (const p of candidate.placements) {
+    const member = directory.get(p.id)
+    if (!member) return
+    const grid = usesInspectionGrid(member.location, type)
+    if (modelGrid) {
+      if (!grid || type !== 'dashboard' || !modelGridWritable(canvas, member)) return
+    } else if (
+      !reviewRole(canvas, member, grid && candidate.kind === 'fillGrid') ||
+      !hasWritableGeometry(canvas, member.location, type, member.rect, true)
+    )
+      return
+    const origin = grid ? 1 : 0
+    const rect = { x: p.x + origin, y: p.y + origin, w: p.w, h: p.h }
+    if (!Object.values(rect).every(Number.isFinite) || rect.w <= 0 || rect.h <= 0) return
+    moves.push({ member, grid, rect })
+  }
+  const layerId = moves[0].member.location.canvasId
+  const layer = members.filter(m => m.location.canvasId === layerId)
+  const final = new Map(moves.map(p => [idOf(p.member), p.rect]))
+  if (
+    final.size !== moves.length ||
+    layer.length !== locations.filter(l => l.canvasId === layerId).length ||
+    !moves.every(
+      ({ member, rect }) =>
+        member.location.canvasId === layerId &&
+        fitsInspectionLayer(canvas, type, member, rect, layer, final)
+    )
+  )
+    return
+  return moves
+}
+
+/** The server signs model-authored placements in wire coordinates. Recheck them against
+ * the exact layer it was allowed to inspect and the same native constraints used to apply. */
+export function modelGridCandidates(
+  canvas: NativeCanvasSnapshot,
+  layers: AuthoringCheckLayout['layers'],
+  suggestions: AuthoringLayoutSuggestion[]
+): AuthoringLayoutCandidate[] {
+  if (!suggestions.length) return []
+  const locations = inspectableComponents(canvas, 'dashboard')
+  const members = inspectionGeometry(canvas, 'dashboard', locations)
+  const candidates: AuthoringLayoutCandidate[] = []
+  for (const { candidateId, placements, references = [] } of suggestions) {
+    if (!placements?.length || candidates.some(c => c.id === candidateId)) continue
+    const layer = layers.find(l => l.writableIds?.includes(placements[0].id))
+    if (
+      layer?.unit !== 'grid' ||
+      !layer.viewportRows ||
+      !placements.every(p => layer.writableIds.includes(p.id)) ||
+      placements.some(
+        p =>
+          p.y + p.h >
+          Math.max(layer.height, layer.viewportRows) + layer.viewportRows * placements.length
+      ) ||
+      !references.every(id => layer.items.some(p => p.id === id))
+    )
+      continue
+    const candidate: AuthoringLayoutCandidate = {
+      id: candidateId,
+      kind: 'modelGrid',
+      references,
+      placements
+    }
+    if (layoutMoves(canvas, 'dashboard', candidate, locations, members)) candidates.push(candidate)
+  }
+  return candidates
+}
+
+/** Validate and materialize all placements on the preview clone before committing any change. */
 export function applyInspectionLayout(
   canvas: NativeCanvasSnapshot,
   type: AuthoringCanvasType,
@@ -372,15 +485,9 @@ export function applyInspectionLayout(
   const conflict = () => Error(useI18n('ai_authoring').t('review.conflict'))
   const locations = inspectableComponents(canvas, type)
   const members = inspectionGeometry(canvas, type, locations)
-  const directory = new Map(members.map(m => [idOf(m), m]))
-  const proposals = candidate.placements.map(p => {
-    const member = directory.get(p.id)
-    if (!member) throw conflict()
-    const grid = usesInspectionGrid(member.location, type)
-    if (!reviewRole(canvas, member, grid && candidate.kind === 'fillGrid')) throw conflict()
-    const origin = grid ? 1 : 0
-    const rect = { x: p.x + origin, y: p.y + origin, w: p.w, h: p.h }
-    if (!Object.values(rect).every(Number.isFinite) || rect.w <= 0 || rect.h <= 0) throw conflict()
+  const moves = layoutMoves(canvas, type, candidate, locations, members)
+  if (!moves) throw conflict()
+  const proposals = moves.map(({ member, grid, rect }) => {
     const cell = grid
       ? gridCell?.(member.location.canvasId) || {
           width: member.location.item.style.width / member.rect.w,
@@ -390,21 +497,6 @@ export function applyInspectionLayout(
     if (cell && ![cell.width, cell.height].every(n => Number.isFinite(n) && n > 0)) throw conflict()
     return { member, grid, rect, cell }
   })
-  if (!proposals.length || proposals.length > 8) throw conflict()
-  const layerId = proposals[0].member.location.canvasId
-  const layer = members.filter(m => m.location.canvasId === layerId)
-  const final = new Map(proposals.map(p => [idOf(p.member), p.rect]))
-  if (
-    final.size !== proposals.length ||
-    layer.length !== locations.filter(l => l.canvasId === layerId).length ||
-    !proposals.every(
-      ({ member, rect }) =>
-        member.location.canvasId === layerId &&
-        hasWritableGeometry(canvas, member.location, type, member.rect, true) &&
-        fitsInspectionLayer(canvas, type, member, rect, layer, final)
-    )
-  )
-    throw conflict()
   for (const { member, grid, rect, cell } of proposals) {
     const { location } = member
     if (grid) Object.assign(location.item, { x: rect.x, y: rect.y, sizeX: rect.w, sizeY: rect.h })

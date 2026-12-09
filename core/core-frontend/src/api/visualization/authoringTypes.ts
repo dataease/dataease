@@ -229,17 +229,26 @@ export interface AuthoringLayoutRect {
 }
 export interface AuthoringLayoutCandidate {
   id: string
-  kind: 'closeGap' | 'balanceSize' | 'fillGrid'
+  kind: 'closeGap' | 'balanceSize' | 'fillGrid' | 'modelGrid'
   references: string[]
   placements: AuthoringLayoutRect[]
 }
 export interface AuthoringCheckLayout {
   modelFirst?: boolean
-  layers: { unit: 'grid' | 'px'; width: number; height: number; items: AuthoringLayoutRect[] }[]
+  layers: {
+    unit: 'grid' | 'px'
+    width: number
+    height: number
+    items: AuthoringLayoutRect[]
+    viewportRows?: number
+    writableIds?: string[]
+  }[]
   candidates: AuthoringLayoutCandidate[]
 }
 export interface AuthoringLayoutSuggestion {
   candidateId: string
+  references?: string[]
+  placements?: AuthoringLayoutRect[]
   reason: string
   impact: string
 }

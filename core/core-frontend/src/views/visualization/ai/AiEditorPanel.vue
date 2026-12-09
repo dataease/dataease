@@ -1079,10 +1079,20 @@ function pageCheckIssues(
 ): Issue[] {
   const type = turn.ctx.canvasType
   const issues = inspectCanvas(draft.componentData, draft, type, datasets)
-  return [
-    ...reviewedLayoutIssues(draft, type, plan, !!turn.includeGridChecks, turn.ctx.checkLayout),
-    ...withReviewedTitles(draft, type, issues, plan.readingSuggestions)
-  ]
+  const layouts = reviewedLayoutIssues(
+    draft,
+    type,
+    plan,
+    !!turn.includeGridChecks,
+    turn.ctx.checkLayout
+  )
+  const modelLayouts = layouts.filter(issue => issue.layout?.candidate.kind === 'modelGrid')
+  const remaining = issues.filter(
+    issue =>
+      !issue.peer?.position ||
+      !modelLayouts.some(layout => alternativeInspectionFixes(layout, issue))
+  )
+  return [...layouts, ...withReviewedTitles(draft, type, remaining, plan.readingSuggestions)]
 }
 
 async function runPageCheck(turn: Turn, isCurrent: () => boolean) {
@@ -1095,10 +1105,17 @@ async function runPageCheck(turn: Turn, isCurrent: () => boolean) {
   turn.checkPhase = 'model'
   update()
   if (!currentDraft()) return
+  const { x: columns, y: rows } = store.pcMatrixCount
+  // In width-based adaptation, the native cell height is 1.6 times its width.
+  const viewportRows =
+    version.canvasStyleData.dashboardAdaptor === 'withWidth'
+      ? Math.floor((columns * 9) / (16 * 1.6))
+      : rows
   ctx.checkLayout = captureInspectionLayout(
     version,
     ctx.canvasType,
-    new Set(ctx.components?.map(c => c.id))
+    new Set(ctx.components?.map(c => c.id)),
+    ctx.canvasType === 'dashboard' ? { columns, rows: viewportRows } : undefined
   )
   const { plan, proof } = await conversation.generate({ ...ctx, purpose: turn.input }, turn.input)
   try {

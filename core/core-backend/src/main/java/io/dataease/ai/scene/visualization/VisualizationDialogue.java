@@ -126,10 +126,15 @@ final class VisualizationDialogue {
         if (answer.layoutSuggestions() != null && previous.checkLayout() != null && deleted.isEmpty()) {
             var layouts = new ArrayList<Map<String, Object>>();
             for (var suggestion : answer.layoutSuggestions()) {
-                var candidate = previous.checkLayout().candidates().stream()
-                        .filter(c -> c.id().equals(suggestion.candidateId())).findFirst().orElse(null);
-                if (candidate == null || candidate.placements().stream().anyMatch(p -> !names.containsKey(p.id()))) return Map.of();
-                layouts.add(Map.of("targets", candidate.placements().stream().map(p -> names.get(p.id())).toList(),
+                var placements = suggestion.placements();
+                if (placements == null && previous.checkLayout().candidates() != null) {
+                    var candidate = previous.checkLayout().candidates().stream()
+                            .filter(c -> c.id().equals(suggestion.candidateId())).findFirst().orElse(null);
+                    if (candidate != null) placements = candidate.placements();
+                }
+                if (placements == null || placements.stream().anyMatch(p -> !names.containsKey(p.id()))
+                        || suggestion.references() != null && !names.keySet().containsAll(suggestion.references())) return Map.of();
+                layouts.add(Map.of("targets", placements.stream().map(p -> names.get(p.id())).toList(),
                         "reason", text(suggestion.reason(), names, 240), "impact", text(suggestion.impact(), names, 240)));
                 if (layouts.size() == 6) break;
             }

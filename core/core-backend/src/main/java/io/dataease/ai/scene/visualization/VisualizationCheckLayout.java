@@ -1,6 +1,7 @@
 package io.dataease.ai.scene.visualization;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
 
 import java.util.*;
@@ -8,13 +9,15 @@ import java.util.*;
 import static io.dataease.ai.scene.visualization.VisualizationPageCheck.*;
 import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.*;
 
-/** Only the current editor can supply geometry. The model can recommend a verified option by ID. */
+/** Project authorized native geometry and validate proposed changes against the same layer. */
 final class VisualizationCheckLayout {
     private record Layer(String alias, CheckLayer geometry, Map<String, CheckRect> items, boolean visible, boolean grid) {
         int origin() { return grid ? 1 : 0; }
     }
     private final Map<String, Layer> owners = new LinkedHashMap<>();
     private final boolean modelFirst;
+    private final Map<String, String> sourceIds = new HashMap<>();
+    private final Set<String> writable = new HashSet<>();
     private final Map<String, LayoutCandidate> allowed = new LinkedHashMap<>();
     private final List<String> verifiedGridCandidates = new ArrayList<>();
     private final List<Map<String, Object>> layers = new ArrayList<>();
@@ -39,13 +42,31 @@ final class VisualizationCheckLayout {
             rectangles.keySet().forEach(id -> owners.put(id, layer));
             // Incomplete layers can falsely turn a component with a denied binding into a gap.
             if (!layer.visible()) continue;
+            var metadata = new LinkedHashMap<String, Object>();
+            metadata.put("id", layer.alias());
+            metadata.put("unit", unit);
+            metadata.put("origin", layer.origin());
+            metadata.put("width", source.width());
+            metadata.put("height", source.height());
+            boolean planning = modelFirst && gridLayer && source.writableIds() != null && source.viewportRows() != null;
+            if (planning) {
+                check(source.viewportRows() > 0 && source.viewportRows() <= source.width());
+                var ids = items(source.writableIds(), 128);
+                check(rectangles.keySet().containsAll(ids) && new HashSet<>(ids).size() == ids.size());
+                ids.stream().filter(id -> !Boolean.TRUE.equals(directory.get(id).locked())).forEach(writable::add);
+                metadata.put("viewportRows", source.viewportRows());
+            }
             var projected = rectangles.values().stream().map(r -> {
                 var row = project(r, aliases, layer.origin());
                 row.put("locked", Boolean.TRUE.equals(directory.get(r.id()).locked()));
+                if (planning) {
+                    row.put("writable", writable.contains(r.id()));
+                    sourceIds.put(aliases.get(r.id()), r.id());
+                }
                 return row;
             }).toList();
-            layers.add(Map.of("id", layer.alias(), "unit", unit, "origin", layer.origin(),
-                    "width", source.width(), "height", source.height(), "items", projected));
+            metadata.put("items", projected);
+            layers.add(metadata);
         }
         var offers = items(layout.candidates(), 48);
         if (modelFirst) {
@@ -110,12 +131,15 @@ final class VisualizationCheckLayout {
 
     Set<String> suggestedTargets(List<LayoutSuggestion> suggestions) {
         var ids = new HashSet<String>();
-        if (suggestions != null) for (var suggestion : suggestions)
-            allowed.get(suggestion.candidateId()).placements().forEach(r -> ids.add(r.id()));
+        if (suggestions != null) for (var suggestion : suggestions) {
+            var placements = suggestion.placements() != null ? suggestion.placements() : allowed.get(suggestion.candidateId()).placements();
+            placements.forEach(r -> ids.add(r.id()));
+        }
         return ids;
     }
 
     List<LayoutSuggestion> suggestions(JsonNode rows, String focus) {
+        if (modelFirst && !sourceIds.isEmpty()) return plannedLayouts(rows, focus);
         if (rows.isMissingNode()) {
             require(allowed.isEmpty() || !verifiedGridCandidates.isEmpty() || !("all".equals(focus) || "layout".equals(focus)),
                     "本轮有可评估的布局候选。请返回 layoutSuggestions，核对后无合适选项时填 []。");
@@ -136,6 +160,102 @@ final class VisualizationCheckLayout {
             result.add(new LayoutSuggestion(id, prose(row, "reason", 420), prose(row, "impact", 420)));
         }
         return List.copyOf(result);
+    }
+
+    private List<LayoutSuggestion> plannedLayouts(JsonNode rows, String focus) {
+        if (!rows.isArray() || !("all".equals(focus) || "layout".equals(focus))) return null;
+        var result = new ArrayList<LayoutSuggestion>();
+        var seen = new HashSet<Set<CheckRect>>();
+        for (int i = 0; i < Math.min(rows.size(), 8); i++) {
+            try {
+                var suggestion = validateGridSuggestion(rows.get(i), "m" + (i + 1));
+                if (seen.add(Set.copyOf(suggestion.placements()))) result.add(suggestion);
+            } catch (InvalidAnswer invalid) {
+                // Each proposal is atomic. An invalid arrangement cannot suppress another valid
+                // layer, title, or the deterministic checks that follow this review.
+            }
+        }
+        return result.isEmpty() ? null : List.copyOf(result);
+    }
+
+    private LayoutSuggestion validateGridSuggestion(JsonNode row, String id) {
+        require(row.isObject() && only(row, Set.of("references", "placements", "equalWidthRows", "reason", "impact")), "网格布局方案格式无效。");
+        var updates = new LinkedHashMap<String, CheckRect>();
+        var offered = new HashSet<String>();
+        Layer layer = null;
+        for (var placement : gridPlacements(row)) {
+            String target = sourceIds.get(placement.id());
+            require(writable.contains(target) && offered.add(target), "位置只能引用本层可调整的组件，每个组件只列一次。");
+            var owner = owners.get(target);
+            if (layer == null) layer = owner;
+            require(owner == layer, "同组位置必须属于同一个网格区块。");
+            var rect = new CheckRect(target, placement.x(), placement.y(), placement.w(), placement.h());
+            require(rect.x() + rect.w() <= layer.geometry().width(), "位置超出区块列数。");
+            if (!layer.items().get(target).equals(rect)) updates.put(target, rect);
+        }
+        require(layer != null && !updates.isEmpty(), "该组需要有实际的布局修改。");
+        var source = layer.geometry();
+        // The first viewport is a design reference. Allow additional screens for the changed
+        // components while rejecting accidentally enormous coordinates before native rendering.
+        double lastRow = Math.min(Integer.MAX_VALUE,
+                Math.max(source.height(), source.viewportRows()) + (double) source.viewportRows() * updates.size());
+        for (var rect : updates.values()) {
+            require(rect.y() + rect.h() <= lastRow, "位置超出本次调整的可用行数。");
+            for (var original : layer.items().values()) {
+                var other = updates.getOrDefault(original.id(), original);
+                if (!rect.id().equals(other.id())) require(overlapArea(rect, other) == 0, "组件布局存在重叠。");
+            }
+        }
+        var references = row.path("references");
+        require(references.isMissingNode() || references.isArray() && references.size() <= 32, "同组参照最多 32 个。");
+        var refs = new LinkedHashSet<String>();
+        for (var ref : references) {
+            var sourceId = ref.isTextual() ? sourceIds.get(ref.textValue()) : null;
+            require(layer.items().containsKey(sourceId) && refs.add(sourceId), "参照须来自本轮同一可见区块。");
+        }
+        return new LayoutSuggestion(id, prose(row, "reason", 420), prose(row, "impact", 420),
+                List.copyOf(refs), List.copyOf(updates.values()));
+    }
+
+    /** Expand only the equal rows explicitly chosen by the model. Both encodings then pass
+     * the same scope, lock, boundary and collision checks before their coordinates are signed. */
+    private static List<CheckRect> gridPlacements(JsonNode suggestion) {
+        var result = new ArrayList<CheckRect>();
+        var placements = suggestion.path("placements");
+        require(placements.isMissingNode() || placements.isArray() && placements.size() <= 32, "每组最多 32 个组件位置。");
+        for (var item : placements) {
+            require(item.isObject() && only(item, Set.of("id", "x", "y", "w", "h")), "位置需要组件 id 和 x、y、w、h。");
+            result.add(new CheckRect(item.path("id").asText(""), cell(item, "x") - 1, cell(item, "y") - 1,
+                    cell(item, "w"), cell(item, "h")));
+        }
+        var rows = suggestion.path("equalWidthRows");
+        require(rows.isMissingNode() || rows.isArray() && rows.size() <= 16, "equalWidthRows 需要等宽行数组。");
+        for (var row : rows) {
+            require(row.isObject() && only(row, Set.of("ids", "x", "y", "w", "h", "gap")), "等宽行需要 ids、x、y、w、h 和 gap。");
+            var ids = row.path("ids");
+            require(ids.isArray() && ids.size() >= 2 && ids.size() <= 32 - result.size(), "等宽行至少 2 个组件，每组最多 32 个。");
+            var gap = row.path("gap");
+            require(gap.isIntegralNumber() && gap.canConvertToInt() && gap.intValue() >= 0, "gap 需要非负整数列数。");
+            long width = cell(row, "w") - (long) gap.intValue() * (ids.size() - 1);
+            require(width >= ids.size(), "扣除间距后，每个组件至少需要一列。");
+            long x = cell(row, "x") - 1;
+            int y = cell(row, "y") - 1;
+            int height = cell(row, "h");
+            for (int index = 0; index < ids.size(); index++) {
+                long columns = width / ids.size() + (index < width % ids.size() ? 1 : 0);
+                result.add(new CheckRect(ids.get(index).asText(""), x, y, columns, height));
+                x += columns + gap.intValue();
+            }
+        }
+        require(!result.isEmpty(), "该组需要有实际的布局位置或等宽行。");
+        return result;
+    }
+
+    private static int cell(JsonNode rect, String field) {
+        var value = rect.path(field);
+        require(value.isIntegralNumber() && value.canConvertToInt() && value.intValue() > 0,
+                "仪表板的 x、y、w、h 必须是从 1 开始的正整数。");
+        return value.intValue();
     }
 
     private boolean compatible(Map<String, CheckRect> updates) {
