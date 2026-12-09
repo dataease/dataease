@@ -1568,39 +1568,16 @@ public class DatasourceServer implements DatasourceApi {
             originals = JsonUtil.parseList(stored.getConfiguration(), listTypeReference);
         } else {
             // 新建 API 数据源的测试请求：要求数据源菜单管理权限，避免任意登录用户触发 SSRF。
-            // 菜单权限应使用菜单专用校验（兼容组织管理员与显式授予菜单管理权限的普通用户），
-            // 社区/未装配 XPack 时回退到通用资源校验。
-            boolean authorized = false;
-            if (V3UserUtil.getLink() == null) {
-                try {
-                    InteractiveAuthApi authApi = CommonBeanFactory.getBean(InteractiveAuthApi.class);
-                    if (authApi != null) {
-                        authApi.checkMenu(new BusiPerCheckDTO(AuthResourceEnum.DATASOURCE.getMenuId(),
-                                BusiResourceEnum.MENU, AuthEnum.MANAGE));
-                        authorized = true;
-                    }
-                } catch (Exception e) {
-                    LogUtil.warn("check api datasource menu auth failed: " + e.getMessage());
-                }
+            if (V3UserUtil.getUid() == null || V3UserUtil.getLink() != null) {
+                throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
             }
-            if (!authorized) {
-                try {
-                    authorized = V3UserUtil.getLink() == null && corePermissionManage.checkAuth(
-                            new BusiPerCheckDTO(AuthResourceEnum.DATASOURCE.getMenuId(), BusiResourceEnum.MENU, AuthEnum.MANAGE));
-                } catch (Exception e) {
-                    LogUtil.warn("check api datasource resource auth failed: " + e.getMessage());
-                }
-            }
-            if (!authorized) {
-                try {
-                    io.dataease.api.permissions.user.api.UserApi userApi =
-                            CommonBeanFactory.getBean(io.dataease.api.permissions.user.api.UserApi.class);
-                    authorized = userApi != null && userApi.orgAdmin();
-                } catch (Exception e) {
-                    LogUtil.warn("check api datasource org admin failed: " + e.getMessage());
-                }
-            }
-            if (!authorized) {
+            InteractiveAuthApi authApi = CommonBeanFactory.getBean(InteractiveAuthApi.class);
+            if (authApi != null) {
+                // 菜单服务装配时以 checkMenu 为唯一判定，拒绝或异常直接抛出，不回退到角色或资源兜底。
+                authApi.checkMenu(new BusiPerCheckDTO(AuthResourceEnum.DATASOURCE.getMenuId(),
+                        BusiResourceEnum.MENU, AuthEnum.MANAGE));
+            } else if (!corePermissionManage.checkAuth(
+                    new BusiPerCheckDTO(AuthResourceEnum.DATASOURCE.getMenuId(), BusiResourceEnum.MENU, AuthEnum.MANAGE))) {
                 throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
             }
         }
