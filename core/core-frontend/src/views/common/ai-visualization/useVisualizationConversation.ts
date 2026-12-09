@@ -141,9 +141,8 @@ export function useVisualizationConversation() {
         checkCurrent()
         async function submit(send: (subscription?: string) => Promise<AiConversationExecution>) {
           const run = await submitEditorExecution(channel, send, current, () => undefined)
-          if (run) return run
           checkCurrent()
-          throw unsent()
+          return run
         }
         async function readAttempt(execution: AiConversationExecution) {
           if (read.signal.aborted) {
@@ -205,6 +204,7 @@ export function useVisualizationConversation() {
             read.signal
           )
         )
+        if (!execution) throw unsent()
         let terminal = await readAttempt(execution)
         const failureCode = (page?: AiConversationEvents) =>
           page?.events
@@ -220,17 +220,21 @@ export function useVisualizationConversation() {
           // Keep the same task and user turn when the provider answered with an invalid plan.
           const retryKey = uuid.v4()
           const attemptId = terminal.attemptId
-          execution = await submit(subscription =>
+          const failedExecution = execution
+          const retry = await submit(subscription =>
             retryConversationExecution(
               session.sessionId,
-              execution.executionId,
+              failedExecution.executionId,
               attemptId,
               retryKey,
               subscription,
               read.signal
             )
           )
-          terminal = await readAttempt(execution)
+          if (retry) {
+            execution = retry
+            terminal = await readAttempt(retry)
+          }
         }
         if (terminal?.status !== 'COMPLETED' || !terminal.result?.visualization) {
           if (!terminal)

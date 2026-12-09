@@ -809,9 +809,23 @@ const renderG2 = async (chart, chartView: G2ChartView<any, any>, autoRefresh = f
             myChart?.destroy()
             myChart = null
             const chartInstance = await chartView.drawChart(drawOptions)
-            if (!chartInstance) return
             if (chartComponentUnmounted || version !== chartRenderVersion) {
-              chartInstance.destroy()
+              chartInstance?.destroy()
+              return
+            }
+            if (!chartInstance) {
+              // 部分图种遇到空数组直接返回，只在图种未渲染自己的提示时补充空状态。
+              const container = chartContainer.value
+              if (
+                container &&
+                !container.hasChildNodes() &&
+                Array.isArray(chart.data?.data) &&
+                chart.data.data.length === 0 &&
+                !chart.data.left &&
+                !chart.data.right
+              ) {
+                configEmptyDataStyle(chart.data.data, containerId)
+              }
               return
             }
             myChart = chartInstance

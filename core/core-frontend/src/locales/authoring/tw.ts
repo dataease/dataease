@@ -324,7 +324,7 @@ export default {
   native_context_incomplete: '助手未能取得這次修改所需的完整設定。',
   invalid_model_plan: '助手未能產生可套用的頁面修改。目前的畫布已保留，可以重試。',
   run_sql_first: '請先執行目前的 SQL 並確認預覽，再儲存資料集。',
-  query_order: '查詢條件集中在畫布頂部，可分別調整查詢條件及圖表的順序。',
+  query_order: '查詢條件共用一個查詢列，可在列內調整順序。',
   fit_width: '適應寬度',
   zoom: '預覽縮放比例',
   confirm_chart: '確認以上欄位和指標口徑',

@@ -76,9 +76,12 @@ final class VisualizationPlanValidator {
                 String dataset = datasets.containsKey(item.datasetId()) ? item.datasetId() : "";
                 String note = io.dataease.i18n.Translator.get("i18n_ai_visualization_review_chart");
                 reviewed.add(new Chart(key, text(item.title(), 100), type, dataset,
-                        List.of(), List.of(), List.of(), null, List.of(note)));
+                        List.of(), List.of(), List.of(), null, List.of(note), item.slot()));
                 blocked.add(key);
             }
+        }
+        if ("create".equals(opening.action()) && reviewed.stream().allMatch(c -> c.slot() != null)) {
+            reviewed.sort(Comparator.comparingInt(c -> c.slot().row()));
         }
         var warnings = new ArrayList<>(strings(proposed.advice(), 64, 1000));
         var queries = new ArrayList<Query>();
@@ -88,10 +91,32 @@ final class VisualizationPlanValidator {
             if (kept.size() != targets.size()) {
                 warnings.add(io.dataease.i18n.Translator.get("i18n_ai_visualization_review_query", text(query.title(), 100)));
             }
-            queries.add(new Query(query.key(), query.title(), query.datasetId(), query.fieldId(), query.control(), kept, query.defaults()));
+            queries.add(new Query(query.key(), query.title(), query.datasetId(), query.fieldId(), query.control(), kept, query.defaults(), query.row()));
         }
         return validate(new Plan(proposed.name(), proposed.layout(), proposed.theme(), reviewed,
                 queries, proposed.questions(), warnings, proposed.fontSize()), false);
+    }
+
+    static boolean validCreationLayout(Plan input) {
+        var charts = items(input.charts(), 64);
+        var rows = new HashSet<Integer>();
+        boolean designed = charts.stream().anyMatch(c -> c.slot() != null);
+        if (designed) {
+            for (var chart : charts) {
+                var slot = chart.slot();
+                if (slot == null || slot.row() < 1 || slot.row() > 64 || slot.weight() < 1 || slot.weight() > 12) return false;
+                rows.add(slot.row());
+            }
+        }
+        Integer queryRow = null;
+        for (var query : items(input.queries(), 32)) {
+            if (query.row() == null) continue;
+            int row = query.row();
+            if (row < 0 || row > 65 || rows.contains(row) || queryRow != null && queryRow != row
+                    || row > 0 && !designed) return false;
+            queryRow = row;
+        }
+        return true;
     }
 
     Plan validate(Plan input, boolean application) {
@@ -103,15 +128,21 @@ final class VisualizationPlanValidator {
         var advice = strings(input.advice(), 64, 1000);
         Integer font = input.fontSize();
         check(font == null || font >= 10 && font <= 72);
+        boolean creating = "create".equals(opening.action());
+        if (creating) check(validCreationLayout(input));
         var keys = new HashSet<String>();
         var charts = new LinkedHashMap<String, Chart>();
         for (var item : items(input.charts(), 64)) {
+            check(creating || item.slot() == null);
             Chart c = chart(item, application);
             check(keys.add(c.key()));
             charts.put(c.key(), c);
         }
         var queries = new ArrayList<Query>();
-        for (var q : items(input.queries(), 32)) {
+        var proposedQueries = items(input.queries(), 32);
+        Integer queryRow = proposedQueries.stream().map(Query::row).filter(Objects::nonNull).findFirst().orElse(null);
+        check(creating || queryRow == null);
+        for (var q : proposedQueries) {
             String key = key(q.key());
             check(keys.add(key));
             var f = field(q.datasetId(), q.fieldId());
@@ -137,7 +168,7 @@ final class VisualizationPlanValidator {
                 check(chart != null && q.datasetId().equals(chart.datasetId()));
             }
             if (application) check(!targets.isEmpty());
-            queries.add(new Query(key, text(q.title(), 100), q.datasetId(), f.id(), control, targets, defaults));
+            queries.add(new Query(key, text(q.title(), 100), q.datasetId(), f.id(), control, targets, defaults, queryRow));
         }
         String action = opening.action();
         if ("add".equals(action) || "modify".equals(action)) {
@@ -235,7 +266,7 @@ final class VisualizationPlanValidator {
             }
             filters.add(new Filter(bound.id(), op, values));
         }
-        return new Chart(key, title, type, ds, List.copyOf(dimensions), List.copyOf(metrics), List.copyOf(filters), basis, questions);
+        return new Chart(key, title, type, ds, List.copyOf(dimensions), List.copyOf(metrics), List.copyOf(filters), basis, questions, c.slot());
     }
 
     Component target() {

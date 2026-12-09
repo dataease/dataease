@@ -60,6 +60,28 @@ final class NativeChartSpec {
         return JSON.convertValue(values,List.class);
     }
 
+    /** Existing chart axes in the model context carry field objects. Normalize the same notation in a reply. */
+    static String inlineAxisField(String axis, Map<?,?> row, Map<Object,Object> options) {
+        if (!(row.get("fieldId") instanceof String id)) throw invalid();
+        if (row.size() == 1) return id;
+        String key = switch (axis) {
+            case "/xAxis", "/xAxisExt" -> "dimensions";
+            case "/yAxis", "/yAxisExt" -> "metrics";
+            default -> throw invalid();
+        };
+        if (!(options.getOrDefault(key, List.of()) instanceof List<?> existing)) throw invalid();
+        for (var entry : existing) {
+            if (entry instanceof Map<?,?> prior && id.equals(prior.get("fieldId"))) {
+                if (!prior.equals(row)) throw invalid();
+                return id;
+            }
+        }
+        var merged = new ArrayList<Object>(existing);
+        merged.add(row);
+        options.put(key, merged);
+        return id;
+    }
+
     static void options(Map<?,?> input, Map<String,Object> binding, Function<String,String> field, String type,
                         VisualizationPlanValidator validator, boolean modelResponse) {
         if (OPTIONS.keySet().stream().noneMatch(input::containsKey)) return;

@@ -72,6 +72,7 @@ export interface AuthoringMetric {
 }
 
 export interface AuthoringChart {
+  slot?: { row: number; weight: number }
   key: string
   title: string
   type: AuthoringChartType
@@ -88,6 +89,7 @@ export interface AuthoringChart {
 }
 
 export interface AuthoringQuery {
+  row?: number
   key: string
   title: string
   datasetId: string

@@ -198,11 +198,18 @@ async function generate() {
     order.value = keys
     included.value = new Set(keys.filter(key => initial || !oldKeys.has(key) || kept.has(key)))
     if (!keys.includes(selected.value)) selected.value = ''
+    const pageQuestions = new Set(result.plan.questions)
+    const chartQuestions = result.plan.charts.flatMap(chart =>
+      (chart.questions || [])
+        .filter(message => !pageQuestions.has(message))
+        .map(message => chart.title + ' · ' + message)
+    )
+    const questions = [...pageQuestions, ...chartQuestions]
     messages.value.push(
       { user: true, text: question },
       {
         user: false,
-        text: result.plan.questions.length ? result.plan.questions.join('\n') : t('source_ack')
+        text: questions.length ? questions.join('\n') : t('source_ack')
       }
     )
     step.value = 2
@@ -326,10 +333,17 @@ function move(key: string, to: number) {
     ElMessage.info(t('query_order'))
     return
   }
-  const next = [...order.value]
-  next.splice(pos, 1)
-  next.splice(to - 1, 0, key)
-  order.value = next
+  if (!target || !at) return
+  const group = allItems.value
+    .filter(item => isChart(item) === isChart(target))
+    .map(item => item.key)
+  const nextIndex = group.indexOf(at.key)
+  group.splice(group.indexOf(key), 1)
+  group.splice(nextIndex, 0, key)
+  let index = 0
+  order.value = allItems.value.map(item =>
+    isChart(item) === isChart(target) ? group[index++] : item.key
+  )
 }
 function rename(commit = true) {
   if (!editingName.value) return
@@ -427,7 +441,11 @@ onBeforeUnmount(() => {
         <el-button v-if="step === 1 && !pid" link @click="initialize">{{ t('retry') }}</el-button>
       </div>
       <div v-if="step === 1" class="step-body">
+        <div v-if="conversation.busy.value" class="generation-skeleton" aria-hidden="true">
+          <el-skeleton animated :rows="4" />
+        </div>
         <CreationPurpose
+          v-else
           v-model:purpose="purpose"
           v-model:layout="layout"
           v-model:theme="theme"
@@ -663,6 +681,12 @@ footer {
   flex: 1;
   min-height: 0;
   overflow: auto;
+}
+
+.generation-skeleton {
+  max-width: 720px;
+  padding: 32px 24px;
+  margin: 0 auto;
 }
 
 .notice,

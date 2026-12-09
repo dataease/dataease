@@ -39,6 +39,7 @@ import {
   insertionDatasetFields,
   type NativeInsertionSources
 } from './nativeInsertions'
+import { creationLayout } from './creationLayout'
 import { removeNativeComponents } from './nativeRemoval'
 import { dashboardRemovalRows } from './dashboardRemovalLayout'
 import { includeNewQueryTargets, replaceQueryConditions } from './authoringQueryEdits'
@@ -294,6 +295,59 @@ function styleChart(
   }
 }
 
+export type ScreenPalette = keyof typeof themeColors
+
+export function previewScreenPalette(
+  source: NativeCanvasSnapshot,
+  canvasId: string,
+  theme: ScreenPalette
+) {
+  const canvas = cloneDeep(source)
+  const items = canvasItems(canvas.componentData, canvasId) ?? fail('invalid_layout')
+  const ids: string[] = []
+  const originalItems = new Map(
+    (canvasItems(source.componentData, canvasId) || []).map(item => [item.id, item])
+  )
+  if (canvasId === 'canvas-main' && !canvas.canvasStyleData.backgroundImageEnable) {
+    canvas.canvasStyleData.backgroundColor = themeColors[theme].bg
+    canvas.canvasStyleData.backgroundColorSelect = true
+    canvas.canvasStyleData.color = themeColors[theme].text
+  }
+  const defaults = [DEFAULT_BASIC_STYLE.colors, ...Object.values(themeColors).map(p => p.colors)]
+  for (const component of items) {
+    const view = canvas.canvasViewInfo[component.id]
+    if (!canStyleChart(component, canvas.canvasViewInfo) || !view?.customStyle || !view.customAttr)
+      continue
+    const original = source.canvasViewInfo[component.id]
+    const palette = view.customAttr.basicStyle
+    const colors = palette?.colors
+    const customColors =
+      colors?.length &&
+      !defaults.some(series =>
+        colors.every(
+          (color, index) => color === (series[index] ?? DEFAULT_BASIC_STYLE.colors[index])
+        )
+      )
+    styleChart(view, component, theme, undefined, true)
+    // Legend visibility and styling, threshold colors and authored series colors carry meaning.
+    if (original.customStyle.legend)
+      view.customStyle.legend = cloneDeep(original.customStyle.legend)
+    if (customColors && palette) palette.colors = colors
+    if (component.commonBackground && !component.commonBackground.backgroundImageEnable)
+      component.commonBackground.backgroundColorSelect = true
+    if (
+      !isEqual(view, original) ||
+      !isEqual(component.commonBackground, originalItems.get(component.id)?.commonBackground)
+    )
+      ids.push(String(component.id))
+  }
+  return {
+    canvas,
+    ids,
+    changed: ids.length > 0 || !isEqual(canvas.canvasStyleData, source.canvasStyleData)
+  }
+}
+
 interface Rect {
   x: number
   y: number
@@ -460,8 +514,22 @@ export function materializePage(
     componentData.unshift(c)
     canvasViewInfo[c.id] = view as unknown as ChartObj
   }
-  place(componentData, [], target, canvasStyleData, plan.layout)
-  return { componentData, canvasStyleData, canvasViewInfo, componentIds }
+  const positions = creationLayout(
+    plan,
+    target,
+    canvasStyleData.width,
+    canvasStyleData.height,
+    18 * canvasStyleData.dashboard.matrixBase
+  )
+  if (!positions) fail('layout_limit')
+  const byId = new Map(componentData.map(c => [c.id, c]))
+  const ordered = positions.map(({ key, left, top, width, height, ...grid }) => {
+    const c = byId.get(componentIds[key])!
+    Object.assign(c.style, { left, top, width, height })
+    Object.assign(c, grid)
+    return c
+  })
+  return { componentData: ordered, canvasStyleData, canvasViewInfo, componentIds }
 }
 
 interface CanvasScope {

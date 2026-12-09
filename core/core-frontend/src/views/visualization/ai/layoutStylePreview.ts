@@ -8,6 +8,7 @@ import { syncShapeItemStyle } from '@/utils/style'
 import eventBus from '@/utils/eventBus'
 import type { DashboardGrid } from '@/api/visualization/authoringTypes'
 import { canvasItems, dashboardLayerItems, type NativeCanvasSnapshot } from './nativeCanvas'
+import type { ScreenPalette } from './nativeCanvas'
 import { applyDashboardThemeStyles, type DashboardThemeOption } from './authoringThemeTemplate'
 
 export interface LayoutStylePreview {
@@ -16,7 +17,7 @@ export interface LayoutStylePreview {
   canvasId: string
   epoch: number
   moved: string[]
-  theme?: DashboardThemeOption
+  theme?: DashboardThemeOption | { palette: ScreenPalette; name: string; ids: string[] }
   grid?: DashboardGrid
   cell?: { width: number; height: number }
 }
@@ -54,7 +55,23 @@ export async function commitLayoutStylePreview(
     if (store.curComponent?.id === item.id)
       store.setCurComponent({ component: layer[index], index })
   }
-  if (theme) applyDashboardThemeStyles(canvas)
+  if (theme && 'palette' in theme) {
+    if (canvasId === 'canvas-main') {
+      const { backgroundColor, backgroundColorSelect, color } = canvas.canvasStyleData
+      Object.assign(store.canvasStyleData, { backgroundColor, backgroundColorSelect, color })
+    }
+    const changed = new Set(theme.ids)
+    for (const component of layer) {
+      if (!changed.has(String(component.id))) continue
+      const prepared = proposed.find(item => item.id === component.id)
+      const view = store.canvasViewInfo[component.id]
+      if (!prepared || !view) continue
+      component.commonBackground = cloneDeep(prepared.commonBackground)
+      view.customAttr = cloneDeep(canvas.canvasViewInfo[component.id].customAttr)
+      view.customStyle = cloneDeep(canvas.canvasViewInfo[component.id].customStyle)
+      emitter.emit('renderChart-' + component.id, view)
+    }
+  } else if (theme) applyDashboardThemeStyles(canvas)
   if (moves.length && layerGrid)
     rememberVerifiedGrid(store.canvasStyleData, canvasId, dashboardLayerItems(layer, canvasId))
   if (theme) history.recordSnapshotCache('renderChart')

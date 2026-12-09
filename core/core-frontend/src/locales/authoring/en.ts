@@ -349,8 +349,7 @@ export default {
   invalid_model_plan:
     'The assistant could not generate a valid page change. Your canvas is unchanged. You can try again.',
   run_sql_first: 'Run the current SQL and review its preview before saving the dataset.',
-  query_order:
-    'The shared query bar appears above the charts. Reorder items within the query bar or the charts.',
+  query_order: 'Query conditions share one filter bar. You can reorder them within the bar.',
   fit_width: 'Fit width',
   zoom: 'Preview zoom',
   confirm_chart: 'Confirm these field bindings and metric definitions',

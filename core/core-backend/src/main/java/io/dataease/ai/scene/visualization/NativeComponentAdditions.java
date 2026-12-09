@@ -259,6 +259,7 @@ final class NativeComponentAdditions {
         if (!encode && !fieldsByDataset.containsKey(source)) throw invalid();
         var result = new LinkedHashMap<String,Object>();
         result.put("datasetId", source);
+        Map<Object,Object> options = new LinkedHashMap<>(input);
         if (input.containsKey("axes")) {
             if (!(input.get("axes") instanceof Map<?,?> axes) || axes.containsKey("/sortPriority") || !NativeChartBindings.axisPaths().containsAll(axes.keySet())) throw invalid();
             var available = directory.get(new Key("UserView",type)).axes();
@@ -268,6 +269,9 @@ final class NativeComponentAdditions {
                 if (!(axis.getValue() instanceof List<?> refs) || refs.size() > 64) throw invalid();
                 var ids = new ArrayList<String>();
                 for (Object ref : refs) {
+                    if (mode == BindingMode.MODEL_RESPONSE && ref instanceof Map<?,?> row) {
+                        ref = NativeChartSpec.inlineAxisField((String) axis.getKey(), row, options);
+                    }
                     if (!(ref instanceof String alias)) throw invalid();
                     String id = field.apply(alias);
                     if (id == null || !encode && !fieldsByDataset.get(source).contains(id)) throw invalid();
@@ -277,7 +281,7 @@ final class NativeComponentAdditions {
             }
             result.put("axes", mapped);
         }
-        NativeChartSpec.options(input, result, field, type, encode ? null : validator, mode == BindingMode.MODEL_RESPONSE);
+        NativeChartSpec.options(options, result, field, type, encode ? null : validator, mode == BindingMode.MODEL_RESPONSE);
         return result;
     }
 }

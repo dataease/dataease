@@ -40,10 +40,23 @@ public final class AiVisualizationDtos {
         public Metric(String fieldId, String aggregation, String unit) { this(fieldId, aggregation, unit, null); }
     }
     public record Filter(String fieldId, String operator, List<String> values) { }
+    public record CreationSlot(int row, int weight) { }
     public record Chart(String key, String title, String type, String datasetId, List<Dimension> dimensions,
-                        List<Metric> metrics, List<Filter> filters, String basis, List<String> questions) { }
+                        List<Metric> metrics, List<Filter> filters, String basis, List<String> questions,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) CreationSlot slot) {
+        public Chart(String key, String title, String type, String datasetId, List<Dimension> dimensions,
+                     List<Metric> metrics, List<Filter> filters, String basis, List<String> questions) {
+            this(key, title, type, datasetId, dimensions, metrics, filters, basis, questions, null);
+        }
+    }
     public record Query(String key, String title, String datasetId, String fieldId, String control,
-                        List<String> targets, List<String> defaults) { }
+                        List<String> targets, List<String> defaults,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) Integer row) {
+        public Query(String key, String title, String datasetId, String fieldId, String control,
+                     List<String> targets, List<String> defaults) {
+            this(key, title, datasetId, fieldId, control, targets, defaults, null);
+        }
+    }
     public record GridItem(String id, int x, int y, int sizeX, int sizeY, boolean movable, boolean indicator) { }
     public record DashboardGrid(int columns, List<GridItem> items) { }
     public record DashboardPlacement(String id, int x, int y, int sizeX, int sizeY) { }

@@ -17,6 +17,7 @@ export interface CanvasIdentity {
   name?: string
 }
 const canvasContextKey: InjectionKey<() => CanvasRuntime> = Symbol('canvas-runtime-context')
+const previewVisibilityKey: InjectionKey<() => boolean> = Symbol('preview-visibility')
 
 export interface ChartRuntimeSnapshot {
   canvasInfo?: CanvasIdentity
@@ -39,6 +40,7 @@ export interface ChartRuntimeCache extends ChartRuntimeSnapshot {
   }
   beginReading: () => void
   finishReading: (view: Chart) => void
+  readonly readingVisible: boolean
   readonly legacy: boolean
   readonly publishToStore: boolean
   setDetails: (response: Partial<Chart>) => void
@@ -51,6 +53,7 @@ const readingRevision = ref(0)
 const readableTypes = new Set([
   'bar',
   'bar-group',
+  'bar-horizontal',
   'line',
   'pie',
   'indicator',
@@ -70,6 +73,7 @@ export const provideChartRuntimeCache = (
   getCanvasInfo?: () => CanvasIdentity
 ) => {
   const canvasContext = inject(canvasContextKey, undefined)
+  const previewVisible = inject(previewVisibilityKey, undefined)
   const parent = useChartRuntimeCache()
   if (parent && getView()?.id && parent.view?.id === getView()?.id) return parent
   const cache: ChartRuntimeCache = shallowReactive<ChartRuntimeCache>({
@@ -79,6 +83,9 @@ export const provideChartRuntimeCache = (
     },
     get view() {
       return getView()
+    },
+    get readingVisible() {
+      return previewVisible?.() ?? true
     },
     get legacy() {
       const view = getView()
@@ -178,6 +185,7 @@ export function readingCharts(root: HTMLElement | undefined, resourceId: string)
     if (
       String(cache?.canvasInfo?.id) !== resourceId ||
       !cache?.reading ||
+      !cache.readingVisible ||
       seen.has(cache.reading.viewId)
     )
       return []
@@ -195,7 +203,13 @@ export interface CanvasRuntime {
 export const useCanvasRuntime = () => inject(canvasContextKey, undefined)
 
 const canvases = new Map<string, () => CanvasRuntime>()
-export const registerCanvasRuntime = (getCanvas: () => CanvasRuntime, inheritContext = false) => {
+export const registerCanvasRuntime = (
+  getCanvas: () => CanvasRuntime,
+  inheritContext = false,
+  visible?: () => boolean
+) => {
+  const parentVisible = inject(previewVisibilityKey, undefined)
+  if (visible) provide(previewVisibilityKey, () => (parentVisible?.() ?? true) && visible())
   const id = `canvas-runtime-${++sequence}`
   canvases.set(id, getCanvas)
   if (!inheritContext || !useCanvasRuntime()) provide(canvasContextKey, getCanvas)

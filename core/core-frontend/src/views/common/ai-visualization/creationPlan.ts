@@ -2,6 +2,7 @@ import { authoringNativeType } from '@/views/visualization/ai/nativeCanvas'
 import type {
   AuthoringChart,
   AuthoringField,
+  AuthoringControl,
   AuthoringChartType,
   AuthoringDataset,
   AuthoringPlan,
@@ -11,7 +12,13 @@ import type {
 export type CreationItem = AuthoringChart | AuthoringQuery
 export const chartTypes: AuthoringChartType[] = ['indicator', 'bar', 'line', 'pie', 'table', 'dual']
 export const isChart = (item: CreationItem): item is AuthoringChart => 'metrics' in item
-export const itemsOf = (plan: AuthoringPlan): CreationItem[] => [...plan.queries, ...plan.charts]
+export function itemsOf(plan: AuthoringPlan): CreationItem[] {
+  const queryRow = plan.queries[0]?.row
+  if (!queryRow) return [...plan.queries, ...plan.charts]
+  const after = plan.charts.findIndex(chart => (chart.slot?.row ?? 1) > queryRow)
+  const index = after === -1 ? plan.charts.length : after
+  return [...plan.charts.slice(0, index), ...plan.queries, ...plan.charts.slice(index)]
+}
 export const itemType = (item: CreationItem) => (isChart(item) ? item.type : 'filter')
 
 export function fitsType(chart: AuthoringChart, type: AuthoringChartType = chart.type) {
@@ -29,6 +36,41 @@ export function aggregationsFor(field?: AuthoringField) {
   return field.deType === 2 || field.deType === 3
     ? ['sum', 'avg', 'min', 'max', 'count', 'count_distinct']
     : ['count_distinct', 'count']
+}
+
+export function queryControls(field?: AuthoringField): AuthoringControl[] {
+  if (!field || field.id === '-1' || field.agg) return []
+  switch (field.deType) {
+    case 0:
+    case 5:
+      return ['single', 'multiple', 'text']
+    case 1:
+      return ['date-range']
+    case 2:
+    case 3:
+      return ['single', 'multiple']
+    default:
+      return []
+  }
+}
+
+export function queryInputDate(value = '') {
+  if (/^\d{13}$/.test(value)) return new Date(Number(value)).toISOString().slice(0, 10)
+  const iso = /^\d{4}$/.test(value)
+    ? value + '-01-01'
+    : /^\d{4}-\d{2}$/.test(value)
+    ? value + '-01'
+    : value
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return ''
+  const time = Date.parse(iso)
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === iso ? iso : ''
+}
+
+export function validQueryDates(values: string[]) {
+  if (!values.length) return true
+  const start = queryInputDate(values[0])
+  const end = queryInputDate(values[1])
+  return values.length === 2 && !!start && !!end && start <= end
 }
 
 export function issue(
@@ -54,13 +96,10 @@ export function issue(
   } else if (
     !item.title.trim() ||
     !fields.has(item.fieldId) ||
-    (item.control === 'date-range' &&
-      dataset.fields.find(f => f.id === item.fieldId)?.deType !== 1) ||
+    !queryControls(dataset.fields.find(f => f.id === item.fieldId)).includes(item.control) ||
     !item.targets.length ||
     item.targets.some(key => !charts.some(c => c.key === key && c.datasetId === item.datasetId)) ||
-    (item.control === 'date-range' &&
-      item.defaults.length !== 0 &&
-      (item.defaults.length !== 2 || item.defaults[0] > item.defaults[1]))
+    (item.control === 'date-range' && !validQueryDates(item.defaults))
   )
     return 'invalid_query'
   return ''
@@ -76,7 +115,10 @@ export function retainedPlan(
     .filter(key => included.has(key))
     .map(key => items.get(key))
     .filter((item): item is CreationItem => !!item)
-  const charts = kept.filter(isChart)
+  // A manual reorder moves a chart into its destination slot. Unchecking an item
+  // removes its slot and leaves the other rows available to expand naturally.
+  const slots = plan.charts.filter(chart => included.has(chart.key)).map(chart => chart.slot)
+  const charts = kept.filter(isChart).map((chart, index) => ({ ...chart, slot: slots[index] }))
   const keys = new Set(charts.map(chart => chart.key))
   return {
     ...plan,

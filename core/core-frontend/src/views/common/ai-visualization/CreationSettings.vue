@@ -14,6 +14,8 @@ import { sampleOptions } from '@/views/visualization/ai/demoData'
 import {
   chartTypes,
   fitsType,
+  queryControls,
+  queryInputDate,
   isChart,
   issue,
   aggregationsFor,
@@ -40,7 +42,7 @@ const compatibleTargets = computed(() =>
   props.charts.filter(c => c.datasetId === props.item.datasetId)
 )
 const omitted = computed(() => props.charts.filter(c => !query.value?.targets.includes(c.key)))
-const controls: AuthoringControl[] = ['date-range', 'single', 'multiple', 'text']
+const controls = computed(() => queryControls(queryField.value))
 const canConfirm = computed(
   () => chart.value && !issue({ ...chart.value, questions: [] }, props.catalog, props.charts)
 )
@@ -94,6 +96,13 @@ async function datasetChange(id: string) {
       defaults: [],
       targets: props.charts.filter(c => c.datasetId === id).map(c => c.key)
     })
+}
+function setQueryField(id: string) {
+  if (!query.value) return
+  const supported = queryControls(fields.value.find(f => f.id === id))
+  if (!supported.length) return
+  const control = supported.includes(query.value.control) ? query.value.control : supported[0]
+  queryChange({ fieldId: id, control, defaults: [] })
 }
 function setControl(type: AuthoringControl) {
   if (!query.value || query.value.control === type) return
@@ -246,21 +255,18 @@ function updateDefaultDate(index: number, value: string) {
     <template v-if="query">
       <label
         >{{ t('field')
-        }}<el-select
-          :model-value="query.fieldId"
-          filterable
-          @change="id => queryChange({ fieldId: id, defaults: [] })"
-          ><el-option v-for="f in fields" :key="f.id" :label="f.name" :value="f.id" /></el-select
+        }}<el-select :model-value="query.fieldId" filterable @change="setQueryField"
+          ><el-option
+            v-for="f in fields"
+            :key="f.id"
+            :label="f.name"
+            :value="f.id"
+            :disabled="!queryControls(f).length" /></el-select
       ></label>
       <label
         >{{ t('control')
         }}<el-select :model-value="query.control" @change="setControl"
-          ><el-option
-            v-for="c in controls"
-            :key="c"
-            :value="c"
-            :label="t(c)"
-            :disabled="c === 'date-range' && queryField?.deType !== 1" /></el-select
+          ><el-option v-for="c in controls" :key="c" :value="c" :label="t(c)" /></el-select
       ></label>
       <label
         >{{ t('defaults') }}
@@ -269,7 +275,7 @@ function updateDefaultDate(index: number, value: string) {
             v-for="i in [0, 1]"
             :key="i"
             type="date"
-            :value="query.defaults[i]"
+            :value="queryInputDate(query.defaults[i])"
             @change="updateDefaultDate(i, ($event.target as HTMLInputElement).value)"
         /></span>
         <el-input

@@ -12,7 +12,8 @@ import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.*;
 final class VisualizationReadQuery {
     private static final Set<String> OPERATORS = Set.of("eq", "not_eq", "lt", "gt", "le", "ge", "in", "not in",
             "like", "not like", "between", "null", "not_null", "empty", "not_empty", "like_left", "like_right");
-    static final Set<String> TYPES = Set.of("indicator", "bar", "bar-horizontal", "bar-group", "line", "pie");
+    static final Set<String> TYPES = Set.of("indicator", "bar", "bar-horizontal", "bar-group", "line", "pie",
+            "table-normal", "chart-mix-group", "chart-mix-dual-line");
     private static final Set<String> AGGREGATIONS = Set.of("sum", "avg", "count", "count_distinct", "min", "max",
             "stddev_pop", "var_pop", "stddev_samp", "var_samp");
     private static final Set<String> DATE_STYLES = Set.of("y", "y_Q", "y_M", "y_W", "y_M_d", "H_m_s",
@@ -23,12 +24,19 @@ final class VisualizationReadQuery {
         var fields = authorizedFields.keySet();
         check(TYPES.contains(view.getType()) && !Boolean.TRUE.equals(view.getIsPlugin()) && !list(view.getYAxis()).isEmpty());
         var axes = Stream.of(view.getXAxis(), view.getXAxisExt(), view.getYAxis(), view.getYAxisExt(), view.getExtStack(),
-                view.getExtLabel(), view.getExtTooltip(), view.getDrillFields()).flatMap(v -> list(v).stream()).toList();
+                view.getExtLabel(), view.getExtTooltip(), view.getExtBubble(), view.getDrillFields()).flatMap(v -> list(v).stream()).toList();
         check(axes.stream().allMatch(f -> f != null && fields.contains(String.valueOf(f.getId()))));
         // Native grouped points identify measures by field ID. Two aggregations on the same field
         // cannot be distinguished in that representation.
         if (!"indicator".equals(view.getType())) unique(view.getYAxis(), ChartViewFieldDTO::getId);
-        for (var axis : list(view.getYAxis())) {
+        var metrics = list(view.getYAxis());
+        if (mixed(view.getType())) {
+            var right = list(view.getYAxisExt());
+            check(!right.isEmpty());
+            unique(right, ChartViewFieldDTO::getId);
+            metrics = Stream.concat(metrics.stream(), right.stream()).toList();
+        }
+        for (var axis : metrics) {
             var field = authorizedFields.get(String.valueOf(axis.getId()));
             String summary = Objects.toString(axis.getSummary(), "");
             check(field != null && (AGGREGATIONS.contains(summary) || field.agg() && summary.isBlank()));
@@ -57,16 +65,37 @@ final class VisualizationReadQuery {
         }
         safe.setDrill(steps);
         // Limit at the native query, and report the limit in the model evidence.
-        int max = MAX_GROUPS + 1;
+        long page = selected.getGoPage() == null ? 1 : selected.getGoPage();
+        long offset = 0;
+        int limit = MAX_GROUPS + 1;
+        if ("table-normal".equals(view.getType()) && selected.getPageSize() != null) {
+            long size = selected.getPageSize();
+            check(size > 0 && size <= Integer.MAX_VALUE && page > 0 && page - 1 <= Integer.MAX_VALUE / size);
+            if (page > 1) {
+                check(view.getCustomAttr() != null && view.getCustomAttr().get("basicStyle") instanceof Map<?, ?> style
+                        && "page".equals(style.get("tablePageMode")));
+            }
+            offset = (page - 1) * size;
+            limit = (int) Math.min(limit, size);
+            safe.setGoPage(page);
+            safe.setPageSize(size);
+        } else {
+            check(page == 1);
+        }
+        long end = Math.min(Integer.MAX_VALUE, offset + limit);
         if ("custom".equals(view.getResultMode()) && view.getResultCount() != null)
-            max = Math.min(max, view.getResultCount());
+            end = Math.min(end, view.getResultCount());
         if ("custom".equals(selected.getResultMode()) && selected.getResultCount() != null)
-            max = Math.min(max, selected.getResultCount());
-        check(max > 0 && (selected.getGoPage() == null || selected.getGoPage() <= 1));
+            end = Math.min(end, selected.getResultCount());
+        check(end > offset);
         safe.setResultMode("custom");
-        safe.setResultCount(max);
+        safe.setResultCount((int) end);
         safe.setCache(false);
         return safe;
+    }
+
+    static boolean mixed(String type) {
+        return "chart-mix-group".equals(type) || "chart-mix-dual-line".equals(type);
     }
 
     private static void checkFilterFields(io.dataease.extensions.view.filter.FilterTreeObj tree, Set<String> fields) {

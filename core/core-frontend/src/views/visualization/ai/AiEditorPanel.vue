@@ -35,6 +35,8 @@ import {
   hydrateAuthoringCatalog,
   isAuthoringDataChart,
   prepareEditorChange,
+  previewScreenPalette,
+  type ScreenPalette,
   type NativeCanvasSnapshot
 } from './nativeCanvas'
 import {
@@ -167,6 +169,7 @@ const panelBody = ref<HTMLElement>()
 const composer = ref<HTMLTextAreaElement>()
 const applying = ref(false)
 const pendingTheme = shallowRef<DashboardThemeOption>()
+const screenPalette = ref<ScreenPalette | 'keep'>('keep')
 const preparedPage = shallowRef<LayoutStylePreview & { turn?: Turn }>()
 const pageError = ref('')
 const previewHeading = ref<HTMLElement>()
@@ -567,7 +570,7 @@ watch(
   () => revision.value++
 )
 watch(
-  [layout, pendingTheme, arranging, canvasId, () => props.resourceId],
+  [layout, pendingTheme, screenPalette, arranging, canvasId, () => props.resourceId],
   () => {
     preparedPage.value = undefined
     pageError.value = ''
@@ -579,6 +582,7 @@ watch(
   () => {
     preparedPage.value = undefined
     pendingTheme.value = undefined
+    screenPalette.value = 'keep'
     if (!props.visible) checkExampleOpen.value = false
     pageError.value = ''
   },
@@ -1431,9 +1435,19 @@ function preparePagePreview(turn?: Turn) {
     if (turn && (!turn.change || !fresh(turn))) throw Error(t('outdated'))
     const version = turn?.version ?? cloneDeep(snapshot())
     const source = turn?.change ?? version
-    const theme = pendingTheme.value
-    const canvas = theme ? previewDashboardTheme(source, theme) : source
     const dashboard = props.canvasType === 'dashboard'
+    const palette = screenPalette.value
+    const screen =
+      !dashboard && palette !== 'keep'
+        ? previewScreenPalette(source, canvasId.value, palette)
+        : undefined
+    const theme =
+      screen?.changed && palette !== 'keep'
+        ? { palette, name: 'ai_authoring.' + palette, ids: screen.ids }
+        : pendingTheme.value
+    const canvas =
+      screen?.canvas ??
+      (pendingTheme.value ? previewDashboardTheme(source, pendingTheme.value) : source)
     preparedPage.value = {
       turn,
       canvas,
@@ -1506,7 +1520,11 @@ async function applyPagePreview() {
       const validated = await conversation.verify(turn.ctx, turn.plan, turn.proof)
       if (!isEqual(validated.changes, turn.plan.changes)) throw Error(t('outdated'))
     }
-    if (page.theme && !(await authoringThemeTemplateStillAvailable(page.theme)))
+    if (
+      page.theme &&
+      !('palette' in page.theme) &&
+      !(await authoringThemeTemplateStillAvailable(page.theme))
+    )
       throw Error(t('editor.theme_changed'))
     if (
       !active ||
@@ -1523,6 +1541,7 @@ async function applyPagePreview() {
     if (turn) turn.applied = true
     preparedPage.value = undefined
     pendingTheme.value = undefined
+    screenPalette.value = 'keep'
     update()
   } catch (error) {
     preparedPage.value = undefined
@@ -2611,11 +2630,23 @@ function chartDiff(turn: Turn, id: string) {
             :disabled="busy || applying"
             v-model="pendingTheme"
           />
+          <label v-else>
+            <span>{{ t('theme') }}</span>
+            <el-select
+              v-model="screenPalette"
+              :aria-label="t('theme')"
+              :disabled="busy || applying"
+            >
+              <el-option value="keep" :label="t('editor.theme_keep')" />
+              <el-option value="business" :label="t('business')" />
+              <el-option value="teal" :label="t('teal')" />
+            </el-select>
+          </label>
         </div>
         <p v-if="layout !== 'keep'" class="preset-description" aria-live="polite">
           {{ t('editor.arrange_hint_' + layout) }}
         </p>
-        <small v-if="canvasType === 'dashboard'">{{ t('editor.arrange_theme_hint') }}</small>
+        <small>{{ t('editor.arrange_theme_hint') }}</small>
         <details class="proposal-details">
           <summary>
             {{ t('editor.arrange_scope', { count: arrangementContext.components.length }) }}

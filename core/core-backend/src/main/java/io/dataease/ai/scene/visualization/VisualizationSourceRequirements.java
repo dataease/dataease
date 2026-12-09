@@ -69,6 +69,10 @@ record VisualizationSourceRequirements(List<Map<String, Set<String>>> requiremen
     private record Binding(String source, Set<String> fields) { }
 
     Plan verify(Plan plan) {
+        return verify(plan, false);
+    }
+
+    Plan verify(Plan plan, boolean wholePage) {
         if (requirements.isEmpty() || !plan.questions().isEmpty() || plan.contextReads() != null
                 || plan.charts().stream().anyMatch(chart -> !chart.questions().isEmpty())) return plan;
         var bindings = new ArrayList<Binding>();
@@ -108,6 +112,14 @@ record VisualizationSourceRequirements(List<Map<String, Set<String>>> requiremen
                 }
                 query.forEach((source, fields) -> bindings.add(new Binding(source, fields)));
             }
+        }
+        if (wholePage) {
+            var pageFields = new HashMap<String, Set<String>>();
+            for (var binding : bindings) {
+                pageFields.computeIfAbsent(binding.source(), source -> new HashSet<>()).addAll(binding.fields());
+            }
+            bindings.clear();
+            pageFields.forEach((source, fields) -> bindings.add(new Binding(source, fields)));
         }
         for (var requirement : requirements) {
             boolean used = bindings.stream().anyMatch(b -> requirement.containsKey(b.source())

@@ -323,7 +323,7 @@ export default {
   native_context_incomplete: '助手未能取得此次修改需要的完整配置。',
   invalid_model_plan: '助手未能生成可应用的页面修改。当前画布已保留，可以重试。',
   run_sql_first: '请先运行当前 SQL 并确认预览，再保存数据集。',
-  query_order: '查询条件集中在画布顶部，可分别调整查询条件和图表的顺序。',
+  query_order: '查询条件共用一个查询栏，可在栏内调整顺序。',
   fit_width: '适应宽度',
   zoom: '预览缩放比例',
   confirm_chart: '确认以上字段和指标口径',

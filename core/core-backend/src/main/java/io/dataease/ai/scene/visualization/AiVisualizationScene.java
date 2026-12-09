@@ -707,6 +707,9 @@ public class AiVisualizationScene implements AiConversationScene {
             if ("add".equals(scope.opening().action()) && items(proposed.charts(), 64).isEmpty()
                     && items(proposed.queries(), 32).isEmpty() && strings(proposed.questions(), 32, 1000).isEmpty())
                 throw new InvalidAnswer("No executable additions were returned. Return the complete requested batch in changes with authorized chart bindings and native query conditions; descriptions alone cannot be applied.");
+            if ("create".equals(scope.opening().action()) && !VisualizationPlanValidator.validCreationLayout(proposed)) {
+                throw new InvalidAnswer("请返回完整图表和查询方案。每张图的 slot 要有行号 row（1 至 64）和相对宽度 weight（1 至 12）；查询条件共用一个独立行，queries 中的 row（0 至 65）须一致，且不能与图表同行。");
+            }
             var requested = validator.forRequestedAction(proposed, context.resourceName());
             var additions = ((Input)context.sceneState()).additions();
             if ("add".equals(scope.opening().action()) && requested.charts().size() == 1) {
@@ -741,7 +744,7 @@ public class AiVisualizationScene implements AiConversationScene {
             }
             String summary = plan.questions().isEmpty() ? plan.name() : String.join("\n", plan.questions());
             return new AiConversationDtos.Result("VISUALIZATION_PLAN", summary, null, context.resourceId(),
-                    context.resourceName(), context.revision(), editorId, draftVersion, List.of(), null, requirements.verify(plan), null);
+                    context.resourceName(), context.revision(), editorId, draftVersion, List.of(), null, requirements.verify(plan, "create".equals(scope.opening().action())), null);
         } catch (JsonProcessingException | AiErrors.Failure malformed) {
             throw AiErrors.error("response_invalid");
         }

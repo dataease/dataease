@@ -126,7 +126,11 @@ public class AiVisualizationReadScene implements AiConversationScene {
                     if (!"prepare".equals(node.path("state").asText())) ids.add(node.path("id").asText());
                 }
                 case "Group" -> collectVisible(node.path("propValue"), ids);
-                case "DeTabs" -> node.path("propValue").forEach(tab -> collectVisible(tab.path("componentData"), ids));
+                case "DeTabs" -> {
+                    for (var tab : node.path("propValue")) {
+                        if (!tab.path("hidden").asBoolean(false)) collectVisible(tab.path("componentData"), ids);
+                    }
+                }
                 default -> { }
             }
         }
@@ -172,42 +176,19 @@ public class AiVisualizationReadScene implements AiConversationScene {
                 }
             }
         } else {
-            var numeric = new LinkedHashMap<String, List<BigDecimal>>();
-            var timeline = new HashMap<String, SortedMap<String, BigDecimal>>();
-            var ambiguous = new HashSet<String>();
             var dimension = list(view.getXAxis()).size() == 1 && list(view.getXAxisExt()).isEmpty()
                     ? view.getXAxis().getFirst() : null;
-            var permitted = list(view.getYAxis()).stream().map(ChartViewFieldDTO::getId).map(String::valueOf).collect(Collectors.toSet());
-            JsonNode points = json.valueToTree(data.get("data"));
-            for (var point : points) {
-                String field = point.path("quotaList").path(0).path("id").asText();
-                if (permitted.contains(field) && point.path("value").isNumber()) {
-                    var vals = numeric.computeIfAbsent(field, unused -> new ArrayList<>());
-                    if (vals.size() < VisualizationReadQuery.MAX_GROUPS) {
-                        var value = point.path("value").decimalValue();
-                        vals.add(value);
-                        var period = timeBucket(dimension, point.path("dimensionList"));
-                        if (period == null || timeline.computeIfAbsent(field, ignored -> new TreeMap<>()).put(period, value) != null)
-                            ambiguous.add(field);
+            if (VisualizationReadQuery.mixed(view.getType())) {
+                for (String side : List.of("left", "right")) {
+                    if (!(data.get(side) instanceof Map<?, ?> sideData)) continue;
+                    var axes = "left".equals(side) ? view.getYAxis() : view.getYAxisExt();
+                    JsonNode series = json.valueToTree(sideData.get("data"));
+                    for (var item : series) {
+                        summarizeGroups(measures, list(axes), dimension, item.path("data"), side);
                     }
                 }
-            }
-            for (var y : list(view.getYAxis())) {
-                var vals = numeric.get(String.valueOf(y.getId()));
-                if (vals != null && !vals.isEmpty()) {
-                    var measure = metric(y);
-                    measure.put("observedGroups", vals.size());
-                    measure.put("minimum", displayNumber(y, Collections.min(vals)));
-                    measure.put("maximum", displayNumber(y, Collections.max(vals)));
-                    var periods = timeline.get(String.valueOf(y.getId()));
-                    if (periods != null && periods.size() >= 2 && !ambiguous.contains(String.valueOf(y.getId()))) {
-                        String first = periods.firstKey(), last = periods.lastKey();
-                        measure.put("earliestObservedPeriod", Map.of("period", first, "value", displayNumber(y, periods.get(first))));
-                        measure.put("latestObservedPeriod", Map.of("period", last, "value", displayNumber(y, periods.get(last))));
-                        measure.put("changeBetweenObservedEndpoints", displayNumber(y, periods.get(last).subtract(periods.get(first))));
-                    }
-                    measures.add(measure);
-                }
+            } else {
+                summarizeGroups(measures, list(view.getYAxis()), dimension, json.valueToTree(data.get("data")), null);
             }
         }
         if (measures.isEmpty()) return null;
@@ -218,6 +199,46 @@ public class AiVisualizationReadScene implements AiConversationScene {
                 "dashboardFiltersApplied", interactive, "savedChartFiltersApplied", saved,
                 "drilled", !list(ext.getDrill()).isEmpty(), "groupLimit", VisualizationReadQuery.MAX_GROUPS);
     }
+
+    private static void summarizeGroups(List<Map<String, Object>> measures, List<ChartViewFieldDTO> axes,
+                                        ChartViewFieldDTO dimension, JsonNode points, String side) {
+        var numeric = new LinkedHashMap<String, List<BigDecimal>>();
+        var timeline = new HashMap<String, SortedMap<String, BigDecimal>>();
+        var ambiguous = new HashSet<String>();
+        var permitted = axes.stream().map(ChartViewFieldDTO::getId).map(String::valueOf).collect(Collectors.toSet());
+        for (var point : points) {
+            String field = point.path("quotaList").path(0).path("id").asText();
+            if (permitted.contains(field) && point.path("value").isNumber()) {
+                var vals = numeric.computeIfAbsent(field, unused -> new ArrayList<>());
+                if (vals.size() < VisualizationReadQuery.MAX_GROUPS) {
+                    var value = point.path("value").decimalValue();
+                    vals.add(value);
+                    var period = timeBucket(dimension, point.path("dimensionList"));
+                    if (period == null || timeline.computeIfAbsent(field, ignored -> new TreeMap<>()).put(period, value) != null)
+                        ambiguous.add(field);
+                }
+            }
+        }
+        for (var y : axes) {
+            var vals = numeric.get(String.valueOf(y.getId()));
+            if (vals != null && !vals.isEmpty()) {
+                var measure = metric(y);
+                measure.put("observedGroups", vals.size());
+                measure.put("minimum", displayNumber(y, Collections.min(vals)));
+                measure.put("maximum", displayNumber(y, Collections.max(vals)));
+                var periods = timeline.get(String.valueOf(y.getId()));
+                if (periods != null && periods.size() >= 2 && !ambiguous.contains(String.valueOf(y.getId()))) {
+                    String first = periods.firstKey(), last = periods.lastKey();
+                    measure.put("earliestObservedPeriod", Map.of("period", first, "value", displayNumber(y, periods.get(first))));
+                    measure.put("latestObservedPeriod", Map.of("period", last, "value", displayNumber(y, periods.get(last))));
+                    measure.put("changeBetweenObservedEndpoints", displayNumber(y, periods.get(last).subtract(periods.get(first))));
+                }
+                if (side != null) measure.put("axis", side);
+                measures.add(measure);
+            }
+        }
+    }
+
     /** Only an actual native date dimension at a coarse visible grain can label a model observation. */
     static String timeBucket(ChartViewFieldDTO axis, JsonNode dimensions) {
         if (axis == null || !Objects.equals(axis.getDeType(), 1) || dimensions.size() != 1
