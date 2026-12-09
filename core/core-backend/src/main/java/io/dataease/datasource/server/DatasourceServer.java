@@ -1125,14 +1125,75 @@ public class DatasourceServer implements DatasourceApi {
         DatasourceRequest targetRequest = new DatasourceRequest();
         targetRequest.setDatasource(transDTO(ds));
         List<DatasetTableDTO> targetTables = ExcelUtils.getTables(targetRequest);
+        List<ExcelSheetData> sourceSheets = fileData.getSheets();
+        boolean localExcel = DatasourceConfiguration.DatasourceType.Excel.name().equals(ds.getType());
         List<ExcelSheetAppendPreview> sheets = new ArrayList<>();
-        for (ExcelSheetData sourceSheet : fileData.getSheets()) {
-            sheets.add(buildSheetAppendPreview(sourceSheet, targetTables, targetRequest, fileData, request.getConfirmedMappings()));
+        if (localExcel) {
+            // 本地 Excel 追加按目标表组织预览：顶层 tab 是已有数据表，
+            // 每个目标表默认按名称匹配来源 Sheet，名称不一致时按文件内顺序回退；
+            // 追加文件里的其余 Sheet 作为前端“来源 Sheet”下拉的可选项。
+            for (int i = 0; i < targetTables.size(); i++) {
+                DatasetTableDTO target = targetTables.get(i);
+                ExcelSheetData sourceSheet = findDefaultSourceSheet(sourceSheets, target, i);
+                sheets.add(buildTargetSheetAppendPreview(target, sourceSheet, targetRequest, request.getConfirmedMappings()));
+            }
+        } else {
+            for (ExcelSheetData sourceSheet : sourceSheets) {
+                sheets.add(buildSheetAppendPreview(sourceSheet, targetTables, targetRequest, fileData, request.getConfirmedMappings()));
+            }
         }
         ExcelAppendPreviewVO preview = new ExcelAppendPreviewVO();
         preview.setSheets(sheets);
         preview.setFileFingerprint(request.getFileFingerprint());
         return preview;
+    }
+
+    private ExcelSheetData findDefaultSourceSheet(List<ExcelSheetData> sourceSheets,
+                                                  DatasetTableDTO target,
+                                                  int targetIndex) {
+        for (ExcelSheetData sourceSheet : sourceSheets) {
+            if (excelDataTableName(target.getTableName()).equals(sourceSheet.getTableName())) {
+                return sourceSheet;
+            }
+        }
+        return targetIndex >= 0 && targetIndex < sourceSheets.size() ? sourceSheets.get(targetIndex) : null;
+    }
+
+    private ExcelSheetAppendPreview buildTargetSheetAppendPreview(DatasetTableDTO target,
+                                                                  ExcelSheetData sourceSheet,
+                                                                  DatasourceRequest targetRequest,
+                                                                  List<ExcelFieldMapping> confirmedMappings) {
+        ExcelSheetAppendPreview preview = new ExcelSheetAppendPreview();
+        preview.setTargetSheetName(excelDataTableName(target.getTableName()));
+        if (sourceSheet == null) {
+            // 没有默认来源 Sheet 时仍返回目标表字段，前端可选择任意来源 Sheet 后手动匹配。
+            preview.setSourceColumns(new ArrayList<>());
+            preview.setDuplicateColumns(new ArrayList<>());
+            preview.setEstimatedRows(0);
+            preview.setData(new ArrayList<>());
+            return fillMatchedPreview(preview, new ArrayList<>(), target, targetRequest, confirmedMappings);
+        }
+        preview.setSheetName(sourceSheet.getExcelLabel());
+        List<String> sourceColumns = sourceSheet.getFields().stream()
+                .map(TableField::getName).collect(Collectors.toList());
+        preview.setSourceColumns(sourceColumns);
+        List<String> duplicateColumns = sourceColumns.stream()
+                .collect(Collectors.groupingBy(this::normalizeExcelField, Collectors.counting()))
+                .entrySet().stream().filter(e -> e.getValue() > 1)
+                .map(Map.Entry::getKey).collect(Collectors.toList());
+        preview.setDuplicateColumns(duplicateColumns);
+        preview.setEstimatedRows(sourceSheet.getData() == null ? 0 : sourceSheet.getData().size());
+        preview.setData(sourceSheet.getData() == null ? new ArrayList<>()
+                : sourceSheet.getData().stream().limit(9).collect(Collectors.toList()));
+        if (!duplicateColumns.isEmpty()) {
+            fillMatchedPreview(preview, sourceColumns, target, targetRequest, confirmedMappings);
+            preview.setStatus("DUPLICATE_COLUMN");
+            preview.setMissingFields(new ArrayList<>());
+            preview.setNewColumns(new ArrayList<>());
+            preview.setMappings(new ArrayList<>());
+            return preview;
+        }
+        return fillMatchedPreview(preview, sourceColumns, target, targetRequest, confirmedMappings);
     }
 
     private ExcelSheetAppendPreview buildSheetAppendPreview(ExcelSheetData sourceSheet,
@@ -1162,6 +1223,13 @@ public class DatasourceServer implements DatasourceApi {
                 break;
             }
         }
+        if (matched == null && fileData.getSheets().size() == targetTables.size()) {
+            // 来源 Sheet 名称与目标表不一致时，按文件内顺序回退匹配，前端仍可手动切换来源 Sheet。
+            int index = fileData.getSheets().indexOf(sourceSheet);
+            if (index >= 0 && index < targetTables.size()) {
+                matched = targetTables.get(index);
+            }
+        }
         if (matched == null) {
             preview.setStatus("MISSING_SHEET");
             preview.setMissingFields(new ArrayList<>());
@@ -1176,6 +1244,15 @@ public class DatasourceServer implements DatasourceApi {
             preview.setMappings(new ArrayList<>());
             return preview;
         }
+        return fillMatchedPreview(preview, sourceColumns, matched, targetRequest, confirmedMappings);
+    }
+
+    private ExcelSheetAppendPreview fillMatchedPreview(ExcelSheetAppendPreview preview,
+                                                       List<String> sourceColumns,
+                                                       DatasetTableDTO matched,
+                                                       DatasourceRequest targetRequest,
+                                                       List<ExcelFieldMapping> confirmedMappings) {
+        preview.setTargetSheetName(excelDataTableName(matched.getTableName()));
         targetRequest.setTable(matched.getTableName());
         List<TableField> targetTableFields = ExcelUtils.getTableFields(targetRequest);
         List<String> targetFields = targetTableFields.stream()
@@ -1393,7 +1470,7 @@ public class DatasourceServer implements DatasourceApi {
         datasourceRequest.setDatasource(transDTO(coreDatasource));
         List<DatasetTableDTO> datasetTableDTOS = ExcelUtils.getTables(datasourceRequest);
         if (Objects.equals(editType, append)) { // 按照 excel sheet 名称匹配，替换：0；追加：1
-            List<ExcelSheetData> excelSheetDataList = new ArrayList<>();
+            // 保留追加文件中的全部 sheet：名称与目标表不一致的 sheet 仍可由用户在追加弹窗中手动选择。
             for (ExcelSheetData sheet : excelFileData.getSheets()) {
                 for (DatasetTableDTO datasetTableDTO : datasetTableDTOS) {
                     // CSV has no sheet name; match a unique target by fields rather than filename.
@@ -1405,12 +1482,10 @@ public class DatasourceServer implements DatasourceApi {
                         List<TableField> oldTableFields = ExcelUtils.getTableFields(datasourceRequest);
                         if (isEqual(newTableFields, oldTableFields)) {
                             sheet.setDeTableName(datasetTableDTO.getTableName());
-                            excelSheetDataList.add(sheet);
                         }
                     }
                 }
             }
-            excelFileData.setSheets(excelSheetDataList);
             return;
         }
         for (ExcelSheetData sheet : excelFileData.getSheets()) {
