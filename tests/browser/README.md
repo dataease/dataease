@@ -146,3 +146,23 @@ npm --prefix tests/browser test -- --config=playwright.plugin-axios.config.mjs
 ```
 
 夹具监听 `127.0.0.1:4196`，加载实际插件 Axios 适配层及 HMAC V2 客户端，通过合成 RSA-OAEP/AES-GCM 密钥信封和独立的服务端 HMAC 计算验证请求签名。认证 Store、刷新与提示边界使用合成状态，不连接业务后端。覆盖旧插件拦截器之后签名、响应结构、CAS/OIDC 路径、div 嵌入和代理/分享上下文、绝对地址与嵌套实例、HMAC 关闭及初始化失败、外部地址隔离、上传/Blob、自定义 adapter 和取消。该回归不替代实际部署后的完整登录刷新及全部第三方插件兼容验证。
+
+## 到期自助改密入口
+
+```sh
+npm --prefix tests/browser test -- --config=playwright.self-modify-pwd.config.mjs
+```
+
+夹具监听 `127.0.0.1:4199`，加载真实桌面登录页、`SelfModifyPwd.vue`、Element Plus 和 SVG，替换认证响应、路由、Store 与平台登录边界，使用合成账号数据。覆盖资格分流、帮助状态、MFA 后的新密码弹框、确认密码校验、重复提交拦截、保存后返回登录且不写 Token、不跳转，以及弹框取消、右上角关闭/超时取消、两个阶段的失效页面与手动返回登录、迟到响应凭证回收和迟到保存成功提示。后端验证另见私有 XPack 的 MFA 回归；此夹具不连接业务数据库，也不执行真实 RSA 或真实登录。截图保存在被忽略的 `output/self-modify-pwd.png` 和 `output/self-modify-pwd-unavailable.png`，改密授权失效页为 `output/self-modify-pwd-expired.png`。
+
+### 完全无操作的真实时间超时验收
+
+同一配置中的 `real-time idle deadlines automatically show both expiry pages without any interaction` 用两个独立浏览器上下文分别进入空白 MFA 表单和空白新密码表单。该用例不安装或快进浏览器时钟，分别等待实际 300 秒、120 秒截止时间；进入目标表单后不执行点击、输入、焦点操作、导航或主动接口触发，自动取消请求由组件自己的定时器产生。用例约需 5 分钟，输出 `REAL_IDLE_TIMEOUTS` 的阶段开始、截止及观察时间，并保留 `output/self-modify-idle-mfa-expired.png` 与 `output/self-modify-idle-password-expired.png`。其他用例仍使用虚拟时钟加速边界回归。
+
+本次完整执行结果：15/15 浏览器用例通过，真实空白等待观察到 MFA 阶段 300.486 秒、新密码阶段 120.333 秒后自动显示对应失效页。两者均不主动返回登录表单，需用户点击“返回登录”。没有修改浏览器时钟或在等待期间执行产品交互。
+
+### MFA 验证后的新密码弹框
+
+MFA 验证成功后使用 `SelfModifyPwd.vue` 内的 Element Plus 弹框设置新密码，背景恢复为禁用的登录表单。弹框显示验证完成步骤、身份已验证提示及密码规则，并提供取消、关闭和保存新密码操作；不允许点击蒙层关闭。取消或关闭后返回登录并撤销整个改密流程；授权超时自动关闭弹框并显示原有改密失效页。定向回归覆盖弹框内容、背景不可编辑、取消及右上角关闭撤销、重复提交、保存后重新登录和超时/迟到响应。
+
+当前弹框截图：`output/self-modify-pwd-password-dialog.png`；本次弹框、取消、保存和真实时间超时整组回归共 15/15 通过。

@@ -69,3 +69,24 @@ export const mfaLoginApi = (mfa: MfaData, code: string) =>
 export const mfaBindQrApi = () => request.get({ url: '/user/mfaQr' })
 
 export const mfaBindApi = (code: string) => request.post({ url: '/user/mfaBind', data: { code } })
+
+export interface SelfModifyPwdCredential {
+  credential: string
+  expiresAt: number
+}
+
+export const selfModifyPwdVerifyApi = (challenge: string, code: string) =>
+  request.post<{ data: SelfModifyPwdCredential }>({
+    url: '/login/selfModifyPwd/verify',
+    data: { challenge, code }
+  })
+
+export const selfModifyPwdSaveApi = (credential: string, newPwd: string, confirmPwd: string) =>
+  request.post({ url: '/login/selfModifyPwd/save', data: { credential, newPwd, confirmPwd } })
+
+export const selfModifyPwdCancelApi = (credential: string) =>
+  request.post({
+    url: '/login/selfModifyPwd/cancel',
+    data: { credential },
+    handleErrorLocally: true
+  })
