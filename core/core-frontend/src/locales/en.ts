@@ -6838,6 +6838,33 @@ export default {
     clock_skew_range: 'Clock skew range is 1-{0} seconds'
   },
   setting_mfa: {
+    identity_verified_notice: 'Identity verified. Set a new password, then sign in again.',
+    new_password_rule:
+      'Use 8–20 characters with uppercase and lowercase letters, numbers and special characters. The password must differ from your current password.',
+    confirm_new_password: 'Confirm new password',
+    save_new_password: 'Save new password',
+    mfa_timeout_title: 'Identity verification timed out',
+    mfa_timeout_notice: 'This verification has expired.',
+    change_timeout_title: 'Password-change authorization timed out',
+    change_timeout_notice: 'This authorization has expired. Your password has not been changed.',
+    retry_verification: 'Return to login and verify your identity again.',
+    password_saved: 'Password changed',
+    password_saved_notice: 'Your password has been changed successfully.',
+    login_with_new_password: 'Return to login and sign in with your new password.',
+    identity_unavailable: 'Unable to verify identity',
+    identity_unavailable_notice:
+      'You cannot continue without verification using your linked authenticator.',
+    contact_admin_recovery:
+      'Contact your administrator to verify your identity and restore your authentication method.',
+    return_to_login: 'Return to login',
+    verify_identity: 'Verify identity',
+    set_new_password: 'Set new password',
+    expired_notice:
+      'Your password has expired. Verify your identity before setting a new password.',
+    authenticator_code_hint: 'Enter the 6-digit code from your linked authenticator.',
+    code_placeholder: '6-digit code',
+    verify_continue: 'Verify and continue',
+    authenticator_unavailable: 'Unable to use your authenticator?',
     title: 'MFA Settings',
     status: 'Global MFA Authentication Enabled',
     platformEnable: 'Third-party Authentication Enables MFA',

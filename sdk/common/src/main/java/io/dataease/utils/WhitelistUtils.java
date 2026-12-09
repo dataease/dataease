@@ -50,6 +50,9 @@ public class WhitelistUtils {
             "/embedded/initIframe",
             "/sysParameter/i18nOptions",
             "/login/modifyInvalidPwd",
+            "/login/selfModifyPwd/verify",
+            "/login/selfModifyPwd/save",
+            "/login/selfModifyPwd/cancel",
             "/perSetting/hmac/info",
             "/perSetting/hmac/exchange",
             // 仅此 POST 端点自行验证导出任务凭据，不接受用户身份或通用登录令牌。

@@ -18,4 +18,11 @@ public class InvalidPwdVO implements Serializable {
     private boolean invalid;
 
     private Long validityPeriod;
+
+    // Display eligibility only; does not authorize MFA login or a password update.
+    private boolean selfModifyAllowed;
+
+    private String selfModifyChallenge;
+
+    private Long selfModifyExpiresAt;
 }
