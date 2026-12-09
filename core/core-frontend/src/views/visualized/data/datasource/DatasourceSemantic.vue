@@ -325,11 +325,22 @@ const fieldsVisible = ref(false)
 const currentPage = ref(1)
 const pageSize = ref(10)
 const tableSearch = ref('')
+const sourceFilter = ref('')
 const filteredTables = computed(() => {
   const keyword = tableSearch.value.trim().toLowerCase()
-  return activeTables.value.filter(table => table.tableName.toLowerCase().includes(keyword))
+  return activeTables.value.filter(table => {
+    const source = table.confirmed
+      ? 'confirmed'
+      : table.description?.trim()
+      ? 'pending'
+      : 'incomplete'
+    return (
+      table.tableName.toLowerCase().includes(keyword) &&
+      (!sourceFilter.value || source === sourceFilter.value)
+    )
+  })
 })
-watch(tableSearch, () => {
+watch([tableSearch, sourceFilter], () => {
   currentPage.value = 1
 })
 const pagination = computed(() => ({
@@ -379,6 +390,16 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
             ><el-icon><icon_searchOutline_outlined class="svg-icon" /></el-icon
           ></template>
         </el-input>
+        <el-select
+          v-model="sourceFilter"
+          clearable
+          :placeholder="tr('allSources')"
+          class="metadata-source-filter"
+        >
+          <el-option :label="tr('confirmed')" value="confirmed" />
+          <el-option :label="tr('pending')" value="pending" />
+          <el-option :label="tr('incomplete')" value="incomplete" />
+        </el-select>
         <div v-if="canManage" class="metadata-table-actions">
           <el-button :disabled="saving || loadingTables" @click="openMembership">{{
             tr('addTables')
@@ -400,7 +421,7 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
         <grid-table
           :pagination="pagination"
           :table-data="pagedTables"
-          :is-search="!!tableSearch.trim()"
+          :is-search="!!(tableSearch.trim() || sourceFilter)"
           :empty-desc="tr('noSemanticTables')"
           @current-change="currentPage = $event"
           @size-change="pageSize = $event"
@@ -975,10 +996,14 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
   width: 280px;
 }
 
+.metadata-source-filter {
+  width: 160px;
+}
+
 .metadata-list-toolbar {
+  gap: 12px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   margin-bottom: 16px;
 }
 
