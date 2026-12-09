@@ -1489,14 +1489,29 @@ public class DatasourceServer implements DatasourceApi {
             }
             originals = JsonUtil.parseList(stored.getConfiguration(), listTypeReference);
         } else {
-            // 新建 API 数据源的测试请求：要求数据源菜单管理权限，避免任意登录用户触发 SSRF；
-            // 组织管理员在菜单授权模型下同样具有数据源菜单管理权限，这里通过 UserApi 契约放行。
+            // 新建 API 数据源的测试请求：要求数据源菜单管理权限，避免任意登录用户触发 SSRF。
+            // 菜单权限应使用菜单专用校验（兼容组织管理员与显式授予菜单管理权限的普通用户），
+            // 社区/未装配 XPack 时回退到通用资源校验。
             boolean authorized = false;
-            try {
-                authorized = V3UserUtil.getLink() == null && corePermissionManage.checkAuth(
-                        new BusiPerCheckDTO(AuthResourceEnum.DATASOURCE.getMenuId(), BusiResourceEnum.MENU, AuthEnum.MANAGE));
-            } catch (Exception e) {
-                LogUtil.warn("check api datasource menu auth failed: " + e.getMessage());
+            if (V3UserUtil.getLink() == null) {
+                try {
+                    InteractiveAuthApi authApi = CommonBeanFactory.getBean(InteractiveAuthApi.class);
+                    if (authApi != null) {
+                        authApi.checkMenu(new BusiPerCheckDTO(AuthResourceEnum.DATASOURCE.getMenuId(),
+                                BusiResourceEnum.MENU, AuthEnum.MANAGE));
+                        authorized = true;
+                    }
+                } catch (Exception e) {
+                    LogUtil.warn("check api datasource menu auth failed: " + e.getMessage());
+                }
+            }
+            if (!authorized) {
+                try {
+                    authorized = V3UserUtil.getLink() == null && corePermissionManage.checkAuth(
+                            new BusiPerCheckDTO(AuthResourceEnum.DATASOURCE.getMenuId(), BusiResourceEnum.MENU, AuthEnum.MANAGE));
+                } catch (Exception e) {
+                    LogUtil.warn("check api datasource resource auth failed: " + e.getMessage());
+                }
             }
             if (!authorized) {
                 try {
