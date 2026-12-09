@@ -20,6 +20,7 @@ import type {
   AuthoringProof,
   AuthoringRoute
 } from '@/api/visualization/authoringTypes'
+import AiThinkingIndicator from '@/views/common/ai-visualization/AiThinkingIndicator.vue'
 import {
   useVisualizationConversation,
   type VisualizationContext
@@ -134,9 +135,9 @@ const actions = [
   { id: 'check', label: 'page_check', icon: reviewIcon }
 ] as const
 const conversation = useVisualizationConversation()
-const requesting = ref(false)
-const adjustingChart = ref(false)
-const busy = computed(() => requesting.value || conversation.busy.value || adjustingChart.value)
+const requesting = shallowRef<Turn>()
+const adjustingChart = shallowRef<Turn>()
+const busy = computed(() => !!requesting.value || conversation.busy.value || !!adjustingChart.value)
 let run = 0
 let active = true
 onScopeDispose(() => {
@@ -319,6 +320,9 @@ const arrangementTurn = computed(() => {
     ? turn
     : undefined
 })
+const generatingLayout = computed(
+  () => !!requesting.value && arranging.value && arrangementTurn.value === requesting.value
+)
 const layoutPreview = computed(() => {
   const page = preparedPage.value
   return page &&
@@ -329,7 +333,6 @@ const layoutPreview = computed(() => {
     : undefined
 })
 const layoutStatus = computed(() => {
-  if (busy.value) return t('editor.loading')
   const page = layoutPreview.value
   if (!page) return t('editor.arrange_wait')
   return t(page.theme || page.moved.length ? 'editor.pending' : 'editor.arrange_current')
@@ -790,10 +793,12 @@ function selectTask(value: EditorAction) {
 }
 function stop() {
   run++
-  requesting.value = false
+  const turn = requesting.value
+  requesting.value = undefined
+  adjustingChart.value = undefined
   conversation.stop()
-  if (latest.value && !latest.value.change && !latest.value.error) {
-    latest.value.error = t('stopped')
+  if (turn && !turn.change && !turn.error) {
+    turn.error = t('stopped')
     update()
   }
 }
@@ -866,7 +871,7 @@ async function generate(
   if (!preset) input.value = ''
   scrollToActive()
   const seq = ++run
-  requesting.value = true
+  requesting.value = turn
   try {
     const isCurrent = () => seq === run && latest.value === turn && !turn.error
     if (question) {
@@ -1066,7 +1071,7 @@ async function generate(
       }
       turn.filterFields = { confirmed, selected: [...confirmed] }
     }
-    if (seq === run) requesting.value = false
+    if (seq === run) requesting.value = undefined
     recentDialogue()
     update()
   }
@@ -1338,7 +1343,7 @@ async function adjustChart(
     }
   }
   turn.chartError = undefined
-  adjustingChart.value = true
+  adjustingChart.value = turn
   const seq = ++run
   const isCurrent = () =>
     run === seq && fresh(turn) && !turn.applied && sameConfig(snapshot(), turn.version, turn.ctx)
@@ -1380,7 +1385,7 @@ async function adjustChart(
     if (isCurrent()) turn.chartError = error instanceof Error ? error.message : t('failed')
   } finally {
     if (revisedProof) void conversation.release(revisedProof.sessionId)
-    adjustingChart.value = false
+    if (seq === run) adjustingChart.value = undefined
     update()
   }
 }
@@ -2131,7 +2136,9 @@ function chartDiff(turn: Turn, id: string) {
               >{{ t('assistant') }} · {{ proposalLabel(turn)
               }}<template v-if="turn.scope"> · {{ turn.scope }}</template></span
             >
-            <p v-if="turn === latest && busy && !adjustingChart">{{ t('editor.loading') }}</p>
+            <p v-if="turn === requesting && !generatingLayout">
+              <AiThinkingIndicator :label="t('editor.loading')" />
+            </p>
             <div v-if="turn.applied && turn.resultDetails" class="draft-result">
               <p>
                 {{
@@ -2313,6 +2320,7 @@ function chartDiff(turn: Turn, id: string) {
                 :types="previewTypes"
                 :fresh="fresh(turn) && !turn.error"
                 :disabled="busy || applying || !!turn.error"
+                :adjusting="turn === adjustingChart"
                 :applying="applying"
                 :can-reset="!!resetChartChoice"
                 :can-auto-reset="!!resetChartChoice && !turn.ctx.datasetIds?.length"
@@ -2576,7 +2584,8 @@ function chartDiff(turn: Turn, id: string) {
       <section v-else-if="arranging" class="task-body layout-style-pane" data-active>
         <div class="layout-heading">
           <h3>{{ t('editor.arrange_title') }}</h3>
-          <span class="tag">{{ layoutStatus }}</span>
+          <AiThinkingIndicator v-if="generatingLayout" class="tag" :label="t('editor.loading')" />
+          <span v-else class="tag">{{ layoutStatus }}</span>
         </div>
         <p>{{ t('editor.arrange_intro') }}</p>
         <div class="layout-selectors">
@@ -2679,6 +2688,9 @@ function chartDiff(turn: Turn, id: string) {
             })
           }}
         </p>
+        <p v-if="checkTurn?.checkPhase && checkTurn === requesting" class="ai-check-progress">
+          <AiThinkingIndicator :label="t('review.check_' + checkTurn.checkPhase)" />
+        </p>
         <AiPageCheckExample v-model:open="checkExampleOpen" :canvas-type="canvasType" />
         <template v-if="!checkExampleOpen">
           <div class="task-starters">
@@ -2701,13 +2713,6 @@ function chartDiff(turn: Turn, id: string) {
             <p v-for="paragraph in checkTurn.plan.advice" :key="paragraph">{{ paragraph }}</p>
           </details>
           <p v-if="checkTurn && !checkTurn.automatic && !checkTurn.issues">{{ checkTurn.input }}</p>
-          <p
-            v-if="checkTurn?.checkPhase && busy && !checkTurn.error && !checkTurn.issues"
-            class="ai-check-progress"
-            role="status"
-          >
-            {{ t('review.check_' + checkTurn.checkPhase) }}
-          </p>
           <p v-if="checkTurn?.error" class="error ai-check-error" role="alert">
             {{ checkTurn.error }}
           </p>

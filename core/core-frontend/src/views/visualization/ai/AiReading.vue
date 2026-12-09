@@ -6,6 +6,7 @@ import type { AuthoringCanvasType } from '@/api/visualization/authoringTypes'
 import { readingCharts } from '@/hooks/web/useChartRuntimeCache'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useUserStoreWithOut } from '@/store/modules/user'
+import AiThinkingIndicator from '@/views/common/ai-visualization/AiThinkingIndicator.vue'
 
 const props = defineProps<{ resourceId: string; canvasType: AuthoringCanvasType }>()
 const user = useUserStoreWithOut()
@@ -136,7 +137,7 @@ async function interpret() {
             >{{ t('reading.ask') }}</el-button
           >
         </div>
-        <p v-if="busy" role="status">{{ t('reading.loading') }}</p>
+        <AiThinkingIndicator v-if="busy" :label="t('reading.loading')" />
         <p v-if="feedback" role="status">{{ feedback }}</p>
         <section v-if="result" aria-live="polite">
           <p class="reading-result">{{ result }}</p>

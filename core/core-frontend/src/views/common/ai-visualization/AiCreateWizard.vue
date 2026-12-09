@@ -17,6 +17,7 @@ import type { BusiTreeNode } from '@/models/tree/TreeNode'
 import { filterFreeFolder } from '@/utils/utils'
 import { getErrorMessage } from '@/config/axios/error'
 import { materializePage, hydrateAuthoringCatalog } from '@/views/visualization/ai/nativeCanvas'
+import AiThinkingIndicator from '@/views/common/ai-visualization/AiThinkingIndicator.vue'
 import { useDatasetPreparation } from './datasetHandoff'
 import CreationPurpose from './CreationPurpose.vue'
 import CreationCanvas from './CreationCanvas.vue'
@@ -441,9 +442,6 @@ onBeforeUnmount(() => {
             t('reload_catalog')
           }}</el-button>
         </div>
-        <div v-if="busy" class="pending" role="status">
-          <el-skeleton :rows="2" animated /><span>{{ t('generating') }}</span>
-        </div>
       </div>
       <template v-else-if="suggestion">
         <header class="plan-head">
@@ -536,7 +534,6 @@ onBeforeUnmount(() => {
                     t('reload_catalog')
                   }}</el-button>
                 </div>
-                <p v-if="busy" role="status">{{ t('generating') }}</p>
               </div>
               <div class="compose">
                 <el-input
@@ -573,6 +570,14 @@ onBeforeUnmount(() => {
         </div>
       </template>
       <footer>
+        <AiThinkingIndicator
+          v-if="conversation.busy.value"
+          class="generation-status"
+          :label="t('generating')"
+        />
+        <span v-else-if="preparing" class="generation-status" role="status">{{
+          i18n('visualization.data_loading')
+        }}</span>
         <el-button secondary :disabled="saving" @click="cancel">{{
           i18n('common.cancel')
         }}</el-button>
@@ -819,6 +824,11 @@ footer {
   border-top: 1px solid #dee0e3;
   border-bottom: 0;
   justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.generation-status {
+  margin-inline-end: auto;
 }
 
 @media (max-width: 720px) {

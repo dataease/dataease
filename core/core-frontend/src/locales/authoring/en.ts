@@ -31,7 +31,7 @@ export default {
     ask: 'Interpret selected charts',
     example: 'What do these metrics show? Explain the main changes with supporting figures.',
     question: 'Question',
-    loading: 'Reading the applied chart data and generating insights…',
+    loading: 'Reading the applied chart data and generating insights',
     changed: 'Chart data or the selection has changed. Run the analysis again.',
     sources: 'Charts used in this analysis'
   },
@@ -48,8 +48,8 @@ export default {
   peer_gap_y: 'Vertical gap',
   peer_grid_value: '{n} grid units',
   review: {
-    check_model: 'The model is reviewing this page…',
-    check_rules: 'Model review complete. Checking the page rules…',
+    check_model: 'The model is reviewing this page',
+    check_rules: 'Model review complete. Checking the page rules',
     locked_badge: 'Locked',
     locked_count: 'Locked ({n})',
     suggested_title: 'Suggested title',
@@ -333,7 +333,8 @@ export default {
     fix_preview: 'Preview selected fixes',
     no_change: 'This proposal has no applicable changes.',
     choose: 'Selected',
-    loading: 'Generating a suggestion…',
+    loading: 'Generating a suggestion',
+    loading_preview: 'Loading the preview',
     example_add: 'Show monthly sales trends',
     example_modify: 'Change the selected chart to a line chart',
     example_layout: 'Highlight existing trend charts and place the detail table below them',
@@ -413,7 +414,7 @@ export default {
   many_text:
     'Plan a sales page with 24 charts and four filters. Use existing datasets to compare paid sales, distinct orders, total cost and weighted gross margin by payment month, region, channel and customer. Use these dimensions as filters.',
   generate: 'Generate preview',
-  generating: 'Generating the page plan…',
+  generating: 'Generating the page plan',
   stop: 'Stop',
   retry: 'Retry',
   stopped: 'Generation stopped. Edit the request or retry.',

@@ -30,7 +30,7 @@ export default {
     ask: '解讀所選圖表',
     example: '這些指標表現如何？請指出主要變化與資料依據。',
     question: '解讀問題',
-    loading: '正在讀取已生效的資料並產生解讀…',
+    loading: '正在讀取已生效的資料並產生解讀',
     changed: '圖表已重新取數或選擇已變更，請重新解讀。',
     sources: '本次解讀使用的圖表'
   },
@@ -47,8 +47,8 @@ export default {
   peer_gap_y: '上下間距',
   peer_grid_value: '{n} 格',
   review: {
-    check_model: '模型正在檢查目前頁面…',
-    check_rules: '模型檢查已完成，正在執行頁面規則檢查…',
+    check_model: '模型正在檢查目前頁面',
+    check_rules: '模型檢查已完成，正在執行頁面規則檢查',
     locked_badge: '已鎖定',
     locked_count: '{n} 項已鎖定',
     suggested_title: '建議標題',
@@ -310,7 +310,8 @@ export default {
     fix_preview: '預覽選取的修正',
     no_change: '目前方案沒有可套用的調整。',
     choose: '選取',
-    loading: '正在產生建議…',
+    loading: '正在產生建議',
+    loading_preview: '正在載入預覽',
     example_add: '按月查看銷售額趨勢',
     example_modify: '將目前圖表改為折線圖',
     example_layout: '突顯現有趨勢圖，將明細表排在下方',
@@ -384,7 +385,7 @@ export default {
   many_text:
     '規劃包含 24 張圖表和 4 個查詢條件的銷售經營頁面。僅使用既有資料集，從不同的支付月份、區域、通路、客戶視角比較實付銷售額、去重訂單量、總成本和加權毛利率。查詢條件為支付月份、區域、通路和客戶。',
   generate: '產生預覽',
-  generating: '正在產生頁面方案…',
+  generating: '正在產生頁面方案',
   stop: '停止',
   retry: '重試',
   stopped: '已停止產生，可修改用途或重試。',

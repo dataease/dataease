@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
+import AiThinkingIndicator from '@/views/common/ai-visualization/AiThinkingIndicator.vue'
 import {
   authoringAxisNames,
   type AuthoringCanvasType,
@@ -45,6 +46,7 @@ const props = defineProps<{
   basis?: string
   fresh: boolean
   disabled?: boolean
+  adjusting?: boolean
   applying?: boolean
   canReset?: boolean
   canAutoReset?: boolean
@@ -423,7 +425,8 @@ watch([() => props.plan, () => props.fresh], () => {
         <span class="eyebrow">{{ heading }}</span>
         <h3>{{ title }}</h3>
       </div>
-      <span v-if="fresh" class="tag">{{ t('editor.pending') }}</span>
+      <AiThinkingIndicator v-if="adjusting" class="tag" :label="t('editor.loading')" />
+      <span v-else-if="fresh" class="tag">{{ t('editor.pending') }}</span>
     </header>
     <p class="scope">
       {{

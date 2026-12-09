@@ -30,7 +30,7 @@ export default {
     ask: '解读所选图表',
     example: '这些指标表现如何？请指出主要变化和数据依据。',
     question: '解读问题',
-    loading: '正在读取已生效的数据并生成解读…',
+    loading: '正在读取已生效的数据并生成解读',
     changed: '图表已重新取数或选择已更改，请重新解读。',
     sources: '本次解读使用的图表'
   },
@@ -47,8 +47,8 @@ export default {
   peer_gap_y: '上下间距',
   peer_grid_value: '{n} 格',
   review: {
-    check_model: '模型正在检查当前页面…',
-    check_rules: '模型检查已完成，正在运行页面规则检查…',
+    check_model: '模型正在检查当前页面',
+    check_rules: '模型检查已完成，正在运行页面规则检查',
     locked_badge: '已锁定',
     locked_count: '{n} 项已锁定',
     suggested_title: '建议标题',
@@ -309,7 +309,8 @@ export default {
     fix_preview: '预览所选修正',
     no_change: '当前方案没有可应用的调整。',
     choose: '选中',
-    loading: '正在生成建议…',
+    loading: '正在生成建议',
+    loading_preview: '正在加载预览',
     example_add: '按月查看销售额趋势',
     example_modify: '将当前图表改为折线图',
     example_layout: '突出已有趋势图，将明细表排在下方',
@@ -383,7 +384,7 @@ export default {
   many_text:
     '规划包含 24 张图表和 4 个查询条件的销售经营页面。仅使用已有数据集，从不同的支付月份、区域、渠道、客户视角比较实付销售额、去重订单量、总成本和加权毛利率。查询条件为支付月份、区域、渠道和客户。',
   generate: '生成预览',
-  generating: '正在生成页面方案…',
+  generating: '正在生成页面方案',
   stop: '停止',
   retry: '重试',
   stopped: '已停止生成，可修改用途或重试。',

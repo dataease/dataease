@@ -47,6 +47,8 @@ const frame = ref<HTMLIFrameElement>()
 const container = ref<HTMLElement>()
 const { width } = useElementSize(container)
 const ready = ref(false)
+const hasRendered = ref(false)
+const showScene = computed(() => ready.value && (!props.requireRendered || hasRendered.value))
 const failed = ref(false)
 const attempt = ref(0)
 let sequence = 0
@@ -171,12 +173,14 @@ function receive(event: MessageEvent) {
     active && event.data?.requestId === active.requestId && props.canvas === active.canvas
   if (event.data?.type === previewRendered && current && props.requireRendered) {
     clearTimeout(readyTimeout)
+    hasRendered.value = true
     emit('rendered', active.canvas)
   } else if (event.data?.type === previewFailed) {
     if (props.requireRendered ? current : event.data.requestId === undefined) fail()
   } else if (event.data?.type === previewReady) {
     clearTimeout(readyTimeout)
     failed.value = false
+    hasRendered.value = false
     ready.value = true
     send()
   }
@@ -247,9 +251,12 @@ watch(
       {{ translate('ai_service.load_failed') }}
       <button type="button" @click="retry">{{ t('retry') }}</button>
     </p>
-    <p v-else-if="!ready" role="status">{{ t('editor.loading') }}</p>
-    <p v-if="filterError" role="status">{{ filterError }}</p>
-    <div v-show="!filterError && !failed" :style="{ height: sceneSize.height * scale + 'px' }">
+    <p v-else-if="filterError" role="status">{{ filterError }}</p>
+    <div
+      v-show="!filterError && !failed"
+      class="preview-stage"
+      :style="{ aspectRatio: Math.max(1, sceneSize.width) + ' / ' + Math.max(1, sceneSize.height) }"
+    >
       <iframe
         :key="attempt"
         ref="frame"
@@ -260,11 +267,13 @@ watch(
         inert
         sandbox="allow-scripts allow-same-origin"
         :style="{
+          visibility: showScene ? 'visible' : 'hidden',
           width: sceneSize.width + 'px',
           height: sceneSize.height + 'px',
           transform: 'scale(' + scale + ')'
         }"
       />
+      <p v-if="!showScene" role="status">{{ t('editor.loading_preview') }}</p>
     </div>
   </div>
 </template>
@@ -274,13 +283,21 @@ watch(
   position: relative;
   max-height: 360px;
   overflow: auto;
+
+  /* Crossing max-height must not change the width used to scale the canvas. */
+  scrollbar-gutter: stable;
   border: 1px solid var(--line);
   border-radius: 4px;
 }
 
-.native-insertion-preview > div {
+.preview-stage {
   position: relative;
   overflow: hidden;
+}
+
+.preview-stage > p {
+  position: absolute;
+  inset: 0 0 auto;
 }
 
 .native-insertion-preview iframe {
