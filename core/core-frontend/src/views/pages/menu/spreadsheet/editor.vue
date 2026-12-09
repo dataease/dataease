@@ -23,6 +23,7 @@ import {
   update,
   updateStatus,
   findEditById,
+  getSpreadsheetConflictVersion,
   recoverToPublished,
   SpreadsheetPublishStatus
 } from '@/views/menu/spreadsheet/api/index'
@@ -166,6 +167,7 @@ const hasChanges = ref(false)
 const spreadsheetStatus = ref(SpreadsheetPublishStatus.Unpublished)
 const spreadsheetRemark = ref('')
 const spreadsheetVersion = ref(1)
+let draftVersionUnknown = false
 const spreadsheetName = ref(t('spreadsheet.new_spreadsheet'))
 const saving = ref(false)
 const fieldActions = ref(0)
@@ -182,6 +184,7 @@ const isCurrentSession = (revision: number) =>
 const pendingPublish = ref(false)
 const openingOuterParams = ref(false)
 const outerParamsVisible = ref(false)
+const outerParamsExpectedVersion = ref(1)
 const outerParamsContext = shallowRef<SpreadsheetOuterParamsContext>({
   conditions: [],
   dataAreas: []
@@ -236,6 +239,7 @@ const createLocalizedDefaultWorkbookData = () =>
 
 let baselineSheetData = ''
 let baselineSpreadsheetName = ''
+let baselineSpreadsheetRemark = ''
 let draftCacheTimer: ReturnType<typeof setTimeout> | undefined
 let draftCheckRevision = 0
 let draftCheckPending = false
@@ -264,6 +268,7 @@ const cleanSheetData = async (sheetData: string): Promise<string> => {
 const updateSavedBaseline = (sheetData: string, name: string) => {
   baselineSheetData = sheetData
   baselineSpreadsheetName = name
+  baselineSpreadsheetRemark = spreadsheetRemark.value
 }
 
 const buildDraftCache = (sheetData: string): SpreadsheetDraftCache | undefined => {
@@ -272,7 +277,7 @@ const buildDraftCache = (sheetData: string): SpreadsheetDraftCache | undefined =
   }
   return {
     sheetId: session.id,
-    sourceVersion: spreadsheetVersion.value,
+    baseVersion: draftVersionUnknown ? undefined : spreadsheetVersion.value,
     name: spreadsheetName.value,
     remark: spreadsheetRemark.value,
     sheetData,
@@ -310,7 +315,8 @@ const syncDraftCache = async () => {
     draftCheckPending = false
     const contentChanged = currentSheetData !== baselineSheetData
     const nameChanged = spreadsheetName.value !== baselineSpreadsheetName
-    hasChanges.value = contentChanged || nameChanged
+    const remarkChanged = spreadsheetRemark.value !== baselineSpreadsheetRemark
+    hasChanges.value = contentChanged || nameChanged || remarkChanged
     if (hasChanges.value) {
       cacheCurrentDraft(currentSheetData)
     } else {
@@ -606,6 +612,38 @@ useEmitt({
 
 type SaveDestination = { name: string; pid: string | number }
 
+const updateWithConflictConfirmation = async (
+  editor: SpreadsheetEditor,
+  revision: number
+): Promise<SpreadsheetVO | undefined> => {
+  let expectedVersion = spreadsheetVersion.value
+  let confirmOverwrite = draftVersionUnknown
+  while (isCurrentSession(revision)) {
+    if (confirmOverwrite) {
+      try {
+        await ElMessageBox.confirm(t('spreadsheet.title') + t('visualization.save_conflict_tips'), {
+          confirmButtonType: 'danger',
+          type: 'warning',
+          autofocus: false,
+          showClose: false
+        })
+      } catch {
+        return
+      }
+      if (!isCurrentSession(revision)) return
+    }
+    try {
+      return await update({ ...editor, expectedVersion })
+    } catch (error) {
+      const currentVersion = getSpreadsheetConflictVersion(error)
+      if (currentVersion === undefined) throw error
+      // 每次确认只覆盖当时看到的版本；确认期间再有人保存，仍要重新提示。
+      expectedVersion = currentVersion
+      confirmOverwrite = true
+    }
+  }
+}
+
 const persistSpreadsheet = async (
   destination?: SaveDestination,
   silentSuccess = false
@@ -640,7 +678,6 @@ const persistSpreadsheet = async (
       name: destination ? destination.name : spreadsheetName.value,
       sheetData: currentSheetDataStr,
       remark: spreadsheetRemark.value,
-      version: spreadsheetVersion.value,
       id: session.id || undefined,
       pid: destination ? destination.pid : session.pid || 0,
       nodeType: 'sheet'
@@ -656,7 +693,9 @@ const persistSpreadsheet = async (
       if (!isEmbedded)
         window.opener?.postMessage(SPREADSHEET_EVENTS.COPY_SAVED, window.location.origin)
     } else if (session.id) {
-      result = await update(editor)
+      const updated = await updateWithConflictConfirmation(editor, revision)
+      if (!updated) return
+      result = updated
     } else {
       result = await create(editor)
     }
@@ -676,6 +715,7 @@ const persistSpreadsheet = async (
     spreadsheetStatus.value = result.status ?? SpreadsheetPublishStatus.Unpublished
     spreadsheetRemark.value = result.remark ?? spreadsheetRemark.value
     spreadsheetVersion.value = result.version ?? spreadsheetVersion.value
+    draftVersionUnknown = false
     hasChanges.value = false
     if (destination) {
       resourceGroupOptShow.value = false
@@ -720,6 +760,7 @@ const persistAndOpenOuterParams = async () => {
     if (!saved || !isCurrentSession(revision)) {
       return
     }
+    if (saved.version === undefined) throw new Error(t('spreadsheet.outer_params_load_error'))
     const savedWorkbook = parseSheetData(saved.sheetData)
     if (!savedWorkbook) {
       throw new Error(t('spreadsheet.outer_params_load_error'))
@@ -730,6 +771,7 @@ const persistAndOpenOuterParams = async () => {
     }
 
     outerParamsContext.value = context
+    outerParamsExpectedVersion.value = saved.version
     outerParamsVisible.value = true
   } catch (error) {
     if (isCurrentSession(revision)) {
@@ -760,25 +802,45 @@ const handleOpenOuterParams = () => {
 }
 
 const handleOuterParamsSaved = (config: SpreadsheetOuterParamsConfig) => {
-  if (config.spreadsheetId !== session.id || !sessionAvailable.value) {
+  if (
+    !sessionAvailable.value ||
+    !outerParamsVisible.value ||
+    config.spreadsheetId !== session.id ||
+    spreadsheetVersion.value !== outerParamsExpectedVersion.value ||
+    config.version === undefined
+  ) {
     return
   }
+  spreadsheetVersion.value = config.version
+  if (hasChanges.value || draftCheckPending) markSpreadsheetChanged()
   if (spreadsheetStatus.value === SpreadsheetPublishStatus.Published) {
     spreadsheetStatus.value = SpreadsheetPublishStatus.SavedUnpublished
   }
 }
 
-const publishSavedSpreadsheet = async (id: string | number) => {
-  if (!sessionAvailable.value || session.id !== String(id)) return
+const publishSavedSpreadsheet = async (saved: SpreadsheetVO) => {
+  if (!sessionAvailable.value || session.id !== String(saved.id)) return
+  if (saved.version === undefined) throw new Error(t('spreadsheet.publish_error'))
   const revision = sessionRevision
-  const result = await updateStatus({
-    id,
-    status: SpreadsheetPublishStatus.Published
-  })
+  let result: SpreadsheetVO
+  try {
+    // 发布只接受刚刚保存的版本，两次请求之间出现了新稿就终止发布。
+    result = await updateStatus({
+      id: saved.id,
+      status: SpreadsheetPublishStatus.Published,
+      expectedVersion: saved.version
+    })
+  } catch (error) {
+    if (!isCurrentSession(revision)) return
+    if (getSpreadsheetConflictVersion(error) === undefined) throw error
+    presentError(error, t('spreadsheet.publish_version_conflict'))
+    return
+  }
   if (!isCurrentSession(revision)) return
   spreadsheetStatus.value = result.status ?? SpreadsheetPublishStatus.Published
   spreadsheetRemark.value = result.remark ?? spreadsheetRemark.value
   spreadsheetVersion.value = result.version ?? spreadsheetVersion.value
+  if (hasChanges.value || draftCheckPending) markSpreadsheetChanged()
   ElMessage.success(t('spreadsheet.publish_success'))
 }
 
@@ -797,7 +859,7 @@ const handlePublish = async () => {
     if (!saved) {
       return
     }
-    await publishSavedSpreadsheet(saved.id)
+    await publishSavedSpreadsheet(saved)
   } catch (error) {
     console.error(error)
     presentError(error, t('spreadsheet.publish_error'))
@@ -816,7 +878,7 @@ const resourceOptFinish = async (destination: SaveDestination) => {
 
   publishing.value = true
   try {
-    await publishSavedSpreadsheet(result.id)
+    await publishSavedSpreadsheet(result)
   } catch (error) {
     console.error(error)
     presentError(error, t('spreadsheet.publish_error'))
@@ -843,6 +905,7 @@ const handleRecoverPublished = async () => {
 
   const revision = sessionRevision
   const sheetId = session.id
+  const expectedVersion = spreadsheetVersion.value
   recovering.value = true
   try {
     await ElMessageBox.confirm(t('commons.prompt'), {
@@ -859,7 +922,7 @@ const handleRecoverPublished = async () => {
 
   try {
     if (!isCurrentSession(revision)) return
-    const result = await recoverToPublished(sheetId)
+    const result = await recoverToPublished(sheetId, expectedVersion)
     if (!isCurrentSession(revision)) return
     const publishedWorkbookData = parseSheetData(result.sheetData)
     if (!publishedWorkbookData) {
@@ -878,6 +941,7 @@ const handleRecoverPublished = async () => {
     spreadsheetStatus.value = result.status ?? SpreadsheetPublishStatus.Published
     spreadsheetRemark.value = result.remark ?? ''
     spreadsheetVersion.value = result.version ?? spreadsheetVersion.value
+    draftVersionUnknown = false
     updateSavedBaseline(recoveredSheetData, spreadsheetName.value)
     hasChanges.value = false
     deleteSpreadsheetDraftCache(sheetId)
@@ -887,7 +951,11 @@ const handleRecoverPublished = async () => {
     if (!isCurrentSession(revision)) return
     console.error(error)
     loading.value = false
-    presentError(error, t('spreadsheet.recover_publish_error'))
+    const message =
+      getSpreadsheetConflictVersion(error) === undefined
+        ? 'spreadsheet.recover_publish_error'
+        : 'spreadsheet.operation_version_conflict'
+    presentError(error, t(message))
   } finally {
     recovering.value = false
   }
@@ -908,15 +976,22 @@ const handleCancelPublish = async () => {
   try {
     const result = await updateStatus({
       id: session.id,
-      status: SpreadsheetPublishStatus.Unpublished
+      status: SpreadsheetPublishStatus.Unpublished,
+      expectedVersion: spreadsheetVersion.value
     })
     if (!isCurrentSession(revision)) return
     spreadsheetStatus.value = result.status ?? SpreadsheetPublishStatus.Unpublished
     spreadsheetVersion.value = result.version ?? spreadsheetVersion.value
+    if (hasChanges.value || draftCheckPending) markSpreadsheetChanged()
     ElMessage.success(t('spreadsheet.cancel_publish_success'))
   } catch (error) {
+    if (!isCurrentSession(revision)) return
     console.error(error)
-    presentError(error, t('spreadsheet.cancel_publish_error'))
+    const message =
+      getSpreadsheetConflictVersion(error) === undefined
+        ? 'spreadsheet.cancel_publish_error'
+        : 'spreadsheet.operation_version_conflict'
+    presentError(error, t(message))
   } finally {
     publishing.value = false
   }
@@ -1060,25 +1135,30 @@ provide('univerApi', univerApiRef)
 const restoreCachedDraft = async (sheetId: string, revision: number) => {
   const cachedDraft = getSpreadsheetDraftCache(sheetId)
   if (!cachedDraft) return
-  if (cachedDraft.sourceVersion !== spreadsheetVersion.value) {
-    deleteSpreadsheetDraftCache(sheetId)
-    return
-  }
 
   try {
-    const cachedWorkbookData = clearUniverProtectionResources(
-      parseSheetData(cachedDraft.sheetData) ?? createLocalizedDefaultWorkbookData()
-    )
+    const parsedWorkbook = parseSheetData(cachedDraft.sheetData)
+    if (!parsedWorkbook?.sheets) {
+      deleteSpreadsheetDraftCache(sheetId)
+      return
+    }
+    const cachedWorkbookData = clearUniverProtectionResources(parsedWorkbook)
     const cachedSheetData = serializeSheetData(cachedWorkbookData)
     const cacheHasChanges =
-      cachedSheetData !== baselineSheetData || cachedDraft.name !== baselineSpreadsheetName
+      cachedSheetData !== baselineSheetData ||
+      cachedDraft.name !== baselineSpreadsheetName ||
+      cachedDraft.remark !== baselineSpreadsheetRemark
     if (!cacheHasChanges) {
       deleteSpreadsheetDraftCache(sheetId)
       return
     }
 
+    const recoveryTip =
+      cachedDraft.baseVersion === spreadsheetVersion.value
+        ? 'spreadsheet.cache_use_tips'
+        : 'spreadsheet.draft_version_conflict'
     await ElMessageBox.confirm(t('commons.prompt'), {
-      tip: t('spreadsheet.cache_use_tips'),
+      tip: t(recoveryTip),
       confirmButtonText: t('visualization.yes'),
       cancelButtonText: t('visualization.no'),
       confirmButtonType: 'primary',
@@ -1090,6 +1170,9 @@ const restoreCachedDraft = async (sheetId: string, revision: number) => {
     workbookData.value = cachedWorkbookData
     spreadsheetName.value = cachedDraft.name
     spreadsheetRemark.value = cachedDraft.remark
+    // 老草稿保留自己的保存基线；没有可信版本时，首次提交前单独确认。
+    draftVersionUnknown = cachedDraft.baseVersion === undefined
+    if (cachedDraft.baseVersion !== undefined) spreadsheetVersion.value = cachedDraft.baseVersion
     hasChanges.value = true
     cacheCurrentDraft(cachedSheetData)
   } catch {
@@ -1114,6 +1197,7 @@ const loadSpreadsheet = async () => {
   spreadsheetName.value = t('spreadsheet.new_spreadsheet')
   spreadsheetRemark.value = ''
   spreadsheetVersion.value = 1
+  draftVersionUnknown = false
   spreadsheetStatus.value = SpreadsheetPublishStatus.Unpublished
   pendingPublish.value = false
   resourceGroupOptShow.value = false
@@ -1346,6 +1430,7 @@ onBeforeUnmount(() => {
       v-if="outerParamsVisible && session.id"
       v-model="outerParamsVisible"
       :spreadsheet-id="session.id"
+      :expected-version="outerParamsExpectedVersion"
       :context="outerParamsContext"
       @saved="handleOuterParamsSaved"
     />

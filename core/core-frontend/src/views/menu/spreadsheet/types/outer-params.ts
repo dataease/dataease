@@ -25,6 +25,7 @@ export interface SpreadsheetOuterParam {
 
 export interface SpreadsheetOuterParamsConfig {
   spreadsheetId: string
+  version: number
   checked: boolean
   outerParamsInfoArray: SpreadsheetOuterParam[]
 }

@@ -17,6 +17,7 @@ import { iconFieldMap } from '@/components/icon-group/field-list'
 import { fieldType } from '@/utils/attr'
 import { presentError } from '@/config/axios/errorPresenter'
 import { useI18n } from '@/hooks/web/useI18n'
+import { getSpreadsheetConflictVersion } from '../api'
 import { findOuterParamsSnapshot, saveOuterParams } from '../api/outer-params'
 import type {
   SpreadsheetOuterParam,
@@ -28,6 +29,7 @@ import type {
 const props = defineProps<{
   modelValue: boolean
   spreadsheetId: string
+  expectedVersion: number
   context: SpreadsheetOuterParamsContext
 }>()
 const emit = defineEmits<{
@@ -39,6 +41,7 @@ const draft = ref<SpreadsheetOuterParamsConfig>()
 const loading = ref(false)
 const saving = ref(false)
 const loadFailed = ref(false)
+const versionConflict = ref(false)
 const activeIndex = ref(0)
 const editingIndex = ref<number | null>(null)
 const paramNameInput = ref<InstanceType<typeof ElInput>>()
@@ -82,6 +85,7 @@ const loadConfig = async () => {
   loadController?.abort()
   draft.value = undefined
   loadFailed.value = false
+  versionConflict.value = false
   loading.value = false
   saving.value = false
   activeIndex.value = 0
@@ -94,6 +98,11 @@ const loadConfig = async () => {
     const config = await findOuterParamsSnapshot(props.spreadsheetId, controller.signal)
     // 关闭、切换资源或重新打开后，旧请求不能覆盖当前编辑草稿。
     if (version !== requestVersion) return
+    // 弹窗的可绑定字段来自刚保存的工作簿，外参也必须属于同一版本。
+    if (!Number.isInteger(config.version) || config.version !== props.expectedVersion) {
+      versionConflict.value = true
+      return
+    }
     draft.value = config
   } catch (error) {
     if (controller.signal.aborted || version !== requestVersion) return
@@ -435,10 +444,12 @@ const fieldIconType = (deType?: number) => {
   return iconFieldMap[type] ? type : 'text'
 }
 const save = async () => {
-  if (!draft.value || loading.value || saving.value || invalid.value) return
+  if (!draft.value || loading.value || saving.value || invalid.value || versionConflict.value)
+    return
   const version = requestVersion
-  const payload: SpreadsheetOuterParamsConfig = {
+  const payload = {
     spreadsheetId: props.spreadsheetId,
+    expectedVersion: draft.value.version,
     checked: draft.value.checked,
     outerParamsInfoArray: draft.value.outerParamsInfoArray.map(param => ({
       ...param,
@@ -455,7 +466,12 @@ const save = async () => {
     emit('update:modelValue', false)
     ElMessage.success(t('common.save_success'))
   } catch (error) {
-    if (version === requestVersion) presentError(error, t('spreadsheet.outer_params_save_error'))
+    if (version !== requestVersion) return
+    if (getSpreadsheetConflictVersion(error) !== undefined) {
+      versionConflict.value = true
+      return
+    }
+    presentError(error, t('spreadsheet.outer_params_save_error'))
   } finally {
     if (version === requestVersion) saving.value = false
   }
@@ -814,7 +830,10 @@ const save = async () => {
         <el-checkbox v-if="draft" v-model="draft.checked" :disabled="saving">
           {{ t('spreadsheet.outer_params_enable') }}
         </el-checkbox>
-        <span v-if="invalid" class="validation-message">
+        <span v-if="versionConflict" class="validation-message" role="alert">
+          {{ t('spreadsheet.outer_params_version_conflict') }}
+        </span>
+        <span v-else-if="invalid" class="validation-message">
           {{ t('spreadsheet.outer_params_fix_errors') }}
         </span>
         <div class="footer-actions">
@@ -824,7 +843,7 @@ const save = async () => {
           <el-button
             type="primary"
             :loading="saving"
-            :disabled="loading || !draft || invalid"
+            :disabled="loading || !draft || invalid || versionConflict"
             @click="save"
           >
             {{ t('commons.confirm') }}
