@@ -66,14 +66,13 @@ public class SqlServerEngineProvider extends EngineProvider {
                         rowValues.add("null");
                     }
                 } else {
-                    String escaped = strings[i].replace("\\", "\\\\").replace("'", "\\'");
                     Integer deExtractType = tableField.getDeExtractType();
                     if (Integer.valueOf(0).equals(deExtractType)) {
-                        rowValues.add("N'" + escaped + "'");
+                        rowValues.add(quoteUnicodeTextLiteral(strings[i]));
                     } else if (Integer.valueOf(1).equals(deExtractType)) {
-                        rowValues.add("'" + escaped + "'");
+                        rowValues.add(quoteTextLiteral(strings[i]));
                     } else {
-                        rowValues.add(escaped);
+                        rowValues.add(numericLiteral(strings[i], tableField));
                     }
                 }
             }

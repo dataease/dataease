@@ -57,6 +57,37 @@ public abstract class EngineProvider {
         return quote + StringUtils.defaultString(raw) + quote;
     }
 
+    /** 标准 SQL 文本字面量：单引号写成 ''，不使用反斜杠转义。 */
+    protected static String quoteTextLiteral(String value) {
+        return "'" + StringUtils.defaultString(value).replace("'", "''") + "'";
+    }
+
+    /** SQL Server Unicode 文本字面量。 */
+    protected static String quoteUnicodeTextLiteral(String value) {
+        return "N" + quoteTextLiteral(value);
+    }
+
+    private static final Pattern INTEGER_LITERAL = Pattern.compile("^-?\\d+$");
+    private static final Pattern DECIMAL_LITERAL = Pattern.compile("^-?\\d+(\\.\\d+)?([eE][+-]?\\d+)?$");
+    private static final Pattern BOOLEAN_LITERAL = Pattern.compile("^(?i)(0|1|true|false)$");
+
+    /** 数值/布尔列不加引号，必须先通过格式校验，非法值直接拒绝。 */
+    protected static String numericLiteral(String value, TableField field) {
+        Integer deExtractType = field.getDeExtractType();
+        boolean valid;
+        if (Integer.valueOf(4).equals(deExtractType)) {
+            valid = BOOLEAN_LITERAL.matcher(value).matches();
+        } else if (Integer.valueOf(3).equals(deExtractType)) {
+            valid = DECIMAL_LITERAL.matcher(value).matches();
+        } else {
+            valid = INTEGER_LITERAL.matcher(value).matches();
+        }
+        if (!valid) {
+            DEException.throwException("Illegal numeric value for field: " + field.getName());
+        }
+        return value;
+    }
+
     public abstract String createView(String name, String viewSQL);
 
     public abstract String dropTable(String name, CoreDeEngine engine);
