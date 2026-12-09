@@ -2250,7 +2250,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
         <div v-if="!datasourceTableData.length && searchTable !== ''" class="el-empty">
           <div
             class="el-empty__description"
-            style="margin-top: 80px; color: #5e6d82; text-align: center"
+            style="margin-top: 80px; color: #5e6d82; text-align: center; font-size: 14px"
           >
             {{ t('data_set.relevant_content_found') }}
           </div>
