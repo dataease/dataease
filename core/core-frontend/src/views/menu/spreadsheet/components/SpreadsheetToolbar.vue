@@ -2,12 +2,14 @@
 import { ref, computed, nextTick } from 'vue'
 import { ElMessage } from 'element-plus-secondary'
 import Icon from '@/components/icon-custom/src/Icon.vue'
-import ComponentButton from '@/components/visualization/ComponentButton.vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import icon_left_outlined from '@/assets/svg/icon_left_outlined.svg'
 import icon_sheet_datareference_outlined from '@/assets/svg/icon_sheet-datareference_outlined.svg'
 import icon_pc_fullscreen from '@/assets/svg/icon_pc_fullscreen.svg'
-import icon_params_setting from '@/assets/svg/icon_params_setting.svg?component'
+import icon_preferences_outlined from '@/assets/svg/icon_preferences_outlined_white.svg'
+import icon_more_vertical_outlined from '@/assets/svg/icon_more-vertical_outlined_white.svg'
+import icon_upload_outlined from '@/assets/svg/icon_upload_outlined.svg'
+import icon_download_outlined from '@/assets/svg/icon_download_outlined.svg'
 import dvRecoverOutlined from '@/assets/svg/dv-recover_outlined.svg'
 import dvCancelPublish from '@/assets/svg/icon_undo_outlined.svg'
 import { SpreadsheetPublishStatus } from '../api'
@@ -22,12 +24,15 @@ const props = defineProps<{
   recovering?: boolean
   disabled?: boolean
   status: SpreadsheetPublishStatus
+  exportAvailable?: boolean
+  exportDisabled?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'back'): void
   (e: 'save'): void
   (e: 'import-excel'): void
+  (e: 'export-excel'): void
   (e: 'preview'): void
   (e: 'fullscreen-preview'): void
   (e: 'publish'): void
@@ -114,6 +119,11 @@ const handleOuterParams = () => {
   if (mutating.value) return
   emit('outer-params')
 }
+
+const handleMoreCommand = (command: string) => {
+  if (command === 'import') emit('import-excel')
+  else if (command === 'export') emit('export-excel')
+}
 </script>
 
 <template>
@@ -138,60 +148,62 @@ const handleOuterParams = () => {
 
       <!-- Right area - action buttons -->
       <div class="right-area">
-        <el-tooltip effect="dark" :content="t('spreadsheet.outer_params_title')" placement="bottom">
-          <ComponentButton
-            class="outer-params-trigger"
-            :icon-name="icon_params_setting"
-            role="button"
-            :tabindex="mutating ? -1 : 0"
-            :aria-label="t('spreadsheet.outer_params_title')"
-            :aria-disabled="mutating"
-            @custom-click="handleOuterParams"
-            @keydown.enter.prevent="handleOuterParams"
-            @keydown.space.prevent="handleOuterParams"
-          />
-        </el-tooltip>
-        <el-tooltip
-          effect="dark"
-          :content="t('spreadsheet.dataset_replacement.title')"
-          placement="bottom"
-        >
-          <button
-            type="button"
-            class="dataset-replacement-button"
-            :aria-label="t('spreadsheet.dataset_replacement.title')"
-            @click="handleReplaceDataset"
+        <div class="left-actions">
+          <el-tooltip
+            effect="dark"
+            :content="t('spreadsheet.outer_params_title')"
+            placement="bottom"
           >
-            <Icon name="icon_sheet-datareference_outlined">
-              <icon_sheet_datareference_outlined class="dataset-replacement-icon" />
-            </Icon>
-          </button>
-        </el-tooltip>
+            <button
+              type="button"
+              class="toolbar-icon-button"
+              :aria-label="t('spreadsheet.outer_params_title')"
+              :disabled="mutating"
+              @click="handleOuterParams"
+            >
+              <Icon name="icon_preferences_outlined_white">
+                <icon_preferences_outlined class="toolbar-icon-button-icon" />
+              </Icon>
+            </button>
+          </el-tooltip>
+          <el-tooltip
+            effect="dark"
+            :content="t('spreadsheet.dataset_replacement.title')"
+            placement="bottom"
+          >
+            <button
+              type="button"
+              class="toolbar-icon-button toolbar-icon-button--spaced"
+              :aria-label="t('spreadsheet.dataset_replacement.title')"
+              @click="handleReplaceDataset"
+            >
+              <Icon name="icon_sheet-datareference_outlined">
+                <icon_sheet_datareference_outlined class="toolbar-icon-button-icon" />
+              </Icon>
+            </button>
+          </el-tooltip>
 
-        <el-button class="preview-button" :disabled="mutating" @click="emit('import-excel')">
-          {{ t('spreadsheet.import_excel') }}
-        </el-button>
+          <el-divider direction="vertical" class="toolbar-divider" />
 
-        <slot name="export" />
-
-        <!-- Preview dropdown -->
-        <el-dropdown trigger="hover">
-          <el-button class="preview-button" @click="handlePreview">
-            {{ t('visualization.preview') }}
-          </el-button>
-          <template #dropdown>
-            <el-dropdown-menu class="drop-style">
-              <el-dropdown-item @click="handleFullscreenPreview">
-                <el-icon style="margin-right: 8px; font-size: 16px">
-                  <Icon name="icon_pc_fullscreen">
-                    <icon_pc_fullscreen class="svg-icon" />
-                  </Icon>
-                </el-icon>
-                {{ t('visualization.fullscreen_preview') }}
-              </el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
+          <!-- Preview dropdown -->
+          <el-dropdown trigger="hover">
+            <el-button class="preview-button" @click="handlePreview">
+              {{ t('visualization.preview') }}
+            </el-button>
+            <template #dropdown>
+              <el-dropdown-menu class="drop-style">
+                <el-dropdown-item @click="handleFullscreenPreview">
+                  <el-icon style="margin-right: 8px; font-size: 16px">
+                    <Icon name="icon_pc_fullscreen">
+                      <icon_pc_fullscreen class="svg-icon" />
+                    </Icon>
+                  </el-icon>
+                  {{ t('visualization.fullscreen_preview') }}
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
 
         <!-- Save button -->
         <el-button type="primary" :loading="saving" :disabled="mutating" @click="handleSave">
@@ -240,6 +252,43 @@ const handleOuterParams = () => {
                   </Icon>
                 </el-icon>
                 {{ t('spreadsheet.unpublish') }}
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+
+        <el-dropdown trigger="click" placement="bottom-end" @command="handleMoreCommand">
+          <button
+            type="button"
+            class="more-button"
+            :aria-label="t('visualization.more')"
+            aria-haspopup="menu"
+          >
+            <Icon name="icon_more-vertical_outlined_white">
+              <icon_more_vertical_outlined class="svg-icon" />
+            </Icon>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu class="drop-style">
+              <el-dropdown-item command="import" :disabled="mutating">
+                <el-icon class="handle-icon">
+                  <Icon name="icon_upload_outlined">
+                    <icon_upload_outlined class="svg-icon" />
+                  </Icon>
+                </el-icon>
+                {{ t('spreadsheet.import_excel') }}
+              </el-dropdown-item>
+              <el-dropdown-item
+                v-if="exportAvailable"
+                command="export"
+                :disabled="mutating || exportDisabled"
+              >
+                <el-icon class="handle-icon">
+                  <Icon name="icon_download_outlined">
+                    <icon_download_outlined class="svg-icon" />
+                  </Icon>
+                </el-icon>
+                {{ t('spreadsheet.excel_export.title') }}
               </el-dropdown-item>
             </el-dropdown-menu>
           </template>
@@ -337,7 +386,51 @@ const handleOuterParams = () => {
     gap: 12px;
   }
 
-  .dataset-replacement-button {
+  .left-actions {
+    display: flex;
+    align-items: center;
+  }
+
+  .toolbar-divider {
+    height: 20px;
+    margin: 0 20px 0 16px;
+    border-left-color: rgba(255, 255, 255, 0.2);
+  }
+
+  .more-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    color: #ffffff;
+    background: transparent;
+    border: 0;
+    border-radius: 4px;
+    outline: none;
+    cursor: pointer;
+
+    &:hover {
+      background: rgba(255, 255, 255, 0.18);
+    }
+
+    &:active {
+      background: rgba(255, 255, 255, 0.26);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--ed-color-primary);
+      outline-offset: 2px;
+    }
+
+    .svg-icon {
+      width: 16px;
+      height: 16px;
+    }
+  }
+
+  .toolbar-icon-button {
     display: inline-flex;
     flex: 0 0 28px;
     align-items: center;
@@ -362,24 +455,20 @@ const handleOuterParams = () => {
       background: rgba(255, 255, 255, 0.2);
     }
 
-    .dataset-replacement-icon {
+    &:disabled {
+      cursor: not-allowed;
+      opacity: 0.5;
+    }
+
+    .toolbar-icon-button-icon {
       display: block;
       width: 20px;
       height: 20px;
     }
   }
 
-  .outer-params-trigger {
-    &:focus-visible {
-      outline: 2px solid var(--ed-color-primary);
-      outline-offset: 2px;
-      border-radius: 6px;
-    }
-
-    &[aria-disabled='true'] {
-      opacity: 0.5;
-      pointer-events: none;
-    }
+  .toolbar-icon-button--spaced {
+    margin-left: 12px;
   }
 
   .custom-el-icon {
