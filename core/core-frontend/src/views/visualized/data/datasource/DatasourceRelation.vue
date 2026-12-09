@@ -227,7 +227,7 @@ const fieldLabel = (field: PhysicalField) =>
         <el-select v-model="tableFilter" clearable filterable :placeholder="tr('allTables')">
           <el-option v-for="table in tableOptions" :key="table" :label="table" :value="table" />
         </el-select>
-        <el-select v-model="statusFilter" clearable :placeholder="tr('allStatuses')">
+        <el-select v-model="statusFilter" clearable :placeholder="tr('allSources')">
           <el-option :label="tr('confirmed')" value="confirmed" />
           <el-option :label="tr('pending')" value="pending" />
         </el-select>
@@ -307,7 +307,7 @@ const fieldLabel = (field: PhysicalField) =>
               </div></template
             >
           </el-table-column>
-          <el-table-column :label="tr('status')" min-width="100">
+          <el-table-column :label="tr('relationSource')" min-width="100">
             <template #default="{ row }"
               ><div class="metadata-fixed-cell">
                 <el-tag :type="row.confirmed ? 'success' : 'warning'">
