@@ -1,15 +1,31 @@
 import type { IAccessor } from '@univerjs/core'
-import { LocaleService, UniverInstanceType } from '@univerjs/core'
-import { FunctionType, IDescriptionService, type IFunctionInfo } from '@univerjs/engine-formula'
-import { InsertFunctionOperation } from '@univerjs/sheets-formula-ui'
+import { ICommandService, LocaleService, UniverInstanceType } from '@univerjs/core'
+import { FunctionType, IDescriptionService } from '@univerjs/engine-formula'
+import {
+  RangeProtectionPermissionEditPoint,
+  WorkbookEditablePermission,
+  WorksheetEditPermission,
+  WorksheetSetCellValuePermission
+} from '@univerjs/sheets'
+import {
+  InsertFunctionOperation,
+  MORE_FUNCTIONS_COMPONENT,
+  MoreFunctionsOperation
+} from '@univerjs/sheets-formula-ui'
+import { getCurrentRangeDisable$ } from '@univerjs/sheets-ui'
 import type { IMenuSelectorItem } from '@univerjs/ui'
-import { getMenuHiddenObservable, MenuItemType } from '@univerjs/ui'
+import {
+  getMenuHiddenObservable,
+  IContextMenuHostService,
+  ISidebarService,
+  MenuItemType
+} from '@univerjs/ui'
 import {
   DATAEASE_FUNCTION_DROPDOWN_COMPONENT,
   DATAEASE_FUNCTION_DROPDOWN_MENU_ID
 } from '../config/ribbon-config'
 
-const COMMON_FUNCTIONS = ['SUMIF', 'SUM', 'AVERAGE', 'IF', 'COUNT', 'SIN', 'MAX']
+const COMMON_FUNCTIONS = ['SUMIF', 'SUM', 'AVERAGE', 'IF', 'COUNT', 'SIN']
 
 type DataEaseFunctionItem = {
   name: string
@@ -22,19 +38,21 @@ type DataEaseFunctionCategory = {
   functions: DataEaseFunctionItem[]
 }
 
+export type DataEaseFunctionDropdownProps = {
+  commonFunctions: string[]
+  categories: DataEaseFunctionCategory[]
+  allFunctionsLabel: string
+  onToggleAllFunctions: () => void
+  onChange?: (name: string) => void
+}
+
 type FunctionCategoryConfig = {
   key: string
   localeKey: string
-  type?: FunctionType
-  commonFunctions?: string[]
+  type: FunctionType
 }
 
 const FUNCTION_CATEGORY_CONFIGS: FunctionCategoryConfig[] = [
-  {
-    key: 'common',
-    localeKey: 'sheets-formula-ui.insert.common',
-    commonFunctions: COMMON_FUNCTIONS
-  },
   {
     key: 'financial',
     localeKey: 'sheets-formula-ui.functionType.financial',
@@ -87,56 +105,20 @@ const FUNCTION_CATEGORY_CONFIGS: FunctionCategoryConfig[] = [
   }
 ]
 
-const getCommonFunctions = (
-  descriptionService: IDescriptionService,
-  localeService: LocaleService,
-  functionNames: string[]
-): DataEaseFunctionItem[] => {
-  const describedFunctions = functionNames
-    .map(name => descriptionService.getFunctionInfo(name))
-    .filter((item): item is IFunctionInfo => !!item)
-    .map(item => ({
-      name: item.functionName,
-      desc: localeService.t(item.description || '')
-    }))
-
-  if (describedFunctions.length > 0) {
-    return describedFunctions
-  }
-
-  return functionNames.map(name => ({
-    name,
-    desc: ''
-  }))
-}
-
-const getTypedFunctions = (
-  descriptionService: IDescriptionService,
-  localeService: LocaleService,
-  type: FunctionType
-): DataEaseFunctionItem[] =>
-  descriptionService.getSearchListByType(type).map(item => ({
-    name: item.name,
-    desc: localeService.t(item.desc || '')
-  }))
-
-const getFunctionCategories = (accessor: IAccessor): DataEaseFunctionCategory[] => {
+const getFunctionCategories = (
+  accessor: IAccessor,
+  localeService: LocaleService
+): DataEaseFunctionCategory[] => {
   const descriptionService = accessor.get(IDescriptionService)
-  const localeService = accessor.get(LocaleService)
 
-  return FUNCTION_CATEGORY_CONFIGS
-    .map(config => {
-      const functions = config.commonFunctions
-        ? getCommonFunctions(descriptionService, localeService, config.commonFunctions)
-        : getTypedFunctions(descriptionService, localeService, config.type as FunctionType)
-
-      return {
-        key: config.key,
-        label: localeService.t(config.localeKey),
-        functions
-      }
-    })
-    .filter(category => category.functions.length > 0)
+  return FUNCTION_CATEGORY_CONFIGS.map(({ key, localeKey, type }) => ({
+    key,
+    label: localeService.t(localeKey),
+    functions: descriptionService.getSearchListByType(type).map(item => ({
+      name: item.name,
+      desc: localeService.t(item.desc || '')
+    }))
+  })).filter(category => category.functions.length > 0)
 }
 
 export function DataEaseFunctionDropdownMenuFactory(
@@ -146,18 +128,20 @@ export function DataEaseFunctionDropdownMenuFactory(
   let categories: DataEaseFunctionCategory[] = []
 
   try {
-    categories = getFunctionCategories(accessor)
+    categories = getFunctionCategories(accessor, localeService)
   } catch {
-    categories = [
-      {
-        key: 'common',
-        label: localeService.t('sheets-formula-ui.insert.common'),
-        functions: COMMON_FUNCTIONS.map(name => ({
-          name,
-          desc: ''
-        }))
-      }
-    ]
+    // 函数说明服务不可用时，一级菜单仍可直接插入常用函数。
+  }
+
+  const onToggleAllFunctions = () => {
+    const sidebar = accessor.get(ISidebarService)
+    // 侧栏由多个功能共用，只在当前显示函数侧栏时执行关闭。
+    if (sidebar.visible && sidebar.options.children?.label === MORE_FUNCTIONS_COMPONENT) {
+      sidebar.close()
+      accessor.get(IContextMenuHostService).closeAll()
+      return
+    }
+    void accessor.get(ICommandService).executeCommand(MoreFunctionsOperation.id)
   }
 
   return {
@@ -174,13 +158,21 @@ export function DataEaseFunctionDropdownMenuFactory(
           hoverable: false,
           selectable: false,
           props: {
+            commonFunctions: COMMON_FUNCTIONS,
             categories,
-            emptyText: localeService.t('dataease-spreadsheet.menu.noFunctions')
-          } as any
+            allFunctionsLabel: localeService.t('sheets-formula-ui.moreFunctions.allFunctions'),
+            onToggleAllFunctions
+          } satisfies DataEaseFunctionDropdownProps
         },
         value: ''
       }
     ],
+    // 两级菜单都可以插入公式，沿用 Univer 原生函数菜单的编辑权限。
+    disabled$: getCurrentRangeDisable$(accessor, {
+      workbookTypes: [WorkbookEditablePermission],
+      worksheetTypes: [WorksheetEditPermission, WorksheetSetCellValuePermission],
+      rangeTypes: [RangeProtectionPermissionEditPoint]
+    }),
     hidden$: getMenuHiddenObservable(accessor, UniverInstanceType.UNIVER_SHEET)
   }
 }
