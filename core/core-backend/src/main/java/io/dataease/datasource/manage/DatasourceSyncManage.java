@@ -53,6 +53,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -371,12 +372,8 @@ public class DatasourceSyncManage {
                     continue;
                 }
                 if (!dryRun) {
-                    for (int from = 0; from < rows.size(); from += 1000) {
-                        List<String[]> batchRows = rows.subList(from, Math.min(rows.size(), from + 1000));
-                        engineRequest.setQuery(engineProvider.insertSql(DatasourceConfiguration.DatasourceType.Excel.name(),
-                                target.getTableName(), DatasourceServer.UpdateType.add_scope, batchRows, 1, batchRows.size(), targetFields, engine));
-                        provider.execDDL(engineRequest);
-                    }
+                    appendRowsInTransaction(provider, engineProvider, engineRequest, engine,
+                            target.getTableName(), targetFields, rows);
                 }
                 if (rows.isEmpty()) {
                     if (skipped > 0) {
@@ -447,6 +444,53 @@ public class DatasourceSyncManage {
             if (!dryRun) {
                 coreDatasourceRepository.updateTaskStatusByIds(List.of(coreDatasource.getId()),
                         TaskStatus.WaitingForExecution.name());
+            }
+        }
+    }
+
+    private void appendRowsInTransaction(Provider provider, EngineProvider engineProvider,
+                                         DatasourceRequest engineRequest, CoreDeEngine engine,
+                                         String tableName, List<TableField> targetFields,
+                                         List<String[]> rows) throws Exception {
+        DatasourceDTO datasource = engineRequest.getDatasource();
+        DatasourceConfiguration configuration = JsonUtil.parseObject(datasource.getConfiguration(), DatasourceConfiguration.class);
+        int queryTimeout = configuration.getQueryTimeout();
+        try (ConnectionObj connectionObj = provider.getWriteConnection(datasource)) {
+            Connection connection = connectionObj.getConnection();
+            boolean previousAutoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(false);
+            try {
+                writeRowsInTransaction(connection, engineProvider, tableName, targetFields, rows, engine, queryTimeout);
+                connection.commit();
+            } catch (Exception e) {
+                try {
+                    connection.rollback();
+                } catch (Exception rollbackFailure) {
+                    e.addSuppressed(rollbackFailure);
+                }
+                throw e;
+            } finally {
+                try {
+                    connection.setAutoCommit(previousAutoCommit);
+                } catch (Exception restoreFailure) {
+                    LogUtil.warn("Failed to restore append connection autoCommit: " + restoreFailure.getMessage());
+                }
+            }
+        }
+    }
+
+    /** 同一张表的所有 1,000 行批次必须在同一事务中执行，由调用方负责提交或回滚。 */
+    static void writeRowsInTransaction(Connection connection, EngineProvider engineProvider,
+                                       String tableName, List<TableField> targetFields,
+                                       List<String[]> rows, CoreDeEngine engine,
+                                       int queryTimeout) throws Exception {
+        for (int from = 0; from < rows.size(); from += 1000) {
+            List<String[]> batchRows = rows.subList(from, Math.min(rows.size(), from + 1000));
+            String sql = engineProvider.insertSql(DatasourceConfiguration.DatasourceType.Excel.name(),
+                    tableName, DatasourceServer.UpdateType.add_scope, batchRows, 1, batchRows.size(), targetFields, engine);
+            try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                statement.setQueryTimeout(queryTimeout);
+                statement.execute();
             }
         }
     }
