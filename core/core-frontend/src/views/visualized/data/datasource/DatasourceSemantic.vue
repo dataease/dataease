@@ -1006,7 +1006,8 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
 
   :deep(.ed-table-v2__row-cell .metadata-description) {
     min-width: 0;
-    width: 100%;
+    width: fit-content;
+    max-width: 100%;
     max-height: 40px;
     overflow: hidden;
     line-height: 20px;
