@@ -8,6 +8,8 @@ import java.util.Map;
 @Data
 public class ExcelSheetAppendPreview {
     private String sheetName;
+    /** 目标表展示名（已有数据源表名），用于本地 Excel 追加时区分目标表与来源 Sheet */
+    private String targetSheetName;
     /** MATCHED / MISSING_SHEET / AMBIGUOUS_HEADER / INVALID */
     private String status;
     private List<String> sourceColumns;

@@ -29,8 +29,50 @@ const sheets = ref<any[]>([])
 const currentSheet = ref('')
 const activeTab = ref<'preview' | 'mapping' | 'validation'>('preview')
 
-// 每个 sheet：targetField -> sourceColumn
+// 每个目标表：targetField -> sourceColumn
 const mappingState = reactive<Record<string, Record<string, string>>>({})
+// 每个目标表：选中的来源 Sheet 名
+const sourceSheetByTarget = reactive<Record<string, string>>({})
+
+const targetName = (sheet: any) => sheet?.targetSheetName || sheet?.sheetName || ''
+
+const activeTargetPreview = computed(() => {
+  return sheets.value.find(s => targetName(s) === currentSheet.value) || sheets.value[0] || null
+})
+
+const sourceSheetFromUpload = (name: string) => {
+  const fileData = uploadedFileData.value
+  if (!fileData || !name) return null
+  const sheet = (fileData.sheets || []).find((s: any) => s.excelLabel === name)
+  if (!sheet) return null
+  return {
+    sheetName: sheet.excelLabel,
+    sourceColumns: (sheet.fields || []).map((f: any) => f.name),
+    data: sheet.data || [],
+    estimatedRows: (sheet.data || []).length,
+    status: 'MATCHED'
+  }
+}
+
+const activeSourceSheet = computed(() => {
+  const target = activeTargetPreview.value
+  if (!target) return null
+  const source = sourceSheetByTarget[targetName(target)] || target.sheetName
+  return (
+    sheets.value.find(s => s.sheetName === source) ||
+    sourceSheetFromUpload(source) || {
+      ...target,
+      sourceColumns: target.sourceColumns || [],
+      data: target.data || [],
+      estimatedRows: target.estimatedRows || 0
+    }
+  )
+})
+
+const currentSourceSheetName = computed(() => {
+  const target = activeTargetPreview.value
+  return target ? sourceSheetByTarget[targetName(target)] || target.sheetName : ''
+})
 
 const validateResult = ref<any>(null)
 const initialValidateResult = ref<any>(null)
@@ -42,17 +84,41 @@ const forceAppend = ref(false)
 const selectedSheets = ref<string[]>([])
 const uploadedFileData = ref<any>(null)
 
-const currentSheetData = computed(
-  () => sheets.value.find(s => s.sheetName === currentSheet.value) || null
-)
+const currentSheetData = computed(() => activeSourceSheet.value)
 
-const currentMapping = computed(() =>
-  currentSheetData.value ? mappingState[currentSheetData.value.sheetName] || {} : {}
-)
+const currentMapping = computed(() => {
+  const target = activeTargetPreview.value
+  return target ? mappingState[targetName(target)] || {} : {}
+})
 
 const setSource = (name: string, val: string) => {
-  if (currentSheetData.value) {
-    mappingState[currentSheetData.value.sheetName][name] = val || ''
+  const target = activeTargetPreview.value
+  if (target) {
+    mappingState[targetName(target)][name] = val || ''
+  }
+}
+
+const normalizeField = (name: string) => (name || '').replace(/\uFEFF/g, '')
+
+const applyDefaultMappings = (target: any, sourceColumns: string[]) => {
+  const mapping = mappingState[targetName(target)]
+  if (!mapping) return
+  for (const key of Object.keys(mapping)) delete mapping[key]
+  for (const field of target.targetFields || []) {
+    const source = sourceColumns.find(s => normalizeField(s) === normalizeField(field)) || ''
+    mapping[field] = source
+  }
+}
+
+const onSourceSheetChange = (sheetName: string) => {
+  const target = activeTargetPreview.value
+  if (target) {
+    sourceSheetByTarget[targetName(target)] = sheetName
+    const source =
+      sheets.value.find(s => s.sheetName === sheetName) || sourceSheetFromUpload(sheetName)
+    if (source?.sourceColumns) {
+      applyDefaultMappings(target, source.sourceColumns)
+    }
   }
 }
 
@@ -71,9 +137,9 @@ const previewRows = computed(() => {
   }
 
   const fileData = uploadedFileData.value
-  if (!fileData || !currentSheet.value) return []
+  if (!fileData || !currentSourceSheetName.value) return []
   const uploadedSheet = (fileData.sheets || []).find(
-    (s: any) => s.excelLabel === currentSheet.value
+    (s: any) => s.excelLabel === currentSourceSheetName.value
   )
   if (!uploadedSheet) return []
   const fields = (uploadedSheet.fields || []).map((f: any) => f.name)
@@ -113,7 +179,7 @@ const validationDetail = computed(() => {
 
 const hasUnmatched = computed(() => {
   for (const sheet of sheets.value) {
-    const mapping = mappingState[sheet.sheetName] || {}
+    const mapping = mappingState[targetName(sheet)] || {}
     if ((sheet.targetFields || []).some(f => !mapping[f])) return true
   }
   return false
@@ -121,7 +187,7 @@ const hasUnmatched = computed(() => {
 
 const hasDuplicateSource = computed(() => {
   for (const sheet of sheets.value) {
-    const mapping = mappingState[sheet.sheetName] || {}
+    const mapping = mappingState[targetName(sheet)] || {}
     const sources = (sheet.targetFields || []).map(f => mapping[f]).filter(Boolean)
     if (new Set(sources).size !== sources.length) return true
   }
@@ -129,27 +195,57 @@ const hasDuplicateSource = computed(() => {
 })
 
 const hasBlockingSheetIssue = computed(() =>
-  sheets.value.some(s => ['MISSING_SHEET', 'DUPLICATE_COLUMN'].includes(s.status))
+  sheets.value.some(s => {
+    const target = targetName(s)
+    const sourceName = sourceSheetByTarget[target] || s.sheetName
+    if (!sourceName) return true
+    const source =
+      sheets.value.find(x => x.sheetName === sourceName) || sourceSheetFromUpload(sourceName)
+    if (!source) return true
+    const columns = source.sourceColumns || []
+    const seen = new Set<string>()
+    for (const col of columns) {
+      const key = normalizeField(col)
+      if (seen.has(key)) return true
+      seen.add(key)
+    }
+    return false
+  })
 )
 
 const diffNotice = computed(() => {
   let missing = 0
   let news = 0
   for (const sheet of sheets.value) {
-    const mapping = mappingState[sheet.sheetName] || {}
+    const target = targetName(sheet)
+    const mapping = mappingState[target] || {}
     missing += (sheet.targetFields || []).filter(f => !mapping[f]).length
     const mappedSources = new Set(Object.values(mapping).filter(Boolean))
-    news += (sheet.newColumns || []).filter(col => !mappedSources.has(col)).length
+    const sourceName = sourceSheetByTarget[target] || sheet.sheetName
+    const sourceColumns =
+      sheets.value.find(s => s.sheetName === sourceName)?.sourceColumns ||
+      sourceSheetFromUpload(sourceName)?.sourceColumns ||
+      []
+    news += sourceColumns.filter(
+      col =>
+        !(sheet.targetFields || []).some(f => normalizeField(f) === normalizeField(col)) &&
+        !mappedSources.has(col)
+    ).length
   }
   return t('data_source.append_missing_hint', { missing, news })
 })
 
 const currentSheetNewColumns = computed(() => {
-  const sheet = currentSheetData.value
-  if (!sheet) return []
+  const target = activeTargetPreview.value
+  const source = activeSourceSheet.value
+  if (!target || !source) return []
   const mapping = currentMapping.value || {}
   const mappedSources = new Set(Object.values(mapping).filter(Boolean))
-  return (sheet.newColumns || []).filter(col => !mappedSources.has(col))
+  return (source.sourceColumns || []).filter(
+    col =>
+      !(target.targetFields || []).some(f => normalizeField(f) === normalizeField(col)) &&
+      !mappedSources.has(col)
+  )
 })
 
 const footerNote = computed(() => {
@@ -177,7 +273,23 @@ const confirmNotice = computed(() => {
   return t('data_source.append_validate_pass')
 })
 
-const sourceSheetOptions = computed(() => sheets.value.map(s => s.sheetName))
+const sourceSheetOptions = computed(() => {
+  const options = (uploadedFileData.value?.sheets || [])
+    .map((s: any) => s.excelLabel)
+    .filter(Boolean)
+  if (options.length) return [...new Set(options)]
+  return [...new Set(sheets.value.map(s => s.sheetName).filter(Boolean))]
+})
+
+const targetSheets = computed(() => {
+  const seen = new Set<string>()
+  return sheets.value.filter(sheet => {
+    const name = targetName(sheet)
+    if (seen.has(name)) return false
+    seen.add(name)
+    return true
+  })
+})
 
 const reupload = () => {
   emit('reupload')
@@ -210,13 +322,17 @@ const loadPreview = async () => {
     if (res?.code !== 0) return
     sheets.value = res.data?.sheets || []
     fileFingerprint.value = res.data?.fileFingerprint || ''
+    for (const key of Object.keys(mappingState)) delete mappingState[key]
+    for (const key of Object.keys(sourceSheetByTarget)) delete sourceSheetByTarget[key]
     for (const sheet of sheets.value) {
-      mappingState[sheet.sheetName] = {}
+      const target = targetName(sheet)
+      mappingState[target] = {}
+      sourceSheetByTarget[target] = sheet.sheetName || sourceSheetOptions.value[0] || ''
       for (const m of sheet.mappings || []) {
-        mappingState[sheet.sheetName][m.targetField] = m.sourceColumn
+        mappingState[target][m.targetField] = m.sourceColumn
       }
     }
-    currentSheet.value = sheets.value[0]?.sheetName || ''
+    currentSheet.value = targetName(sheets.value[0]) || sheets.value[0]?.sheetName || ''
     activeTab.value = 'preview'
     validationFailed.value = false
   } finally {
@@ -225,15 +341,20 @@ const loadPreview = async () => {
 }
 
 const buildSheets = () => {
-  return sheets.value.map(sheet => ({
-    sheetName: sheet.sheetName,
-    mappings: (sheet.targetFields || [])
-      .map(target => ({
-        targetField: target,
-        sourceColumn: mappingState[sheet.sheetName]?.[target] || null
-      }))
-      .filter(m => m.sourceColumn)
-  }))
+  return sheets.value.map(sheet => {
+    const target = targetName(sheet)
+    const sourceSheetName = sourceSheetByTarget[target] || sheet.sheetName
+    return {
+      targetSheetName: target || undefined,
+      sheetName: sourceSheetName,
+      mappings: (sheet.targetFields || [])
+        .map(field => ({
+          targetField: field,
+          sourceColumn: mappingState[target]?.[field] || null
+        }))
+        .filter(m => m.sourceColumn)
+    }
+  })
 }
 
 const checkMapping = (): boolean => {
@@ -242,10 +363,11 @@ const checkMapping = (): boolean => {
     return false
   }
   for (const sheet of sheets.value) {
-    const mapping = mappingState[sheet.sheetName] || {}
+    const target = targetName(sheet)
+    const mapping = mappingState[target] || {}
     const missing = (sheet.targetFields || []).filter(f => !mapping[f])
     if (missing.length) {
-      ElMessage.warning(t('data_source.append_unmatched_sheet', { sheet: sheet.sheetName }))
+      ElMessage.warning(t('data_source.append_unmatched_sheet', { sheet: target }))
       return false
     }
     const sources = (sheet.targetFields || []).map(f => mapping[f])
@@ -409,12 +531,12 @@ defineExpose({ open })
         <h3 class="section-title">{{ t('data_source.append_data_preview') }}</h3>
         <div class="sheet-tabs">
           <button
-            v-for="sheet in sheets"
-            :key="sheet.sheetName"
-            :class="currentSheet === sheet.sheetName ? 'active' : ''"
-            @click="currentSheet = sheet.sheetName"
+            v-for="sheet in targetSheets"
+            :key="targetName(sheet)"
+            :class="currentSheet === targetName(sheet) ? 'active' : ''"
+            @click="currentSheet = targetName(sheet)"
           >
-            {{ sheet.sheetName }}
+            {{ targetName(sheet) }}
           </button>
           <span class="spacer" />
         </div>
@@ -439,11 +561,11 @@ defineExpose({ open })
           <span class="muted field-count">
             {{
               t('data_source.append_field_count', {
-                count: currentSheetData.targetFields?.length || 0
+                count: activeTargetPreview?.targetFields?.length || 0
               })
             }}
             ·
-            {{ t('data_source.append_row_count', { rows: currentSheetData.estimatedRows || 0 }) }}
+            {{ t('data_source.append_row_count', { rows: activeSourceSheet?.estimatedRows || 0 }) }}
           </span>
         </div>
 
@@ -494,17 +616,24 @@ defineExpose({ open })
         </div>
         <div v-else-if="activeTab === 'mapping'" class="mapping-area">
           <div class="sheet-map">
-            <span>{{ t('data_source.append_target_table') }}{{ currentSheetData.sheetName }}</span>
+            <span>{{
+              t('data_source.append_target_table') + targetName(activeTargetPreview)
+            }}</span>
             <span class="muted">{{ t('data_source.append_source_sheet') }}</span>
-            <el-select v-model="currentSheet" size="small" class="sheet-select">
+            <el-select
+              :model-value="currentSourceSheetName"
+              size="small"
+              class="sheet-select"
+              @change="onSourceSheetChange"
+            >
               <el-option v-for="s in sourceSheetOptions" :key="s" :label="s" :value="s" />
             </el-select>
           </div>
           <FieldMappingTable
-            :target-fields="currentSheetData.targetFields"
-            :source-columns="currentSheetData.sourceColumns"
+            :target-fields="activeTargetPreview?.targetFields || []"
+            :source-columns="currentSheetData?.sourceColumns || []"
             :mapping="currentMapping"
-            :field-types="currentSheetData.targetFieldTypes"
+            :field-types="activeTargetPreview?.targetFieldTypes || {}"
             @change="setSource"
           />
         </div>

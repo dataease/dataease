@@ -203,7 +203,7 @@ public class DatasourceSyncManage {
                 ExcelSheetData sourceSheet = fileData.getSheets().stream()
                         .filter(s -> confirm.getSheetName().equals(s.getExcelLabel()))
                         .findFirst().orElse(null);
-                DatasetTableDTO target = matchTargetTable(sourceSheet, targetTables, fileData.getSheets().size());
+                DatasetTableDTO target = resolveTargetTable(confirm, sourceSheet, targetTables, fileData.getSheets().size());
                 if (sourceSheet == null || target == null) {
                     result.setStatus("FAILED");
                     result.setErrors(List.of());
@@ -541,19 +541,38 @@ public class DatasourceSyncManage {
         }
     }
 
+    private DatasetTableDTO resolveTargetTable(ExcelSheetAppendConfirm confirm,
+                                               ExcelSheetData sourceSheet,
+                                               List<DatasetTableDTO> targetTables,
+                                               int sourceSheetCount) {
+        if (StringUtils.isNotBlank(confirm.getTargetSheetName())) {
+            for (DatasetTableDTO target : targetTables) {
+                if (confirm.getTargetSheetName().equals(excelDataTableName(target.getTableName()))) {
+                    return target;
+                }
+            }
+            return null;
+        }
+        return matchTargetTable(sourceSheet, targetTables, sourceSheetCount);
+    }
+
     private DatasetTableDTO matchTargetTable(ExcelSheetData sourceSheet, List<DatasetTableDTO> targetTables, int sourceSheetCount) {
         if (sourceSheet == null) return null;
         for (DatasetTableDTO target : targetTables) {
             boolean singleCsvTable = sourceSheetCount == 1 && targetTables.size() == 1
                     && StringUtils.endsWithIgnoreCase(sourceSheet.getFileName(), ".csv");
             if (singleCsvTable) return target;
-            String tableName = target.getTableName();
-            if (tableName.startsWith("excel_") && tableName.length() > 17) {
-                String original = StringUtils.substring(tableName, 6, tableName.length() - 11);
-                if (original.equals(sourceSheet.getTableName())) return target;
-            }
+            if (excelDataTableName(target.getTableName()).equals(sourceSheet.getTableName())) return target;
         }
         return null;
+    }
+
+    private String excelDataTableName(String tableName) {
+        if (tableName == null) return null;
+        if (tableName.startsWith("excel_") && tableName.length() > 17) {
+            return StringUtils.substring(tableName, 6, tableName.length() - 11);
+        }
+        return tableName;
     }
 
     public void extractData(Long datasourceId, Long taskId, JobExecutionContext context) {
