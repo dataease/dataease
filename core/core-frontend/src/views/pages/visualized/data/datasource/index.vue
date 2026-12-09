@@ -1034,53 +1034,75 @@ const operation = (cmd: string, data: Tree, nodeType: string) => {
   }
 }
 
+let tableRequestId = 0
 const handleClick = (tabName: TabPaneName) => {
   switch (tabName) {
     case 'config':
       tableData.value = []
       if (nodeInfo.type.startsWith('Excel')) {
-        listDatasourceTables({ datasourceId: nodeInfo.id }).then(res => {
-          tabList.value = res.data.map(ele => {
-            const { name, tableName } = ele
-            return {
-              value: name,
-              label: tableName
+        const requestId = ++tableRequestId
+        listDatasourceTables({ datasourceId: nodeInfo.id })
+          .then(res => {
+            if (requestId !== tableRequestId) return
+            tabList.value = res.data.map(ele => {
+              const { name, tableName } = ele
+              return {
+                value: name,
+                label: tableName
+              }
+            })
+            if (!!tabList.value.length && !activeTab.value) {
+              activeTab.value = tabList.value[0].value
+              handleTabClick(activeTab)
+            }
+            tableData.value = res.data
+          })
+          .catch(() => {
+            if (requestId === tableRequestId) {
+              tabList.value = []
+              tableData.value = []
             }
           })
-          if (!!tabList.value.length && !activeTab.value) {
-            activeTab.value = tabList.value[0].value
-            handleTabClick(activeTab)
-          }
-          tableData.value = res.data
-        })
       }
       break
     case 'table':
       tableData.value = []
-      listDatasourceTables({ datasourceId: nodeInfo.id }).then(res => {
-        tableData.value = res.data
-        initSearch()
-        if (nodeInfo.type.startsWith('API') || nodeInfo.type === 'ExcelRemote') {
-          getTableStatus({ datasourceId: nodeInfo.id }).then(res => {
-            for (let i = 0; i < state.filterTable.length; i++) {
-              for (let j = 0; j < res.data.length; j++) {
-                if (state.filterTable[i].tableName === res.data[j].tableName) {
-                  state.filterTable[i].lastUpdateTime = res.data[j].lastUpdateTime
-                  state.filterTable[i].status = res.data[j].status
+      {
+        const requestId = ++tableRequestId
+        listDatasourceTables({ datasourceId: nodeInfo.id })
+          .then(res => {
+            if (requestId !== tableRequestId) return
+            tableData.value = res.data
+            initSearch()
+            if (nodeInfo.type.startsWith('API') || nodeInfo.type === 'ExcelRemote') {
+              getTableStatus({ datasourceId: nodeInfo.id }).then(res => {
+                if (requestId !== tableRequestId) return
+                for (let i = 0; i < state.filterTable.length; i++) {
+                  for (let j = 0; j < res.data.length; j++) {
+                    if (state.filterTable[i].tableName === res.data[j].tableName) {
+                      state.filterTable[i].lastUpdateTime = res.data[j].lastUpdateTime
+                      state.filterTable[i].status = res.data[j].status
+                    }
+                  }
                 }
-              }
-            }
-            for (let i = 0; i < tableData.value.length; i++) {
-              for (let j = 0; j < res.data.length; j++) {
-                if (tableData.value[i].tableName === res.data[j].tableName) {
-                  tableData.value[i].lastUpdateTime = res.data[j].lastUpdateTime
-                  tableData.value[i].status = res.data[j].status
+                for (let i = 0; i < tableData.value.length; i++) {
+                  for (let j = 0; j < res.data.length; j++) {
+                    if (tableData.value[i].tableName === res.data[j].tableName) {
+                      tableData.value[i].lastUpdateTime = res.data[j].lastUpdateTime
+                      tableData.value[i].status = res.data[j].status
+                    }
+                  }
                 }
-              }
+              })
             }
           })
-        }
-      })
+          .catch(() => {
+            if (requestId === tableRequestId) {
+              tableData.value = []
+              initSearch()
+            }
+          })
+      }
       break
     default:
       break
