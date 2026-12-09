@@ -237,13 +237,6 @@ function copy_db_driver() {
    for driver_file in "$drivers_folder"/$DB_DRIVER_PATTERN; do
       [[ -f "$driver_file" ]] && driver_sources+=("$driver_file")
    done
-   # GBase 8c 驱动由用户提供，升级包未携带新版时沿用已安装的唯一驱动。
-   if [[ "$DE_DB_TYPE" == "gbase8c" && "$INSTALL_TYPE" == "upgrade" && ${#driver_sources[@]} -eq 0 ]]; then
-      local installed=("$DE_RUN_BASE"/data/driver/$DB_DRIVER_PATTERN)
-      if [[ ${#installed[@]} -eq 1 && -f "${installed[0]}" ]]; then
-         return 0
-      fi
-   fi
    if [[ ${#driver_sources[@]} -ne 1 ]]; then
       log_content "[错误] 安装包必须包含唯一的 ${DE_DB_TYPE} 驱动（${DB_DRIVER_PATTERN}），实际找到 ${#driver_sources[@]} 个"
       return 1
