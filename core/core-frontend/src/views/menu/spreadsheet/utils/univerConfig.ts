@@ -48,6 +48,7 @@ import { DataEaseRuntimePlugin } from '../plugins/DataEaseRuntimePlugin'
 import { PREVIEW_MENU_CONFIG } from '../plugins/DataEasePreviewModePlugin/config/preview-menu-config'
 import { RangeSelectPlugin } from '../plugins/RangeSelectPlugin'
 import type { SpreadsheetRuntimeOptions } from '../types/mode'
+import { DEFAULT_SHEET_SIZE } from './sheet-defaults'
 
 import DataValidationZhCN from '@univerjs/data-validation/locale/zh-CN'
 import DesignZhCN from '@univerjs/design/locale/zh-CN'
@@ -145,9 +146,6 @@ export interface UniverInstance {
   univerApi: ReturnType<typeof FUniver.newAPI>
   dispose: () => void
 }
-
-// 新建工作簿的首张表与底部「+」新增的工作表使用相同的行列数。
-const DEFAULT_SHEET_SIZE = { rowCount: 1000, columnCount: 26 }
 
 // 1.x 将函数说明移到公式引擎，需与表格公式的进度文案一并加载。
 // 核心插件与 UI 插件使用独立命名空间，需分别加载官方语言包。

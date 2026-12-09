@@ -9,6 +9,7 @@ import {
 } from '@univerjs/core'
 import type { ICellData, IColumnData, IRowData, IWorksheetData } from '@univerjs/core'
 import { ERROR_TYPE_SET } from '@univerjs/engine-formula'
+import { DEFAULT_SHEET_SIZE } from '../utils/sheet-defaults'
 import { analyzeFormula } from './formula'
 import { ImportError, isCached, isMergeChild, loadFile } from './read-workbook'
 import type { LoadedSheet } from './read-workbook'
@@ -85,7 +86,11 @@ function selectedSheets(options: ImportOptions) {
     const { info } = source
     const name = names.get(info.id)
     // Excel 的列宽和列样式可位于已用数据区之外；目标表保留这些列，容量和预览仍按数据区计算。
-    const columns = Math.max(20, info.columns + 4, source.worksheet.columns?.length ?? 0)
+    const columns = Math.max(
+      DEFAULT_SHEET_SIZE.columnCount,
+      info.columns + 4,
+      source.worksheet.columns?.length ?? 0
+    )
     const target = {
       name,
       renamed: name !== info.name,
