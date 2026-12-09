@@ -570,7 +570,10 @@ public class DatasourceServer implements DatasourceApi {
             BeanUtils.copyBean(taskDTO, coreDatasourceTask);
             datasourceDTO.setSyncSetting(taskDTO);
             CoreDatasourceTask task = datasourceTaskServer.selectByDSId(datasourceDTO.getId());
-            if (task != null) {
+            CoreDatasourceTaskLog latestLog = datasourceTaskServer.lastSyncLogForTable(datasourceDTO.getId(), null);
+            if (latestLog != null) {
+                datasourceDTO.setLastSyncTime(latestLog.getEndTime() != null ? latestLog.getEndTime() : latestLog.getStartTime());
+            } else if (task != null) {
                 datasourceDTO.setLastSyncTime(task.getStartTime());
             }
         }
@@ -2077,7 +2080,10 @@ public class DatasourceServer implements DatasourceApi {
             BeanUtils.copyBean(taskDTO, coreDatasourceTask);
             datasourceDTO.setSyncSetting(taskDTO);
             CoreDatasourceTask task = datasourceTaskServer.selectByDSId(datasourceDTO.getId());
-            if (task != null) {
+            CoreDatasourceTaskLog latestLog = datasourceTaskServer.lastSyncLogForTable(datasourceDTO.getId(), null);
+            if (latestLog != null) {
+                datasourceDTO.setLastSyncTime(latestLog.getEndTime() != null ? latestLog.getEndTime() : latestLog.getStartTime());
+            } else if (task != null) {
                 datasourceDTO.setLastSyncTime(task.getStartTime());
             }
         }
