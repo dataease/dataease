@@ -6678,6 +6678,11 @@ export default {
     unpublished: '未發布',
     publish_success: '發布成功',
     publish_error: '發布失敗',
+    publish_version_conflict:
+      '電子表格已儲存，但發布前又有更新。發布未完成，請重新載入後確認要發布的內容。',
+    operation_version_conflict: '電子表格已有更新，請重新載入後再操作。',
+    outer_params_version_conflict: '電子表格已有更新，請重新開啟外部參數設定。',
+    draft_version_conflict: '伺服器上的電子表格可能已更新。是否恢復本機尚未儲存的編輯？',
     publish_status: '發布狀態',
     recover_publish: '恢復到發布版本',
     recover_publish_confirm: '恢復後，未發布的修改將被覆蓋。確定恢復到發布版本？',

@@ -6696,6 +6696,11 @@ export default {
     unpublished: '未发布',
     publish_success: '发布成功',
     publish_error: '发布失败',
+    publish_version_conflict:
+      '电子表格已保存，但发布前又有更新。发布未完成，请重新加载后确认要发布的内容。',
+    operation_version_conflict: '电子表格已有更新，请重新加载后再操作。',
+    outer_params_version_conflict: '电子表格已有更新，请重新打开外部参数配置。',
+    draft_version_conflict: '服务器上的电子表格可能已更新。是否恢复本地未保存的编辑？',
     publish_status: '发布状态',
     recover_publish: '恢复到发布版本',
     recover_publish_confirm: '恢复后，未发布的修改将被覆盖。确定恢复到发布版本？',

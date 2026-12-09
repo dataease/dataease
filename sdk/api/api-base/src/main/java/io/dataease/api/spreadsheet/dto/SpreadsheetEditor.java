@@ -32,8 +32,11 @@ public class SpreadsheetEditor implements Serializable, ResourceMoveOptions {
     @Schema(description = "sheet数据")
     private String sheetData;
 
-    @Schema(description = "版本号")
+    @Schema(description = "旧版客户端传入的工作簿数据版本", deprecated = true)
     private Integer version;
+
+    @Schema(description = "本次操作所依据的电子表格版本")
+    private Integer expectedVersion;
 
     @Schema(description = "状态: 0-未发布, 1-已发布, 2-已保存未发布")
     private Integer status;

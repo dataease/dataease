@@ -4460,7 +4460,7 @@ export default {
     jump_no_banding_tips: 'The current chart has no bound query conditions.',
     set_as_tips: 'Set as',
     rich_text_tips: 'Double click to enter text',
-    save_conflict_tips: 'has been updated by others, overwrite and save?',
+    save_conflict_tips: ' has been updated by others, overwrite and save?',
     text_decoration: 'underline',
     select_target_resource: 'Please select the target resource',
     target_dashboard_dataV: 'Target Dashboard/Screen',
@@ -7060,6 +7060,13 @@ export default {
     unpublished: 'Unpublished',
     publish_success: 'Published successfully',
     publish_error: 'Failed to publish',
+    publish_version_conflict:
+      'The spreadsheet was saved, but it changed again before publication. Reload and review the latest draft before publishing.',
+    operation_version_conflict: 'The spreadsheet has changed. Reload it before trying again.',
+    outer_params_version_conflict:
+      'The spreadsheet has changed. Reopen the external parameter settings.',
+    draft_version_conflict:
+      'The spreadsheet on the server may have changed. Restore your unsaved local edits?',
     publish_status: 'Publish status',
     recover_publish: 'Recover published version',
     recover_publish_confirm:

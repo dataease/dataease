@@ -1,4 +1,5 @@
 import request from '@/config/axios'
+import { DataEaseError, errorBody } from '@/config/axios/error'
 import type { BusiTreeRequest } from '@/models/tree/TreeNode'
 
 export enum SpreadsheetPublishStatus {
@@ -22,7 +23,7 @@ export interface SpreadsheetEditor {
   nodeType?: 'folder' | 'sheet'
   orgId?: number | string
   sheetData?: string
-  version?: number
+  expectedVersion?: number
   status?: SpreadsheetPublishStatus
   datasets?: DatasetBindDTO[]
   remark?: string
@@ -139,10 +140,21 @@ export const create = async (data: SpreadsheetEditor): Promise<SpreadsheetVO> =>
   return res?.data
 }
 
+export const getSpreadsheetConflictVersion = (error: unknown): number | undefined => {
+  if (!(error instanceof DataEaseError) || error.httpStatus !== 409 || error.code !== 50005) return
+  // 目录变更等业务冲突也用 50005，只有返回当前编辑版本时才允许确认覆盖。
+  const details = errorBody(error.response?.data).data
+  if (!details || typeof details !== 'object' || !('currentVersion' in details)) return
+  const version = details.currentVersion
+  if (typeof version === 'number' && Number.isSafeInteger(version) && version >= 1) return version
+}
+
 /**
  * 更新电子表格
  */
-export const update = async (data: SpreadsheetEditor): Promise<SpreadsheetVO> => {
+export const update = async (
+  data: SpreadsheetEditor & { expectedVersion: number }
+): Promise<SpreadsheetVO> => {
   const res = await request.post({ url: '/spreadsheet/update', data })
   return res?.data
 }
@@ -206,12 +218,22 @@ export const nameCheck = async (data: SpreadsheetEditor): Promise<boolean> => {
 /**
  * 更新发布状态
  */
-export const updateStatus = async (data: SpreadsheetEditor): Promise<SpreadsheetVO> => {
+export const updateStatus = async (data: {
+  id: string | number
+  status: SpreadsheetPublishStatus
+  expectedVersion: number
+}): Promise<SpreadsheetVO> => {
   const res = await request.post({ url: '/spreadsheet/updateStatus', data })
   return res?.data
 }
 
-export const recoverToPublished = async (id: number | string): Promise<SpreadsheetVO> => {
-  const res = await request.post({ url: '/spreadsheet/recoverToPublished', data: { id } })
+export const recoverToPublished = async (
+  id: number | string,
+  expectedVersion: number
+): Promise<SpreadsheetVO> => {
+  const res = await request.post({
+    url: '/spreadsheet/recoverToPublished',
+    data: { id, expectedVersion }
+  })
   return res?.data
 }

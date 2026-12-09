@@ -49,6 +49,7 @@ import type { BusiTreeNode, BusiTreeRequest } from '@/models/tree/TreeNode'
 import {
   deleteResource,
   findById,
+  getSpreadsheetConflictVersion,
   updateStatus,
   SpreadsheetPublishStatus
 } from '@/views/menu/spreadsheet/api'
@@ -144,6 +145,7 @@ const selectedNodeInfo = reactive({
   updater: '',
   updateTime: undefined as number | undefined,
   createBy: '',
+  version: undefined as number | undefined,
   status: SpreadsheetPublishStatus.Unpublished
 })
 
@@ -431,6 +433,7 @@ const loadSpreadsheetPreview = async (id: number, weight?: number) => {
       selectedNodeInfo.createTime = data.createTime
       selectedNodeInfo.updater = data.updater || data.updateBy || ''
       selectedNodeInfo.updateTime = data.updateTime
+      selectedNodeInfo.version = data.version
       selectedNodeInfo.status = data.status ?? SpreadsheetPublishStatus.Unpublished
       if (selectedNodeInfo.status === SpreadsheetPublishStatus.Unpublished) {
         favoriteLoading.value = false
@@ -572,6 +575,7 @@ const resetPreview = async () => {
   selectedNodeInfo.updater = ''
   selectedNodeInfo.updateTime = undefined
   selectedNodeInfo.createBy = ''
+  selectedNodeInfo.version = undefined
   selectedNodeInfo.status = SpreadsheetPublishStatus.Unpublished
   favorited.value = false
   favoriteLoading.value = false
@@ -638,20 +642,31 @@ const operation = async (cmd: string, data: SpreadsheetTreeNode, nodeType: 'fold
   }
   if (cmd === 'cancelPublish') {
     try {
-      await ElMessageBox.confirm(t('commons.prompt'), {
-        tip: t('spreadsheet.cancel_publish_confirm'),
-        confirmButtonText: t('commons.confirm'),
-        cancelButtonText: t('commons.cancel'),
-        type: 'warning',
-        autofocus: false,
-        showClose: false
-      })
-    } catch {
-      return
-    }
-    try {
+      // 权限树不携带工作簿版本，未预览的节点在弹出确认框前读取。
+      const sheet = isSameResource(data.id, selectedNodeInfo.id)
+        ? selectedNodeInfo
+        : await findById(data.id)
+      const expectedVersion = sheet?.version
+      if (expectedVersion == null || sheet.status === SpreadsheetPublishStatus.Unpublished) {
+        ElMessage.warning(t('spreadsheet.operation_version_conflict'))
+        await getSpreadsheetTree()
+        return
+      }
+      try {
+        await ElMessageBox.confirm(t('commons.prompt'), {
+          tip: t('spreadsheet.cancel_publish_confirm'),
+          confirmButtonText: t('commons.confirm'),
+          cancelButtonText: t('commons.cancel'),
+          type: 'warning',
+          autofocus: false,
+          showClose: false
+        })
+      } catch {
+        return
+      }
       const result = await updateStatus({
         id: data.id,
+        expectedVersion,
         status: SpreadsheetPublishStatus.Unpublished
       })
       data.status = result.status
@@ -662,6 +677,10 @@ const operation = async (cmd: string, data: SpreadsheetTreeNode, nodeType: 'fold
       await getSpreadsheetTree()
       ElMessage.success(t('spreadsheet.cancel_publish_success'))
     } catch (error) {
+      if (getSpreadsheetConflictVersion(error) !== undefined) {
+        ElMessage.warning(t('spreadsheet.operation_version_conflict'))
+        return
+      }
       console.error(error)
       presentError(error, t('spreadsheet.cancel_publish_error'))
     }
