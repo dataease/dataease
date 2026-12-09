@@ -318,7 +318,7 @@ const fieldColumns = computed(() => [
   { key: 'businessName', title: tr('businessName'), width: 120, flexGrow: 1 },
   { key: 'description', title: tr('description'), width: 190, flexGrow: 2 },
   { key: 'valueReferences', title: tr('valueReferences'), width: 160 },
-  { key: 'status', title: tr('status'), width: 100 },
+  { key: 'status', title: tr('semanticSource'), width: 100 },
   ...(props.canManage ? [{ key: 'actions', title: tr('actions'), width: 180 }] : [])
 ])
 const fieldsVisible = ref(false)
@@ -430,7 +430,7 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
             min-width="240"
             show-overflow-tooltip
           />
-          <el-table-column :label="tr('status')" min-width="110"
+          <el-table-column :label="tr('semanticSource')" min-width="110"
             ><template #default="{ row }"
               ><el-tag
                 :type="row.confirmed ? 'success' : row.description?.trim() ? 'warning' : 'info'"
