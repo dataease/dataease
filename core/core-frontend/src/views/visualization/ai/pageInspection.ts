@@ -1,16 +1,22 @@
 import { nextTick } from 'vue'
-import { cloneDeep, omit, isEqual, isEqualWith } from 'lodash-es'
+import { cloneDeep, get, set, omit, isEqual, isEqualWith } from 'lodash-es'
 import { useEmitt } from '@/hooks/web/useEmitt'
+import { useI18n } from '@/hooks/web/useI18n'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import type { AuthoringCanvasType } from '@/api/visualization/authoringTypes'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
 import { inspectableComponents, inspectionFixDiff, type Issue } from './editorAuthoring'
+import { inspectionWrites } from './inspectionPeers'
+import { layoutDifferenceRows } from './inspectionFinding'
+import { rememberGridBeforeUndo, rememberVerifiedGrid } from '@/utils/dashboardGridPosition'
+import eventBus from '@/utils/eventBus'
+import { canvasItems, dashboardLayerItems } from './nativeCanvas'
 import { frameNativeChart } from './nativeChartPreview'
-import { DEFAULT_LABEL } from '@/views/chart/components/editor/util/chart'
+import { DEFAULT_LABEL, getViewConfig } from '@/views/chart/components/editor/util/chart'
 import { normalizeMixLabelPosition } from '@/views/chart/components/js/panel/charts/g2/mix/common'
 
-export const inspectionKey = (issue: Issue) => issue.reason + '-' + issue.id
+export { inspectionKey } from './inspectionFinding'
 
 // Selecting a native component initializes editor-only flags even on older saved canvases.
 // Keep the actual tab definitions, grid / pixel geometry and chart configuration in the version check.
@@ -87,13 +93,64 @@ export function inspectionViewConfig(
   return { ...view, customAttr: { ...view.customAttr, label: normalized } }
 }
 
+// Native titles may repeat. Keep display labels separate from component IDs and the inspected draft.
+export function inspectionDisplayTitles(
+  canvas: NativeCanvasSnapshot,
+  members: ReturnType<typeof inspectableComponents>
+): Record<string, string> {
+  const { t } = useI18n()
+  const groups = new Map<string, typeof members>()
+  const titles: Record<string, string> = {}
+  for (const member of members) {
+    const { item } = member
+    const title = String(canvas.canvasViewInfo[item.id]?.title || item.name || item.component)
+    titles[item.id] = title
+    const group = groups.get(title)
+    if (group) group.push(member)
+    else groups.set(title, [member])
+  }
+  for (const [title, group] of groups) {
+    if (group.length < 2) continue
+    const byType = new Map<string, string[]>()
+    for (const { item } of group) {
+      if (item.component !== 'UserView') continue
+      const type = canvas.canvasViewInfo[item.id]?.type || item.innerType
+      if (!type) continue
+      const label = t(getViewConfig(type)?.title || type)
+      const ids = byType.get(label)
+      if (ids) ids.push(String(item.id))
+      else byType.set(label, [String(item.id)])
+    }
+    for (const [label, ids] of byType) {
+      ids.forEach((id, index) => {
+        titles[id] = t('ai_authoring.review.chart_with_type', {
+          title,
+          type: ids.length > 1 ? label + ' ' + (index + 1) : label
+        })
+      })
+    }
+  }
+  return titles
+}
+
 export function inspectionPreviews(
   before: NativeCanvasSnapshot,
   after: NativeCanvasSnapshot,
   selected: Issue[],
-  type: AuthoringCanvasType
+  type: AuthoringCanvasType,
+  titles: Record<string, string> = {}
 ) {
   const members = inspectableComponents(after, type)
+  const byId = new Map(members.map(loc => [String(loc.item.id), loc]))
+  const layerOf = (id: string) => {
+    let location = byId.get(id)
+    // A Group's children render inside its native wrapper, including its scale and rotation.
+    while (location?.parent?.component === 'Group') location = byId.get(String(location.parent.id))
+    return location?.canvasId
+  }
+  const sharedLayers = new Set(
+    selected.filter(issue => issue.peer || issue.layout).map(issue => layerOf(issue.id))
+  )
   const previews = new Map<
     string,
     {
@@ -101,24 +158,38 @@ export function inspectionPreviews(
       title: string
       rows: ReturnType<typeof inspectionFixDiff>
       canvas: NativeCanvasSnapshot
+      layerId?: string
+      focusId?: string
     }
   >()
   for (const issue of selected) {
     const id = issue.id
-    if (!id || !after.canvasViewInfo[id]) continue
-    const diff = inspectionFixDiff(before, after, issue)
+    if (!id) continue
+    const diff = issue.layout
+      ? layoutDifferenceRows(issue, titles)
+      : inspectionFixDiff(before, after, issue)
     if (!diff.length) continue
-    const prior = previews.get(id)
-    if (prior) prior.rows.push(...diff)
-    else {
-      const member = members.find(({ item }) => String(item.id) === id)
-      if (member)
-        previews.set(id, {
-          id,
-          title: issue.title || after.canvasViewInfo[id].title,
-          rows: diff,
-          canvas: frameNativeChart(after, member.item, after.canvasViewInfo[id])
-        })
+    const member = byId.get(id)
+    if (!member) continue
+    const layer = layerOf(id)
+    const layerId = sharedLayers.has(layer) ? layer : undefined
+    const key = layerId ? 'layer:' + layerId : id
+    const title = titles[id] || issue.title
+    const rows =
+      layerId && !issue.layout
+        ? diff.map(row => ({ ...row, label: title + ' · ' + row.label }))
+        : diff
+    const prior = previews.get(key)
+    if (prior) prior.rows.push(...rows)
+    else if (layerId || after.canvasViewInfo[id]) {
+      previews.set(key, {
+        id: key,
+        layerId,
+        focusId: id,
+        title: layerId ? member.layerNames.join(' / ') : title,
+        rows,
+        canvas: layerId ? after : frameNativeChart(after, member.item, after.canvasViewInfo[id])
+      })
     }
   }
   return [...previews.values()]
@@ -141,21 +212,96 @@ export async function locateInspection(
   return true
 }
 
-export async function commitInspection(candidate: NativeCanvasSnapshot, ids: string[]) {
+export async function commitInspection(
+  current: NativeCanvasSnapshot,
+  candidate: NativeCanvasSnapshot,
+  selected: Issue[],
+  type: AuthoringCanvasType
+) {
   const store = dvMainStoreWithOut()
   const history = snapshotStoreWithOut()
   const { emitter } = useEmitt()
+  const live = new Map(inspectableComponents(current, type).map(loc => [String(loc.item.id), loc]))
+  const next = new Map(
+    inspectableComponents(candidate, type).map(loc => [String(loc.item.id), loc])
+  )
+  const renderIds = new Set<string>()
+  const viewIds = new Set<string>()
+  const grids = new Set<string>()
+  const patches: { target: object; path: string[]; value: unknown }[] = []
+  for (const issue of selected) {
+    if (issue.layout) {
+      for (const placement of issue.layout.candidate.placements) {
+        const member = live.get(placement.id)
+        const proposed = next.get(placement.id)
+        if (!member || member.locked || !proposed || member.canvasId !== issue.canvasId)
+          return false
+        const dimensions = ['left', 'top', 'width', 'height']
+        const paths = dimensions.map(k => ['style', k])
+        if (issue.layout.grid) {
+          grids.add(member.canvasId)
+          paths.push(...['x', 'y', 'sizeX', 'sizeY'].map(k => [k]))
+        }
+        if (member.parent && proposed.item.groupStyle)
+          paths.push(
+            ...dimensions
+              .filter(k => proposed.item.groupStyle[k] != null)
+              .map(k => ['groupStyle', k])
+          )
+        for (const path of paths)
+          patches.push({ target: member.item, path, value: get(proposed.item, path) })
+        if (store.canvasViewInfo[placement.id]) renderIds.add(placement.id)
+      }
+      continue
+    }
+    const id = issue.id
+    const member = live.get(id)
+    const proposed = next.get(id)
+    if (!member || member.locked || !proposed) return false
+    if (store.canvasViewInfo[id]) renderIds.add(id)
+    if (issue.peer?.scope !== 'component') {
+      if (!store.canvasViewInfo[id] || !candidate.canvasViewInfo[id]) return false
+      if (issue.fix === 'title') {
+        // The editor's title control also updates the name used in the layer list.
+        for (const key of ['name', 'title'])
+          patches.push({ target: member.item, path: [key], value: proposed.item[key] })
+      }
+      viewIds.add(id)
+      continue
+    }
+    const { position } = issue.peer
+    const paths = inspectionWrites(issue.peer).map(write => write.path)
+    if (position) {
+      if (type === 'dashboard' && member.parent?.component !== 'Group') {
+        grids.add(member.canvasId)
+        paths.push(...['left', 'top', 'width', 'height'].map(k => ['style', k]))
+      }
+      if (proposed.item.groupStyle && member.parent)
+        paths.push(...['left', 'top'].map(k => ['groupStyle', k]))
+    }
+    for (const keys of paths)
+      patches.push({ target: member.item, path: keys, value: get(proposed.item, keys) })
+  }
+  const layers = [...grids].map(id => ({
+    id,
+    items: dashboardLayerItems(canvasItems(store.componentData, id) || [], id)
+  }))
   history.snapshotCatchToStore()
   if (history.snapshotIndex < 0) history.recordSnapshot('before-ai-page-check')
-  for (const id of ids) {
-    // Keep runtime query results and mounted components. Only chart configuration was previewed.
+  for (const layer of layers)
+    rememberGridBeforeUndo(history.snapshotData[history.snapshotIndex], layer.id, layer.items)
+  for (const patch of patches) set(patch.target, patch.path, patch.value)
+  for (const layer of layers) rememberVerifiedGrid(store.canvasStyleData, layer.id, layer.items)
+  for (const id of viewIds) {
     const view = cloneDeep(candidate.canvasViewInfo[id])
     view.data = store.canvasViewInfo[id].data
     store.addCanvasViewInfo(id, view)
-    history.recordSnapshotCache('renderChart', id)
   }
+  for (const id of renderIds) history.recordSnapshotCache('renderChart', id)
   await nextTick()
-  for (const id of ids) emitter.emit('renderChart-' + id, store.canvasViewInfo[id])
+  for (const layer of layers) eventBus.emit('restoreDashboardGrid-' + layer.id)
+  for (const id of renderIds) emitter.emit('renderChart-' + id, store.canvasViewInfo[id])
   await nextTick()
   history.recordSnapshot('ai-page-check')
+  return true
 }

@@ -115,11 +115,25 @@ final class VisualizationDialogue {
             var readings = new ArrayList<Map<String, String>>();
             for (var item : answer.readingSuggestions()) {
                 if (!names.containsKey(item.componentId())) return Map.of();
-                readings.add(Map.of("target", names.get(item.componentId()), "reason", text(item.reason(), names, 240),
+                var reading = new LinkedHashMap<>(Map.of("target", names.get(item.componentId()), "reason", text(item.reason(), names, 240),
                         "action", text(item.action(), names, 240)));
+                if (item.suggestedTitle() != null) reading.put("suggestedTitle", text(item.suggestedTitle(), names, 100));
+                readings.add(reading);
                 if (readings.size() == 6) break;
             }
             if (!readings.isEmpty()) out.put("previousReadingSuggestions", readings);
+        }
+        if (answer.layoutSuggestions() != null && previous.checkLayout() != null && deleted.isEmpty()) {
+            var layouts = new ArrayList<Map<String, Object>>();
+            for (var suggestion : answer.layoutSuggestions()) {
+                var candidate = previous.checkLayout().candidates().stream()
+                        .filter(c -> c.id().equals(suggestion.candidateId())).findFirst().orElse(null);
+                if (candidate == null || candidate.placements().stream().anyMatch(p -> !names.containsKey(p.id()))) return Map.of();
+                layouts.add(Map.of("targets", candidate.placements().stream().map(p -> names.get(p.id())).toList(),
+                        "reason", text(suggestion.reason(), names, 240), "impact", text(suggestion.impact(), names, 240)));
+                if (layouts.size() == 6) break;
+            }
+            if (!layouts.isEmpty()) out.put("previousLayoutSuggestions", layouts);
         }
         var questions = new ArrayList<String>();
         if (answer.questions() != null) questions.addAll(answer.questions());

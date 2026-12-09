@@ -220,8 +220,32 @@ export interface AuthoringFilterCondition extends AuthoringFilterField {
 }
 
 export type AuthoringCheckFocus = 'all' | 'font' | 'unit' | 'data' | 'layout' | 'style'
+export interface AuthoringLayoutRect {
+  id: string
+  x: number
+  y: number
+  w: number
+  h: number
+}
+export interface AuthoringLayoutCandidate {
+  id: string
+  kind: 'closeGap' | 'balanceSize' | 'fillGrid'
+  references: string[]
+  placements: AuthoringLayoutRect[]
+}
+export interface AuthoringCheckLayout {
+  modelFirst?: boolean
+  layers: { unit: 'grid' | 'px'; width: number; height: number; items: AuthoringLayoutRect[] }[]
+  candidates: AuthoringLayoutCandidate[]
+}
+export interface AuthoringLayoutSuggestion {
+  candidateId: string
+  reason: string
+  impact: string
+}
 export interface AuthoringReadingSuggestion {
-  basis?: AuthoringCheckFinding['reason'] | 'visibleTitle'
+  suggestedTitle?: string
+  basis?: AuthoringCheckFinding['reason'] | 'visibleTitle' | 'layoutGeometry'
   componentId: string
   reason: string
   impact: string
@@ -242,12 +266,26 @@ export interface AuthoringCheckFinding {
     | 'business'
     | 'title'
     | 'colors'
+    | 'peerStyle'
+    | 'peerStyleDifference'
+    | 'peerAxisUnit'
+    | 'peerAlignment'
     | 'query'
     | 'catalog'
   size?: number
+  peer?: {
+    references: string[]
+    property: string
+    before: string
+    after: string
+    fontSize?: boolean
+  }
 }
 
 export interface AuthoringPlan {
+  verifiedLayoutComponentIds?: string[]
+  verifiedGridCandidateIds?: string[]
+  layoutSuggestions?: AuthoringLayoutSuggestion[]
   readingSuggestions?: AuthoringReadingSuggestion[]
   checkFocus?: AuthoringCheckFocus
   route?: AuthoringRoute

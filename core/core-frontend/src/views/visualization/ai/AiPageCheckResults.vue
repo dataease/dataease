@@ -2,11 +2,19 @@
 import { computed } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import type {
+  DashboardGrid,
   AuthoringReadingSuggestion,
   AuthoringCheckFocus
 } from '@/api/visualization/authoringTypes'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
-import type { Issue } from './editorAuthoring'
+import {
+  alternativeInspectionFixes,
+  inspectionKey as key,
+  layoutDifferenceRows,
+  type Issue
+} from './inspectionFinding'
+import type { InspectionDifferenceRow } from './inspectionPeers'
+import InspectionColorSwatches from './InspectionColorSwatches.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -19,8 +27,13 @@ const props = withDefaults(
       id: string
       title: string
       canvas?: NativeCanvasSnapshot
-      rows: { label: string; before: string; after: string }[]
+      grid?: DashboardGrid
+      cell?: { width: number; height: number }
+      layerId?: string
+      focusId?: string
+      rows: InspectionDifferenceRow[]
     }[]
+    previewPending?: boolean
     stale?: boolean
     busy?: boolean
     canPublish?: boolean
@@ -37,19 +50,45 @@ const emit = defineEmits<{
   publish: []
 }>()
 const { t } = useI18n('ai_authoring')
-const key = (issue: Issue) => issue.reason + '-' + issue.id
+function toggle(issue: Issue, event: Event) {
+  const input = event.target as HTMLInputElement
+  input.checked = props.selected.includes(key(issue))
+  emit('toggle', issue)
+}
+function findingTitle(issue: Issue) {
+  return t(
+    issue.layout?.candidate.kind === 'fillGrid'
+      ? 'review.grid_coverage'
+      : 'review.title_' + issue.reason
+  )
+}
+function fixLabel(issue: Issue) {
+  const peer = issue.peer
+  if (!peer?.comparisonOnly || peer.style?.reference) return t('review.adopt')
+  return t(peer.unit ? 'review.match_axis_unit' : 'review.match_style', {
+    property: peer.label,
+    target: props.titles[issue.id] || issue.title,
+    reference: props.titles[peer.referenceIds[0]]
+  })
+}
 const topics: Record<string, string[]> = {
   font: ['small'],
-  unit: ['unit'],
+  unit: ['unit', 'peerAxisUnit'],
   data: ['source', 'fields', 'binding', 'emptyQuery', 'catalog'],
-  layout: ['bounds'],
-  style: ['small', 'title', 'colors']
+  layout: ['bounds', 'peerAlignment', 'modelLayout'],
+  style: ['small', 'title', 'colors', 'peerStyle', 'peerStyleDifference', 'peerAxisUnit']
 }
 const focused = computed(() => {
   const reasons = topics[props.focus || 'all']
-  return props.issues.filter(i => !reasons || reasons.includes(i.reason))
+  return props.issues.filter(
+    i => !reasons || reasons.includes(i.reason) || (props.focus === 'font' && i.peer?.fontSize)
+  )
 })
 const actionable = computed(() => focused.value.filter(i => i.kind !== 'unchecked'))
+const recommended = computed(() => actionable.value.filter(i => i.kind === 'recommended'))
+const selectableCount = computed(() => recommended.value.filter(i => i.fix && !i.locked).length)
+const lockedCount = computed(() => recommended.value.filter(i => i.locked).length)
+const manualCount = computed(() => recommended.value.filter(i => !i.locked && !i.fix).length)
 const readings = computed(() => {
   const byIssue = new Map<string, AuthoringReadingSuggestion[]>()
   const independent: AuthoringReadingSuggestion[] = []
@@ -72,10 +111,11 @@ const unchecked = computed(() => props.issues.filter(i => i.kind === 'unchecked'
     <p v-if="stale" role="status" class="stale">{{ t('outdated') }}</p>
     <div class="counts" aria-live="polite">
       <strong>{{ t('review.required_count', { n: required }) }}</strong>
-      <span>{{
-        t('review.suggestion_count', {
-          n: issues.filter(i => i.kind === 'recommended').length + readings.independent.length
-        })
+      <span>{{ t('review.selectable_count', { n: selectableCount }) }}</span>
+      <span v-if="lockedCount">{{ t('review.locked_count', { n: lockedCount }) }}</span>
+      <span v-if="manualCount">{{ t('review.manual_count', { n: manualCount }) }}</span>
+      <span v-if="readings.independent.length">{{
+        t('review.reading_count', { n: readings.independent.length })
       }}</span>
     </div>
     <p v-if="focus && focus !== 'all'" class="scope">
@@ -86,11 +126,156 @@ const unchecked = computed(() => props.issues.filter(i => i.kind === 'unchecked'
     </p>
     <article v-for="issue in actionable" :key="key(issue)" class="finding" :class="issue.kind">
       <div class="finding-title">
-        <span class="severity">{{ t('editor.' + issue.kind) }}</span>
-        <strong>{{ t('review.title_' + issue.reason) }}</strong>
+        <span class="severity">{{
+          t(
+            issue.kind === 'recommended' && issue.locked
+              ? 'review.locked_badge'
+              : issue.kind === 'recommended' && !issue.fix
+              ? 'review.manual'
+              : 'editor.' + issue.kind
+          )
+        }}</span>
+        <strong>{{ findingTitle(issue) }}</strong>
       </div>
-      <p>{{ t('editor.' + issue.reason, { size: issue.size }) }}</p>
-      <p>{{ t('review.impact_' + issue.reason) }}</p>
+      <template v-if="issue.layout">
+        <p v-if="issue.layout.rightGap">
+          {{
+            t('review.grid_edge_gap', {
+              rows:
+                issue.layout.rightGap.startRow === issue.layout.rightGap.endRow
+                  ? issue.layout.rightGap.startRow
+                  : t('review.grid_range', {
+                      start: issue.layout.rightGap.startRow,
+                      end: issue.layout.rightGap.endRow
+                    }),
+              n: issue.layout.rightGap.columns,
+              target: titles[issue.layout.rightGap.id]
+            })
+          }}
+        </p>
+        <template v-if="issue.layout.suggestion">
+          <p>{{ issue.layout.suggestion.reason }}</p>
+          <p>{{ issue.layout.suggestion.impact }}</p>
+        </template>
+        <p v-else-if="!issue.layout.rightGap && issue.layout.candidate.kind === 'fillGrid'">
+          {{
+            t('review.grid_area_gain', {
+              n: issue.layout.candidate.placements.reduce(
+                (cells, r, index) =>
+                  cells + r.w * r.h - issue.layout.before[index].w * issue.layout.before[index].h,
+                0
+              )
+            })
+          }}
+        </p>
+        <p v-if="actionable.some(other => other.fix && alternativeInspectionFixes(issue, other))">
+          {{ t('review.layout_alternative') }}
+        </p>
+        <div
+          v-for="(row, index) in layoutDifferenceRows(issue, titles)"
+          :key="issue.layout.before[index].id"
+        >
+          <div class="links">
+            <button
+              type="button"
+              :disabled="stale"
+              @click="emit('locate', issue.layout.before[index].id)"
+            >
+              {{ row.label }}
+            </button>
+          </div>
+          <p>{{ t('review.layout_change', { before: row.before, after: row.after }) }}</p>
+        </div>
+        <div v-if="issue.layout.candidate.references.length" class="links">
+          <span>{{ t('review.references') }}</span>
+          <button
+            v-for="refId in issue.layout.candidate.references"
+            :key="refId"
+            type="button"
+            :disabled="stale"
+            @click="emit('locate', refId)"
+          >
+            {{ titles[refId] }}
+          </button>
+        </div>
+      </template>
+      <template v-else-if="issue.peer">
+        <p>
+          <strong>{{ titles[issue.id] || issue.title }}</strong> · {{ issue.peer.label }}
+        </p>
+        <dl v-if="issue.peer.swatches" class="color-comparison">
+          <dt>{{ t('review.current_color') }}</dt>
+          <dd><InspectionColorSwatches :colors="issue.peer.swatches.before" /></dd>
+          <dt>{{ t('review.reference_color') }}</dt>
+          <dd><InspectionColorSwatches :colors="issue.peer.swatches.after" /></dd>
+          <template v-if="issue.peer.previewColors">
+            <dt>{{ t('review.suggested_palette') }}</dt>
+            <dd><InspectionColorSwatches :colors="issue.peer.previewColors" /></dd>
+          </template>
+        </dl>
+        <p v-else>
+          {{
+            t(issue.peer.comparisonOnly ? 'review.peer_observation' : 'review.peer_difference', {
+              before: issue.peer.before,
+              after: issue.peer.after
+            })
+          }}
+        </p>
+        <p v-if="issue.peer.previewAfter && !issue.peer.previewColors">
+          {{ t('review.suggested_value', { value: issue.peer.previewAfter }) }}
+        </p>
+        <div v-for="detail in issue.peer.details" :key="detail.label">
+          <template v-if="detail.swatches">
+            {{ detail.label }} · <InspectionColorSwatches :colors="detail.swatches.before" /> →
+            <InspectionColorSwatches :colors="detail.swatches.after" />
+          </template>
+          <template v-else>{{ detail.label }} · {{ detail.before }} → {{ detail.after }}</template>
+        </div>
+        <div class="links">
+          <span>{{ t('review.references') }}</span>
+          <button
+            v-for="id in issue.peer.referenceIds"
+            :key="id"
+            type="button"
+            :disabled="stale"
+            @click="emit('locate', id)"
+          >
+            {{ titles[id] }}
+          </button>
+        </div>
+        <p v-if="issue.peer.manual && issue.peer.position && !issue.locked">
+          {{ t('review.peer_manual') }}
+        </p>
+      </template>
+      <template v-else>
+        <template v-if="issue.suggestedTitle">
+          <p>{{ titles[issue.id] || issue.title || t('review.empty_title') }}</p>
+          <p>{{ t('review.suggested_title') }} · {{ issue.suggestedTitle }}</p>
+        </template>
+        <p v-else>{{ t('editor.' + issue.reason, { size: issue.size }) }}</p>
+        <dl v-if="issue.colors?.length" class="color-comparison">
+          <dt>{{ t('review.current_color') }}</dt>
+          <dd><InspectionColorSwatches :colors="issue.colors" /></dd>
+          <template v-if="issue.suggestedColors?.length">
+            <dt>{{ t('review.suggested_palette') }}</dt>
+            <dd>
+              <InspectionColorSwatches :colors="issue.suggestedColors" />
+            </dd>
+          </template>
+        </dl>
+        <p v-if="!issue.suggestedTitle">{{ t('review.impact_' + issue.reason) }}</p>
+      </template>
+      <p
+        v-if="
+          !issue.layout &&
+          issue.fix &&
+          actionable.some(
+            other => other.fix && !other.locked && alternativeInspectionFixes(issue, other)
+          )
+        "
+      >
+        {{ t(issue.peer?.position ? 'review.layout_alternative' : 'review.style_alternative') }}
+      </p>
       <details v-if="readings.byIssue.has(key(issue))" class="reading-note">
         <summary>{{ t('review.reading') }}</summary>
         <template
@@ -102,19 +287,17 @@ const unchecked = computed(() => props.issues.filter(i => i.kind === 'unchecked'
           <p>{{ note.action }}</p>
         </template>
       </details>
-      <div v-if="issue.id" class="links">
+      <div v-if="issue.id && !issue.layout" class="links">
         <button type="button" :disabled="stale" @click="emit('locate', issue.id)">
           {{ t('editor.locate') }} ·
           {{
-            [...(issue.layerNames || []), issue.title || titles[issue.id]]
+            [...(issue.layerNames || []), titles[issue.id] || issue.title]
               .filter(Boolean)
               .join(' / ')
           }}
         </button>
         <button
-          v-if="
-            (issue.kind === 'required' || issue.reason === 'emptyQuery') && canPublish !== undefined
-          "
+          v-if="canPublish === true && !issue.locked && (!issue.fix || issue.peer?.unit)"
           type="button"
           :disabled="stale"
           @click="emit('configure', issue.id)"
@@ -126,15 +309,22 @@ const unchecked = computed(() => props.issues.filter(i => i.kind === 'unchecked'
         <input
           type="checkbox"
           :aria-label="
-            [t('review.adopt'), issue.title || titles[issue.id], t('review.title_' + issue.reason)]
+            [
+              fixLabel(issue),
+              issue.layout
+                ? issue.layout.candidate.placements.map(p => titles[p.id]).join(' · ')
+                : titles[issue.id] || issue.title,
+              findingTitle(issue),
+              issue.peer?.label
+            ]
               .filter(Boolean)
               .join(' · ')
           "
           :checked="selected.includes(key(issue))"
           :disabled="stale || busy || issue.locked"
-          @change="emit('toggle', issue)"
+          @change="toggle(issue, $event)"
         />
-        {{ t('review.adopt') }}
+        {{ fixLabel(issue) }}
       </label>
       <small v-else-if="issue.locked">{{ t('review.locked') }}</small>
     </article>
@@ -144,7 +334,9 @@ const unchecked = computed(() => props.issues.filter(i => i.kind === 'unchecked'
       class="finding"
     >
       <div class="finding-title">
-        <span class="severity">{{ t('review.reading') }}</span
+        <span class="severity">{{
+          t(note.basis === 'layoutGeometry' ? 'review.title_modelLayout' : 'review.reading')
+        }}</span
         ><strong>{{ titles[note.componentId] }}</strong>
       </div>
       <p>{{ note.reason }}</p>
@@ -159,7 +351,7 @@ const unchecked = computed(() => props.issues.filter(i => i.kind === 'unchecked'
     <article v-for="issue in unchecked" :key="key(issue)" class="finding unchecked">
       <div class="finding-title">
         <span class="severity">{{ t('editor.unchecked') }}</span
-        ><strong>{{ t('review.title_' + issue.reason) }}</strong>
+        ><strong>{{ findingTitle(issue) }}</strong>
       </div>
       <p>{{ t('editor.' + issue.reason) }}</p>
     </article>
@@ -171,7 +363,7 @@ const unchecked = computed(() => props.issues.filter(i => i.kind === 'unchecked'
       <h3>{{ t('review.preview') }}</h3>
       <p>{{ t('review.preview_note') }}</p>
       <article v-for="preview in previews" :key="preview.id">
-        <h4>{{ preview.title }}</h4>
+        <h4>{{ preview.title || t('editor.page') }}</h4>
         <table>
           <thead>
             <tr>
@@ -183,8 +375,14 @@ const unchecked = computed(() => props.issues.filter(i => i.kind === 'unchecked'
           <tbody>
             <tr v-for="(row, i) in preview.rows" :key="i">
               <td>{{ row.label }}</td>
-              <td>{{ row.before }}</td>
-              <td>{{ row.after }}</td>
+              <td>
+                <InspectionColorSwatches v-if="row.swatches" :colors="row.swatches.before" />
+                <template v-else>{{ row.before }}</template>
+              </td>
+              <td>
+                <InspectionColorSwatches v-if="row.swatches" :colors="row.swatches.after" />
+                <template v-else>{{ row.after }}</template>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -198,7 +396,7 @@ const unchecked = computed(() => props.issues.filter(i => i.kind === 'unchecked'
       <button
         type="button"
         class="btn"
-        :disabled="busy || stale || !previews.length"
+        :disabled="busy || stale || !previews.length || previewPending"
         @click="emit('apply')"
       >
         {{ t('review.apply') }}
@@ -243,6 +441,17 @@ const unchecked = computed(() => props.issues.filter(i => i.kind === 'unchecked'
 .finding {
   border-top: 1px solid var(--line);
   padding: 10px 0 2px;
+}
+.color-comparison {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 8px;
+  margin: 6px 0;
+  color: var(--muted);
+}
+.color-comparison dd {
+  margin: 0;
 }
 .reading-note {
   color: var(--muted);

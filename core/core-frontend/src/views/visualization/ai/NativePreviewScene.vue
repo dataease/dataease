@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onErrorCaptured, onMounted, provide, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onErrorCaptured, onMounted, provide, ref } from 'vue'
 import { getData } from '@/api/chart'
 import { chartDataLoaderKey } from '@/hooks/web/useChartDataLoader'
 import { registerMaterialPreviews } from '@/utils/resourceImages'
@@ -12,12 +12,22 @@ import {
   previewData,
   previewFailed,
   previewReady,
+  previewRendered,
   type NativePreviewScene
 } from './nativePreviewScene'
 
 const store = dvMainStoreWithOut()
 const scene = ref<NativePreviewScene>()
 const chartRevision = ref(0)
+const renderer = ref<HTMLElement>()
+let requestId: number | undefined
+let renderFailed = false
+
+function notifyFailure() {
+  renderFailed = true
+  if (window.parent !== window)
+    window.parent.postMessage({ type: previewFailed, requestId }, location.origin)
+}
 // Match the visible, filtered results for unchanged views. New/changed data bindings use native queries.
 provide(chartDataLoaderKey, (view, request) => {
   const cache = scene.value?.cachedData
@@ -28,9 +38,23 @@ provide(chartDataLoaderKey, (view, request) => {
       drillFilters: view.drillFilters || []
     })
   const filters = scene.value?.chartFilters?.[String(view.id)]
-  if (filters)
-    return getData({ ...view, chartExtRequest: { ...view.chartExtRequest, ...filters } }, request)
-  return getData(view, request)
+  const load = getData(
+    filters ? { ...view, chartExtRequest: { ...view.chartExtRequest, ...filters } } : view,
+    request
+  )
+  const requested = requestId
+  if (requested === undefined) return load
+  return load.then(
+    result => {
+      // Native charts also surface backend failures as resolved nonzero result codes.
+      if (requested === requestId && result?.code && result.code !== 0) notifyFailure()
+      return result
+    },
+    error => {
+      if (requested === requestId) notifyFailure()
+      throw error
+    }
+  )
 })
 const items = computed(() => {
   const value = scene.value
@@ -59,7 +83,7 @@ function frame(item: (typeof items.value)[number]) {
     opacity: item.style.opacity
   }
 }
-function receive(event: MessageEvent) {
+async function receive(event: MessageEvent) {
   if (
     window.parent === window ||
     event.origin !== location.origin ||
@@ -67,8 +91,39 @@ function receive(event: MessageEvent) {
     event.data?.type !== previewData
   )
     return
+  const requested: number | undefined = event.data.requestId
+  requestId = requested
+  renderFailed = false
   const next: NativePreviewScene = event.data.scene
-  if (!next?.canvas || !Array.isArray(next.canvas.componentData)) return
+  if (!next?.canvas || !Array.isArray(next.canvas.componentData)) {
+    if (requested !== undefined) notifyFailure()
+    return
+  }
+  try {
+    loadScene(next)
+    if (requested === undefined) return
+    await nextTick()
+    if (requestId !== requested || renderFailed) return
+    // Verify the native wrappers for this exact layer were patched before enabling confirmation.
+    const root = renderer.value
+    if (
+      !root?.isConnected ||
+      !canvasItems(next.canvas.componentData, next.canvasId) ||
+      root.children.length !== items.value.length ||
+      !items.value.every(
+        (item, i) => root.children[i].getAttribute('data-component-id') === String(item.id)
+      )
+    ) {
+      notifyFailure()
+      return
+    }
+    window.parent.postMessage({ type: previewRendered, requestId: requested }, location.origin)
+  } catch (error) {
+    if (requested === undefined) throw error
+    if (requested === requestId) notifyFailure()
+  }
+}
+function loadScene(next: NativePreviewScene) {
   store.updateCurDvInfo({
     ...store.dvInfo,
     type: next.type,
@@ -99,20 +154,23 @@ function receive(event: MessageEvent) {
     chartRevision.value++
   scene.value = next
 }
-onErrorCaptured(() => {
-  if (window.parent !== window) window.parent.postMessage({ type: previewFailed }, location.origin)
-})
+onErrorCaptured(notifyFailure)
 onMounted(() => {
   if (window.parent === window) return
   window.addEventListener('message', receive)
   window.parent.postMessage({ type: previewReady }, location.origin)
 })
-onBeforeUnmount(() => window.removeEventListener('message', receive))
+onBeforeUnmount(() => {
+  window.removeEventListener('message', receive)
+  if (requestId !== undefined) notifyFailure()
+  requestId = undefined
+})
 </script>
 
 <template>
   <div
     v-if="scene"
+    ref="renderer"
     class="ai-native-renderer"
     inert
     :style="getCanvasStyle(store.canvasStyleData, scene.canvasId)"

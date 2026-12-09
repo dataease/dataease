@@ -103,15 +103,42 @@ public final class AiVisualizationDtos {
     public record RouteLayer(String key, String name, List<RouteItem> components) { }
     public record RouteContext(String activeLayer, String preferredAction, String previousLayer, List<RouteLayer> layers) { }
 
-    /** Display-only editorial advice. componentId is always the real, verified current component on delivery. */
+    /** Editorial advice. A proposed title is signed with the verified component ID and reviewed before application. */
     public record ReadingSuggestion(String componentId, String reason, String impact, String action,
-                                    @JsonInclude(JsonInclude.Include.NON_NULL) String basis) {
+                                    @JsonInclude(JsonInclude.Include.NON_NULL) String basis,
+                                    @JsonInclude(JsonInclude.Include.NON_NULL) String suggestedTitle) {
+        public ReadingSuggestion(String componentId, String reason, String impact, String action, String basis) {
+            this(componentId, reason, impact, action, basis, null);
+        }
         public ReadingSuggestion(String componentId, String reason, String impact, String action) {
             this(componentId, reason, impact, action, null);
         }
     }
     /** Bounded editor rule observations. These inputs are not publication or authorization decisions. */
-    public record CheckFinding(String componentId, String kind, String reason, Number size) { }
+    public record CheckFinding(String componentId, String kind, String reason, Number size,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) PeerComparison peer) {
+        public CheckFinding(String componentId, String kind, String reason, Number size) {
+            this(componentId, kind, reason, size, null);
+        }
+    }
+    public record PeerComparison(List<String> references, String property, String before, String after,
+                                 @JsonInclude(JsonInclude.Include.NON_NULL) Boolean fontSize) {
+        public PeerComparison(List<String> references, String property, String before, String after) {
+            this(references, property, before, after, null);
+        }
+    }
+
+    /** Zero-based rectangles in a single layer, in dashboard cells or screen pixels. */
+    public record CheckRect(String id, double x, double y, double w, double h) { }
+    public record CheckLayer(double width, double height, List<CheckRect> items, @JsonInclude(JsonInclude.Include.NON_NULL) String unit) {
+        public CheckLayer(double width, double height, List<CheckRect> items) { this(width, height, items, null); }
+    }
+    public record LayoutCandidate(String id, String kind, List<String> references, List<CheckRect> placements) { }
+    public record CheckLayout(List<CheckLayer> layers, List<LayoutCandidate> candidates,
+                              @JsonInclude(JsonInclude.Include.NON_NULL) Boolean modelFirst) {
+        public CheckLayout(List<CheckLayer> layers, List<LayoutCandidate> candidates) { this(layers, candidates, null); }
+    }
+    public record LayoutSuggestion(String candidateId, String reason, String impact) { }
 
     public record Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
                        List<String> questions, List<String> advice, Integer fontSize,
@@ -122,7 +149,34 @@ public final class AiVisualizationDtos {
                        @JsonInclude(JsonInclude.Include.NON_NULL) List<String> deletionMovableIds,
                        @JsonInclude(JsonInclude.Include.NON_NULL) Route route,
                        @JsonInclude(JsonInclude.Include.NON_NULL) List<ReadingSuggestion> readingSuggestions,
-                       @JsonInclude(JsonInclude.Include.NON_NULL) String checkFocus) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) String checkFocus,
+                       @JsonInclude(JsonInclude.Include.NON_EMPTY) List<LayoutSuggestion> layoutSuggestions,
+                       @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> verifiedGridCandidateIds,
+                       @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> verifiedLayoutComponentIds) {
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
+                    List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,
+                    List<String> deletionMovableIds, Route route, List<ReadingSuggestion> readingSuggestions, String checkFocus,
+                    List<LayoutSuggestion> layoutSuggestions, List<String> verifiedGridCandidateIds) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes, contextReads,
+                    filterChoices, deletionMovableIds, route, readingSuggestions, checkFocus, layoutSuggestions,
+                    verifiedGridCandidateIds, null);
+        }
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
+                    List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,
+                    List<String> deletionMovableIds, Route route, List<ReadingSuggestion> readingSuggestions, String checkFocus,
+                    List<LayoutSuggestion> layoutSuggestions) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes, contextReads,
+                    filterChoices, deletionMovableIds, route, readingSuggestions, checkFocus, layoutSuggestions, null);
+        }
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
+                    List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,
+                    List<String> deletionMovableIds, Route route, List<ReadingSuggestion> readingSuggestions, String checkFocus) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes, contextReads,
+                    filterChoices, deletionMovableIds, route, readingSuggestions, checkFocus, null);
+        }
         public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
                     List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
                     List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,
@@ -166,7 +220,13 @@ public final class AiVisualizationDtos {
                             @JsonInclude(JsonInclude.Include.NON_NULL) Boolean deletable,
                             @JsonInclude(JsonInclude.Include.NON_NULL) Double top,
                             @JsonInclude(JsonInclude.Include.NON_NULL) List<String> removalIds,
-                            @JsonInclude(JsonInclude.Include.NON_NULL) Boolean filterTarget) {
+                            @JsonInclude(JsonInclude.Include.NON_NULL) Boolean filterTarget,
+                            @JsonInclude(JsonInclude.Include.NON_NULL) Boolean titleEditable) {
+        public Component(String id, String title, String type, String datasetId, Boolean locked,
+                         List<String> fieldIds, Integer fontSize, Map<String,List<BoundField>> axes, Boolean hasFixedFilters,
+                         Boolean deletable, Double top, List<String> removalIds, Boolean filterTarget) {
+            this(id, title, type, datasetId, locked, fieldIds, fontSize, axes, hasFixedFilters, deletable, top, removalIds, filterTarget, null);
+        }
         public Component(String id, String title, String type, String datasetId, Boolean locked,
                          List<String> fieldIds, Integer fontSize, Map<String,List<BoundField>> axes, Boolean hasFixedFilters,
                          Boolean deletable, Double top, List<String> removalIds) {
@@ -206,7 +266,17 @@ public final class AiVisualizationDtos {
                        @JsonInclude(JsonInclude.Include.NON_NULL) Route route,
                        @JsonInclude(JsonInclude.Include.NON_NULL) @Valid ChartSelection chartChoice,
                        @JsonInclude(JsonInclude.Include.NON_NULL) Boolean presetOnly,
-                       @JsonInclude(JsonInclude.Include.NON_NULL) List<CheckFinding> checkFindings) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<CheckFinding> checkFindings,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) CheckLayout checkLayout) {
+        public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
+                    String layout, String theme, List<Component> components, Plan plan, String purpose, DashboardGrid dashboardGrid,
+                    NativeEdit nativeEdit, List<NativeRead> nativeReads, List<DialogueTurn> dialogue,
+                    List<AddableComponent> addableComponents, FilterSelection filterChoice, RouteContext routeContext, Route route,
+                    ChartSelection chartChoice, Boolean presetOnly, List<CheckFinding> checkFindings) {
+            this(action, canvasType, datasetIds, targetId, draftRevision, layout, theme, components, plan, purpose,
+                    dashboardGrid, nativeEdit, nativeReads, dialogue, addableComponents, filterChoice, routeContext, route,
+                    chartChoice, presetOnly, checkFindings, null);
+        }
         public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
                     String layout, String theme, List<Component> components, Plan plan, String purpose, DashboardGrid dashboardGrid,
                     NativeEdit nativeEdit, List<NativeRead> nativeReads, List<DialogueTurn> dialogue,

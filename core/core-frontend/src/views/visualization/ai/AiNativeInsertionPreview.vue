@@ -18,6 +18,7 @@ import {
   previewData,
   previewFailed,
   previewReady,
+  previewRendered,
   type NativePreviewScene
 } from './nativePreviewScene'
 import router from '@/router'
@@ -32,6 +33,11 @@ const props = defineProps<{
   existingViewId?: string
   focusId?: string
   fullPage?: boolean
+  requireRendered?: boolean
+}>()
+const emit = defineEmits<{
+  rendered: [canvas: NativeCanvasSnapshot]
+  unavailable: [canvas: NativeCanvasSnapshot]
 }>()
 const store = dvMainStoreWithOut()
 const { t } = useI18n('ai_authoring')
@@ -43,6 +49,8 @@ const { width } = useElementSize(container)
 const ready = ref(false)
 const failed = ref(false)
 const attempt = ref(0)
+let sequence = 0
+let active: { requestId: number; canvas: NativeCanvasSnapshot } | undefined
 let readyTimeout: ReturnType<typeof setTimeout>
 const src = router.resolve({ name: 'ai-authoring-preview' }).href
 const viewportHeight = ref(0)
@@ -78,7 +86,28 @@ const sceneSize = computed(() => {
 })
 const scale = computed(() => width.value / Math.max(1, sceneSize.value.width))
 function send() {
+  if (active && (active.canvas !== props.canvas || !props.requireRendered))
+    emit('unavailable', active.canvas)
+  active = undefined
+  if (props.requireRendered) {
+    emit('unavailable', props.canvas)
+    if (failed.value) {
+      retry()
+      return
+    }
+  }
   if (!ready.value || !frame.value?.contentWindow) return
+  clearTimeout(readyTimeout)
+  const requestId = props.requireRendered ? ++sequence : undefined
+  if (requestId !== undefined) active = { requestId, canvas: props.canvas }
+  try {
+    sendScene(frame.value.contentWindow, requestId)
+  } catch (error) {
+    if (!props.requireRendered) throw error
+    fail()
+  }
+}
+function sendScene(target: Window, requestId?: number) {
   const { componentData, canvasViewInfo, canvasStyleData } = props.canvas
   const chartFilters: NativePreviewScene['chartFilters'] = {}
   const cachedData: NativePreviewScene['cachedData'] = {}
@@ -92,9 +121,9 @@ function send() {
       cachedData[id] = cached
       continue
     }
-    const active = store.getLastViewRequestInfo(id)
+    const lastRequest = store.getLastViewRequestInfo(id)
     try {
-      const request = pick(active || {}, [
+      const request = pick(lastRequest || {}, [
         'filter',
         'linkageFilters',
         'outerParamsFilters',
@@ -110,6 +139,7 @@ function send() {
     } catch (error) {
       if (!(error instanceof FixedTimeError || error instanceof DynamicTimeError)) throw error
       filterError.value = translate(error.key)
+      active = undefined
       return
     }
   }
@@ -129,15 +159,21 @@ function send() {
     rows: store.pcMatrixCount.y
   }
   // The same persisted native data used by Apply crosses into a separate renderer and Pinia store.
-  frame.value.contentWindow.postMessage(
-    { type: previewData, scene: JSON.parse(JSON.stringify(scene)) },
+  if (requestId !== undefined) waitForFrame()
+  target.postMessage(
+    { type: previewData, scene: JSON.parse(JSON.stringify(scene)), requestId },
     location.origin
   )
 }
 function receive(event: MessageEvent) {
   if (event.origin !== location.origin || event.source !== frame.value?.contentWindow) return
-  if (event.data?.type === previewFailed) {
-    fail()
+  const current =
+    active && event.data?.requestId === active.requestId && props.canvas === active.canvas
+  if (event.data?.type === previewRendered && current && props.requireRendered) {
+    clearTimeout(readyTimeout)
+    emit('rendered', active.canvas)
+  } else if (event.data?.type === previewFailed) {
+    if (props.requireRendered ? current : event.data.requestId === undefined) fail()
   } else if (event.data?.type === previewReady) {
     clearTimeout(readyTimeout)
     failed.value = false
@@ -146,6 +182,8 @@ function receive(event: MessageEvent) {
   }
 }
 function fail() {
+  active = undefined
+  if (props.requireRendered) emit('unavailable', props.canvas)
   clearTimeout(readyTimeout)
   failed.value = true
   ready.value = false
@@ -165,6 +203,8 @@ onMounted(() => {
   waitForFrame()
 })
 onBeforeUnmount(() => {
+  active = undefined
+  if (props.requireRendered) emit('unavailable', props.canvas)
   clearTimeout(readyTimeout)
   window.removeEventListener('message', receive)
 })
@@ -173,8 +213,10 @@ watch(
     () => props.canvas,
     () => props.canvasId,
     () => props.canvasType,
-    () => props.grid,
-    () => props.cell,
+    () => props.requireRendered,
+    () => props.grid?.columns,
+    () => props.cell?.width,
+    () => props.cell?.height,
     () => props.existingViewId,
     () => props.liveIds?.join(',')
   ],

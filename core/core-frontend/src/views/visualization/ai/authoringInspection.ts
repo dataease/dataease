@@ -1,10 +1,14 @@
-import { cloneDeep } from 'lodash-es'
+import { cloneDeep, get, isEqual, set } from 'lodash-es'
 import { getComponentRotatedStyle } from '@/utils/style'
 import { useI18n } from '@/hooks/web/useI18n'
 import {
   authoringAxisNames,
   type AuthoringCanvasType,
   type AuthoringCheckFinding,
+  type AuthoringCheckLayout,
+  type AuthoringLayoutSuggestion,
+  type AuthoringPlan,
+  type AuthoringReadingSuggestion,
   type AuthoringDataset
 } from '@/api/visualization/authoringTypes'
 import chartViewManager from '@/views/chart/components/js/panel'
@@ -13,83 +17,35 @@ import { forEachCanvasComponent } from '@/utils/canvasComponentTree'
 import { formatterItem } from '@/views/chart/components/js/formatter'
 import { bindEditedTooltipSeries } from '@/views/chart/components/editor/util/tooltipSeries'
 import { authoringUnit, isAuthoringDataChart, type NativeCanvasSnapshot } from './nativeCanvas'
-import { nativeEditable } from './nativeEdit'
+import { inspectableComponents, inspectionWrites, type InspectionLocation } from './inspectionPeers'
+import {
+  inspectionPeerGroups,
+  inspectPeerLayout,
+  validPeerLayout,
+  syncPeerPosition
+} from './inspectionPeerLayout'
+import { inspectAxisUnits } from './inspectionAxisUnits'
+import {
+  applyInspectionLayout,
+  buildInspectionLayout,
+  validInspectionLayout
+} from './inspectionLayoutReview'
+import { inspectPeerStyle, selectedStylesMatch } from './inspectionPeerStyle'
+import {
+  applyInspectionPalette,
+  genericInspectionTitle,
+  hasInspectionTitle,
+  inferInspectionTitle,
+  inspectionPaletteRepair,
+  inspectionPaletteSwatches
+} from './inspectionChartRepairs'
+import type { InspectionDifferenceRow } from './inspectionPeers'
+export { inspectableComponents } from './inspectionPeers'
+
+import { alternativeLayouts, type Issue } from './inspectionFinding'
+export type { Issue } from './inspectionFinding'
 
 type Item = NativeCanvasSnapshot['componentData'][number]
-export type Issue = {
-  kind: AuthoringCheckFinding['kind']
-  reason: AuthoringCheckFinding['reason']
-  id?: string
-  title?: string
-  size?: number
-  fix?: 'font' | 'yuan'
-  fieldIds?: string[]
-  datasetId?: string
-  canvasId?: string
-  canvasType?: AuthoringCanvasType
-  layerNames?: string[]
-  locked?: boolean
-}
-interface InspectionLocation {
-  item: Item
-  index: number
-  canvasId: string
-  layerNames: string[]
-  locked: boolean
-  parent?: Item
-  tabs: { container: Item; name: string }[]
-}
-
-export function inspectableComponents(
-  canvas: NativeCanvasSnapshot,
-  type: AuthoringCanvasType
-): InspectionLocation[] {
-  const locations: InspectionLocation[] = []
-  function visit(
-    items: Item[],
-    canvasId: string,
-    layerNames: string[],
-    tabs: InspectionLocation['tabs'],
-    parent?: InspectionLocation
-  ) {
-    items.forEach((item, index) => {
-      if (
-        item.isShow === false ||
-        item.category === 'hidden' ||
-        (type === 'dashboard' && item.dashboardHidden)
-      )
-        return
-      const entry = {
-        item,
-        index,
-        canvasId,
-        layerNames,
-        tabs,
-        locked: !!parent?.locked || !nativeEditable(item),
-        parent: parent?.item
-      }
-      locations.push(entry)
-      if (!Array.isArray(item.propValue)) return
-      const next = [...layerNames, String(item.name || item.component)]
-      if (item.component === 'Group') visit(item.propValue, 'Group-' + item.id, next, tabs, entry)
-      if (item.component === 'DeTabs' || item.component === 'DeScreen') {
-        for (const page of item.propValue) {
-          if (!page.hidden && Array.isArray(page.componentData))
-            visit(
-              page.componentData,
-              item.id + '--' + page.name,
-              [...next, String(page.title || page.name)],
-              [...tabs, { container: item, name: String(page.name) }],
-              entry
-            )
-        }
-      }
-    })
-  }
-  visit(canvas.componentData, 'canvas-main', [], [])
-  return locations
-}
-
 function outOfBounds(
   { item, parent }: InspectionLocation,
   canvas: NativeCanvasSnapshot,
@@ -360,10 +316,11 @@ export function inspectCanvas(
   canvas: NativeCanvasSnapshot,
   type: AuthoringCanvasType,
   catalog?: AuthoringDataset[]
-): Issue[] {
-  const issues: Issue[] = []
+): (Issue & { reason: AuthoringCheckFinding['reason'] })[] {
+  const issues: (Issue & { reason: AuthoringCheckFinding['reason'] })[] = []
   const targets = queryTargets(canvas)
-  for (const location of inspectableComponents(canvas, type)) {
+  const locations = inspectableComponents(canvas, type)
+  for (const location of locations) {
     const { item: c, locked, canvasId, layerNames } = location
     const view = canvas.canvasViewInfo[c.id]
     const at = {
@@ -402,15 +359,26 @@ export function inspectCanvas(
       issues.push({ ...at, kind: 'required', reason: 'fields' })
     if (!external && hasInvalidAxes(view))
       issues.push({ ...at, kind: 'required', reason: 'binding' })
-    if (!view.title?.trim() || /^(未命名(圖表|图表)|untitled( chart)?)$/i.test(view.title.trim()))
-      issues.push({ ...at, kind: 'recommended', reason: 'title' })
-    const colors = view.customAttr?.basicStyle?.colors
-    if (
-      Array.isArray(colors) &&
-      colors.length > 1 &&
-      new Set(colors.map(v => String(v).toLowerCase().trim())).size === 1
-    )
-      issues.push({ ...at, kind: 'recommended', reason: 'colors' })
+    if (genericInspectionTitle(view.title)) {
+      const suggestedTitle = inferInspectionTitle(view, c, catalog)
+      if (suggestedTitle)
+        issues.push({
+          ...at,
+          kind: 'recommended',
+          reason: 'title',
+          suggestedTitle,
+          fix: locked ? undefined : 'title'
+        })
+    }
+    const palette = !c.isPlugin && inspectionPaletteRepair(view)
+    if (palette)
+      issues.push({
+        ...at,
+        kind: 'recommended',
+        reason: 'colors',
+        ...palette,
+        fix: locked ? undefined : 'palette'
+      })
     const fonts = fontSlots(view).filter(f => f.size < 12)
     if (fonts.length)
       issues.push({
@@ -435,6 +403,38 @@ export function inspectCanvas(
         datasetId: ds?.id,
         fieldIds: verified ? [String(candidate.id)] : [],
         fix: !locked && verified ? 'yuan' : undefined
+      })
+    }
+  }
+  const groups = inspectionPeerGroups(canvas, type, locations)
+  const comparisons = [
+    ...inspectAxisUnits(canvas, type, locations),
+    ...inspectPeerStyle(canvas, type, locations),
+    ...inspectPeerLayout(canvas, type, groups, locations)
+  ]
+  for (const { target, differences } of comparisons) {
+    const id = String(target.item.id)
+    const title = String(
+      canvas.canvasViewInfo[id]?.title || target.item.name || target.item.component
+    )
+    for (const peer of differences) {
+      issues.push({
+        id,
+        title,
+        kind: 'recommended',
+        reason: peer.unit
+          ? 'peerAxisUnit'
+          : peer.position
+          ? 'peerAlignment'
+          : peer.comparisonOnly
+          ? 'peerStyleDifference'
+          : 'peerStyle',
+        peer,
+        canvasType: type,
+        canvasId: target.canvasId,
+        layerNames: target.layerNames,
+        locked: target.locked,
+        fix: target.locked || peer.manual ? undefined : 'peer'
       })
     }
   }
@@ -485,18 +485,315 @@ function currencySlots(view: ChartObj) {
   return slots
 }
 
-export function fixSelectedIssues(canvas: NativeCanvasSnapshot, chosen: Issue[]) {
+export function withReviewedTitles(
+  canvas: NativeCanvasSnapshot,
+  type: AuthoringCanvasType,
+  rules: Issue[],
+  suggestions: AuthoringReadingSuggestion[] = []
+): Issue[] {
+  const titles = suggestions.filter(
+    note => (note.basis === 'visibleTitle' || note.basis === 'title') && note.suggestedTitle
+  )
+  if (!titles.length) return rules
+  const locations = new Map(
+    inspectableComponents(canvas, type).map(loc => [String(loc.item.id), loc])
+  )
+  const issues = [...rules]
+  for (const note of titles) {
+    const id = note.componentId
+    const at = locations.get(id)
+    const view = canvas.canvasViewInfo[id]
+    const proposed = note.suggestedTitle.trim()
+    if (
+      !at ||
+      !view ||
+      !hasInspectionTitle(view, at.item) ||
+      !proposed ||
+      proposed.length > 100 ||
+      proposed === view.title?.trim()
+    )
+      continue
+    const issue: Issue = {
+      kind: 'recommended',
+      reason: 'title',
+      id,
+      title: view.title,
+      suggestedTitle: proposed,
+      fix: at.locked ? undefined : 'title',
+      locked: at.locked,
+      canvasType: type,
+      canvasId: at.canvasId,
+      layerNames: at.layerNames
+    }
+    const index = issues.findIndex(entry => entry.id === id && entry.reason === 'title')
+    if (index < 0) issues.push(issue)
+    else issues[index] = issue
+  }
+  return issues
+}
+
+export function modelLayoutIssues(
+  canvas: NativeCanvasSnapshot,
+  type: AuthoringCanvasType,
+  review: AuthoringCheckLayout | undefined,
+  suggestions: AuthoringLayoutSuggestion[] = [],
+  verifiedGridIds: string[] = []
+): Issue[] {
+  if (!review || (!suggestions.length && !verifiedGridIds.length)) return []
+  const proposed = new Map(suggestions.map(s => [s.candidateId, s]))
+  // Whole-page inspections also show measured grid gaps that the server verified for this
+  // resource. A focused conversation only shows options actually recommended for that question.
+  const verified =
+    type === 'dashboard'
+      ? verifiedGridIds.filter(id =>
+          review.candidates.some(c => c.id === id && c.kind === 'fillGrid')
+        )
+      : []
+  const candidates = Array.from(new Set([...verified, ...proposed.keys()]))
+    .map(key => review.candidates.find(c => c.id === key))
+    .filter((candidate): candidate is NonNullable<typeof candidate> => !!candidate)
+  return layoutIssues(canvas, type, review.layers, candidates, proposed)
+}
+
+/** Run after the model responds, and again against the current draft when applying. */
+export function reviewedLayoutIssues(
+  canvas: NativeCanvasSnapshot,
+  type: AuthoringCanvasType,
+  plan: AuthoringPlan | undefined,
+  includeGridChecks: boolean,
+  requestLayout: AuthoringCheckLayout | undefined
+): Issue[] {
+  if (!plan || !requestLayout) return []
+  const spatialFocus = plan.checkFocus === 'all' || plan.checkFocus === 'layout'
+  const sourceIds = requestLayout.layers.flatMap(layer => layer.items.map(rect => rect.id))
+  if (!requestLayout.modelFirst) {
+    // Older sessions signed candidate IDs. Require the same original geometry and placements.
+    const review = buildInspectionLayout(canvas, type, new Set(sourceIds))
+    if (!isEqual(review.layers, requestLayout.layers)) return []
+    review.candidates = review.candidates.filter(candidate =>
+      requestLayout.candidates.some(original => isEqual(candidate, original))
+    )
+    return modelLayoutIssues(
+      canvas,
+      type,
+      review,
+      plan.layoutSuggestions,
+      includeGridChecks && spatialFocus ? plan.verifiedGridCandidateIds : undefined
+    )
+  }
+
+  if (!spatialFocus || !plan.verifiedLayoutComponentIds?.length) return []
+  const observed = new Set(
+    (plan.readingSuggestions || [])
+      .filter(note => note.basis === 'layoutGeometry')
+      .map(note => note.componentId)
+  )
+  if (!observed.size && !(includeGridChecks && type === 'dashboard')) return []
+  const authorized = new Set(plan.verifiedLayoutComponentIds)
+  const inputLayers = requestLayout.layers.filter(layer =>
+    layer.items.every(rect => authorized.has(rect.id))
+  )
+  const allowed = new Set(inputLayers.flatMap(layer => layer.items.map(rect => rect.id)))
+  const review = buildInspectionLayout(
+    canvas,
+    type,
+    allowed,
+    includeGridChecks ? undefined : observed
+  )
+  const stableLayers = review.layers.filter(layer =>
+    inputLayers.some(input => isEqual(input, layer))
+  )
+  const stableIds = new Set(stableLayers.flatMap(layer => layer.items.map(rect => rect.id)))
+  const candidates = review.candidates.filter(candidate => {
+    if (
+      !candidate.references.every(id => stableIds.has(id)) ||
+      !candidate.placements.every(rect => stableIds.has(rect.id))
+    )
+      return false
+    // The model identified components, not a particular fix. A targeted request may
+    // reference neighboring cards but must not move components outside its observations.
+    if (includeGridChecks) {
+      return (
+        (type === 'dashboard' && candidate.kind === 'fillGrid') ||
+        candidate.placements.some(rect => observed.has(rect.id))
+      )
+    }
+    return candidate.placements.every(rect => observed.has(rect.id))
+  })
+  return layoutIssues(canvas, type, stableLayers, candidates)
+}
+
+function layoutIssues(
+  canvas: NativeCanvasSnapshot,
+  type: AuthoringCanvasType,
+  reviewedLayers: AuthoringCheckLayout['layers'],
+  candidates: AuthoringCheckLayout['candidates'],
+  proposed?: Map<string, AuthoringLayoutSuggestion>
+): Issue[] {
+  if (!candidates.length) return []
+  const locations = new Map(
+    inspectableComponents(canvas, type).map(loc => [String(loc.item.id), loc])
+  )
+  const layers = new Map(
+    reviewedLayers.flatMap(layer => layer.items.map(rect => [rect.id, layer] as const))
+  )
+  const issues: Issue[] = []
+  for (const candidate of candidates) {
+    if (issues.length === 8) break
+    if (!candidate.placements.length) continue
+    const suggestion = proposed?.get(candidate.id)
+    const id = candidate.placements[0].id
+    const location = locations.get(id)
+    const layer = layers.get(id)
+    if (
+      !location ||
+      !layer ||
+      !candidate.placements.every(
+        p =>
+          layers.get(p.id) === layer &&
+          locations.get(p.id)?.canvasId === location.canvasId &&
+          !locations.get(p.id)?.locked
+      )
+    )
+      continue
+    const grid = layer.unit === 'grid'
+    const before = candidate.placements.map(p => layer.items.find(r => r.id === p.id)!)
+    let rightGap: NonNullable<Issue['layout']>['rightGap']
+    if (grid && candidate.kind === 'fillGrid') {
+      const edge = candidate.placements.find(p => p.x + p.w === layer.width)
+      if (edge) {
+        const band = layer.items.filter(r => r.y < edge.y + edge.h && r.y + r.h > edge.y)
+        const previousEnd = Math.max(0, ...band.map(r => r.x + r.w))
+        const columns = layer.width - Math.max(edge.x, previousEnd)
+        if (columns > 0)
+          rightGap = { id: edge.id, startRow: edge.y + 1, endRow: edge.y + edge.h, columns }
+      }
+    }
+    issues.push({
+      kind: 'recommended',
+      reason: 'modelLayout',
+      fix: 'layout',
+      id,
+      canvasId: location.canvasId,
+      canvasType: type,
+      layerNames: location.layerNames,
+      layout: {
+        candidate,
+        before,
+        suggestion,
+        rightGap,
+        grid
+      }
+    })
+  }
+  return issues
+}
+
+export function fixSelectedIssues(
+  canvas: NativeCanvasSnapshot,
+  chosen: Issue[],
+  gridCell?: (canvasId: string) => { width: number; height: number }
+) {
   const next = cloneDeep(canvas)
   const affected = new Set<string>()
-  const editable = new Set(
-    inspectableComponents(next, chosen[0]?.canvasType || 'dashboard')
-      .filter(c => !c.locked)
-      .map(c => String(c.item.id))
+  const type = chosen[0]?.canvasType || 'dashboard'
+  const locations = new Map(
+    inspectableComponents(next, type).map(loc => [String(loc.item.id), loc])
   )
-  for (const issue of chosen) {
-    if (!issue.id || !editable.has(issue.id)) continue
+  const moved = new Set<string>()
+  const peers = chosen.filter(issue => issue.fix === 'peer' && issue.peer)
+  const conflict = () => Error(useI18n('ai_authoring').t('review.conflict'))
+  const layouts = chosen.filter(i => i.layout)
+  if (
+    layouts.some((issue, index) =>
+      layouts.slice(0, index).some(other => alternativeLayouts(issue, other))
+    )
+  )
+    throw conflict()
+  const layoutIds = new Set(layouts.flatMap(i => i.layout.candidate.placements.map(p => p.id)))
+  const layoutRefs = new Set(layouts.flatMap(i => i.layout.candidate.references))
+  if (
+    peers.some(
+      ({ id, peer }) =>
+        peer.position &&
+        (layoutIds.has(id) ||
+          layoutRefs.has(id) ||
+          peer.referenceIds.some(ref => layoutIds.has(ref)))
+    )
+  )
+    throw conflict()
+  // Two selected corrections must not move a reference edge (or restyle its reference)
+  // out from underneath the comparison that the author saw.
+  for (const issue of peers) {
+    const peer = issue.peer!
+    if (
+      peers.some(other => {
+        if (other === issue || other.peer!.scope !== peer.scope) return false
+        const otherStyle = other.peer!.style
+        const converge =
+          peer.style &&
+          otherStyle &&
+          peer.style.role === otherStyle.role &&
+          peer.style.expected === otherStyle.expected &&
+          (peer.style.reference || otherStyle.reference)
+        const otherPath = other.peer!.path
+        const overlap = peer.path
+          .slice(0, Math.min(peer.path.length, otherPath.length))
+          .every((key, index) => key === otherPath[index])
+        return (
+          (issue.id === other.id && overlap) ||
+          (!converge &&
+            peer.referenceIds.includes(other.id) &&
+            (peer.property === other.peer!.property || overlap))
+        )
+      }) ||
+      (peer.unit &&
+        chosen.some(
+          other =>
+            other.fix === 'yuan' && (other.id === issue.id || peer.referenceIds.includes(other.id))
+        ))
+    )
+      throw conflict()
+  }
+  // Apply the minimum readable font first, then a peer's exact size where both are selected.
+  for (const issue of [...chosen.filter(issue => issue.fix !== 'peer'), ...peers]) {
+    const location = locations.get(issue.id)
+    if (!location || location.locked) continue
     const view = next.canvasViewInfo[issue.id]
+    if (issue.layout) {
+      applyInspectionLayout(next, type, issue.layout.candidate, gridCell)
+      for (const p of issue.layout.candidate.placements) affected.add(p.id)
+      continue
+    }
+    if (issue.fix === 'peer') {
+      const peer = issue.peer!
+      const owner = peer.scope === 'view' ? view : location.item
+      if (!owner || peer.manual) throw conflict()
+      for (const { path, value } of inspectionWrites(peer)) {
+        if (
+          !path.length ||
+          path.some(key => ['__proto__', 'prototype', 'constructor'].includes(key))
+        )
+          throw conflict()
+        set(owner, path, cloneDeep(value))
+      }
+      if (peer.position) moved.add(issue.id)
+      affected.add(issue.id)
+      continue
+    }
     if (!view) continue
+    if (issue.fix === 'title' && issue.suggestedTitle) {
+      view.title = issue.suggestedTitle
+      location.item.name = issue.suggestedTitle
+      location.item.title = issue.suggestedTitle
+      affected.add(issue.id)
+    }
+    if (issue.fix === 'palette' && issue.suggestedPalette) {
+      const repair = inspectionPaletteRepair(view)
+      if (!repair || !isEqual(repair.suggestedPalette, issue.suggestedPalette)) throw conflict()
+      applyInspectionPalette(view, repair.suggestedPalette)
+      affected.add(issue.id)
+    }
     if (issue.fix === 'font')
       for (const font of fontSlots(view)) {
         if (font.size >= 12) continue
@@ -524,6 +821,34 @@ export function fixSelectedIssues(canvas: NativeCanvasSnapshot, chosen: Issue[])
       affected.add(issue.id)
     }
   }
+  for (const id of moved) {
+    const location = locations.get(id)!
+    syncPeerPosition(
+      location,
+      type,
+      type === 'dashboard' ? gridCell?.(location.canvasId) : undefined
+    )
+  }
+  // A peer correction must not silently replace the scheme selected on the duplicate-color card.
+  for (const issue of chosen.filter(i => i.fix === 'palette' && affected.has(i.id))) {
+    const basic = next.canvasViewInfo[issue.id]?.customAttr?.basicStyle
+    if (
+      basic?.colorScheme !== issue.suggestedPalette?.scheme ||
+      !isEqual(basic?.colors, issue.suggestedPalette?.colors)
+    )
+      throw conflict()
+  }
+  if (!selectedStylesMatch(next, type, locations, peers)) throw conflict()
+  if (layouts.length && !validInspectionLayout(canvas, next, type, [...layoutIds, ...moved]))
+    throw conflict()
+  if (moved.size && !validPeerLayout(canvas, next, type, [...moved])) throw conflict()
+  for (const issue of peers) {
+    const peer = issue.peer!
+    const owner =
+      peer.scope === 'view' ? next.canvasViewInfo[issue.id] : locations.get(issue.id)?.item
+    if (!inspectionWrites(peer).every(({ path, value }) => isEqual(get(owner, path), value)))
+      throw conflict()
+  }
   return {
     ...next,
     componentIds: {},
@@ -539,11 +864,44 @@ export function inspectionFixDiff(
   before: NativeCanvasSnapshot,
   after: NativeCanvasSnapshot,
   issue: Issue
-): { label: string; before: string; after: string }[] {
+): InspectionDifferenceRow[] {
+  if (issue.fix === 'peer' && issue.peer) {
+    const { label, before, after, previewAfter, swatches } = issue.peer
+    return [
+      {
+        label,
+        before,
+        after: previewAfter ?? after,
+        ...(swatches && {
+          swatches: { before: swatches.before, after: issue.peer.previewColors ?? swatches.after }
+        })
+      },
+      ...(issue.peer.details || [])
+    ]
+  }
   const a = before.canvasViewInfo[issue.id],
     b = after.canvasViewInfo[issue.id]
   if (!a || !b) return []
   const { t } = useI18n()
+  if (issue.fix === 'title' && a.title !== b.title)
+    return [
+      {
+        label: t('chart.title'),
+        before: a.title?.trim() || t('ai_authoring.review.empty_title'),
+        after: b.title
+      }
+    ]
+  if (issue.fix === 'palette') {
+    const swatches = { before: inspectionPaletteSwatches(a), after: inspectionPaletteSwatches(b) }
+    return [
+      {
+        label: t('chart.color_case'),
+        before: swatches.before.join(' · '),
+        after: swatches.after.join(' · '),
+        swatches
+      }
+    ]
+  }
   const entries = (view: ChartObj) =>
     issue.fix === 'font'
       ? fontSlots(view).map(s => ({ label: t(s.label), value: s.size + ' px' }))

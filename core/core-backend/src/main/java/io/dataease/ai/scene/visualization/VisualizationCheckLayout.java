@@ -1,0 +1,217 @@
+package io.dataease.ai.scene.visualization;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
+
+import java.util.*;
+
+import static io.dataease.ai.scene.visualization.VisualizationPageCheck.*;
+import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.*;
+
+/** Only the current editor can supply geometry. The model can recommend a verified option by ID. */
+final class VisualizationCheckLayout {
+    private record Layer(String alias, CheckLayer geometry, Map<String, CheckRect> items, boolean visible, boolean grid) {
+        int origin() { return grid ? 1 : 0; }
+    }
+    private final Map<String, Layer> owners = new LinkedHashMap<>();
+    private final boolean modelFirst;
+    private final Map<String, LayoutCandidate> allowed = new LinkedHashMap<>();
+    private final List<String> verifiedGridCandidates = new ArrayList<>();
+    private final List<Map<String, Object>> layers = new ArrayList<>();
+    private final List<Map<String, Object>> candidates = new ArrayList<>();
+
+    VisualizationCheckLayout(CheckLayout layout, String canvasType, Map<String, String> aliases, Map<String, Component> directory) {
+        boolean grid = "dashboard".equals(canvasType);
+        modelFirst = layout != null && Boolean.TRUE.equals(layout.modelFirst());
+        if (layout == null) return;
+        for (var source : items(layout.layers(), 128)) {
+            String unit = source.unit() == null ? (grid ? "grid" : "px") : source.unit();
+            boolean gridLayer = "grid".equals(unit);
+            check("px".equals(unit) || grid && gridLayer);
+            check(length(source.width(), gridLayer) && length(source.height(), gridLayer));
+            var rectangles = new LinkedHashMap<String, CheckRect>();
+            for (var item : items(source.items(), 128)) {
+                check(directory.containsKey(item.id()) && !owners.containsKey(item.id()));
+                check(rectangle(item, gridLayer) && rectangles.putIfAbsent(item.id(), item) == null);
+            }
+            if (rectangles.isEmpty()) continue;
+            var layer = new Layer("l" + (layers.size() + 1), source, rectangles, aliases.keySet().containsAll(rectangles.keySet()), gridLayer);
+            rectangles.keySet().forEach(id -> owners.put(id, layer));
+            // Incomplete layers can falsely turn a component with a denied binding into a gap.
+            if (!layer.visible()) continue;
+            var projected = rectangles.values().stream().map(r -> {
+                var row = project(r, aliases, layer.origin());
+                row.put("locked", Boolean.TRUE.equals(directory.get(r.id()).locked()));
+                return row;
+            }).toList();
+            layers.add(Map.of("id", layer.alias(), "unit", unit, "origin", layer.origin(),
+                    "width", source.width(), "height", source.height(), "items", projected));
+        }
+        var offers = items(layout.candidates(), 48);
+        if (modelFirst) {
+            check(offers.isEmpty());
+            return;
+        }
+        unique(offers, LayoutCandidate::id);
+        for (var candidate : offers) {
+            check(candidate.id() != null && candidate.id().matches("g[1-9][0-9]{0,2}"));
+            String kind = key(candidate.kind());
+            var placements = items(candidate.placements(), 8);
+            check(!placements.isEmpty());
+            unique(placements, CheckRect::id);
+            var layer = owners.get(placements.getFirst().id());
+            var refs = items(candidate.references(), 8);
+            check(layer != null && new HashSet<>(refs).size() == refs.size() && layer.items().keySet().containsAll(refs));
+            var updates = new LinkedHashMap<String, CheckRect>();
+            for (var r : placements) {
+                check(owners.get(r.id()) == layer && rectangle(r, layer.grid()) && !Boolean.TRUE.equals(directory.get(r.id()).locked()));
+                check(r.x() >= 0 && r.y() >= 0 && r.x() + r.w() <= layer.geometry().width() + 1e-6
+                        && r.y() + r.h() <= layer.geometry().height() + 1e-6 && !r.equals(layer.items().get(r.id())));
+                updates.put(r.id(), r);
+            }
+            if (!layer.visible() || !compatible(updates)) continue;
+            var offer = new LinkedHashMap<String, Object>();
+            if ("fillGrid".equals(kind)) {
+                if (!layer.grid()) continue;
+                CheckRect block = filledGridBlock(layer, updates);
+                if (block == null) continue;
+                offer.put("filledGridBlock", project(block, aliases, layer.origin()));
+                verifiedGridCandidates.add(candidate.id());
+            }
+            allowed.put(candidate.id(), candidate);
+            offer.put("id", candidate.id());
+            offer.put("kind", kind);
+            offer.put("layer", layer.alias());
+            offer.put("references", refs.stream().map(aliases::get).toList());
+            offer.put("placements", placements.stream().map(r -> project(r, aliases, layer.origin())).toList());
+            candidates.add(offer);
+        }
+    }
+
+    Map<String, Object> context() {
+        return modelFirst ? Map.of("layers", layers) : Map.of("layers", layers, "candidates", candidates);
+    }
+
+    List<String> verifiedLayoutComponentIds(String focus) {
+        if (!modelFirst || !("all".equals(focus) || "layout".equals(focus))) return null;
+        var visible = owners.keySet().stream().filter(this::hasGeometry).toList();
+        return visible.isEmpty() ? null : visible;
+    }
+
+    List<String> verifiedGridCandidateIds(String focus) {
+        if (verifiedGridCandidates.isEmpty() || !("layout".equals(focus) || "all".equals(focus))) return null;
+        return verifiedGridCandidates.stream().limit(8).toList();
+    }
+
+    boolean hasGeometry(String componentId) {
+        var layer = owners.get(componentId);
+        return layer != null && layer.visible();
+    }
+
+    Set<String> suggestedTargets(List<LayoutSuggestion> suggestions) {
+        var ids = new HashSet<String>();
+        if (suggestions != null) for (var suggestion : suggestions)
+            allowed.get(suggestion.candidateId()).placements().forEach(r -> ids.add(r.id()));
+        return ids;
+    }
+
+    List<LayoutSuggestion> suggestions(JsonNode rows, String focus) {
+        if (rows.isMissingNode()) {
+            require(allowed.isEmpty() || !verifiedGridCandidates.isEmpty() || !("all".equals(focus) || "layout".equals(focus)),
+                    "本轮有可评估的布局候选。请返回 layoutSuggestions，核对后无合适选项时填 []。");
+            return null;
+        }
+        require(rows.isArray() && rows.size() <= 8, "layoutSuggestions 需要数组，最多 8 条。");
+        if (rows.isEmpty()) return null;
+        require("all".equals(focus) || "layout".equals(focus), "只有布局或全页检查可以提出布局建议。");
+        var result = new ArrayList<LayoutSuggestion>();
+        var seen = new HashSet<String>();
+        for (var row : rows) {
+            require(row.isObject() && only(row, Set.of("candidateId", "reason", "impact")),
+                    "布局建议只能包含 candidateId、原因 reason 和阅读影响 impact。");
+            String id = row.path("candidateId").asText("");
+            // Each referenced option was verified independently. Alternatives are shown together,
+            // then the editor validates the particular combination the author chooses to apply.
+            require(allowed.containsKey(id) && seen.add(id), "candidateId 须取自本轮候选，每个候选只能推荐一次。");
+            result.add(new LayoutSuggestion(id, prose(row, "reason", 420), prose(row, "impact", 420)));
+        }
+        return List.copyOf(result);
+    }
+
+    private boolean compatible(Map<String, CheckRect> updates) {
+        for (var target : updates.values()) {
+            var current = owners.get(target.id()).items();
+            for (var other : current.values()) {
+                if (target.id().equals(other.id())) continue;
+                var original = current.get(target.id());
+                var next = updates.getOrDefault(other.id(), other);
+                // A large-screen background may already lie underneath several components.
+                if (!owners.get(target.id()).grid()
+                        && (contains(other, original) && contains(next, target) || contains(original, other) && contains(target, next)))
+                    continue;
+                if (overlapArea(target, next) > overlapArea(original, other) + 1e-6) return false;
+            }
+        }
+        return true;
+    }
+
+    /** Compare the union of the changed cards before and after resizing. The old footprint must stay
+     * covered, and at least one previously empty block must be occupied. Rectangle edges bound the
+     * sweep to at most 32 × 32 intervals even when the editor uses a very large grid. */
+    private static CheckRect filledGridBlock(Layer layer, Map<String, CheckRect> updates) {
+        var originals = updates.keySet().stream().map(layer.items()::get).toList();
+        var x = new TreeSet<Double>();
+        var y = new TreeSet<Double>();
+        var endpoints = new ArrayList<>(originals);
+        endpoints.addAll(updates.values());
+        for (var r : endpoints) {
+            x.add(r.x());
+            x.add(r.x() + r.w());
+            y.add(r.y());
+            y.add(r.y() + r.h());
+        }
+        CheckRect largest = null;
+        var columns = List.copyOf(x);
+        var rows = List.copyOf(y);
+        for (int i = 1; i < columns.size(); i++) {
+            double left = columns.get(i - 1), width = columns.get(i) - left;
+            for (int j = 1; j < rows.size(); j++) {
+                double top = rows.get(j - 1), height = rows.get(j) - top;
+                var block = new CheckRect(null, left, top, width, height);
+                boolean wasCovered = originals.stream().anyMatch(r -> contains(r, block));
+                var target = updates.values().stream().filter(r -> contains(r, block)).findFirst();
+                if (wasCovered && target.isEmpty()) return null;
+                if (wasCovered || target.isEmpty() || largest != null && width * height <= largest.w() * largest.h())
+                    continue;
+                if (layer.items().values().stream().noneMatch(r -> overlapArea(r, block) > 0))
+                    largest = new CheckRect(target.get().id(), left, top, width, height);
+            }
+        }
+        return largest;
+    }
+
+    private static boolean contains(CheckRect a, CheckRect b) {
+        return a.x() <= b.x() && a.y() <= b.y() && a.x() + a.w() >= b.x() + b.w() && a.y() + a.h() >= b.y() + b.h();
+    }
+
+    private static double overlapArea(CheckRect a, CheckRect b) {
+        return Math.max(0, Math.min(a.x() + a.w(), b.x() + b.w()) - Math.max(a.x(), b.x()))
+                * Math.max(0, Math.min(a.y() + a.h(), b.y() + b.h()) - Math.max(a.y(), b.y()));
+    }
+
+    private static boolean number(double n, boolean grid) { return Double.isFinite(n) && (!grid || n == Math.rint(n)); }
+    private static boolean length(double n, boolean grid) { return number(n, grid) && n > 0; }
+    private static boolean rectangle(CheckRect r, boolean grid) {
+        return number(r.x(), grid) && number(r.y(), grid) && length(r.w(), grid) && length(r.h(), grid);
+    }
+
+    private static Map<String, Object> project(CheckRect r, Map<String, String> aliases, int origin) {
+        var row = new LinkedHashMap<String, Object>();
+        row.put("id", aliases.get(r.id()));
+        row.put("x", r.x() + origin);
+        row.put("y", r.y() + origin);
+        row.put("w", r.w());
+        row.put("h", r.h());
+        return row;
+    }
+}

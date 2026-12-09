@@ -3,6 +3,7 @@ import type { NativeCanvasSnapshot } from './nativeCanvas'
 import type { AuthoringCanvasType } from '@/api/visualization/authoringTypes'
 
 export const previewReady = 'de-authoring-native-preview-ready'
+export const previewRendered = 'de-authoring-native-preview-rendered'
 export const previewFailed = 'de-authoring-native-preview-failed'
 export const previewData = 'de-authoring-native-preview-data'
 

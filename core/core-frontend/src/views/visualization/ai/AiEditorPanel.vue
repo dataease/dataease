@@ -92,12 +92,17 @@ import {
 import { captureGridContents, type GridPreviewContent } from './dashboardPreviewContents'
 import AiDashboardLayoutPreview from './AiDashboardLayoutPreview.vue'
 import AiPageCheckResults from './AiPageCheckResults.vue'
+import { captureInspectionLayout } from './inspectionLayoutReview'
+import { reviewedLayoutIssues, withReviewedTitles } from './authoringInspection'
+import { hasInspectionTitle } from './inspectionChartRepairs'
+import { alternativeInspectionFixes } from './inspectionFinding'
 import AiPageCheckExample from './AiPageCheckExample.vue'
 import {
   commitInspection,
   sameInspectionComponents,
   inspectionViewConfig,
   inspectionKey,
+  inspectionDisplayTitles,
   inspectionPreviews,
   locateInspection
 } from './pageInspection'
@@ -143,6 +148,14 @@ const explicitAction = ref<EditorAction>()
 const selectBeforeSending = ref(false)
 const showOptions = ref(false)
 const input = ref('')
+const layoutCheckPrompt = ref<string>()
+watch(
+  input,
+  text => {
+    if (text !== layoutCheckPrompt.value) layoutCheckPrompt.value = undefined
+  },
+  { flush: 'sync' }
+)
 const layout = ref('keep')
 const arranging = computed(() => explicitAction.value === 'layout' && action.value === 'layout')
 const dataset = ref('')
@@ -263,7 +276,10 @@ interface Turn {
   chartDatasetSelection?: string
   chartError?: string
   queryBindings?: ReturnType<typeof changedQueryBindings>
+  checkPhase?: 'model' | 'rules'
   issues?: Issue[]
+  includeGridChecks?: boolean
+  selectionError?: string
   selectedFixes?: Issue[]
   error?: string
   applied?: boolean
@@ -581,14 +597,15 @@ watch(selection, () => {
 function scope(
   task: EditorAction,
   id = canvasId.value,
-  target?: NonNullable<typeof editTarget.value>
+  target?: NonNullable<typeof editTarget.value>,
+  draft = snapshot()
 ): VisualizationContext {
   const native = task === 'layout' || task === 'modify'
   const dashboardLayout = !target && (native || task === 'add') && props.canvasType === 'dashboard'
-  const layer = canvasItems(store.componentData, id) || []
+  const layer = canvasItems(draft.componentData, id) || []
   const items =
     task === 'check'
-      ? inspectableComponents(snapshot(), props.canvasType)
+      ? inspectableComponents(draft, props.canvasType)
           .slice(0, 128)
           .map(({ item }) => item)
       : target
@@ -596,26 +613,39 @@ function scope(
       : dashboardLayout
       ? dashboardLayerItems(layer, id)
       : layer
+  const components = describeComponents(
+    items,
+    draft.canvasViewInfo,
+    native,
+    draft,
+    props.canvasType,
+    id
+  )
   return {
     resourceId: props.resourceId,
     canvasType: props.canvasType,
     action: target ? 'modify' : native ? 'layout' : task,
     draftRevision: String(store.dvInfo.contentId ?? '') + '-' + revision.value,
-    components: describeComponents(
-      items,
-      store.canvasViewInfo,
-      native,
-      snapshot(),
-      props.canvasType,
-      id
-    ),
+    components:
+      task === 'check'
+        ? components.map((entry, index) => {
+            const item = items[index]
+            const view = draft.canvasViewInfo[item.id]
+            const titleEditable = !!view && hasInspectionTitle(view, item)
+            return {
+              ...entry,
+              titleEditable,
+              ...(titleEditable && { title: (view.title || '').slice(0, 100) })
+            }
+          })
+        : components,
     ...(dashboardLayout && {
-      dashboardGrid: describeDashboardGrid(items, store.canvasViewInfo, store.pcMatrixCount.x, true)
+      dashboardGrid: describeDashboardGrid(items, draft.canvasViewInfo, store.pcMatrixCount.x, true)
     }),
     ...(task === 'add' && dataset.value && { datasetIds: [dataset.value] }),
     ...(target &&
-      store.canvasViewInfo[target.id]?.tableId && {
-        datasetIds: [String(store.canvasViewInfo[target.id].tableId)]
+      draft.canvasViewInfo[target.id]?.tableId && {
+        datasetIds: [String(draft.canvasViewInfo[target.id].tableId)]
       }),
     ...(native && {
       layout: task === 'layout' ? layout.value : 'keep',
@@ -624,10 +654,10 @@ function scope(
         ? selection.value
         : undefined,
       nativeEdit: nativeEditContext(
-        snapshot(),
+        draft,
         props.canvasType,
         items,
-        canvasDesignBounds(snapshot(), id),
+        canvasDesignBounds(draft, id),
         !target && id === 'canvas-main'
       )
     })
@@ -817,6 +847,7 @@ async function generate(
   const turn: Turn = {
     input: text,
     automatic,
+    includeGridChecks: automatic || (!preset && layoutCheckPrompt.value === text),
     action: question?.action ?? action.value,
     scope: question?.scope ?? '',
     ctx: initial,
@@ -894,7 +925,7 @@ async function generate(
           theme: 'keep',
           ...arrangementContext.value
         }
-      : scope(task, turn.canvasId, target)
+      : scope(task, turn.canvasId, target, task === 'check' ? turn.version : undefined)
     if (turn.route) ctx.route = turn.route
     attachDialogue(ctx, question, turn.canvasId)
     if (answer) {
@@ -923,33 +954,18 @@ async function generate(
     turn.previewGrid = ctx.dashboardGrid
     if (ctx.dashboardGrid || (task === 'add' && props.canvasType === 'dashboard'))
       turn.gridCell = dashboardCell(turn.canvasId)
+    if (task === 'check') {
+      await runPageCheck(turn, isCurrent)
+      return
+    }
     update()
     const [insertMenu, datasets] = await Promise.all([
-      task === 'check' || arrange ? undefined : loadNativeInsertionCatalog(props.canvasType),
-      task === 'check'
-        ? getVisualizationCatalog(ctx).catch(() => undefined)
-        : ctx.nativeEdit && !target
-        ? undefined
-        : loadCatalog(ctx)
+      arrange ? undefined : loadNativeInsertionCatalog(props.canvasType),
+      ctx.nativeEdit && !target ? undefined : loadCatalog(ctx)
     ])
     if (insertMenu) ctx.addableComponents = insertMenu.entries
     if (datasets) turn.catalog = datasets
     if (seq !== run || latest.value !== turn || turn.error) return
-    if (task === 'check') {
-      turn.issues = inspectCanvas(
-        turn.version.componentData,
-        turn.version,
-        props.canvasType,
-        datasets
-      )
-      const ids = new Set(ctx.components?.map(c => c.id))
-      ctx.checkFindings = turn.issues
-        .filter(issue => !issue.id || ids.has(issue.id))
-        .slice(0, 512)
-        .map(({ id, kind, reason, size }) => ({ componentId: id, kind, reason, size }))
-      update()
-      scrollToActive()
-    }
     const { plan, proof } = await conversation.generate({ ...ctx, purpose: text }, text)
     if (seq !== run || latest.value !== turn || turn.error) {
       void conversation.release(proof.sessionId)
@@ -957,8 +973,7 @@ async function generate(
     }
     turn.plan = plan
     turn.proof = proof
-    if (!target && !arrange && task !== 'check')
-      turn.scope = routedTargetName(turn.scope, plan, ctx.components)
+    if (!target && !arrange) turn.scope = routedTargetName(turn.scope, plan, ctx.components)
     if (refinedQueryId) {
       const change = plan.changes?.[0]
       if (
@@ -974,7 +989,6 @@ async function generate(
     }
     if (!plan.changes?.length && plan.filterChoices?.length && !plan.charts.length) return
     if (
-      task !== 'check' &&
       (!ctx.nativeEdit || plan.changes?.length || (arrange && Array.isArray(plan.changes))) &&
       !plan.questions.length &&
       !plan.charts.some(c => c.questions?.length)
@@ -1057,6 +1071,49 @@ async function generate(
     update()
   }
 }
+function pageCheckIssues(
+  turn: Turn,
+  draft: NativeCanvasSnapshot,
+  plan: AuthoringPlan,
+  datasets?: AuthoringDataset[]
+): Issue[] {
+  const type = turn.ctx.canvasType
+  const issues = inspectCanvas(draft.componentData, draft, type, datasets)
+  return [
+    ...reviewedLayoutIssues(draft, type, plan, !!turn.includeGridChecks, turn.ctx.checkLayout),
+    ...withReviewedTitles(draft, type, issues, plan.readingSuggestions)
+  ]
+}
+
+async function runPageCheck(turn: Turn, isCurrent: () => boolean) {
+  const { ctx, version } = turn
+  const currentDraft = () => {
+    if (!isCurrent()) return false
+    if (!fresh(turn) || !sameConfig(snapshot(), version, ctx)) throw Error(t('outdated'))
+    return true
+  }
+  turn.checkPhase = 'model'
+  update()
+  if (!currentDraft()) return
+  ctx.checkLayout = captureInspectionLayout(
+    version,
+    ctx.canvasType,
+    new Set(ctx.components?.map(c => c.id))
+  )
+  const { plan, proof } = await conversation.generate({ ...ctx, purpose: turn.input }, turn.input)
+  try {
+    if (!currentDraft()) return
+    turn.checkPhase = 'rules'
+    update()
+    const datasets = await getVisualizationCatalog(ctx).catch(() => undefined)
+    if (!currentDraft()) return
+    const issues = pageCheckIssues(turn, version, plan, datasets)
+    Object.assign(turn, { plan, proof, issues, catalog: datasets ?? [] })
+  } finally {
+    if (!turn.proof) void conversation.release(proof.sessionId)
+  }
+}
+
 async function prepareProposal(
   turn: Turn,
   plan: AuthoringPlan,
@@ -1452,45 +1509,103 @@ async function applyPagePreview() {
     applying.value = false
   }
 }
-const checkTurn = computed(() =>
-  action.value === 'check' && latest.value?.action === 'check' ? latest.value : undefined
-)
+const checkTurn = computed(() => {
+  const turn = turns.value.at(-1)
+  return action.value === 'check' && turn?.ctx.action === 'check' ? turn : undefined
+})
 const conversationTurns = computed(() =>
-  turns.value.filter(turn => turn !== checkTurn.value || !turn.issues)
+  turns.value.filter(
+    turn =>
+      turn !== checkTurn.value &&
+      (!checkTurn.value || !!checkTurn.value.issues || turn.ctx.action !== 'check')
+  )
 )
 const inspectionMembers = computed(() =>
   checkTurn.value ? inspectableComponents(checkTurn.value.version, props.canvasType) : []
 )
 const inspectionTitles = computed(() =>
-  Object.fromEntries(
-    inspectionMembers.value.map(({ item }) => [
-      String(item.id),
-      String(item.name || checkTurn.value?.version.canvasViewInfo[item.id]?.title || item.component)
-    ])
-  )
+  checkTurn.value ? inspectionDisplayTitles(checkTurn.value.version, inspectionMembers.value) : {}
 )
+function inspectionCell(id: string, canvas: NativeCanvasSnapshot) {
+  const bounds = canvasDesignBounds(canvas, id)
+  return dashboardCell(id, { ...canvas.canvasStyleData, ...bounds })
+}
 const repairPreviews = computed(() => {
   const turn = turns.value.at(-1)
   if (turn?.action !== 'check') return []
-  return turn?.change && turn.selectedFixes
-    ? inspectionPreviews(turn.version, turn.change, turn.selectedFixes, props.canvasType)
-    : []
+  if (!turn.change || !turn.selectedFixes) return []
+  return inspectionPreviews(
+    turn.version,
+    turn.change,
+    turn.selectedFixes,
+    props.canvasType,
+    inspectionTitles.value
+  ).map(p => {
+    if (props.canvasType !== 'dashboard') return { ...p, grid: undefined, cell: undefined }
+    if (!p.layerId) return { ...p, grid: chartPreviewGrid, cell: chartPreviewCell }
+    const layer = dashboardLayerItems(
+      canvasItems(p.canvas.componentData, p.layerId) || [],
+      p.layerId
+    )
+    return {
+      ...p,
+      grid: describeDashboardGrid(layer, p.canvas.canvasViewInfo, store.pcMatrixCount.x, true),
+      cell: inspectionCell(p.layerId, p.canvas)
+    }
+  })
 })
+const renderedRepairs = shallowRef(new Map<string, NativeCanvasSnapshot>())
+watch(
+  () => checkTurn.value?.change,
+  () => {
+    renderedRepairs.value = new Map()
+  },
+  { flush: 'sync' }
+)
+const previewsRendered = computed(
+  () =>
+    repairPreviews.value.length > 0 &&
+    repairPreviews.value.every(p => renderedRepairs.value.get(p.id) === p.canvas)
+)
+function repairRendered(id: string, canvas: NativeCanvasSnapshot, rendered: boolean) {
+  if (repairPreviews.value.find(p => p.id === id)?.canvas !== canvas) return
+  const previous = renderedRepairs.value
+  if (rendered === (previous.get(id) === canvas)) return
+  const next = new Map(previous)
+  if (rendered) next.set(id, canvas)
+  else next.delete(id)
+  renderedRepairs.value = next
+}
 function toggleInspectionFix(issue: Issue) {
   const turn = checkTurn.value
   if (!turn?.issues || !fresh(turn) || applying.value || issue.locked || !issue.fix) return
   const key = inspectionKey(issue)
-  fixIds.value = fixIds.value.includes(key)
-    ? fixIds.value.filter(id => id !== key)
-    : [...fixIds.value, key]
-  turn.selectedFixes = turn.issues.filter(i => i.fix && fixIds.value.includes(inspectionKey(i)))
-  turn.change = turn.selectedFixes.length
-    ? fixSelectedIssues(turn.version, turn.selectedFixes)
-    : undefined
+  const selected = turn.issues.filter(i => {
+    if (!i.fix) return false
+    const id = inspectionKey(i)
+    if (id === key) return !fixIds.value.includes(key)
+    return (
+      fixIds.value.includes(id) &&
+      (fixIds.value.includes(key) || !alternativeInspectionFixes(issue, i))
+    )
+  })
+  const nextIds = selected.map(inspectionKey)
+  try {
+    const change = selected.length
+      ? fixSelectedIssues(turn.version, selected, id => inspectionCell(id, turn.version))
+      : undefined
+    turn.change = change
+    turn.selectedFixes = selected
+    turn.selectionError = undefined
+    fixIds.value = nextIds
+  } catch (error) {
+    turn.selectionError = error instanceof Error ? error.message : t('review.conflict')
+  }
   update()
 }
-function fillCheckPrompt(text: string) {
+function fillCheckPrompt(text: string, wholeLayout = false) {
   input.value = text
+  layoutCheckPrompt.value = wholeLayout ? text : undefined
   composer.value?.focus()
 }
 async function locateChecked(id: string, configure = false) {
@@ -1501,7 +1616,9 @@ async function locateChecked(id: string, configure = false) {
     // Keep the preview and apply candidates on the same initialized native label settings.
     turn.version = cloneDeep(current)
     if (turn.selectedFixes?.length)
-      turn.change = fixSelectedIssues(turn.version, turn.selectedFixes)
+      turn.change = fixSelectedIssues(turn.version, turn.selectedFixes, id =>
+        inspectionCell(id, turn.version)
+      )
     update()
   }
   if (configure) emit('close')
@@ -1510,9 +1627,11 @@ async function applyInspection() {
   const turn = checkTurn.value
   if (
     !turn?.change ||
+    !turn.plan ||
+    !turn.proof ||
     !turn.selectedFixes?.length ||
     !fresh(turn) ||
-    !repairPreviews.value.length ||
+    !previewsRendered.value ||
     busy.value ||
     applying.value
   )
@@ -1523,7 +1642,7 @@ async function applyInspection() {
     const wait = history.snapshotDisableTime - Date.now()
     if (wait >= 0) await new Promise(resolve => setTimeout(resolve, wait + 1))
     const catalog = await getVisualizationCatalog(turn.ctx)
-    if (turn.plan && turn.proof) await conversation.verify(turn.ctx, turn.plan, turn.proof)
+    const verified = await conversation.verify(turn.ctx, turn.plan, turn.proof)
     if (
       !props.visible ||
       !fresh(turn) ||
@@ -1533,17 +1652,15 @@ async function applyInspection() {
     )
       throw Error(t('outdated'))
     const current = snapshot()
-    const selected = inspectCanvas(
-      current.componentData,
-      current,
-      props.canvasType,
-      catalog
-    ).filter(i => i.fix && fixIds.value.includes(inspectionKey(i)))
+    const selected = pageCheckIssues(turn, current, verified, catalog).filter(
+      i => i.fix && fixIds.value.includes(inspectionKey(i))
+    )
     if (!isEqual(turn.selectedFixes, selected)) throw Error(t('outdated'))
-    const candidate = fixSelectedIssues(current, selected)
+    const candidate = fixSelectedIssues(current, selected, id => inspectionCell(id, current))
     if (!candidate.affectedIds.length || !isEqual(candidate.affectedIds, turn.change.affectedIds))
       throw Error(t('outdated'))
-    await commitInspection(candidate, candidate.affectedIds)
+    if (!(await commitInspection(current, candidate, selected, props.canvasType)))
+      throw Error(t('outdated'))
     turn.applied = true
     applied = true
   } catch (e) {
@@ -1613,6 +1730,7 @@ function retry(turn: Turn) {
     return
   }
   input.value = turn.input
+  if (turn.includeGridChecks) layoutCheckPrompt.value = turn.input
   void generate()
 }
 function canChooseFields(turn: Turn) {
@@ -2536,7 +2654,7 @@ function chartDiff(turn: Turn, id: string) {
       </section>
       <section v-else-if="currentTask === 'check'" class="task-body check-pane" data-active>
         <h3>{{ t('editor.page_check') }}</h3>
-        <p v-if="!checkExampleOpen">
+        <p v-if="!checkExampleOpen && checkTurn?.issues">
           {{
             t('review.version', {
               n: inspectionMembers.filter(({ item }) => item.component === 'UserView').length,
@@ -2548,25 +2666,36 @@ function chartDiff(turn: Turn, id: string) {
         <template v-if="!checkExampleOpen">
           <div class="task-starters">
             <button
-              v-for="topic in ['font', 'unit', 'data']"
+              v-for="topic in ['style', 'layout', 'font', 'unit', 'data']"
               :key="topic"
               type="button"
-              @click="fillCheckPrompt(t('review.prompt_' + topic))"
+              @click="fillCheckPrompt(t('review.prompt_' + topic), topic === 'layout')"
             >
               {{ t('review.prompt_' + topic) }}
             </button>
           </div>
           <details
-            v-if="checkTurn?.plan?.advice.length"
+            v-if="checkTurn?.issues && checkTurn.plan?.advice.length"
             :key="checkTurn.proof?.executionId"
             class="check-summary"
+            open
           >
             <summary>{{ checkTurn.automatic ? t('review.explanation') : checkTurn.input }}</summary>
             <p v-for="paragraph in checkTurn.plan.advice" :key="paragraph">{{ paragraph }}</p>
           </details>
-          <p v-if="checkTurn?.issues && busy" role="status">{{ t('editor.loading') }}</p>
-          <p v-if="checkTurn?.issues && checkTurn.error" class="error" role="alert">
+          <p v-if="checkTurn && !checkTurn.automatic && !checkTurn.issues">{{ checkTurn.input }}</p>
+          <p
+            v-if="checkTurn?.checkPhase && busy && !checkTurn.error && !checkTurn.issues"
+            class="ai-check-progress"
+            role="status"
+          >
+            {{ t('review.check_' + checkTurn.checkPhase) }}
+          </p>
+          <p v-if="checkTurn?.error" class="error ai-check-error" role="alert">
             {{ checkTurn.error }}
+          </p>
+          <p v-if="checkTurn?.selectionError" class="error" role="alert">
+            {{ checkTurn.selectionError }}
           </p>
           <AiPageCheckResults
             v-if="checkTurn?.issues"
@@ -2576,6 +2705,7 @@ function chartDiff(turn: Turn, id: string) {
             :suggestions="checkTurn.plan?.readingSuggestions"
             :selected="fixIds"
             :previews="repairPreviews"
+            :preview-pending="!previewsRendered"
             :canvas-type="canvasType"
             :stale="!fresh(checkTurn)"
             :busy="busy || applying"
@@ -2590,23 +2720,28 @@ function chartDiff(turn: Turn, id: string) {
             <template #preview="{ preview }">
               <AiNativeInsertionPreview
                 v-if="preview.canvas"
+                require-rendered
                 :canvas="preview.canvas"
-                canvas-id="canvas-main"
+                @rendered="canvas => repairRendered(preview.id, canvas, true)"
+                @unavailable="canvas => repairRendered(preview.id, canvas, false)"
+                :canvas-id="preview.layerId || 'canvas-main'"
                 :canvas-type="canvasType"
-                :existing-view-id="preview.id"
-                :grid="canvasType === 'dashboard' ? chartPreviewGrid : undefined"
-                :cell="canvasType === 'dashboard' ? chartPreviewCell : undefined"
+                :focus-id="preview.focusId"
+                :full-page="!!preview.layerId"
+                :existing-view-id="preview.layerId ? undefined : preview.id"
+                :grid="preview.grid"
+                :cell="preview.cell"
               />
             </template>
           </AiPageCheckResults>
           <button
-            v-else
+            v-else-if="!busy"
             type="button"
             class="btn"
             :disabled="busy || applying"
-            @click="generate(t('editor.run_check'), true)"
+            @click="checkTurn?.error ? retry(checkTurn) : generate(t('editor.run_check'), true)"
           >
-            {{ t(busy ? 'editor.loading' : 'editor.run_check') }}
+            {{ t(checkTurn?.error ? 'retry' : 'editor.run_check') }}
           </button>
         </template>
       </section>

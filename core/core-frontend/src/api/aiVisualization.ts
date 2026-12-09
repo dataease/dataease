@@ -5,6 +5,7 @@ import { useI18n } from '@/hooks/web/useI18n'
 import type {
   AuthoringAction,
   AuthoringCheckFinding,
+  AuthoringCheckLayout,
   AuthoringRoute,
   AuthoringRouteContext,
   AuthoringCanvasType,
@@ -35,6 +36,7 @@ export interface VisualizationDialogueTurn {
 }
 
 export interface VisualizationOpen {
+  checkLayout?: AuthoringCheckLayout
   checkFindings?: AuthoringCheckFinding[]
   routeContext?: AuthoringRouteContext
   route?: AuthoringRoute
@@ -74,6 +76,7 @@ export interface VisualizationOpen {
     fieldIds?: string[]
     axes?: Record<string, NativeSourceAxisField[]>
     hasFixedFilters?: boolean
+    titleEditable?: boolean
     filterTarget?: boolean
     deletable?: boolean
     removalIds?: string[]

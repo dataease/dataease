@@ -22,6 +22,7 @@ public class AiVisualizationScene implements AiConversationScene {
     private static final String INSTRUCTIONS = AiPromptResources.read("visualization-design.md");
     private static final String DASHBOARD_LAYOUT = AiPromptResources.read("dashboard-layout.md");
     private static final String PAGE_CHECK = AiPromptResources.read("visualization-page-check.md");
+    private static final String PAGE_REVIEW = AiPromptResources.read("visualization-page-review.md");
     private static final String ARRANGEMENT_PRESET = AiPromptResources.read("canvas-arrangement-preset.md");
     private static final String ARRANGEMENT = AiPromptResources.read("canvas-arrangement.md");
     private static final String NATIVE_EDIT = AiPromptResources.read("native-visual-edit.md");
@@ -60,7 +61,7 @@ public class AiVisualizationScene implements AiConversationScene {
                 && request.isCross() == null && request.systemVariableNames() == null
                 && Objects.toString(request.sql(), "").isBlank());
         String action = initial.action();
-        check(initial.checkFindings() == null || "check".equals(action));
+        check(initial.checkFindings() == null && initial.checkLayout() == null || "check".equals(action));
         check(!Boolean.TRUE.equals(initial.presetOnly()) || "arrange".equals(action));
         VisualizationChartRevision.requireScope(initial);
         if (initial.chartChoice() != null) {
@@ -94,7 +95,8 @@ public class AiVisualizationScene implements AiConversationScene {
             var state = new Draft(initial, destination, snapshot, Map.of(), check.denied());
             String metadata = json(check.context());
             String revision = AiPromptFingerprint.of(new Prompt(json(List.of(destination, snapshot, metadata))));
-            return new Context(request.resourceId(), destination.name(), revision, PAGE_CHECK, null, false, null,
+            String prompt = initial.checkLayout() != null && Boolean.TRUE.equals(initial.checkLayout().modelFirst()) ? PAGE_REVIEW : PAGE_CHECK;
+            return new Context(request.resourceId(), destination.name(), revision, prompt, null, false, null,
                     new Input(state, metadata, null, null));
         }
         if ("arrange".equals(action)) {
@@ -619,7 +621,7 @@ public class AiVisualizationScene implements AiConversationScene {
                 var inspector = new VisualizationPageCheck(scope.opening(), scope.snapshot().datasets());
                 return response(context, inspector.answer(object, context.resourceName()), editorId, draftVersion);
             }
-            if (object.has("readingSuggestions") || object.has("checkFocus"))
+            if (object.has("readingSuggestions") || object.has("checkFocus") || object.has("layoutSuggestions"))
                 throw new InvalidAnswer("Only the read-only page check can return editorial findings.");
             if ("arrange".equals(scope.opening().action())) {
                 var pending = ((Input) context.sceneState()).pending();
