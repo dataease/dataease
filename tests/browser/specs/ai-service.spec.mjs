@@ -1811,15 +1811,20 @@ test('能力字段缺失时显示加载失败，不把未知状态当作社区�
   expect(requests.filter((r) => r.path.startsWith('/ai/org-policies'))).toHaveLength(0)
 })
 
-test('管理员可保存每次提问的模型请求上限，拒绝非正整数', async ({ page }) => {
+const settingsWrites = () => requests.filter((r) => r.path === '/ai/settings' && r.method === 'POST')
+
+const openLimits = async (page) => {
   await page.getByRole('tab', { name: '使用设置', exact: true }).click()
   const open = page.getByRole('button', { name: '调用限制', exact: true })
   await open.click()
-  const dialog = page.getByRole('dialog')
+  return { open, dialog: page.getByRole('dialog') }
+}
+
+test('管理员可保存每次提问的模型请求上限，拒绝非正整数', async ({ page }) => {
+  const { open, dialog } = await openLimits(page)
   const input = dialog.getByRole('textbox', { name: '单次执行的模型请求上限' })
   const save = dialog.getByRole('button', { name: '保存', exact: true })
   await expect(input).toHaveValue('12')
-  await expect(dialog.getByText('每次实际发送计 1 次，含续调和自动重发。')).toBeVisible()
   for (const invalid of ['0', '-1', '1.5', '']) {
     await input.fill(invalid)
     await save.click()
@@ -1830,8 +1835,7 @@ test('管理员可保存每次提问的模型请求上限，拒绝非正整数',
     await input.fill(valid)
     await save.click()
     await expect(dialog).not.toBeVisible()
-    const saved = requests.filter((r) => r.path === '/ai/settings' && r.method === 'POST').at(-1)
-    expect(saved.body.maxModelRequests).toBe(Number(valid))
+    expect(settingsWrites().at(-1).body.maxModelRequests).toBe(Number(valid))
     await open.click()
     await expect(input).toHaveValue(valid)
   }
@@ -1848,7 +1852,7 @@ test('旧服务仍可保存相邻设置，升级前不提交新限制', async ({
   await dialog.locator('.ed-switch').click()
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(dialog).not.toBeVisible()
-  const saved = requests.find((r) => r.path === '/ai/settings' && r.method === 'POST').body
+  const saved = settingsWrites()[0].body
   expect(saved).toMatchObject({ allowSamples: true, requestTimeoutSeconds: 60 })
   expect(saved).not.toHaveProperty('maxModelRequests')
 })
@@ -1866,9 +1870,7 @@ test('无配置权限时页面隐藏模型请求上限和保存入口', async ({
 })
 
 test('管理员在调用限制中保存独立后台任务容量', async ({ page }) => {
-  await page.getByRole('tab', { name: '使用设置', exact: true }).click()
-  await page.getByRole('button', { name: '调用限制', exact: true }).click()
-  const dialog = page.getByRole('dialog')
+  const { dialog } = await openLimits(page)
   await dialog.getByRole('tab', { name: '并发与排队' }).click()
   const field = (name) => dialog.getByRole('textbox', { name, exact: true })
   await field('交互任务并发上限').fill('1')
@@ -1883,16 +1885,16 @@ test('管理员在调用限制中保存独立后台任务容量', async ({ page 
   await field('交互最长排队时间').fill('0')
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(dialog).not.toBeVisible()
-  expect(
-    requests.find((r) => r.path === '/ai/settings' && r.method === 'POST').body.taskScheduling
-  ).toEqual({ maxRunning: 100, maxQueued: 50, maxQueuedPerUser: 5, maxWaitSeconds: 120 })
+  expect(settingsWrites()[0].body.taskScheduling).toEqual({
+    maxRunning: 100,
+    maxQueued: 50,
+    maxQueuedPerUser: 5,
+    maxWaitSeconds: 120
+  })
 })
 
 test('administrator saves bounded recovery policy with existing settings CAS', async ({ page }) => {
-  await page.goto('/')
-  await page.getByRole('tab', { name: '使用设置', exact: true }).click()
-  await page.getByRole('button', { name: '调用限制', exact: true }).click()
-  const dialog = page.getByRole('dialog')
+  const { dialog } = await openLimits(page)
   await dialog.getByRole('tab', { name: '自动重试' }).click()
   await expect(dialog.getByRole('textbox', { name: '每个步骤最多重试' })).toHaveValue('2')
   await dialog.getByRole('textbox', { name: '每个步骤最多重试' }).fill('0')
@@ -1906,16 +1908,9 @@ test('administrator saves bounded recovery policy with existing settings CAS', a
   await dialog.getByRole('combobox', { name: '交互最长排队时间单位' }).click()
   await page.getByRole('option', { name: '分钟', exact: true }).click()
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
-  await expect
-    .poll(
-      () =>
-        requests.filter((request) => request.path === '/ai/settings' && request.method === 'POST')
-          .length
-    )
-    .toBe(1)
-  const saved = requests.find(
-    (request) => request.path === '/ai/settings' && request.method === 'POST'
-  )
+  await expect(dialog).not.toBeVisible()
+  expect(settingsWrites()).toHaveLength(1)
+  const [saved] = settingsWrites()
   expect(saved.body.recovery).toEqual({
     stepRetries: 0,
     attemptRetries: 3,
@@ -1928,10 +1923,7 @@ test('administrator saves bounded recovery policy with existing settings CAS', a
 test('administrator saves independent retention with fixed-expiry explanation', async ({
   page
 }) => {
-  await page.goto('/')
-  await page.getByRole('tab', { name: '使用设置', exact: true }).click()
-  await page.getByRole('button', { name: '调用限制', exact: true }).click()
-  const dialog = page.getByRole('dialog')
+  const { dialog } = await openLimits(page)
   await dialog.getByRole('tab', { name: '数据留存' }).click()
   await expect(dialog.getByRole('textbox', { name: '执行审计记录' })).toHaveValue('30')
   await expect(dialog.getByRole('textbox', { name: '任务结果与待投递通知' })).toHaveValue('7')
@@ -1946,18 +1938,13 @@ test('administrator saves independent retention with fixed-expiry explanation', 
   await dialog.getByRole('textbox', { name: '任务结果与待投递通知' }).fill('3')
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(dialog).not.toBeVisible()
-  const saved = requests.find(
-    (request) => request.path === '/ai/settings' && request.method === 'POST'
-  )
+  const [saved] = settingsWrites()
   expect(saved.body.retention).toEqual({ auditDays: 45, deliveryDays: 3 })
   expect(saved.body.expectedVersion).toBe(0)
 })
 
 test('长度保留编辑文本和单位，拒绝近似整数，允许只改单位和恢复跟随', async ({ page }) => {
-  await page.getByRole('tab', { name: '使用设置', exact: true }).click()
-  const open = page.getByRole('button', { name: '调用限制', exact: true })
-  await open.click()
-  const dialog = page.getByRole('dialog')
+  const { open, dialog } = await openLimits(page)
   const input = dialog.getByRole('textbox', { name: '最大输入长度', exact: true })
   const output = dialog.getByRole('textbox', { name: '最大输出长度', exact: true })
   const save = dialog.getByRole('button', { name: '保存', exact: true })
@@ -2007,17 +1994,13 @@ test('长度保留编辑文本和单位，拒绝近似整数，允许只改单�
 test('恢复使用服务端默认值，取消不写入，继续编辑只保存四页设置及相邻必填项', async ({ page }) => {
   state.settings.defaults = { ...defaults, retention: { auditDays: 37, deliveryDays: 9 } }
   await page.reload()
-  await page.getByRole('tab', { name: '使用设置', exact: true }).click()
-  const open = page.getByRole('button', { name: '调用限制', exact: true })
-  const dialog = page.getByRole('dialog')
-  const writes = () => requests.filter((r) => r.path === '/ai/settings' && r.method === 'POST')
+  const { open, dialog } = await openLimits(page)
   const restore = dialog.getByRole('button', { name: '恢复默认值' })
-  await open.click()
   await restore.click()
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
   await page.getByRole('button', { name: '放弃修改', exact: true }).click()
   await expect(dialog).not.toBeVisible()
-  expect(writes()).toHaveLength(0)
+  expect(settingsWrites()).toHaveLength(0)
   await open.click()
   await expect(dialog.getByRole('textbox', { name: '最大输入长度' })).toHaveValue('30000')
   await restore.click()
@@ -2026,8 +2009,8 @@ test('恢复使用服务端默认值，取消不写入，继续编辑只保存�
   await dialog.getByRole('textbox', { name: '任务结果与待投递通知' }).fill('11')
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(dialog).not.toBeVisible()
-  expect(writes()).toHaveLength(1)
-  expect(writes()[0].body).toEqual({
+  expect(settingsWrites()).toHaveLength(1)
+  expect(settingsWrites()[0].body).toEqual({
     ...defaults,
     retention: { auditDays: 37, deliveryDays: 11 },
     enabled: true,

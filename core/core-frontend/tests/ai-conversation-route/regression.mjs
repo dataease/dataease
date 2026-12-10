@@ -801,16 +801,16 @@ test('a missing retry is unconfirmed until a replacement binding excludes a late
   }
 })
 
-test('answer delivery orders text, ignores repeats and reads missing tools and the terminal from the original cursor', async () => {
+test('a queued subscription follows promotion, orders text, ignores repeats and reads missing events', async () => {
   const session = { sessionId: 's', editorId: 'sql', contextVersion: 'v' }
   const frame = { ...session, executionId: 'e', attemptId: 'a', status: 'RUNNING' }
   const terminal = {
     ...frame,
     status: 'COMPLETED',
-    cursor: 4,
+    cursor: 5,
     events: [
-      { sequence: 3, type: 'TOOL', tool: { status: 'SUCCEEDED' } },
-      { sequence: 4, type: 'COMPLETED' }
+      { sequence: 4, type: 'TOOL', tool: { status: 'SUCCEEDED' } },
+      { sequence: 5, type: 'COMPLETED' }
     ]
   }
   const { followAnswer, sockets, requests } = page(
@@ -821,7 +821,7 @@ test('answer delivery orders text, ignores repeats and reads missing tools and t
   )
   const seen = []
   let cursor = 0
-  let status
+  const states = []
   const done = followAnswer({
     session,
     executionId: 'e',
@@ -829,7 +829,7 @@ test('answer delivery orders text, ignores repeats and reads missing tools and t
     cursor: () => cursor,
     update: batch => {
       cursor = batch.cursor
-      status = batch.status
+      if (batch.status !== states.at(-1)) states.push(batch.status)
       seen.push(...batch.events.map(event => event.text ?? event.tool?.status ?? event.type))
     }
   })
@@ -837,20 +837,22 @@ test('answer delivery orders text, ignores repeats and reads missing tools and t
   client.accept()
   const send = body => client.deliver('/app/ai/conversation', JSON.stringify(body))
   send({ subscription: 'answer' })
-  const first = { sequence: 1, type: 'TEXT', text: '星河' }
-  const second = { sequence: 2, type: 'TEXT', text: '继续' }
-  send({ ...frame, cursor: 2, events: [second, first, first] })
-  send({ ...frame, cursor: 2, events: [first, second] })
-  send({ ...frame, executionId: 'another', cursor: 3, events: [{ sequence: 3, text: 'other' }] })
+  send({ ...frame, status: 'QUEUED', cursor: 1, events: [{ sequence: 1, type: 'QUEUED' }] })
+  const first = { sequence: 2, type: 'TEXT', text: '星河' }
+  const second = { sequence: 3, type: 'TEXT', text: '继续' }
+  send({ ...frame, cursor: 3, events: [second, first, first] })
+  send({ ...frame, cursor: 3, events: [first, second] })
+  send({ ...frame, executionId: 'another', cursor: 4, events: [{ sequence: 4, text: 'other' }] })
   send({ ...terminal, events: [terminal.events[1]] })
   assert.equal(await done, true)
-  assert.equal(status, 'COMPLETED')
-  assert.deepEqual(seen, ['星河', '继续', 'SUCCEEDED', 'COMPLETED'])
+  assert.deepEqual(states, ['QUEUED', 'RUNNING', 'COMPLETED'])
+  assert.deepEqual(seen, ['QUEUED', '星河', '继续', 'SUCCEEDED', 'COMPLETED'])
+  assert.ok(client.sent.some(([, body]) => body.subscription === 'answer'))
   assert.deepEqual(
     requests
       .filter(url => url.pathname.endsWith('/events'))
       .map(url => [url.pathname, url.searchParams.get('after')]),
-    [['/de2api/ai/conversations/s/executions/e/events', '2']]
+    [['/de2api/ai/conversations/s/executions/e/events', '3']]
   )
 })
 
@@ -1122,36 +1124,6 @@ test('a denied subscription, denied catch-up or rejected context stops delivery 
     assert.equal(requests.length, 1)
     assert.equal(client.connected, false)
   }
-})
-
-test('a queued answer keeps its subscription until promotion and completion', async () => {
-  const session = { sessionId: 's', contextVersion: 'v', editorId: 'sql' }
-  const { followAnswer, sockets } = page('https://example.invalid/')
-  const seen = []
-  const done = followAnswer({
-    session,
-    executionId: 'e',
-    signal: new AbortController().signal,
-    cursor: () => seen.length,
-    update: batch => seen.push(batch.status)
-  })
-  const client = sockets[1].client
-  client.accept()
-  const send = body => client.deliver('/app/ai/conversation', JSON.stringify(body))
-  send({ subscription: 'answer' })
-  for (const [index, status] of ['QUEUED', 'RUNNING', 'COMPLETED'].entries()) {
-    const cursor = index + 1
-    send({
-      ...session,
-      executionId: 'e',
-      status,
-      cursor,
-      events: [{ sequence: cursor, type: status }]
-    })
-  }
-  assert.equal(await done, true)
-  assert.deepEqual(seen, ['QUEUED', 'RUNNING', 'COMPLETED'])
-  assert.ok(client.sent.some(([, body]) => body.subscription === 'answer'))
 })
 
 test('HTTP recovery follows promotion past the original queue deadline without resubmitting', async () => {
