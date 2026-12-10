@@ -172,357 +172,396 @@ public class ChartDataManage {
     }
 
     public ChartViewDTO calcData(ChartViewDTO view) throws Exception {
-        ChartExtRequest chartExtRequest = view.getChartExtRequest();
-        if (chartExtRequest == null) {
-            chartExtRequest = new ChartExtRequest();
-        }
+        ChartExtRequest request = prepareChartRequest(view);
+        AbstractChartPlugin handler = resolveChartHandler(view);
+        DatasetAccess dataset = loadDatasetAccess(view, request.getUser());
+        AxisFormatResult axes = formatPermittedAxes(view, handler, dataset);
+        var xAxis = axes.getAxisMap().get(ChartAxis.xAxis);
+        var yAxis = axes.getAxisMap().get(ChartAxis.yAxis);
 
-        if (ObjectUtils.isEmpty(view)) {
+        List<SqlVariableDetails> sqlVariables = datasetGroupManage.getSqlParams(Collections.singletonList(view.getTableId()));
+        List<ChartExtFilterDTO> filters = collectComponentFilters(view, request, sqlVariables, dataset.permittedFieldIds());
+        List<FilterTreeObj> linkageTrees = collectLinkageAndParamFilters(view, request, sqlVariables, filters);
+        applyDrill(request.getDrill(), axes, filters);
+        preserveOriginalFilterValues(filters);
+
+        // Handler 可能剔除脱敏轴或展开同环比时间条件，因此在它返回后再判空、取过滤树。
+        CustomFilterResult filterResult = handler.customFilter(view, filters, axes);
+        if (ObjectUtils.isEmpty(xAxis) && ObjectUtils.isEmpty(yAxis)) {
+            return emptyChartViewDTO(view);
+        }
+        FilterTreeObj customFilter = resolveCustomFilter(view.getCustomFilter(), linkageTrees);
+        chartFilterTreeService.searchFieldAndSet(customFilter);
+        customFilter = chartFilterTreeService.charReplace(customFilter);
+
+        QuerySource source = prepareQuerySource(dataset.table(), request);
+        SQLMeta sqlMeta = buildChartSqlMeta(view, source, dataset, filters, customFilter);
+        if (BooleanUtils.isTrue(view.getIsPlugin())) {
+            String querySql = buildPluginQuerySql(view, source, sqlMeta, dataset.allFields(), xAxis, yAxis);
+            filterResult.getContext().put("querySql", querySql);
+        }
+        ChartCalcDataResult result = handler.calcChartResult(view, axes, filterResult, source.sqlMap(), sqlMeta, source.provider());
+        return handler.buildChart(view, result, axes, filterResult);
+    }
+
+    private ChartExtRequest prepareChartRequest(ChartViewDTO view) {
+        if (view == null) {
             DEException.throwException(ResultCode.DATA_IS_WRONG.code(), Translator.get("i18n_chart_delete"));
         }
-        if (ObjectUtils.isNotEmpty(V3UserUtil.getUid())) {
-            chartExtRequest.setUser(V3UserUtil.getUid());
+        ChartExtRequest request = view.getChartExtRequest();
+        if (request == null) {
+            request = new ChartExtRequest();
+            view.setChartExtRequest(request);
         }
-        if (view.getChartExtRequest() == null) {
-            view.setChartExtRequest(chartExtRequest);
+        Long userId = V3UserUtil.getUid();
+        if (userId != null) {
+            request.setUser(userId);
         }
-
         chartViewQueryManage.checkLinkChart(view);
 
-        //excel导出，如果是从仪表板获取图表数据，则仪表板的查询模式，查询结果的数量，覆盖图表对应的属性
+        // Excel 导出使用导出入口设置的条数，仪表板自定义查询使用请求中的条数。
         if (view.getIsExcelExport()) {
             view.setResultMode(ChartConstants.VIEW_RESULT_MODE.CUSTOM);
-        } else if (ChartConstants.VIEW_RESULT_MODE.CUSTOM.equals(chartExtRequest.getResultMode())) {
-            view.setResultMode(chartExtRequest.getResultMode());
-            view.setResultCount(chartExtRequest.getResultCount());
+        } else if (ChartConstants.VIEW_RESULT_MODE.CUSTOM.equals(request.getResultMode())) {
+            view.setResultMode(request.getResultMode());
+            view.setResultCount(request.getResultCount());
         }
+        return request;
+    }
 
-        AbstractChartPlugin chartHandler;
+    private AbstractChartPlugin resolveChartHandler(ChartViewDTO view) {
+        AbstractChartPlugin handler;
         if (BooleanUtils.isTrue(view.getIsPlugin())) {
-            chartHandler = PluginsChartFactory.getInstance(view.getRender(), view.getType());
+            handler = PluginsChartFactory.getInstance(view.getRender(), view.getType());
         } else {
-            chartHandler = chartHandlerManager.getChartHandler(view.getRender(), view.getType());
+            handler = chartHandlerManager.getChartHandler(view.getRender(), view.getType());
         }
-        if (chartHandler == null) {
+        if (handler == null) {
             DEException.throwException(ResultCode.DATA_IS_WRONG.code(), Translator.get("i18n_chart_not_handler") + ": " + view.getRender() + "," + view.getType());
         }
+        return handler;
+    }
 
-        var drillAxis = new ArrayList<ChartViewFieldDTO>();
+    private record DatasetAccess(DatasetGroupInfoDTO table, List<ChartViewFieldDTO> allFields,
+                                 Set<String> permittedNames, Set<Long> permittedFieldIds,
+                                 Map<String, ColumnPermissionItem> desensitizationList,
+                                 List<DataSetRowPermissionsTreeDTO> rowPermissions) {
+    }
+
+    private DatasetAccess loadDatasetAccess(ChartViewDTO view, Long userId) throws Exception {
         DatasetGroupInfoDTO table = datasetGroupManage.getDatasetGroupInfoDTO(view.getTableId(), null);
         if (table == null) {
             DEException.throwException(ResultCode.DATA_IS_WRONG.code(), Translator.get("i18n_no_ds"));
         }
-        // check permission
-        BusiPerCheckDTO dto = new BusiPerCheckDTO(table.getId(), BusiResourceEnum.DATASET, AuthEnum.READ);
-        boolean checked = corePermissionManage.checkAuth(dto);
-        if (!checked) {
+        BusiPerCheckDTO permission = new BusiPerCheckDTO(table.getId(), BusiResourceEnum.DATASET, AuthEnum.READ);
+        if (!corePermissionManage.checkAuth(permission)) {
             DEException.throwException(Translator.get("i18n_no_dataset_permission"));
         }
-
         List<ChartViewFieldDTO> allFields = getAllChartFields(view);
-        // column permission
         Map<String, ColumnPermissionItem> desensitizationList = new HashMap<>();
-        List<DatasetTableFieldDTO> columnPermissionFields = permissionManage.filterColumnPermissions(transFields(allFields), desensitizationList, table.getId(), chartExtRequest.getUser());
-        // row permission
-        List<DataSetRowPermissionsTreeDTO> rowPermissionsTree = permissionManage.getRowPermissionsTree(table.getId(), chartExtRequest.getUser());
-        //将没有权限的列删掉
-        List<String> dataeaseNames = columnPermissionFields.stream().map(DatasetTableFieldDTO::getDataeaseName).collect(Collectors.toList());
-        Set<Long> permittedFieldIds = columnPermissionFields.stream().map(DatasetTableFieldDTO::getId).collect(Collectors.toSet());
-        //计数字段
-        dataeaseNames.add("*");
-        AxisFormatResult formatResult = chartHandler.formatAxis(view);
-        formatResult.getContext().put("dataset", table);
-        formatResult.getContext().put("desensitizationList", desensitizationList);
-        var xAxis = formatResult.getAxisMap().get(ChartAxis.xAxis);
-        var yAxis = formatResult.getAxisMap().get(ChartAxis.yAxis);
-        formatResult.getContext().put("allFields", allFields);
-        var axisMap = formatResult.getAxisMap();
-        axisMap.forEach((axis, fields) -> fields.removeIf(fieldDTO -> !dataeaseNames.contains(fieldDTO.getDataeaseName())));
+        var permittedFields = permissionManage.filterColumnPermissions(transFields(allFields), desensitizationList, table.getId(), userId);
+        var rowPermissions = permissionManage.getRowPermissionsTree(table.getId(), userId);
+        Set<String> names = permittedFields.stream().map(DatasetTableFieldDTO::getDataeaseName).collect(Collectors.toSet());
+        Set<Long> ids = permittedFields.stream().map(DatasetTableFieldDTO::getId).collect(Collectors.toSet());
+        // 记录数是虚拟指标，不在数据集字段列表中。
+        names.add("*");
+        return new DatasetAccess(table, allFields, names, ids, desensitizationList, rowPermissions);
+    }
 
-        // 过滤来自仪表板的条件
-        List<ChartExtFilterDTO> extFilterList = new ArrayList<>();
-        //组件过滤条件
-        List<SqlVariableDetails> sqlVariables = datasetGroupManage.getSqlParams(Collections.singletonList(view.getTableId()));
-        if (ObjectUtils.isNotEmpty(chartExtRequest.getFilter())) {
-            for (ChartExtFilterDTO request : chartExtRequest.getFilter()) {
-                // 解析多个fieldId,fieldId是一个逗号分隔的字符串
-                String fieldId = request.getFieldId();
-                if (request.getIsTree() == null) {
-                    request.setIsTree(false);
-                }
-                boolean structuredTree = request.getTreePaths() != null;
-                if (structuredTree && (!request.getIsTree() || StringUtils.isBlank(fieldId))) {
+    private AxisFormatResult formatPermittedAxes(ChartViewDTO view, AbstractChartPlugin handler, DatasetAccess dataset) {
+        AxisFormatResult axes = handler.formatAxis(view);
+        axes.getContext().put("dataset", dataset.table());
+        axes.getContext().put("desensitizationList", dataset.desensitizationList());
+        axes.getContext().put("allFields", dataset.allFields());
+        for (var fields : axes.getAxisMap().values()) {
+            fields.removeIf(field -> !dataset.permittedNames().contains(field.getDataeaseName()));
+        }
+        return axes;
+    }
+
+    private List<ChartExtFilterDTO> collectComponentFilters(ChartViewDTO view, ChartExtRequest chartExtRequest,
+                                                            List<SqlVariableDetails> sqlVariables, Set<Long> permittedFieldIds) {
+        List<ChartExtFilterDTO> filters = new ArrayList<>();
+        for (ChartExtFilterDTO request : CollectionUtils.emptyIfNull(chartExtRequest.getFilter())) {
+            String fieldId = request.getFieldId();
+            if (request.getIsTree() == null) {
+                request.setIsTree(false);
+            }
+            boolean structuredTree = request.getTreePaths() != null;
+            if (structuredTree && (!request.getIsTree() || StringUtils.isBlank(fieldId))) {
+                DEException.throwException("Invalid tree filter fields");
+            }
+            // 数据集 SQL 参数单独绑定，不能作为树形路径的字段。
+            if (isComponentSqlParameter(request, sqlVariables)) {
+                if (structuredTree) {
                     DEException.throwException("Invalid tree filter fields");
                 }
+                continue;
+            }
+            if (StringUtils.isEmpty(fieldId)) {
+                continue;
+            }
 
-                boolean hasParameters = false;
-                if (CollectionUtils.isNotEmpty(sqlVariables)) {
-                    if (StringUtils.contains(fieldId, "|DE|")) {
-                        hasParameters = true;
-                    }else{
-                        for (SqlVariableDetails parameter : Optional.ofNullable(request.getParameters()).orElse(new ArrayList<>())) {
-                            String parameterId = StringUtils.endsWith(parameter.getId(), START_END_SEPARATOR) ? parameter.getId().split(START_END_SEPARATOR)[0] : parameter.getId();
-                            if (sqlVariables.stream().map(SqlVariableDetails::getId).collect(Collectors.toList()).contains(parameterId)) {
-                                hasParameters = true;
-                            }
-                        }
-                    }
+            List<Long> fieldIds = Arrays.stream(fieldId.split(",", structuredTree ? -1 : 0)).map(Long::valueOf).toList();
+            if (request.getIsTree()) {
+                collectTreeFilter(view, request, fieldIds, permittedFieldIds, filters);
+                continue;
+            }
 
-                }
-
-                if (hasParameters) {
-                    if (structuredTree) {
-                        DEException.throwException("Invalid tree filter fields");
-                    }
+            for (Long id : fieldIds) {
+                ChartExtFilterDTO filter = new ChartExtFilterDTO();
+                BeanUtils.copyBean(filter, request);
+                filter.setFilterType(0);
+                filter.setFieldId(id.toString());
+                DatasetTableFieldDTO field = datasetTableFieldManage.selectById(id);
+                if (field == null) {
                     continue;
                 }
-
-                if (StringUtils.isNotEmpty(fieldId)) {
-                    List<Long> fieldIds = Arrays.stream(fieldId.split(",", structuredTree ? -1 : 0)).map(Long::valueOf).toList();
-
-                    if (request.getIsTree()) {
-                        if (CollectionUtils.isNotEmpty(request.getViewIds()) && !request.getViewIds().contains(view.getId())) {
-                            continue;
-                        }
-                        ChartExtFilterDTO filterRequest = new ChartExtFilterDTO();
-                        BeanUtils.copyBean(filterRequest, request);
-                        filterRequest.setFilterType(0);
-                        filterRequest.setDatasetTableFieldList(new ArrayList<>());
-                        for (Long fId : fieldIds) {
-                            DatasetTableFieldDTO datasetTableField = datasetTableFieldManage.selectById(fId);
-                            if (datasetTableField != null && Objects.equals(datasetTableField.getDatasetGroupId(), view.getTableId())) {
-                                filterRequest.getDatasetTableFieldList().add(datasetTableField);
-                            }
-                        }
-                        if (structuredTree && (filterRequest.getDatasetTableFieldList().size() != fieldIds.size()
-                                || !permittedFieldIds.containsAll(fieldIds))) {
-                            DEException.throwException("Invalid tree filter fields");
-                        }
-                        if (ObjectUtils.isNotEmpty(filterRequest.getDatasetTableFieldList())) {
-                            extFilterList.add(filterRequest);
-                        }
-                    } else {
-                        for (Long fId : fieldIds) {
-                            ChartExtFilterDTO filterRequest = new ChartExtFilterDTO();
-                            BeanUtils.copyBean(filterRequest, request);
-                            filterRequest.setFilterType(0);
-                            filterRequest.setFieldId(fId + "");
-
-                            DatasetTableFieldDTO datasetTableField = datasetTableFieldManage.selectById(fId);
-                            if (datasetTableField == null) {
-                                continue;
-                            }
-                            filterRequest.setDatasetTableField(datasetTableField);
-                            if (Objects.equals(datasetTableField.getDatasetGroupId(), view.getTableId())) {
-                                if (ObjectUtils.isNotEmpty(filterRequest.getViewIds())) {
-                                    if (filterRequest.getViewIds().contains(view.getId())) {
-                                        extFilterList.add(filterRequest);
-                                    }
-                                } else {
-                                    extFilterList.add(filterRequest);
-                                }
-                            }
-                        }
-                    }
+                filter.setDatasetTableField(field);
+                if (Objects.equals(field.getDatasetGroupId(), view.getTableId()) && appliesToView(filter, view.getId())) {
+                    filters.add(filter);
                 }
             }
         }
+        return filters;
+    }
 
-        List<ChartExtFilterDTO> filters = new ArrayList<>();
+    private void collectTreeFilter(ChartViewDTO view, ChartExtFilterDTO request, List<Long> fieldIds,
+                                   Set<Long> permittedFieldIds, List<ChartExtFilterDTO> filters) {
+        if (!appliesToView(request, view.getId())) {
+            return;
+        }
+        ChartExtFilterDTO filter = new ChartExtFilterDTO();
+        BeanUtils.copyBean(filter, request);
+        filter.setFilterType(0);
+        List<DatasetTableFieldDTO> fields = new ArrayList<>();
+        filter.setDatasetTableFieldList(fields);
+        for (Long id : fieldIds) {
+            DatasetTableFieldDTO field = datasetTableFieldManage.selectById(id);
+            if (field != null && Objects.equals(field.getDatasetGroupId(), view.getTableId())) {
+                fields.add(field);
+            }
+        }
+        // 结构化树要求每一级字段都属于当前数据集且有权限，旧树保留可用字段即可。
+        if (request.getTreePaths() != null && (fields.size() != fieldIds.size() || !permittedFieldIds.containsAll(fieldIds))) {
+            DEException.throwException("Invalid tree filter fields");
+        }
+        if (!fields.isEmpty()) {
+            filters.add(filter);
+        }
+    }
+
+    private boolean isComponentSqlParameter(ChartExtFilterDTO request, List<SqlVariableDetails> sqlVariables) {
+        if (CollectionUtils.isEmpty(sqlVariables)) {
+            return false;
+        }
+        if (StringUtils.contains(request.getFieldId(), "|DE|")) {
+            return true;
+        }
+        if (CollectionUtils.isEmpty(request.getParameters())) {
+            return false;
+        }
+        Set<String> variableIds = sqlVariables.stream().map(SqlVariableDetails::getId).collect(Collectors.toSet());
+        boolean hasParameter = false;
+        for (SqlVariableDetails parameter : request.getParameters()) {
+            String parameterId = parameter.getId();
+            if (StringUtils.endsWith(parameterId, START_END_SEPARATOR)) {
+                parameterId = parameterId.split(START_END_SEPARATOR)[0];
+            }
+            if (variableIds.contains(parameterId)) {
+                hasParameter = true;
+            }
+        }
+        return hasParameter;
+    }
+
+    private boolean appliesToView(ChartExtFilterDTO filter, Long viewId) {
+        return CollectionUtils.isEmpty(filter.getViewIds()) || filter.getViewIds().contains(viewId);
+    }
+
+    private List<FilterTreeObj> collectLinkageAndParamFilters(ChartViewDTO view, ChartExtRequest chartExtRequest,
+                                                              List<SqlVariableDetails> sqlVariables, List<ChartExtFilterDTO> extFilters) {
         List<FilterTreeObj> customLinkageFilters = new ArrayList<>();
-        // 联动条件
-        if (ObjectUtils.isNotEmpty(chartExtRequest.getLinkageFilters())) {
-            for (ChartExtFilterDTO linkageFilter : chartExtRequest.getLinkageFilters()) {
-                if (linkageFilter == null) {
+        List<ChartExtFilterDTO> filters = new ArrayList<>();
+        for (ChartExtFilterDTO linkage : CollectionUtils.emptyIfNull(chartExtRequest.getLinkageFilters())) {
+            if (linkage == null) {
+                continue;
+            }
+            if (linkage.getFilterType() == 3) {
+                if (linkage.getCustomFilter() != null) {
+                    customLinkageFilters.add(linkage.getCustomFilter());
+                }
+            } else {
+                filters.add(linkage);
+            }
+        }
+        // 普通条件按联动、外部参数、Web 参数的顺序生效，联动树单独合并。
+        filters.addAll(CollectionUtils.emptyIfNull(chartExtRequest.getOuterParamsFilters()));
+        filters.addAll(CollectionUtils.emptyIfNull(chartExtRequest.getWebParamsFilters()));
+        for (ChartExtFilterDTO request : filters) {
+            if (request.getFieldId().contains("DE")) {
+                // SQL 编译从原请求读取参数，保留匹配到的参数及其顺序。
+                for (SqlVariableDetails variable : CollectionUtils.emptyIfNull(sqlVariables)) {
+                    if (!variable.getId().equals(request.getFieldId())) {
+                        continue;
+                    }
+                    if (CollectionUtils.isEmpty(request.getParameters())) {
+                        request.setParameters(new ArrayList<>());
+                    }
+                    request.getParameters().add(variable);
+                }
+                continue;
+            }
+            DatasetTableFieldDTO field = datasetTableFieldManage.selectById(Long.valueOf(request.getFieldId()));
+            request.setDatasetTableField(field);
+            request.setFilterType(2);
+            if (Objects.equals(field.getDatasetGroupId(), view.getTableId()) && appliesToView(request, view.getId())) {
+                extFilters.add(request);
+            }
+        }
+        return customLinkageFilters;
+    }
+
+    private void applyDrill(List<ChartDrillRequest> drillRequests, AxisFormatResult formatResult, List<ChartExtFilterDTO> extFilters) {
+        List<ChartViewFieldDTO> drillAxis = new ArrayList<>();
+        formatResult.getContext().put("drillAxis", drillAxis);
+        List<ChartViewFieldDTO> drillFields = formatResult.getAxisMap().get(ChartAxis.drill);
+        if (CollectionUtils.isEmpty(drillRequests) || drillFields.size() <= drillRequests.size()) {
+            return;
+        }
+        List<ChartViewFieldDTO> xAxis = formatResult.getAxisMap().get(ChartAxis.xAxis);
+        Map<Long, ChartViewFieldDTO> xFieldsById = new HashMap<>();
+        for (ChartViewFieldDTO field : xAxis) {
+            xFieldsById.putIfAbsent(field.getId(), field);
+        }
+        for (int level = 0; level < drillRequests.size(); level++) {
+            ChartViewFieldDTO field = drillFields.get(level);
+            for (ChartDimensionDTO dimension : drillRequests.get(level).getDimensionList()) {
+                if (!Objects.equals(dimension.getId(), field.getId())) {
                     continue;
                 }
-                if (3 == linkageFilter.getFilterType()) {
-                    if (linkageFilter.getCustomFilter() != null) {
-                        customLinkageFilters.add(linkageFilter.getCustomFilter());
-                    }
+                extFilters.add(buildDrillFilter(field, dimension));
+                if (xFieldsById.putIfAbsent(field.getId(), field) == null) {
+                    field.setSource(FieldSource.DRILL);
+                    xAxis.add(field);
+                    drillAxis.add(field);
+                }
+                if (level + 1 < drillRequests.size()) {
+                    continue;
+                }
+                // 最后一层展示下一钻取字段，横轴已有该字段时沿用钻取配置的排序。
+                ChartViewFieldDTO next = drillFields.get(level + 1);
+                ChartViewFieldDTO existing = xFieldsById.putIfAbsent(next.getId(), next);
+                if (existing == null) {
+                    next.setSource(FieldSource.DRILL);
+                    xAxis.add(next);
                 } else {
-                    filters.add(linkageFilter);
+                    existing.setSort(next.getSort());
+                    existing.setCustomSort(next.getCustomSort());
                 }
+                drillAxis.add(next);
             }
         }
-        // 外部参数条件
-        if (ObjectUtils.isNotEmpty(chartExtRequest.getOuterParamsFilters())) {
-            filters.addAll(chartExtRequest.getOuterParamsFilters());
+    }
+
+    private ChartExtFilterDTO buildDrillFilter(ChartViewFieldDTO field, ChartDimensionDTO dimension) {
+        DatasetTableFieldDTO datasetField = datasetTableFieldManage.selectById(dimension.getId());
+        if (datasetField == null) {
+            DEException.throwException(Translator.get("i18n_no_field"));
         }
-
-        // web参数条件
-        if (ObjectUtils.isNotEmpty(chartExtRequest.getWebParamsFilters())) {
-            filters.addAll(chartExtRequest.getWebParamsFilters());
+        ChartExtFilterDTO filter = new ChartExtFilterDTO();
+        filter.setFieldId(String.valueOf(dimension.getId()));
+        filter.setDatasetTableField(datasetField);
+        filter.setDatePattern(field.getDatePattern());
+        filter.setDateStyle(field.getDateStyle());
+        filter.setFilterType(1);
+        List<String> values = Collections.singletonList(dimension.getValue());
+        if (datasetField.getDeType() == 1) {
+            // 日期按当前粒度展开为起止区间，响应仍使用用户选中的原值。
+            filter.setOperator("between");
+            filter.setOriginValue(values);
+            Map<String, Long> range = Utils.parseDateTimeValue(dimension.getValue());
+            filter.setValue(Arrays.asList(String.valueOf(range.get("startTime")), String.valueOf(range.get("endTime"))));
+        } else {
+            filter.setOperator("in");
+            filter.setValue(values);
         }
+        return filter;
+    }
 
-
-        //联动过滤条件和外部参数过滤条件全部加上
-        if (ObjectUtils.isNotEmpty(filters)) {
-            for (ChartExtFilterDTO request : filters) {
-                // 包含 DE 的为数据集参数
-                if (request.getFieldId().contains("DE")) {
-                    // 组装sql 参数原始数据
-                    if (CollectionUtils.isNotEmpty(sqlVariables)) {
-                        for (SqlVariableDetails sourceVariables : sqlVariables) {
-                            if (sourceVariables.getId().equals(request.getFieldId())) {
-                                if (CollectionUtils.isEmpty(request.getParameters())) {
-                                    request.setParameters(new ArrayList<>());
-                                }
-                                request.getParameters().add(sourceVariables);
-                            }
-                        }
-
-                    }
-                } else {
-                    DatasetTableFieldDTO datasetTableField = datasetTableFieldManage.selectById(Long.valueOf(request.getFieldId()));
-                    request.setDatasetTableField(datasetTableField);
-                    request.setFilterType(2);
-                    // 相同数据集
-                    if (Objects.equals(datasetTableField.getDatasetGroupId(), view.getTableId())) {
-                        if (ObjectUtils.isNotEmpty(request.getViewIds())) {
-                            if (request.getViewIds().contains(view.getId())) {
-                                extFilterList.add(request);
-                            }
-                        } else {
-                            extFilterList.add(request);
-                        }
-                    }
-
-                }
+    private void preserveOriginalFilterValues(List<ChartExtFilterDTO> filters) {
+        // SQL 构造器处理转义，Handler 仍需读取原始筛选值。
+        for (ChartExtFilterDTO filter : filters) {
+            if (CollectionUtils.isEmpty(filter.getValue())) {
+                continue;
             }
-        }
-
-        // 下钻
-        List<ChartDrillRequest> drillRequestList = chartExtRequest.getDrill();
-        var drill = formatResult.getAxisMap().get(ChartAxis.drill);
-        if (ObjectUtils.isNotEmpty(drillRequestList) && (drill.size() > drillRequestList.size())) {
-            var fields = xAxis.stream().map(ChartViewFieldDTO::getId).collect(Collectors.toSet());
-            for (int i = 0; i < drillRequestList.size(); i++) {
-                ChartDrillRequest request = drillRequestList.get(i);
-                for (ChartDimensionDTO dim : request.getDimensionList()) {
-                    ChartViewFieldDTO viewField = drill.get(i);
-                    // 将钻取值作为条件传递，将所有钻取字段作为xAxis并加上下一个钻取字段
-                    if (Objects.equals(dim.getId(), viewField.getId())) {
-                        DatasetTableFieldDTO datasetTableField = datasetTableFieldManage.selectById(dim.getId());
-                        ChartViewFieldDTO d = new ChartViewFieldDTO();
-                        BeanUtils.copyBean(d, datasetTableField);
-
-                        ChartExtFilterDTO drillFilter = new ChartExtFilterDTO();
-                        drillFilter.setFieldId(String.valueOf(dim.getId()));
-                        drillFilter.setDatasetTableField(datasetTableField);
-                        drillFilter.setDatePattern(viewField.getDatePattern());
-                        drillFilter.setDateStyle(viewField.getDateStyle());
-                        drillFilter.setFilterType(1);
-                        if (datasetTableField.getDeType() == 1) {
-                            drillFilter.setOperator("between");
-                            drillFilter.setOriginValue(Collections.singletonList(dim.getValue()));
-                            // 把value类似过滤组件处理，获得start time和end time
-                            Map<String, Long> stringLongMap = Utils.parseDateTimeValue(dim.getValue());
-                            drillFilter.setValue(Arrays.asList(String.valueOf(stringLongMap.get("startTime")), String.valueOf(stringLongMap.get("endTime"))));
-                        } else {
-                            drillFilter.setOperator("in");
-                            drillFilter.setValue(Collections.singletonList(dim.getValue()));
-                        }
-                        extFilterList.add(drillFilter);
-
-                        if (!fields.contains(dim.getId())) {
-                            viewField.setSource(FieldSource.DRILL);
-                            xAxis.add(viewField);
-                            drillAxis.add(viewField);
-                            fields.add(dim.getId());
-                        }
-                        if (i == drillRequestList.size() - 1) {
-                            ChartViewFieldDTO nextDrillField = drill.get(i + 1);
-                            if (!fields.contains(nextDrillField.getId())) {
-                                nextDrillField.setSource(FieldSource.DRILL);
-                                xAxis.add(nextDrillField);
-                                drillAxis.add(nextDrillField);
-                                fields.add(nextDrillField.getId());
-                            } else {
-                                Optional<ChartViewFieldDTO> axis = xAxis.stream().filter(x -> Objects.equals(x.getId(), nextDrillField.getId())).findFirst();
-                                axis.ifPresent(field -> {
-                                    field.setSort(nextDrillField.getSort());
-                                    field.setCustomSort(nextDrillField.getCustomSort());
-                                });
-                                drillAxis.add(nextDrillField);
-                            }
-                        }
-                    }
-                }
+            if (CollectionUtils.isEmpty(filter.getOriginValue())) {
+                filter.setOriginValue(filter.getValue());
             }
+            filter.setValue(new ArrayList<>(filter.getValue()));
         }
+    }
 
-        formatResult.getContext().put("drillAxis", drillAxis);
+    private record QuerySource(Map<String, Object> sqlMap, String sql, Map<Long, DatasourceSchemaDTO> dsMap,
+                               boolean crossDs, Provider provider) {
+    }
 
-        // 保留原始过滤值，SQL 字面量统一由条件构造器转义
-        extFilterList = extFilterList.stream().peek(ele -> {
-            if (ObjectUtils.isNotEmpty(ele.getValue())) {
-                List<String> collect = new ArrayList<>(ele.getValue());
-                if (CollectionUtils.isEmpty(ele.getOriginValue())) {
-                    ele.setOriginValue(ele.getValue());
-                }
-                ele.setValue(collect);
-            }
-        }).collect(Collectors.toList());
-        // 视图自定义过滤逻辑
-        CustomFilterResult filterResult = chartHandler.customFilter(view, extFilterList, formatResult);
-
-        if (ObjectUtils.isEmpty(xAxis) && ObjectUtils.isEmpty(yAxis)) {
-            return emptyChartViewDTO(view);
-        }
-        FilterTreeObj fieldCustomFilter = resolveCustomFilter(view.getCustomFilter(), customLinkageFilters);
-        chartFilterTreeService.searchFieldAndSet(fieldCustomFilter);
-        fieldCustomFilter = chartFilterTreeService.charReplace(fieldCustomFilter);
-        // 获取dsMap,union sql
-        Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(table, chartExtRequest);
+    private QuerySource prepareQuerySource(DatasetGroupInfoDTO table, ChartExtRequest request) throws Exception {
+        Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(table, request);
         String sql = (String) sqlMap.get("sql");
         Map<Long, DatasourceSchemaDTO> dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
         boolean crossDs = table.getIsCross();
         if (!crossDs) {
             sql = Utils.replaceSchemaAlias(sql, dsMap);
         }
+        return new QuerySource(sqlMap, sql, dsMap, crossDs, resolveChartProvider(dsMap, crossDs));
+    }
 
+    private Provider resolveChartProvider(Map<Long, DatasourceSchemaDTO> dsMap, boolean crossDs) {
         if (ObjectUtils.isEmpty(dsMap)) {
             DEException.throwException(ResultCode.DATA_IS_WRONG.code(), Translator.get("i18n_datasource_delete"));
         }
-        for (Map.Entry<Long, DatasourceSchemaDTO> next : dsMap.entrySet()) {
-            DatasourceSchemaDTO ds = next.getValue();
-            if (StringUtils.isNotEmpty(ds.getStatus()) && "Error".equalsIgnoreCase(ds.getStatus())) {
+        for (DatasourceSchemaDTO ds : dsMap.values()) {
+            if ("Error".equalsIgnoreCase(ds.getStatus())) {
                 DEException.throwException(ResultCode.DATA_IS_WRONG.code(), Translator.get("i18n_invalid_ds"));
             }
         }
-
-        Provider provider;
         if (crossDs) {
-            provider = ProviderFactory.getDefaultProvider();
-        } else {
-            provider = ProviderFactory.getProvider(dsMap.entrySet().iterator().next().getValue().getType());
+            return ProviderFactory.getDefaultProvider();
         }
+        return ProviderFactory.getProvider(dsMap.values().iterator().next().getType());
+    }
 
+    private SQLMeta buildChartSqlMeta(ChartViewDTO view, QuerySource source, DatasetAccess dataset,
+                                      List<ChartExtFilterDTO> filters, FilterTreeObj customFilter) {
+        var fields = transFields(dataset.allFields());
         if (ObjectUtils.isEmpty(view.getCalParams())) {
-            view.setCalParams(Utils.getParams(transFields(allFields)));
+            view.setCalParams(Utils.getParams(fields));
         }
-
+        var fieldParams = Utils.getParams(fields);
+        var dsMap = source.dsMap();
+        boolean crossDs = source.crossDs();
         SQLMeta sqlMeta = new SQLMeta();
-        Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
-        CustomWhere2Str.customWhere2sqlObj(sqlMeta, fieldCustomFilter, transFields(allFields), crossDs, dsMap, Utils.getParams(transFields(allFields)), view.getCalParams(), pluginManage);
-        ExtWhere2Str.extWhere2sqlOjb(sqlMeta, extFilterList, transFields(allFields), crossDs, dsMap, Utils.getParams(transFields(allFields)), view.getCalParams(), pluginManage);
-        WhereTree2Str.transFilterTrees(sqlMeta, rowPermissionsTree, transFields(allFields), crossDs, dsMap, Utils.getParams(transFields(allFields)), view.getCalParams(), pluginManage);
-        if (BooleanUtils.isTrue(view.getIsPlugin())) {
-            List<String> dsList = new ArrayList<>();
-            for (Map.Entry<Long, DatasourceSchemaDTO> next : dsMap.entrySet()) {
-                dsList.add(next.getValue().getType());
-            }
-            boolean needOrder = Utils.isNeedOrder(dsList);
-            Dimension2SQLObj.dimension2sqlObj(sqlMeta, xAxis, FieldUtil.transFields(allFields), crossDs, dsMap, Utils.getParams(FieldUtil.transFields(allFields)), view.getCalParams(), pluginManage);
-            Quota2SQLObj.quota2sqlObj(sqlMeta, yAxis, FieldUtil.transFields(allFields), crossDs, dsMap, Utils.getParams(FieldUtil.transFields(allFields)), view.getCalParams(), pluginManage);
-            String querySql = SQLProvider.createQuerySQL(sqlMeta, true, needOrder, view);
-            querySql = provider.rebuildSQL(querySql, sqlMeta, crossDs, dsMap);
-            filterResult.getContext().put("querySql", querySql);
-        }
+        Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + source.sql() + ")", crossDs);
+        CustomWhere2Str.customWhere2sqlObj(sqlMeta, customFilter, fields, crossDs, dsMap, fieldParams, view.getCalParams(), pluginManage);
+        ExtWhere2Str.extWhere2sqlOjb(sqlMeta, filters, fields, crossDs, dsMap, fieldParams, view.getCalParams(), pluginManage);
+        WhereTree2Str.transFilterTrees(sqlMeta, dataset.rowPermissions(), fields, crossDs, dsMap, fieldParams, view.getCalParams(), pluginManage);
+        return sqlMeta;
+    }
 
-        ChartCalcDataResult calcResult = chartHandler.calcChartResult(view, formatResult, filterResult, sqlMap, sqlMeta, provider);
-        return chartHandler.buildChart(view, calcResult, formatResult, filterResult);
+    private String buildPluginQuerySql(ChartViewDTO view, QuerySource source, SQLMeta sqlMeta,
+                                       List<ChartViewFieldDTO> allFields, List<ChartViewFieldDTO> xAxis,
+                                       List<ChartViewFieldDTO> yAxis) {
+        var dsMap = source.dsMap();
+        boolean crossDs = source.crossDs();
+        List<String> dsTypes = dsMap.values().stream().map(DatasourceSchemaDTO::getType).toList();
+        boolean needOrder = Utils.isNeedOrder(dsTypes);
+        var fields = FieldUtil.transFields(allFields);
+        var fieldParams = Utils.getParams(fields);
+        Dimension2SQLObj.dimension2sqlObj(sqlMeta, xAxis, fields, crossDs, dsMap, fieldParams, view.getCalParams(), pluginManage);
+        Quota2SQLObj.quota2sqlObj(sqlMeta, yAxis, fields, crossDs, dsMap, fieldParams, view.getCalParams(), pluginManage);
+        String querySql = SQLProvider.createQuerySQL(sqlMeta, true, needOrder, view);
+        return source.provider().rebuildSQL(querySql, sqlMeta, crossDs, dsMap);
     }
 
     private List<ChartViewFieldDTO> getSizeField(ChartViewDTO view) throws Exception {
