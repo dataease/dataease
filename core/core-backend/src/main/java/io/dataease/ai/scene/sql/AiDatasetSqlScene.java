@@ -174,9 +174,9 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
                 run, context.executionVersion(), context.sqlBasis());
     }
 
-    @Override public String instruction(Context context) {
+    @Override public Map<String, Object> turnFacts(Context context) {
         var preview = preview(context);
-        if (preview == null) return context.instruction();
+        if (preview == null) return Map.of();
         var summary = new java.util.LinkedHashMap<String, Object>();
         summary.put("outcome", Objects.toString(preview.outcome(), "UNVERIFIED"));
         summary.put("resourceId", context.resourceId());
@@ -187,7 +187,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             summary.put("currentResourceId", context.editorResource().id());
             summary.put("currentIsCross", context.editorResource().isCross());
         }
-        return context.instruction() + "\n" + JsonUtil.toJSONString(Map.of("manualPreview", summary));
+        return Map.of("manualPreview", summary);
     }
 
     @Override public void authorize(Context context) {

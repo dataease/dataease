@@ -55,7 +55,8 @@ public interface AiConversationScene {
     }
     default List<AiToolProtocol.Definition> tools() { return List.of(); }
     default List<AiToolProtocol.Definition> tools(Context context) { return tools(); }
-    default String instruction(Context context) { return context.instruction(); }
+    /** Approved facts frozen with the question and retained with the corresponding answer. */
+    default Map<String, Object> turnFacts(Context context) { return Map.of(); }
     default int maxCallsPerReply() { return 1; }
     /** Classify a multi-call reply before execution. Scenes may reject incompatible tools in the batch. */
     default boolean usesProposalAlternatives(List<AiToolProtocol.Call> calls) { return false; }

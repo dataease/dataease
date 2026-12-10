@@ -155,12 +155,15 @@ public class AiConversationManage implements AiToolConversationFeature {
         final boolean toolConversation;
         final boolean synchronousHistory;
         final int priorAnswers;
+        final Map<String, Object> turnFacts;
         final Map<String, Object> selectedSuggestion;
         final Locale editorLocale;
         long historyVersion;
         final Map<String, Run> retries = new HashMap<>();
         Run first, latest;
-        Task(State state, Turn request, Prompt prompt, AiToolProtocol.Input input, long historyVersion, boolean synchronousHistory) {
+        Task(State state, Turn request, Prompt prompt, AiToolProtocol.Input input, long historyVersion,
+             boolean synchronousHistory, Map<String, Object> turnFacts) {
+            this.turnFacts = turnFacts;
             this.synchronousHistory = synchronousHistory;
             this.selectedSuggestion = selection(state, request);
             this.editorLocale = LocaleContextHolder.getLocale();
@@ -544,7 +547,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (state.editor != null) {
                 int number = state.stepHistory.record(attemptId, state.context, List.of());
                 state.stepHistory.complete(attemptId, List.of(), new EditorDialogue.Exchange(input.text(), result.text(),
-                        answerFacts(state, number, "COMPLETED", null, List.of(), result)));
+                        answerFacts(state, number, "COMPLETED", null, Map.of(), List.of(), result)));
             } else if (state.toolHistory.isEmpty()) {
                 state.history.add(new UserMessage(input.text())); state.history.add(new AssistantMessage(answer));
             } else {
@@ -579,7 +582,8 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (state.turns >= MAX_TURNS || state.stepHistory.size() >= MAX_TURNS) throw AiErrors.error("input_limit");
             if (state.editor != null && state.editor.toolHistory || !state.toolHistory.isEmpty()) throw AiErrors.error("unsupported");
             var dialogue = editorDialogue(state);
-            var messages = promptHistory(state, dialogue);
+            var facts = scene(state.view.scene()).turnFacts(state.context);
+            var messages = promptHistory(state, dialogue, facts);
             messages.add(new UserMessage(currentQuestion(state, request, dialogue)));
             Prompt prompt = new Prompt(messages);
             var scope = new AiDataScope(id, state.view.contextVersion(), AiPromptFingerprint.of(prompt), false, null);
@@ -598,7 +602,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                     state.selectedSuggestion = selection(state, request);
                     int number = state.stepHistory.record(execution.executionId(), state.context, List.of());
                     state.stepHistory.complete(execution.executionId(), List.of(), new EditorDialogue.Exchange(request.text(), text,
-                            answerFacts(state, number, "COMPLETED", request.generationBasis(), List.of(), null)));
+                            answerFacts(state, number, "COMPLETED", request.generationBasis(), facts, List.of(), null)));
                 } else {
                     state.history.add(new UserMessage(request.text())); state.history.add(new AssistantMessage(text));
                 }
@@ -631,11 +635,12 @@ public class AiConversationManage implements AiToolConversationFeature {
 
     private Task prepareTask(State state, Turn request, List<AiToolProtocol.Definition> definitions, boolean synchronousHistory) {
         var dialogue = editorDialogue(state);
-        var messages = promptHistory(state, dialogue);
+        var facts = scene(state.view.scene()).turnFacts(state.context);
+        var messages = promptHistory(state, dialogue, facts);
         String question = authorized(state, () -> currentQuestion(state, request, dialogue));
         messages.add(new UserMessage(question));
         return new Task(state, request, new Prompt(List.copyOf(messages)),
-                toolInput(state, messages.getFirst().getText(), question, definitions, dialogue), state.historyVersion, synchronousHistory);
+                toolInput(state, messages.getFirst().getText(), question, definitions, dialogue), state.historyVersion, synchronousHistory, facts);
     }
     public Execution start(String id, Turn request) {
         State state = owned(id);
@@ -1056,8 +1061,9 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
 
     /** Attribute historical messages without promoting stale metadata to the current tool scope. */
-    private String instruction(State state) {
-        String instructions = scene(state.view.scene()).instruction(state.context);
+    private String instruction(State state, Map<String, Object> facts) {
+        String instructions = state.context.instruction();
+        if (!facts.isEmpty()) instructions += "\n" + AiToolProtocol.result(facts);
         if (scene(state.view.scene()).editorConversation()) {
             String locale = LocaleContextHolder.getLocale().toLanguageTag();
             instructions = EDITOR_INSTRUCTION + "\n\n" + instructions + "\n\n"
@@ -1100,9 +1106,9 @@ public class AiConversationManage implements AiToolConversationFeature {
     private static Message chatMessage(AiToolProtocol.Message message) {
         return "user".equals(message.role()) ? new UserMessage(message.content()) : new AssistantMessage(message.content());
     }
-    private ArrayList<Message> promptHistory(State state, EditorDialogue dialogue) {
+    private ArrayList<Message> promptHistory(State state, EditorDialogue dialogue, Map<String, Object> facts) {
         var messages = new ArrayList<Message>();
-        messages.add(new SystemMessage(instruction(state)));
+        messages.add(new SystemMessage(instruction(state, facts)));
         if (dialogue == null) messages.addAll(state.history);
         else dialogue.recent().forEach(message -> messages.add(chatMessage(message)));
         return messages;
@@ -1416,8 +1422,9 @@ public class AiConversationManage implements AiToolConversationFeature {
         }
     }
     private static Map<String, Object> answerFacts(State state, int number, String status, GenerationBasis basis,
-                                                    Collection<Result> delivered, Result result) {
-        var facts = new LinkedHashMap<String, Object>();
+                                                    Map<String, Object> turnFacts, Collection<Result> delivered, Result result) {
+        var facts = new LinkedHashMap<>(turnFacts);
+        if (turnFacts.containsKey("manualPreview")) facts.put("sqlBasis", EditorDialogue.excerpt(state.context.sqlBasis()));
         facts.put("answerNumber", number);
         facts.put("status", status);
         facts.put("target", targetData(state.context));
@@ -1443,7 +1450,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     private static void recordAnswer(Run run, String status) {
         var state = run.state;
         var facts = answerFacts(state, run.answerNumber, status, run.task.request.generationBasis(),
-                run.suggestions.keySet(), run.result);
+                run.task.turnFacts, run.suggestions.keySet(), run.result);
         if (run.retryOf != null) facts.put("retryOf", run.retryOf);
         if (!run.steps.isEmpty()) facts.put("steps", run.steps.values().stream()
                 .map(step -> Map.of("number", step.number(), "action", step.name(), "status", step.status())).toList());
