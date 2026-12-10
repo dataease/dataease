@@ -173,7 +173,7 @@ public class CalciteProvider extends Provider {
     private DatasourceExecutionVersion executionVersion(long id, String type, DatasourceDTO expectedEngine,
                                                         Consumer<DatasourceExecutionVersion> onProgress) {
         // Their JDBC metadata reports protocol compatibility. Avoid opening a connection solely for that.
-        if (Set.of("mongo", "kingbase", "gaussdb").contains(type)) {
+        if (Set.of("mongo", "kingbase", "gaussdb", "gbase8c").contains(type)) {
             return DatasourceExecutionVersion.unknown();
         }
         var observed = DatasourceExecutionVersion.unknown();
@@ -288,6 +288,7 @@ public class CalciteProvider extends Provider {
             }
         }
         if (datasourceRequest.getDatasource().getType().equalsIgnoreCase(DatasourceConfiguration.DatasourceType.pg.name())
+                || datasourceRequest.getDatasource().getType().equalsIgnoreCase(DatasourceConfiguration.DatasourceType.gbase8c.name())
                 || datasourceRequest.getDatasource().getType().equalsIgnoreCase(DatasourceConfiguration.DatasourceType.kingbase.name())
                 || datasourceRequest.getDatasource().getType().equalsIgnoreCase(DatasourceConfiguration.DatasourceType.gaussdb.name())) {
             Set<String> SYSTEM_SCHEMAS = new HashSet<>(Arrays.asList("information_schema", "pg_catalog", "pg_temp_1", "pg_toast", "pg_toast_temp_1"));
@@ -301,7 +302,8 @@ public class CalciteProvider extends Provider {
         DatasourceConfiguration.DatasourceType datasourceType = DatasourceConfiguration.DatasourceType.valueOf(datasourceRequest.getDatasource().getType());
         switch (datasourceType) {
             case pg:
-                DatasourceConfiguration configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Pg.class);
+            case gbase8c:
+                DatasourceConfiguration configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), DatasourceConfiguration.class);
                 List<String> schemas = getSchema(datasourceRequest);
                 if (CollectionUtils.isEmpty(schemas) || !schemas.contains(configuration.getSchema())) {
                     DEException.throwException("无效的 schema！");
@@ -740,6 +742,9 @@ public class CalciteProvider extends Provider {
                 break;
             case pg:
                 configuration = JsonUtil.parseObject(coreDatasource.getConfiguration(), Pg.class);
+                break;
+            case gbase8c:
+                configuration = JsonUtil.parseObject(coreDatasource.getConfiguration(), GBase8c.class);
                 break;
             case kingbase:
                 configuration = JsonUtil.parseObject(coreDatasource.getConfiguration(), Kingbase.class);
@@ -1572,7 +1577,10 @@ public class CalciteProvider extends Provider {
                 databaseSchema = configuration.getDataBase();
                 break;
             case pg:
-                configuration = JsonUtil.parseObject(ds.getConfiguration(), Pg.class);
+            case gbase8c:
+                configuration = datasourceType == DatasourceConfiguration.DatasourceType.gbase8c
+                        ? JsonUtil.parseObject(ds.getConfiguration(), GBase8c.class)
+                        : JsonUtil.parseObject(ds.getConfiguration(), Pg.class);
                 if (StringUtils.isNotBlank(configuration.getUsername())) {
                     dataSource.setUsername(configuration.getUsername());
                 }
@@ -1770,7 +1778,7 @@ public class CalciteProvider extends Provider {
     }
 
     private boolean isSchemaValidatedType(String type) {
-        return Arrays.asList("oracle", "db2", "sqlServer", "pg", "kingbase", "gaussdb", "redshift").contains(type);
+        return Arrays.asList("oracle", "db2", "sqlServer", "pg", "kingbase", "gaussdb", "gbase8c", "redshift").contains(type);
     }
 
     private boolean isCaseInsensitiveTableType(String type) {
@@ -1904,7 +1912,8 @@ public class CalciteProvider extends Provider {
                         """, bindParams, datasourceRequest.getTable(), configuration.getSchema());
                 break;
             case pg:
-                configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Pg.class);
+            case gbase8c:
+                configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), DatasourceConfiguration.class);
                 if (StringUtils.isEmpty(configuration.getSchema())) {
                     DEException.throwException(Translator.get("i18n_schema_is_empty"));
                 }
@@ -2123,6 +2132,13 @@ public class CalciteProvider extends Provider {
                 tableSqls.add("SELECT   \n" + "    t.name AS TableName,  \n" + "    ep.value AS TableDescription  \n" + "FROM   \n" + "    sys.tables t  \n" + "LEFT OUTER JOIN   sys.schemas sc ON sc.schema_id =t.schema_id \n" + "LEFT OUTER JOIN   \n" + "    sys.extended_properties ep ON t.object_id = ep.major_id   \n" + "                               AND ep.minor_id = 0   \n" + "                               AND ep.class = 1  \n" + "                               AND ep.name = 'MS_Description'\n" + "where sc.name ='DS_SCHEMA'".replace("DS_SCHEMA", configuration.getSchema()));
                 tableSqls.add("SELECT   \n" + "    t.name AS TableName,  \n" + "    ep.value AS TableDescription  \n" + "FROM   \n" + "    sys.views t  \n" + "LEFT OUTER JOIN   sys.schemas sc ON sc.schema_id =t.schema_id \n" + "LEFT OUTER JOIN   \n" + "    sys.extended_properties ep ON t.object_id = ep.major_id   \n" + "                               AND ep.minor_id = 0   \n" + "                               AND ep.class = 1  \n" + "                               AND ep.name = 'MS_Description'\n" + "where sc.name ='DS_SCHEMA'".replace("DS_SCHEMA", configuration.getSchema()));
                 break;
+            case gbase8c:
+                tableSqls.add("""
+                        SELECT c.relname, obj_description(c.oid, 'pg_class')
+                        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p', 'f', 'v', 'm')
+                        """);
+                break;
             case pg:
                 configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Pg.class);
                 if (StringUtils.isEmpty(configuration.getSchema())) {
@@ -2206,6 +2222,7 @@ public class CalciteProvider extends Provider {
             case db2:
                 return "select SCHEMANAME from syscat.SCHEMATA WHERE \"DEFINER\" = ?";
             case pg:
+            case gbase8c:
                 return "SELECT nspname FROM pg_namespace;";
             case kingbase:
                 return "SELECT nspname FROM pg_namespace;";

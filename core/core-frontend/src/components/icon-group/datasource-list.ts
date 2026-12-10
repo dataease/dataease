@@ -8,6 +8,7 @@ import StarRocksDs from '@/assets/svg/StarRocks-ds.svg'
 import pgDs from '@/assets/svg/pg-ds.svg'
 import kingbaseDs from '@/assets/svg/KingBase.svg'
 import gaussdbDs from '@/assets/svg/gaussdb-ds.svg'
+import database from '@/assets/svg/icon_database_outlined.svg'
 import mongoDs from '@/assets/svg/mongo-ds.svg'
 import ckDs from '@/assets/svg/ck-ds.svg'
 import db2Ds from '@/assets/svg/db2-ds.svg'
@@ -29,6 +30,7 @@ const iconDatasourceMap = {
   pg: pgDs,
   kingbase: kingbaseDs,
   gaussdb: gaussdbDs,
+  gbase8c: database,
   mongo: mongoDs,
   ck: ckDs,
   db2: db2Ds,

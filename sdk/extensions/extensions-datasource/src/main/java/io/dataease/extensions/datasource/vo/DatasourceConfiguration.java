@@ -35,7 +35,8 @@ public class DatasourceConfiguration extends Configuration {
         ck("ck", "Clickhouse", "OLAP", "`", "`", 11),
         h2("h2", "H2", "OLAP", "\"", "\"", 30),
         sqlServer("sqlServer", "Sqlserver", "DL", "[", "]", 2),
-        mongo("mongo", "MongoDB", "DL", "`", "`", 10);
+        mongo("mongo", "MongoDB", "DL", "`", "`", 10),
+        gbase8c("gbase8c", "GBase 8c", "OLTP", "\"", "\"", 33);
 
         private String type;
         private String name;
