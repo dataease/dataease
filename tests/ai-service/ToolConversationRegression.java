@@ -427,6 +427,10 @@ public final class ToolConversationRegression {
                     };
                 } else if (mode.get().equals("repeat")) {
                     content = call("repeat-" + sent.size(), "list_tables", "{}");
+                } else if (mode.get().equals("echo-across-tool")) {
+                    content = sent.size() == 1
+                            ? frame(Map.of("content", "Example: synthetic-"), "").replace("\"finish_reason\":\"\"", "\"finish_reason\":null") + call("tables", "list_tables", "{}")
+                            : frame(Map.of("content", "key Values"), "stop");
                 } else if (sent.size() == 1 && Set.of("fields", "input-results", "oversized-fields").contains(mode.get())) {
                     content = frame(Map.of("tool_calls", List.of(Map.of("index", 0, "id", "call-fields", "type", "function", "function", Map.of("name", "get_table_fields", "arguments", "{\"ta")))), "")
                             .replace("\"finish_reason\":\"\"", "\"finish_reason\":null")
@@ -1387,6 +1391,19 @@ public final class ToolConversationRegression {
             if (sent.toString().contains("connection-secret") || result.toString().contains("connection-secret") || sent.toString().contains("private-tool-only-sentinel") || result.toString().contains("private-tool-only-sentinel")) throw new AssertionError("metadata credentials/private reasoning escaped projection");
             result = terminal(mvc, start(mvc, session, "Remember tables?"));
             if (!result.path("status").asText().equals("COMPLETED") || sent.get(2).path("messages").size() != 6 || !sent.get(2).path("messages").get(3).path("role").asText().equals("tool")) throw new AssertionError("follow-up must retain valid complete tool transcript");
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            sent.clear(); reads.clear(); mode.set("echo-across-tool"); session = open(mvc);
+            result = terminal(mvc, start(mvc, session, "Show an example with metadata"));
+            StringBuilder visible = new StringBuilder();
+            for (var event : result.path("events")) visible.append(event.path("text").asText(""));
+            if (!reads.equals(List.of("tables")) || !"Example: [SYSTEM_SECRET_REDACTED] Values".contentEquals(visible)
+                    || !visible.toString().equals(result.at("/result/text").asText()))
+                throw new AssertionError("A visible tool must not expose a split key in text events or the combined answer");
+            terminal(mvc, start(mvc, session, "Continue"));
+            StringBuilder historyText = new StringBuilder();
+            for (var message : sent.getLast().path("messages"))
+                if ("assistant".equals(message.path("role").asText())) historyText.append(message.path("content").asText(""));
+            if (!visible.toString().contentEquals(historyText)) throw new AssertionError("History must retain the same redacted text");
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
             sent.clear(); reads.clear(); mode.set("framed-tools"); session = open(mvc);
             result = terminal(mvc, start(mvc, session, "Read metadata with multiline CRLF and split UTF-8 frames"));
