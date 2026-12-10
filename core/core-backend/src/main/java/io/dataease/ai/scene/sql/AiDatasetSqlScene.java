@@ -2,6 +2,7 @@ package io.dataease.ai.scene.sql;
 
 import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.dialect.DialectGuideTools;
+import io.dataease.ai.engine.conversation.EditorDialogue;
 import io.dataease.ai.engine.runtime.AiToolProtocol;
 import io.dataease.ai.tool.AiTool;
 import io.dataease.ai.support.AiErrors;
@@ -174,9 +175,9 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
                 run, context.executionVersion(), context.sqlBasis());
     }
 
-    @Override public Map<String, Object> turnFacts(Context context) {
+    @Override public TurnFacts turnFacts(Context context) {
         var preview = preview(context);
-        if (preview == null) return Map.of();
+        if (preview == null) return TurnFacts.EMPTY;
         var summary = new java.util.LinkedHashMap<String, Object>();
         summary.put("outcome", Objects.toString(preview.outcome(), "UNVERIFIED"));
         summary.put("resourceId", context.resourceId());
@@ -187,7 +188,9 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             summary.put("currentResourceId", context.editorResource().id());
             summary.put("currentIsCross", context.editorResource().isCross());
         }
-        return Map.of("manualPreview", summary);
+        // The current instruction already includes the full SQL. Keep its source with the historical preview.
+        return new TurnFacts(Map.of("manualPreview", summary),
+                Map.of("manualPreview", summary, "sqlBasis", EditorDialogue.excerpt(context.sqlBasis())));
     }
 
     @Override public void authorize(Context context) {

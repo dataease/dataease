@@ -56,7 +56,10 @@ public interface AiConversationScene {
     default List<AiToolProtocol.Definition> tools() { return List.of(); }
     default List<AiToolProtocol.Definition> tools(Context context) { return tools(); }
     /** Approved facts frozen with the question and retained with the corresponding answer. */
-    default Map<String, Object> turnFacts(Context context) { return Map.of(); }
+    record TurnFacts(Map<String, Object> prompt, Map<String, Object> history) {
+        public static final TurnFacts EMPTY = new TurnFacts(Map.of(), Map.of());
+    }
+    default TurnFacts turnFacts(Context context) { return TurnFacts.EMPTY; }
     default int maxCallsPerReply() { return 1; }
     /** Classify a multi-call reply before execution. Scenes may reject incompatible tools in the batch. */
     default boolean usesProposalAlternatives(List<AiToolProtocol.Call> calls) { return false; }
