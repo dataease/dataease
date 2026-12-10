@@ -130,7 +130,7 @@ final class DatasetSqlPreviewRegression {
             sent.clear();
             terminal(mvc, start(mvc, edited, "What failed in that earlier preview?"));
             var messages = sent.getFirst().path("messages");
-            var prior = JSON.readTree(messages.get(2).path("content").asText());
+            var prior = earlierDialogue(messages).get(0);
             if (!POSTGRES_DRAFT.equals(prior.path("sqlBasis").asText()) || !"UNKNOWN_COLUMN".equals(prior.at("/manualPreview/outcome").asText())
                     || prior.at("/manualPreview/revision").asInt() != 8 || messages.get(0).toString().contains("UNKNOWN_COLUMN")
                     || List.of(SECRET, ROW, PARAMETERS, postgres.get("evidence").toString()).stream().anyMatch(messages.toString()::contains))

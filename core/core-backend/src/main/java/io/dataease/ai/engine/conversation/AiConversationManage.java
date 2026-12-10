@@ -581,10 +581,9 @@ public class AiConversationManage implements AiToolConversationFeature {
             authorized(state, () -> { check(state); return null; });
             if (state.turns >= MAX_TURNS || state.stepHistory.size() >= MAX_TURNS) throw AiErrors.error("input_limit");
             if (state.editor != null && state.editor.toolHistory || !state.toolHistory.isEmpty()) throw AiErrors.error("unsupported");
-            var dialogue = editorDialogue(state);
             var facts = scene(state.view.scene()).turnFacts(state.context);
-            var messages = promptHistory(state, dialogue, facts);
-            messages.add(new UserMessage(currentQuestion(state, request, dialogue)));
+            var messages = promptHistory(state, facts);
+            messages.add(new UserMessage(currentQuestion(state, request)));
             Prompt prompt = new Prompt(messages);
             var scope = new AiDataScope(id, state.view.contextVersion(), AiPromptFingerprint.of(prompt), false, null);
             var engine = runtime.getObject();
@@ -634,13 +633,12 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
 
     private Task prepareTask(State state, Turn request, List<AiToolProtocol.Definition> definitions, boolean synchronousHistory) {
-        var dialogue = editorDialogue(state);
         var facts = scene(state.view.scene()).turnFacts(state.context);
-        var messages = promptHistory(state, dialogue, facts);
-        String question = authorized(state, () -> currentQuestion(state, request, dialogue));
+        var messages = promptHistory(state, facts);
+        String question = authorized(state, () -> currentQuestion(state, request));
         messages.add(new UserMessage(question));
         return new Task(state, request, new Prompt(List.copyOf(messages)),
-                toolInput(state, messages.getFirst().getText(), question, definitions, dialogue), state.historyVersion, synchronousHistory, facts);
+                toolInput(state, messages.getFirst().getText(), question, definitions), state.historyVersion, synchronousHistory, facts);
     }
     public Execution start(String id, Turn request) {
         State state = owned(id);
@@ -1099,19 +1097,10 @@ public class AiConversationManage implements AiToolConversationFeature {
         }
         return target;
     }
-    private EditorDialogue editorDialogue(State state) {
-        if (!scene(state.view.scene()).editorConversation()) return null;
-        return EditorDialogue.project(state.stepHistory.answers().stream()
-                .map(EditorStepHistory.Answer::dialogue).filter(Objects::nonNull).toList(), JSON);
-    }
-    private static Message chatMessage(AiToolProtocol.Message message) {
-        return "user".equals(message.role()) ? new UserMessage(message.content()) : new AssistantMessage(message.content());
-    }
-    private ArrayList<Message> promptHistory(State state, EditorDialogue dialogue, Map<String, Object> facts) {
+    private ArrayList<Message> promptHistory(State state, Map<String, Object> facts) {
         var messages = new ArrayList<Message>();
         messages.add(new SystemMessage(instruction(state, facts)));
-        if (dialogue == null) messages.addAll(state.history);
-        else dialogue.recent().forEach(message -> messages.add(chatMessage(message)));
+        messages.addAll(state.history);
         return messages;
     }
     private static Map<String, Object> selection(State state, Turn request) {
@@ -1129,14 +1118,15 @@ public class AiConversationManage implements AiToolConversationFeature {
         else selected.put("textOmitted", true);
         return Map.copyOf(selected);
     }
-    private String currentQuestion(State state, Turn request, EditorDialogue dialogue) {
+    private String currentQuestion(State state, Turn request) {
         String question = request.text();
         var scene = scene(state.view.scene());
         if (scene.editorConversation()) {
             var envelope = new LinkedHashMap<String, Object>();
+            var answers = state.stepHistory.answers();
+            if (!answers.isEmpty()) envelope.put("earlierDialogue", EditorDialogue.project(answers));
             var choice = request.choice();
             if (choice != null) {
-                var answers = state.stepHistory.answers();
                 if (answers.isEmpty() || choice.answerNumber() != answers.size() || choice.optionNumber() < 1)
                     throw AiErrors.error("invalid");
                 var previous = answers.getLast().dialogue();
@@ -1156,7 +1146,6 @@ public class AiConversationManage implements AiToolConversationFeature {
             }
             if (!state.selectedSuggestion.isEmpty() && (basis == null || basis.kind() != BasisKind.NONE))
                 envelope.put("selectedSuggestion", state.selectedSuggestion);
-            if (!dialogue.notes().isEmpty()) envelope.put("earlierDialogue", dialogue.notes());
             if (!envelope.isEmpty() || state.opening.previousSessionId() != null) {
                 envelope.put("currentTarget", targetData(state.context));
                 envelope.put("userMessage", question);
@@ -1169,12 +1158,11 @@ public class AiConversationManage implements AiToolConversationFeature {
         try { return JSON.writeValueAsString(Map.of("currentTarget", targetData(state.context), "userMessage", question)); }
         catch (com.fasterxml.jackson.core.JsonProcessingException invalid) { throw AiErrors.error("invalid"); }
     }
-    private AiToolProtocol.Input toolInput(State state, String system, String question, List<AiToolProtocol.Definition> definitions, EditorDialogue dialogue) {
+    private AiToolProtocol.Input toolInput(State state, String system, String question, List<AiToolProtocol.Definition> definitions) {
         var messages = new ArrayList<AiToolProtocol.Message>();
         messages.add(AiToolProtocol.Message.text("system", system));
         // A session's text-only synchronous history remains compatible when its first tool run starts.
-        if (dialogue != null) messages.addAll(dialogue.recent());
-        else if (state.toolHistory.isEmpty()) for (Message message : state.history)
+        if (state.toolHistory.isEmpty()) for (Message message : state.history)
             messages.add(AiToolProtocol.Message.text(message.getMessageType().getValue(), message.getText()));
         else messages.addAll(state.toolHistory);
         messages.add(AiToolProtocol.Message.text("user", question));

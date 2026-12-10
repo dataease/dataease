@@ -1,41 +1,28 @@
 package io.dataease.ai.engine.conversation;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import io.dataease.ai.engine.runtime.AiToolProtocol.Message;
-
 import java.util.*;
 
 /** Only author-visible dialogue enters the prompt. Original tool results remain behind the history tool. */
-record EditorDialogue(List<Message> recent, List<Map<String, Object>> notes) {
-    record Exchange(String author, String text, Map<String, Object> facts) {
-        int length() { return author.length() + text.length(); }
-    }
+final class EditorDialogue {
+    record Exchange(String author, String text, Map<String, Object> facts) {}
 
     private static final int HISTORY_CHARACTERS = 6000;
     private static final int NOTE_CHARACTERS = 384;
 
-    static EditorDialogue project(List<Exchange> history, ObjectMapper json) {
-        boolean compact = history.size() > 6 || history.stream().mapToInt(Exchange::length).sum() > HISTORY_CHARACTERS;
+    static List<Map<String, Object>> project(List<EditorStepHistory.Answer> history) {
         int remaining = HISTORY_CHARACTERS;
-        var notes = new ArrayList<Map<String, Object>>();
-        var recent = new ArrayList<Message>();
-        for (var turn : history.reversed()) {
+        var dialogue = new ArrayList<Map<String, Object>>();
+        for (var entry : history.reversed()) {
+            var turn = entry.dialogue();
+            if (turn == null) continue;
             var answer = new LinkedHashMap<>(turn.facts());
-            if (compact && (!notes.isEmpty() || recent.size() >= 6 || turn.length() > remaining)) {
-                // Spend the remaining space on the newest wording before abbreviating older turns.
-                String author = excerpt(turn.author(), Math.max(NOTE_CHARACTERS, remaining));
-                String text = excerpt(turn.text(), Math.max(NOTE_CHARACTERS, remaining - author.length()));
-                answer.put("author", author);
-                answer.put("text", text);
-                notes.addFirst(answer);
-            } else {
-                answer.put("text", turn.text());
-                recent.addFirst(Message.text("assistant", json.valueToTree(answer).toString()));
-                recent.addFirst(Message.text("user", turn.author()));
-            }
-            remaining -= turn.length();
+            answer.put("author", excerpt(turn.author(), Math.max(NOTE_CHARACTERS, remaining)));
+            remaining -= turn.author().length();
+            answer.put("text", excerpt(turn.text(), Math.max(NOTE_CHARACTERS, remaining)));
+            remaining -= turn.text().length();
+            dialogue.addFirst(answer);
         }
-        return new EditorDialogue(recent, notes);
+        return dialogue;
     }
 
     // Keep both ends of a long paste, including any question or clarification that follows it.

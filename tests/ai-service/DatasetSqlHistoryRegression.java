@@ -336,7 +336,7 @@ final class DatasetSqlHistoryRegression extends ConversationSocketRegression.Con
             int checks = authorizationChecks.get(), snapshots = selectedSnapshots.get(), count = reads.size(), first = sent.size();
             var answered = finish(startTurn(session, version, QUESTION));
             var followUp = sent.get(first).path("messages");
-            var prior = JSON.readTree(followUp.get(2).path("content").asText());
+            var prior = earlierDialogue(followUp).get(0);
             if (!"CANCELLED".equals(prior.path("status").asText()) || !prior.path("text").asText().contains("SELECT paid_at FROM orders")
                     || prior.has("suggestions") || followUp.toString().contains("private-history-reasoning"))
                 throw new AssertionError("The visible example survives stopping without becoming a suggestion or exposing reasoning");

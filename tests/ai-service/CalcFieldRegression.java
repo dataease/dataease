@@ -817,15 +817,13 @@ final class CalcFieldRegression {
             throw new AssertionError("Historical explanation must not validate or recommend the edited formula");
         var messages = requests.getFirst().path("messages");
         String outbound = messages.toString();
-        if (messages.size() > 10 || !outbound.contains("Gross orders") || !outbound.contains("Paid orders only")
+        if (outbound.indexOf("接下來都用英文") > outbound.indexOf("Continue example 5")
+                || !outbound.contains("Gross orders") || !outbound.contains("Paid orders only")
                 || !outbound.contains("两个都看看") || !outbound.contains("排除退款") || !outbound.contains("接下來都用英文"))
-            throw new AssertionError("Long dialogue must compact early turns, preserve author wording and both alternatives");
-        for (var message : messages) {
-            if ("assistant".equals(message.path("role").asText())) {
-                var previous = JSON.readTree(message.path("content").asText());
-                if (!original.path("resourceId").equals(previous.at("/target/resourceId")))
-                    throw new AssertionError("Each retained answer must identify its original resource");
-            }
+            throw new AssertionError("Keep language requests and both alternatives in the order the author saw them");
+        for (var previous : earlierDialogue(messages)) {
+            if (!original.path("resourceId").equals(previous.at("/target/resourceId")))
+                throw new AssertionError("Each retained answer must identify its original resource");
         }
         var evidence = historicalResult(requests).path("evidence");
         if (!formula.equals(evidence.path("expression").asText()) || !"NO_PREVIEW_ROWS".equals(evidence.path("status").asText())
@@ -958,8 +956,9 @@ final class CalcFieldRegression {
             http.ask(base, session, entry.getKey() == 1 ? "第1轮回答的第 1 步原公式结果" : "第二輪回答的第 1 步原公式结果");
             if (entry.getKey() == 1) {
                 var messages = requests.getFirst().path("messages");
-                var interrupted = JSON.readTree(messages.get(2).path("content").asText());
-                var retried = JSON.readTree(messages.get(4).path("content").asText());
+                var history = earlierDialogue(messages);
+                var interrupted = history.get(0);
+                var retried = history.get(1);
                 if (!"CANCELLED".equals(interrupted.path("status").asText())
                         || !formula.equals(interrupted.at("/suggestions/0/text").asText())
                         || !"DETAIL_PASS".equals(interrupted.at("/suggestions/0/validation").asText())
