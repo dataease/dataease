@@ -18,7 +18,10 @@ public record AiAuditQueueTimeInit(JdbcTemplate jdbc, EntityManagerFactory facto
         boolean present = Boolean.TRUE.equals(jdbc.execute((ConnectionCallback<Boolean>) connection -> {
             for (String table : List.of("core_ai_audit_execution", "CORE_AI_AUDIT_EXECUTION"))
                 try (var columns = connection.getMetaData().getColumns(connection.getCatalog(), connection.getSchema(), table, null)) {
-                    while (columns.next()) if ("run_started_at".equalsIgnoreCase(columns.getString("COLUMN_NAME"))) return true;
+                    while (columns.next()) {
+                        if (table.equalsIgnoreCase(columns.getString("TABLE_NAME"))
+                                && "run_started_at".equalsIgnoreCase(columns.getString("COLUMN_NAME"))) return true;
+                    }
                 }
             return false;
         }));

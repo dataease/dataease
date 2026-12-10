@@ -107,6 +107,8 @@ public final class TaskMigrationRegression {
             var metadata = new DatasourceMetadataInit(factory, jdbc);
             if (hasLegacyAi) {
                 seedLegacyAi(installedVersion, jdbc, factory, em, manager, metadata);
+                // JDBC table patterns treat each underscore as a wildcard. This column must not suppress 2.69.
+                jdbc.execute("create table coreXaiXauditXexecution (run_started_at bigint)");
             }
             // After an upgrade from dev-v3, old menu migrations could succeed even when AI 2.44 was skipped.
             if (hasLegacyAi || "2.46".equals(installedVersion)) {
