@@ -2,6 +2,7 @@ package io.dataease.ai.scene.visualization;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 import io.dataease.ai.support.AiPromptResources;
@@ -16,7 +17,7 @@ import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.*;
 /** The model chooses the workflow. This read-only step never produces an applicable canvas edit. */
 final class VisualizationIntentRouter {
     static final String INSTRUCTION = AiPromptResources.read("visualization-route.md");
-    private static final Set<String> ACTIONS = Set.of("create", "add", "modify", "layout", "check");
+    private static final Set<String> ACTIONS = Set.of("create", "add", "modify", "layout", "check", "arrange");
     private static final Set<String> DELIVERIES = Set.of("preview", "apply", "chooseFields");
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
@@ -43,7 +44,9 @@ final class VisualizationIntentRouter {
         for (var layer : layers) {
             check(layerKey(layer.key()) && keys.add(layer.key()));
             var entries = new ArrayList<Map<String, Object>>();
+            int ordinal = 0;
             for (var item : items(layer.components(), 128)) {
+                ordinal++;
                 var c = byId.get(item.id());
                 check(c != null && seen.add(item.id()));
                 var ids = items(c.fieldIds(), 64);
@@ -52,6 +55,7 @@ final class VisualizationIntentRouter {
                         || (c.datasetId() == null || c.datasetId().isBlank()) && ids.isEmpty();
                 if (readable) {
                     var entry = new LinkedHashMap<String, Object>();
+                    entry.put("ref", "c" + ordinal);
                     entry.put("name", optional(c.title(), 100));
                     entry.put("type", optional(c.type(), 64));
                     if (Boolean.TRUE.equals(item.selected())) entry.put("selected", true);
@@ -72,27 +76,34 @@ final class VisualizationIntentRouter {
         if (route.previousLayer() != null) data.put("previousLayer", route.previousLayer());
         if (route.preferredAction() != null) {
             check(ACTIONS.contains(route.preferredAction()));
-            data.put("preferredAction", route.preferredAction());
+            if ("layout".equals(route.preferredAction())) data.put("toolbar", "布局与风格");
+            else data.put("preferredAction", route.preferredAction());
         }
         return data;
     }
 
-    static Map<String, String> hint(Open open) {
+    static Map<String, Object> hint(Open open) {
         Route r = open.route();
         if (r == null) return Map.of();
         check(valid(r));
         // The editor provides the selected display name after resolving the model's layer alias.
         // It is descriptive context only. Access remains scoped to the actual canvas and its bindings.
         String layerName = optional(r.layerName(), 256);
-        var hint = new LinkedHashMap<String, String>();
+        var hint = new LinkedHashMap<String, Object>();
         hint.put("action", r.action());
         hint.put("delivery", r.delivery());
         if (layerName != null) hint.put("layerName", layerName);
         if (r.placementIntent() != null) hint.put("placementIntent", r.placementIntent());
+        if (Boolean.TRUE.equals(r.rearrange())) hint.put("rearrange", true);
+        if (Boolean.TRUE.equals(r.review())) hint.put("review", true);
         return hint;
     }
 
     static Plan answer(String text, String name, Open open) {
+        return answer(text, name, open, List.of());
+    }
+
+    static Plan answer(String text, String name, Open open, List<String> unavailable) {
         var content = text.strip();
         if (content.startsWith("```json\n") && content.endsWith("\n```"))
             content = content.substring(8, content.length() - 4);
@@ -107,10 +118,39 @@ final class VisualizationIntentRouter {
                 boolean positioned = result.has("placementIntent");
                 if (positioned && !"specified".equals(result.path("placementIntent").textValue()))
                     throw new InvalidAnswer("Use placementIntent=specified only for an explicit positioning request; otherwise omit it.");
-                Route route = new Route(result.path("action").textValue(), result.path("layer").textValue(),
-                        result.path("delivery").textValue(), null, positioned ? "specified" : null);
-                if (result.size() == (positioned ? 4 : 3) && valid(route)
-                        && open.routeContext().layers().stream().anyMatch(l -> l.key().equals(route.layer()))) {
+                String modelAction = result.path("action").textValue();
+                // Keep the native and historical action contract while using distinct names in the router prompt.
+                String action = "editProperties".equals(modelAction) ? "layout" : modelAction;
+                var layer = open.routeContext().layers().stream()
+                        .filter(l -> l.key().equals(result.path("layer").textValue())).findFirst().orElse(null);
+                if (layer == null) throw new InvalidAnswer("Choose a layer in the current directory.");
+                Boolean rearrange = flag(result, "rearrange");
+                Boolean review = flag(result, "review");
+                var scope = result.get("moveOnly");
+                List<String> moveOnly = null;
+                if (scope != null) {
+                    if (!scope.isArray() || scope.size() > layer.components().size()
+                            || ("arrange".equals(action) ? scope.isEmpty() : rearrange == null))
+                        throw new InvalidAnswer("moveOnly must list the explicitly permitted component refs of the chosen layer.");
+                    var ids = new LinkedHashSet<String>();
+                    for (var ref : scope) {
+                        var value = ref.asText("");
+                        if (!value.matches("c[1-9][0-9]{0,2}")) throw new InvalidAnswer("Use component refs from this layer.");
+                        int index = Integer.parseInt(value.substring(1)) - 1;
+                        if (index >= layer.components().size() || unavailable.contains(layer.components().get(index).id())
+                                || !ids.add(layer.components().get(index).id()))
+                            throw new InvalidAnswer("Use distinct component refs from this layer.");
+                    }
+                    moveOnly = List.copyOf(ids);
+                }
+                // A composite operation always goes through the preview, even if the primary edit is an addition.
+                String delivery = result.path("delivery").textValue();
+                if (DELIVERIES.contains(Objects.toString(delivery, "")) &&
+                        (rearrange != null || review != null || "arrange".equals(action))) delivery = "preview";
+                Route route = new Route(action, layer.key(), delivery, null, positioned ? "specified" : null,
+                        rearrange, review, moveOnly);
+                if (result.size() == 3 + (positioned ? 1 : 0) + (result.has("review") ? 1 : 0)
+                        + (result.has("rearrange") ? 1 : 0) + (scope == null ? 0 : 1) && valid(route)) {
                     return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(), List.of(), null,
                             null, null, null, null, null, route);
                 }
@@ -121,6 +161,13 @@ final class VisualizationIntentRouter {
         throw new InvalidAnswer("Return action, a layer key from the directory and delivery, or a single clarification question.");
     }
 
+    private static Boolean flag(JsonNode result, String name) {
+        var value = result.get(name);
+        if (value == null) return null;
+        if (!value.isBoolean()) throw new InvalidAnswer(name + " must be a boolean.");
+        return value.booleanValue() ? true : null;
+    }
+
     private static boolean layerKey(String key) {
         return key != null && key.matches("L(?:0|[1-9][0-9]{0,2})");
     }
@@ -128,6 +175,12 @@ final class VisualizationIntentRouter {
     private static boolean valid(Route r) {
         return r.action() != null && ACTIONS.contains(r.action()) && layerKey(r.layer())
                 && r.delivery() != null && DELIVERIES.contains(r.delivery())
+                && (!Boolean.TRUE.equals(r.rearrange()) || Set.of("add", "layout", "modify").contains(r.action()))
+                && (!Boolean.TRUE.equals(r.review()) || !"check".equals(r.action()))
+                && ("preview".equals(r.delivery()) || !Boolean.TRUE.equals(r.rearrange()) && !Boolean.TRUE.equals(r.review()) && !"arrange".equals(r.action()))
+                && (r.moveOnly() == null || ("arrange".equals(r.action()) && !r.moveOnly().isEmpty() || Boolean.TRUE.equals(r.rearrange()))
+                    && r.moveOnly().size() <= 128 && r.moveOnly().stream().allMatch(id -> id != null && !id.isBlank() && id.length() <= 100)
+                    && new HashSet<>(r.moveOnly()).size() == r.moveOnly().size())
                 && (r.placementIntent() == null || "specified".equals(r.placementIntent()));
     }
 }

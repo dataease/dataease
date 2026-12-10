@@ -1,11 +1,14 @@
 export type AuthoringCanvasType = 'dashboard' | 'dataV'
 export type AuthoringAction = 'create' | 'add' | 'modify' | 'layout' | 'check'
 export interface AuthoringRoute {
-  action: AuthoringAction
+  action: AuthoringAction | 'arrange'
   layer: string
   layerName?: string
   delivery: 'preview' | 'apply' | 'chooseFields'
   placementIntent?: 'specified'
+  rearrange?: boolean
+  review?: boolean
+  moveOnly?: string[]
 }
 export interface AuthoringRouteContext {
   activeLayer: string
@@ -231,7 +234,7 @@ export interface AuthoringLayoutRect {
 }
 export interface AuthoringLayoutCandidate {
   id: string
-  kind: 'closeGap' | 'balanceSize' | 'fillGrid' | 'modelGrid'
+  kind: 'closeGap' | 'balanceSize' | 'fillGrid' | 'modelGrid' | 'modelScreen'
   references: string[]
   placements: AuthoringLayoutRect[]
 }
@@ -293,7 +296,13 @@ export interface AuthoringCheckFinding {
   }
 }
 
+export interface AuthoringStylePeerGroup {
+  members: string[]
+  reason: string
+}
+
 export interface AuthoringPlan {
+  stylePeerGroups?: AuthoringStylePeerGroup[]
   verifiedLayoutComponentIds?: string[]
   verifiedGridCandidateIds?: string[]
   layoutSuggestions?: AuthoringLayoutSuggestion[]

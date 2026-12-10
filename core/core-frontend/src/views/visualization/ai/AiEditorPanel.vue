@@ -5,7 +5,7 @@ import { cloneDeep, isEqual, isEqualWith, omit, pick } from 'lodash-es'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useEmitt } from '@/hooks/web/useEmitt'
 import eventBus from '@/utils/eventBus'
-import { rememberGridBeforeUndo } from '@/utils/dashboardGridPosition'
+import { rememberGridBeforeUndo, rememberVerifiedGrid } from '@/utils/dashboardGridPosition'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import { getVisualizationCatalog, type VisualizationDialogueTurn } from '@/api/aiVisualization'
@@ -47,6 +47,7 @@ import {
 } from './nativeEdit'
 import { filterConditionReceipt, findQueryField } from './authoringQueryEdits'
 import { canApplyCreation, describeCreatedComponents } from './directAuthoringResult'
+import { composeBatchArrangement, describeBatchArrangement } from './batchArrangement'
 import { authoringRouteDirectory, routedTargetName } from './authoringRoute'
 import {
   changedQueryBindings,
@@ -276,10 +277,21 @@ interface Turn {
   gridCell?: { width: number; height: number }
   insertions?: Awaited<ReturnType<typeof hydrateNativeInsertions>>
   change?: Change
+  arrangingBatch?: boolean
+  batchLayoutSummary?: string
+  batchRendered?: Change
+  batchArrangement?: { ctx: VisualizationContext; plan: AuthoringPlan; proof: AuthoringProof }
   originalChart?: ChartProposalState
   chartDatasetSelection?: string
   chartError?: string
   queryBindings?: ReturnType<typeof changedQueryBindings>
+  draftReview?: NonNullable<Awaited<ReturnType<typeof reviewDraft>>> & {
+    ctx: VisualizationContext
+    base: Change
+    selected: Issue[]
+    titles: Record<string, string>
+    rendered?: Change
+  }
   checkPhase?: 'model' | 'rules'
   issues?: Issue[]
   includeGridChecks?: boolean
@@ -303,18 +315,11 @@ const mobileCell = {
 }
 const turns = shallowRef<Turn[]>([])
 const latest = computed(() => turns.value.at(-1))
-const arrangementContext = computed(() => {
-  const layer = scopedItems()
-  const items =
-    props.canvasType === 'dashboard' ? dashboardLayerItems(layer, canvasId.value) : layer
-  return describeArrangement(
-    items,
-    snapshot(),
-    props.canvasType,
-    canvasId.value,
-    store.pcMatrixCount.x
-  )
-})
+function arrangementScope(draft: NativeCanvasSnapshot, id: string) {
+  const layer = canvasItems(draft.componentData, id) || []
+  const items = props.canvasType === 'dashboard' ? dashboardLayerItems(layer, id) : layer
+  return describeArrangement(items, draft, props.canvasType, id, store.pcMatrixCount.x)
+}
 const arrangementTurn = computed(() => {
   const turn = turns.value.at(-1)
   return turn?.ctx.action === 'arrange' &&
@@ -323,6 +328,9 @@ const arrangementTurn = computed(() => {
     ? turn
     : undefined
 })
+const arrangementContext = computed(() =>
+  arrangementScope(snapshot(), arrangementTurn.value?.canvasId ?? canvasId.value)
+)
 const generatingLayout = computed(
   () => !!requesting.value && arranging.value && arrangementTurn.value === requesting.value
 )
@@ -435,6 +443,10 @@ function recentDialogue(): DeliveredTurn[] {
       void conversation.release(turn.proof.sessionId)
       if (turn.originalChart && turn.originalChart.proof.sessionId !== turn.proof.sessionId)
         void conversation.release(turn.originalChart.proof.sessionId)
+      if (turn.batchArrangement) void conversation.release(turn.batchArrangement.proof.sessionId)
+      turn.batchArrangement = undefined
+      if (turn.draftReview) void conversation.release(turn.draftReview.proof.sessionId)
+      turn.draftReview = undefined
       turn.originalChart = undefined
       turn.proof = undefined
       turn.previewContents = undefined
@@ -710,6 +722,8 @@ function singleAddedChart(turn: Turn) {
     !plan ||
     !change ||
     turn.route?.action === 'create' ||
+    turn.route?.rearrange ||
+    turn.route?.review ||
     plan.queries.length ||
     plan.placements?.length
   )
@@ -731,6 +745,7 @@ function singleAddedChart(turn: Turn) {
     : undefined
 }
 function proposalChart(turn: Turn) {
+  if (turn.route?.rearrange || turn.route?.review) return
   if (turn.ctx.action !== 'modify') return singleAddedChart(turn)
   const id = turn.ctx.targetId
   if (id && turn.change && turn.version.canvasViewInfo[id] && turn.plan?.changes?.length)
@@ -801,7 +816,7 @@ function stop() {
   requesting.value = undefined
   adjustingChart.value = undefined
   conversation.stop()
-  if (turn && !turn.change && !turn.error) {
+  if (turn && (!turn.change || turn.route?.rearrange || turn.route?.review) && !turn.error) {
     turn.error = t('stopped')
     update()
   }
@@ -813,7 +828,7 @@ async function generate(
 ) {
   const text = preset || input.value.trim()
   if (!text || busy.value || applying.value) return
-  const arrange = arranging.value && !answer
+  let arrange = arranging.value && automatic && !answer
   if (arrange) {
     preparedPage.value = undefined
     pageError.value = ''
@@ -881,6 +896,7 @@ async function generate(
     if (question) {
       turn.route = question.route
     } else if (!target && !arrange && requestedAction !== 'check') {
+      const selectedIds = store.curBatchOptComponents.map(String)
       const directory = authoringRouteDirectory(
         turn.version,
         props.canvasType,
@@ -888,7 +904,8 @@ async function generate(
         turn.originCanvasId,
         turn.selected,
         previous?.canvasId,
-        requestedAction
+        requestedAction,
+        selectedIds
       )
       if (!directory) throw Error(t('outdated'))
       initial.routeContext = directory.routeContext
@@ -901,6 +918,7 @@ async function generate(
         turn.epoch !== revision.value ||
         turn.originCanvasId !== canvasId.value ||
         turn.selected !== selection.value ||
+        !isEqual(selectedIds, store.curBatchOptComponents.map(String)) ||
         initial.resourceId !== props.resourceId ||
         !sameConfig(snapshot(), turn.version, turn.ctx)
       ) {
@@ -919,7 +937,11 @@ async function generate(
       const layer = directory.routeContext.layers.find(layer => layer.key === route?.layer)
       if (!route || !targetLayer || !layer) throw Error(t('failed'))
       turn.route = { ...route, layerName: layer.name }
-      turn.action = route.action === 'create' ? 'layout' : route.action
+      arrange = route.action === 'arrange'
+      turn.action =
+        route.action === 'create' || route.action === 'arrange' ? 'layout' : route.action
+      if (arrange) explicitAction.value = 'layout'
+      else if (explicitAction.value === 'layout') explicitAction.value = undefined
       turn.canvasId = targetLayer
     }
     const task = turn.action
@@ -927,12 +949,14 @@ async function generate(
     action.value = task
     const ctx: VisualizationContext = arrange
       ? {
-          ...initial,
+          resourceId: initial.resourceId,
+          canvasType: initial.canvasType,
+          draftRevision: initial.draftRevision,
           action: 'arrange',
           layout: layout.value,
           ...(automatic && { presetOnly: true }),
           theme: 'keep',
-          ...arrangementContext.value
+          ...arrangementScope(turn.version, turn.canvasId)
         }
       : scope(task, turn.canvasId, target, task === 'check' ? turn.version : undefined)
     if (turn.route) ctx.route = turn.route
@@ -1003,8 +1027,27 @@ async function generate(
       !plan.charts.some(c => c.questions?.length)
     ) {
       await prepareProposal(turn, plan, proof, insertMenu, refinedQueryId, isCurrent)
+      if (turn.route?.rearrange && isCurrent()) {
+        turn.arrangingBatch = true
+        update()
+        try {
+          await arrangeBatch(turn, isCurrent)
+        } catch (error) {
+          throw Error(
+            t('editor.arrange_failed', {
+              reason: error instanceof Error ? error.message : t('failed')
+            })
+          )
+        } finally {
+          turn.arrangingBatch = false
+        }
+      }
       const change = turn.change
       if (!change || !isCurrent()) return
+      if (turn.route?.review) {
+        await reviewPendingChange(turn, change, isCurrent)
+        return
+      }
       if (arrange) {
         preparePagePreview(turn)
         return
@@ -1032,7 +1075,7 @@ async function generate(
               ? { canvasId: turn.canvasId, items: dashboardLayerItems(after, turn.canvasId) }
               : undefined
           ))
-      if (direct && !singleAddedChart(turn)) {
+      if (direct && !turn.route?.rearrange && !turn.route?.review && !singleAddedChart(turn)) {
         turn.resultDetails = describeCreatedComponents(
           selectedQuery ? [selectedQuery] : creations,
           change,
@@ -1081,21 +1124,16 @@ async function generate(
   }
 }
 function pageCheckIssues(
-  turn: Turn,
+  ctx: VisualizationContext,
   draft: NativeCanvasSnapshot,
   plan: AuthoringPlan,
+  includeGridChecks: boolean,
   datasets?: AuthoringDataset[]
 ): Issue[] {
-  const type = turn.ctx.canvasType
-  const issues = inspectCanvas(draft.componentData, draft, type, datasets)
-  const layouts = reviewedLayoutIssues(
-    draft,
-    type,
-    plan,
-    !!turn.includeGridChecks,
-    turn.ctx.checkLayout
-  )
-  const modelLayouts = layouts.filter(issue => issue.layout?.candidate.kind === 'modelGrid')
+  const type = ctx.canvasType
+  const issues = inspectCanvas(draft.componentData, draft, type, datasets, plan.stylePeerGroups)
+  const layouts = reviewedLayoutIssues(draft, type, plan, includeGridChecks, ctx.checkLayout)
+  const modelLayouts = layouts.filter(issue => issue.layout?.suggestion?.placements?.length)
   const remaining = issues.filter(
     issue =>
       !issue.peer?.position ||
@@ -1104,40 +1142,61 @@ function pageCheckIssues(
   return [...layouts, ...withReviewedTitles(draft, type, remaining, plan.readingSuggestions)]
 }
 
-async function runPageCheck(turn: Turn, isCurrent: () => boolean) {
-  const { ctx, version } = turn
-  const currentDraft = () => {
-    if (!isCurrent()) return false
-    if (!fresh(turn) || !sameConfig(snapshot(), version, ctx)) throw Error(t('outdated'))
-    return true
-  }
-  turn.checkPhase = 'model'
-  update()
-  if (!currentDraft()) return
+// Standalone checks and compound proposals review the same frozen native draft in both stages.
+async function reviewDraft(
+  draft: NativeCanvasSnapshot,
+  ctx: VisualizationContext,
+  question: string,
+  isCurrent: () => boolean,
+  onPhase?: (phase: 'model' | 'rules') => void,
+  includeGridChecks = false
+) {
+  if (!isCurrent()) return
+  onPhase?.('model')
   const { x: columns, y: rows } = store.pcMatrixCount
-  // In width-based adaptation, the native cell height is 1.6 times its width.
   const viewportRows =
-    version.canvasStyleData.dashboardAdaptor === 'withWidth'
+    draft.canvasStyleData.dashboardAdaptor === 'withWidth'
       ? Math.floor((columns * 9) / (16 * 1.6))
       : rows
   ctx.checkLayout = captureInspectionLayout(
-    version,
+    draft,
     ctx.canvasType,
     new Set(ctx.components?.map(c => c.id)),
     ctx.canvasType === 'dashboard' ? { columns, rows: viewportRows } : undefined
   )
-  const { plan, proof } = await conversation.generate({ ...ctx, purpose: turn.input }, turn.input)
+  const { plan, proof } = await conversation.generate({ ...ctx, purpose: question }, question)
+  let delivered = false
   try {
-    if (!currentDraft()) return
-    turn.checkPhase = 'rules'
-    update()
+    if (!isCurrent()) return
+    onPhase?.('rules')
     const datasets = await getVisualizationCatalog(ctx).catch(() => undefined)
-    if (!currentDraft()) return
-    const issues = pageCheckIssues(turn, version, plan, datasets)
-    Object.assign(turn, { plan, proof, issues, catalog: datasets ?? [] })
+    if (!isCurrent()) return
+    const issues = pageCheckIssues(ctx, draft, plan, includeGridChecks, datasets)
+    delivered = true
+    return { plan, proof, issues, catalog: datasets ?? [] }
   } finally {
-    if (!turn.proof) void conversation.release(proof.sessionId)
+    if (!delivered) void conversation.release(proof.sessionId)
   }
+}
+
+async function runPageCheck(turn: Turn, isCurrent: () => boolean) {
+  const currentDraft = () => {
+    if (!isCurrent()) return false
+    if (!fresh(turn) || !sameConfig(snapshot(), turn.version, turn.ctx)) throw Error(t('outdated'))
+    return true
+  }
+  const result = await reviewDraft(
+    turn.version,
+    turn.ctx,
+    turn.input,
+    currentDraft,
+    phase => {
+      turn.checkPhase = phase
+      update()
+    },
+    !!turn.includeGridChecks
+  )
+  if (result) Object.assign(turn, result)
 }
 
 async function prepareProposal(
@@ -1201,12 +1260,24 @@ async function prepareProposal(
   turn.subjectTemplate = nativeFields?.subjectTemplate
   turn.targetNames = await embeddedTargetNames(plan.changes || [], props.canvasType)
   if (!isCurrent()) return
+  const moveOnly = turn.route?.rearrange ? turn.route.moveOnly : undefined
+  const grid = turn.previewGrid
+  const structuralGrid =
+    grid && moveOnly
+      ? {
+          ...grid,
+          items: grid.items.map(item => ({
+            ...item,
+            movable: item.movable && moveOnly.includes(item.id)
+          }))
+        }
+      : grid
   const change = prepareEditorChange(plan, turn.catalog, props.canvasType, turn.version, {
     action: task,
     selectedId: turn.selected,
     chartEditTarget: ctx.action === 'modify' && ctx.nativeEdit ? ctx.targetId : undefined,
     canvasId: turn.canvasId,
-    dashboardGrid: turn.previewGrid,
+    dashboardGrid: structuralGrid,
     nativeEdit: editContext,
     nativeFields,
     refinedQueryId,
@@ -1429,42 +1500,46 @@ function selectType(turn: Turn, type: AuthoringChartType) {
   }
   update()
 }
+function pageStyle(source: NativeCanvasSnapshot, layerId: string) {
+  const dashboard = props.canvasType === 'dashboard'
+  const palette = screenPalette.value
+  const screen =
+    !dashboard && palette !== 'keep' ? previewScreenPalette(source, layerId, palette) : undefined
+  const theme =
+    screen?.changed && palette !== 'keep'
+      ? { palette, name: 'ai_authoring.' + palette, ids: screen.ids }
+      : pendingTheme.value
+  const canvas =
+    screen?.canvas ??
+    (pendingTheme.value ? previewDashboardTheme(source, pendingTheme.value) : source)
+  return { canvas, theme }
+}
 function preparePagePreview(turn?: Turn) {
   if (!props.visible || !arranging.value) return
   try {
     if (turn && (!turn.change || !fresh(turn))) throw Error(t('outdated'))
     const version = turn?.version ?? cloneDeep(snapshot())
     const source = turn?.change ?? version
+    const layerId = turn?.canvasId ?? canvasId.value
     const dashboard = props.canvasType === 'dashboard'
-    const palette = screenPalette.value
-    const screen =
-      !dashboard && palette !== 'keep'
-        ? previewScreenPalette(source, canvasId.value, palette)
-        : undefined
-    const theme =
-      screen?.changed && palette !== 'keep'
-        ? { palette, name: 'ai_authoring.' + palette, ids: screen.ids }
-        : pendingTheme.value
-    const canvas =
-      screen?.canvas ??
-      (pendingTheme.value ? previewDashboardTheme(source, pendingTheme.value) : source)
+    const { canvas, theme } = pageStyle(source, layerId)
     preparedPage.value = {
       turn,
       canvas,
       version,
-      canvasId: canvasId.value,
+      canvasId: layerId,
       epoch: revision.value,
       moved: turn?.change?.affectedIds ?? [],
       theme,
       grid: dashboard
         ? describeDashboardGrid(
-            dashboardLayerItems(canvas.componentData, 'canvas-main'),
+            dashboardLayerItems(canvasItems(canvas.componentData, layerId) || [], layerId),
             canvas.canvasViewInfo,
             store.pcMatrixCount.x,
             true
           )
         : undefined,
-      cell: dashboard ? dashboardCell('canvas-main', canvas.canvasStyleData) : undefined
+      cell: dashboard ? dashboardCell(layerId, canvas.canvasStyleData) : undefined
     }
     pageError.value = ''
     void nextTick(() => {
@@ -1644,6 +1719,148 @@ function toggleInspectionFix(issue: Issue) {
   }
   update()
 }
+async function reviewPendingChange(turn: Turn, original: Change, isCurrent: () => boolean) {
+  if (turn.jumps || turn.outerParameters || (turn.plan && hasNativeLinkages(turn.plan)))
+    throw Error(t('review.external_edit'))
+  let base = original
+  if (turn.ctx.action === 'arrange' && (pendingTheme.value || screenPalette.value !== 'keep')) {
+    const { canvas, theme } = pageStyle(base, turn.canvasId)
+    if (theme) {
+      if (!('palette' in theme)) turn.subjectTemplate = { ...theme, title: theme.name }
+      const styled = 'palette' in theme ? theme.ids : Object.keys(canvas.canvasViewInfo)
+      base = { ...base, ...canvas, affectedIds: [...new Set([...base.affectedIds, ...styled])] }
+      turn.change = base
+    }
+  }
+  const ctx = scope('check', 'canvas-main', undefined, base)
+  const currentDraft = () => {
+    if (!isCurrent()) return false
+    if (!fresh(turn) || !sameConfig(snapshot(), turn.version, turn.ctx)) throw Error(t('outdated'))
+    return true
+  }
+  const review = await reviewDraft(
+    base,
+    ctx,
+    turn.input,
+    currentDraft,
+    phase => {
+      turn.checkPhase = phase
+      update()
+    },
+    true
+  )
+  if (!review) return
+  turn.draftReview = {
+    ...review,
+    ctx,
+    base,
+    selected: [],
+    titles: inspectionDisplayTitles(base, inspectableComponents(base, props.canvasType))
+  }
+}
+
+function reviewedGridLayers(selected: Issue[]) {
+  if (props.canvasType !== 'dashboard') return []
+  return [
+    ...new Set(
+      selected
+        .filter(issue => issue.layout?.grid || issue.peer?.position)
+        .map(issue => issue.canvasId || 'canvas-main')
+    )
+  ]
+}
+
+function reviewedChange(base: Change, selected: Issue[]): Change {
+  if (!selected.length) return base
+  const repaired = fixSelectedIssues(base, selected, id => inspectionCell(id, base))
+  for (const id of reviewedGridLayers(selected)) {
+    const layer = dashboardLayerItems(canvasItems(repaired.componentData, id) || [], id)
+    rememberVerifiedGrid(repaired.canvasStyleData, id, layer)
+  }
+  return {
+    ...base,
+    canvasStyleData: repaired.canvasStyleData,
+    componentData: repaired.componentData,
+    canvasViewInfo: repaired.canvasViewInfo,
+    affectedIds: [...new Set([...base.affectedIds, ...repaired.affectedIds])],
+    calcIds: base.calcIds ?? (base.refresh === 'calcData' ? base.affectedIds : [])
+  }
+}
+
+function toggleDraftFix(turn: Turn, issue: Issue) {
+  const review = turn.draftReview
+  if (
+    !review ||
+    !fresh(turn) ||
+    busy.value ||
+    applying.value ||
+    turn.applied ||
+    !issue.fix ||
+    issue.locked
+  )
+    return
+  const selected = review.selected.includes(issue)
+    ? review.selected.filter(row => row !== issue)
+    : review.issues.filter(
+        row =>
+          row === issue ||
+          (review.selected.includes(row) && !alternativeInspectionFixes(row, issue))
+      )
+  try {
+    turn.change = reviewedChange(review.base, selected)
+    review.selected = selected
+    turn.selectionError = undefined
+  } catch (error) {
+    turn.selectionError = error instanceof Error ? error.message : t('review.conflict')
+  }
+  update()
+}
+
+const draftReviewGrid = computed(() => {
+  const change = latest.value?.change
+  if (!change || !latest.value?.draftReview || props.canvasType !== 'dashboard') return
+  return describeDashboardGrid(
+    dashboardLayerItems(change.componentData, 'canvas-main'),
+    change.canvasViewInfo,
+    store.pcMatrixCount.x,
+    true
+  )
+})
+function reviewHasChanges(turn: Turn) {
+  const change = turn.change
+  return (
+    !!change &&
+    (change.affectedIds.length > 0 ||
+      !isEqual(change.canvasStyleData, turn.version.canvasStyleData) ||
+      !isEqual(change.resource, turn.version.resource))
+  )
+}
+
+function reviewedPreviewState(turn: Turn, canvas: NativeCanvasSnapshot, ready: boolean) {
+  const review = turn.draftReview
+  if (!review || canvas !== turn.change || (review.rendered === canvas) === ready) return
+  review.rendered = ready ? turn.change : undefined
+  update()
+}
+
+async function verifyDraftReview(turn: Turn) {
+  const review = turn.draftReview
+  if (!review) return
+  const verified = await conversation.verify(review.ctx, review.plan, review.proof)
+  if (!isEqual(verified, review.plan)) throw Error(t('outdated'))
+  if (!review.selected.length) return
+  const datasets = await getVisualizationCatalog(review.ctx)
+  const selected = new Set(review.selected.map(inspectionKey))
+  const checked = pageCheckIssues(review.ctx, review.base, verified, true, datasets).filter(
+    issue => issue.fix && !issue.locked && selected.has(inspectionKey(issue))
+  )
+  if (
+    !isEqual(review.selected, checked) ||
+    !isEqual(reviewedChange(review.base, checked), turn.change)
+  )
+    throw Error(t('outdated'))
+}
+
 function fillCheckPrompt(text: string, wholeLayout = false) {
   input.value = text
   layoutCheckPrompt.value = wholeLayout ? text : undefined
@@ -1693,9 +1910,13 @@ async function applyInspection() {
     )
       throw Error(t('outdated'))
     const current = snapshot()
-    const selected = pageCheckIssues(turn, current, verified, catalog).filter(
-      i => i.fix && fixIds.value.includes(inspectionKey(i))
-    )
+    const selected = pageCheckIssues(
+      turn.ctx,
+      current,
+      verified,
+      !!turn.includeGridChecks,
+      catalog
+    ).filter(i => i.fix && fixIds.value.includes(inspectionKey(i)))
     if (!isEqual(turn.selectedFixes, selected)) throw Error(t('outdated'))
     const candidate = fixSelectedIssues(current, selected, id => inspectionCell(id, current))
     if (!candidate.affectedIds.length || !isEqual(candidate.affectedIds, turn.change.affectedIds))
@@ -1833,14 +2054,93 @@ function confirmFilterFields(turn: Turn) {
   const names = fields.map(field => field.label).join(t('editor.list_separator'))
   void generate(t('editor.use_filter_field', { name: names }), false, { question: turn, fields })
 }
+function batchPreviewState(turn: Turn, canvas: NativeCanvasSnapshot, rendered: boolean) {
+  if (
+    !turn.route?.rearrange ||
+    turn.change !== canvas ||
+    (turn.batchRendered === canvas) === rendered
+  )
+    return
+  turn.batchRendered = rendered ? turn.change : undefined
+  update()
+}
+async function arrangeBatch(turn: Turn, isCurrent: () => boolean) {
+  const structural = turn.change
+  if (!structural || !turn.plan) return
+  if (turn.jumps || turn.outerParameters || hasNativeLinkages(turn.plan))
+    throw Error(t('invalid_layout'))
+  const layout = describeBatchArrangement(
+    structural,
+    turn.version,
+    props.canvasType,
+    turn.canvasId,
+    turn.previewGrid?.columns ?? store.pcMatrixCount.x,
+    turn.route?.moveOnly
+  )
+  if (!layout) {
+    turn.batchLayoutSummary = t('editor.arrange_empty')
+    return
+  }
+  const ctx: VisualizationContext = {
+    action: 'arrange',
+    canvasType: props.canvasType,
+    resourceId: turn.ctx.resourceId,
+    draftRevision: turn.ctx.draftRevision,
+    ...(turn.route?.moveOnly === undefined &&
+      turn.route && {
+        route: {
+          action: 'arrange',
+          layer: turn.route.layer,
+          delivery: 'preview',
+          placementIntent: turn.route.placementIntent
+        }
+      }),
+    ...layout
+  }
+  // A filter-field confirmation resolves bindings; the original author message owns the layout intent.
+  const layoutRequest = turn.filterQuestion?.input ?? turn.input
+  const result = await conversation.generate(ctx, layoutRequest)
+  let retained = false
+  try {
+    if (!isCurrent()) return
+    if (!fresh(turn) || !sameConfig(snapshot(), turn.version, turn.ctx)) throw Error(t('outdated'))
+    if (!result.plan.changes || result.plan.questions.length) throw Error(t('invalid_layout'))
+    // With no layout edits only the original structural proposal needs an application receipt.
+    turn.batchLayoutSummary =
+      result.plan.advice.join(' ') ||
+      t('editor.arrange_changed', { count: result.plan.changes.length })
+    if (!result.plan.changes.length) return
+    turn.change = composeBatchArrangement(
+      structural,
+      result.plan,
+      layout,
+      props.canvasType,
+      turn.canvasId,
+      turn.gridCell
+    )
+    turn.batchArrangement = { ...result, ctx }
+    retained = true
+  } finally {
+    if (!retained) void conversation.release(result.proof.sessionId)
+  }
+}
+
+function pendingPreviewReady(turn: Turn) {
+  if (turn.route?.review) return !!turn.draftReview && turn.draftReview.rendered === turn.change
+  return !turn.route?.rearrange || turn.batchRendered === turn.change
+}
+
 async function apply(turn: Turn) {
   if (
     !fresh(turn) ||
+    turn.error ||
+    !pendingPreviewReady(turn) ||
     !turn.change ||
     !turn.proof ||
     !turn.plan ||
     applying.value ||
     adjustingChart.value ||
+    (turn.route?.review && busy.value) ||
     turn.applied ||
     filterFieldsPending(turn)
   )
@@ -1851,7 +2151,13 @@ async function apply(turn: Turn) {
     const remaining = history.snapshotDisableTime - Date.now()
     if (remaining >= 0) await new Promise(resolve => window.setTimeout(resolve, remaining + 1))
     if (seq !== run || !fresh(turn)) return
-    const validated = await conversation.verify(turn.ctx, turn.plan, turn.proof)
+    // A layout specialist may keep every existing rectangle. Only the selected review
+    // theme and review repairs may still be applied. Empty geometry has no write receipt.
+    const unchangedArrangement =
+      turn.ctx.action === 'arrange' && turn.plan.changes?.length === 0 && !!turn.draftReview
+    const validated = unchangedArrangement
+      ? turn.plan
+      : await conversation.verify(turn.ctx, turn.plan, turn.proof)
     if (
       turn.plan.changes &&
       (!isEqual(validated.changes, turn.plan.changes) ||
@@ -1867,15 +2173,22 @@ async function apply(turn: Turn) {
         validated.fontSize !== turn.plan.fontSize)
     )
       throw Error(t('outdated'))
+    if (turn.batchArrangement) {
+      const layout = turn.batchArrangement
+      const geometry = await conversation.verify(layout.ctx, layout.plan, layout.proof)
+      if (!isEqual(geometry.changes, layout.plan.changes)) throw Error(t('outdated'))
+    }
     if (
       turn.insertions &&
       !(await nativeInsertionsStillAvailable(turn.insertions, turn.plan.changes || []))
     )
       throw Error(t('outdated'))
+    await verifyDraftReview(turn)
     if (turn.subjectTemplate && !(await authoringThemeTemplateStillAvailable(turn.subjectTemplate)))
       throw Error(t('outdated'))
     if (seq !== run || !fresh(turn) || !sameConfig(snapshot(), turn.version, turn.ctx))
       throw Error(t('outdated'))
+    if (!pendingPreviewReady(turn)) return
     if (turn.jumps && hasNativeJumps(turn.plan)) {
       if (!(await applyJumpPreview(turn.proof, turn.ctx, turn.plan, turn.contentId, turn.jumps)))
         return
@@ -1910,6 +2223,7 @@ async function apply(turn: Turn) {
     if (Date.now() <= history.snapshotDisableTime || !store.dataPrepareState)
       throw Error(t('outdated'))
     history.snapshotCatchToStore()
+    if (history.snapshotIndex < 0) history.recordSnapshot('before-ai-authoring')
     const removed = next.removedIds ?? removedIds(turn.plan)
     if (
       turn.previewGrid &&
@@ -1926,13 +2240,21 @@ async function apply(turn: Turn) {
         turn.previewGrid.items
       )
     }
+    const repairedLayers = reviewedGridLayers(turn.draftReview?.selected ?? [])
+    for (const id of repairedLayers) {
+      const layer = dashboardLayerItems(canvasItems(turn.version.componentData, id) || [], id)
+      rememberGridBeforeUndo(history.snapshotData[history.snapshotIndex], id, layer)
+    }
     const wasSelected = selection.value
     const addedId = insertedComponents(turn)[0]?.id
     const selectionScope =
       addedId || turn.action === 'add'
         ? turn.canvasId
         : store.curComponent?.canvasId || 'canvas-main'
-    const editId = turn.ctx.action === 'modify' ? turn.ctx.targetId : undefined
+    const editId =
+      turn.ctx.action === 'modify' && !turn.batchArrangement && !turn.draftReview?.selected.length
+        ? turn.ctx.targetId
+        : undefined
     if (editId) {
       const layer = canvasItems(store.componentData, turn.canvasId)
       const index = layer?.findIndex(item => String(item.id) === editId) ?? -1
@@ -1987,12 +2309,13 @@ async function apply(turn: Turn) {
     if (turn.previewGrid) eventBus.emit('restoreDashboardGrid-' + turn.canvasId)
     // The native chart's selection watcher resumes refreshes on its own next tick.
     await nextTick()
+    for (const id of repairedLayers) eventBus.emit('restoreDashboardGrid-' + id)
     // Newly mounted charts load themselves. Existing targets of a removed filter must query again.
     for (const id of next.affectedIds) {
       if (
         turn.version.canvasViewInfo[id] &&
         next.canvasViewInfo[id] &&
-        (turn.action !== 'add' || next.calcIds?.includes(id))
+        (turn.action !== 'add' || next.calcIds?.includes(id) || !!turn.draftReview?.selected.length)
       )
         emitter.emit(refreshFor(id) + '-' + id, next.canvasViewInfo[id])
     }
@@ -2023,7 +2346,7 @@ function nativeDiff(turn: Turn) {
   if (turn.outerParameters)
     return outerParamDifferences(turn.outerParameters, id => labelFor(turn, id))
   return nativeDifferences(
-    turn.plan.changes,
+    [...turn.plan.changes, ...(turn.batchArrangement?.plan.changes || [])],
     turn.version,
     turn.change,
     canvasItems(turn.version.componentData, turn.canvasId) || [],
@@ -2155,8 +2478,18 @@ function chartDiff(turn: Turn, id: string) {
               >{{ t('assistant') }} · {{ proposalLabel(turn)
               }}<template v-if="turn.scope"> · {{ turn.scope }}</template></span
             >
-            <p v-if="turn === requesting && !generatingLayout">
-              <AiThinkingIndicator :label="t('editor.loading')" />
+            <p v-if="turn === requesting && (!generatingLayout || turn.checkPhase)">
+              <AiThinkingIndicator
+                :label="
+                  t(
+                    turn.checkPhase
+                      ? 'review.check_' + turn.checkPhase
+                      : turn.arrangingBatch
+                      ? 'editor.arranging_batch'
+                      : 'editor.loading'
+                  )
+                "
+              />
             </p>
             <div v-if="turn.applied && turn.resultDetails" class="draft-result">
               <p>
@@ -2213,7 +2546,8 @@ function chartDiff(turn: Turn, id: string) {
                   (!turn.applied || !turn.resultDetails) &&
                   (turn.ctx.action !== 'arrange' || !turn.change)
                 "
-                ><p v-for="advice in turn.plan.advice" :key="advice">{{ advice }}</p></template
+                ><p v-for="advice in turn.plan.advice" :key="advice">{{ advice }}</p>
+                <p v-if="turn.batchLayoutSummary">{{ turn.batchLayoutSummary }}</p></template
               >
               <div
                 v-if="turn.plan.filterChoices?.length"
@@ -2291,9 +2625,65 @@ function chartDiff(turn: Turn, id: string) {
               </button>
             </div>
           </div>
+          <section
+            v-if="
+              turn === latest && turn.draftReview && turn.change && !turn.applied && !turn.error
+            "
+            class="draft-review"
+          >
+            <h3>{{ t('editor.arrange_preview') }}</h3>
+            <AiNativeInsertionPreview
+              full-page
+              require-rendered
+              :canvas="turn.change"
+              canvas-id="canvas-main"
+              :canvas-type="canvasType"
+              :grid="draftReviewGrid"
+              :cell="
+                canvasType === 'dashboard' ? inspectionCell('canvas-main', turn.change) : undefined
+              "
+              :live-ids="
+                turn.change.calcIds ??
+                (turn.change.refresh === 'calcData' ? turn.change.affectedIds : [])
+              "
+              @rendered="canvas => reviewedPreviewState(turn, canvas, true)"
+              @unavailable="canvas => reviewedPreviewState(turn, canvas, false)"
+            />
+            <h3>{{ t('editor.page_check') }}</h3>
+            <p v-for="message in turn.draftReview.plan.advice" :key="message">{{ message }}</p>
+            <AiPageCheckResults
+              pending-draft
+              :issues="turn.draftReview.issues"
+              :titles="turn.draftReview.titles"
+              :focus="turn.draftReview.plan.checkFocus"
+              :suggestions="turn.draftReview.plan.readingSuggestions"
+              :selected="turn.draftReview.selected.map(inspectionKey)"
+              :previews="[]"
+              :canvas-type="canvasType"
+              :stale="!fresh(turn)"
+              :busy="busy || applying"
+              @toggle="issue => toggleDraftFix(turn, issue)"
+            />
+            <p v-if="turn.selectionError" class="error" role="alert">{{ turn.selectionError }}</p>
+            <button
+              type="button"
+              class="btn primary"
+              :disabled="
+                busy ||
+                applying ||
+                !fresh(turn) ||
+                turn.draftReview.rendered !== turn.change ||
+                !reviewHasChanges(turn)
+              "
+              @click="apply(turn)"
+            >
+              {{ t('editor.apply_draft') }}
+            </button>
+          </section>
           <template
             v-if="
               turn === latest &&
+              !turn.route?.review &&
               turn.action === action &&
               turn.ctx.action !== 'arrange' &&
               turn.action !== 'check'
@@ -2398,14 +2788,24 @@ function chartDiff(turn: Turn, id: string) {
                 </div>
               </div>
               <AiNativeInsertionPreview
-                v-if="fresh(turn) && nativeInsertionPreview(turn) && !turn.error"
+                v-if="
+                  fresh(turn) &&
+                  (nativeInsertionPreview(turn) || turn.route?.rearrange) &&
+                  !turn.error
+                "
+                :full-page="!!turn.route?.rearrange || !!turn.route?.review"
+                :require-rendered="!!turn.route?.rearrange"
+                @rendered="canvas => batchPreviewState(turn, canvas, true)"
+                @unavailable="canvas => batchPreviewState(turn, canvas, false)"
                 :canvas="turn.change"
                 :canvas-id="turn.canvasId"
                 :canvas-type="canvasType"
                 :grid="turn.previewGrid"
                 :cell="turn.gridCell"
                 :focus-id="
-                  String(insertedComponents(turn)[0]?.id ?? turn.change.affectedIds[0] ?? '')
+                  turn.route?.rearrange || turn.route?.review
+                    ? undefined
+                    : String(insertedComponents(turn)[0]?.id ?? turn.change.affectedIds[0] ?? '')
                 "
                 :live-ids="
                   turn.change.calcIds ??
@@ -2466,7 +2866,12 @@ function chartDiff(turn: Turn, id: string) {
                 </div>
               </template>
               <div
-                v-if="(turn.action === 'modify' || turn.action === 'add') && turn.plan?.charts[0]"
+                v-if="
+                  !turn.route?.rearrange &&
+                  !turn.route?.review &&
+                  (turn.action === 'modify' || turn.action === 'add') &&
+                  turn.plan?.charts[0]
+                "
                 class="preview-type"
               >
                 <span>{{ t('editor.proposal_type') }}</span>
@@ -2562,7 +2967,13 @@ function chartDiff(turn: Turn, id: string) {
                   <button
                     type="button"
                     class="btn primary"
-                    :disabled="applying || filterFieldsPending(turn)"
+                    :disabled="
+                      applying ||
+                      filterFieldsPending(turn) ||
+                      (turn.route?.rearrange &&
+                        !turn.route?.review &&
+                        turn.batchRendered !== turn.change)
+                    "
                     @click="apply(turn)"
                   >
                     {{
@@ -2600,7 +3011,13 @@ function chartDiff(turn: Turn, id: string) {
         <p>{{ t('editor.home_text') }}</p>
         <div class="notice">{{ t('editor.home_notice') }}</div>
       </section>
-      <section v-else-if="arranging" class="task-body layout-style-pane" data-active>
+      <section
+        v-else-if="
+          arranging && (!latest?.draftReview || latest.applied || latest.error || showOptions)
+        "
+        class="task-body layout-style-pane"
+        data-active
+      >
         <div class="layout-heading">
           <h3>{{ t('editor.arrange_title') }}</h3>
           <AiThinkingIndicator v-if="generatingLayout" class="tag" :label="t('editor.loading')" />
@@ -2682,7 +3099,7 @@ function chartDiff(turn: Turn, id: string) {
           <AiNativeInsertionPreview
             full-page
             :canvas="layoutPreview.canvas"
-            canvas-id="canvas-main"
+            :canvas-id="layoutPreview.canvasId"
             :canvas-type="canvasType"
             :grid="layoutPreview.grid"
             :cell="layoutPreview.cell"

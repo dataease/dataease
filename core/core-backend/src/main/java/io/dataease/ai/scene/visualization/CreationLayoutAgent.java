@@ -32,10 +32,10 @@ final class CreationLayoutAgent {
     private static final int HEIGHT = 1080;
     private static final int COLUMNS = 72;
     private static final int SCREEN_GAP = 16;
-    private static final int INDICATOR_WIDTH = 240;
-    private static final int CHART_WIDTH = 400;
-    private static final int INDICATOR_HEIGHT = 145;
-    private static final int CHART_HEIGHT = 260;
+    static final int INDICATOR_WIDTH = 240;
+    static final int CHART_WIDTH = 400;
+    static final int INDICATOR_HEIGHT = 145;
+    static final int CHART_HEIGHT = 260;
     private static final int QUERY_HEIGHT = 100;
     private static final int QUERIES_PER_LINE = 4;
 

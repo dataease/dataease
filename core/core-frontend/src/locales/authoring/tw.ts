@@ -47,6 +47,7 @@ export default {
   peer_gap_y: '上下間距',
   peer_grid_value: '{n} 格',
   review: {
+    external_edit: '請先確認原生互動規則，再檢查儲存後的頁面。',
     check_model: '模型正在檢查目前頁面',
     check_rules: '模型檢查已完成，正在執行頁面規則檢查',
     locked_badge: '已鎖定',
@@ -58,6 +59,7 @@ export default {
     suggested_value: '建議值為 {value}。',
     style_alternative: '這些方案對同一項設定的調整不同。勾選新方案會取代衝突的選擇。',
     layout_alternative: '此處有多種版面配置方案。勾選此項會取代已選的衝突方案。',
+    screen_layout_plan: '大屏版面配置方案',
     dashboard_layout_plan: '儀表板版面配置方案',
     grid_coverage: '補齊儀表板網格',
     grid_edge_gap: '第 {rows} 列右側空出 {n} 欄，調整後由「{target}」填滿。',
@@ -138,10 +140,13 @@ export default {
     impact_colors: '讀者可能混淆系列。請核對圖例及圖表配色。'
   },
   editor: {
+    arranging_batch: '正在編排調整後的頁面',
+    arrange_failed: '頁面重排未完成。{reason}',
     arrange_title: '版面與風格建議',
     arrange_wait: '待預覽',
     arrange_preview: '整頁效果預覽',
     arrange_again: '重新預覽',
+    apply_draft: '套用整頁修改',
     arrange_apply: '套用版面',
     arrange_scope: '影響範圍：目前頁面 · {count} 個元件',
     arrange_movable: '參與調整',

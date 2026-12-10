@@ -48,6 +48,7 @@ export default {
   peer_gap_y: 'Vertical gap',
   peer_grid_value: '{n} grid units',
   review: {
+    external_edit: 'Confirm the interaction rules first, then review the saved page.',
     check_model: 'The model is reviewing this page',
     check_rules: 'Model review complete. Checking the page rules',
     locked_badge: 'Locked',
@@ -61,6 +62,7 @@ export default {
       'These fixes set the same control differently. Selecting a new fix replaces the conflicting choice.',
     layout_alternative:
       'Several layouts are available here. Selecting this option replaces any conflicting selection.',
+    screen_layout_plan: 'Screen layout proposal',
     dashboard_layout_plan: 'Dashboard layout proposal',
     grid_coverage: 'Fill dashboard grid gaps',
     grid_edge_gap:
@@ -149,10 +151,13 @@ export default {
     impact_colors: 'Readers may confuse the series. Review the legend and chart colors.'
   },
   editor: {
+    arranging_batch: 'Arranging the edited page',
+    arrange_failed: 'Layout could not be prepared. {reason}',
     arrange_title: 'Layout and style suggestions',
     arrange_wait: 'Awaiting preview',
     arrange_preview: 'Full-page preview',
     arrange_again: 'Preview again',
+    apply_draft: 'Apply page changes',
     arrange_apply: 'Apply layout',
     arrange_scope: 'Scope: current page · {count} components',
     arrange_movable: 'To rearrange',

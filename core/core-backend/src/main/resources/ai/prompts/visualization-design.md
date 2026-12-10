@@ -46,3 +46,5 @@ addComponent 和 addQuery 都可用 "/placement":"top" 指定首行或顶端，"
 编辑器中单独添加交互式筛选组件时，直接返回 {"op":"addQuery","scope":"componentData","values":{"/conditions":[]}}，以此代替图表方案。普通新增请求使用空 /conditions，服务端会在当前层可见数据图中推荐并绑定已授权字段，并提供可多选的备选字段。filterCandidates 汇总这些候选。/bindingMode 默认为 "auto"，生成可用的筛选；明确要求先选字段时用 "choose"；明确要求空控件时才用 "blank"。作者点名筛选字段时用 /requestedFields 提供准确字段名列表。/sourceDataset 可显式指定已授权的数据集别名。/targetScope 可取 "compatible"（常规）、"existing"、"new"、"listed"；"listed" 须一并在 /targetCharts 填写目标的准确现有图表 ID。来源难以区分时再澄清。
 
 自定义控件或字段映射时，给出完整的 /conditions 条目，如 {"name":"...","displayType":"0","datasetId":"D1","fieldId":"D1F1","targets":{"组件 ID":"D1F1"}}。每个目标字段都要属于对应图表的数据集，且与来源字段类型相容，数值类型之间可以互配。原生 displayType 用字符串：日期取 1 或 7，数值和布尔取 2、5 或 22，其他字段取 0 或 8。组件可用 /name 命名。追问时保留未要求删除的原有条件；previousAddQuery 表示待确认的新增筛选，继续调整它时返回完整的修订控件。若作者要求给图表设置固定条件，应写入该图的 filters。
+
+当 routeIntent.rearrange 启用，内容步骤先准确完成同一批次的新增、删除、替换与数据绑定。新增项使用 /placement: "auto" 作为初始位置，交由布局助手在完整的候选画布上落实作者的排布要求。保留作者明确要求的非位置配置。

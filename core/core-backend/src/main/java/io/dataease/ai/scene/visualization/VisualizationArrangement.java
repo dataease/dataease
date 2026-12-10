@@ -8,7 +8,7 @@ import java.util.*;
 
 import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.*;
 
-/** The explicit layout tab can move or resize existing items of exactly one editor layer. */
+/** Layout specialist for the existing items in one editor layer. */
 final class VisualizationArrangement {
     private static final List<String> GRID = List.of("x", "y", "sizeX", "sizeY");
     private static final List<String> PIXELS = List.of("left", "top", "width", "height");
@@ -27,7 +27,7 @@ final class VisualizationArrangement {
                     && y < other.y + other.height && other.y < y + height;
         }
     }
-    record Slot(String alias, String id, String title, String kind, String type, boolean movable, boolean timeDimension, Rect original) { }
+    record Slot(String alias, String id, String title, String kind, String type, boolean movable, boolean timeDimension, boolean addedInBatch, Rect original) { }
 
     VisualizationArrangement(Open open) {
         this.open = open;
@@ -36,7 +36,13 @@ final class VisualizationArrangement {
         var nativeEdit = open.nativeEdit();
         check(nativeEdit != null && Double.isFinite(nativeEdit.width()) && nativeEdit.width() > 0
                 && Double.isFinite(nativeEdit.height()) && nativeEdit.height() > 0);
-        check(open.targetId() == null && open.route() == null && open.routeContext() == null
+        var route = open.route();
+        if (route != null) {
+            VisualizationIntentRouter.hint(open);
+            check("arrange".equals(route.action()) && "preview".equals(route.delivery()) && !Boolean.TRUE.equals(open.presetOnly()));
+        }
+        var moveOnly = route == null || route.moveOnly() == null ? Set.<String>of() : Set.copyOf(route.moveOnly());
+        check(open.targetId() == null && open.routeContext() == null
                 && open.chartChoice() == null && open.filterChoice() == null && items(open.datasetIds(), 0).isEmpty()
                 && items(open.nativeReads(), 0).isEmpty() && items(open.addableComponents(), 0).isEmpty()
                 && (nativeEdit.canvas() == null || nativeEdit.canvas().isEmpty())
@@ -73,7 +79,7 @@ final class VisualizationArrangement {
                 values.add(((Number) n).doubleValue());
             }
             var rect = rect(values);
-            boolean movable = !Boolean.TRUE.equals(component.locked());
+            boolean movable = !Boolean.TRUE.equals(component.locked()) && (moveOnly.isEmpty() || moveOnly.contains(id));
             if (dashboard) {
                 var g = gridItems.get(id);
                 check(g != null && rect.equals(new Rect(g.x(), g.y(), g.sizeX(), g.sizeY())));
@@ -82,10 +88,12 @@ final class VisualizationArrangement {
             String alias = "c" + (slots.size() + 1);
             var slot = new Slot(alias, id, optional(component.title(), 100), optional(item.kind(), 64),
                     optional(item.chartType() == null ? component.type() : item.chartType(), 64), movable,
-                    item.view() != null && Boolean.TRUE.equals(item.view().get("timeDimension")), rect);
+                    item.view() != null && Boolean.TRUE.equals(item.view().get("timeDimension")),
+                    item.view() != null && Boolean.TRUE.equals(item.view().get("addedInBatch")), rect);
             slots.put(alias, slot);
             byId.put(id, slot);
         }
+        check(byId.keySet().containsAll(moveOnly));
     }
 
     private String path(String key) { return (dashboard ? "/" : "/style/") + key; }
@@ -123,6 +131,11 @@ final class VisualizationArrangement {
         data.put("physicalEdges", dashboard ? Map.of("top", 1, "left", 1, "right", open.dashboardGrid().columns())
                 : Map.of("top", 0, "left", 0, "right", open.nativeEdit().width(), "bottom", open.nativeEdit().height()));
         data.put("pendingLayout", previous != null);
+        if (autoRowWidthsAllowed()) {
+            data.put("autoRowWidthsAllowed", true);
+            var candidate = batchCandidate(effective);
+            if (candidate != null) data.put("batchCandidate", changedPositions(candidate));
+        }
         data.put("components", slots.values().stream().map(slot -> {
             var row = new LinkedHashMap<String, Object>();
             row.put("id", slot.alias());
@@ -131,26 +144,44 @@ final class VisualizationArrangement {
             if (slot.type() != null) row.put("type", slot.type());
             row.put("movable", slot.movable());
             if (slot.timeDimension()) row.put("timeDimension", true);
+            if (slot.addedInBatch()) row.put("addedInBatch", true);
             var values = effective.get(slot.alias()).numbers();
             for (int i = 0; i < keys.size(); i++) row.put(keys.get(i), number(values.get(i)));
             return row;
         }).toList());
         if (Boolean.TRUE.equals(open.presetOnly())) {
             var candidate = preset(effective);
-            var proposed = new ArrayList<Map<String, Object>>();
-            for (var slot : slots.values()) {
-                var rect = candidate.positions().get(slot.alias());
-                if (slot.original().equals(rect)) continue;
-                var row = new LinkedHashMap<String, Object>();
-                row.put("id", slot.alias());
-                var values = rect.numbers();
-                for (int i = 0; i < keys.size(); i++) row.put(keys.get(i), number(values.get(i)));
-                proposed.add(row);
-            }
             data.put("presetCandidate", Map.of("outcome", candidate.outcome(), "reason", candidate.reason(),
-                    "focus", candidate.focus(), "placements", proposed));
+                    "focus", candidate.focus(), "placements", changedPositions(candidate.positions())));
         }
         return data;
+    }
+
+    private List<Map<String, Object>> changedPositions(Map<String, Rect> positions) {
+        var proposed = new ArrayList<Map<String, Object>>();
+        for (var slot : slots.values()) {
+            var rect = positions.get(slot.alias());
+            if (slot.original().equals(rect)) continue;
+            var row = new LinkedHashMap<String, Object>();
+            row.put("id", slot.alias());
+            var values = rect.numbers();
+            for (int i = 0; i < keys.size(); i++) row.put(keys.get(i), number(values.get(i)));
+            proposed.add(row);
+        }
+        return proposed;
+    }
+
+    private Map<String, Rect> batchCandidate(Map<String, Rect> original) {
+        if (!autoRowWidthsAllowed()) return null;
+        var candidate = new NativeLayoutPreset(slots.values(), false, open.nativeEdit().width(), open.nativeEdit().height())
+                .batchCandidate(original);
+        if (candidate == null) return null;
+        try {
+            validate(candidate);
+            return candidate;
+        } catch (InvalidAnswer invalid) {
+            return null;
+        }
     }
 
     private NativeLayoutPreset.Candidate preset(Map<String, Rect> original) {
@@ -173,7 +204,17 @@ final class VisualizationArrangement {
                     "Summarize the verified preset candidate in the author's language.");
             return plan(name, candidate.positions(), List.of(summary.asText().strip()));
         }
-        require(node.isObject() && only(node, Set.of("status", "placements", "constraints", "summary")), "Return only status, placements, constraints and summary.");
+        if ("batchCandidate".equals(node.path("status").asText())) {
+            var summary = node.path("summary");
+            var candidate = batchCandidate(baseline(previous));
+            require(candidate != null && only(node, Set.of("status", "summary")) && summary.isTextual()
+                    && !summary.asText().isBlank() && summary.asText().length() <= 1000, "只能选择本轮提供的整页候选并给出摘要。");
+            return plan(name, candidate, List.of(summary.asText().strip()));
+        }
+        require(node.isObject() && only(node, Set.of("status", "placements", "constraints", "summary", "autoRowWidths")), "Return only status, placements, constraints, summary and the optional autoRowWidths flag.");
+        boolean flow = node.has("autoRowWidths");
+        require(!flow || autoRowWidthsAllowed() && node.path("autoRowWidths").isBoolean() && node.path("autoRowWidths").booleanValue(),
+                "Only return autoRowWidths=true for an unrestricted automatic screen batch.");
         var placements = node.path("placements");
         String status = node.path("status").asText("");
         boolean unchanged = "unchanged".equals(status);
@@ -210,15 +251,23 @@ final class VisualizationArrangement {
         var beforeConstraints = new LinkedHashMap<>(effective);
         // Models may echo all original rectangles. Only a genuine move or a preserve
         // constraint anchors a sibling when an edge displaces it.
+        if (flow && !unchanged && constraints.isEmpty()) ScreenBatchRowFit.fit(slots.values(), effective, seen);
         constrain(effective, constraints, changedIds);
         for (var c : constraints) {
             if ("preserve".equals(c.rule())) require(originalProposal.get(c.id()).equals(effective.get(c.id())),
                     "A requested preserved component cannot also be moved: " + c.id());
         }
         boolean adjusted = !beforeConstraints.equals(effective);
-        require(unchanged || !changedIds.isEmpty() || !constraints.isEmpty(),
+        require(unchanged || adjusted || !changedIds.isEmpty() || !constraints.isEmpty(),
                 "Propose must change geometry or express a checkable constraint.");
-        validate(effective);
+        try {
+            validate(effective);
+        } catch (InvalidAnswer invalidGeometry) {
+            // For a delegated unrestricted reflow only, use the same verified alternative shown to this model.
+            var fallback = batchCandidate(originalProposal);
+            if (fallback == null) throw invalidGeometry;
+            return plan(name, fallback, List.of());
+        }
         // The model may describe its approximate coordinates; the preview shows the verified final rectangles.
         return plan(name, effective, adjusted ? List.of() : List.of(summary.asText().strip()));
     }
@@ -327,17 +376,29 @@ final class VisualizationArrangement {
         var checked = new ArrayList<Slot>();
         for (var slot : slots.values()) {
             var r = rects.get(slot.alias());
-            if (!r.equals(slot.original())) {
+            if (slot.addedInBatch() || !r.equals(slot.original())) {
                 require(r.x() >= 0 && r.y() >= 0 && r.width() > 0 && r.height() > 0
                         && r.x() + r.width() <= open.nativeEdit().width() && r.y() + r.height() <= open.nativeEdit().height(),
                         "The rectangle for " + slot.alias() + " exceeds the screen bounds.");
             }
             for (var other : checked) {
-                require(!r.overlaps(rects.get(other.alias())) || slot.original().overlaps(other.original()),
+                boolean addedDataContent = (slot.addedInBatch() || other.addedInBatch())
+                        && isDataContent(slot) && isDataContent(other);
+                require(!r.overlaps(rects.get(other.alias())) || !addedDataContent && slot.original().overlaps(other.original()),
                         "New screen overlap between " + slot.alias() + " and " + other.alias() + ". Preserve layered items and separate these rectangles.");
             }
             checked.add(slot);
         }
+    }
+
+    private boolean autoRowWidthsAllowed() {
+        var route = open.route();
+        return !dashboard && route != null && route.placementIntent() == null && route.moveOnly() == null
+                && slots.values().stream().anyMatch(Slot::addedInBatch);
+    }
+
+    private static boolean isDataContent(Slot slot) {
+        return "UserView".equals(slot.kind()) || "VQuery".equals(slot.kind());
     }
 
     private static boolean only(JsonNode object, Set<String> allowed) {

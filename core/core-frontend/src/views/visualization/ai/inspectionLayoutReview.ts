@@ -192,6 +192,12 @@ export function captureInspectionLayout(
   viewport?: { columns: number; rows: number }
 ): AuthoringCheckLayout {
   const layers = Array.from(measuredLayers(canvas, type, visibleIds), ({ layer, evidence }) => {
+    if (type === 'dataV') {
+      return {
+        ...evidence,
+        writableIds: layer.filter(member => modelLayoutWritable(canvas, type, member)).map(idOf)
+      }
+    }
     if (
       !viewport ||
       evidence.unit !== 'grid' ||
@@ -205,18 +211,22 @@ export function captureInspectionLayout(
     return {
       ...evidence,
       viewportRows: viewport.rows,
-      writableIds: layer.filter(member => modelGridWritable(canvas, member)).map(idOf)
+      writableIds: layer.filter(member => modelLayoutWritable(canvas, type, member)).map(idOf)
     }
   })
   return { modelFirst: true, layers, candidates: [] }
 }
 
-function modelGridWritable(canvas: NativeCanvasSnapshot, member: Member) {
+function modelLayoutWritable(
+  canvas: NativeCanvasSnapshot,
+  type: AuthoringCanvasType,
+  member: Member
+) {
   const { location, rect } = member
   return (
-    location.canvasId === 'canvas-main' &&
+    (type === 'dataV' || location.canvasId === 'canvas-main') &&
     !!reviewRole(canvas, member, true) &&
-    hasWritableGeometry(canvas, location, 'dashboard', rect, true)
+    hasWritableGeometry(canvas, location, type, rect, true)
   )
 }
 
@@ -402,16 +412,17 @@ function layoutMoves(
   locations: InspectionLocation[],
   members: Member[]
 ) {
-  const modelGrid = candidate.kind === 'modelGrid'
-  if (!candidate.placements.length || candidate.placements.length > (modelGrid ? 32 : 8)) return
+  const modeled = candidate.kind === 'modelGrid' || candidate.kind === 'modelScreen'
+  if (!candidate.placements.length || candidate.placements.length > (modeled ? 32 : 8)) return
   const directory = new Map(members.map(m => [idOf(m), m]))
   const moves: { member: Member; grid: boolean; rect: Rect }[] = []
   for (const p of candidate.placements) {
     const member = directory.get(p.id)
     if (!member) return
     const grid = usesInspectionGrid(member.location, type)
-    if (modelGrid) {
-      if (!grid || type !== 'dashboard' || !modelGridWritable(canvas, member)) return
+    if (modeled) {
+      if ((candidate.kind === 'modelGrid') !== grid || !modelLayoutWritable(canvas, type, member))
+        return
     } else if (
       !reviewRole(canvas, member, grid && candidate.kind === 'fillGrid') ||
       !hasWritableGeometry(canvas, member.location, type, member.rect, true)
@@ -440,37 +451,41 @@ function layoutMoves(
 
 /** The server signs model-authored placements in wire coordinates. Recheck them against
  * the exact layer it was allowed to inspect and the same native constraints used to apply. */
-export function modelGridCandidates(
+export function modelLayoutCandidates(
   canvas: NativeCanvasSnapshot,
+  type: AuthoringCanvasType,
   layers: AuthoringCheckLayout['layers'],
   suggestions: AuthoringLayoutSuggestion[]
 ): AuthoringLayoutCandidate[] {
   if (!suggestions.length) return []
-  const locations = inspectableComponents(canvas, 'dashboard')
-  const members = inspectionGeometry(canvas, 'dashboard', locations)
+  const locations = inspectableComponents(canvas, type)
+  const members = inspectionGeometry(canvas, type, locations)
   const candidates: AuthoringLayoutCandidate[] = []
   for (const { candidateId, placements, references = [] } of suggestions) {
     if (!placements?.length || candidates.some(c => c.id === candidateId)) continue
     const layer = layers.find(l => l.writableIds?.includes(placements[0].id))
     if (
-      layer?.unit !== 'grid' ||
-      !layer.viewportRows ||
+      !layer?.writableIds ||
+      (type === 'dashboard' && (layer.unit !== 'grid' || !layer.viewportRows)) ||
+      (type === 'dataV' && layer.unit !== 'px') ||
       !placements.every(p => layer.writableIds.includes(p.id)) ||
       placements.some(
         p =>
           p.y + p.h >
-          Math.max(layer.height, layer.viewportRows) + layer.viewportRows * placements.length
+          (layer.viewportRows
+            ? Math.max(layer.height, layer.viewportRows) + layer.viewportRows * placements.length
+            : layer.height + 0.000001)
       ) ||
       !references.every(id => layer.items.some(p => p.id === id))
     )
       continue
     const candidate: AuthoringLayoutCandidate = {
       id: candidateId,
-      kind: 'modelGrid',
+      kind: layer.unit === 'grid' ? 'modelGrid' : 'modelScreen',
       references,
       placements
     }
-    if (layoutMoves(canvas, 'dashboard', candidate, locations, members)) candidates.push(candidate)
+    if (layoutMoves(canvas, type, candidate, locations, members)) candidates.push(candidate)
   }
   return candidates
 }

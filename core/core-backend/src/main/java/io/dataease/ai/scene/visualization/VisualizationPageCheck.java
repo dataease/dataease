@@ -129,8 +129,9 @@ final class VisualizationPageCheck {
     Map<String, Object> context() { return metadata; }
 
     Plan answer(JsonNode model, String name) {
-        require(model.isObject() && only(model, Set.of("checkFocus", "readingSuggestions", "layoutSuggestions", "summary")),
-                "顶层只能返回 checkFocus、readingSuggestions、layoutSuggestions、summary。");
+        require(model.isObject() && only(model, modelFirst ? Set.of("checkFocus", "readingSuggestions", "layoutSuggestions", "summary", "stylePeerGroups")
+                        : Set.of("checkFocus", "readingSuggestions", "layoutSuggestions", "summary")),
+                "请按本轮页面审阅协议返回分组、建议和摘要。");
         String focus = model.path("checkFocus").asText("");
         require(FOCUS.contains(focus), "checkFocus 只能取 all、font、unit、data、layout 或 style。");
         var rows = model.path("readingSuggestions");
@@ -184,7 +185,31 @@ final class VisualizationPageCheck {
         }
         return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(), advice, null,
                 null, null, null, null, null, null, List.copyOf(suggestions), focus, layoutSuggestions,
-                layout.verifiedGridCandidateIds(focus), layout.verifiedLayoutComponentIds(focus));
+                layout.verifiedGridCandidateIds(focus), layout.verifiedLayoutComponentIds(focus), stylePeerGroups(model.path("stylePeerGroups"), focus));
+    }
+
+    private List<StylePeerGroup> stylePeerGroups(JsonNode rows, String focus) {
+        if (!modelFirst || !Set.of("all", "style", "font").contains(focus) || !rows.isArray() || rows.size() > 16) return null;
+        var groups = new ArrayList<StylePeerGroup>();
+        var assigned = new HashSet<String>();
+        for (var group : rows) {
+            var members = group.path("members");
+            var reason = group.path("reason");
+            if (!group.isObject() || !only(group, Set.of("members", "reason")) || !members.isArray()
+                    || members.size() < 3 || members.size() > 32 || !reason.isTextual()
+                    || reason.textValue().isBlank() || reason.textValue().length() > 240
+                    || reason.textValue().chars().anyMatch(Character::isISOControl)) continue;
+            var ids = new LinkedHashSet<String>();
+            for (var alias : members) {
+                var member = alias.isTextual() ? components.get(alias.textValue()) : null;
+                if (member != null) ids.add(member.id());
+            }
+            var ordered = List.copyOf(ids);
+            if (ordered.size() != members.size() || !Collections.disjoint(assigned, ids) || !layout.sameBand(ordered)) continue;
+            assigned.addAll(ids);
+            groups.add(new StylePeerGroup(ordered, reason.textValue().strip()));
+        }
+        return groups.isEmpty() ? null : List.copyOf(groups);
     }
 
     private boolean relevant(String focus, String basis, String alias) {

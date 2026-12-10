@@ -104,7 +104,13 @@ public final class AiVisualizationDtos {
     /** A model-selected editor workflow. Layer aliases only identify entries in this request. */
     public record Route(String action, String layer, String delivery,
                         @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 256) String layerName,
-                        @JsonInclude(JsonInclude.Include.NON_NULL) String placementIntent) {
+                        @JsonInclude(JsonInclude.Include.NON_NULL) String placementIntent,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) Boolean rearrange,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) Boolean review,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 128) List<String> moveOnly) {
+        public Route(String action, String layer, String delivery, String layerName, String placementIntent) {
+            this(action, layer, delivery, layerName, placementIntent, null, null, null);
+        }
         public Route(String action, String layer, String delivery, String layerName) {
             this(action, layer, delivery, layerName, null);
         }
@@ -164,6 +170,8 @@ public final class AiVisualizationDtos {
         }
     }
 
+    public record StylePeerGroup(List<String> members, String reason) { }
+
     public record Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
                        List<String> questions, List<String> advice, Integer fontSize,
                        @JsonInclude(JsonInclude.Include.NON_NULL) List<DashboardPlacement> placements,
@@ -176,7 +184,17 @@ public final class AiVisualizationDtos {
                        @JsonInclude(JsonInclude.Include.NON_NULL) String checkFocus,
                        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<LayoutSuggestion> layoutSuggestions,
                        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> verifiedGridCandidateIds,
-                       @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> verifiedLayoutComponentIds) {
+                       @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> verifiedLayoutComponentIds,
+                       @JsonInclude(JsonInclude.Include.NON_EMPTY) List<StylePeerGroup> stylePeerGroups) {
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
+                    List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,
+                    List<String> deletionMovableIds, Route route, List<ReadingSuggestion> readingSuggestions, String checkFocus,
+                    List<LayoutSuggestion> layoutSuggestions, List<String> verifiedGridCandidateIds, List<String> verifiedLayoutComponentIds) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes, contextReads, filterChoices,
+                    deletionMovableIds, route, readingSuggestions, checkFocus, layoutSuggestions, verifiedGridCandidateIds, verifiedLayoutComponentIds, null);
+        }
+
         public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
                     List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
                     List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,

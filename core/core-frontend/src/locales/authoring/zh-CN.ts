@@ -47,6 +47,7 @@ export default {
   peer_gap_y: '上下间距',
   peer_grid_value: '{n} 格',
   review: {
+    external_edit: '请先确认原生交互规则，再检查保存后的页面。',
     check_model: '模型正在检查当前页面',
     check_rules: '模型检查已完成，正在运行页面规则检查',
     locked_badge: '已锁定',
@@ -58,6 +59,7 @@ export default {
     suggested_value: '建议值为 {value}。',
     style_alternative: '这些方案对同一项配置的调整不同。勾选新方案会替换冲突的选择。',
     layout_alternative: '此处有多种布局方案。勾选这一项将替换已选的冲突方案。',
+    screen_layout_plan: '大屏布局方案',
     dashboard_layout_plan: '仪表板布局方案',
     grid_coverage: '补齐仪表板网格',
     grid_edge_gap: '第 {rows} 行右侧空出 {n} 列，调整后由「{target}」填满。',
@@ -138,10 +140,13 @@ export default {
     impact_colors: '读者可能混淆系列。请核对图例及图表配色。'
   },
   editor: {
+    arranging_batch: '正在编排调整后的页面',
+    arrange_failed: '页面重排未完成。{reason}',
     arrange_title: '布局与风格建议',
     arrange_wait: '待预览',
     arrange_preview: '整页效果预览',
     arrange_again: '重新预览',
+    apply_draft: '应用整页修改',
     arrange_apply: '应用布局',
     arrange_scope: '影响范围：当前页 · {count} 个组件',
     arrange_movable: '参与调整',

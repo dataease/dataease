@@ -33,6 +33,7 @@ const props = withDefaults(
       focusId?: string
       rows: InspectionDifferenceRow[]
     }[]
+    pendingDraft?: boolean
     previewPending?: boolean
     stale?: boolean
     busy?: boolean
@@ -56,6 +57,7 @@ function toggle(issue: Issue, event: Event) {
   emit('toggle', issue)
 }
 function findingTitle(issue: Issue) {
+  if (issue.layout?.candidate.kind === 'modelScreen') return t('review.screen_layout_plan')
   if (issue.layout?.candidate.kind === 'modelGrid') return t('review.dashboard_layout_plan')
   return t(
     issue.layout?.candidate.kind === 'fillGrid'
@@ -179,7 +181,7 @@ const unchecked = computed(() => props.issues.filter(i => i.kind === 'unchecked'
           <div class="links">
             <button
               type="button"
-              :disabled="stale"
+              :disabled="stale || pendingDraft"
               @click="emit('locate', issue.layout.before[index].id)"
             >
               {{ row.label }}
@@ -193,7 +195,7 @@ const unchecked = computed(() => props.issues.filter(i => i.kind === 'unchecked'
             v-for="refId in issue.layout.candidate.references"
             :key="refId"
             type="button"
-            :disabled="stale"
+            :disabled="stale || pendingDraft"
             @click="emit('locate', refId)"
           >
             {{ titles[refId] }}
@@ -228,6 +230,7 @@ const unchecked = computed(() => props.issues.filter(i => i.kind === 'unchecked'
           </template>
           <template v-else>{{ detail.label }} · {{ detail.before }} → {{ detail.after }}</template>
         </div>
+        <p v-if="issue.peer.style?.groupReason">{{ issue.peer.style.groupReason }}</p>
         <p v-if="issue.peer.style">
           {{
             t('review.peer_majority', {
@@ -242,7 +245,7 @@ const unchecked = computed(() => props.issues.filter(i => i.kind === 'unchecked'
             v-for="id in issue.peer.referenceIds"
             :key="id"
             type="button"
-            :disabled="stale"
+            :disabled="stale || pendingDraft"
             @click="emit('locate', id)"
           >
             {{ titles[id] }}
@@ -293,7 +296,7 @@ const unchecked = computed(() => props.issues.filter(i => i.kind === 'unchecked'
         </template>
       </details>
       <div v-if="issue.id && !issue.layout" class="links">
-        <button type="button" :disabled="stale" @click="emit('locate', issue.id)">
+        <button type="button" :disabled="stale || pendingDraft" @click="emit('locate', issue.id)">
           {{ t('editor.locate') }} ·
           {{
             [...(issue.layerNames || []), titles[issue.id] || issue.title]
@@ -304,7 +307,7 @@ const unchecked = computed(() => props.issues.filter(i => i.kind === 'unchecked'
         <button
           v-if="canPublish === true && !issue.locked && (!issue.fix || issue.peer?.unit)"
           type="button"
-          :disabled="stale"
+          :disabled="stale || pendingDraft"
           @click="emit('configure', issue.id)"
         >
           {{ t('review.configure') }}
@@ -348,7 +351,11 @@ const unchecked = computed(() => props.issues.filter(i => i.kind === 'unchecked'
       <p>{{ note.impact }}</p>
       <p>{{ note.action }}</p>
       <div class="links">
-        <button type="button" :disabled="stale" @click="emit('locate', note.componentId)">
+        <button
+          type="button"
+          :disabled="stale || pendingDraft"
+          @click="emit('locate', note.componentId)"
+        >
           {{ t('editor.locate') }} · {{ titles[note.componentId] }}
         </button>
       </div>
@@ -394,7 +401,7 @@ const unchecked = computed(() => props.issues.filter(i => i.kind === 'unchecked'
         <slot name="preview" :preview="preview" />
       </article>
     </section>
-    <div class="check-actions">
+    <div v-if="!pendingDraft" class="check-actions">
       <button type="button" class="btn" :disabled="busy" @click="emit('recheck')">
         {{ t('review.recheck') }}
       </button>

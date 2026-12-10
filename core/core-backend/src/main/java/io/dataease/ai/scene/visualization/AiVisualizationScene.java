@@ -323,7 +323,9 @@ public class AiVisualizationScene implements AiConversationScene {
         if (input.length() > 160_000) throw AiErrors.error("input_limit");
         String revision = AiPromptFingerprint.of(new Prompt(json(List.of(destination, snapshot))));
         String operation = switch (action) {
-            case "add" -> "本轮任务是添加作者要求的组件。仅在添加基础图表且作者没有指定位置、尺寸或布局时使用单图 Plan。"
+            case "add" -> Boolean.TRUE.equals(routeHint.get("rearrange"))
+                    ? "本轮执行批量编辑的内容步骤。用 changes 完整描述作者要求的增删或替换，图表绑定真实可用的数据集与字段，每个新增项的 /placement 取 auto。布局助手将用同一批组件的最终目录处理排布。"
+                    : "本轮任务是添加作者要求的组件。仅在添加基础图表且作者没有指定位置、尺寸或布局时使用单图 Plan。"
                     + "如果上下文提供 dashboardGrid，且作者要求放置或调整布局，用 addComponent 返回核实过的图表绑定，并在 /placement 中填写网格坐标与尺寸。其他组件需要移动时，一并写进同一个 changes 数组。"
                     + "添加交互式过滤或查询组件时，按上文的 addQuery 结构返回。"
                     + "普通查询组件可用 /conditions=[] 让编辑器自动匹配合适的字段和目标图表。添加其他原生组件时，"
@@ -638,7 +640,7 @@ public class AiVisualizationScene implements AiConversationScene {
                                                         String editorId, String draftVersion) {
         Draft scope = ((Input) context.sceneState()).draft();
         if ("route".equals(scope.opening().action())) {
-            return response(context, VisualizationIntentRouter.answer(text, context.resourceName(), scope.opening()), editorId, draftVersion);
+            return response(context, VisualizationIntentRouter.answer(text, context.resourceName(), scope.opening(), scope.unresolved()), editorId, draftVersion);
         }
         if (scope.opening().filterChoice() != null || scope.opening().chartChoice() != null) {
             var selected = ((Input)context.sceneState()).selectedDraft();
@@ -651,7 +653,7 @@ public class AiVisualizationScene implements AiConversationScene {
                 var inspector = new VisualizationPageCheck(scope.opening(), scope.snapshot().datasets());
                 return response(context, inspector.answer(object, context.resourceName()), editorId, draftVersion);
             }
-            if (object.has("readingSuggestions") || object.has("checkFocus") || object.has("layoutSuggestions"))
+            if (object.has("readingSuggestions") || object.has("checkFocus") || object.has("layoutSuggestions") || object.has("stylePeerGroups"))
                 throw new InvalidAnswer("Only the read-only page check can return editorial findings.");
             if ("arrange".equals(scope.opening().action())) {
                 var pending = ((Input) context.sceneState()).pending();

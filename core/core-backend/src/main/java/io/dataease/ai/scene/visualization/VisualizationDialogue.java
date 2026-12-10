@@ -37,6 +37,14 @@ final class VisualizationDialogue {
             addText(summary, "questions", answer.questions(), Map.of(), 1000);
             return summary;
         }
+        if ("arrange".equals(previous.action()) && "route".equals(current.action())) {
+            var visible = visible(current, denied, edit);
+            for (var component : VisualizationPlanValidator.items(previous.components(), 128)) {
+                var now = visible.get(component.id());
+                if (now == null || !Objects.equals(component.title(), now.title())) return Map.of();
+            }
+            return Map.of("action", "arrange", "state", reference.state(), "request", text(request, Map.of(), 768));
+        }
         if (!Set.of("add", "modify", "layout", "check").contains(previous.action())) return Map.of();
         var oldItems = visible(previous, oldDenied, oldEdit);
         var items = visible(current, denied, edit);

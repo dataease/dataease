@@ -28,7 +28,7 @@ import { inspectAxisUnits } from './inspectionAxisUnits'
 import {
   applyInspectionLayout,
   buildInspectionLayout,
-  modelGridCandidates,
+  modelLayoutCandidates,
   validInspectionLayout
 } from './inspectionLayoutReview'
 import { inspectPeerStyle, selectedStylesMatch } from './inspectionPeerStyle'
@@ -316,7 +316,8 @@ export function inspectCanvas(
   _items: Item[],
   canvas: NativeCanvasSnapshot,
   type: AuthoringCanvasType,
-  catalog?: AuthoringDataset[]
+  catalog?: AuthoringDataset[],
+  stylePeerGroups?: AuthoringPlan['stylePeerGroups']
 ): (Issue & { reason: AuthoringCheckFinding['reason'] })[] {
   const issues: (Issue & { reason: AuthoringCheckFinding['reason'] })[] = []
   const targets = queryTargets(canvas)
@@ -410,7 +411,7 @@ export function inspectCanvas(
   const groups = inspectionPeerGroups(canvas, type, locations)
   const comparisons = [
     ...inspectAxisUnits(canvas, type, locations),
-    ...inspectPeerStyle(canvas, type, locations),
+    ...inspectPeerStyle(canvas, type, locations, stylePeerGroups),
     ...inspectPeerLayout(canvas, type, groups, locations)
   ]
   for (const { target, differences } of comparisons) {
@@ -589,7 +590,7 @@ export function reviewedLayoutIssues(
       .filter(note => note.basis === 'layoutGeometry')
       .map(note => note.componentId)
   )
-  const suggestions = type === 'dashboard' ? plan.layoutSuggestions || [] : []
+  const suggestions = plan.layoutSuggestions || []
   if (!suggestions.length && !observed.size && !(includeGridChecks && type === 'dashboard'))
     return []
   const authorized = new Set(plan.verifiedLayoutComponentIds)
@@ -626,7 +627,7 @@ export function reviewedLayoutIssues(
     }
     return candidate.placements.every(rect => observed.has(rect.id))
   })
-  const proposed = modelGridCandidates(canvas, stableLayers, suggestions)
+  const proposed = modelLayoutCandidates(canvas, type, stableLayers, suggestions)
   const model = layoutIssues(
     canvas,
     type,

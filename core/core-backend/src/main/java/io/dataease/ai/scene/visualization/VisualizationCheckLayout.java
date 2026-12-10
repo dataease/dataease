@@ -18,6 +18,7 @@ final class VisualizationCheckLayout {
     private final boolean modelFirst;
     private final Map<String, String> sourceIds = new HashMap<>();
     private final Set<String> writable = new HashSet<>();
+    private final Set<String> backdrops = new HashSet<>();
     private final Map<String, LayoutCandidate> allowed = new LinkedHashMap<>();
     private final List<String> verifiedGridCandidates = new ArrayList<>();
     private final List<Map<String, Object>> layers = new ArrayList<>();
@@ -48,13 +49,16 @@ final class VisualizationCheckLayout {
             metadata.put("origin", layer.origin());
             metadata.put("width", source.width());
             metadata.put("height", source.height());
-            boolean planning = modelFirst && gridLayer && source.writableIds() != null && source.viewportRows() != null;
+            boolean planning = modelFirst && source.writableIds() != null
+                    && (gridLayer && source.viewportRows() != null || "dataV".equals(canvasType) && !gridLayer);
             if (planning) {
-                check(source.viewportRows() > 0 && source.viewportRows() <= source.width());
+                if (gridLayer) {
+                    check(source.viewportRows() > 0 && source.viewportRows() <= source.width());
+                    metadata.put("viewportRows", source.viewportRows());
+                }
                 var ids = items(source.writableIds(), 128);
                 check(rectangles.keySet().containsAll(ids) && new HashSet<>(ids).size() == ids.size());
                 ids.stream().filter(id -> !Boolean.TRUE.equals(directory.get(id).locked())).forEach(writable::add);
-                metadata.put("viewportRows", source.viewportRows());
             }
             var projected = rectangles.values().stream().map(r -> {
                 var row = project(r, aliases, layer.origin());
@@ -62,6 +66,10 @@ final class VisualizationCheckLayout {
                 if (planning) {
                     row.put("writable", writable.contains(r.id()));
                     sourceIds.put(aliases.get(r.id()), r.id());
+                    String kind = Objects.toString(directory.get(r.id()).type(), "");
+                    if (!gridLayer && Set.of("Picture", "GroupArea", "CanvasBoard", "CanvasIcon", "RectShape",
+                            "CircleShape", "SvgTriangle", "DynamicBackground", "DeDecoration").contains(kind))
+                        backdrops.add(r.id());
                 }
                 return row;
             }).toList();
@@ -129,6 +137,19 @@ final class VisualizationCheckLayout {
         return layer != null && layer.visible();
     }
 
+    /** A proposed style cohort must share a verified visual band on one fully visible layer. */
+    boolean sameBand(List<String> ids) {
+        var layer = owners.get(ids.getFirst());
+        if (layer == null || !layer.visible() || ids.stream().anyMatch(id -> owners.get(id) != layer)) return false;
+        var rects = ids.stream().map(layer.items()::get).toList();
+        double l = rects.stream().mapToDouble(CheckRect::x).max().orElseThrow();
+        double r = rects.stream().mapToDouble(rect -> rect.x() + rect.w()).min().orElseThrow();
+        double t = rects.stream().mapToDouble(CheckRect::y).max().orElseThrow();
+        double b = rects.stream().mapToDouble(rect -> rect.y() + rect.h()).min().orElseThrow();
+        return r - l >= rects.stream().mapToDouble(CheckRect::w).min().orElseThrow() / 2
+                || b - t >= rects.stream().mapToDouble(CheckRect::h).min().orElseThrow() / 2;
+    }
+
     Set<String> suggestedTargets(List<LayoutSuggestion> suggestions) {
         var ids = new HashSet<String>();
         if (suggestions != null) for (var suggestion : suggestions) {
@@ -168,7 +189,7 @@ final class VisualizationCheckLayout {
         var seen = new HashSet<Set<CheckRect>>();
         for (int i = 0; i < Math.min(rows.size(), 8); i++) {
             try {
-                var suggestion = validateGridSuggestion(rows.get(i), "m" + (i + 1));
+                var suggestion = validateSuggestion(rows.get(i), "m" + (i + 1));
                 if (seen.add(Set.copyOf(suggestion.placements()))) result.add(suggestion);
             } catch (InvalidAnswer invalid) {
                 // Each proposal is atomic. An invalid arrangement cannot suppress another valid
@@ -178,32 +199,35 @@ final class VisualizationCheckLayout {
         return result.isEmpty() ? null : List.copyOf(result);
     }
 
-    private LayoutSuggestion validateGridSuggestion(JsonNode row, String id) {
-        require(row.isObject() && only(row, Set.of("references", "placements", "equalWidthRows", "reason", "impact")), "网格布局方案格式无效。");
+    private LayoutSuggestion validateSuggestion(JsonNode row, String id) {
+        require(row.isObject() && only(row, Set.of("references", "placements", "equalWidthRows", "reason", "impact")), "布局方案格式无效。");
         var updates = new LinkedHashMap<String, CheckRect>();
         var offered = new HashSet<String>();
         Layer layer = null;
-        for (var placement : gridPlacements(row)) {
+        for (var placement : placements(row)) {
             String target = sourceIds.get(placement.id());
             require(writable.contains(target) && offered.add(target), "位置只能引用本层可调整的组件，每个组件只列一次。");
             var owner = owners.get(target);
             if (layer == null) layer = owner;
-            require(owner == layer, "同组位置必须属于同一个网格区块。");
+            require(owner == layer, "同组位置必须属于同一区块。");
             var rect = new CheckRect(target, placement.x(), placement.y(), placement.w(), placement.h());
-            require(rect.x() + rect.w() <= layer.geometry().width(), "位置超出区块列数。");
+            require(rect.x() + rect.w() <= layer.geometry().width() + 1e-6, "位置超出区块宽度。");
             if (!layer.items().get(target).equals(rect)) updates.put(target, rect);
         }
         require(layer != null && !updates.isEmpty(), "该组需要有实际的布局修改。");
         var source = layer.geometry();
         // The first viewport is a design reference. Allow additional screens for the changed
         // components while rejecting accidentally enormous coordinates before native rendering.
-        double lastRow = Math.min(Integer.MAX_VALUE,
-                Math.max(source.height(), source.viewportRows()) + (double) source.viewportRows() * updates.size());
+        double maxHeight = layer.grid() ? Math.min(Integer.MAX_VALUE,
+                Math.max(source.height(), source.viewportRows()) + (double) source.viewportRows() * updates.size()) : source.height();
         for (var rect : updates.values()) {
-            require(rect.y() + rect.h() <= lastRow, "位置超出本次调整的可用行数。");
+            require(rect.y() + rect.h() <= maxHeight + 1e-6, "位置超出本次调整的可用高度。");
             for (var original : layer.items().values()) {
                 var other = updates.getOrDefault(original.id(), original);
-                if (!rect.id().equals(other.id())) require(overlapArea(rect, other) == 0, "组件布局存在重叠。");
+                if (rect.id().equals(other.id())) continue;
+                if (!layer.grid() && backdrops.contains(other.id()) && contains(original, layer.items().get(rect.id()))
+                        && contains(other, rect)) continue;
+                require(overlapArea(rect, other) <= 1e-6, "组件布局存在重叠。");
             }
         }
         var references = row.path("references");
@@ -219,14 +243,24 @@ final class VisualizationCheckLayout {
 
     /** Expand only the equal rows explicitly chosen by the model. Both encodings then pass
      * the same scope, lock, boundary and collision checks before their coordinates are signed. */
-    private static List<CheckRect> gridPlacements(JsonNode suggestion) {
+    private List<CheckRect> placements(JsonNode suggestion) {
         var result = new ArrayList<CheckRect>();
         var placements = suggestion.path("placements");
         require(placements.isMissingNode() || placements.isArray() && placements.size() <= 32, "每组最多 32 个组件位置。");
         for (var item : placements) {
             require(item.isObject() && only(item, Set.of("id", "x", "y", "w", "h")), "位置需要组件 id 和 x、y、w、h。");
-            result.add(new CheckRect(item.path("id").asText(""), cell(item, "x") - 1, cell(item, "y") - 1,
-                    cell(item, "w"), cell(item, "h")));
+            String id = item.path("id").asText("");
+            var owner = owners.get(sourceIds.get(id));
+            require(owner != null, "位置必须引用本轮已知组件。");
+            if (owner.grid()) {
+                result.add(new CheckRect(id, cell(item, "x") - 1, cell(item, "y") - 1, cell(item, "w"), cell(item, "h")));
+            } else {
+                require(List.of("x", "y", "w", "h").stream().allMatch(k -> item.path(k).isNumber()), "大屏位置需要数值像素。");
+                var rect = new CheckRect(id, item.path("x").asDouble(), item.path("y").asDouble(),
+                        item.path("w").asDouble(), item.path("h").asDouble());
+                require(rectangle(rect, false) && rect.x() >= 0 && rect.y() >= 0, "大屏坐标从 0 开始且尺寸必须为正。");
+                result.add(rect);
+            }
         }
         var rows = suggestion.path("equalWidthRows");
         require(rows.isMissingNode() || rows.isArray() && rows.size() <= 16, "equalWidthRows 需要等宽行数组。");
@@ -234,6 +268,10 @@ final class VisualizationCheckLayout {
             require(row.isObject() && only(row, Set.of("ids", "x", "y", "w", "h", "gap")), "等宽行需要 ids、x、y、w、h 和 gap。");
             var ids = row.path("ids");
             require(ids.isArray() && ids.size() >= 2 && ids.size() <= 32 - result.size(), "等宽行至少 2 个组件，每组最多 32 个。");
+            for (var item : ids) {
+                var owner = owners.get(sourceIds.get(item.asText("")));
+                require(owner != null && owner.grid(), "equalWidthRows 只适用于仪表板网格。");
+            }
             var gap = row.path("gap");
             require(gap.isIntegralNumber() && gap.canConvertToInt() && gap.intValue() >= 0, "gap 需要非负整数列数。");
             long width = cell(row, "w") - (long) gap.intValue() * (ids.size() - 1);

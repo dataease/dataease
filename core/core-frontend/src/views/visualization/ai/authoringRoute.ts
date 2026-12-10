@@ -17,7 +17,8 @@ export function authoringRouteDirectory(
   activeId: string,
   selected: string,
   previousId?: string,
-  preferredAction?: EditorAction
+  preferredAction?: EditorAction,
+  batchSelection: readonly string[] = []
 ) {
   const all = new Map<string, { name: string; items: Items }>()
   function visit(id: string, title: string, source: Items) {
@@ -54,14 +55,15 @@ export function authoringRouteDirectory(
       ...all.keys()
     ])
   ].slice(0, 128)
+  const selectedIds = new Set(batchSelection.length ? batchSelection : [selected])
   let remaining = 128
   const components: NonNullable<VisualizationOpen['components']> = []
   const layers = layerIds.map((id, index) => {
     const layer = all.get(id)!
-    const selectedItem = layer.items.find(c => String(c.id) === selected)
-    const items = selectedItem
-      ? [selectedItem, ...layer.items.filter(c => c !== selectedItem)]
-      : layer.items
+    const items = [
+      ...layer.items.filter(c => selectedIds.has(String(c.id))),
+      ...layer.items.filter(c => !selectedIds.has(String(c.id)))
+    ]
     const entries = describeComponents(items.slice(0, remaining), snapshot.canvasViewInfo).flatMap(
       c => {
         const fieldIds = [
@@ -80,7 +82,7 @@ export function authoringRouteDirectory(
       name: layer.name,
       components: entries.map(c => ({
         id: c.id,
-        ...(c.id === selected && { selected: true })
+        ...(selectedIds.has(c.id) && { selected: true })
       }))
     }
   })

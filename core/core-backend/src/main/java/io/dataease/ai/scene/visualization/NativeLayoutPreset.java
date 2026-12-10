@@ -83,6 +83,41 @@ final class NativeLayoutPreset {
         return new Candidate("arranged", requirement, ids, fitted);
     }
 
+    /** A full-screen batch starts from the existing visual groups, including each new chart once. */
+    Map<String, Rect> batchCandidate(Map<String, Rect> original) {
+        if (dashboard || charts.size() != layer.size()) return null;
+        var existing = charts.stream().filter(s -> !s.addedInBatch()).toList();
+        var additions = charts.stream().filter(Slot::addedInBatch).toList();
+        if (existing.isEmpty() || additions.isEmpty()) return null;
+        var rows = new ArrayList<List<Slot>>();
+        for (var slot : existing) {
+            var r = original.get(slot.alias());
+            if (rows.isEmpty() || r.y() != original.get(rows.getLast().getFirst().alias()).y()) {
+                if (!rows.isEmpty() && rows.getLast().stream().map(s -> original.get(s.alias()))
+                        .anyMatch(previous -> previous.y() + previous.height() > r.y())) return null;
+                rows.add(new ArrayList<>());
+            }
+            var row = rows.getLast();
+            if (row.stream().map(s -> original.get(s.alias())).anyMatch(r::overlaps)) return null;
+            row.add(slot);
+        }
+        for (var slot : additions) {
+            var peers = rows.stream().filter(row -> row.stream().allMatch(s -> Objects.equals(s.type(), slot.type())))
+                    .filter(row -> readable(row, row.size() + 1)).min(Comparator.comparingInt(List::size));
+            if (peers.isPresent()) peers.get().add(slot);
+            else rows.add(new ArrayList<>(List.of(slot)));
+        }
+        if (rows.stream().anyMatch(row -> !readable(row, row.size()))) return null;
+        return fit(rows, original, Math.max(0, original.get(existing.getFirst().alias()).y()), true);
+    }
+
+    private boolean readable(List<Slot> row, int count) {
+        double gap = Math.min(16, availableWidth / 40);
+        int minimum = row.stream().allMatch(s -> METRICS.contains(s.type()))
+                ? CreationLayoutAgent.INDICATOR_WIDTH : CreationLayoutAgent.CHART_WIDTH;
+        return availableWidth - gap * (count - 1) >= count * minimum;
+    }
+
     private static List<Slot> comparisonPair(List<Slot> peers) {
         if (peers.size() < 2) return List.of();
         var types = new LinkedHashMap<String, List<Slot>>();
@@ -113,17 +148,28 @@ final class NativeLayoutPreset {
     }
 
     private Map<String, Rect> fit(List<List<Slot>> rows, Map<String, Rect> original, double startY) {
-        double gap = dashboard ? 0 : Math.min(12, availableWidth / 40);
+        return fit(rows, original, startY, false);
+    }
+
+    private Map<String, Rect> fit(List<List<Slot>> rows, Map<String, Rect> original, double startY, boolean fillScreen) {
+        double gap = dashboard ? 0 : Math.min(fillScreen ? 16 : 12, availableWidth / 40);
         double y = Math.max(dashboard ? 1 : 0, startY);
         var heights = rows.stream().map(row -> row.stream().mapToDouble(s -> s.original().height()).max().orElseThrow()).toList();
         // Prefer original heights. Move the batch around fixed items; shrink only when a bounded screen needs it.
         double ratio = dashboard ? 1 : Math.min(1, (height - y - gap * (rows.size() - 1))
                 / heights.stream().mapToDouble(Double::doubleValue).sum());
+        double extra = fillScreen ? height - y - gap * rows.size() - heights.stream().mapToDouble(Double::doubleValue).sum() : 0;
+        long analysisRows = rows.stream().filter(row -> row.stream().anyMatch(s -> !METRICS.contains(s.type()))).count();
         var fixed = layer.stream().filter(s -> !charts.contains(s)).toList();
         var result = new LinkedHashMap<>(original);
         for (int i = 0; i < rows.size(); i++) {
             var row = rows.get(i);
             double h = Math.floor(heights.get(i) * ratio);
+            if (fillScreen) {
+                boolean metricRow = row.stream().allMatch(s -> METRICS.contains(s.type()));
+                h = Math.floor(heights.get(i) + (metricRow ? 0 : extra / analysisRows));
+                if (h < (metricRow ? CreationLayoutAgent.INDICATOR_HEIGHT : CreationLayoutAgent.CHART_HEIGHT)) return null;
+            }
             if (h < 1 || !dashboard && h < Math.min(heights.get(i), 48)) return null;
             double content = availableWidth - gap * (row.size() - 1);
             if (content < row.size()) return null;

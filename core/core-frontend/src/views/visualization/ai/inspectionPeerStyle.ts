@@ -10,7 +10,10 @@ import { inspectionChartStyles } from './inspectionChartStyle'
 import chartViewManager from '@/views/chart/components/js/panel'
 import { isAlphaColor, resolveAxisLineColor } from '@/views/chart/components/js/util'
 import { inspectionComponentStyles } from './inspectionComponentStyle'
-import type { AuthoringCanvasType } from '@/api/visualization/authoringTypes'
+import type {
+  AuthoringCanvasType,
+  AuthoringStylePeerGroup
+} from '@/api/visualization/authoringTypes'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
 import {
   inspectableComponents,
@@ -402,7 +405,8 @@ function majority(samples: Sample[], key: (sample: Sample) => string, total = sa
 export function inspectPeerStyle(
   canvas: NativeCanvasSnapshot,
   type: AuthoringCanvasType,
-  locations = inspectableComponents(canvas, type)
+  locations = inspectableComponents(canvas, type),
+  styleGroups: AuthoringStylePeerGroup[] = []
 ): PeerFinding[] {
   const { t } = useI18n()
   const properties = new Map<string, Map<string, Sample | null>>()
@@ -431,13 +435,38 @@ export function inspectPeerStyle(
   }
 
   const findings = new Map<InspectionLocation, PeerDifference[]>()
+  const cohorts = new Map(
+    styleGroups.flatMap(group => group.members.map(id => [id, group] as const))
+  )
   for (const voters of properties.values()) {
-    const peers = [...voters.values()].filter((entry): entry is Sample => entry !== null)
-    if (peers.length < 3) continue
+    const layer = [...voters.values()].filter((entry): entry is Sample => entry !== null)
+    // Split only when the proposed cohort actually shares this property across at least three
+    // distinct components. A partial grouping cannot suppress a check on the rest of the layer.
+    const local = new Map<AuthoringStylePeerGroup, Sample[]>()
+    for (const sample of layer) {
+      const group = cohorts.get(String(sample.location.item.id))
+      if (group) {
+        if (!local.has(group)) local.set(group, [])
+        local.get(group)!.push(sample)
+      }
+    }
+    const grouped = new Set<Sample>()
+    for (const [group, peers] of local) {
+      if (peers.length < 3) continue
+      peers.forEach(peer => grouped.add(peer))
+      compare(peers, group.reason)
+    }
+    const ungrouped = layer.filter(peer => !grouped.has(peer))
+    compare(ungrouped)
+  }
+  return [...findings].map(([target, differences]) => ({ target, differences }))
+
+  function compare(peers: Sample[], groupReason?: string) {
+    if (peers.length < 3) return
     const reference = majority(peers, sample => sample.key)
-    if (!reference || reference.length === peers.length) continue
+    if (!reference || reference.length === peers.length) return
     const expected = reference[0].key
-    if (reference[0].kind === 'fontSize' && Number(expected) < 12) continue
+    if (reference[0].kind === 'fontSize' && Number(expected) < 12) return
     const referenceIds = reference.map(sample => String(sample.location.item.id))
     for (const current of peers) {
       if (current.key === expected) continue
@@ -454,7 +483,12 @@ export function inspectPeerStyle(
       const difference: PeerDifference = {
         property: current.property,
         scope: current.scope,
-        style: { role: current.compareIn, expected, sampleCount: peers.length },
+        style: {
+          role: current.compareIn,
+          expected,
+          sampleCount: peers.length,
+          ...(groupReason && { groupReason })
+        },
         ...(current.kind === 'fontSize' && { fontSize: true }),
         label: current.labels.map(k => t(k)).join(' · '),
         before: displaySample(current, t),
@@ -470,7 +504,6 @@ export function inspectPeerStyle(
       else findings.set(current.location, [difference])
     }
   }
-  return [...findings].map(([target, differences]) => ({ target, differences }))
 }
 
 /** Confirm the selected controls are still visible and display the reference after all writes. */
