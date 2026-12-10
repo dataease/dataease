@@ -127,12 +127,10 @@ public class AiCalcFieldScene implements AiConversationScene {
 
     @Override public ToolExecution beginTurn(Context context) {
         var scope = (Draft) context.sceneState();
-        var clarification = new java.util.concurrent.atomic.AtomicReference<String>();
         return (name, args, active, deadline) -> {
             boolean current = REVALIDATE.equals(name);
             active.run();
             authorize(context);
-            if (clarification.get() != null) return clarification.get();
             if (!current && !PROPOSE.equals(name))
                 return AiTool.execute(DIALECT_TOOLS, scope.dialect(), name, args, active, deadline);
             var draft = CalcFieldCanvas.copy(scope.dataset());
@@ -147,9 +145,7 @@ public class AiCalcFieldScene implements AiConversationScene {
             try {
                 candidate = fields.candidate(expression, current ? 0 : Integer.parseInt(type), current || scope.preserveType());
             } catch (CalcFieldInputs.Ambiguous ambiguity) {
-                String question = AiToolProtocol.result(Map.of("status", "CLARIFY_FIELD", "choices", ambiguity.options));
-                clarification.set(question);
-                return question;
+                return AiToolProtocol.result(Map.of("status", "CLARIFY_FIELD", "choices", ambiguity.options));
             } catch (IllegalArgumentException invalid) { return invalid(); }
             String display = candidate.display();
             String bound = fields.target.getOriginName();
@@ -227,8 +223,7 @@ public class AiCalcFieldScene implements AiConversationScene {
     }
 
     private static String invalid() {
-        return AiToolProtocol.result(Map.of("status", "INVALID", "code", "invalid_formula",
-                "message", "Check the field references, expression syntax and suggested properties, then submit a corrected candidate."));
+        return AiToolProtocol.result(Map.of("status", "INVALID", "code", "invalid_formula"));
     }
 
     @Override public String proposedContent(String tool, Map<String, String> arguments) {

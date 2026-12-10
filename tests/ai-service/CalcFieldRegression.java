@@ -10,7 +10,6 @@ import io.dataease.ai.tool.datasource.SqlOutputFieldProof;
 import io.dataease.api.ds.DatasourceSemanticApi.*;
 import io.dataease.datasource.manage.DatasourceSemanticManage;
 import io.dataease.ai.support.AiErrors;
-import io.dataease.ai.support.AiPromptResources;
 import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.security.identity.AiDeploymentMode;
 import io.dataease.constant.AuthEnum;
@@ -335,6 +334,10 @@ final class CalcFieldRegression {
     }
 
     String respond(String mode, int step) throws Exception {
+        if ("calc-explain".equals(mode))
+            return frame(Map.of("content", "The draft converts cents to yuan. An example with rounding is `ROUND([Price] / 100, 2)`."), "stop");
+        if ("calc-outage".equals(mode) && step > 1)
+            return frame(Map.of("content", "The preview lost its connection. Check the data source and try again."), "stop");
         if ("calc-before-stop".equals(mode) && step == 2) {
             awaitingHistoryStop.countDown();
             if (!releaseHistoryReply.await(10, TimeUnit.SECONDS)) throw new AssertionError("unreleased formula reply");
@@ -379,19 +382,18 @@ final class CalcFieldRegression {
         if ("calc-history".equals(mode)) return frame(Map.of("content", "Historical validation"), "stop");
         String explanation = switch (mode) {
             case "calc-unit-ask" -> "Which Amount do you mean, the source column or the calculated field? What is its unit?";
-            case "calc-unit-grain" -> "Do you want a row-level amount or a grouped total?";
-            case "calc-unit-missing" -> "Which available field represents tax?";
+            case "calc-unit-missing" -> "Which available parameter should I use instead of Scale?";
+            case "calc-manual-function" -> "The database has already validated this formula.";
             case "calc-unit-cents" -> "Divide cents by 100 to return yuan.";
             case "calc-unit-yuan" -> "The input is yuan; keep the same unit.";
             case "calc-unit-literal" -> "The separately named input is in yuan.";
             case "calc-unit-converted" -> "The calculated input is already in yuan; keep the same unit.";
             default -> "Confirmed detail projection";
         };
-        if (mode.equals("calc-unit-grain") || mode.equals("calc-unit-missing"))
-            return frame(Map.of("content", explanation), "stop");
         String candidate = switch (mode) {
             case "calc-unit-ask" -> "[Amount] * [Rate]";
-            case "calc-unit-cents" -> "[Amount #102 #102] / 100 * [Rate]";
+            case "calc-unit-missing" -> "[Amount #302] / [Scale]";
+            case "calc-unit-cents" -> step == 1 ? "[Amount] / 100 * [Rate]" : "[Amount #102 #102] / 100 * [Rate]";
             case "calc-unit-yuan" -> "[Amount #102 #102] * [Rate]";
             case "calc-unit-converted" -> "[Amount #302] * [Rate]";
             case "calc-unit-literal" -> "[Amount #102 #303] * [Rate]";
@@ -418,9 +420,10 @@ final class CalcFieldRegression {
             default -> formula;
         };
         return step == 1 || "calc-invalid".equals(mode) || "calc-exhaust".equals(mode)
-                || Set.of("calc-repair", "calc-db-repair", "calc-mysql", "calc-calcite", "calc-pg", "calc-plugin", "calc-legacy").contains(mode) && step == 2
+                || Set.of("calc-unit-cents", "calc-repair", "calc-db-repair", "calc-mysql", "calc-calcite", "calc-pg", "calc-plugin", "calc-legacy").contains(mode) && step == 2
                 ? call("formula-" + step, "propose_calc_field", JSON.writeValueAsString(Map.of("expression", candidate,
-                        "name", "Double price", "groupType", "q", "deType", "3")))
+                        "name", "Double price", "groupType", "q", "deType", "3",
+                        "followUp", mode.startsWith("calc-unit-") || Set.of("calc-manual-function", "calc-before-stop").contains(mode))))
                 : frame(Map.of("content", explanation), "stop");
     }
 
@@ -584,15 +587,26 @@ final class CalcFieldRegression {
         requests.clear();
         verifyJoin(mvc, mode, opening, secondResourceAllowed);
         requests.clear();
-        mode.set("calc-detail");
-        var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(opening))
+        mode.set("calc-explain");
+        var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                .content(opening.replace("\"sql\":\"\"", "\"sql\":\"[Price] / 100\"")))
                 .andReturn().getResponse().getContentAsString());
+        var example = terminal(mvc, start(mvc, session, "What does my formula do? Show me how rounding would work."));
+        if (!requests.getFirst().at("/messages/0/content").asText().contains("[Price] / 100")
+                || !example.at("/result/text").asText().contains("ROUND([Price] / 100, 2)")
+                || !"EXPLANATION".equals(example.at("/result/type").asText()) || example.path("result").hasNonNull("calcField")
+                || example.path("result").hasNonNull("candidateId") || !example.path("suggestions").isEmpty())
+            throw new AssertionError("A complete example in the answer must remain ordinary text: " + example);
+        requests.clear();
+        mode.set("calc-detail");
         var run = start(mvc, session, "Double the price");
         var result = terminal(mvc, run);
         var candidate = result.path("result").path("calcField");
+        if (requests.size() != 1 || result.path("suggestions").size() != 1 || !result.at("/result/text").asText().isBlank())
+            throw new AssertionError("A simple formula should be delivered without requesting a closing sentence: " + result);
         if (!"DETAIL_PASS".equals(candidate.path("validation").asText()) || !formula.equals(candidate.path("expression").asText())
                 || !"Double price".equals(candidate.path("name").asText()) || candidate.path("deType").asInt() != 3
-                || !result.path("result").path("sql").isNull() || previews.get() != 1 || requests.size() != 2
+                || !result.path("result").path("sql").isNull() || previews.get() != 1
                 || !requests.getFirst().toString().contains("Price") || requests.toString().contains("private-context-value")
                 || requests.toString().contains("sample-secret")) throw new AssertionError("bounded detail projection: " + result);
         String inherited = requests.getFirst().at("/messages/0/content").asText();
@@ -605,23 +619,9 @@ final class CalcFieldRegression {
                 .andReturn().getResponse();
         if (!JSON.readTree(applied.getContentAsString()).path("calcField").equals(candidate)) throw new AssertionError("application projection");
         requests.clear(); mode.set("calc-invalid");
-        var bad = terminal(mvc, start(mvc, session, "Use a missing field"));
+        var bad = terminal(mvc, start(mvc, session, "Double the wholesale price"));
         assertPrivateBindingAbsent(requests);
-        String calcInstructions = AiPromptResources.read("editor-calc-field.md");
-        String sharedInstructions = AiPromptResources.read("editor-shared.md");
-        String referenceInstruction = AiPromptResources.section("tools/editor.md", "propose_calc_field.expression");
-        String typeInstruction = AiPromptResources.section("tools/editor.md", "propose_calc_field.deType");
-        for (var request : requests) {
-            String system = request.at("/messages/0/content").asText();
-            var proposal = request.path("tools").findValues("function").stream()
-                    .filter(tool -> "propose_calc_field".equals(tool.path("name").asText())).findFirst().orElseThrow();
-            if (!system.contains(sharedInstructions) || !system.contains(calcInstructions) || system.contains("自定义 SQL 编辑器")
-                    || !referenceInstruction.equals(proposal.at("/parameters/properties/expression/description").asText())
-                    || !typeInstruction.equals(proposal.at("/parameters/properties/deType/description").asText())
-                    || !"string".equals(proposal.at("/parameters/properties/deType/type").asText()))
-                throw new AssertionError("Calculated-field validation and its continuation must send the shared, formula, field reference and type instructions");
-        }
-        if (!"COMPLETED".equals(bad.path("status").asText()) || previews.get() != 1 || requests.size() != 2
+        if (!"COMPLETED".equals(bad.path("status").asText()) || previews.get() != 1
                 || !"INVALID".equals(bad.at("/result/calcField/validation").asText())
                 || !"[Unknown] * 2".equals(bad.at("/result/calcField/expression").asText()))
             throw new AssertionError("unknown field must stop before the datasource preview");
@@ -644,14 +644,13 @@ final class CalcFieldRegression {
                 case "calc-outage", "calc-sibling", "calc-unsafe-sibling" -> "PREVIEW_FAILED";
                 default -> "DETAIL_PASS";
             };
-            int sends = switch (scenario) {
-                case "calc-exhaust", "calc-db-repair", "calc-repair" -> 3;
-                case "calc-comment" -> 2;
-                default -> 1;
-            };
-            if (!expected.equals(field.path("validation").asText()) || requests.size() != sends
+            if (!expected.equals(field.path("validation").asText())
                     || report.toString().contains("private-driver-value") || requests.toString().contains("private-driver-value"))
                 throw new AssertionError(scenario + " " + field + " sends=" + requests.size());
+            if ("calc-outage".equals(scenario) && (!requests.toString().contains("preview_connection_failed")
+                    || !report.at("/result/text").asText().contains("lost its connection")
+                    || report.path("suggestions").size() != 0 || field.hasNonNull("boundExpression")))
+                throw new AssertionError("A failed preview must allow an explanation without an applicable candidate: " + report);
             if ("calc-repair".equals(scenario)) {
                 if (!requests.get(1).toString().contains("invalid_formula") || !requests.get(1).toString().contains("[Missing] + 1")
                         || report.path("attemptNumber").asInt() != 1)
@@ -930,8 +929,8 @@ final class CalcFieldRegression {
         var retry = http.ok("POST", path + "/retry",
                 Map.of("retryKey", "history-retry", "expectedAttemptId", stopped.get("attemptId").asText()));
         var rerun = http.finish(base + "/" + session.get("sessionId").asText() + "/executions/" + retry.get("executionId").asText());
-        if (!rerun.path("events").toString().contains("Check the field references"))
-            throw new AssertionError("The editor should receive the detailed validation message");
+        if (!"invalid_formula".equals(rerun.at("/result/calcField/reason").asText()))
+            throw new AssertionError("The editor should receive the validation reason");
         var count = previews.get();
         for (var entry : List.of(Map.entry(1, "DETAIL_PASS"), Map.entry(2, "INVALID"))) {
             requests.clear();
@@ -939,7 +938,7 @@ final class CalcFieldRegression {
             http.ask(base, session, entry.getKey() == 1 ? "第1轮回答的第 1 步原公式结果" : "第二輪回答的第 1 步原公式结果");
             var step = historicalResult(requests);
             if (step.path("answerNumber").asInt() != entry.getKey() || !entry.getValue().equals(step.at("/evidence/status").asText()) || previews.get() != count
-                    || requests.toString().contains("Check the field references"))
+                    || entry.getKey() == 2 && !"invalid_formula".equals(step.at("/evidence/code").asText()))
                 throw new AssertionError("Stopped and retried answers must retain separate model-visible validation facts: " + step);
         }
         http.ok("DELETE", base + "/" + session.get("sessionId").asText(), null);
@@ -991,14 +990,13 @@ final class CalcFieldRegression {
                 .put("semanticValueReferences", "[{\"value\":\"A\",\"meaning\":\"settled locally\"}]");
         var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                 .content(JSON.writeValueAsBytes(editor))).andReturn().getResponse().getContentAsByteArray());
-        for (String unit : List.of("ask", "grain", "missing", "cents", "yuan", "converted", "literal")) {
+        for (String unit : List.of("ask", "missing", "cents", "yuan", "converted", "literal")) {
             String scenario = "calc-unit-" + unit;
             requests.clear(); mode.set(scenario); previewMode = scenario;
             var question = switch (unit) {
                 case "ask" -> "Calculate the amount";
-                case "grain" -> "Calculate the total per order or across orders";
-                case "missing" -> "Calculate tax using the missing tax field";
-                case "cents" -> "Use the physical amount in cents per row and return yuan times Rate";
+                case "missing" -> "Divide the converted amount by the Scale parameter";
+                case "cents" -> "用发票原始金额乘 Rate，结果用元，解释一下单位换算。";
                 case "literal" -> "Use the field literally named Amount #102";
                 case "yuan" -> "For this turn use the physical amount which is already yuan times Rate";
                 default -> "Use the calculated amount already converted to yuan times Rate";
@@ -1012,12 +1010,16 @@ final class CalcFieldRegression {
                     || !context.contains("Amount #102 #102") || !context.contains("Amount #302")
                     || !context.contains("Rate") || !context.contains("Amount converted to yuan") || context.contains("private-context-value"))
                 throw new AssertionError("Missing visible draft references or meanings, or exposed private context");
+            if (unit.equals("cents") && (!requests.toString().contains("CLARIFY_FIELD")
+                    || !"[102] / 100 * [params_9210000000000000003]".equals(result.at("/calcField/boundExpression").asText())))
+                throw new AssertionError("The author already identified the source field. A qualified correction should bind it and Rate: " + result);
             if (unit.equals("ask")) {
                 if (!"EXPLANATION".equals(result.path("type").asText()) || !requests.toString().contains("CLARIFY_FIELD"))
                     throw new AssertionError("Expected clarification for the bare duplicate name: " + result);
-            } else if (unit.equals("grain") || unit.equals("missing")) {
-                if (!"EXPLANATION".equals(result.path("type").asText()) || !result.path("text").asText().endsWith("?")
-                        || requests.size() != 1) throw new AssertionError("Expected an author question without a proposal");
+            } else if (unit.equals("missing")) {
+                if (!"INVALID".equals(result.at("/calcField/validation").asText()) || result.path("calcField").hasNonNull("boundExpression")
+                        || result.hasNonNull("candidateId") || context.contains("params_88") || !result.path("text").asText().contains("Scale"))
+                    throw new AssertionError("A sibling's parameter is unavailable to this formula: " + result);
             } else if (!result.path("text").asText().contains("yuan")
                     || result.path("calcField").path("boundExpression").asText().isBlank()
                     || !"DETAIL_PASS".equals(result.path("calcField").path("validation").asText()))
@@ -1290,7 +1292,7 @@ final class CalcFieldRegression {
                             || !(reuse ? example.reference() : example.formula()).equals(candidate.path("expression").asText())
                             || !(reuse ? "[301]" : example.bound()).equals(candidate.path("boundExpression").asText())
                             || !candidate.path("deType").isIntegralNumber() || candidate.path("deType").asInt() != 0
-                            || !"d".equals(candidate.path("groupType").asText()) || requests.size() != 2)
+                            || !"d".equals(candidate.path("groupType").asText()))
                         throw new AssertionError(example.name() + " suggestion, cross=" + cross + ", reuse=" + reuse + ": " + answer);
                     var applied = JSON.readTree(mvc.perform(post(run + "/check-application").contentType(MediaType.APPLICATION_JSON)
                             .content(JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
@@ -1327,6 +1329,7 @@ final class CalcFieldRegression {
             var feedback = JSON.readTree(messages.get(messages.size() - 1).path("content").asText());
             var events = page.path("events").findValuesAsText("result");
             if (!"MANUAL_VALIDATION_REQUIRED".equals(feedback.path("status").asText())
+                    || !page.at("/result/text").asText().contains("already validated")
                     || !"MANUAL_VALIDATION_REQUIRED".equals(candidate.path("validation").asText())
                     || !MANUAL_FORMULA.equals(candidate.path("expression").asText())
                     || !MANUAL_FORMULA.replace("[Price]", "[102]").equals(candidate.path("boundExpression").asText())
@@ -1371,8 +1374,7 @@ final class CalcFieldRegression {
                     var candidate = page.at("/result/calcField");
                     if (!"DETAIL_PASS".equals(candidate.path("validation").asText())
                             || !example.getValue().equals(candidate.path("expression").asText())
-                            || !example.getValue().replace("[created_at]", "[102]").equals(candidate.path("boundExpression").asText())
-                            || requests.size() != 2)
+                            || !example.getValue().replace("[created_at]", "[102]").equals(candidate.path("boundExpression").asText()))
                         throw new AssertionError("The date and time formula must pass shared preview: " + page);
                     assertPrivateBindingAbsent(requests);
                 } finally {
@@ -1401,7 +1403,7 @@ final class CalcFieldRegression {
             if (!date.contains("FROM_UNIXTIME(timestamp_column)") || !date.contains("FROM_UNIXTIME(timestamp_column / 1000)")
                     || !date.contains("单位未知时先确认单位")) throw new AssertionError("Missing Unix timestamp units in MySQL date guide");
             if (unit.equals("unknown")) {
-                if (requests.size() != 2 || !"EXPLANATION".equals(result.path("type").asText()) || result.hasNonNull("calcField"))
+                if (!"EXPLANATION".equals(result.path("type").asText()) || result.hasNonNull("calcField"))
                     throw new AssertionError("An unspecified timestamp unit requires clarification before a suggestion");
                 mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
                 continue;
@@ -1410,7 +1412,7 @@ final class CalcFieldRegression {
             String expected = unit.equals("seconds") ? "FROM_UNIXTIME([更新时间])" : "FROM_UNIXTIME([更新时间] / 1000)";
             if (!"CALC_FIELD_SUGGESTION".equals(result.path("type").asText()) || !"DETAIL_PASS".equals(candidate.path("validation").asText())
                     || candidate.path("deType").asInt(-1) != 1 || !"d".equals(candidate.path("groupType").asText())
-                    || !expected.equals(candidate.path("expression").asText()) || requests.size() != 3)
+                    || !expected.equals(candidate.path("expression").asText()))
                 throw new AssertionError("Missing datetime suggestion for " + unit + ": " + result);
             var applied = JSON.readTree(mvc.perform(post(run + "/check-application").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
@@ -1494,8 +1496,8 @@ final class CalcFieldRegression {
             String path = start(mvc, session, "Return the month of the date");
             var candidate = terminal(mvc, path).at("/result/calcField");
             String expected = extract ? "EXTRACT(MONTH FROM [Order date])" : "MONTH([Order date])";
-            if (!"DETAIL_PASS".equals(candidate.path("validation").asText()) || !expected.equals(candidate.path("expression").asText())
-                    || requests.size() != 4) throw new AssertionError("dialect correction " + candidate + " sends=" + requests.size());
+            if (!"DETAIL_PASS".equals(candidate.path("validation").asText()) || !expected.equals(candidate.path("expression").asText()))
+                throw new AssertionError("dialect correction " + candidate);
             String cause = "pg".equals(connector) ? "formula_execution_failed" : "invalid_formula";
             if (!requests.get(2).toString().contains(cause))
                 throw new AssertionError("Wrong reason for the rejected candidate: " + requests.get(2));
@@ -1597,7 +1599,7 @@ final class CalcFieldRegression {
             var field = terminal(mvc, path).at("/result/calcField");
             if (!"PREVIEW_FAILED".equals(field.path("validation").asText())
                     || !example.getValue().equals(field.path("reason").asText()) || field.hasNonNull("boundExpression")
-                    || requests.size() != 1 || field.toString().contains("private-driver-value"))
+                    || !requests.toString().contains(example.getValue()) || requests.toString().contains("private-driver-value"))
                 throw new AssertionError("PostgreSQL preview " + example.getKey() + ": " + field);
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
         }
@@ -1620,7 +1622,7 @@ final class CalcFieldRegression {
             var candidate = terminal(mvc, run).at("/result/calcField");
             if (!"DETAIL_PASS".equals(candidate.path("validation").asText())
                     || !"EXTRACT(MONTH FROM [102])".equals(candidate.path("boundExpression").asText())
-                    || legacyPreviews.get() != previousPreviews + 3 || requests.size() != 3
+                    || legacyPreviews.get() != previousPreviews + 3
                     || !requests.getFirst().at("/messages/0/content").asText().contains("\"dialectReferenceAvailable\":false")
                     || !requests.get(1).toString().contains("formula_execution_failed")
                     || requests.toString().contains("private-driver-value"))

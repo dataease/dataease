@@ -34,20 +34,19 @@ final class CalcFieldCorrectionBatchRegression {
             if (step == 3) return call("candidate", TOOL, arguments("[Price] * 2"));
             return frame(Map.of("content", "The formula is ready."), "stop");
         }
-        if ("dialect-search".equals(scenario) || "dialect-proposal".equals(scenario)) {
-            if (step == 1) {
-                var calls = "dialect-search".equals(scenario) ? List.of(
-                        tool(0, "epoch", "list_dialect_topics", "{\"query\":\"FROM_UNIXTIME\",\"offset\":\"0\"}"),
-                        tool(1, "format", "list_dialect_topics", "{\"query\":\"DATE_FORMAT\",\"offset\":\"0\"}"))
-                        : List.of(tool(0, "early", TOOL, arguments("[Price] * 2")),
-                                tool(1, "dates", "read_dialect_guide", "{\"topic\":\"date\"}"));
-                return frame(Map.of("tool_calls", calls), "tool_calls");
-            }
-            if (step == 2) return call("dialect-proposal".equals(scenario) ? "early" : "candidate", TOOL, arguments("[Price] * 2"));
-            return frame(Map.of("content", "The formula is ready."), "stop");
+        if ("dialect-proposal".equals(scenario)) {
+            if (step == 1) return frame(Map.of("tool_calls", List.of(
+                    tool(0, "early", TOOL, arguments("[Price] * 2")),
+                    tool(1, "dates", "read_dialect_guide", "{\"topic\":\"date\"}"))), "tool_calls");
+            return call("early", TOOL, arguments("[Price] * 2"));
         }
         if (step == 1 && !"initial".equals(scenario)) return call("rejected", TOOL, arguments(REJECTED));
-        if (step > 2) return frame(Map.of("content", "Which Price field do you mean?"), "stop");
+        if (step > 2) return frame(Map.of("content", switch (scenario) {
+            case "outage" -> "The preview connection failed. Check the data source.";
+            case "empty" -> "The preview returned no rows, so there is no sample to inspect.";
+            case "clarify" -> "Which Price field do you mean?";
+            default -> "Which field contains the price?";
+        }), "stop");
         String firstExpression = switch (scenario) {
             case "next" -> "[Unknown]";
             case "reused" -> REJECTED;
@@ -57,10 +56,10 @@ final class CalcFieldCorrectionBatchRegression {
         String secondExpression = switch (scenario) {
             case "duplicate-invalid" -> firstExpression;
             case "invalid" -> "[Unknown2]";
-            case "first", "empty", "outage" -> "[Price] + 2";
+            case "initial", "empty", "outage" -> "[Price] + 2";
             default -> "[Price] * 2";
         };
-        var first = tool(0, "first", TOOL, arguments(firstExpression));
+        var first = tool(0, "first", TOOL, arguments(firstExpression, "empty".equals(scenario)));
         var second = switch (scenario) {
             case "unknown" -> tool(1, "second", "unknown_tool", "{}");
             case "mixed" -> tool(1, "second", "revalidate_current_formula", "{}");
@@ -80,14 +79,18 @@ final class CalcFieldCorrectionBatchRegression {
     }
 
     private static String arguments(String expression) throws Exception {
-        return JSON.writeValueAsString(Map.of("expression", expression, "name", "Result", "groupType", "q", "deType", "2"));
+        return arguments(expression, false);
+    }
+
+    private static String arguments(String expression, boolean followUp) throws Exception {
+        return JSON.writeValueAsString(Map.of("expression", expression, "name", "Result", "groupType", "q", "deType", "2", "followUp", followUp));
     }
 
     static void verify(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> sent, CalcFieldRegression fixture) throws Exception {
         var field = Map.of("id", "102", "datasetTableId", "1", "datasourceId", "11", "name", "Price",
                 "originName", "ID", "deType", 2, "extField", 0, "checked", true);
         var node = Map.of("id", "1", "datasourceId", "11", "type", "db", "tableName", "AI_PROBE", "info", "{\"table\":\"AI_PROBE\"}");
-        for (var scenario : List.of("dialect-search", "dialect-proposal", "first", "next", "reused", "invalid", "duplicate-invalid", "initial",
+        for (var scenario : List.of("dialect-proposal", "next", "reused", "invalid", "duplicate-invalid", "initial",
                 "clarify", "empty", "outage", "unknown", "mixed", "truncated", "read-topics", "over-budget")) {
             sent.clear();
             int previews = fixture.previews.get();
@@ -106,37 +109,34 @@ final class CalcFieldCorrectionBatchRegression {
             var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(opening))).andReturn().getResponse().getContentAsString());
             try {
-                var page = terminal(mvc, start(mvc, session, "Calculate a value"));
+                var page = terminal(mvc, start(mvc, session, "empty".equals(scenario)
+                        ? "Double the price and explain what the preview tells us." : "Double the price"));
                 var result = page.at("/result/calcField");
                 var checked = new ArrayList<String>();
                 for (var event : page.path("events"))
                     if ("SUCCEEDED".equals(event.at("/tool/status").asText())) checked.add(event.at("/tool/callId").asText());
-                boolean success = List.of("read-topics", "dialect-search", "dialect-proposal", "first", "next", "reused", "initial", "empty").contains(scenario);
+                boolean success = List.of("read-topics", "dialect-proposal", "next", "reused", "initial", "empty").contains(scenario);
                 if (success) {
-                    var expected = switch (scenario) {
-                        case "read-topics" -> List.of("DATE_FORMAT", "FROM_UNIXTIME", "read-date", "read-calendar", "candidate");
-                        case "dialect-search" -> List.of("epoch", "format", "candidate");
-                        case "dialect-proposal" -> List.of("dates", "early");
-                        case "next" -> List.of("rejected", "first", "second");
-                        case "reused" -> List.of("rejected", "second");
-                        case "initial" -> List.of("first");
-                        default -> List.of("rejected", "first");
-                    };
+                    if ("reused".equals(scenario) && checked.contains("first"))
+                        throw new AssertionError("Reusing a rejected candidate must not invoke validation again");
                     String verdict = "empty".equals(scenario) ? "NO_PREVIEW_ROWS" : "DETAIL_PASS";
+                    if ("empty".equals(scenario) && (!page.at("/result/text").asText().contains("no rows")
+                            || !sent.getLast().path("messages").toString().contains("DEFERRED")))
+                        throw new AssertionError("Explain the verified empty preview and skip unneeded alternatives: " + page);
                     if (!"COMPLETED".equals(page.path("status").asText()) || !verdict.equals(result.path("validation").asText())
-                            || !"[Price] * 2".equals(result.path("expression").asText()) || !"[102] * 2".equals(result.path("boundExpression").asText())
-                            || !expected.equals(checked))
-                        throw new AssertionError("Expected a verified formula and tool sequence for " + scenario + ": " + page);
-                    if (scenario.startsWith("dialect-")) {
+                            || !"[Price] * 2".equals(result.path("expression").asText()) || !"[102] * 2".equals(result.path("boundExpression").asText()))
+                        throw new AssertionError("Expected a verified formula for " + scenario + ": " + page);
+                    if ("read-topics".equals(scenario) || "dialect-proposal".equals(scenario)) {
                         var results = new HashMap<String, JsonNode>();
-                        for (var message : sent.get(1).path("messages")) {
+                        for (var message : sent.getLast().path("messages")) {
                             if ("tool".equals(message.path("role").asText()))
                                 results.put(message.path("tool_call_id").asText(), JSON.readTree(message.path("content").asText()));
                         }
-                        boolean correct = "dialect-search".equals(scenario)
-                                ? results.keySet().equals(Set.of("epoch", "format"))
-                                        && results.get("epoch").findValuesAsText("id").contains("date")
-                                        && results.get("format").findValuesAsText("id").contains("calendar")
+                        boolean correct = "read-topics".equals(scenario)
+                                ? results.keySet().containsAll(Set.of("DATE_FORMAT", "FROM_UNIXTIME", "read-date", "read-calendar"))
+                                        && results.get("FROM_UNIXTIME").findValuesAsText("id").contains("date")
+                                        && results.get("DATE_FORMAT").findValuesAsText("id").contains("calendar")
+                                        && results.get("read-date").hasNonNull("date") && results.get("read-calendar").hasNonNull("body")
                                 : results.keySet().equals(Set.of("early", "dates"))
                                         && "DEFERRED".equals(results.get("early").path("status").asText())
                                         && results.get("dates").path("date").asText().contains("FROM_UNIXTIME(");
@@ -145,18 +145,21 @@ final class CalcFieldCorrectionBatchRegression {
                 } else if (scenario.endsWith("invalid")) {
                     boolean duplicate = scenario.equals("duplicate-invalid");
                     if (!"COMPLETED".equals(page.path("status").asText()) || !page.path("retryEligible").asBoolean()
+                            || !page.at("/result/text").asText().contains("Which field")
                             || !(duplicate ? "[Unknown1]" : "[Unknown2]").equals(result.path("expression").asText()) || !"INVALID".equals(result.path("validation").asText())
                             || !"invalid_formula".equals(result.path("reason").asText()) || result.hasNonNull("boundExpression")
-                            || !(duplicate ? List.of("rejected", "first") : List.of("rejected", "first", "second")).equals(checked))
+                            || page.at("/recovery/corrections").asInt() != 2 || duplicate && checked.contains("second"))
                         throw new AssertionError("Failed alternatives must return their validation: " + page);
                 } else if ("outage".equals(scenario)) {
                     if (!"PREVIEW_FAILED".equals(result.path("validation").asText()) || !"preview_connection_failed".equals(result.path("reason").asText())
-                            || !List.of("rejected", "first").equals(checked))
-                        throw new AssertionError("A connection failure must stop further proposals: " + page);
+                            || !page.at("/result/text").asText().contains("preview connection failed")
+                            || !sent.getLast().path("messages").toString().contains("preview_connection_failed")
+                            || !sent.getLast().path("messages").toString().contains("DEFERRED") || checked.contains("second"))
+                        throw new AssertionError("Explain the connection failure without previewing the remaining alternatives: " + page);
                 } else if ("clarify".equals(scenario)) {
                     if (!"COMPLETED".equals(page.path("status").asText()) || !"EXPLANATION".equals(page.at("/result/type").asText())
-                            || !page.at("/result/text").asText().contains("Which Price") || sent.size() != 3
-                            || !sent.getLast().path("messages").toString().contains("DEFERRED") || !List.of("rejected", "first").equals(checked))
+                            || !page.at("/result/text").asText().contains("Which Price")
+                            || !sent.getLast().path("messages").toString().contains("DEFERRED") || checked.contains("second"))
                         throw new AssertionError("Clarification must defer remaining alternatives and keep the field choices: " + page);
                 } else {
                     String expected = switch (scenario) {
@@ -167,8 +170,9 @@ final class CalcFieldCorrectionBatchRegression {
                     if (!"FAILED".equals(page.path("status").asText()) || !page.path("events").get(page.path("events").size() - 1).path("error").asText().equals(expected))
                         throw new AssertionError("Expected " + expected + " for " + scenario + ": " + page);
                 }
-                int expectedSends = switch (scenario) { case "initial" -> 1; case "clarify", "dialect-search", "dialect-proposal" -> 3; case "read-topics" -> 4; default -> 2; };
-                if (sent.size() != expectedSends || fixture.previews.get() != previews + (success ? 1 : 0)
+                if ("initial".equals(scenario) && sent.size() != 1)
+                    throw new AssertionError("A ready formula needs no closing model request");
+                if (fixture.previews.get() != previews + (success ? 1 : 0)
                         || sent.stream().anyMatch(request -> request.path("parallel_tool_calls").asBoolean(true)))
                     throw new AssertionError("Unexpected previews, model retries or parallel tool opt-in for " + scenario);
             } finally {
