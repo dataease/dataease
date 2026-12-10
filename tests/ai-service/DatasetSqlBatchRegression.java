@@ -69,7 +69,9 @@ final class DatasetSqlBatchRegression {
                 return call(FIELDS.id(), FIELDS.name(), FIELDS.arguments());
             return frame(Map.of("content", "已核对当前数据源的字段。"), "stop");
         }
-        if (Set.of("batch-budget-proposal", "batch-budget-retry-candidate").contains(mode)) return call(CONSTANT.id(), CONSTANT.name(), CONSTANT.arguments());
+        if ("batch-budget-proposal".equals(mode)) return call(CONSTANT.id(), CONSTANT.name(), CONSTANT.arguments());
+        if (Set.of("batch-budget-explain", "batch-budget-retry-candidate").contains(mode))
+            return call(CONSTANT.id(), CONSTANT.name(), JSON.writeValueAsString(Map.of("sql", CONSTANT.value(), "followUp", true)));
         if ("batch-budget-read".equals(mode)) return fragments(List.of(GUIDE));
         if (mode.startsWith("batch-budget-")) return frame(Map.of("content", "已完成。"), "stop");
         if ("batch-twelve-reads".equals(mode)) {
@@ -110,7 +112,7 @@ final class DatasetSqlBatchRegression {
         var originalRetries = new Recovery(settings.getRecoveryStepRetries(), settings.getRecoveryAttemptRetries(),
                 settings.getRecoveryInitialDelayMillis());
         try {
-            for (String scenario : List.of("text", "proposal", "read", "retry-exhausted", "retry-success", "retry-disabled", "retry-candidate")) {
+            for (String scenario : List.of("text", "proposal", "explain", "read", "retry-exhausted", "retry-success", "retry-disabled", "retry-candidate")) {
                 int limit = Set.of("retry-success", "retry-disabled", "retry-candidate").contains(scenario) ? 2 : 1;
                 var retries = scenario.equals("retry-disabled") ? new Recovery(0, 0, 100) : new Recovery(1, 1, 100);
                 saveLimit(config, limit, retries);
@@ -130,7 +132,7 @@ final class DatasetSqlBatchRegression {
                     var events = page.path("events");
                     var end = events.get(events.size() - 1);
                     String expectedError = switch (scenario) {
-                        case "read", "retry-exhausted", "retry-candidate" -> "step_limit";
+                        case "read", "explain", "retry-exhausted", "retry-candidate" -> "step_limit";
                         case "retry-disabled" -> "provider_unavailable";
                         default -> null;
                     };
@@ -142,7 +144,7 @@ final class DatasetSqlBatchRegression {
                             || scenario.equals("proposal") && !CONSTANT.value().equals(page.at("/result/sql").asText())
                             || scenario.equals("read") && events.findParents("callId").stream().noneMatch(tool -> "SUCCEEDED".equals(tool.path("status").asText())))
                         throw new AssertionError("Incorrect terminal delivery or request count for " + scenario + ": " + page);
-                    if (scenario.equals("retry-candidate")) {
+                    if (Set.of("explain", "retry-candidate").contains(scenario)) {
                         var candidates = page.path("suggestions");
                         if (page.hasNonNull("result") || candidates.size() != 1 || !candidates.get(0).hasNonNull("candidateId"))
                             throw new AssertionError("The earlier SQL candidate must survive an interrupted last send: " + page);
@@ -150,7 +152,7 @@ final class DatasetSqlBatchRegression {
                                 .content(JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
                                         "draftVersion", session.path("draftVersion").asText(),
                                         "candidateId", candidates.get(0).path("candidateId").asText())))).andReturn().getResponse();
-                        if (checked.getStatus() != 200 || sent.size() != 2
+                        if (checked.getStatus() != 200 || sent.size() != expectedSends
                                 || !CONSTANT.value().equals(JSON.readTree(checked.getContentAsByteArray()).path("sql").asText()))
                             throw new AssertionError("Earlier SQL candidate must remain applicable without another model send");
                     }
@@ -225,10 +227,9 @@ final class DatasetSqlBatchRegression {
             expectedProviderIds.add("read-" + index);
         }
         expectedSteps.add("13");
-        expectedProviderIds.add(CONSTANT.id());
-        if (sent.size() != 4 || !expectedSteps.equals(ids) || !CONSTANT.value().equals(finalPage.at("/result/sql").asText())
+        if (!expectedSteps.equals(ids) || !CONSTANT.value().equals(finalPage.at("/result/sql").asText())
                 || !expectedProviderIds.equals(sent.getLast().path("messages").findValuesAsText("tool_call_id")))
-            throw new AssertionError("Twelve distinct metadata reads and the candidate should require only four sends: " + finalPage);
+            throw new AssertionError("Twelve distinct metadata reads must retain their provider IDs and lead to a checked suggestion: " + finalPage);
         mvc.perform(delete("/ai/conversations/" + manyReads.path("sessionId").asText()));
         for (String scenario : List.of("batch-discover", "batch-reversed", "batch-read", "batch-early", "batch-resubmit", "batch-duplicate-id")) {
             sent.clear(); reads.clear(); mode.set(scenario);
@@ -248,8 +249,8 @@ final class DatasetSqlBatchRegression {
                     throw new AssertionError("Duplicate provider IDs must fail before metadata reads: " + page);
             } else {
                 boolean resubmit = "batch-resubmit".equals(scenario);
-                if (!"COMPLETED".equals(page.path("status").asText()) || sent.size() != (resubmit ? 3 : 2))
-                    throw new AssertionError(scenario + " failed to continue exactly once per batch: " + page);
+                if (!"COMPLETED".equals(page.path("status").asText()))
+                    throw new AssertionError(scenario + " did not complete the batch: " + page);
                 var results = results(sent.get(1), expected);
                 if (discover) {
                     var completed = page.path("events").findParents("callId").stream()

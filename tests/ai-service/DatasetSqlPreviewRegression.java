@@ -179,7 +179,7 @@ final class DatasetSqlPreviewRegression {
                 if (sent.toString().contains(excluded) || result.toString().contains(excluded))
                     throw new AssertionError("Private preview contents reached assistant inputs or outputs");
             }
-            if (result.toString().contains(EARLY))
+            if (result.toString().contains("WHERE 1 = 1"))
                 throw new AssertionError("Rejected tool arguments reached the author");
             if (repaired) {
                 if (!FIXED.equals(result.at("/suggestions/0/sql").asText()) || result.path("suggestions").size() != 1)
@@ -199,7 +199,7 @@ final class DatasetSqlPreviewRegression {
                 throw new AssertionError("Unresolved preview did not justify a repair");
             }
             var recovered = terminal(mvc, eventPath);
-            if (!recovered.path("result").equals(result.path("result")) || recovered.toString().contains(EARLY))
+            if (!recovered.path("result").equals(result.path("result")) || recovered.toString().contains("WHERE 1 = 1"))
                 throw new AssertionError("Recovery must retain the same controlled diagnostic and checked repair");
             return result;
         } finally {

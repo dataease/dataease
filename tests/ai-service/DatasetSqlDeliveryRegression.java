@@ -32,13 +32,16 @@ final class DatasetSqlDeliveryRegression {
     private static final String DENIED_SQL = "DELETE FROM outside_scope WHERE rejected_value = 1";
     private static final String PROPOSED_SQL = "SELECT `ID` FROM `AI_PROBE`";
     private static final String RENAMED_SQL = "SELECT 1 AS `new value`";
-    private static final String EXPANDED_SQL = "SELECT `ID`, `SALARY` AS `compensation` FROM `AI_PROBE`";
+    private static final String EXPANDED_SQL = "SELECT `ID`, `ORDER_NOTE` AS `说明` FROM `AI_PROBE`";
 
     static String respond(String mode, JsonNode request) throws Exception {
         var messages = request.path("messages");
         var last = messages.get(messages.size() - 1);
         return switch (mode) {
             case "sql-delivery-text", "sql-delivery-permission-conflict" -> chunks();
+            case "sql-delivery-echo" -> frame(Map.of("content", "Example: synthetic-"), "")
+                    .replace("\"finish_reason\":\"\"", "\"finish_reason\":null")
+                    + frame(Map.of("content", "key. Values"), "stop");
             case "sql-delivery-explain" -> frame(Map.of("content", messages.toString().contains("sales_count")
                     ? "sales_count counts the matching rows" : "LEFT JOIN preserves every row on the left"), "stop");
             case "sql-delivery-rejected" -> "user".equals(last.path("role").asText())
@@ -69,7 +72,7 @@ final class DatasetSqlDeliveryRegression {
             case "sql-delivery-accepted" -> switch (last.path("tool_call_id").asText("")) {
                 case "" -> call("read", "get_table_fields", "{\"table\":\"AI_PROBE\"}");
                 case "read" -> call("checked", "propose_sql", JSON.writeValueAsString(Map.of("sql", PROPOSED_SQL, "followUp", true)));
-                default -> frame(Map.of("content", "只保留主键。\n\n```sql\n" + PROPOSED_SQL + "\n```"), "stop");
+                default -> frame(Map.of("content", "只读取需要的 ID 列。\n\n```sql\n" + PROPOSED_SQL + "\n```"), "stop");
             };
             case "sql-delivery-outside-task", "sql-delivery-business-label", "sql-delivery-ambiguous" -> switch (last.path("tool_call_id").asText("")) {
                 case "" -> call("discovery", "search_physical_tables", JSON.writeValueAsString(Map.of(
@@ -81,7 +84,7 @@ final class DatasetSqlDeliveryRegression {
             case "sql-delivery-new-output", "sql-delivery-unchecked-output" -> switch (last.path("tool_call_id").asText("")) {
                 case "" -> call("read", "get_table_fields", "{\"table\":\"AI_PROBE\"}");
                 case "read" -> call("proposal", "propose_sql", JSON.writeValueAsString(Map.of("sql",
-                        mode.equals("sql-delivery-new-output") ? EXPANDED_SQL : EXPANDED_SQL.replace("`SALARY`", "`MISSING_COLUMN`"))));
+                        mode.equals("sql-delivery-new-output") ? EXPANDED_SQL : EXPANDED_SQL.replace("`ORDER_NOTE`", "`MISSING_COLUMN`"))));
                 default -> chunks();
             };
             default -> throw new AssertionError(mode);
@@ -94,6 +97,13 @@ final class DatasetSqlDeliveryRegression {
                 + frame(Map.of("content", FREE_SQL.substring(3)), "")
                 .replace("\"finish_reason\":\"\"", "\"finish_reason\":null")
                 + frame(Map.of("content", "\n已通过预览。"), "stop");
+    }
+
+    private static String streamedText(JsonNode page) {
+        var text = new StringBuilder();
+        for (var event : page.path("events"))
+            if ("TEXT".equals(event.path("type").asText())) text.append(event.path("text").asText());
+        return text.toString();
     }
 
     private static void safe(JsonNode page) {
@@ -411,7 +421,7 @@ final class DatasetSqlDeliveryRegression {
         try {
             mode.set("sql-delivery-text");
             var unsubmitted = terminal(mvc, start(mvc, session, "能举个完整查询例子吗？"));
-            String streamed = String.join("", unsubmitted.path("events").findValuesAsText("text"));
+            String streamed = streamedText(unsubmitted);
             safe(unsubmitted);
             if (!"COMPLETED".equals(unsubmitted.path("status").asText()) || !streamed.contains(FREE_SQL)
                     || !unsubmitted.at("/result/text").asText().contains(FREE_SQL)
@@ -444,6 +454,12 @@ final class DatasetSqlDeliveryRegression {
                 throw new AssertionError("The history tool needs the rejection outcome for the original step");
             safe(terminal(mvc, rejected));
 
+            mode.set("sql-delivery-echo");
+            var echoed = terminal(mvc, start(mvc, session, "Show a short example."));
+            String visible = streamedText(echoed);
+            if (visible.contains("synthetic-key") || !visible.endsWith("Values") || !visible.equals(echoed.at("/result/text").asText()))
+                throw new AssertionError("An echoed connection key split across frames must stay out of events and the final answer");
+
             mode.set("sql-delivery-metadata");
             safe(terminal(mvc, start(mvc, session, "核对 AI_PROBE 的列")));
 
@@ -468,7 +484,7 @@ final class DatasetSqlDeliveryRegression {
                 throw new AssertionError("Ambiguous grounded candidates must wait for the author's choice: " + ambiguous);
 
             mode.set("sql-delivery-accepted");
-            var accepted = terminal(mvc, start(mvc, session, "解释并优化这段 SQL，只保留 AI_PROBE 的 ID 列"));
+            var accepted = terminal(mvc, start(mvc, session, "只查 AI_PROBE 的 ID 列，解释一下这样写的好处"));
             safe(accepted);
             if (!PROPOSED_SQL.equals(accepted.at("/result/sql").asText())
                     || !PROPOSED_SQL.equals(accepted.at("/suggestions/0/sql").asText())
@@ -580,10 +596,10 @@ final class DatasetSqlDeliveryRegression {
         for (String testMode : List.of("sql-delivery-new-output", "sql-delivery-unchecked-output")) {
             var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11",
-                            "editorId", testMode, "sql", "")))).andReturn().getResponse().getContentAsByteArray());
+                            "editorId", testMode, "sql", "SELECT ID FROM AI_PROBE")))).andReturn().getResponse().getContentAsByteArray());
             try {
                 mode.set(testMode);
-                var answer = terminal(mvc, start(mvc, session, "Show personnel details from AI_PROBE", Locale.US));
+                var answer = terminal(mvc, start(mvc, session, "查询订单说明字段", Locale.SIMPLIFIED_CHINESE));
                 safe(answer);
                 if ("sql-delivery-new-output".equals(testMode)) {
                     if (!EXPANDED_SQL.equals(answer.at("/result/sql").asText())
@@ -628,12 +644,12 @@ final class DatasetSqlDeliveryRegression {
                 .content(JSON.writeValueAsBytes(opening))).andReturn().getResponse().getContentAsByteArray());
         try {
             mode.set("sql-delivery-rename");
-            var answer = terminal(mvc, start(mvc, session, "查询订单说明字段，把输出列名改为 new value", Locale.US));
+            var answer = terminal(mvc, start(mvc, session, "Rename the output column to new value", Locale.US));
             safe(answer);
             if (!RENAMED_SQL.equals(answer.at("/result/sql").asText())
                     || !RENAMED_SQL.equals(answer.at("/suggestions/0/sql").asText())
-                    || !answer.at("/result/text").asText().isEmpty() || answer.path("events").findValues("modelRequests").stream().noneMatch(count -> count.asInt() == 1))
-                throw new AssertionError("An alias change can be suggested in the current turn: " + answer);
+                    || !answer.at("/result/text").asText().isEmpty() || !streamedText(answer).isEmpty())
+                throw new AssertionError("The verified alias change should finish without requesting closing prose: " + answer);
         } finally {
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
             mode.set("general");

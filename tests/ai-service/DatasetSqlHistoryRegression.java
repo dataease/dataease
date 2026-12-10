@@ -93,7 +93,7 @@ final class DatasetSqlHistoryRegression extends ConversationSocketRegression.Con
         if (OUTCOMES.equals(question)) {
             return switch (last.path("tool_call_id").asText("")) {
                 case "" -> call("invalid-query", "propose_sql", "{\"sql\":\"not a query\"}");
-                case "invalid-query" -> call("valid-query", "propose_sql", JSON.writeValueAsString(Map.of("sql", OUTCOME_SQL)));
+                case "invalid-query" -> call("valid-query", "propose_sql", JSON.writeValueAsString(Map.of("sql", OUTCOME_SQL, "followUp", true)));
                 case "valid-query" -> call("relation", "read_relations", "{\"fromTable\":\"orders\",\"toTable\":\"items\"}");
                 case "relation" -> call("search", "search_physical_tables", "{\"terms\":\"虚构测试表,unknown_search_marker\"}");
                 default -> frame(Map.of("content", "已完成核对"), "stop");

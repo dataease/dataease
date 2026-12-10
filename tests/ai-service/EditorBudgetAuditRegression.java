@@ -35,12 +35,13 @@ final class EditorBudgetAuditRegression {
         if (followupLookup || malformedProposal || messages.toString().contains("probe-saved-candidate") || messages.toString().contains("probe-keep-two")) {
             boolean calc = request.path("tools").findValuesAsText("name").contains("propose_calc_field");
             boolean invalid = !first && messages.toString().contains("probe-saved-candidate");
+            boolean followUp = first || !messages.toString().contains("probe-keep-two-completed");
             String identity = first ? "candidate-a" : "candidate-b";
             String proposal = calc ? call(identity, "propose_calc_field", JSON.writeValueAsString(Map.of(
-                    "followUp", true, "expression", invalid ? "[Missing field] * 2" : first ? "[Price] * 2" : "[Price] * 3",
+                    "followUp", followUp, "expression", invalid ? "[Missing field] * 2" : first ? "[Price] * 2" : "[Price] * 3",
                     "name", "Result", "deType", "2", "groupType", "d")))
                     : call(identity, "propose_sql", JSON.writeValueAsString(Map.of(
-                    "followUp", true, "sql", invalid ? "SELECT 1; SELECT 2" : first ? "SELECT 1 AS id" : "SELECT 2 AS id")));
+                    "followUp", followUp, "sql", invalid ? "SELECT 1; SELECT 2" : first ? "SELECT 1 AS id" : "SELECT 2 AS id")));
             return proposal + "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":2}}\n\n";
         }
         if (first && request.path("tools").findValuesAsText("name").contains("propose_calc_field"))

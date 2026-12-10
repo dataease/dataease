@@ -219,6 +219,9 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                             feature(context.feature()).auditReference(context), s.getAuditRetentionDays(), recovery);
                     ChatResponse response = transport.callModel(connection, s, finalPrompt, deadline, recheck, modelCapture, recovery);
                     caller(context); recheck.run();
+                    if (!context.background() && feature(context.feature()) instanceof AiToolConversationFeature
+                            && response.getResult().getOutput().getText().contains(connection.key()))
+                        throw AiErrors.error("response_invalid");
                     if (System.currentTimeMillis() >= deadline) throw AiErrors.error("execution_timeout");
                     return response;
                 } catch (RuntimeException failure) {
@@ -262,6 +265,42 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         }
         @Override void close();
     }
+    // A provider can echo its Authorization key across frames. Hold only a matching prefix until
+    // the next delta disambiguates it. Never put the key into author events or conversation history.
+    private static final class ConversationText {
+        private final String key;
+        private final java.util.function.Consumer<String> output;
+        private String pending = "";
+
+        ConversationText(String key, java.util.function.Consumer<String> output) {
+            this.key = key;
+            this.output = output;
+        }
+
+        private String redact(String value) { return value.replace(key, "[SYSTEM_SECRET_REDACTED]"); }
+
+        void append(String delta) {
+            String value = redact(pending + delta);
+            int kept = Math.min(value.length(), key.length() - 1);
+            while (kept > 0 && !value.regionMatches(value.length() - kept, key, 0, kept)) kept--;
+            int end = value.length() - kept;
+            pending = value.substring(end);
+            if (end > 0) output.accept(value.substring(0, end));
+        }
+
+        void finish() {
+            if (!pending.isEmpty()) output.accept(pending);
+        }
+
+        AiToolProtocol.Step finish(AiToolProtocol.Step step) {
+            finish();
+            for (var call : step.calls()) {
+                if (call.id().contains(key) || call.arguments().contains(key)) throw AiErrors.error("response_invalid");
+            }
+            return new AiToolProtocol.Step(redact(step.text()), step.calls());
+        }
+    }
+
     public final class Streaming implements StreamHandle {
         private final Context context;
         private Prompt prompt;
@@ -287,8 +326,11 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         public void verifyDelivery() { delivery.run(); }
         public synchronized void start(Runnable progress, java.util.function.Consumer<String> delta, Runnable completed, java.util.function.Consumer<Throwable> failed) {
             if (connection == null) throw AiErrors.error("cancelled");
-            try { stream.start(connection, settings, prompt, context.deadline(), verify, progress, delta, completed, failed, recovery); }
-            finally { connection = null; prompt = null; verify = null; }
+            try {
+                var text = new ConversationText(connection.key(), delta);
+                stream.start(connection, settings, prompt, context.deadline(), verify, progress,
+                        context.background() ? delta : text::append, () -> { text.finish(); completed.run(); }, failed, recovery);
+            } finally { connection = null; prompt = null; verify = null; }
         }
         @Override public synchronized void close() {
             stream.close();
@@ -386,7 +428,10 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             synchronized (this) {
                 if (closed) throw AiErrors.error("cancelled"); progress.run();
                 active = transport.toolStream();
-                active.start(connection, settings, payload, context.deadline(), allocation, budget, recheck, progress, delta, completed, failed, recovery);
+                var text = new ConversationText(connection.key(), delta);
+                active.start(connection, settings, payload, context.deadline(), allocation, budget, recheck, progress,
+                        context.background() ? delta : text::append,
+                        context.background() ? completed : step -> completed.accept(text.finish(step)), failed, recovery);
             }
         }
         public synchronized void close() {
