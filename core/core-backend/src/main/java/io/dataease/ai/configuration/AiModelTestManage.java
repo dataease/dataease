@@ -15,6 +15,7 @@ import java.util.*;
 
 @Component
 public class AiModelTestManage {
+    private static final long TEST_TIMEOUT_MILLIS = 60_000;
     private static final String BASIC_PROBE = AiPromptResources.section("model-test.md", "basic");
     private static final String STRUCTURED_PROBE = AiPromptResources.section("model-test.md", "structured");
     private final AiConfigurationManage configuration;
@@ -27,12 +28,12 @@ public class AiModelTestManage {
     public List<String> discover(Candidate candidate) {
         var connection = configuration.candidate(candidate, false);
         var settings = configuration.setting();
-        return transport.discover(connection, settings, System.currentTimeMillis() + settings.getRequestTimeoutSeconds() * 1000L, configuration.maintenanceCheck(connection, candidate));
+        return transport.discover(connection, settings, System.currentTimeMillis() + TEST_TIMEOUT_MILLIS, configuration.maintenanceCheck(connection, candidate));
     }
     public TestResult test(Candidate candidate, boolean savedSummary) {
         var connection = configuration.candidate(candidate, true);
         var settings = configuration.setting(); long started = System.currentTimeMillis();
-        long deadline = started + settings.getRequestTimeoutSeconds() * 1000L;
+        long deadline = started + TEST_TIMEOUT_MILLIS;
         AiAccess.Identity identity = access.configurationIdentity();
         Runnable recheck = configuration.maintenanceCheck(connection, candidate, identity);
         boolean basic = false, structured = false;

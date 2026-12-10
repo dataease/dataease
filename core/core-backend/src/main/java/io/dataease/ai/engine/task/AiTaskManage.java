@@ -69,6 +69,7 @@ public class AiTaskManage implements AiToolConversationFeature {
     private static final class Run {
         final Work work;
         volatile AiRuntimeManage.StreamHandle stream;
+        Thread businessThread;
         final StringBuilder text = new StringBuilder();
         final List<AiToolProtocol.Message> transcript = new ArrayList<>();
         final List<Tool> tools = new ArrayList<>();
@@ -78,7 +79,7 @@ public class AiTaskManage implements AiToolConversationFeature {
         volatile String failureStackTrace;
         volatile boolean unsafeToolInFlight;
         String recoverySource = "LEGACY";
-        int maxModelRequests = AiConfigDtos.DEFAULT_MAX_MODEL_REQUESTS;
+        int maxModelRequests = 12; // Legacy accepted attempts predate configurable request counts.
         Run(Work work) { this.work = work; }
     }
     private static Thread daemon(Runnable work, String name) { var thread = new Thread(work, name); thread.setDaemon(true); return thread; }
@@ -342,17 +343,17 @@ public class AiTaskManage implements AiToolConversationFeature {
         em.createQuery("delete from CoreAiTaskResource r where r.taskId=:task and r.attemptId=:attempt")
                 .setParameter("task", attempt.getTaskId()).setParameter("attempt", attempt.getId()).executeUpdate();
         wakeAfterCommit();
-        finishAuditAfterCommit(running.get(attempt.getId()), state, now);
+        finishAuditAfterCommit(running.get(attempt.getId()), state, code, now);
     }
-    private void finishAuditAfterCommit(Run run, String state, long finishedAt) {
+    private void finishAuditAfterCommit(Run run, String state, String code, long finishedAt) {
         if (run == null) return;
         org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() {
             @Override public void afterCommit() {
                 if (run.work.businessAudit() != null) {
-                    run.work.businessAudit().end(state, finishedAt);
+                    run.work.businessAudit().end(state, finishedAt, code);
                 } else if (run.stream != null) {
                     var audit = run.stream.recovery().audit();
-                    if (audit != null) audit.end(state, finishedAt);
+                    if (audit != null) audit.end(state, finishedAt, code);
                 }
             }
         });
@@ -605,7 +606,7 @@ public class AiTaskManage implements AiToolConversationFeature {
             }
             while (!stopped && running.size() < 20 && hasTasks("('QUEUED')")) {
                 Run run = claimRun(); if (run == null) break;
-                try { execute(run); } catch (RuntimeException failure) { fail(run, failure); }
+                try { authorized(run.work.owner(), () -> { execute(run); return null; }); } catch (RuntimeException failure) { fail(run, failure); }
             }
             return ACTIVE_POLL_MILLIS;
         } catch (RuntimeException unavailable) {
@@ -656,7 +657,7 @@ public class AiTaskManage implements AiToolConversationFeature {
                 // License and authorization interceptors require the same installed identity as task workers.
                 authorized(owner, () -> {
                     if ("QUEUED".equals(attempt.getStatus())) runtime.getObject().verifyTaskAdmission(owner);
-                    else runtime.getObject().verifyTaskExecution(owner, attempt.getModelId(), attempt.getModelRevision(), attempt.getCredentialRevision());
+                    else runtime.getObject().verifyTaskExecution(owner, attempt.getModelId());
                     // Runnable work performs its initial resource read only after claim fixes the execution deadline.
                     if ("QUEUED".equals(attempt.getStatus()) ? capacityFull : attempt.getModelId() != null)
                         scene(input(task).scene()).authorize(context(task));
@@ -714,7 +715,7 @@ public class AiTaskManage implements AiToolConversationFeature {
                     .setParameter("actor", actor).setMaxResults(1).getSingleResult();
             String fence = UUID.randomUUID().toString();
             long now = System.currentTimeMillis();
-            long deadline = now + em.find(CoreAiSetting.class, 1L).getRequestTimeoutSeconds() * 1000L;
+            long deadline = now + em.find(CoreAiSetting.class, 1L).getBackgroundTimeoutSeconds() * 1000L;
             int won = em.createQuery("update CoreAiTaskAttempt a set a.status='RUNNING', a.nodeId=:node, a.fence=:fence, a.startedAt=:now, a.deadline=:deadline where a.id=:id and a.status='QUEUED' and a.queueDeadline>:now")
                     .setParameter("node", lease).setParameter("fence", fence).setParameter("now", now).setParameter("deadline", deadline).setParameter("id", id).executeUpdate();
             if (won != 1) return null;
@@ -756,7 +757,7 @@ public class AiTaskManage implements AiToolConversationFeature {
     /** Parser/validator hot loops only inspect local liveness; they never deliver or commit output. */
     private void progress(Run run) {
         if (stopped || run.failureCode != null || running.get(run.work.attemptId()) != run) throw AiErrors.error("cancelled");
-        if (System.currentTimeMillis() >= run.work.deadline() || run.stream != null && System.currentTimeMillis() >= run.stream.deadline()) throw AiErrors.error("timeout");
+        if (System.currentTimeMillis() >= run.work.deadline() || run.stream != null && System.currentTimeMillis() >= run.stream.deadline()) throw AiErrors.error("execution_timeout");
     }
     /** Fresh durable ownership check at dispatch, model/tool and result boundaries. */
     private void active(Run run) {
@@ -779,14 +780,14 @@ public class AiTaskManage implements AiToolConversationFeature {
     private void execute(Run run) {
         check(run);
         var work = run.work; var scene = scene(work.input().scene());
-        if (scene instanceof AiBusinessTaskScene business) {
-            businessWorkers.execute(() -> executeBusiness(run, business));
-            return;
-        }
         var attemptIdentity = em.find(CoreAiTaskAttempt.class, work.attemptId());
         var acceptedPolicy = attemptIdentity.getRecoveryJson() == null ? null : decode(attemptIdentity.getRecoveryJson(), RecoverySnapshot.class);
         if (acceptedPolicy != null && acceptedPolicy.maxModelRequests() != null) {
             run.maxModelRequests = acceptedPolicy.maxModelRequests();
+        }
+        if (scene instanceof AiBusinessTaskScene business) {
+            businessWorkers.execute(() -> executeBusiness(run, business, acceptedPolicy));
+            return;
         }
         var definitions = scene.tools(work.context());
         String draft = AiPromptFingerprint.of(new Prompt(Objects.toString(work.input().sql(), "")));
@@ -795,7 +796,7 @@ public class AiTaskManage implements AiToolConversationFeature {
         AiToolProtocol.Input input = null;
         if (definitions.isEmpty()) {
             var prompt = new Prompt(List.of(new SystemMessage(work.context().instruction()), new UserMessage(work.input().text())));
-            stream = runtime.getObject().streamTask(code(), work.taskId().toString(), new AiDataScope(work.taskId().toString(), version, AiPromptFingerprint.of(prompt), false, null), prompt, work.deadline());
+            stream = runtime.getObject().streamTask(code(), work.taskId().toString(), new AiDataScope(work.taskId().toString(), version, AiPromptFingerprint.of(prompt), false, null), prompt, work.deadline(), run.maxModelRequests);
         } else {
             run.transcript.add(AiToolProtocol.Message.text("system", work.context().instruction()));
             run.transcript.add(AiToolProtocol.Message.text("user", work.input().text())); input = new AiToolProtocol.Input(run.transcript, definitions);
@@ -809,19 +810,31 @@ public class AiTaskManage implements AiToolConversationFeature {
         stream.recovery().link(new io.dataease.api.ai.runtime.AiExecutionLink(work.taskId().toString(), work.attemptId().toString(), attemptIdentity.getAttemptNumber(),
                 attemptIdentity.getSourceAttemptId() == null ? null : attemptIdentity.getSourceAttemptId().toString()));
         stream.recovery().observe(ignored -> recoveryProgress(run));
-        var model = stream.model();
-        // Pin actual selected model before any network send; a failed state commit cannot submit a request.
-        boolean saved = Boolean.TRUE.equals(tx.execute(status -> em.createQuery("update CoreAiTaskAttempt a set a.modelId=:model, a.modelRevision=:revision, a.credentialRevision=:credential, a.modelIdentifier=:identifier, a.deadline=:deadline, a.executionId=:execution where a.id=:id and a.status='RUNNING' and a.fence=:fence and a.nodeId=:node")
-                .setParameter("model", model.id()).setParameter("revision", model.revision()).setParameter("credential", model.credentialRevision()).setParameter("identifier", model.identifier())
-                .setParameter("deadline", stream.deadline()).setParameter("execution", stream.executionId()).setParameter("id", work.attemptId()).setParameter("fence", work.fence()).setParameter("node", work.nodeId()).executeUpdate() == 1));
-        if (!saved) throw AiErrors.error("cancelled");
+        bindModel(work, stream.executionId(), stream.model());
         if (stream instanceof AiRuntimeManage.ToolStreaming tools) tools.send(input, () -> progress(run), value -> append(run, value), step -> step(run, step), failure -> fail(run, failure));
         else ((AiRuntimeManage.Streaming) stream).start(() -> progress(run), value -> append(run, value), () -> complete(run, draft), failure -> fail(run, failure));
     }
-    private void executeBusiness(Run run, AiBusinessTaskScene scene) {
+    private void bindModel(Work work, String executionId, AiRuntimeManage.ModelSnapshot model) {
+        // Pin actual selected model before any network send; a failed state commit cannot submit a request.
+        boolean saved = Boolean.TRUE.equals(tx.execute(status -> em.createQuery("update CoreAiTaskAttempt a set a.modelId=:model, a.modelRevision=:revision, a.credentialRevision=:credential, a.modelIdentifier=:identifier, a.deadline=:deadline, a.executionId=:execution where a.id=:id and a.status='RUNNING' and a.fence=:fence and a.nodeId=:node")
+                .setParameter("model", model.id()).setParameter("revision", model.revision()).setParameter("credential", model.credentialRevision()).setParameter("identifier", model.identifier())
+                .setParameter("deadline", work.deadline()).setParameter("execution", executionId).setParameter("id", work.attemptId()).setParameter("fence", work.fence()).setParameter("node", work.nodeId()).executeUpdate() == 1));
+        if (!saved) throw AiErrors.error("cancelled");
+    }
+    private void executeBusiness(Run run, AiBusinessTaskScene scene, RecoverySnapshot acceptedPolicy) {
         var work = run.work;
+        synchronized (run) {
+            progress(run);
+            run.businessThread = Thread.currentThread();
+        }
         try {
             authorized(work.owner(), () -> {
+                var version = work.attemptId() + ":" + work.fence();
+                var scope = new AiDataScope(work.taskId().toString(), version, null, false, null);
+                var calls = runtime.getObject().businessCalls(code(), scope, work.businessAudit(),
+                        acceptedPolicy != null && "ACCEPTED".equals(acceptedPolicy.source()) ? acceptedPolicy.policy()
+                                : new AiConfigDtos.Recovery(0, 0, 1000), run.maxModelRequests);
+                bindModel(work, work.businessAudit().executionId(), calls.model());
                 scene.execute(work.context(), new AiBusinessTaskScene.Execution() {
                     @Override
                     public void check() {
@@ -831,12 +844,8 @@ public class AiTaskManage implements AiToolConversationFeature {
                     @Override
                     public <T> T call(Prompt prompt, java.util.function.Function<String, T> validate) {
                         check();
-                        var engine = runtime.getObject();
-                        String version = work.attemptId() + ":" + work.fence();
-                        var scope = new AiDataScope(work.taskId().toString(), version,
-                                AiPromptFingerprint.of(prompt), false, null);
                         var attempt = work.businessAudit();
-                        String result = engine.callBusinessTask(code(), scope, prompt, attempt).getResult().getOutput().getText();
+                        String result = calls.send().apply(prompt).getResult().getOutput().getText();
                         try {
                             return validate.apply(result);
                         } catch (RuntimeException invalid) {
@@ -868,6 +877,8 @@ public class AiTaskManage implements AiToolConversationFeature {
             terminal(run, "COMPLETED", null, null);
         } catch (RuntimeException failure) {
             fail(run, failure);
+        } finally {
+            synchronized (run) { run.businessThread = null; }
         }
     }
 
@@ -971,7 +982,7 @@ public class AiTaskManage implements AiToolConversationFeature {
                 var attempt = em.find(CoreAiTaskAttempt.class, run.work.attemptId(), LockModeType.PESSIMISTIC_WRITE);
                 if (attempt == null) return;
                 if (attempt.getFinishedAt() != null) {
-                    finishAuditAfterCommit(run, attempt.getStatus(), attempt.getFinishedAt());
+                    finishAuditAfterCommit(run, attempt.getStatus(), attempt.getErrorCode(), attempt.getFinishedAt());
                     return;
                 }
                 if (!"RUNNING".equals(attempt.getStatus()) || !Objects.equals(attempt.getFence(), run.work.fence()) || !run.work.nodeId().equals(attempt.getNodeId())) return;
@@ -988,7 +999,12 @@ public class AiTaskManage implements AiToolConversationFeature {
             running.remove(run.work.attemptId(), run);
         } finally { close(run); wakeup.release(); }
     }
-    private void close(Run run) { if (run.stream != null) run.stream.close(); }
+    private void close(Run run) {
+        if (run.stream != null) run.stream.close();
+        synchronized (run) {
+            if (run.businessThread != null && run.businessThread != Thread.currentThread()) run.businessThread.interrupt();
+        }
+    }
     private void interruptOwn() {
         if (nodeId != null) interrupted(nodeId);
     }

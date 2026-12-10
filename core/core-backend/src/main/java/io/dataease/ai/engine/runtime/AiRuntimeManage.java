@@ -30,8 +30,8 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             long deadline, RequestAttributes request, String proxyBinding, String taskId, String taskVersion, AiDataScope scope, AiDeploymentMode.State deployment, String usageRevision, ExecutionSnapshot snapshot) implements AiExecutionContext {
         public Long proxyOrganizationId() { return proxyBinding != null && !proxyBinding.endsWith(":none") ? organizationId : null; }
     }
-    private record ExecutionSnapshot(CoreAiSetting settings, CoreAiModel model, AiAccess.AcceptedUsage usage) { }
-    private CoreAiSetting settings(Context context) { return context.snapshot() == null ? configuration.setting() : context.snapshot().settings(); }
+    private record ExecutionSnapshot(CoreAiSetting settings, CoreAiModel model, AiAccess.AcceptedUsage usage, AiRecovery recovery) { }
+    private CoreAiSetting settings(Context context) { return context.snapshot().settings(); }
     private final Map<String, AiFeature> features;
     private final AiConfigurationManage configuration;
     private final CoreAiOrgPolicyRepository policies;
@@ -52,32 +52,26 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         this.configuration = configuration; this.policies = policies; this.secrets = secrets; this.transport = transport; this.json = json; this.access = access;
     }
     @Override public AiExecutionContext current(String feature, AiDataScope scope) {
-        Objects.requireNonNull(scope);
-        feature(feature);
-        if (V3UserUtil.getUid() == null || V3UserUtil.getLink() != null || RequestContextHolder.getRequestAttributes() == null) throw AiErrors.error("forbidden");
-        AiAccess.Identity identity = access.capture();
-        access.verify(identity, false);
-        Long actor = identity.actor();
-        Long org = identity.organization();
-        return new Context(UUID.randomUUID().toString(), feature, actor, org, false,
-                System.currentTimeMillis() + configuration.setting().getRequestTimeoutSeconds() * 1000L,
-                RequestContextHolder.getRequestAttributes(), binding(), null, null, scope, identity.deployment(), usageRevision(identity), null);
+        return foreground(feature, scope, false);
     }
-    /** A foreground question accepts policy once; later boundaries still reauthorize identity and resources. */
     public AiExecutionContext currentConversation(String feature, AiDataScope scope) {
+        return foreground(feature, scope, true);
+    }
+    private Context foreground(String feature, AiDataScope scope, boolean conversation) {
         Objects.requireNonNull(scope); feature(feature);
         if (V3UserUtil.getUid() == null || V3UserUtil.getLink() != null || RequestContextHolder.getRequestAttributes() == null) throw AiErrors.error("forbidden");
         AiAccess.Identity identity = access.capture();
-        var usage = access.acceptUsage(identity);
+        var usage = conversation ? access.acceptUsage(identity) : null;
+        if (!conversation) access.verify(identity, false);
         CoreAiSetting settings = json.convertValue(configuration.setting(), CoreAiSetting.class);
         CoreAiOrgPolicy policy = enabledPolicy(identity.organization(), settings);
         Long selected = policy != null && "SPECIFIED".equals(policy.getMode()) ? policy.getModelId() : settings.getDefaultModelId();
         CoreAiModel model = json.convertValue(configuration.available(selected), CoreAiModel.class);
         Context context = new Context(UUID.randomUUID().toString(), feature, identity.actor(), identity.organization(), false,
-                System.currentTimeMillis() + settings.getRequestTimeoutSeconds() * 1000L,
-                RequestContextHolder.getRequestAttributes(), binding(), null, null, scope, identity.deployment(), null,
-                new ExecutionSnapshot(settings, model, usage));
-        resolve(context, settings);
+                System.currentTimeMillis() + settings.getInteractiveTimeoutSeconds() * 1000L,
+                RequestContextHolder.getRequestAttributes(), binding(), null, null, scope, identity.deployment(), conversation ? null : usageRevision(settings, policy),
+                new ExecutionSnapshot(settings, model, usage, new AiRecovery(settings)));
+        if (conversation) resolve(context, settings);
         return context;
     }
     @Override public AiExecutionContext task(String feature, String taskId, AiDataScope scope) {
@@ -90,17 +84,33 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         if (identity == null || identity.actorId() == null || identity.identityVersion() == null) throw AiErrors.error("forbidden");
         AiDeploymentMode.State deployment = access.mode();
         access.verify(new AiAccess.Identity(identity.actorId(), identity.organizationId(), identity.proxyOrganizationId(), deployment), false);
+        var settings = json.convertValue(configuration.setting(), CoreAiSetting.class);
+        var policy = enabledPolicy(identity.organizationId(), settings);
+        Long selected = policy != null && "SPECIFIED".equals(policy.getMode()) ? policy.getModelId() : settings.getDefaultModelId();
+        var model = json.convertValue(configuration.available(selected), CoreAiModel.class);
         return new Context(UUID.randomUUID().toString(), feature, identity.actorId(), identity.organizationId(), true,
-                Math.min(deadline, System.currentTimeMillis() + configuration.setting().getRequestTimeoutSeconds() * 1000L),
-                null, identity.actorId() + ":" + (identity.proxyOrganizationId() == null ? "none" : identity.proxyOrganizationId()), taskId, identity.identityVersion(), scope, deployment, usageRevision(new AiAccess.Identity(identity.actorId(), identity.organizationId(), identity.proxyOrganizationId(), deployment)), null);
+                deadline == Long.MAX_VALUE ? System.currentTimeMillis() + settings.getBackgroundTimeoutSeconds() * 1000L : deadline,
+                null, identity.actorId() + ":" + (identity.proxyOrganizationId() == null ? "none" : identity.proxyOrganizationId()), taskId, identity.identityVersion(), scope, deployment, usageRevision(settings, policy), new ExecutionSnapshot(settings, model, null, new AiRecovery(settings)));
     }
     @Override public ChatModel current(AiExecutionContext value) {
         if (!(value instanceof Context context)) throw AiErrors.error("forbidden");
         return current(context, null);
     }
-    public ChatResponse callBusinessTask(String feature, AiDataScope scope, Prompt prompt, AiAuditManage.TaskAttempt attempt) {
-        var context = (Context) task(feature, attempt.taskId(), scope, attempt.deadline());
-        return current(context, attempt).call(prompt);
+    /** All validated prompts emitted by a durable business attempt share its selected model, limits and retry budget. */
+    public record BusinessCalls(ModelSnapshot model, java.util.function.Function<Prompt, ChatResponse> send) { }
+    public BusinessCalls businessCalls(String feature, AiDataScope scope,
+            AiAuditManage.TaskAttempt attempt, io.dataease.api.ai.config.AiConfigDtos.Recovery policy, int maxRequests) {
+        var c = (Context) task(feature, attempt.taskId(), scope, attempt.deadline());
+        var recovery = new AiRecovery(settings(c), maxRequests);
+        recovery.freeze(policy);
+        var snapshot = new ExecutionSnapshot(settings(c), c.snapshot().model(), null, recovery);
+        var model = snapshot.model();
+        return new BusinessCalls(new ModelSnapshot(model.getId(), model.getConfigRevision(), model.getCredentialRevision(), model.getModelIdentifier()), prompt -> {
+            var bound = new AiDataScope(scope.reference(), scope.permissionVersion(), AiPromptFingerprint.of(prompt), false, null);
+            var context = new Context(c.executionId(), c.feature(), c.actorId(), c.organizationId(), true, c.deadline(),
+                    c.request(), c.proxyBinding(), c.taskId(), c.taskVersion(), bound, c.deployment(), c.usageRevision(), snapshot);
+            return current(context, attempt).call(prompt);
+        });
     }
     private ChatModel current(Context context, AiAuditManage.TaskAttempt attempt) {
         caller(context);
@@ -110,49 +120,34 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                 if (TransactionSynchronizationManager.isActualTransactionActive()) throw AiErrors.error("transaction_active");
                 CoreAiSetting s = settings(context);
                 CoreAiModel model = resolve(context, s);
-                long deadline = Math.min(context.deadline(), System.currentTimeMillis() + s.getRequestTimeoutSeconds() * 1000L);
+                long deadline = context.deadline();
                 Prompt finalPrompt = AiPromptPolicy.constrain(prompt, model.getModelIdentifier(), s.getMaxOutputTokens(), s.getMaxInputChars(), json, model.getOutputTokenParameter());
                 if (context.scope().inputFingerprint() != null && !AiPromptFingerprint.of(finalPrompt).equals(context.scope().inputFingerprint())) throw AiErrors.error("scope_changed");
                 inspect(context, finalPrompt);
                 var connection = new AiConfigurationManage.Connection(model.getId(), model.getConfigRevision(), model.getProvider(),
                         model.getBaseUrl(), secrets.decrypt(model.getKeyEnvelope(), model.getId()), model.getModelIdentifier());
-                CoreAiSetting admissionSettings = json.convertValue(s, CoreAiSetting.class);
-                Runnable verifyPolicy = () -> {
-                    inspect(context, finalPrompt);
-                    if (context.snapshot() != null) { resolve(context, s); return; }
-                    CoreAiSetting latest = settings(context);
-                    CoreAiModel current = resolve(context, latest);
-                    if (!securityPolicyEquivalent(s, latest) || !Objects.equals(current.getId(), model.getId())
-                            || !Objects.equals(current.getConfigRevision(), model.getConfigRevision())
-                            || !Objects.equals(current.getCredentialRevision(), model.getCredentialRevision())) throw AiErrors.error("conflict");
-                    updateAdmission(admissionSettings, latest);
-                };
+                Runnable verifyPolicy = () -> { inspect(context, finalPrompt); resolve(context, s); };
                 // Transport runs policy rechecks on its own HTTP worker; install the trusted task identity there.
-                Runnable recheck = !context.background() ? verifyPolicy : () ->
+                Runnable recheck = context.snapshot().usage() != null ? verifyPolicy : () ->
                         new AiIdentityScope(access).call(new AiAccess.Identity(context.actorId(), context.organizationId(),
                                 context.proxyOrganizationId(), context.deployment()), () -> {
                             verifyPolicy.run();
                             return null;
                         });
                 var snapshot = new ModelSnapshot(model.getId(), model.getConfigRevision(), model.getCredentialRevision(), model.getModelIdentifier());
-                var capture = audit == null || attempt != null ? null : auditSession(context, snapshot, s.getRevision(), null, s.getAuditRetentionDays());
+                var recovery = context.snapshot().recovery();
+                var capture = audit == null || attempt != null ? null : auditSession(context, snapshot, s.getRevision(), recovery, s.getAuditRetentionDays());
                 if (capture != null && !context.background()) capture.acceptRequest();
                 try {
-                    ChatResponse response;
-                    if (audit != null && attempt != null) {
-                        var modelCapture = attempt.model(audit, context, snapshot, s.getRevision(),
-                                feature(context.feature()).auditReference(context), s.getAuditRetentionDays());
-                        response = transport.callCaptured(connection, admissionSettings, finalPrompt, true, deadline, recheck, modelCapture, false);
-                    } else if (context.snapshot() != null || capture != null) {
-                        response = transport.call(connection, admissionSettings, finalPrompt, context.background(), deadline, recheck, capture, context.snapshot() != null);
-                    } else {
-                        response = transport.call(connection, admissionSettings, finalPrompt, context.background(), deadline, recheck);
-                    }
+                    AiAuditManage.ModelCapture modelCapture = capture == null ? null : capture::beginModel;
+                    if (audit != null && attempt != null) modelCapture = attempt.model(audit, context, snapshot, s.getRevision(),
+                            feature(context.feature()).auditReference(context), s.getAuditRetentionDays(), recovery);
+                    ChatResponse response = transport.callModel(connection, s, finalPrompt, context.background(), deadline, recheck, modelCapture, recovery);
                     caller(context); recheck.run();
-                    if (System.currentTimeMillis() >= deadline) throw AiErrors.error("timeout");
+                    if (System.currentTimeMillis() >= deadline) throw AiErrors.error("execution_timeout");
                     if (capture != null) capture.end("COMPLETED");
                     return response;
-                } catch (RuntimeException failure) { if (capture != null) capture.end("FAILED"); throw failure; }
+                } catch (RuntimeException failure) { if (capture != null) capture.end("FAILED", null, AiErrors.code(failure)); throw failure; }
             }
             @Override public Flux<ChatResponse> stream(Prompt prompt) { return Flux.error(AiErrors.error("unsupported")); }
             @Override public ChatOptions getDefaultOptions() { return ChatOptions.builder().build(); }
@@ -197,10 +192,10 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         private final AiTransport.Stream stream;
         private final ModelSnapshot model;
         private final AiRecovery recovery;
-        private Streaming(Context context, Prompt prompt, AiConfigurationManage.Connection connection, CoreAiSetting settings, Runnable verify, Runnable delivery, ModelSnapshot model) {
-            this.stream = transport.stream(context.background(), context.snapshot() != null); this.model = model;
-            // Plain background streaming keeps its existing retry ceiling. Tool tasks use their persisted attempt policy.
-            this.recovery = context.background() ? new AiRecovery(settings, 5) : new AiRecovery(settings);
+        private Streaming(Context context, Prompt prompt, AiConfigurationManage.Connection connection, CoreAiSetting settings, Runnable verify, Runnable delivery, ModelSnapshot model, Integer maxRequests) {
+            this.stream = transport.stream(context.background(), true); this.model = model;
+            // Retain the accepted request budget throughout all technical retries.
+            this.recovery = maxRequests == null ? context.snapshot().recovery() : new AiRecovery(settings, maxRequests);
             if (audit != null) recovery.audit(auditSession(context, model, settings.getRevision(), recovery, settings.getAuditRetentionDays()));
             this.context = context; this.prompt = prompt; this.connection = connection; this.settings = settings; this.verify = verify; this.delivery = delivery;
         }
@@ -222,20 +217,18 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         }
     }
     public Streaming stream(String feature, AiDataScope scope, Prompt input) {
-        return stream((Context) currentConversation(feature, scope), input);
+        return stream((Context) currentConversation(feature, scope), input, null);
     }
     public Streaming streamTask(String feature, String taskId, AiDataScope scope, Prompt input) {
-        return stream((Context) task(feature, taskId, scope), input);
+        return stream((Context) task(feature, taskId, scope), input, null);
     }
     public Streaming streamTask(String feature, String taskId, AiDataScope scope, Prompt input, long deadline) {
-        return stream(boundedTask(feature, taskId, scope, deadline), input);
+        return stream((Context) task(feature, taskId, scope, deadline), input, null);
     }
-    private Context boundedTask(String feature, String taskId, AiDataScope scope, long deadline) {
-        Context c = (Context) task(feature, taskId, scope);
-        return new Context(c.executionId(), c.feature(), c.actorId(), c.organizationId(), c.background(), Math.min(c.deadline(), deadline),
-                c.request(), c.proxyBinding(), c.taskId(), c.taskVersion(), c.scope(), c.deployment(), c.usageRevision(), c.snapshot());
+    public Streaming streamTask(String feature, String taskId, AiDataScope scope, Prompt input, long deadline, int maxRequests) {
+        return stream((Context) task(feature, taskId, scope, deadline), input, maxRequests);
     }
-    private Streaming stream(Context request, Prompt input) {
+    private Streaming stream(Context request, Prompt input, Integer maxRequests) {
         String feature = request.feature(); AiDataScope scope = request.scope();
         caller(request);
         if (TransactionSynchronizationManager.isActualTransactionActive()) throw AiErrors.error("transaction_active");
@@ -251,32 +244,12 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         var settings = json.convertValue(original, CoreAiSetting.class);
         var modelId = model.getId();
         var configRevision = model.getConfigRevision(); var credentialRevision = model.getCredentialRevision();
-        java.util.function.Consumer<Boolean> policy = enforceDeadline -> {
-            if (detached.snapshot() != null) { resolve(detached, original, enforceDeadline); return; }
-            var latest = settings(detached); var selected = resolve(detached, latest, enforceDeadline);
-            if (!securityPolicyEquivalent(original, latest) || !Objects.equals(modelId, selected.getId())
-                    || !Objects.equals(configRevision, selected.getConfigRevision()) || !Objects.equals(credentialRevision, selected.getCredentialRevision()))
-                throw AiErrors.error("conflict");
-            updateAdmission(settings, latest);
-        };
-        Runnable verify = () -> { inspect(detached, prompt); policy.accept(true); };
-        // resolve() inside policy checks the feature's full scope as well as the current model policy.
-        Runnable delivery = () -> policy.accept(false);
+        Runnable verify = () -> { inspect(detached, prompt); resolve(detached, original, true); };
+        Runnable delivery = () -> resolve(detached, original, false);
         var connection = new AiConfigurationManage.Connection(model.getId(), model.getConfigRevision(), model.getProvider(), model.getBaseUrl(),
                 secrets.decrypt(model.getKeyEnvelope(), model.getId()), model.getModelIdentifier());
         // Only detached setting values enter admission; no JPA/request-bound entity crosses threads.
-        return new Streaming(detached, prompt, connection, settings, verify, delivery, new ModelSnapshot(modelId, configRevision, credentialRevision, model.getModelIdentifier()));
-    }
-    /** Capacity/recovery/retention changes are next-request policy, not revocation of a trusted attempt. */
-    private static boolean securityPolicyEquivalent(CoreAiSetting before, CoreAiSetting after) {
-        return Objects.equals(before.getEnabled(), after.getEnabled())
-                && Objects.equals(before.getDefaultModelId(), after.getDefaultModelId())
-                && Objects.equals(before.getAllowSamples(), after.getAllowSamples());
-    }
-    private static void updateAdmission(CoreAiSetting snapshot, CoreAiSetting latest) {
-        snapshot.setRevision(latest.getRevision());
-        snapshot.setInteractiveConcurrency(latest.getInteractiveConcurrency());
-        snapshot.setBackgroundConcurrency(latest.getBackgroundConcurrency());
+        return new Streaming(detached, prompt, connection, settings, verify, delivery, new ModelSnapshot(modelId, configRevision, credentialRevision, model.getModelIdentifier()), maxRequests);
     }
     /** Same execution/model snapshot across the entire bounded dialogue. No request or managed entity crosses threads. */
     public final class ToolStreaming implements StreamHandle {
@@ -292,7 +265,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         private ToolStreaming(Context context, CoreAiSetting settings, CoreAiModel model, int maxCallsPerReply, int maxModelRequests) {
             this.context = context; this.settings = settings; this.modelIdentifier = model.getModelIdentifier();
             modelId = model.getId(); configRevision = model.getConfigRevision(); credentialRevision = model.getCredentialRevision(); settingRevision = settings.getRevision();
-            if (context.snapshot() != null) connection = new AiConfigurationManage.Connection(model.getId(), model.getConfigRevision(), model.getProvider(), model.getBaseUrl(),
+            connection = new AiConfigurationManage.Connection(model.getId(), model.getConfigRevision(), model.getProvider(), model.getBaseUrl(),
                     secrets.decrypt(model.getKeyEnvelope(), model.getId()), model.getModelIdentifier());
             budget = new AiToolProtocol.Budget(settings.getMaxOutputTokens(), maxCallsPerReply);
             recovery = new AiRecovery(settings, maxModelRequests);
@@ -301,11 +274,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         public String executionId() { return context.executionId(); }
         public long deadline() { return context.deadline(); }
         private CoreAiModel verify(boolean deadline) {
-            if (context.snapshot() != null) return resolve(context, settings, deadline);
-            var latest = settings(context); var current = resolve(context, latest, deadline);
-            if (!securityPolicyEquivalent(settings, latest) || !Objects.equals(modelId, current.getId())
-                    || !Objects.equals(configRevision, current.getConfigRevision()) || !Objects.equals(credentialRevision, current.getCredentialRevision())) throw AiErrors.error("conflict");
-            updateAdmission(settings, latest); return current;
+            return resolve(context, settings, deadline);
         }
         public AiRecovery recovery() { return recovery; }
         public ModelSnapshot model() { return new ModelSnapshot(modelId, configRevision, credentialRevision, modelIdentifier); }
@@ -320,7 +289,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             var feature = (AiToolConversationFeature) feature(context.feature()); feature.authorizeToolInput(context, input);
             int allocation = budget.output;
             var payload = AiToolProtocol.payload(input);
-            if (context.snapshot() != null) payload.putObject("stream_options").put("include_usage", true);
+            payload.putObject("stream_options").put("include_usage", true);
             payload.put("model", model.getModelIdentifier()); payload.put("stream", true); payload.put("n", 1);
             if (allocation > 0) payload.put("MAX_COMPLETION_TOKENS".equals(model.getOutputTokenParameter()) ? "max_completion_tokens" : "max_tokens", allocation);
             String serialized = payload.toString();
@@ -332,12 +301,10 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                 progress.run(); verify(true); feature.authorizeToolInput(context, input);
                 if (!fingerprint.equals(AiToolProtocol.fingerprint(input))) throw AiErrors.error("scope_changed");
             };
-            var selectedConnection = context.snapshot() != null ? connection : new AiConfigurationManage.Connection(model.getId(), model.getConfigRevision(), model.getProvider(), model.getBaseUrl(),
-                    secrets.decrypt(model.getKeyEnvelope(), model.getId()), model.getModelIdentifier());
             synchronized (this) {
                 if (closed) throw AiErrors.error("cancelled"); progress.run();
-                active = transport.toolStream(context.background(), context.snapshot() != null);
-                active.start(selectedConnection, settings, payload, context.deadline(), allocation, budget, recheck, progress, delta, completed, failed, recovery);
+                active = transport.toolStream(context.background(), true);
+                active.start(connection, settings, payload, context.deadline(), allocation, budget, recheck, progress, delta, completed, failed, recovery);
             }
         }
         public synchronized void close() {
@@ -357,10 +324,10 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         return streamTools((Context) task(feature, taskId, scope), input, 1, null);
     }
     public ToolStreaming streamTaskTools(String feature, String taskId, AiDataScope scope, AiToolProtocol.Input input, long deadline) {
-        return streamTools(boundedTask(feature, taskId, scope, deadline), input, 1, null);
+        return streamTools((Context) task(feature, taskId, scope, deadline), input, 1, null);
     }
     public ToolStreaming streamTaskTools(String feature, String taskId, AiDataScope scope, AiToolProtocol.Input input, long deadline, int maxModelRequests) {
-        return streamTools(boundedTask(feature, taskId, scope, deadline), input, 1, maxModelRequests);
+        return streamTools((Context) task(feature, taskId, scope, deadline), input, 1, maxModelRequests);
     }
     private ToolStreaming streamTools(Context request, AiToolProtocol.Input input, int maxCallsPerReply, Integer acceptedMaxModelRequests) {
         String feature = request.feature(); AiDataScope scope = request.scope(); caller(request);
@@ -397,14 +364,17 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
     }
     private CoreAiModel resolve(Context c, CoreAiSetting s) { return resolve(c, s, true); }
     private CoreAiModel resolve(Context c, CoreAiSetting s, boolean enforceDeadline) {
-        if (c.snapshot() != null) return access.withAcceptedUsage(c.snapshot().usage(), () -> resolveAuthorized(c, s, enforceDeadline));
+        if (c.snapshot().usage() != null) return access.withAcceptedUsage(c.snapshot().usage(), () -> resolveAuthorized(c, s, enforceDeadline));
+        if (c.background()) return new AiIdentityScope(access).call(new AiAccess.Identity(c.actorId(), c.organizationId(),
+                c.proxyOrganizationId(), c.deployment()), () -> resolveAuthorized(c, s, enforceDeadline));
         return resolveAuthorized(c, s, enforceDeadline);
     }
     private CoreAiModel resolveAuthorized(Context c, CoreAiSetting s, boolean enforceDeadline) {
-        if (enforceDeadline && System.currentTimeMillis() >= c.deadline()) throw AiErrors.error("timeout");
-        if (c.snapshot() == null && !Objects.equals(c.usageRevision(), usageRevision(c.organizationId(), s))) throw AiErrors.error("scope_changed");
+        if (enforceDeadline && System.currentTimeMillis() >= c.deadline()) throw AiErrors.error("execution_timeout");
+        if (c.usageRevision() != null && !Objects.equals(c.usageRevision(), usageRevision(configuration.currentUsageEpoch(), organizationPolicy(c.organizationId())))) throw AiErrors.error("scope_changed");
         AiFeature feature = feature(c.feature());
         if (c.background()) {
+            if (!Boolean.TRUE.equals(configuration.live(c.snapshot().model().getId()).getEnabled())) throw AiErrors.error("model_unavailable");
             AiFeature.TaskIdentity now = feature.taskIdentity(c.taskId());
             if (now == null || !Objects.equals(now.actorId(), c.actorId()) || !Objects.equals(now.organizationId(), c.organizationId())
                     || !Objects.equals(now.identityVersion(), c.taskVersion()) || !Objects.equals(now.proxyOrganizationId(), c.proxyOrganizationId())) throw AiErrors.error("forbidden");
@@ -417,16 +387,15 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             if (c.background() || !Boolean.TRUE.equals(s.getAllowSamples())) throw AiErrors.error("samples_denied");
             feature.checkSampleConfirmation(c);
         }
-        return c.snapshot() == null ? resolveModel(c.organizationId(), s) : c.snapshot().model();
-    }
-    private String usageRevision(Long organization, CoreAiSetting settings) {
-        return usageRevision(settings, organizationPolicy(organization));
+        return c.snapshot().model();
     }
     private CoreAiOrgPolicy organizationPolicy(Long organization) {
         return organization == null ? null : policies.findById(organization).orElse(null);
     }
     private String usageRevision(CoreAiSetting settings, CoreAiOrgPolicy policy) {
-        Long epoch = settings.getUsageEpoch();
+        return usageRevision(settings.getUsageEpoch(), policy);
+    }
+    private String usageRevision(Long epoch, CoreAiOrgPolicy policy) {
         Long organizationEpoch = policy == null ? 0L : policy.getUsageEpoch();
         if (epoch == null || organizationEpoch == null) throw AiErrors.error("scope_changed");
         return epoch + ":" + organizationEpoch;
@@ -447,12 +416,10 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         if (policy != null && "DISABLED".equals(policy.getMode())) throw AiErrors.error("organization_disabled");
         return policy;
     }
-    public void verifyTaskExecution(AiAccess.Identity owner, Long modelId, Long revision, Long credentialRevision) {
+    public void verifyTaskExecution(AiAccess.Identity owner, Long modelId) {
         verifyUsage(owner);
-        if (modelId != null) {
-            var model = configuration.available(modelId);
-            if (!Objects.equals(revision, model.getConfigRevision()) || !Objects.equals(credentialRevision, model.getCredentialRevision())) throw AiErrors.error("conflict");
-        }
+        // A disabled or deleted model revokes background use. Ordinary model edits apply to future attempts.
+        if (modelId != null && !Boolean.TRUE.equals(configuration.live(modelId).getEnabled())) throw AiErrors.error("model_unavailable");
     }
     public void verifyTaskAdmission(AiAccess.Identity owner) {
         verifyUsage(owner); resolveModel(owner.organization(), configuration.setting());

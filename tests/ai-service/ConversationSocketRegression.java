@@ -887,17 +887,17 @@ public final class ConversationSocketRegression {
             grace(base, service.getPort(), client, editorMillis, modelRequests, release);
             changedScope(base, service.getPort(), client, modelRequests, release);
             crossNode(base, service.getPort(), client, modelRequests, release);
-            timeout.accept(5);
+            timeout.accept(10);
             release.set(new CountDownLatch(1));
             int beforeTimeout = modelRequests.size();
             Accepted limited = start(client, base, "short-deadline", "hold beyond grace");
             try (var tab = Tab.open(service.getPort(), client, "writer")) { bindAndRead(limited, tab, 0); }
-            Thread.sleep(5500);
+            Thread.sleep(10500);
             var timedOut = read(limited, 0);
             if (!"FAILED".equals(timedOut.path("status").asText()) || !timedOut.toString().contains("timeout")
                     || modelRequests.size() - beforeTimeout != 1) throw new AssertionError("original deadline wins during disconnect");
             close(limited); timeout.accept(60);
-            System.out.println("PASS original 5s model deadline during the 30s grace, one model request");
+            System.out.println("PASS original 10s execution deadline during the 30s grace, one model request");
             if ("1".equals(System.getenv("AI_SOCKET_BROWSER"))) {
                 resourceAllowed.set(true);
                 release.get().countDown();

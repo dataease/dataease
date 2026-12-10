@@ -97,16 +97,17 @@ public class AiAuditManage {
             this.startedAt = startedAt;
             this.deadline = deadline;
         }
+        public String executionId() { return executionId; }
         public String taskId() { return link.taskId(); }
         public long deadline() { return deadline; }
         public ModelCapture model(AiAuditManage audit, AiExecutionContext context, AiRuntimeManage.ModelSnapshot model,
-                                  Long settingsRevision, String resourceReference, int retentionDays) {
+                                  Long settingsRevision, String resourceReference, int retentionDays, AiRecovery recovery) {
             return (request, secret, dispatch) -> {
                 Session capture;
                 synchronized (this) {
                     if (finished) throw AiErrors.error("cancelled");
                     if (session == null) {
-                        session = audit.session(context, model, settingsRevision, null, resourceReference, retentionDays);
+                        session = audit.session(context, model, settingsRevision, recovery, resourceReference, retentionDays);
                         session.row.setId(executionId);
                         session.row.setStartedAt(startedAt);
                         session.row.setDeadline(deadline);
@@ -125,11 +126,11 @@ public class AiAuditManage {
             // The business worker validates each successful synchronous response before its next request.
             if (!finished && lastModel != null) session.validationFailed(lastModel);
         }
-        public synchronized void end(String status, long finishedAt) {
+        public synchronized void end(String status, long finishedAt, String failureCode) {
             if (finished) return;
             finished = true;
             lastModel = null;
-            if (session != null) session.end(status, finishedAt, true, null, null);
+            if (session != null) session.end(status, finishedAt, true, null, failureCode);
         }
     }
     private record ModelCall(AiRuntimeManage.ModelSnapshot model, Long settingsRevision, int retentionDays) { }
@@ -188,16 +189,16 @@ public class AiAuditManage {
                 var exchange = prepared != null ? prepared : prepare(request, secret != null ? secret : knownSecret);
                 var entry = exchange.entry;
                 entry.setId(IDUtils.snowID()); entry.setExecutionId(row.getId());
+                if (dispatch != null) {
+                    if (row.getFinishedAt() != null) throw AiErrors.error("cancelled");
+                    dispatch.run();
+                }
                 var p = recovery == null ? null : recovery.progress();
                 String step = p == null || p.stepId() == null ? UUID.randomUUID().toString() : p.stepId();
                 entry.setStepId(step); entry.setKind(kind);
                 entry.setToolName(bounded(row, toolName, 128));
                 entry.setRecoveryReason(p == null ? null : p.reason());
                 entry.setTechnicalRetries(p == null ? 0 : p.technicalRetries()); entry.setCorrections(p == null ? 0 : p.corrections());
-                if (dispatch != null) {
-                    if (row.getFinishedAt() != null) throw AiErrors.error("cancelled");
-                    dispatch.run();
-                }
                 if (call == null) {
                     entry.setModelId(row.getModelId()); entry.setModelRevision(row.getModelRevision());
                     entry.setCredentialRevision(row.getCredentialRevision()); entry.setSettingRevision(row.getSettingRevision());
@@ -260,6 +261,9 @@ public class AiAuditManage {
         }
         public void end(String status, long finishedAt) {
             end(status, finishedAt, false, null, null);
+        }
+        public void end(String status, long finishedAt, String failureCode) {
+            end(status, finishedAt, false, null, failureCode);
         }
         private void end(String status, long finishedAt, boolean evidenceOnly, String cancellationReason, String failureCode) {
             lock.lock();

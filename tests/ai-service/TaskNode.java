@@ -124,7 +124,7 @@ public final class TaskNode {
                 if (context.instruction().contains("controlled-start-read") && Files.exists(Path.of(args[1], "start-read-enabled"))) {
                     try {
                         if (!Files.exists(Path.of(args[1], "start-read-consumed"))) {
-                            Files.createFile(Path.of(args[1], "start-read-consumed")); Thread.sleep(6000);
+                            Files.createFile(Path.of(args[1], "start-read-consumed")); Thread.sleep(11500);
                         }
                     } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); throw AiErrors.error("cancelled"); }
                     catch (java.io.IOException failure) { throw new IllegalStateException(failure); }

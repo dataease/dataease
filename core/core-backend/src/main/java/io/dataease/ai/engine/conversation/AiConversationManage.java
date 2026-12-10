@@ -571,7 +571,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             var response = engine.current(execution).call(prompt);
             // 身份和资源权限可能在模型执行时变化；交付和写入历史前再次复核。
             authorized(state, () -> { check(state); return null; });
-            if (System.currentTimeMillis() >= execution.deadline()) throw AiErrors.error("timeout");
+            if (System.currentTimeMillis() >= execution.deadline()) throw AiErrors.error("execution_timeout");
             String text = response.getResult().getOutput().getText();
             if (text == null || text.isBlank()) throw AiErrors.error("response_invalid");
             if (state.retired) throw AiErrors.error("scope_changed");
@@ -592,7 +592,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             try {
                 while ("RUNNING".equals(run.status)) {
                     long remaining = run.stream.deadline() - System.currentTimeMillis();
-                    if (remaining <= 0) terminate(run, "FAILED", "timeout");
+                    if (remaining <= 0) terminate(run, "FAILED", "execution_timeout");
                     else state.wait(remaining);
                 }
                 authorized(state, () -> { check(state); return null; });
@@ -1598,7 +1598,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         var scene = code == null ? null : scenes.get(code); if (scene == null || scene.backgroundOnly()) throw AiErrors.error("unsupported"); return scene;
     }
     private String expiryReason(Run run, long now) {
-        if (now >= run.stream.deadline() && run.stream.deadline() <= run.lease) return "timeout";
+        if (now >= run.stream.deadline() && run.stream.deadline() <= run.lease) return "execution_timeout";
         if (now >= run.lease) return run.leaseMillis == EDITOR_GRACE_MILLIS ? "connection_interrupted" : "scope_changed";
         return null;
     }

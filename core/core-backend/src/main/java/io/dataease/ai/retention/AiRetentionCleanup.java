@@ -83,9 +83,9 @@ public class AiRetentionCleanup {
         // A terminal background attempt is authoritative. Other executions are bounded by their frozen deadline.
         // Leave a short window for ordinary terminal callbacks to finish before compensating a missing callback.
         var ids = em.createQuery("select e.id from CoreAiAuditExecution e where e.finishedAt is null and "
-                        + "(e.deadline<=:now or exists (select a.id from CoreAiTaskAttempt a where a.executionId=e.id "
+                        + "(e.deadline<=:settled or exists (select a.id from CoreAiTaskAttempt a where a.executionId=e.id "
                         + "and a.status in " + ENDED + " and a.finishedAt is not null and (a.status='INTERRUPTED' or a.finishedAt<=:settled))) order by e.id", String.class)
-                .setParameter("now", now).setParameter("settled", now - 5000).setMaxResults(100).getResultList();
+                .setParameter("settled", now - 5000).setMaxResults(100).getResultList();
         for (String id : ids) tx.executeWithoutResult(status -> {
             var row = em.find(CoreAiAuditExecution.class, id, LockModeType.PESSIMISTIC_WRITE);
             if (row == null || row.getFinishedAt() != null) return;
@@ -98,6 +98,7 @@ public class AiRetentionCleanup {
             long finished = attempt == null ? row.getDeadline() : attempt.getFinishedAt();
             row.setStatus(attempt == null ? "INTERRUPTED" : attempt.getStatus()); row.setFinishedAt(finished);
             row.setRetentionExpiresAt(finished + java.util.concurrent.TimeUnit.DAYS.toMillis(row.getRetentionDays()));
+            if (attempt != null && "FAILED".equals(attempt.getStatus())) row.setFailureCode(attempt.getErrorCode());
             row.setIncomplete(true); row.setRecoveredAt(now);
             // Keep captured request/response and usage; do not invent output or alter already completed steps.
             em.createQuery("update CoreAiAuditEntry e set e.status='INTERRUPTED',e.finishedAt=:finished,e.incomplete=true,e.errorCode='interrupted' where e.executionId=:execution and e.finishedAt is null")

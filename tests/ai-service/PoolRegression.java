@@ -16,9 +16,28 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public final class PoolRegression {
     public static void run(AiAdmission admission, CoreAiSetting settings) throws Exception {
+        rejectedBeforeSend(admission, settings);
         runCase(admission, settings, false);
         runCase(admission, settings, true);
         System.out.println("PASS shared AI pool TCP reuse across credentials, cookie isolation, parallel timeout/cancellation isolation and recovery");
+    }
+    private static void rejectedBeforeSend(AiAdmission admission, CoreAiSetting settings) throws Exception {
+        var transport = new AiTransport(new AiOutboundPolicy() {
+            @Override public java.net.InetAddress[] resolve(String host) throws java.net.UnknownHostException {
+                throw new java.net.UnknownHostException();
+            }
+        }, admission, new ObjectMapper());
+        var recovery = new io.dataease.ai.engine.runtime.AiRecovery(settings);
+        var failed = new CompletableFuture<Throwable>();
+        var options = org.springframework.ai.openai.OpenAiChatOptions.builder().model("allowed").build();
+        try (var stream = transport.stream()) {
+            stream.start(connection("http://unresolvable.invalid/v1", "test"), settings,
+                    new org.springframework.ai.chat.prompt.Prompt("hello", options), System.currentTimeMillis() + 5000,
+                    () -> {}, () -> {}, ignored -> {}, () -> failed.complete(null), failed::complete, recovery);
+            if (!(failed.get(6, TimeUnit.SECONDS) instanceof AiErrors.Failure failure)
+                    || !"dns_failed".equals(failure.safeCode()) || recovery.usage().modelRequests() != 0)
+                throw new AssertionError("DNS rejection must leave zero sent model requests, got " + recovery.usage().modelRequests());
+        } finally { transport.close(); }
     }
     private static void runCase(AiAdmission admission, CoreAiSetting settings, boolean interrupt) throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);

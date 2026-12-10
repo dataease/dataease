@@ -36,7 +36,7 @@ public record AiTool<C>(AiToolProtocol.Definition definition, Action<C> action) 
         Runnable check = () -> {
             active.run();
             if (Thread.currentThread().isInterrupted()) throw AiErrors.error("cancelled");
-            if (System.currentTimeMillis() >= deadline) throw AiErrors.error("timeout");
+            if (System.currentTimeMillis() >= deadline) throw AiErrors.error("execution_timeout");
         };
         check.run();
         String result = action.execute(scope, arguments, check, deadline);

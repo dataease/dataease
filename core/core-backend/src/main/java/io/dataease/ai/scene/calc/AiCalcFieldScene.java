@@ -163,7 +163,7 @@ public class AiCalcFieldScene implements AiConversationScene {
             Runnable guard = () -> {
                 active.run();
                 authorize(context);
-                if (System.currentTimeMillis() >= deadline) throw AiErrors.error("timeout");
+                if (System.currentTimeMillis() >= deadline) throw AiErrors.error("execution_timeout");
             };
             guard.run();
             String validation;
