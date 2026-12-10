@@ -38,7 +38,7 @@ final class EditorCompressionRegression {
                     || messages.toString().contains("old-schema") || messages.toString().contains("old-validation")
                     || messages.toString().contains("boundExpression") || envelope.has("historicalStep")
                     || !lookupReply && messages.toString().contains("tool_call_id"))
-                return frame(Map.of("content", "历史未压缩或口径丢失"), "stop");
+                return frame(Map.of("content", "历史混入工具参数或缺少原问答"), "stop");
             var selected = envelope.path("selectedSuggestion");
             var basis = envelope.path("generationBasis");
             if (selected.path("number").asInt() != 1 || !(calc ? FORMULA : SQL).equals(selected.path("text").asText()))
@@ -121,7 +121,7 @@ final class EditorCompressionRegression {
                 }
                 java.nio.file.Files.writeString(java.nio.file.Path.of(evidenceFile), JSON.writerWithDefaultPrettyPrinter().writeValueAsString(evidence));
             }
-            System.out.println("PASS both Chrome editors via real HTTP and production scenes: selected suggestion, compacted business and language context, historical field/original validation, current draft revalidation, retried manual preview, workspace denial and new chat");
+            System.out.println("PASS both Chrome editors via real HTTP and production scenes: selected suggestion, earlier questions, choices and language requests, historical field/original validation, current draft revalidation, retried manual preview, workspace denial and new chat");
         } finally { service.stop(); service.destroy(); }
     }
 }

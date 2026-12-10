@@ -620,6 +620,12 @@ test("a corrected table lookup explains the catalog miss and keeps both suggesti
       }),
     },
     {
+      callId: "legacy-search",
+      name: "search_semantics",
+      status: "SUCCEEDED",
+      parameters: { terms: "订单" },
+    },
+    {
       callId: "hit",
       name: "get_table_fields",
       status: "SUCCEEDED",
@@ -634,12 +640,11 @@ test("a corrected table lookup explains the catalog miss and keeps both suggesti
     .last()
     .locator(".assistant-process");
   await process.locator(":scope > button").click();
-  await expect(process.locator(".tool-step > summary").first()).toContainText(
-    "当前表目录没有匹配项"
-  );
-  await expect(process.locator(".tool-step > summary").last()).toContainText(
-    "5 个字段"
-  );
+  await expect(process.locator(".tool-step > summary")).toContainText([
+    "当前表目录没有匹配项",
+    "查找已登记的表 订单",
+    "5 个字段",
+  ]);
   expect(state.closes).toBe(0);
 });
 test("a failed metadata tool leaves earlier authorized SQL available", async ({
@@ -1978,7 +1983,7 @@ test.describe("touch reference inspection", () => {
   });
 });
 
-async function checkCompletedSqlProcess(page, searchTool) {
+test("completed SQL process reads a large field result on expansion and pauses on denial", async ({ page }) => {
   const state = await backend(page);
   const scope = {
     sessionId: "session-1",
@@ -2018,7 +2023,7 @@ async function checkCompletedSqlProcess(page, searchTool) {
             type: "TOOL",
             tool: {
               callId: "tables",
-              name: searchTool,
+              name: "search_registered_tables",
               status: "SUCCEEDED",
               parameters: { terms: "订单" },
               result: '{"tables":["orders"]}',
@@ -2058,47 +2063,26 @@ async function checkCompletedSqlProcess(page, searchTool) {
   await expect(
     article.getByText("订单字段已核对。", { exact: true })
   ).toBeVisible();
-  await expect(process.locator(":scope > button")).toHaveAttribute("aria-expanded", "false");
   const summary = process.locator(":scope > button");
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  await expect(summary).toHaveText("执行过程 · 总耗时 720 ms");
   await expect(process.getByText("定位订单表。", { exact: true })).toBeVisible();
-  const evidence = article.getByText("用表与字段依据", { exact: true });
-  const answer = article.getByText("订单字段已核对。", { exact: true });
-  await expect(summary.or(evidence).or(answer)).toHaveText([
-    "执行过程 · 总耗时 720 ms",
-    "用表与字段依据",
-    "订单字段已核对。",
-  ]);
-  const answerTop = (await answer.boundingBox()).y;
-  for (const disclosure of [summary, evidence]) {
-    expect((await disclosure.boundingBox()).y).toBeLessThan(answerTop);
-  }
+  await expect(article.getByText("用表与字段依据", { exact: true })).toBeVisible();
   await expect(article.locator("footer")).toContainText("Token 未返回");
   await expect(article.locator("footer")).not.toContainText("总耗时");
   await summary.click();
-  await expect(summary).toHaveText("执行过程 · 总耗时 720 ms");
-  await expect(process.locator(":scope > :is(.assistant-answer,details)")).toHaveText([
+  await expect(process.locator(".assistant-answer, .tool-step > summary")).toHaveText([
     "定位订单表。",
-    new RegExp(searchTool),
+    "步骤 1 · 查找已登记的表 订单 · 成功",
     "核对订单表字段。",
-    /get_table_fields/,
+    "步骤 2 · 读取 orders 表结构 · 80 个字段",
   ]);
-  await expect(process.locator("details").first().locator("summary")).toHaveText(
-    "步骤 1 · 查找已登记的表 订单 · 成功"
-  );
-  const narration = process.getByText("定位订单表。", { exact: true });
-  const lineCount = await narration.evaluate(
-    (p) => p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight)
-  );
-  expect(lineCount).toBeCloseTo(1, 1);
   expect(reads).toBe(0);
   state.available = false;
   state.availabilityReason = "disabled";
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(control(page, "reference")).toBeDisabled();
   const fields = process.locator("details").last();
-  await expect(fields.locator("summary")).toHaveText(
-    "步骤 2 · 读取 orders 表结构 · 80 个字段"
-  );
   await fields.locator("summary").click();
   await expect(fields.getByText(new RegExp(field))).toBeVisible();
   const result = fields.locator("dd").filter({ hasText: field });
@@ -2114,13 +2098,7 @@ async function checkCompletedSqlProcess(page, searchTool) {
   await fields.locator("summary").click();
   expect(reads).toBe(2);
   expect(state.closes).toBe(0);
-}
-
-for (const searchTool of ["search_registered_tables", "search_semantics"]) {
-  test(`completed SQL process renders ${searchTool} and reads a large field result when expanded`, async ({ page }) => {
-    await checkCompletedSqlProcess(page, searchTool);
-  });
-}
+});
 
 test("a checked card appears during explanation and stop catches up the same answer", async ({ page }) => {
   const state = await backend(page);

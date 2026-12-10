@@ -195,7 +195,9 @@ H2 证明事务和跨 JVM 回归，不代表 MySQL/GreatSQL、PostgreSQL、SQL S
 
 运行 `uv run python tests/ai-service/run.py --conversation-socket --ai-classpath <依赖类路径文件>`，在本机临时 Tomcat 和 H2 上核对 HTTP 受理、STOMP 增量、工具状态、标签页隔离、不同用户及资源撤权。设置 `AI_SOCKET_BROWSER=1` 时，回归在同一服务运行两个真实编辑器的 Playwright 用例，核对约十秒的受控模型调用、正常进度 GET 数、游标补读、首次握手失败、受理回执丢失，以及收起、停止、新对话和关闭编辑器后的连接归属与迟到消息。会话回收边界使用可控时钟，另在编辑器夹具检查回收后的只读历史和未发输入。另覆盖助手传输故障期间的导出、报表通知与普通连接重连。回归使用独立 JVM 启动第二个 HTTP/STOMP 节点，覆盖跨节点误路由及原节点补偿。受控社区与多空间身份分别核对用户、空间和代理拒绝。18 秒、31 秒实际断线和 5 秒调用期限使用真实时钟，并按受理和显式重答核对模型请求数。浏览器夹具使用已安装的前端依赖和 Chrome，可用 `DATASET_CALC_ASSISTANT_PORT` 选择空闲端口。
 
-长对话回归使用 `AI_EDITOR_COMPRESSION_BROWSER=1 uv run python tests/ai-service/run.py --recovery-tools --ai-classpath <依赖类路径文件>`。Chrome 从两个正式编辑器提交问题到本机 Tomcat，实际 SQL 和计算字段场景使用合成元数据、权限及预览适配器与受控 HTTP 模型。用例检查长对话压缩后的原步骤、选定建议、手工草稿、语言要求原文、空引用、工作空间切换和新会话。受控模型可核对请求中是否保留双方原文和来源。自然追问与语言偏好的实际理解需另用真实模型验证。`AI_EDITOR_COMPRESSION_EVIDENCE` 可指定写入合成上游摘录的本地 JSON 文件。
+默认的 `--recovery-tools` 通过计算字段会话提交超过历史预算的长文本，核对较早内容中段被省略、首尾保留，近期澄清、选项与数字回复仍可对应。
+
+多轮引用回归使用 `AI_EDITOR_COMPRESSION_BROWSER=1 uv run python tests/ai-service/run.py --recovery-tools --ai-classpath <依赖类路径文件>`。Chrome 从两个正式编辑器提交问题到本机 Tomcat，实际 SQL 和计算字段场景使用合成元数据、权限及预览适配器与受控 HTTP 模型。用例检查多轮追问中的原步骤、选定建议、手工草稿、语言要求原文、空引用、工作空间切换和新会话。受控模型可核对请求中是否保留双方原文和来源。自然追问与语言偏好的实际理解需另用真实模型验证。`AI_EDITOR_COMPRESSION_EVIDENCE` 可指定写入合成上游摘录的本地 JSON 文件。
 
 编辑器回答语言回归使用 `AI_EDITOR_LANGUAGE_BROWSER=1 uv run python tests/ai-service/run.py --conversation-socket --ai-classpath <依赖类路径文件>`。独立 Chrome 在真实 SQL 编辑器和计算字段抽屉分别使用简体中文、繁体中文、英文界面，经本机 Tomcat 和受控上游核对提问当轮的界面语言、明确要求和连续对话原文。受控上游按固定对话返回可区分的三语回复。实际场景的提示词、工具校验和续调通过 `--recovery-tools` 验证。
 
