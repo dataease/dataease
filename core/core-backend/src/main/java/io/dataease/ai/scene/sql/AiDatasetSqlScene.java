@@ -36,11 +36,6 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
 
     record PreviewTurn(DatasetSqlPreviewEvidence.Diagnosis diagnosis, int revision, int currentRevision) implements SceneState {
         PreviewOutcome outcome() { return diagnosis.currentOutcome(); }
-        boolean mayCheckObjects() {
-            var outcome = outcome();
-            return outcome == PreviewOutcome.UNKNOWN_TABLE || outcome == PreviewOutcome.UNKNOWN_COLUMN
-                    || outcome == PreviewOutcome.AMBIGUOUS_COLUMN || outcome == PreviewOutcome.SYNTAX;
-        }
     }
 
     private static PreviewTurn preview(Context context) {
@@ -119,7 +114,6 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         var scope = scope(context);
         var tools = beginTurn(context, scope);
         String basis = Objects.toString(context.sqlBasis(), "");
-        var preview = preview(context);
         var tables = new DatasetSqlTurnTables(question, basis);
         var proposal = new AiTool<AiDatasourceTools.Scope>(PROPOSE, (authorizedScope, arguments, active, deadline) -> {
             if (context.resourceId().isBlank()) throw AiErrors.error("unsupported");
@@ -133,11 +127,6 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             return AiToolProtocol.result(verdict);
         });
         return (name, arguments, active, deadline) -> {
-            if (preview != null && preview.outcome() != PreviewOutcome.SUCCESS
-                    && (!preview.mayCheckObjects() || !List.of("propose_sql", "get_table_fields", "get_named_table_fields",
-                    "read_sql_guide").contains(name))) {
-                return AiToolProtocol.result(DatasetSqlProposal.rejected("preview_unconfirmed"));
-            }
             if (PROPOSE.name().equals(name)) return proposal.execute(scope, arguments, active, deadline);
             if ("search_registered_tables".equals(name) || "search_physical_tables".equals(name)) {
                 String grounded = tables.groundedTerms(arguments.get("terms"));
