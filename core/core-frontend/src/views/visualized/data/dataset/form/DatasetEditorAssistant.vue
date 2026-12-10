@@ -603,15 +603,16 @@ interface ReferenceBasis {
     candidateNumber?: number
   }
 }
+const automaticDraft = (): ReferenceBasis => {
+  const sql = props.readDraft()
+  return { label: sql ? draftLabel() : noneLabel(), sql }
+}
 const chooseBasis = (selection?: BasisSource): ReferenceBasis | undefined => {
   const revision = props.draftRevision
   const last = turns.value.at(-1)
   if (selection === 'none') return { label: noneLabel(), sql: '' }
   if (selection === 'draft') return { label: draftLabel(), sql: props.readDraft() }
-  if (ended.value && selection === undefined) {
-    const sql = props.readDraft()
-    return { label: sql ? draftLabel() : noneLabel(), sql }
-  }
+  if (ended.value && selection === undefined) return automaticDraft()
   if (selection === undefined && last?.isRetry && !primarySuggestion(last)) {
     if (
       last.draftRevision === revision &&
@@ -632,10 +633,7 @@ const chooseBasis = (selection?: BasisSource): ReferenceBasis | undefined => {
           frozenBasis: last.generationBasis,
           preview: last.preview
         }
-    } else {
-      const sql = props.readDraft()
-      return { label: sql ? draftLabel() : noneLabel(), sql }
-    }
+    } else return automaticDraft()
   }
   if (selection === 'preview') return previewBasis()
   const latest = turns.value.reduce(
@@ -682,8 +680,7 @@ const chooseBasis = (selection?: BasisSource): ReferenceBasis | undefined => {
   ) {
     return previewBasis()
   }
-  const draft = props.readDraft()
-  return { label: draft ? draftLabel() : noneLabel(), sql: draft }
+  return automaticDraft()
 }
 const automaticBasis = computed(() => chooseBasis())
 const currentBasis = computed(() =>
