@@ -40,6 +40,7 @@ const auditSummary = {
   modelId: '1001',
   modelIdentifier: 'general-chat',
   startedAt: auditStartedAt,
+  runStartedAt: auditStartedAt + 120,
   finishedAt: auditStartedAt + 420,
   durationMillis: 420,
   status: 'COMPLETED',
@@ -512,6 +513,10 @@ test('仅有调用记录菜单时旧入口支持编号回查和查看证据，�
   const executionNumber = drawer.getByText(auditSummary.executionId, { exact: true })
   await expect(executionNumber).toBeHidden()
   await drawer.getByRole('button', { name: '执行摘要', exact: true }).click()
+  await expect(drawer.getByText('排队耗时', { exact: true })).toBeVisible()
+  await expect(drawer.getByText('120 毫秒', { exact: true })).toBeVisible()
+  await expect(drawer.getByText('运行耗时', { exact: true })).toBeVisible()
+  await expect(drawer.getByText('300 毫秒', { exact: true })).toBeVisible()
   await expect(executionNumber).toBeVisible()
   await expect(drawer.getByRole('heading', { name: /模型请求/ })).toBeVisible()
   const evidencePath = `${auditExecutionPath}/entries/${auditEntry.id}`
@@ -561,9 +566,9 @@ test('仅有调用记录菜单时旧入口支持编号回查和查看证据，�
 
 for (const { scenario, failureCode, reason } of [
   {
-    scenario: '达到步骤上限',
+    scenario: '达到模型请求次数上限',
     failureCode: 'step_limit',
-    reason: '助手已达到本轮执行步骤上限，未能完成本次请求。'
+    reason: '本次执行已达到模型请求次数上限，无法继续请求模型。'
   },
   {
     scenario: '连接中断',

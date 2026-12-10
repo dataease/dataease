@@ -48,6 +48,7 @@ function page(
   })
   const api = {
     ...load('api/aiConversation', { '@/config/axios': request }),
+    ...load('api/aiService', { '@/config/axios': request }),
     ...load('api/aiTask', { '@/config/axios': request })
   }
   const sockets = []
@@ -1120,5 +1121,127 @@ test('a denied subscription, denied catch-up or rejected context stops delivery 
     await assert.rejects(done, error => error === failure)
     assert.equal(requests.length, 1)
     assert.equal(client.connected, false)
+  }
+})
+
+test('a queued answer keeps its subscription until promotion and completion', async () => {
+  const session = { sessionId: 's', contextVersion: 'v', editorId: 'sql' }
+  const { followAnswer, sockets } = page('https://example.invalid/')
+  const seen = []
+  const done = followAnswer({
+    session,
+    executionId: 'e',
+    signal: new AbortController().signal,
+    cursor: () => seen.length,
+    update: batch => seen.push(batch.status)
+  })
+  const client = sockets[1].client
+  client.accept()
+  const send = body => client.deliver('/app/ai/conversation', JSON.stringify(body))
+  send({ subscription: 'answer' })
+  for (const [index, status] of ['QUEUED', 'RUNNING', 'COMPLETED'].entries()) {
+    const cursor = index + 1
+    send({
+      ...session,
+      executionId: 'e',
+      status,
+      cursor,
+      events: [{ sequence: cursor, type: status }]
+    })
+  }
+  assert.equal(await done, true)
+  assert.deepEqual(seen, ['QUEUED', 'RUNNING', 'COMPLETED'])
+  assert.ok(client.sent.some(([, body]) => body.subscription === 'answer'))
+})
+
+test('HTTP recovery follows promotion past the original queue deadline without resubmitting', async () => {
+  let now = 1000
+  const replies = [
+    { status: 'QUEUED', acceptedAt: 1000, deadline: 2000, cursor: 1 },
+    { status: 'RUNNING', acceptedAt: 1000, deadline: 602000, cursor: 2 },
+    null,
+    { status: 'COMPLETED', cursor: 3 }
+  ]
+  const { recoverAnswer, requests } = page(
+    'https://example.invalid/',
+    false,
+    undefined,
+    () => {
+      const data = replies.shift()
+      if (!data) throw new Error('temporary disconnect')
+      return { data }
+    },
+    {
+      Date: { now: () => now },
+      setTimeout(fn, ms) {
+        if (ms < 2500) {
+          now += ms
+          queueMicrotask(fn)
+        }
+      },
+      clearTimeout: () => undefined
+    }
+  )
+  const states = []
+  const done = await recoverAnswer({
+    session: { sessionId: 's' },
+    executionId: 'e',
+    signal: new AbortController().signal,
+    cursor: () => states.length,
+    update: batch => states.push(batch.status),
+    phaseDeadline: 2000,
+    canSubscribe: () => false,
+    readFirst: true,
+    recovering: () => undefined,
+    terminalReadError: () => false
+  })
+  assert.equal(done, true)
+  assert.deepEqual(states, ['QUEUED', 'RUNNING', 'COMPLETED'])
+  assert.deepEqual(
+    requests.map(url => url.searchParams.get('after')),
+    ['0', '1', '2', '2']
+  )
+})
+
+test('synchronous answers and admin probes allow the server to report its own deadline', async () => {
+  const timeouts = []
+  const { api } = page('https://example.invalid/', false, undefined, config => {
+    timeouts.push(config.timeout)
+    return { data: {} }
+  })
+  await api.sendConversationTurn('s', 'v', 'question')
+  await api.testSavedAiModel('m')
+  await api.getConversationEvents('s', 'e', 0)
+  assert.ok(timeouts[0] > (600 + 7200) * 1000)
+  assert.ok(timeouts[1] > 60000)
+  assert.equal(timeouts[2], undefined)
+})
+
+test('queue and execution failures have distinct public reasons in each supported locale', () => {
+  const service = load('api/aiService', { '@/config/axios': {} })
+  for (const locale of ['zh-CN', 'tw', 'en']) {
+    const messages = load('locales/' + locale).default
+    const { terminalFailure } = load('views/visualized/data/dataset/form/assistantFailure', {
+      '@/api/aiService': service,
+      '@/hooks/web/useI18n': {
+        useI18n: () => ({
+          t: key => key.split('.').reduce((value, part) => value?.[part], messages)
+        })
+      }
+    })
+    const reasons = [
+      'interactive_queue_full',
+      'interactive_queue_timeout',
+      'execution_timeout',
+      'model_idle_timeout',
+      'step_limit'
+    ].map(error => terminalFailure({ error }, 'MODEL').reason)
+    assert.ok(reasons.every(Boolean))
+    assert.equal(new Set(reasons).size, reasons.length)
+    assert.equal(terminalFailure({ error: 'execution_timeout' }, 'TOOL').step, 'execution_step')
+    assert.equal(
+      terminalFailure({ error: 'private_provider_detail' }).reason,
+      messages.ai_conversation.unknown_failure
+    )
   }
 })

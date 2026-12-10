@@ -172,7 +172,12 @@ const submit = async () => {
 </script>
 
 <template>
-  <el-tooltip :content="tr('aiTaskRunning', { name: title })" :disabled="!running">
+  <el-tooltip
+    :content="
+      task?.status === 'QUEUED' ? tr('aiStatusQUEUED') : tr('aiTaskRunning', { name: title })
+    "
+    :disabled="!running"
+  >
     <span class="metadata-ai-trigger"
       ><el-button type="primary" :disabled="busy || running" @click="open = true">{{
         title

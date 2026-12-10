@@ -92,7 +92,33 @@ const executionDetails = computed(() => {
     { key: 'task_id', value: row.taskId, isId: true },
     { key: 'attempt_number', value: row.attemptNumber },
     { key: 'workspace', value: row.organizationName ?? row.organizationId },
-    { key: 'started_at', value: row.startedAt != null ? formatTime(row.startedAt) : null },
+    {
+      key:
+        row.runStartedAt != null ||
+        row.status === 'QUEUED' ||
+        row.failureCode === 'interactive_queue_timeout'
+          ? 'accepted_at'
+          : 'started_at',
+      value: row.startedAt != null ? formatTime(row.startedAt) : null
+    },
+    {
+      key: 'run_started_at',
+      value: row.runStartedAt != null ? formatTime(row.runStartedAt) : null
+    },
+    {
+      key: 'queue_duration',
+      value:
+        row.runStartedAt != null && row.startedAt != null
+          ? formatDuration({ durationMillis: row.runStartedAt - row.startedAt })
+          : null
+    },
+    {
+      key: 'run_duration',
+      value:
+        row.runStartedAt != null && row.finishedAt != null
+          ? formatDuration({ durationMillis: row.finishedAt - row.runStartedAt })
+          : null
+    },
     { key: 'finished_at', value: row.finishedAt != null ? formatTime(row.finishedAt) : null }
   ].filter(field => field.value != null)
 })
@@ -358,7 +384,12 @@ onBeforeUnmount(() => {
             />
           </div>
         </div>
-        <el-empty v-else :image-size="64" :description="tr('steps_empty')" />
+        <template v-else>
+          <p v-if="summary.tokenUsage?.modelRequests != null" class="ai-audit-step-count">
+            {{ t('ai_records.model_request_count', { value: summary.tokenUsage.modelRequests }) }}
+          </p>
+          <el-empty :image-size="64" :description="tr('steps_empty')" />
+        </template>
       </section>
     </template>
     <template #footer>

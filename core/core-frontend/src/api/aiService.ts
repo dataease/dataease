@@ -105,11 +105,14 @@ export const isAiDraftExpired = (error: unknown) =>
   (error as { messageKey?: string } | null)?.messageKey === 'i18n_ai_draft_expired'
 export const createAiDraft = () =>
   data<{ id: string; draftHandle: string }>(request.post({ url: '/ai/models/drafts' }))
+// Leave time to receive the server's result after its fixed 60-second probe deadline.
+const probeTimeout = 90_000
 export const discoverAiModels = (candidate: AiCandidate, signal: AbortSignal) =>
   data<string[]>(
     request.post({
       url: '/ai/models/discover',
       data: candidate,
+      timeout: probeTimeout,
       signal,
       handleErrorLocally: candidate.draftHandle ? isAiDraftExpired : undefined
     })
@@ -119,13 +122,14 @@ export const testAiCandidate = (candidate: AiCandidate, signal: AbortSignal) =>
     request.post({
       url: '/ai/models/test',
       data: candidate,
+      timeout: probeTimeout,
       signal,
       handleErrorLocally: candidate.draftHandle ? isAiDraftExpired : undefined
     })
   )
 export const testSavedAiModel = (id: string) =>
   data<{ basic: boolean; structured: boolean; errorCode: string | null }>(
-    request.post({ url: `/ai/models/${id}/test` })
+    request.post({ url: `/ai/models/${id}/test`, timeout: probeTimeout })
   )
 export const saveAiModel = (candidate: AiCandidate, editing: boolean) =>
   data<AiModel>(
@@ -192,6 +196,10 @@ const safeFailureCodes = new Set([
   'task_queue_full',
   'task_user_queue_full',
   'queue_timeout',
+  'interactive_queue_full',
+  'interactive_queue_timeout',
+  'execution_timeout',
+  'model_idle_timeout',
   'timeout',
   'cancelled',
   'upstream_failed',

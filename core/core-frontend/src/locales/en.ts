@@ -218,6 +218,9 @@ export default {
     task_result_expired: 'This task result has expired and is no longer available.',
     task_result_reload: 'Read result again',
     task_result_close: 'Close',
+    submitting_question: 'Submitting',
+    no_model_request: 'No request was sent to the model',
+    waiting_seconds: 'Queued · Waited {seconds} s',
     task_status_queued: 'Queued',
     task_status_running: 'Running',
     task_status_completed: 'Completed',
@@ -348,7 +351,7 @@ export default {
     all_statuses: 'All results',
     actor_workspace: 'Caller / Workspace',
     feature_resource: 'Feature / Resource',
-    result_duration: 'Result / Duration',
+    result_duration: 'Result / Total time',
     multiple_models: '{count} models ({model} first)',
     list_tokens: 'Total tokens {value}',
     historical_call: 'Historical call',
@@ -439,7 +442,11 @@ export default {
     task_id: 'Task ID',
     attempt_number: 'Attempt number',
     called_at: 'Call time',
-    started_at: 'Start time',
+    accepted_at: 'Accepted at',
+    run_started_at: 'Run started at',
+    queue_duration: 'Queue time',
+    run_duration: 'Run time',
+    started_at: 'Record start time',
     finished_at: 'End time',
     actor: 'Caller',
     actor_name: 'Name',
@@ -458,6 +465,7 @@ export default {
     duration: 'Duration',
     actions: 'Actions',
     detail: 'View details',
+    status_QUEUED: 'Queued',
     status_RUNNING: 'Running',
     status_COMPLETED: 'Completed',
     status_FAILED: 'Failed',
@@ -483,6 +491,13 @@ export default {
       'Check the full identifier. If you have the execution ID, try searching with it.'
   },
   ai_service: {
+    failure_interactive_queue_full:
+      'The assistant is busy. This request did not start. Try submitting it again later.',
+    failure_interactive_queue_timeout:
+      'The assistant is busy and the queue wait expired. This request did not start. Try submitting it again later.',
+    failure_execution_timeout:
+      'The run reached its time limit and stopped. Try narrowing the question.',
+    failure_model_idle_timeout: 'The model did not return new content in time. Try again later.',
     failure_task_queue_full: 'The background task queue is full. Try again later.',
     failure_task_user_queue_full:
       'Your background task queue is full. Try again after a waiting task starts or is cancelled.',
@@ -576,7 +591,7 @@ export default {
     failure_tool_result_limit:
       'Tool results exceeded the size limit. Narrow the scope of the request and try again.',
     failure_step_limit:
-      'The assistant reached the step limit before it could complete this request.',
+      'This run reached its model request limit and cannot request another response.',
     failure_input_limit: 'Final input exceeds the system limit.',
     failure_needs_test: 'Test the model successfully before enabling it.',
     failure_referenced: 'The referenced model cannot be deleted.',
