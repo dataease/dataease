@@ -2,9 +2,7 @@ package io.dataease.ai.scene.sql;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.dataease.ai.engine.conversation.AiConversationScene.Context;
 import io.dataease.ai.engine.runtime.AiToolProtocol;
-import io.dataease.api.ai.conversation.AiConversationDtos.Tool;
 import io.dataease.i18n.Translator;
 
 import java.io.IOException;
@@ -36,95 +34,6 @@ final class DatasetSqlAuthorOutput {
             "ambiguous", "wildcard_scope", "preview_unconfirmed");
 
     private DatasetSqlAuthorOutput() { }
-
-    static String explanation(DatasetSqlDraftExplanation explanation, Locale locale) {
-        String topic = explanation.topic().name().toLowerCase(Locale.ROOT);
-        var lines = new ArrayList<String>();
-        lines.add(text(locale, "explain_" + topic));
-        if (!explanation.outputNames().isEmpty()) {
-            var names = explanation.outputNames().stream().map(DatasetSqlAuthorOutput::displayName).toList();
-            lines.add(text(locale, "explain_named_outputs", String.join(", ", names)));
-        }
-        for (var feature : explanation.features())
-            lines.add(text(locale, "explain_feature_" + feature.name().toLowerCase(Locale.ROOT)));
-        return String.join(" ", lines);
-    }
-
-    static String answer(Context context, AiDatasetSqlScene.PreviewTurn preview, boolean hasSuggestion, List<Tool> tools, Locale locale) {
-        if (preview != null) return previewAnswer(preview, hasSuggestion, tools, locale);
-        if (hasSuggestion) return text(locale, "verified");
-        if (context.resourceId().isBlank()) return text(locale, "unbound");
-        for (var tool : tools.reversed()) {
-            if ("propose_sql".equals(tool.name())) {
-                var proposal = read(toolResult(tool.name(), tool.result(), locale));
-                if (proposal.path("message").isTextual()) return proposal.path("message").textValue();
-            }
-        }
-        if (!tools.isEmpty()) {
-            var last = tools.getLast();
-            var data = read(toolResult(last.name(), last.result(), locale));
-            switch (last.name()) {
-                case "get_table_fields", "get_named_table_fields" -> {
-                    if (data.path("fieldCount").isInt()) {
-                        String table = data.path("table").asText();
-                        String count = data.path("fieldCount").asText();
-                        return table.isEmpty() ? text(locale, "fields", count) : text(locale, "table_fields", table, count);
-                    }
-                    if ("table_outside_task".equals(data.path("code").asText()))
-                        return text(locale, "table_outside_task");
-                    if ("NO_MATCH".equals(data.path("status").asText()))
-                        return text(locale, "table_not_found");
-                }
-                case "search_registered_tables", "search_physical_tables" -> {
-                    if ("table_outside_task".equals(data.path("code").asText())) return text(locale, "table_outside_task");
-                    if ("EMPTY_CATALOG".equals(data.path("status").asText())) return text(locale, "catalog_empty");
-                    if ("NO_MATCH".equals(data.path("status").asText())) return text(locale, "search_missing");
-                    var names = labels(data.path("tables"));
-                    if (!names.isEmpty()) {
-                        var options = new ArrayList<String>();
-                        for (int index = 0; index < names.size(); index++) options.add((index + 1) + ". " + proseName(names.get(index)));
-                        return text(locale, "table_choices") + "\n" + String.join("\n", options);
-                    }
-                }
-                case "read_sql_guide" -> {
-                    if (data.path("message").isTextual()) return data.path("message").asText();
-                }
-                case "read_relations" -> {
-                    if ("CLARIFY_ROLE".equals(data.path("status").asText()))
-                        return text(locale, "relation_role");
-                }
-                case "find_historical_step" -> {
-                    switch (data.path("lookup").asText()) {
-                        case "FOUND" -> { return historicalAnswer(data, locale); }
-                        case "MISSING", "AMBIGUOUS" -> { return text(locale, "history_missing"); }
-                        default -> { }
-                    }
-                }
-                default -> { }
-            }
-        }
-        return text(locale, "clarify");
-    }
-
-    private static String previewAnswer(AiDatasetSqlScene.PreviewTurn preview, boolean hasSuggestion, List<Tool> tools,
-                                        Locale locale) {
-        var outcome = preview.outcome();
-        String answer = text(locale, "preview_" + (outcome == null ? "unverified" : outcome.name().toLowerCase(Locale.ROOT)));
-        if (preview.changed()) answer += "\n\n" + text(locale, "preview_historical");
-        if (hasSuggestion) return answer + "\n\n" + text(locale, "verified");
-        if (!preview.mayCheckObjects()) return answer;
-        for (var tool : tools.reversed()) {
-            if ("propose_sql".equals(tool.name())) {
-                var verdict = read(toolResult(tool.name(), tool.result(), locale));
-                if (verdict.path("message").isTextual()) return answer + "\n\n" + verdict.path("message").asText();
-            }
-        }
-        if (tools.stream().filter(tool -> Set.of("get_table_fields", "get_named_table_fields").contains(tool.name()))
-                .map(tool -> read(tool.result())).anyMatch(result -> result.path("fields").isArray()
-                        && !result.path("fields").isEmpty()))
-            return answer + "\n\n" + text(locale, "preview_fields_checked");
-        return answer + "\n\n" + text(locale, "preview_confirm_objects");
-    }
 
     static String toolResult(String name, String result, Locale locale) {
         var data = read(result);
@@ -189,33 +98,13 @@ final class DatasetSqlAuthorOutput {
         }
     }
 
-    private static List<String> labels(JsonNode names) {
-        if (!names.isArray()) return List.of();
-        var labels = new ArrayList<String>();
-        for (var name : names) {
-            if (!name.isTextual() || name.textValue().isEmpty()) return List.of();
-            labels.add(name.textValue());
-        }
-        return labels;
-    }
-
-    // Aliases are proposed by the model. Encode whitespace and separators so a label cannot itself be a statement.
-    private static String displayName(String name) {
-        var display = new StringBuilder();
-        for (char character : name.toCharArray()) {
-            if (Character.isLetterOrDigit(character) || character == '.' || character == '_') display.append(character);
-            else display.append("\\u%04x".formatted((int) character));
-        }
-        return display.toString();
-    }
-
-    private static String text(Locale locale, String key, Object... arguments) {
+    private static String text(Locale locale, String key) {
         Locale language = Locale.US;
         if ("zh".equals(locale.getLanguage())) {
             language = Set.of("TW", "HK", "MO").contains(locale.getCountry()) || "Hant".equals(locale.getScript())
                     ? Locale.TAIWAN : Locale.SIMPLIFIED_CHINESE;
         }
-        return Translator.getForLocale(language, "i18n_ai_sql_author_" + key, arguments);
+        return Translator.getForLocale(language, "i18n_ai_sql_author_" + key);
     }
 
     private static void historical(JsonNode data, Map<String, Object> visible) {
@@ -248,22 +137,6 @@ final class DatasetSqlAuthorOutput {
         }
     }
 
-    private static String historicalAnswer(JsonNode projected, Locale locale) {
-        if (projected.path("outcome").isTextual()) return text(locale, "history_outcome", projected.path("outcome").asText());
-        var fields = new ArrayList<String>();
-        for (var field : projected.path("fields")) {
-            String type = field.path("type").asText();
-            fields.add(proseName(field.path("name").asText()) + (type.isEmpty() ? "" : " " + type));
-        }
-        if (!fields.isEmpty()) return String.join(", ", fields);
-        var names = labels(projected.path("fieldNames"));
-        if (!names.isEmpty()) return String.join("、", names.stream().map(DatasetSqlAuthorOutput::proseName).toList());
-        if (projected.path("fieldCount").isInt())
-            return text(locale, "history_field_count", projected.path("fieldCount").asText());
-        String status = projected.path("status").asText();
-        return STEP_STATES.contains(status) ? text(locale, "history_status", status) : text(locale, "history_found");
-    }
-
     private static void fields(JsonNode data, Map<String, Object> visible) {
         var list = data.path("fields");
         if (!list.isArray()) return;
@@ -294,10 +167,6 @@ final class DatasetSqlAuthorOutput {
         if (name.isBlank() || !METADATA_NAME.matcher(name).matches()) return null;
         return NAME_SPACE.matcher(name).replaceAll(space ->
                 Matcher.quoteReplacement("\\u%04x".formatted((int) space.group().charAt(0))));
-    }
-
-    private static String proseName(String name) {
-        return name.indexOf(',') >= 0 ? '"' + name + '"' : name;
     }
 
     private static void copyMetadataName(JsonNode source, Map<String, Object> target, String key) {

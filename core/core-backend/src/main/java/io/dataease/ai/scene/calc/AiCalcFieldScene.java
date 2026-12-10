@@ -26,7 +26,7 @@ public class AiCalcFieldScene implements AiConversationScene {
             DialectGuideTools.list(dialect -> dialect), DialectGuideTools.read(dialect -> dialect));
     private static final String PROPOSE = "propose_calc_field";
     private static final String MANUAL_VALIDATION_REQUIRED = "MANUAL_VALIDATION_REQUIRED";
-    private static final AiToolProtocol.Definition TOOL = AiTool.readOnly("tools/editor.md", PROPOSE, "expression", "name", "groupType", "deType");
+    private static final AiToolProtocol.Definition TOOL = AiTool.readOnly("tools/editor.md", PROPOSE, "expression", "name", "groupType", "deType").asEditorProposal();
     private record Draft(long target, String dataset, List<ResourceRevision> sources, Map<Long, CalcFieldAccess.Column> columns,
                          CalcFieldAccess.Grant grant, AiQueryDialect.Dialect dialect, String executionFingerprint, boolean preserveType, String currentExpression, boolean requiresManualValidation) implements SceneState { }
 

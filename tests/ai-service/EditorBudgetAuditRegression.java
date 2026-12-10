@@ -37,10 +37,10 @@ final class EditorBudgetAuditRegression {
             boolean invalid = !first && messages.toString().contains("probe-saved-candidate");
             String identity = first ? "candidate-a" : "candidate-b";
             String proposal = calc ? call(identity, "propose_calc_field", JSON.writeValueAsString(Map.of(
-                    "expression", invalid ? "[Missing field] * 2" : first ? "[Price] * 2" : "[Price] * 3",
+                    "followUp", true, "expression", invalid ? "[Missing field] * 2" : first ? "[Price] * 2" : "[Price] * 3",
                     "name", "Result", "deType", "2", "groupType", "d")))
                     : call(identity, "propose_sql", JSON.writeValueAsString(Map.of(
-                    "sql", invalid ? "SELECT 1; SELECT 2" : first ? "SELECT 1 AS id" : "SELECT 2 AS id")));
+                    "followUp", true, "sql", invalid ? "SELECT 1; SELECT 2" : first ? "SELECT 1 AS id" : "SELECT 2 AS id")));
             return proposal + "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":2}}\n\n";
         }
         if (first && request.path("tools").findValuesAsText("name").contains("propose_calc_field"))
@@ -170,8 +170,14 @@ final class EditorBudgetAuditRegression {
                 for (int attempt = 0; sends.size() < expectedSends && attempt < 200; attempt++) Thread.sleep(20);
                 if (sends.size() != expectedSends) throw new AssertionError("Third controlled model request did not start");
                 if ("stop".equals(ending)) {
+                    var active = JSON.readTree(mvc.perform(get(run + "/events").param("after", "0"))
+                            .andReturn().getResponse().getContentAsByteArray());
+                    if (!"RUNNING".equals(active.path("status").asText()) || active.path("suggestions").size() != 2)
+                        throw new AssertionError("Both checked cards must be available while the explanation is still running");
                     enableService(config, false);
-                    mvc.perform(post(run + "/stop"));
+                    var stopped = JSON.readTree(mvc.perform(post(run + "/stop")).andReturn().getResponse().getContentAsByteArray());
+                    if (!active.path("suggestions").equals(stopped.path("suggestions")))
+                        throw new AssertionError("Stopping must preserve the already displayed cards and their identities");
                 } else Thread.sleep(31_000);
             }
             var page = terminal(mvc, run);

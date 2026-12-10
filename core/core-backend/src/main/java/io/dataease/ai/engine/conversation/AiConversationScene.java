@@ -63,11 +63,8 @@ public interface AiConversationScene {
     default int toolBatchOrder(String tool) { return 0; }
     /** A formal editor presents and retains each answer and its author-visible process. */
     default boolean editorConversation() { return false; }
-    /** Author text and step details are rendered from trusted scene outcomes. */
-    default boolean controlledEditorOutput() { return false; }
-    default String editorAnswer(Context context, String question, boolean hasSuggestion, List<AiConversationDtos.Tool> tools, Locale locale) {
-        return "";
-    }
+    /** Hide provider call IDs, arguments and failed payloads from author-visible steps. */
+    default boolean hideToolInputs() { return false; }
     /** Internal immutable snapshot. Parameters and raw results are never serialized into model history by default. */
     record HistoricalStep(int number, String callId, String name, String status, Map<String, String> parameters,
                           String result, String error) {

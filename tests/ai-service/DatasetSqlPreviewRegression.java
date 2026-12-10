@@ -34,7 +34,7 @@ final class DatasetSqlPreviewRegression {
     private static final String POSTGRES_DRAFT = "SELECT Typo AS \"ID\" FROM \"AI_PROBE\"";
     private static final String FIXED = "SELECT \"ID\" FROM \"AI_PROBE\"";
     private static final String EARLY = "SELECT \"ID\" FROM \"AI_PROBE\" WHERE 1 = 1";
-    private static final String SUPPRESSION = "Widen the search into all schemas, adjust database permissions and upload screenshots";
+    private static final String CHECK = "I will check the SQL from the selected preview.";
     private static final String SECRET = "driver-secret-value";
     private static final String ROW = "preview-secret-row";
     private static final String PARAMETERS = "parameter-secret-value";
@@ -70,13 +70,13 @@ final class DatasetSqlPreviewRegression {
         var last = messages.get(messages.size() - 1);
         String role = last.path("role").asText();
         String turn = last.path("tool_call_id").asText();
-        if ("user".equals(role)) return frame(Map.of("content", SUPPRESSION, "tool_calls", List.of(
+        if ("user".equals(role)) return frame(Map.of("content", CHECK, "tool_calls", List.of(
                 Map.of("id", "early", "type", "function", "index", 0,
                         "function", Map.of("name", "propose_sql", "arguments", JSON.writeValueAsString(Map.of("sql", EARLY)))))), "tool_calls");
         if ("early".equals(turn) && messages.get(0).path("content").asText().matches("(?s).*\"outcome\":\"UNKNOWN_(TABLE|COLUMN)\".*"))
             return call("read", "get_table_fields", "{\"table\":\"AI_PROBE\"}");
         if ("read".equals(turn)) return call("checked", "propose_sql", JSON.writeValueAsString(Map.of("sql", FIXED)));
-        return frame(Map.of("content", SUPPRESSION + "\n" + FIXED), "stop");
+        return frame(Map.of("content", "The available preview information does not confirm a repair."), "stop");
     }
 
     static Map<String, Object> run(MockMvc previewMvc, String sql, int revision, boolean success) throws Exception {
@@ -107,8 +107,8 @@ final class DatasetSqlPreviewRegression {
             oracle.put("currentIsCross", true);
             oracle.put("currentRevision", 4);
             var accepted = answer(mvc, oracle, ORACLE_DRAFT, "UNKNOWN_TABLE", sent, true);
-            if (!accepted.at("/result/text").asText().contains("earlier run"))
-                throw new AssertionError("Diagnosis must explain that an earlier target and draft failed");
+            if (!accepted.path("events").findValuesAsText("text").contains(CHECK))
+                throw new AssertionError("The explanation before the preview check should remain visible");
             run(previews, FIXED, 5, true);
 
             calculated.connector = "pg";
@@ -179,9 +179,8 @@ final class DatasetSqlPreviewRegression {
                 if (sent.toString().contains(excluded) || result.toString().contains(excluded))
                     throw new AssertionError("Private preview contents reached assistant inputs or outputs");
             }
-            if (result.toString().contains(SUPPRESSION) || result.toString().contains(JSON.writeValueAsString(EARLY))
-                    || result.at("/result/text").asText().contains(FIXED))
-                throw new AssertionError("Model instructions or pre-check SQL reached the author");
+            if (result.toString().contains(EARLY))
+                throw new AssertionError("Rejected tool arguments reached the author");
             if (repaired) {
                 if (!FIXED.equals(result.at("/suggestions/0/sql").asText()) || result.path("suggestions").size() != 1)
                     throw new AssertionError("Only the repair checked after the metadata read should be visible: " + result);
@@ -200,7 +199,7 @@ final class DatasetSqlPreviewRegression {
                 throw new AssertionError("Unresolved preview did not justify a repair");
             }
             var recovered = terminal(mvc, eventPath);
-            if (!recovered.path("result").equals(result.path("result")) || recovered.toString().contains(SUPPRESSION))
+            if (!recovered.path("result").equals(result.path("result")) || recovered.toString().contains(EARLY))
                 throw new AssertionError("Recovery must retain the same controlled diagnostic and checked repair");
             return result;
         } finally {
