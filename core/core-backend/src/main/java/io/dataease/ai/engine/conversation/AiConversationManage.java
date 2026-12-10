@@ -1415,8 +1415,8 @@ public class AiConversationManage implements AiToolConversationFeature {
             progress(run);
             if (!recorded) toolEvent(run, call, "SUCCEEDED", arguments, result, null);
             if (retained) run.retainedFailures.put(canonical, run.resultTools.getLast());
-            else if (invalid && definition.editorProposal() && definition.retrySafety() == AiToolProtocol.RetrySafety.READ_ONLY) {
-                // New field evidence can validate the same SQL. A fresh call ID and the usual budgets still apply.
+            else if (invalid && definition.retrySafety() == AiToolProtocol.RetrySafety.READ_ONLY) {
+                // New evidence can make a rejected read or proposal valid. IDs and correction budgets still apply.
                 run.toolRequests.remove(canonical);
             }
         }

@@ -336,11 +336,14 @@ public final class ToolConversationRegression {
                     var last = messages.get(messages.size() - 1);
                     content = switch (last.path("tool_call_id").asText()) {
                         case "" -> last.path("content").asText().contains("第一个")
-                                ? call("selected", "search_registered_tables", "{\"terms\":\"channel_live\"}")
+                                ? call("before-search", "get_table_fields", "{\"table\":\"channel_live\"}")
                                 : call("channels", "search_registered_tables", "{\"terms\":\"channel\"}");
                         case "channels" -> call("live", "get_table_fields", "{\"table\":\"channel_live\"}");
                         case "live" -> call("archive", "get_table_fields", "{\"table\":\"channel_archive\"}");
                         case "archive" -> frame(Map.of("content", "你要当前渠道的编号，还是历史归档中的编号？"), "stop");
+                        case "before-search" -> "table_outside_task".equals(JSON.readTree(last.path("content").asText()).path("code").asText())
+                                ? call("selected", "search_registered_tables", "{\"terms\":\"channel_live\"}")
+                                : frame(Map.of("content", "Unexpected access before this turn's search"), "stop");
                         case "selected" -> call("choice", "get_table_fields", "{\"table\":\"channel_live\"}");
                         case "choice" -> call("offer", "propose_sql", "{\"sql\":\"SELECT channel_id FROM channel_live\"}");
                         default -> frame(Map.of("content", "缺少可核对的渠道。"), "stop");
@@ -1141,7 +1144,7 @@ public final class ToolConversationRegression {
             var chosen = terminal(mvc, start(mvc, channelSession, "第一个"));
             if (!sent.getFirst().path("messages").toString().contains(channelQuestion)
                     || !"SELECT channel_id FROM channel_live".equals(chosen.at("/suggestions/0/sql").asText()))
-                throw new AssertionError("A natural choice should carry the channelQuestion forward to a checked suggestion: " + chosen);
+                throw new AssertionError("After a denied read, a fresh search should allow the same table to be checked and proposed: " + chosen);
             mvc.perform(delete("/ai/conversations/" + channelSession.path("sessionId").asText()));
             mode.set("dataset-join");
             sent.clear(); reads.clear();

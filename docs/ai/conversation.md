@@ -260,7 +260,7 @@ sequenceDiagram
 
 图中的 `propose_sql` 属于正式编辑器的 `dataset-sql` 场景。助手默认显式列出任务所需的字段。服务端核对查询中实际引用的物理表列，包括投影、筛选、关联和分组中的引用。出现未核对、无法解析或有歧义的引用时返回 `INVALID`。`NOT_RUN` 表示建议通过单条只读、方言兼容性和表列引用的静态检查，可以应用到草稿。作者点击「运行」时才会执行预览。通用 `sql` 场景注册了另一个同名工具，使用静态校验器的 `PASS` 作为可应用条件。[建议核对](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlProposal.java) · [依据提取](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlEvidence.java) · [通用 SQL 工具定义](../../core/core-backend/src/main/java/io/dataease/ai/tool/sql/AiSqlTools.java)
 
-例如，模型提交的 SQL 引用了本轮尚未核对的表，工具会拒绝该建议。补读字段后，模型可用新的调用编号原样重提 SQL。服务端按本轮证据重新校验，只有通过的建议才可应用。模型纠正受已有次数、请求预算和期限约束，与连接等技术故障的重试分别计数。已保留的公式失败结果和可能有副作用的调用沿用原有重复调用限制。
+只读工具返回 `INVALID` 且结果无需留作失败候选时，模型可用新调用编号重新提交相同参数。例如，读表因超出本轮范围被拒后，检索命中该表即可重新申请读取。SQL 因引用尚未核对的表被拒时，补读字段后可原样重提。服务端按本轮证据重新校验，只有通过的建议才可应用。模型纠正受已有次数、请求预算和期限约束，与连接等技术故障的重试分别计数。已保留的公式失败结果和可能有副作用的调用沿用原有重复调用限制。
 
 ## 数据集计算字段助手
 
