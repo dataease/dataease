@@ -52,7 +52,7 @@ public class AiCallLimitsInit implements CoreSqlBlock {
                 jdbc.execute("alter table core_ai_setting add " + column + " " + (column.endsWith("_unit") ? unit : integer));
         }
 
-        var d = CALL_LIMIT_DEFAULTS;
+        var d = CALL_LIMITS_2_68;
         jdbc.update("""
                 update core_ai_setting set call_limits_version = 1, revision = revision + 1, row_version = row_version + 1,
                     model_idle_timeout_seconds = ?, interactive_timeout_seconds = ?, background_timeout_seconds = ?,

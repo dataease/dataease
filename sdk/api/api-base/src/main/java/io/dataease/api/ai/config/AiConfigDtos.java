@@ -19,7 +19,8 @@ import java.util.List;
 public final class AiConfigDtos {
     private AiConfigDtos() { }
     public static final int MAX_RUNNING_PER_CATEGORY = 100;
-    public static final int DEFAULT_MAX_MODEL_REQUESTS = 30;
+    private static final int MODEL_REQUESTS_2_68 = 30;
+    public static final int DEFAULT_MAX_MODEL_REQUESTS = MODEL_REQUESTS_2_68;
     /** Values round-tripped by the retired model-request controls in older clients. */
     public static final int LEGACY_TIMEOUT = 60, LEGACY_INTERACTIVE = 5, LEGACY_BACKGROUND = 2;
 
@@ -27,9 +28,11 @@ public final class AiConfigDtos {
             int maxModelRequests, int maxInputChars, int maxOutputTokens, String maxInputCharsText, String maxOutputTokensText,
             int interactiveMaxRunning, int interactiveMaxWaitSeconds, TaskScheduling taskScheduling, Recovery recovery, Retention retention) { }
 
-    public static final CallLimitDefaults CALL_LIMIT_DEFAULTS = new CallLimitDefaults(180, 600, 1800,
-            DEFAULT_MAX_MODEL_REQUESTS, 0, 0, "0", "0", 20, 30, new TaskScheduling(5, 200, 20, 1800),
+    /** Historical migration input. Future defaults must leave this version unchanged. */
+    public static final CallLimitDefaults CALL_LIMITS_2_68 = new CallLimitDefaults(180, 600, 1800,
+            MODEL_REQUESTS_2_68, 0, 0, "0", "0", 20, 30, new TaskScheduling(5, 200, 20, 1800),
             new Recovery(2, 3, 1000), new Retention(30, 7));
+    public static final CallLimitDefaults CALL_LIMIT_DEFAULTS = CALL_LIMITS_2_68;
 
     // Jackson's default integer coercion truncates fractions before Jakarta validation.
     @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
