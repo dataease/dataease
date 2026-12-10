@@ -58,9 +58,6 @@ for (const editor of ["SQL", "计算字段"]) {
         );
         await expect(control("stop")).toHaveCount(0);
       };
-      await ask("按已付款订单生成建议", "已生成建议");
-      const first = panel.getByRole("article").first();
-      await expect(first).toContainText("步骤 1");
       const code = page
         .locator(
           editor === "SQL"
@@ -68,22 +65,26 @@ for (const editor of ["SQL", "计算字段"]) {
             : ".ed-drawer:visible .cm-content"
         )
         .last();
+      if (editor === "SQL") await code.fill("SELECT * FROM AI_PROBE");
+      await ask(
+        editor === "SQL" ? "草稿只保留 ID 列" : "生成双倍价格公式",
+        "已生成建议"
+      );
+      const first = panel.getByRole("article").first();
+      await expect(first).toContainText("步骤 1");
       const manual = editor === "SQL" ? "SELECT 77" : "[Price] + 77";
       await code.fill(manual);
       await first.getByRole("button", { name: "基于此建议追问" }).click();
       await ask(
-        "Confirmed: exclude chargebacks. 接下来都用英文。",
+        "统计订单时排除拒付，这段对话都用英文。",
         "Which convention?"
       );
-      await ask("2");
-      await ask("用繁體中文回答。請繼續分析支付指標");
-      await ask("这次用英文回答，已确认退款订单不计入收入。");
-      await ask("已确认净收入以元计，这轮请用日文回答。");
-      await ask(
-        "Confirmed: units are cents, please reply in French this time."
-      );
-      await ask("For this turn, answer in German and exclude archived orders.");
-      for (let i = 4; i <= 6; i++) await ask("Continue example " + i);
+      await ask("第二个，只看已付款的");
+      await ask("这个话题用繁體中文回答。請繼續分析支付指標");
+      await ask("仅这次用英文，退款订单不计入收入。");
+      await ask("改成按月统计");
+      await ask("也列出订单量");
+      await ask("再按区域拆分");
       await ask(
         editor === "SQL"
           ? "第一次回答的步骤 1 里的 ID 是什么类型？"
@@ -113,7 +114,7 @@ for (const editor of ["SQL", "计算字段"]) {
         },
       });
       expect(denied.status()).toBe(403);
-      expect(await denied.text()).not.toContain("chargebacks");
+      expect(await denied.text()).not.toContain("排除拒付");
       await panel.getByRole("button", { name: "新对话", exact: true }).click();
       await ask("新会话的步骤 1？", "新对话无此步骤");
       const sessionUrl = new URL(latest.url());
@@ -176,6 +177,7 @@ test("手动重答后的澄清沿用原失败预览，即使同一草稿已另�
     if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/conversations"))
       openings.push(request.postDataJSON());
   });
+  await panel.getByRole("combobox", { name: "本轮引用来源" }).selectOption("preview");
   await panel.getByRole("textbox").fill("解释刚才手动预览的问题");
   await page.getByTestId("dataset-sql-assistant-send").click();
   await panel.getByRole("button", { name: "重试" }).click();
@@ -189,7 +191,7 @@ test("手动重答后的澄清沿用原失败预览，即使同一草稿已另�
   );
   expect(openings).toHaveLength(2);
   expect(openings[0].preview).toMatchObject({
-    outcome: "UNKNOWN_COLUMN",
+    outcome: "FAILED",
     resourceId: "11",
     currentResourceId: "11",
     isCross: true,

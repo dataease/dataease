@@ -30,7 +30,7 @@ test("switch from a suggestion to the edited SQL and keep that exact basis on th
   await source.selectOption({ label: "编辑器当前 SQL" });
   await button(panel, "查看 SQL").press("Enter");
   expect(await panel.locator("footer pre").textContent()).toBe(sql);
-  await ask(panel, "解释这次修改");
+  await ask(panel, "从头写，解释这次修改");
   const basis = panel
     .getByRole("article")
     .nth(1)
@@ -49,7 +49,7 @@ test("switch from a suggestion to the edited SQL and keep that exact basis on th
   expect(openings[1].sql).toBe(sql);
   await source.selectOption({ label: "不引用 SQL" });
   await expect(button(panel, "查看 SQL")).toBeHidden();
-  await ask(panel, "请解释表结构");
+  await ask(panel, "参考上一版的思路解释表结构");
   expect(openings[2]).toMatchObject({ sql: "", previousSessionId: "s2" });
 });
 

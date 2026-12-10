@@ -376,9 +376,10 @@ final class CalcFieldRegression {
         }
         if (Set.of("calc-history-first", "calc-history-second", "calc-history-interrupted").contains(mode)) {
             if (step == 1) return lookupStep(mode.equals("calc-history-second") ? "2.1" : "1.1", "*");
-            return frame(Map.of("content", "Historical validation"), mode.equals("calc-history-interrupted") ? "length" : "stop");
+            return mode.equals("calc-history-interrupted") ? frame(Map.of("content", "Partial validation explanation"), "length")
+                    : frame(Map.of("content", "Historical validation"), "stop");
         }
-        if ("calc-history-choices".equals(mode)) return frame(Map.of("content", "Which revenue convention?\n1. UNSELECTED_GROSS_MARKER\n2. Paid orders only"), "stop");
+        if ("calc-history-choices".equals(mode)) return frame(Map.of("content", "Which revenue convention?\n1. Gross orders\n2. Paid orders only"), "stop");
         if ("calc-history".equals(mode)) return frame(Map.of("content", "Historical validation"), "stop");
         String explanation = switch (mode) {
             case "calc-unit-ask" -> "Which Amount do you mean, the source column or the calculated field? What is its unit?";
@@ -792,7 +793,7 @@ final class CalcFieldRegression {
         mode.set("calc-history-choices");
         http.ask(base, original, "Which revenue convention?");
         mode.set("calc-history");
-        http.ask(base, original, "2");
+        http.ask(base, original, "两个都看看");
         http.ask(base, original, "確認：排除退款；接下來都用英文。");
         for (int i = 0; i < 6; i++) http.ask(base, original, "Continue example " + i);
         editor.put("sql", "[Price] + 77");
@@ -805,14 +806,16 @@ final class CalcFieldRegression {
             throw new AssertionError("Historical explanation must not validate or recommend the edited formula");
         var messages = requests.getFirst().path("messages");
         String outbound = messages.toString();
-        if (messages.size() > 10 || outbound.contains("UNSELECTED_GROSS_MARKER") || !outbound.contains("Paid orders only")
-                || !outbound.contains("排除退款") || !outbound.contains("接下來都用英文"))
-            throw new AssertionError("Long dialogue must compact early turns, preserve confirmed/selected terms and omit discarded options");
-        String instructions = messages.get(0).path("content").asText();
-        var scopes = JSON.readTree(instructions.substring(instructions.lastIndexOf("\n") + 1)).path("historicalTargets");
-        if (scopes.size() != 1 || scopes.get(0).path("fromInclusive").asInt(-1) != 0
-                || scopes.get(0).path("toExclusive").asInt(-1) != messages.size() - 2)
-            throw new AssertionError("Resource ranges must index the actual retained history: " + scopes);
+        if (messages.size() > 10 || !outbound.contains("Gross orders") || !outbound.contains("Paid orders only")
+                || !outbound.contains("两个都看看") || !outbound.contains("排除退款") || !outbound.contains("接下來都用英文"))
+            throw new AssertionError("Long dialogue must compact early turns, preserve author wording and both alternatives");
+        for (var message : messages) {
+            if ("assistant".equals(message.path("role").asText())) {
+                var previous = JSON.readTree(message.path("content").asText());
+                if (!original.path("resourceId").equals(previous.at("/target/resourceId")))
+                    throw new AssertionError("Each retained answer must identify its original resource");
+            }
+        }
         var evidence = historicalResult(requests).path("evidence");
         if (!formula.equals(evidence.path("expression").asText()) || !"NO_PREVIEW_ROWS".equals(evidence.path("status").asText())
                 || !messages.get(0).path("content").asText().contains("[Price] + 77"))
@@ -856,6 +859,10 @@ final class CalcFieldRegression {
                 || !"EXPLANATION".equals(refreshed.at("/result/type").asText()) || refreshed.at("/result/calcField").isObject()
                 || !refreshed.toString().contains("NO_PREVIEW_ROWS") || !refreshed.toString().contains("[Price] + 77"))
             throw new AssertionError("Fresh validation must preview the current frozen formula once: " + refreshed);
+        String attempts = requests.getFirst().path("messages").toString();
+        if (!attempts.contains("FAILED") || !attempts.contains("Partial validation explanation") || !attempts.contains("Historical validation")
+                || !attempts.contains("第一次回答的第 1 步校验结果") || attempts.contains("previousAttemptDiagnostics"))
+            throw new AssertionError("A follow-up must keep the interrupted answer distinct from its retry");
         var revalidation = requests.getLast().path("messages");
         if (!"NO_PREVIEW_ROWS".equals(JSON.readTree(revalidation.get(revalidation.size() - 1).path("content").asText()).path("status").asText()))
             throw new AssertionError("Model must receive the empty-preview verdict when revalidating the current formula");
@@ -906,7 +913,7 @@ final class CalcFieldRegression {
         http.ask(base, fresh, "What did I choose?");
         var boundary = requests.getFirst().path("messages");
         if (!boundary.toString().contains("Paid orders only") || !boundary.toString().contains("exclude service_fee")
-                || boundary.toString().contains("UNRELATED_LONG_PASTE") || boundary.toString().contains("UNSELECTED_GROSS_MARKER"))
+                || boundary.toString().contains("UNRELATED_LONG_PASTE ".repeat(220)) || !boundary.toString().contains("Gross orders"))
             throw new AssertionError("The compacted clarification must still resolve the first retained numeric reply");
         http.ok("DELETE", base + "/" + fresh.path("sessionId").asText(), null);
         verifyStoppedFormula(http, mode, requests, opening, base);
@@ -936,6 +943,17 @@ final class CalcFieldRegression {
             requests.clear();
             mode.set(entry.getKey() == 1 ? "calc-history-first" : "calc-history-second");
             http.ask(base, session, entry.getKey() == 1 ? "第1轮回答的第 1 步原公式结果" : "第二輪回答的第 1 步原公式结果");
+            if (entry.getKey() == 1) {
+                var messages = requests.getFirst().path("messages");
+                var interrupted = JSON.readTree(messages.get(2).path("content").asText());
+                var retried = JSON.readTree(messages.get(4).path("content").asText());
+                if (!"CANCELLED".equals(interrupted.path("status").asText())
+                        || !formula.equals(interrupted.at("/suggestions/0/text").asText())
+                        || !"DETAIL_PASS".equals(interrupted.at("/suggestions/0/validation").asText())
+                        || retried.path("retryOf").asInt() != interrupted.path("answerNumber").asInt()
+                        || !"INVALID".equals(retried.at("/suggestions/0/validation").asText()))
+                    throw new AssertionError("The stopped card and the rejected retry must stay on their own answers");
+            }
             var step = historicalResult(requests);
             if (step.path("answerNumber").asInt() != entry.getKey() || !entry.getValue().equals(step.at("/evidence/status").asText()) || previews.get() != count
                     || entry.getKey() == 2 && !"invalid_formula".equals(step.at("/evidence/code").asText()))

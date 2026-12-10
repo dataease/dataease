@@ -936,17 +936,16 @@ public final class ToolConversationRegression {
             } catch (jakarta.servlet.ServletException denied) {
                 if (!(denied.getCause() instanceof AiErrors.Failure)) throw denied;
             }
-            String sqlInstructions = AiPromptResources.read("editor-dataset-sql.md");
-            String sharedInstructions = AiPromptResources.read("editor-shared.md");
             for (var candidateSql : List.of("UPDATE AI_PROBE SET ID=2", "SELECT ID FROM AI_PROBE FOR UPDATE",
                     "SELECT ID FROM AI_PROBE; SELECT ID FROM AI_PROBE")) {
                 sent.clear();
                 editorProposal.set(candidateSql);
-                var checked = terminal(mvc, start(mvc, editor, "Propose an editor query"));
+                var checked = terminal(mvc, start(mvc, editor, "Propose an editor query", Locale.TAIWAN));
                 for (var request : sent) {
                     String system = request.at("/messages/0/content").asText();
-                    if (!system.contains(sharedInstructions) || !system.contains(sqlInstructions) || system.contains("计算字段编辑器"))
-                        throw new AssertionError("Rejected SQL proposals require both SQL and shared editor rules throughout validation");
+                    if (!system.contains("zh-TW") || !system.contains("SELECT COUNT(*) AS row_count FROM AI_PROBE")
+                            || system.contains("private-fixture-value"))
+                        throw new AssertionError("Corrections must retain the UI language and SQL draft without private variable values");
                 }
                 if ("SQL_SUGGESTION".equals(checked.path("result").path("type").asText()))
                     throw new AssertionError("only a single unrun read-only query may be applied: " + candidateSql);

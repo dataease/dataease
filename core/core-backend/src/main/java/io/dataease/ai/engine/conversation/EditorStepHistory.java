@@ -15,8 +15,9 @@ final class EditorStepHistory {
     // manually retries an older execution. The dialogue prompt for a retry still uses its own branch.
     private final Map<String, Answer> executions = new LinkedHashMap<>();
 
-    synchronized void record(String executionId, Context context, List<HistoricalStep> steps) {
+    synchronized int record(String executionId, Context context, List<HistoricalStep> steps) {
         executions.put(executionId, new Answer(executionId, context, steps));
+        return executions.size();
     }
 
     synchronized List<Answer> answers() { return List.copyOf(executions.values()); }

@@ -64,7 +64,7 @@ export default {
     current_formula: '編輯器目前的公式',
     no_sql_reference: '不引用 SQL',
     no_formula_reference: '不引用公式',
-    from_scratch_hint: '提問要求從頭寫，本輪不引用。',
+    answer_choice: '回答 {answer}，選項 {option} · {text}',
     view_sql: '檢視 SQL',
     hide_sql: '收起 SQL',
     view_formula: '檢視公式',

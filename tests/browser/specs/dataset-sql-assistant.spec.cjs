@@ -287,7 +287,7 @@ test("clarification accepts keyboard input and one choice on the current questio
   await choice.click();
   await expect(choice).toBeDisabled();
   await expect(choice).toHaveAttribute("aria-pressed", "true");
-  await expect.poll(() => state.lastQuestion).toBe("销售金额");
+  await expect.poll(() => state.lastQuestion).toMatch(/回答.*1.*选项.*2.*销售金额/);
   await expect(
     panel
       .getByRole("article")
@@ -1095,7 +1095,7 @@ test("a natural reference cannot restart on a different datasource after history
   expect(state.opens[1].previousSessionId).toBe("session-1");
 });
 
-test("a written reference to the first version overrides a later hand edit", async ({
+test("a written reference leaves the edited SQL selected", async ({
   page,
 }) => {
   const state = await backend(page);
@@ -1110,7 +1110,7 @@ test("a written reference to the first version overrides a later hand edit", asy
     .fill("基于第一版建议再加日期");
   await control(page, "send").click();
   await expect(control(page, "apply")).toHaveCount(2);
-  expect(state.opens[1].sql).toBe(proposal);
+  expect(state.opens[1].sql).toBe("SELECT 77");
 });
 
 test("each suggestion expands its own table and field evidence", async ({
@@ -1399,7 +1399,9 @@ test("a manual preview failure can be repaired after editing and manually rerun"
   const selected = panel.getByRole("combobox", { name: "本轮引用来源" });
   await run.click();
   await expect(selected.getByRole("option", { name: /预览.*失败/ })).toBeAttached();
+  await expect(selected.locator("option:checked")).toContainText("失败");
   await draft.fill("SELECT 99");
+  await selected.selectOption("preview");
   await panel.getByRole("textbox").fill("刚才为什么报错");
   await expect(selected.locator("option:checked")).toContainText("失败");
   await expect(panel.locator("footer code.reference-line")).toContainText(
@@ -1437,6 +1439,7 @@ test("a manual preview failure can be repaired after editing and manually rerun"
   await run.click();
   await expect(editor(page).locator(".table-scroll")).toContainText("200");
   state.explain = true;
+  await control(page, "panel").getByRole("combobox", { name: "本轮引用来源" }).selectOption("preview");
   await ask(page, "为什么订单重复");
   await expect(control(page, "panel").locator("article")).toHaveCount(2);
   await expect.poll(() => state.opens.length).toBe(2);
@@ -1526,6 +1529,7 @@ test("a late older preview cannot replace the newer result or cross datasource b
   }
   await lateResponse;
   await expand(page);
+  await control(page, "panel").getByRole("combobox", { name: "本轮引用来源" }).selectOption("preview");
   await ask(page, "为什么订单重复");
   await expect(control(page, "apply")).toBeVisible();
   expect(state.opens[0]).toMatchObject({
@@ -1571,6 +1575,7 @@ test("old failed preview is repaired on its own source after switching the edito
   await editor(page).locator(".ds-list").click();
   await page.getByRole("treeitem", { name: "Warehouse B" }).click();
   await draft.fill("SELECT 2");
+  await control(page, "panel").getByRole("combobox", { name: "本轮引用来源" }).selectOption("preview");
   await ask(page, "刚才为什么报错");
   await expect(control(page, "apply")).toBeVisible();
   expect(state.opens[0]).toMatchObject({
