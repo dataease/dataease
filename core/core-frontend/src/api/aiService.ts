@@ -15,19 +15,26 @@ export interface AiRetentionSettings {
   auditDays: number
   deliveryDays: number
 }
-export interface AiSettings {
-  retention?: AiRetentionSettings
-  taskScheduling?: AiTaskScheduling
-  recovery?: AiRecoverySettings
+export interface AiCallLimits {
+  retention: AiRetentionSettings
+  taskScheduling: AiTaskScheduling
+  recovery: AiRecoverySettings
+  modelIdleTimeoutSeconds: number
+  interactiveTimeoutSeconds: number
+  backgroundTimeoutSeconds: number
+  interactiveMaxRunning: number
+  interactiveMaxWaitSeconds: number
+  maxModelRequests: number
+  maxInputChars: number
+  maxOutputTokens: number
+  maxInputCharsText: string
+  maxOutputTokensText: string
+}
+export interface AiSettings extends AiCallLimits {
+  defaults: AiCallLimits
   enabled: boolean
   defaultModelId: string | null
   allowSamples: boolean
-  requestTimeoutSeconds: number
-  maxModelRequests?: number
-  maxInputChars: number
-  maxOutputTokens: number
-  interactiveConcurrency: number
-  backgroundConcurrency: number
   revision: number
   rowVersion: number
   persistedRevision: number
@@ -89,11 +96,19 @@ export interface AiImpact {
 }
 const data = <T>(promise: Promise<{ data: T }>) => promise.then(result => result.data)
 export const getAiSettings = () => data<AiSettings>(request.get({ url: '/ai/settings' }))
-export const saveAiSettings = (value: AiSettings, impactToken?: string) =>
+export const saveAiSettings = (value: AiSettings, impactToken?: string, limits?: AiCallLimits) =>
   data<AiSettings>(
     request.post({
       url: '/ai/settings',
-      data: { ...value, expectedVersion: value.rowVersion, impactToken }
+      // Older servers require the original full payload for adjacent settings.
+      data: {
+        ...(value.defaults ? limits : value),
+        enabled: value.enabled,
+        defaultModelId: value.defaultModelId,
+        allowSamples: value.allowSamples,
+        expectedVersion: value.rowVersion,
+        impactToken
+      }
     })
   )
 export const getAiModels = (search = '', page = 1, size = 10) =>
