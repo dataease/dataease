@@ -1194,7 +1194,14 @@ const send = async (choice?: number) => {
           submissionKey,
           generationBasis,
           subscription,
-          read.signal
+          read.signal,
+          choice !== undefined && previous?.choices
+            ? {
+                answerNumber: previous.number,
+                optionNumber: choice + 1,
+                text: previous.choices[choice]
+              }
+            : undefined
         ),
       current,
       () => {

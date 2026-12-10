@@ -159,6 +159,7 @@ async function backend(page, options = {}) {
     if (path.endsWith("/executions")) {
       state.starts = (state.starts ?? 0) + 1;
       state.lastQuestion = body.text;
+      state.lastChoice = body.choice;
       return reply(run);
     }
     if (path.endsWith("/check-application")) {
@@ -288,6 +289,7 @@ test("clarification accepts keyboard input and one choice on the current questio
   await expect(choice).toBeDisabled();
   await expect(choice).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => state.lastQuestion).toMatch(/回答.*1.*选项.*2.*销售金额/);
+  expect(state.lastChoice).toEqual({ answerNumber: 1, optionNumber: 2, text: "销售金额" });
   await expect(
     panel
       .getByRole("article")
@@ -297,6 +299,7 @@ test("clarification accepts keyboard input and one choice on the current questio
   await input.fill("只统计已支付的订单");
   await input.press("Enter");
   await expect.poll(() => state.lastQuestion).toBe("只统计已支付的订单");
+  expect(state.lastChoice).toBeUndefined();
   expect(state.starts).toBe(3);
 });
 test("Markdown examples and the authorized SQL proposal can each be copied once", async ({page, context}) => {

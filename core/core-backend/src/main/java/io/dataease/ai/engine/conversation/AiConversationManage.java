@@ -602,7 +602,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                     state.selectedSuggestion = selection(state, request);
                     int number = state.stepHistory.record(execution.executionId(), state.context, List.of());
                     state.stepHistory.complete(execution.executionId(), List.of(), new EditorDialogue.Exchange(request.text(), text,
-                            answerFacts(state, number, "COMPLETED", request.generationBasis(), facts, List.of(), null)));
+                            answerFacts(state, number, "COMPLETED", request, facts, List.of(), null)));
                 } else {
                     state.history.add(new UserMessage(request.text())); state.history.add(new AssistantMessage(text));
                 }
@@ -653,6 +653,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             String accepted = state.invocation == null ? fingerprint("chat", id, request.contextVersion(), request.text())
                     : invocation(new Invoke(state.invocation.scene(), state.invocation.resourceId(), state.invocation.editorId(), state.invocation.sql(), request.text(), request.submissionKey()));
             if (request.generationBasis() != null) accepted = fingerprint(accepted, request.generationBasis());
+            if (request.choice() != null) accepted = fingerprint(accepted, request.choice());
             var prior = operation(state.owner, "task", request.submissionKey(), accepted);
             if (prior != null) {
                 if (prior.state != state || prior.task == null) throw AiErrors.error("conflict");
@@ -1133,6 +1134,17 @@ public class AiConversationManage implements AiToolConversationFeature {
         var scene = scene(state.view.scene());
         if (scene.editorConversation()) {
             var envelope = new LinkedHashMap<String, Object>();
+            var choice = request.choice();
+            if (choice != null) {
+                var answers = state.stepHistory.answers();
+                if (answers.isEmpty() || choice.answerNumber() != answers.size() || choice.optionNumber() < 1)
+                    throw AiErrors.error("invalid");
+                var previous = answers.getLast().dialogue();
+                if (previous == null || !"COMPLETED".equals(previous.facts().get("status"))
+                        || choice.text() == null || choice.text().isBlank() || !previous.text().contains(choice.text()))
+                    throw AiErrors.error("invalid");
+                envelope.put("choice", choice);
+            }
             var basis = request.generationBasis();
             if (basis != null) {
                 if (basis.kind() == null || (basis.kind() == BasisKind.SUGGESTION
@@ -1152,7 +1164,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 catch (com.fasterxml.jackson.core.JsonProcessingException invalid) { throw AiErrors.error("invalid"); }
             }
         }
-        if (request.generationBasis() != null && !scene.editorConversation()) throw AiErrors.error("invalid");
+        if ((request.generationBasis() != null || request.choice() != null) && !scene.editorConversation()) throw AiErrors.error("invalid");
         if (state.historyTargets.isEmpty()) return question;
         try { return JSON.writeValueAsString(Map.of("currentTarget", targetData(state.context), "userMessage", question)); }
         catch (com.fasterxml.jackson.core.JsonProcessingException invalid) { throw AiErrors.error("invalid"); }
@@ -1421,14 +1433,18 @@ public class AiConversationManage implements AiToolConversationFeature {
             else terminate(run, "FAILED", error);
         }
     }
-    private static Map<String, Object> answerFacts(State state, int number, String status, GenerationBasis basis,
+    private static Map<String, Object> answerFacts(State state, int number, String status, Turn request,
                                                     Map<String, Object> turnFacts, Collection<Result> delivered, Result result) {
         var facts = new LinkedHashMap<>(turnFacts);
         if (turnFacts.containsKey("manualPreview")) facts.put("sqlBasis", EditorDialogue.excerpt(state.context.sqlBasis()));
         facts.put("answerNumber", number);
         facts.put("status", status);
         facts.put("target", targetData(state.context));
-        if (basis != null) facts.put("generationBasis", basis);
+        if (request != null && request.generationBasis() != null) facts.put("generationBasis", request.generationBasis());
+        if (request != null && request.choice() != null) {
+            var choice = request.choice();
+            facts.put("choice", new ReplyChoice(choice.answerNumber(), choice.optionNumber(), EditorDialogue.excerpt(choice.text())));
+        }
         if (state.suggestionOrigin != null) facts.put("suggestionOrigin", targetData(state.suggestionOrigin));
         // Match the editor's #N to the final card, or the last delivered card after interruption.
         var cards = new ArrayList<>(delivered);
@@ -1449,7 +1465,7 @@ public class AiConversationManage implements AiToolConversationFeature {
 
     private static void recordAnswer(Run run, String status) {
         var state = run.state;
-        var facts = answerFacts(state, run.answerNumber, status, run.task.request.generationBasis(),
+        var facts = answerFacts(state, run.answerNumber, status, run.task.request,
                 run.task.turnFacts, run.suggestions.keySet(), run.result);
         if (run.retryOf != null) facts.put("retryOf", run.retryOf);
         if (!run.steps.isEmpty()) facts.put("steps", run.steps.values().stream()
