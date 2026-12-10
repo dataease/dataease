@@ -21,7 +21,12 @@ public final class AiToolProtocol {
                 .maxNestingDepth(12).maxStringLength(65536).maxNumberLength(20).build());
     }
     public enum RetrySafety { READ_ONLY, IDEMPOTENT, UNKNOWN }
-    public record Definition(String name, String description, Map<String, String> parameters, RetrySafety retrySafety) {
+    public record Definition(String name, String description, Map<String, String> parameters, RetrySafety retrySafety,
+                             boolean editorProposal) {
+        public Definition(String name, String description, Map<String, String> parameters, RetrySafety retrySafety) {
+            this(name, description, parameters, retrySafety, false);
+        }
+        public Definition asEditorProposal() { return new Definition(name, description, parameters, retrySafety, true); }
         public Definition(String name, String description, Map<String, String> parameters) { this(name, description, parameters, RetrySafety.UNKNOWN); }
         public Definition { parameters = Map.copyOf(parameters); }
     }
@@ -56,6 +61,7 @@ public final class AiToolProtocol {
                 function.put("name", tool.name()); function.put("description", tool.description());
                 var params = function.putObject("parameters"); params.put("type", "object"); params.put("additionalProperties", false);
                 var properties = params.putObject("properties"); var required = params.putArray("required");
+                if (tool.editorProposal()) properties.putObject("followUp").put("type", "boolean");
                 tool.parameters().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
                     properties.putObject(entry.getKey()).put("type", "string").put("description", entry.getValue()); required.add(entry.getKey());
                 });
@@ -65,19 +71,26 @@ public final class AiToolProtocol {
         return root;
     }
     public static String fingerprint(Input input) { return AiPromptFingerprint.of(new Prompt(payload(input).toString())); }
-    /** One complete, shallow JSON object with the registered exact string keys. */
+    public record Arguments(Map<String, String> values, boolean followUp) { }
     public static Map<String, String> arguments(Definition definition, Call call) {
+        return parseArguments(definition, call).values();
+    }
+    /** Keep the optional delivery choice out of business arguments and duplicate-call identity. */
+    public static Arguments parseArguments(Definition definition, Call call) {
         if (call.arguments() == null || call.arguments().length() > MAX_ARGUMENTS) throw AiErrors.error("invalid");
         try {
             JsonNode node = JSON.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(call.arguments());
-            if (node == null || !node.isObject() || node.size() != definition.parameters().size()) throw AiErrors.error("invalid");
+            if (!(node instanceof ObjectNode object)) throw AiErrors.error("invalid");
+            var followUp = definition.editorProposal() ? object.remove("followUp") : null;
+            if ((followUp != null && !followUp.isBoolean()) || object.size() != definition.parameters().size())
+                throw AiErrors.error("invalid");
             var result = new LinkedHashMap<String, String>();
             for (String name : definition.parameters().keySet()) {
                 var value = node.get(name);
                 if (value == null || !value.isTextual() || value.asText().isBlank()) throw AiErrors.error("invalid");
                 result.put(name, value.asText());
             }
-            return Map.copyOf(result);
+            return new Arguments(Map.copyOf(result), followUp != null && followUp.booleanValue());
         } catch (java.io.IOException invalid) { throw AiErrors.error("invalid"); }
     }
     /** Only malformed arguments of a known tool can request model correction; never expose the exception. */

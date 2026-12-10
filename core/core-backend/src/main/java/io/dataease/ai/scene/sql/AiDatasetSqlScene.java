@@ -29,15 +29,13 @@ import java.util.function.Function;
 @Component
 public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     private static final String INSTRUCTION = AiPromptResources.read("editor-dataset-sql.md");
-    private static final AiToolProtocol.Definition PROPOSE = AiTool.readOnly("tools/dataset-sql.md", "propose_sql", "sql");
+    private static final AiToolProtocol.Definition PROPOSE = AiTool.readOnly("tools/dataset-sql.md", "propose_sql", "sql").asEditorProposal();
     private final AiQueryDialect dialects;
     @Autowired
     private DatasetSqlPreviewEvidence previews;
 
-    record PreviewTurn(DatasetSqlPreviewEvidence.Diagnosis diagnosis, int revision, int currentRevision,
-                       boolean targetChanged) implements SceneState {
+    record PreviewTurn(DatasetSqlPreviewEvidence.Diagnosis diagnosis, int revision, int currentRevision) implements SceneState {
         PreviewOutcome outcome() { return diagnosis.currentOutcome(); }
-        boolean changed() { return targetChanged || revision != currentRevision; }
         boolean mayCheckObjects() {
             var outcome = outcome();
             return outcome == PreviewOutcome.UNKNOWN_TABLE || outcome == PreviewOutcome.UNKNOWN_COLUMN
@@ -89,14 +87,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     @Override public int maxCallsPerReply() { return 11; }
     @Override public int toolBatchOrder(String tool) { return "search_registered_tables".equals(tool) ? -1 : 0; }
     @Override public boolean editorConversation() { return true; }
-    @Override public boolean controlledEditorOutput() { return true; }
-    @Override public String editorAnswer(Context context, String question, boolean hasSuggestion, List<AiConversationDtos.Tool> tools, Locale locale) {
-        if (preview(context) == null && !hasSuggestion && tools.stream().noneMatch(tool -> "find_historical_step".equals(tool.name()))) {
-            var explanation = DatasetSqlDraftExplanation.describe(question, context.sqlBasis());
-            if (explanation != null) return DatasetSqlAuthorOutput.explanation(explanation, locale);
-        }
-        return DatasetSqlAuthorOutput.answer(context, preview(context), hasSuggestion, tools, locale);
-    }
+    @Override public boolean hideToolInputs() { return true; }
     @Override public String visibleToolResult(String name, String result, Locale locale) {
         return DatasetSqlAuthorOutput.toolResult(name, result, locale);
     }
@@ -147,11 +138,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
                     "read_sql_guide").contains(name))) {
                 return AiToolProtocol.result(DatasetSqlProposal.rejected("preview_unconfirmed"));
             }
-            if (PROPOSE.name().equals(name)) {
-                if (preview == null && DatasetSqlDraftExplanation.requested(question))
-                    return AiToolProtocol.result(DatasetSqlProposal.rejected("explanation_only"));
-                return proposal.execute(scope, arguments, active, deadline);
-            }
+            if (PROPOSE.name().equals(name)) return proposal.execute(scope, arguments, active, deadline);
             if ("search_registered_tables".equals(name) || "search_physical_tables".equals(name)) {
                 String grounded = tables.groundedTerms(arguments.get("terms"));
                 if (grounded != null) {
@@ -192,9 +179,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         PreviewTurn run = null;
         if (preview != null) {
             var diagnosis = previews == null ? new DatasetSqlPreviewEvidence.Diagnosis(null, 0) : previews.verify(preview, sql, scope(context));
-            boolean targetChanged = currentEditor != null
-                    && (!currentEditor.id().equals(context.resourceId()) || currentEditor.isCross() != context.isCross());
-            run = new PreviewTurn(diagnosis, preview.revision(), preview.currentRevision(), targetChanged);
+            run = new PreviewTurn(diagnosis, preview.revision(), preview.currentRevision());
         }
         return new Context(context.resourceId(), context.resourceName(), context.revision(),
                 context.instruction() + "\n" + JsonUtil.toJSONString(Map.of("systemVariableNames", names)),

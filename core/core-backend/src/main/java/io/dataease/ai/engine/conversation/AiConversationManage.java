@@ -164,7 +164,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             this.synchronousHistory = synchronousHistory;
             this.editorDialogue = editorDialogue;
             this.selectedSuggestion = selection(state, request);
-            this.editorLocale = EditorDialogue.replyLocale(editorDialogue, request.text(), LocaleContextHolder.getLocale());
+            this.editorLocale = LocaleContextHolder.getLocale();
             this.state = state; this.request = request; this.prompt = prompt; this.input = input; this.historyVersion = historyVersion;
             priorAnswers = state.stepHistory.size();
             toolConversation = !input.tools().isEmpty() || !state.toolHistory.isEmpty();
@@ -187,8 +187,6 @@ public class AiConversationManage implements AiToolConversationFeature {
         AiAdmission.Ticket ticket;
         Runnable begin;
         boolean active() { return "RUNNING".equals(status) || "QUEUED".equals(status); }
-        final boolean controlledOutput;
-        int modelTextLength;
         boolean modelTextPresent;
         List<AiToolProtocol.Message> transcript = new ArrayList<>();
         final Set<String> toolIds = new HashSet<>(), toolRequests = new HashSet<>();
@@ -209,8 +207,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         final long leaseMillis;
         volatile long lease;
         volatile String status = "RUNNING";
-        Run(State state, Task task, AiRuntimeManage.StreamHandle stream, boolean editor, boolean controlledOutput) {
-            this.controlledOutput = controlledOutput;
+        Run(State state, Task task, AiRuntimeManage.StreamHandle stream, boolean editor) {
             leaseMillis = editor ? EDITOR_GRACE_MILLIS : LEASE_MILLIS;
             lease = task.synchronousHistory ? Long.MAX_VALUE : System.currentTimeMillis() + leaseMillis;
             this.state = state; this.task = task; this.question = task.request.text(); this.stream = stream;
@@ -590,9 +587,6 @@ public class AiConversationManage implements AiToolConversationFeature {
                 String text = response.getResult().getOutput().getText();
                 if (text == null || text.isBlank()) throw AiErrors.error("response_invalid");
                 if (state.retired) throw AiErrors.error("scope_changed");
-                var scene = scene(state.view.scene());
-                if (scene.controlledEditorOutput()) text = scene.editorAnswer(state.context, request.text(), false, List.of(),
-                        EditorDialogue.replyLocale(dialogue, request.text(), LocaleContextHolder.getLocale()));
                 state.history.add(new UserMessage(request.text())); state.history.add(new AssistantMessage(text)); state.turns++; state.historyVersion++;
                 if (scene(state.view.scene()).editorConversation()) {
                     state.selectedSuggestion = selection(state, request);
@@ -727,7 +721,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 stream = runtime.getObject().stream(code(), scope, prompt);
             }
             var scene = scene(state.view.scene());
-            var run = new Run(state, task, stream, !state.single && scene.editorConversation(), scene.controlledEditorOutput());
+            var run = new Run(state, task, stream, !state.single && scene.editorConversation());
             run.ticket = stream.admitForeground();
             state.keepUntil = Long.MAX_VALUE;
             run.status = run.ticket.startedAt() == 0 ? "QUEUED" : "RUNNING";
@@ -930,7 +924,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         return new Events(session.sessionId(), run.stream.executionId(), session.contextVersion(), run.status, run.sequence,
                 run.events.stream().filter(event -> event.sequence() > after).toList(), run.result, run.task.id, run.attemptId, run.attemptNumber,
                 run.sourceAttemptId, retryEligible(run), recoveryProgress(run), run.metering,
-                run.active() ? List.of() : run.suggestions.entrySet().stream()
+                run.suggestions.entrySet().stream()
                         .map(entry -> visibleSuggestion(entry.getKey(), entry.getValue().id())).toList(),
                 run.ticket.acceptedAt(), run.ticket.queueDeadline(), runningSince(run), run.ticket.deadline(), waitingQuestion(run));
     }
@@ -1004,13 +998,11 @@ public class AiConversationManage implements AiToolConversationFeature {
         synchronized (run.state) {
             if (!"RUNNING".equals(run.status)) return;
             progress(run);
-            if (run.events.size() >= 20000 || run.modelTextLength + text.length() > 262144) throw AiErrors.error("response_invalid");
-            run.modelTextLength += text.length();
+            if (run.events.size() >= 20000 || run.text.length() + text.length() > 262144) throw AiErrors.error("response_invalid");
             run.modelTextPresent |= !text.isBlank();
-            if (!run.controlledOutput) {
-                run.text.append(text);
-                run.events.add(new Event(++run.sequence, "TEXT", text, null));
-            }
+            if (!run.text.isEmpty() && !run.events.isEmpty() && run.events.getLast().tool() != null) run.text.append("\n\n");
+            run.text.append(text);
+            run.events.add(new Event(++run.sequence, "TEXT", text, null));
         }
     }
     private enum AnswerSource { MODEL_TEXT, TOOL_RESULT, REQUEST_LIMIT }
@@ -1024,14 +1016,9 @@ public class AiConversationManage implements AiToolConversationFeature {
                 if (source == AnswerSource.MODEL_TEXT && !run.modelTextPresent) throw AiErrors.error("response_invalid");
                 var target = run.state.view;
                 var scene = scene(target.scene());
-                String answer = run.controlledOutput ? "" : finalText != null && scene.editorConversation() ? finalText : run.text.toString();
+                String answer = finalText != null && scene.editorConversation() ? finalText : run.text.toString();
                 var result = scene.result(run.state.context, answer, run.resultTools, target.editorId(), target.draftVersion());
                 var confirmed = run.suggestions.get(result.asCandidate(null, ""));
-                if (run.controlledOutput) {
-                    answer = scene.editorAnswer(run.state.context, run.task.request.text(),
-                            scene.applicable(result), run.resultTools, run.task.editorLocale);
-                    result = result.asCandidate(result.candidateId(), answer);
-                }
                 if (source == AnswerSource.REQUEST_LIMIT && (!scene.applicable(result) || scene.editorConversation()
                         && (confirmed == null || confirmed.modelRequest() != run.stream.recovery().usage().modelRequests()))) {
                     terminate(run, "FAILED", "step_limit");
@@ -1049,11 +1036,11 @@ public class AiConversationManage implements AiToolConversationFeature {
                     if (run.task.synchronousHistory) {
                         run.task.editorDialogue.original().forEach(message -> run.state.history.add(chatMessage(message)));
                         run.state.history.add(new UserMessage(run.task.request.text()));
-                        run.state.history.add(new AssistantMessage(run.controlledOutput ? answer : Objects.toString(finalText, run.text.toString())));
+                        run.state.history.add(new AssistantMessage(run.text.toString()));
                     } else if (run.stream instanceof AiRuntimeManage.ToolStreaming && scene(run.state.view.scene()).editorConversation()) {
                         run.state.toolHistory.addAll(run.task.editorDialogue.original());
                         run.state.toolHistory.add(AiToolProtocol.Message.text("user", run.task.request.text()));
-                        run.state.toolHistory.add(AiToolProtocol.Message.text("assistant", answer));
+                        run.state.toolHistory.add(AiToolProtocol.Message.text("assistant", run.text.toString()));
                     } else if (run.stream instanceof AiRuntimeManage.ToolStreaming) {
                         var completed = new ArrayList<>(run.transcript);
                         completed.set(run.task.input.messages().size() - 1, AiToolProtocol.Message.text("user", run.question));
@@ -1063,7 +1050,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                         if (run.task.editorDialogue == null) run.state.history.addAll(original.subList(1, original.size() - 1));
                         else run.task.editorDialogue.original().forEach(message -> run.state.history.add(chatMessage(message)));
                         run.state.history.add(new UserMessage(run.task.request.text()));
-                        run.state.history.add(new AssistantMessage(run.controlledOutput ? answer : run.text.toString()));
+                        run.state.history.add(new AssistantMessage(run.text.toString()));
                     }
                     run.state.selectedSuggestion = run.task.selectedSuggestion;
                     run.state.retryContinuation = editorRetry ? run.stream.executionId() : null;
@@ -1219,11 +1206,11 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (result != null && "SUCCEEDED".equals(status)) run.resultTools.add(tool);
             long sequence = ++run.sequence;
             if (scene.editorConversation()) {
-                String visibleId = run.controlledOutput ? String.valueOf(run.toolSteps) : call.id();
-                var visibleArguments = run.controlledOutput ? Map.<String, String>of() : arguments;
+                String visibleId = scene.hideToolInputs() ? String.valueOf(run.toolSteps) : call.id();
+                var visibleArguments = scene.hideToolInputs() ? Map.<String, String>of() : arguments;
                 run.steps.put(visibleId, new AiConversationScene.HistoricalStep(run.toolSteps, call.id(), call.name(),
                         status, arguments, result, error));
-                String visible = result == null || run.controlledOutput && !"SUCCEEDED".equals(status)
+                String visible = result == null || scene.hideToolInputs() && !"SUCCEEDED".equals(status)
                         ? null : scene.visibleToolResult(call.name(), result, run.task.editorLocale);
                 com.fasterxml.jackson.databind.JsonNode projection = null;
                 try { if (visible != null) projection = JSON.readTree(visible); }
@@ -1231,7 +1218,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 String outcome = projection == null ? null : projection.path("status").asText(null);
                 Integer fields = null;
                 if (projection != null) {
-                    if (run.controlledOutput && projection.path("fieldCount").isInt()) fields = projection.path("fieldCount").intValue();
+                    if (projection.path("fieldCount").isInt()) fields = projection.path("fieldCount").intValue();
                     else if (projection.path("fields").isArray()) fields = projection.path("fields").size();
                 }
                 tool = new Tool(visibleId, call.name(), status, visibleArguments, visible, null, outcome, run.toolSteps, fields);
@@ -1306,7 +1293,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         } catch (RuntimeException failure) { fail(run, failure); }
     }
     private record PreparedCall(AiToolProtocol.Call call, AiToolProtocol.Definition definition,
-                                Map<String, String> arguments, String canonical, String feedback) {}
+                                Map<String, String> arguments, String canonical, String feedback, boolean followUp) {}
 
     /** Check the whole response before any of its tools touch business metadata. Called under the state lock. */
     private List<PreparedCall> prepareCalls(Run run, AiRuntimeManage.ToolStreaming stream, AiConversationScene scene,
@@ -1317,14 +1304,15 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (run.toolIds.contains(call.id())) throw AiErrors.error("duplicate_tool_call");
             var definition = run.task.input.tools().stream().filter(tool -> tool.name().equals(call.name()))
                     .findFirst().orElseThrow(() -> AiErrors.error("unsupported"));
-            Map<String, String> arguments;
-            try { arguments = AiToolProtocol.arguments(definition, call); }
+            AiToolProtocol.Arguments parsed;
+            try { parsed = AiToolProtocol.parseArguments(definition, call); }
             catch (AiErrors.Failure malformed) {
                 if (formulaBatch || !"invalid".equals(malformed.safeCode())) throw malformed;
                 String feedback = AiToolProtocol.correction(call, stream.recovery(), run.invalidRequests);
-                prepared.add(new PreparedCall(call, definition, Map.of(), null, feedback));
+                prepared.add(new PreparedCall(call, definition, Map.of(), null, feedback, false));
                 continue;
             }
+            var arguments = parsed.values();
             String canonical = call.name() + ":" + new TreeMap<>(arguments);
             String feedback = null;
             if (formulaBatch && (definition.retrySafety() != AiToolProtocol.RetrySafety.READ_ONLY || scene.proposedContent(call.name(), arguments) == null))
@@ -1343,7 +1331,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                     run.toolIds.add(call.id());
                 }
             }
-            prepared.add(new PreparedCall(call, definition, arguments, canonical, feedback));
+            prepared.add(new PreparedCall(call, definition, arguments, canonical, feedback, parsed.followUp()));
         }
         if (!formulaBatch && calls.size() > 1) prepared.sort(Comparator.comparingInt(request -> scene.toolBatchOrder(request.call().name())));
         return prepared;
@@ -1435,6 +1423,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (!recorded) toolEvent(run, call, "SUCCEEDED", arguments, result, null);
             if (retained) run.retainedFailures.put(canonical, run.resultTools.getLast());
         }
+        finish |= recorded && !request.followUp();
         return new CompletedCall(modelResult, finish);
     }
     private void fail(Run run, Throwable failure) {

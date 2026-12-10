@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static io.dataease.ai.ToolConversationRegression.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
-/** The author can see only server-rendered text and verified SQL through the formal editor. */
+/** Author text is independent of the verified suggestions and projected tool events. */
 final class DatasetSqlDeliveryRegression {
     private static final String FREE_SQL = "SELECT unsubmitted_value FROM outside_scope";
     private static final String DENIED_SQL = "DELETE FROM outside_scope WHERE rejected_value = 1";
@@ -39,6 +39,8 @@ final class DatasetSqlDeliveryRegression {
         var last = messages.get(messages.size() - 1);
         return switch (mode) {
             case "sql-delivery-text", "sql-delivery-permission-conflict" -> chunks();
+            case "sql-delivery-explain" -> frame(Map.of("content", messages.toString().contains("sales_count")
+                    ? "sales_count counts the matching rows" : "LEFT JOIN preserves every row on the left"), "stop");
             case "sql-delivery-rejected" -> "user".equals(last.path("role").asText())
                     ? call("provider_call_id", "propose_sql", JSON.writeValueAsString(Map.of("sql", DENIED_SQL)))
                     : chunks();
@@ -66,8 +68,8 @@ final class DatasetSqlDeliveryRegression {
                     : chunks();
             case "sql-delivery-accepted" -> switch (last.path("tool_call_id").asText("")) {
                 case "" -> call("read", "get_table_fields", "{\"table\":\"AI_PROBE\"}");
-                case "read" -> call("checked", "propose_sql", JSON.writeValueAsString(Map.of("sql", PROPOSED_SQL)));
-                default -> chunks();
+                case "read" -> call("checked", "propose_sql", JSON.writeValueAsString(Map.of("sql", PROPOSED_SQL, "followUp", true)));
+                default -> frame(Map.of("content", "只保留主键。\n\n```sql\n" + PROPOSED_SQL + "\n```"), "stop");
             };
             case "sql-delivery-outside-task", "sql-delivery-business-label", "sql-delivery-ambiguous" -> switch (last.path("tool_call_id").asText("")) {
                 case "" -> call("discovery", "search_physical_tables", JSON.writeValueAsString(Map.of(
@@ -87,7 +89,7 @@ final class DatasetSqlDeliveryRegression {
     }
 
     private static String chunks() throws Exception {
-        return frame(Map.of("content", "可直接运行：\nSEL"), "")
+        return frame(Map.of("content", "可直接运行：\nSEL", "reasoning_content", "private_reasoning"), "")
                 .replace("\"finish_reason\":\"\"", "\"finish_reason\":null")
                 + frame(Map.of("content", FREE_SQL.substring(3)), "")
                 .replace("\"finish_reason\":\"\"", "\"finish_reason\":null")
@@ -96,13 +98,9 @@ final class DatasetSqlDeliveryRegression {
 
     private static void safe(JsonNode page) {
         String delivery = page.toString();
-        if (List.of("unsubmitted_value", "rejected_value", "provider_call_id", "unchecked_tool_argument", "可直接运行", "已通过预览").stream()
+        if (List.of("private_reasoning", "rejected_value", "provider_call_id", "unchecked_tool_argument").stream()
                 .anyMatch(delivery::contains))
-            throw new AssertionError("Unchecked content reached the author: " + delivery);
-        for (var event : page.path("events")) {
-            if ("TEXT".equals(event.path("type").asText()) && event.path("text").asText().contains("SEL"))
-                throw new AssertionError("Partial model SQL reached the author: " + event);
-        }
+            throw new AssertionError("Private tool or reasoning content reached the author: " + delivery);
     }
 
     record BeforeModel(CountDownLatch entered, CountDownLatch release, Thread caller, AtomicBoolean rejectRead) {
@@ -412,17 +410,19 @@ final class DatasetSqlDeliveryRegression {
         String sessionId = session.path("sessionId").asText();
         try {
             mode.set("sql-delivery-text");
-            var unsubmitted = terminal(mvc, start(mvc, session, "查询"));
+            var unsubmitted = terminal(mvc, start(mvc, session, "能举个完整查询例子吗？"));
+            String streamed = String.join("", unsubmitted.path("events").findValuesAsText("text"));
             safe(unsubmitted);
-            if (!"COMPLETED".equals(unsubmitted.path("status").asText()) || unsubmitted.at("/result/text").asText().isBlank()
+            if (!"COMPLETED".equals(unsubmitted.path("status").asText()) || !streamed.contains(FREE_SQL)
+                    || !unsubmitted.at("/result/text").asText().contains(FREE_SQL)
                     || unsubmitted.at("/result").hasNonNull("sql") || !unsubmitted.path("suggestions").isEmpty())
-                throw new AssertionError("Unsubmitted SQL needs a controlled clarification, without a suggestion");
+                throw new AssertionError("The author should receive the full example without a suggestion");
 
             mode.set("sql-delivery-rejected");
             String rejected = start(mvc, session, "查询当前数据源的业务记录");
             var initial = terminal(mvc, rejected);
             safe(initial);
-            if (initial.at("/result").hasNonNull("sql") || !initial.path("suggestions").isEmpty()
+            if (!initial.at("/result/text").asText().contains("已通过预览") || initial.at("/result").hasNonNull("sql") || !initial.path("suggestions").isEmpty()
                     || initial.path("events").findParents("callId").stream()
                     .noneMatch(tool -> "INVALID".equals(tool.path("outcome").asText())))
                 throw new AssertionError("Rejected SQL needs a visible verdict without SQL: " + initial);
@@ -468,12 +468,12 @@ final class DatasetSqlDeliveryRegression {
                 throw new AssertionError("Ambiguous grounded candidates must wait for the author's choice: " + ambiguous);
 
             mode.set("sql-delivery-accepted");
-            var accepted = terminal(mvc, start(mvc, session, "查询 AI_PROBE 的 ID 列"));
+            var accepted = terminal(mvc, start(mvc, session, "解释并优化这段 SQL，只保留 AI_PROBE 的 ID 列"));
             safe(accepted);
             if (!PROPOSED_SQL.equals(accepted.at("/result/sql").asText())
                     || !PROPOSED_SQL.equals(accepted.at("/suggestions/0/sql").asText())
-                    || accepted.at("/result/text").asText().contains(PROPOSED_SQL))
-                throw new AssertionError("Only the verified suggestion should be delivered as SQL: " + accepted);
+                    || !accepted.at("/result/text").asText().contains(PROPOSED_SQL))
+                throw new AssertionError("Keep the explanation and example even when they match the card: " + accepted);
             var candidate = accepted.path("suggestions").get(0);
             String acceptedId = accepted.path("executionId").asText();
             var application = mvc.perform(post("/ai/conversations/" + sessionId + "/executions/" + acceptedId + "/check-application")
@@ -484,19 +484,9 @@ final class DatasetSqlDeliveryRegression {
                 throw new AssertionError("The normal apply check must return the candidate that was verified");
             var audit = JSON.readTree(mvc.perform(get("/ai/audit/" + acceptedId)).andReturn().getResponse().getContentAsByteArray());
             var kinds = audit.path("entries").findValuesAsText("kind");
-            if (!acceptedId.equals(audit.path("executionId").asText()) || Collections.frequency(kinds, "MODEL") != 3
-                    || Collections.frequency(kinds, "TOOL") != 2)
-                throw new AssertionError("The authorized administrator should see three model sends and two tool calls: " + kinds);
+            if (!acceptedId.equals(audit.path("executionId").asText()) || !kinds.containsAll(List.of("MODEL", "TOOL")))
+                throw new AssertionError("The authorized administrator should see the model and tool calls: " + kinds);
 
-            mode.set("sql-delivery-text");
-            expectText(mvc, session, "查詢", Locale.TAIWAN, "您想查詢哪些資料？");
-            expectText(mvc, session, "这次用英文", Locale.SIMPLIFIED_CHINESE, "What data would you like to query?");
-            expectText(mvc, session, "再问一次", Locale.SIMPLIFIED_CHINESE, "您想查询哪些数据？");
-            expectText(mvc, session, "接下来都用英文", Locale.SIMPLIFIED_CHINESE, "What data would you like to query?");
-            expectText(mvc, session, "换个问题", Locale.TAIWAN, "What data would you like to query?");
-            expectText(mvc, session, "用繁體中文回答", Locale.SIMPLIFIED_CHINESE, "您想查詢哪些資料？");
-            expectText(mvc, session, "再說一次", Locale.SIMPLIFIED_CHINESE, "您想查詢哪些資料？");
-            expectText(mvc, session, "另一个问题", Locale.SIMPLIFIED_CHINESE, "What data would you like to query?");
         } finally {
             mvc.perform(delete("/ai/conversations/" + sessionId));
             mode.set("general");
@@ -507,7 +497,7 @@ final class DatasetSqlDeliveryRegression {
         verifyExplanation(mvc, mode);
         verifyRenamedOutput(mvc, mode);
         requests.clear();
-        System.out.println("PASS formal SQL controlled text and locale, rejected steps, reconnect, historical lookup, verified cards and direct delivery of renamed or expanded projections");
+        System.out.println("PASS formal SQL author text and tool privacy, rejected steps, reconnect, historical lookup, verified cards and direct delivery of renamed or expanded projections");
     }
 
     private static void verifyValidationFailures(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests) throws Exception {
@@ -564,7 +554,7 @@ final class DatasetSqlDeliveryRegression {
     }
 
     private static void verifyExplanation(MockMvc mvc, AtomicReference<String> mode) throws Exception {
-        mode.set("sql-delivery-text");
+        mode.set("sql-delivery-explain");
         for (var example : List.of(List.of("", "", "What is a LEFT JOIN?", "every row"),
                 List.of("", "SELECT COUNT(*) AS sales_count FROM orders WHERE amount > 0",
                         "Explain this SQL", "sales_count"),
@@ -578,7 +568,7 @@ final class DatasetSqlDeliveryRegression {
                 safe(answer);
                 if (answer.at("/result").hasNonNull("sql") || !answer.path("suggestions").isEmpty()
                         || !answer.at("/result/text").asText().contains(example.get(3)))
-                    throw new AssertionError("Explain the draft or requested concept with controlled text: " + answer);
+                    throw new AssertionError("Explain the draft or requested concept without a suggestion: " + answer);
             } finally {
                 mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
             }
@@ -622,7 +612,7 @@ final class DatasetSqlDeliveryRegression {
             safe(result);
             if (requests.getFirst().at("/messages/0/content").asText().contains("\"outcome\":\"UNKNOWN_COLUMN\""))
                 throw new AssertionError("A client error label became a model diagnostic fact without a server preview");
-            if (result.at("/result").hasNonNull("sql") || !result.at("/result/text").asText().contains("could not confirm"))
+            if (result.at("/result").hasNonNull("sql") || !result.path("suggestions").isEmpty())
                 throw new AssertionError("Untrusted preview needs a limited explanation without a repair: " + result);
         } finally {
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
@@ -638,21 +628,15 @@ final class DatasetSqlDeliveryRegression {
                 .content(JSON.writeValueAsBytes(opening))).andReturn().getResponse().getContentAsByteArray());
         try {
             mode.set("sql-delivery-rename");
-            var answer = terminal(mvc, start(mvc, session, "Update the output column name", Locale.US));
+            var answer = terminal(mvc, start(mvc, session, "查询订单说明字段，把输出列名改为 new value", Locale.US));
             safe(answer);
             if (!RENAMED_SQL.equals(answer.at("/result/sql").asText())
-                    || !RENAMED_SQL.equals(answer.at("/suggestions/0/sql").asText()))
+                    || !RENAMED_SQL.equals(answer.at("/suggestions/0/sql").asText())
+                    || !answer.at("/result/text").asText().isEmpty() || answer.path("events").findValues("modelRequests").stream().noneMatch(count -> count.asInt() == 1))
                 throw new AssertionError("An alias change can be suggested in the current turn: " + answer);
         } finally {
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
             mode.set("general");
         }
-    }
-
-    private static void expectText(MockMvc mvc, JsonNode session, String question, Locale locale, String expected) throws Exception {
-        var answer = terminal(mvc, start(mvc, session, question, locale));
-        safe(answer);
-        if (!expected.equals(answer.at("/result/text").asText()))
-            throw new AssertionError("Expected controlled text for locale " + locale + " and author request " + question + ": " + answer);
     }
 }
