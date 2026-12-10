@@ -185,7 +185,7 @@ function prompt_database_config() {
    echo -e "  5) Kingbase (人大金仓)"
    echo -e "  6) SQLServer"
    echo -e "  7) GreatSQL"
-   echo -e "  8) GBase 8c (PG 兼容模式，UTF8)"
+   echo -e "  8) GBase 8c (Oracle/A 或 PostgreSQL/PG 兼容模式，UTF8)"
    local answer
    read_db_input -p "请输入序号 [1-8]，默认 1 (MySQL): " answer
    case "${answer:-1}" in
