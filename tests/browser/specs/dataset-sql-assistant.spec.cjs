@@ -314,9 +314,13 @@ test("Markdown examples and the authorized SQL proposal can each be copied once"
   await expect(article.getByRole("listitem").filter({hasText: "金额示例"})).toBeVisible();
   await expect(article.locator("blockquote")).toContainText("分组后求和");
   await expect(article.getByRole("button", {name: "外来按钮"})).toHaveCount(0);
-  await expect(article.getByText(proposal, {exact: true})).toHaveCount(1);
-  await article.getByRole("button", {name: "复制代码"}).click();
+  await expect(article.getByText(proposal, {exact: true})).toHaveCount(2);
+  const copy = article.getByRole("button", {name: "复制代码"});
+  await copy.first().click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(snippet);
+  await copy.last().click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(proposal);
+  expect(state.checks).toBe(0);
   await article.getByRole("button", {name: "复制 SQL"}).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(proposal);
   expect(state.checks).toBe(1);
@@ -626,7 +630,7 @@ test("a corrected table lookup explains the catalog miss and keeps both suggesti
     .getByRole("article")
     .last()
     .locator(".assistant-process");
-  await process.locator(":scope > summary").click();
+  await process.locator(":scope > button").click();
   await expect(process.locator(".tool-step > summary").first()).toContainText(
     "当前表目录没有匹配项"
   );
@@ -2046,9 +2050,9 @@ async function checkCompletedSqlProcess(page, searchTool) {
   await expect(
     article.getByText("订单字段已核对。", { exact: true })
   ).toBeVisible();
-  await expect(process).not.toHaveAttribute("open", "");
-  const summary = process.locator(":scope > summary");
-  await expect(summary).toHaveText("执行过程 · 总耗时 720 ms");
+  await expect(process.locator(":scope > button")).toHaveAttribute("aria-expanded", "false");
+  const summary = process.locator(":scope > button");
+  await expect(process.getByText("定位订单表。", { exact: true })).toBeVisible();
   const evidence = article.getByText("用表与字段依据", { exact: true });
   const answer = article.getByText("订单字段已核对。", { exact: true });
   await expect(summary.or(evidence).or(answer)).toHaveText([
@@ -2064,7 +2068,7 @@ async function checkCompletedSqlProcess(page, searchTool) {
   await expect(article.locator("footer")).not.toContainText("总耗时");
   await summary.click();
   await expect(summary).toHaveText("执行过程 · 总耗时 720 ms");
-  await expect(process.locator(":scope > :is(p,details)")).toHaveText([
+  await expect(process.locator(":scope > :is(.assistant-answer,details)")).toHaveText([
     "定位订单表。",
     new RegExp(searchTool),
     "核对订单表字段。",
@@ -2109,6 +2113,45 @@ for (const searchTool of ["search_registered_tables", "search_semantics"]) {
     await checkCompletedSqlProcess(page, searchTool);
   });
 }
+
+test("a checked card appears during explanation and stop catches up the same answer", async ({ page }) => {
+  const state = await backend(page);
+  const scope = { sessionId: "session-1", contextVersion: "context-session-1", executionId: "run-session-1" };
+  const suggestions = [{ type: "SQL_SUGGESTION", candidateId: "checked", sql: proposal, text: "" }];
+  const events = [
+    { sequence: 1, type: "TEXT", text: "仅汇总已支付订单。" },
+    { sequence: 2, type: "TOOL", tool: { callId: "1", name: "propose_sql", status: "SUCCEEDED", parameters: {}, outcome: "NOT_RUN" } },
+    { sequence: 3, type: "TEXT", text: "金额按订单计算" },
+    { sequence: 4, type: "CANCELLED", error: "cancelled" },
+  ];
+  let stopped = false;
+  await page.route("**/executions/*/events**", route => {
+    const cursor = stopped ? 4 : 2;
+    const after = Number(new URL(route.request().url()).searchParams.get("after"));
+    return route.fulfill({ json: {
+      ...scope, suggestions, cursor, status: stopped ? "CANCELLED" : "RUNNING",
+      events: events.slice(after, cursor),
+    } });
+  });
+  await page.route("**/executions/*/stop?*", route => {
+    stopped = true;
+    return route.fulfill({ json: { ...scope, suggestions, status: "CANCELLED", cursor: 4, events: events.slice(3) } });
+  });
+  await enter(page);
+  await expand(page);
+  await ask(page, "解释并优化这段 SQL");
+  const article = control(page, "panel").getByRole("article");
+  await expect(article.locator(".suggestion-code")).toContainText(proposal);
+  await expect(control(page, "apply")).toBeDisabled();
+  await control(page, "stop").click();
+  await expect(article.locator(".assistant-answer")).toHaveText(["仅汇总已支付订单。", "金额按订单计算"]);
+  await expect(article.locator(".suggestion-code")).toHaveCount(1);
+  await expect(control(page, "apply")).toBeEnabled();
+  await expect(article.getByRole("alert")).toBeVisible();
+  expect(state.starts).toBe(1);
+  expect(state.checks).toBe(0);
+  await assertUnrun(page, state);
+});
 
 test("a truncated response keeps its partial SQL explanation and gives the reason", async ({ page }) => {
   await backend(page, { truncated: true });

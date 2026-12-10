@@ -45,6 +45,10 @@
 
 ## 单轮回答
 
+SQL 和计算字段编辑器按事件序号展示模型正文与实际工具步骤。模型可以直接解释、追问，也可以在工具前后说明依据。正文按现有安全 Markdown 规则渲染，代码示例即使与建议相同也可单独复制。示例可能未经校验。复制正文只写剪贴板，正式建议的编号、状态和应用操作由工具结果决定。工具详情沿用各场景的可见字段，SQL 步骤省略上游调用标识和原始参数。推理字段留在用户回答之外。前台会话还会遮盖供应商在正文中原样回显的模型密钥，包括分帧返回的密钥。
+
+模型用 `propose_sql` 或 `propose_calc_field` 交付正式建议。默认在建议通过后结束，允许只有卡片。需要在看到工具结果后继续解释时，模型可在该次调用中传入可选布尔值 `followUp=true`。这个选择只影响通过后的续答，不参与业务校验或重复调用判定。校验通过后，运行中的 `suggestions` 就带有该卡片，后续补读沿用同一候选标识。正文以增量事件为准，`result.text` 兼容只返回末段的既有调用。停止或失败时保留已展示内容和已确认建议，单独显示终态。作者可在本轮结束后选择应用。
+
 STOMP 订阅 `/app/ai/conversation` 时，服务端向该连接的订阅返回一次性凭据。
 浏览器调用
 `POST /ai/conversations/{id}/executions/{execution}/subscriptions`
@@ -75,7 +79,7 @@ WebSocket 和 HTTP 指向不同节点时，可由原节点的 HTTP 补齐。
 
 管理员在「AI 服务 → 使用设置 → 调用限制」设置每次提问最多请求模型次数，默认 30。前台提问、手动重答和使用工具对话引擎的后台任务尝试各自在受理时固定上限。重连或重放同一个提交继续原尝试。
 
-例如，模型首次回复要求检索两个关键词，第二次回复要求读取两篇方言专题，第三次回复提交一个通过校验的候选。这时共发送 3 次模型请求、执行 5 个工具。实际重发一次模型请求时，计数再增加 1；重试本地工具时，模型请求数保持原值。最后一次请求仍可交付已校验的候选。需要继续请求模型时，引擎保留已完成的步骤，并向作者显示本轮请求数和上限。
+例如，模型首次回复要求检索两个关键词，第二次回复要求读取两篇方言专题，第三次回复提交一个通过校验的候选。这时共发送 3 次模型请求、执行 5 个工具。实际重发一次模型请求时，计数再增加 1；重试本地工具时，模型请求数保持原值。最后一次请求仍可交付已校验的候选。若还需继续解释且次数已用尽，本轮显示达到上限，已就绪的建议仍可按原条件应用。需要继续请求模型时，引擎保留已完成的步骤，并向作者显示本轮请求数和上限。
 
 两个正式编辑器在场景确认建议可以应用时，按原执行保存建议及其校验状态和依据。回答结束后，每份建议可单独应用，回答的失败或停止原因和用量仍按实际结果显示。按游标补读可取回同一批建议，主动重答的建议归新执行。应用核验使用所选候选的标识，复核原编辑器上下文、草稿版本和资源权限。
 
@@ -92,7 +96,7 @@ WebSocket 和 HTTP 指向不同节点时，可由原节点的 HTTP 补齐。
 ## 按历史步骤追问
 
 数据集 SQL 和计算字段编辑器按每条回答中的实际工具调用顺序编号。
-收起时只显示「执行过程」和已有的总耗时。展开后，每个步骤显示自己的编号、动作和结果摘要。
+收起「执行过程」时保留各段正文和已有的总耗时。展开后，每个步骤在对应正文之间显示自己的编号、动作和结果摘要。
 工具开始、结束或重连补读时沿用同一号码。手动重答另起一条回答，从步骤 1 开始。
 例如，「步骤 1 里的 paid_at 和 created_at」在最近一次回答内查找；
 「第一次回答的第 1 步」指定原回答，即使作者之后重答过也能区分。
@@ -202,8 +206,8 @@ sequenceDiagram
         C->>M: 将工具结果加入会话，继续生成
     end
     alt 需要澄清或只需解释
-        M-->>C: 结束本轮模型生成
-        C-->>E: 展示受控澄清或解释
+        M-->>C: 返回澄清或解释
+        C-->>E: 增量展示正文
     else 生成 SQL 建议
         M->>C: 调用 propose_sql，参数为完整 SQL
         C->>S: 复核权限并检查执行方言是否支持生成
@@ -215,11 +219,12 @@ sequenceDiagram
             C->>M: 返回原因，模型可修改后重新提交
         else 通过本轮核对
             S-->>C: NOT_RUN，附已核对的表、字段和可提取的 JOIN 引用
-            opt 本轮继续请求模型
+            C-->>E: 立即展示已核对的建议及其依据
+            opt followUp 为 true
                 C->>M: 回传工具结果
                 M-->>C: 解释本次建议
             end
-            C-->>E: SQL_SUGGESTION，SQL 取自获接受的工具参数
+            C-->>E: 返回本轮终态，保留已确认建议
         end
     end
 ```
@@ -431,7 +436,7 @@ Streaming is an explicit feature opt-in and uses a runtime-owned detached handle
 
 ## 工具注册与元数据读取
 
-The core-only typed conversation capability is opt-in; no Spring AI automatic tool callbacks, native WebClient or arbitrary provider extensions are enabled. A scene registers strict string-argument definitions and executes only within the server-owned context. `list_tables` takes `{}`; `get_table_fields` takes only `{ "table": "exact returned table name" }`. These metadata tools accept neither identity, workspace, datasource, SQL, URL nor credentials. The shared datasource tool module freshly checks the original current datasource tree and READ operation, invokes `DatasourceApi.getTables` using only trusted datasourceId, and invokes constrained `getTableField(DatasetTableFieldRequest)` only after exact table membership.
+The core-only typed conversation capability is opt-in; no Spring AI automatic tool callbacks, native WebClient or arbitrary provider extensions are enabled. A scene registers strict string business arguments and executes only within the server-owned context. The two editor proposal tools also accept the optional boolean `followUp` for delivery. `list_tables` takes `{}`; `get_table_fields` takes only `{ "table": "exact returned table name" }`. These metadata tools accept neither identity, workspace, datasource, SQL, URL nor credentials. The shared datasource tool module freshly checks the original current datasource tree and READ operation, invokes `DatasourceApi.getTables` using only trusted datasourceId, and invokes constrained `getTableField(DatasetTableFieldRequest)` only after exact table membership.
 
 通用 `sql` 场景的 `list_tables` 返回表名和备注。目标表已登记且可用时，`get_table_fields` 返回物理结构 `structure` 和按当前字段名匹配的说明 `fieldSemantics`。每条说明保留人工保存标记 `confirmed` 和取值参考 `valueReferences`。历史结果中的集合名为 `confirmedFieldSemantics`，不能据此判定整组说明都经过人工确认。未登记或不可用时只返回物理结构。正式 SQL 编辑器的同名工具按上文的实时字段匹配规则返回建议依据。
 

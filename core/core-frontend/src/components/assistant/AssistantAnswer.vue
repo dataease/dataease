@@ -8,8 +8,6 @@ import { useI18n } from '@/hooks/web/useI18n'
 
 const props = defineProps<{
   text: string
-  suggestions?: string[]
-  formulaSuggestion?: boolean
   readonly?: boolean
 }>()
 const { t } = useI18n()
@@ -25,18 +23,6 @@ const markdown = new Marked({
     image: token => escape(token.text)
   }
 })
-
-// Ignore formatting between calculation tokens while preserving literal values and field names.
-const formulaTokens = (source: string) => {
-  const pattern = /[ \t\r\n]*(?!--|\/[/*])('(?:''|[^'\\\r\n])*'|\[[^\]\r\n]+\]|[\w.]+|[(),+*/%-])/y
-  const tokens: string[] = []
-  while (pattern.lastIndex < source.length) {
-    const token = pattern.exec(source)
-    if (!token) return
-    tokens.push(token[1])
-  }
-  return tokens
-}
 
 watchEffect(
   () => {
@@ -80,25 +66,6 @@ watchEffect(
       ALLOWED_ATTR: ['href', 'start'],
       ALLOW_DATA_ATTR: false
     })
-    for (const source of props.suggestions ?? []) {
-      const suggestion = source.replace(/\r\n/g, '\n').trim()
-      if (!suggestion) continue
-      const suggestedTokens = props.formulaSuggestion ? formulaTokens(suggestion) : undefined
-      for (const block of fragment.querySelectorAll('pre, p')) {
-        const text = block.textContent?.trim()
-        if (text === suggestion) {
-          block.remove()
-        } else if (text && suggestedTokens && !block.querySelector('br')) {
-          const tokens = formulaTokens(text)
-          if (
-            tokens?.length === suggestedTokens.length &&
-            tokens.every((token, index) => token === suggestedTokens[index])
-          ) {
-            block.remove()
-          }
-        }
-      }
-    }
     for (const pre of props.readonly ? [] : fragment.querySelectorAll('pre')) {
       const button = document.createElement('button')
       button.type = 'button'

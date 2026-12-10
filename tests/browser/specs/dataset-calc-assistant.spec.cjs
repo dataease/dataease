@@ -218,7 +218,7 @@ test("an unverified plugin formula can be applied to the draft and manually vali
   await drawer.getByRole("button", { name: "计算字段助手" }).click();
   await ask(drawer.getByRole("complementary"), "生成月份公式");
   await expect(drawer.locator(".suggestion-heading")).toContainText(label);
-  await drawer.locator(".assistant-process > summary").click();
+  await drawer.locator(".assistant-process > button").click();
   await expect(drawer.locator(".tool-step > summary")).toContainText(label);
   await expect(drawer.getByText("预览校验通过", { exact: true })).toHaveCount(
     0
@@ -442,7 +442,7 @@ for (const [language, newField, label] of [
     await page.getByTestId("dataset-sql-assistant-send").click();
     const drawer = page.locator(".calc-field-drawer");
     await expect(drawer.locator(".suggestion-heading")).toContainText(label);
-    await drawer.locator(".assistant-process > summary").click();
+    await drawer.locator(".assistant-process > button").click();
     await expect(drawer.locator(".tool-step > summary")).toContainText(label);
     await expect(drawer.locator(".assistant-failure")).toHaveCount(0);
     await drawer.locator(".suggestion-actions button").first().click();

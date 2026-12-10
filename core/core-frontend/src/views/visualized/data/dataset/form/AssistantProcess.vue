@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import AssistantAnswer from '@/components/assistant/AssistantAnswer.vue'
 import AssistantToolResult from './AssistantToolResult.vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import type { AiConversationTool } from '@/api/aiConversation'
@@ -8,6 +9,7 @@ import { toolOutcome, type AnswerProcess, type ProcessEntry } from './assistantP
 
 const props = defineProps<{
   process: AnswerProcess
+  readonly?: boolean
   elapsed?: string
   status: string
   sessionId?: string
@@ -95,12 +97,12 @@ const toggleTool = (entry: ProcessEntry) => {
 </script>
 
 <template>
-  <details v-if="process.entries.length" class="assistant-process" :open="expanded">
-    <summary @click.prevent="emit('update:open', !expanded)">
+  <div v-if="process.entries.length" class="assistant-process">
+    <button type="button" :aria-expanded="expanded" @click="emit('update:open', !expanded)">
       {{ tr('answer_process') }}<span v-if="elapsed"> · {{ elapsed }}</span>
-    </summary>
+    </button>
     <template v-for="entry in process.entries" :key="entry.sequence + '-' + entry.kind">
-      <details v-if="entry.kind === 'tool'" class="tool-step" :open="entry.open">
+      <details v-if="entry.kind === 'tool'" v-show="expanded" class="tool-step" :open="entry.open">
         <summary @click.prevent="toggleTool(entry)">
           <span>{{ t('ai_conversation.step_number', { number: entry.tool.stepNumber }) }} · </span>
           <strong>{{ actionLabel(entry.tool) }}</strong>
@@ -147,9 +149,9 @@ const toggleTool = (entry: ProcessEntry) => {
           </div>
         </dl>
       </details>
-      <p v-else-if="entry.text.trim()" class="process-note">{{ entry.text.trim() }}</p>
+      <AssistantAnswer v-else-if="entry.text.trim()" :text="entry.text" :readonly="readonly" />
     </template>
-  </details>
+  </div>
 </template>
 
 <style scoped>
@@ -157,13 +159,33 @@ const toggleTool = (entry: ProcessEntry) => {
   overflow-wrap: anywhere;
 }
 
-summary {
+summary,
+button {
   cursor: pointer;
 }
 
-.process-note {
+button {
+  display: block;
+  padding: 0;
+  font: inherit;
+  font-size: 13px;
+  line-height: 22px;
+  color: var(--ed-text-color-regular);
+  background: transparent;
+  border: 0;
+}
+
+button::before {
+  margin-inline-end: 5px;
+  content: '▸';
+}
+
+button[aria-expanded='true']::before {
+  content: '▾';
+}
+
+.assistant-answer {
   margin: 4px 0;
-  white-space: pre-wrap;
 }
 
 .tool-step {

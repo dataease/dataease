@@ -306,7 +306,7 @@ test("a step limit explains why the answer stopped after a successful model call
     "本轮已向模型请求 2 次，达到上限 2 次，无法继续请求。"
   );
   await expect(error).not.toContainText(/输出长度|检查服务状态/);
-  await drawer.locator(".assistant-process > summary").click();
+  await drawer.locator(".assistant-process > button").click();
   await drawer.locator(".tool-step > summary").click();
   await expect(drawer.locator(".tool-detail")).toContainText(
     "计算字段助手暂不支持函数 DATE_FORMAT。"
@@ -439,8 +439,9 @@ test("renders structured answers and wraps the exact formula in its suggestion c
     (await items.last().boundingBox()).x
   );
   const examples = answer.locator("pre code");
-  await expect(examples).toHaveCount(1);
-  expect((await examples.textContent()).trim()).toBe(example);
+  await expect(examples).toHaveCount(2);
+  await expect(examples.first()).toContainText(field);
+  expect((await examples.last().textContent()).trim()).toBe(example);
 
   const card = turn.locator(".suggestion-code");
   const title = await card
@@ -1230,14 +1231,14 @@ for (const [status, error, label, reason] of [
       await summary.click();
       await button(drawer, "停止生成").click();
       await expect(summary).toHaveText("步骤 1 · 校验公式 " + first + " · " + label);
-      await expect(process).toHaveAttribute("open", "");
+      await expect(process.locator(":scope > button")).toHaveAttribute("aria-expanded", "true");
       await expect(detail).toHaveAttribute("open", "");
     } else {
       finish = true;
       await expect(summary).toHaveText("步骤 1 · 校验公式 " + first + " · " + label);
-      await expect(process).not.toHaveAttribute("open", "");
+      await expect(process.locator(":scope > button")).toHaveAttribute("aria-expanded", "false");
       await expect(detail).not.toHaveAttribute("open", "");
-      await process.locator(":scope > summary").click();
+      await process.locator(":scope > button").click();
       await summary.click();
     }
     await expect(detail).toHaveCount(1);
@@ -1320,10 +1321,7 @@ test("formula correction shows both validation outcomes and keeps the detail bei
   await page.goto("/");
   const drawer = await openDrawer(page);
   await ask(drawer, "检查订单公式");
-  const process = drawer
-    .locator("details")
-    .filter({ has: page.locator("summary", { hasText: "执行过程" }) })
-    .first();
+  const process = drawer.locator(".assistant-process");
   const rejected = drawer
     .locator("details")
     .filter({ has: page.locator("summary", { hasText: "步骤 1 · 校验公式 [missing] · 未通过" }) })
@@ -1332,8 +1330,8 @@ test("formula correction shows both validation outcomes and keeps the detail bei
     .locator("details")
     .filter({ has: page.locator("summary", { hasText: "步骤 2 · 校验公式 [orders_id] · 执行中" }) })
     .last();
-  const summary = process.locator(":scope > summary");
-  const answer = drawer.locator(".assistant-answer");
+  const summary = process.locator(":scope > button");
+  const answer = drawer.locator(".assistant-answer").last();
   try {
     await expect(rejected.locator("summary")).toBeVisible({ timeout: 3000 });
     await expect(rejected).not.toHaveAttribute("open", "");
@@ -1347,13 +1345,14 @@ test("formula correction shows both validation outcomes and keeps the detail bei
     finish();
   }
   await expect(button(drawer, "应用到当前草稿")).toBeEnabled();
-  await expect(process).toHaveAttribute("open", "");
+  await expect(process.locator(":scope > button")).toHaveAttribute("aria-expanded", "true");
   await expect(rejected).toHaveAttribute("open", "");
   await expect(summary).toHaveText("执行过程 · 总耗时 2.67 s");
-  await expect(answer).toHaveText("已校验修正后的公式。");
+  await expect(answer).toContainText("已校验修正后的公式。");
   expect((await summary.boundingBox()).y).toBeLessThan((await answer.boundingBox()).y);
   await summary.click();
   await expect(rejected.locator("summary")).toBeHidden();
+  await expect(process.getByText("改用订单字段。")).toBeVisible();
   await expect(summary).toHaveText("执行过程 · 总耗时 2.67 s");
   await summary.click();
   await expect(rejected.getByText(/字段不存在/)).toBeVisible();

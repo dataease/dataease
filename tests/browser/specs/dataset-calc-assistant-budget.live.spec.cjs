@@ -109,7 +109,7 @@ for (const [scene, probe] of [
             ? [proposal, proposal]
             : [sql ? "list_dialect_topics" : proposal, "list_dialect_topics"]
         );
-        await panel.locator(".assistant-process > summary").click();
+        await panel.locator(".assistant-process > button").click();
         await expect(panel.locator(".tool-step")).toHaveCount(2);
         if (!sql) {
           const invalid = savedCandidate ? 1 : 0;
