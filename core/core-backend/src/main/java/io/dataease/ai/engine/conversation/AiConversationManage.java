@@ -1026,6 +1026,10 @@ public class AiConversationManage implements AiToolConversationFeature {
             try {
                 authorized(run.state, () -> { run.stream.verifyDelivery(); return null; });
                 progress(run);
+                if (source != AnswerSource.MODEL_TEXT && run.stream instanceof AiRuntimeManage.ToolStreaming stream) {
+                    String tail = stream.finishText();
+                    if (!tail.isEmpty()) run.transcript.add(AiToolProtocol.Message.text("assistant", tail));
+                }
                 if (source == AnswerSource.MODEL_TEXT && run.text.toString().isBlank()) throw AiErrors.error("response_invalid");
                 var target = run.state.view;
                 var scene = scene(target.scene());
@@ -1265,7 +1269,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             }
             synchronized (run.state) {
                 progress(run);
-                run.transcript.add(AiToolProtocol.Message.assistant(step));
+                run.transcript.add(stream.continuation(step));
                 for (var call : step.calls())
                     run.transcript.add(AiToolProtocol.Message.result(call, results.get(call.id())));
             }
@@ -1345,7 +1349,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                 run.toolIds.add(call.id());
                 run.toolRequests.add(canonical);
             }
-            stream.beforeVisibleTool();
+            // Only editor conversations separate the surrounding text into paragraphs.
+            if (run.state.editor != null) stream.finishText();
             run.toolSteps++;
         }
         toolEvent(run, call, "STARTED", arguments, null, null);

@@ -288,9 +288,11 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             if (end > 0) output.accept(value.substring(0, end));
         }
 
-        void finish() {
-            if (!pending.isEmpty()) output.accept(pending);
+        String finish() {
+            String tail = pending;
             pending = "";
+            if (!tail.isEmpty()) output.accept(tail);
+            return tail;
         }
 
         AiToolProtocol.Step finish(AiToolProtocol.Step step, String carried) {
@@ -298,7 +300,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             for (var call : step.calls()) {
                 if (call.id().contains(key) || call.arguments().contains(key)) throw AiErrors.error("response_invalid");
             }
-            return new AiToolProtocol.Step(redact(step.calls().isEmpty() ? carried + step.text() : step.text()), step.calls());
+            return new AiToolProtocol.Step(redact(carried + step.text()), step.calls());
         }
     }
 
@@ -406,10 +408,13 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         public ModelSnapshot model() { return new ModelSnapshot(modelId, configRevision, credentialRevision, modelIdentifier); }
         public void verifyDelivery() { verify(false); }
         public void verifyStep() { verify(true); }
-        // Invalid arguments can trigger another model request without a visible boundary.
-        // Flush a possible key prefix only when the author actually sees a tool or the answer ends.
-        public void beforeVisibleTool() {
-            authorText.finish();
+        public String finishText() {
+            return authorText.finish();
+        }
+        public AiToolProtocol.Message continuation(AiToolProtocol.Step step) {
+            // A withheld suffix belongs to the next visible text, where it can still complete a key.
+            String visible = step.text().substring(0, step.text().length() - authorText.pending.length());
+            return new AiToolProtocol.Message("assistant", visible, step.calls(), null);
         }
         public synchronized void checkArguments(Map<String, String> arguments) {
             if (closed) throw AiErrors.error("cancelled");
