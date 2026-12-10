@@ -4,6 +4,7 @@ import io.dataease.ai.configuration.AiConfigurationManage.Connection;
 import io.dataease.ai.audit.AiAuditManage;
 import io.dataease.ai.dao.entity.CoreAiSetting;
 import io.dataease.ai.support.AiErrors;
+import io.dataease.api.ai.config.AiConfigDtos;
 
 import jakarta.annotation.PreDestroy;
 import org.apache.hc.client5.http.DnsResolver;
@@ -40,14 +41,26 @@ public class AiTransport {
     private final AiAdmission admission;
     private final ObjectMapper json;
     private final CloseableHttpClient http;
-    private final ThreadPoolExecutor executor = new ThreadPoolExecutor(40, 40, 60, TimeUnit.SECONDS,
-            new ArrayBlockingQueue<>(40), runnable -> { Thread t = new Thread(runnable, "de-ai-http"); t.setDaemon(true); return t; }, new ThreadPoolExecutor.AbortPolicy());
+    public static final int MANAGEMENT_PER_OPERATION = 2;
+    private static final int BUSINESS_WORKERS = AiConfigDtos.MAX_RUNNING_PER_CATEGORY * 2;
+    private static final int MANAGEMENT_WORKERS = MANAGEMENT_PER_OPERATION * 2;
+    private final ThreadPoolExecutor executor = workers(BUSINESS_WORKERS, "de-ai-http");
+    private final ThreadPoolExecutor management = workers(MANAGEMENT_WORKERS, "de-ai-management-http");
+    private static ThreadPoolExecutor workers(int count, String name) {
+        // A completed exchange can enqueue its continuation just before its worker returns.
+        var pool = new ThreadPoolExecutor(count, count, 60, TimeUnit.SECONDS, new ArrayBlockingQueue<>(count),
+                work -> { Thread thread = new Thread(work, name); thread.setDaemon(true); return thread; });
+        pool.allowCoreThreadTimeOut(true);
+        return pool;
+    }
+    AiAdmission admission() { return admission; }
     private final ScheduledThreadPoolExecutor deadlines = new ScheduledThreadPoolExecutor(1, r -> { Thread t = new Thread(r, "de-ai-deadlines"); t.setDaemon(true); return t; });
     private static final String ON_DISPATCH = AiTransport.class.getName() + ".dispatch";
     private static final int MAX_RESPONSE = 4 * 1024 * 1024;
     public AiTransport(AiOutboundPolicy outbound, AiAdmission admission, ObjectMapper json) { this.outbound = outbound; this.admission = admission; this.json = json;
         deadlines.setRemoveOnCancelPolicy(true);
-        var manager = PoolingHttpClientConnectionManagerBuilder.create().setMaxConnTotal(40).setMaxConnPerRoute(40)
+        var manager = PoolingHttpClientConnectionManagerBuilder.create().setMaxConnTotal(BUSINESS_WORKERS + MANAGEMENT_WORKERS)
+                .setMaxConnPerRoute(BUSINESS_WORKERS + MANAGEMENT_WORKERS)
                 .setDnsResolver(new DnsResolver() {
                     public InetAddress[] resolve(String host) throws UnknownHostException { return outbound.resolve(host); }
                     public String resolveCanonicalHostname(String host) { return host; }
@@ -65,16 +78,7 @@ public class AiTransport {
         org.springframework.boot.logging.LoggingSystem.get(getClass().getClassLoader()).setLogLevel(
                 "org.springframework.ai.openai.OpenAiChatModel", org.springframework.boot.logging.LogLevel.OFF); }
     public ChatResponse call(Connection connection, CoreAiSetting settings, Prompt prompt, boolean background, long deadline, Runnable recheck) {
-        return call(connection, settings, prompt, background, deadline, recheck, null);
-    }
-    public ChatResponse call(Connection connection, CoreAiSetting settings, Prompt prompt, boolean background, long deadline, Runnable recheck,
-                             io.dataease.ai.audit.AiAuditManage.Session audit) {
-        return call(connection, settings, prompt, background, deadline, recheck, audit, false);
-    }
-    public ChatResponse call(Connection connection, CoreAiSetting settings, Prompt prompt, boolean background, long deadline, Runnable recheck,
-                             io.dataease.ai.audit.AiAuditManage.Session audit, boolean acceptedConversation) {
-        AiAuditManage.ModelCapture capture = audit == null ? null : audit::beginModel;
-        return callCaptured(connection, settings, prompt, background, deadline, recheck, capture, acceptedConversation, null);
+        return completion(connection, settings, prompt, deadline, recheck, null, null);
     }
     public ChatResponse callModel(Connection connection, CoreAiSetting settings, Prompt prompt, boolean background, long deadline,
                                   Runnable recheck, AiAuditManage.ModelCapture audit, AiRecovery recovery) {
@@ -82,11 +86,11 @@ public class AiTransport {
             if (Thread.currentThread().isInterrupted()) throw AiErrors.error("cancelled");
             if (System.currentTimeMillis() >= deadline) throw AiErrors.error("execution_timeout");
             recovery.usage().requireRemaining();
-        }, () -> false, request -> callCaptured(connection, settings, prompt, background, deadline, recheck, audit, true, request));
+        }, () -> false, request -> completion(connection, settings, prompt, deadline, recheck, audit, request));
     }
-    ChatResponse callCaptured(Connection connection, CoreAiSetting settings, Prompt prompt, boolean background, long deadline, Runnable recheck,
-                              AiAuditManage.ModelCapture capture, boolean acceptedConversation, AiModelUsage.Request request) {
-        return execute(connection, settings, background, deadline, recheck, (client, ignored, clock) -> {
+    private ChatResponse completion(Connection connection, CoreAiSetting settings, Prompt prompt, long deadline, Runnable recheck,
+                                    AiAuditManage.ModelCapture capture, AiModelUsage.Request request) {
+        return execute(connection, settings, deadline, recheck, (client, ignored, clock) -> {
             OpenAiApi api = OpenAiApi.builder().baseUrl(connection.url()).apiKey(connection.key())
                     .completionsPath(outbound.completionPath(connection.url())).restClientBuilder(client).responseErrorHandler(new org.springframework.web.client.DefaultResponseErrorHandler() {
                         @Override public boolean hasError(ClientHttpResponse response) throws IOException { return response.getStatusCode().value() >= 300; }
@@ -102,10 +106,10 @@ public class AiTransport {
             if (response.getResult().getOutput().getText() == null || response.getResult().getOutput().getText().isBlank())
                 throw AiErrors.error("response_invalid");
             return response;
-        }, capture, acceptedConversation, request);
+        }, capture, request);
     }
     public List<String> discover(Connection connection, CoreAiSetting settings, long deadline, Runnable recheck) {
-        return execute(connection, settings, false, deadline, recheck, (builder, ignored, clock) -> {
+        return execute(connection, settings, deadline, recheck, (builder, ignored, clock) -> {
             String result = builder.baseUrl(connection.url()).defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + connection.key()).build()
                     .get().uri(outbound.discoveryPath(connection.url())).retrieve().body(String.class);
             try {
@@ -115,23 +119,20 @@ public class AiTransport {
                 for (var item : array) if (item.path("id").isTextual() && item.path("id").asText().length() <= 256) ids.add(item.path("id").asText());
                 return ids.stream().distinct().limit(2000).toList();
             } catch (IOException e) { throw AiErrors.error("response_invalid"); }
-        });
+        }, null, null);
     }
     private interface Work<T> { T run(RestClient.Builder builder, AiModelUsage.Request usage, ExchangeDeadline clock); }
-    private <T> T execute(Connection c, CoreAiSetting s, boolean background, long deadline, Runnable recheck, Work<T> work) {
-        return execute(c, s, background, deadline, recheck, work, null, false, null);
-    }
-    private <T> T execute(Connection c, CoreAiSetting s, boolean background, long deadline, Runnable recheck, Work<T> work,
-                          AiAuditManage.ModelCapture audit, boolean acceptedConversation, AiModelUsage.Request usage) {
+    private <T> T execute(Connection c, CoreAiSetting s, long deadline, Runnable recheck, Work<T> work,
+                          AiAuditManage.ModelCapture audit, AiModelUsage.Request usage) {
         String timeout = usage == null ? "timeout" : "execution_timeout";
         long remaining = deadline - System.currentTimeMillis();
         if (remaining <= 0) throw AiErrors.error(timeout);
         Future<T> future;
         RequestCancellation cancellation = new RequestCancellation();
         try {
-            future = executor.submit(() -> {
+            future = (usage == null ? management : executor).submit(() -> {
                 try {
-                    return perform(c, s, background, deadline, recheck, cancellation, work, audit, acceptedConversation, usage);
+                    return perform(c, s, deadline, recheck, cancellation, work, audit, usage);
                 } finally {
                     clearWorker();
                 }
@@ -152,9 +153,9 @@ public class AiTransport {
             throw AiErrors.error(connectionFailure(e.getCause()));
         }
     }
-    private <T> T perform(Connection c, CoreAiSetting s, boolean background, long deadline, Runnable recheck,
+    private <T> T perform(Connection c, CoreAiSetting s, long deadline, Runnable recheck,
                           RequestCancellation cancellation, Work<T> work, AiAuditManage.ModelCapture audit,
-                          boolean acceptedConversation, AiModelUsage.Request usage) {
+                          AiModelUsage.Request usage) {
         recheck.run();
         outbound.normalize(c.url());
         long budget = deadline - System.currentTimeMillis();
@@ -184,23 +185,21 @@ public class AiTransport {
                     .defaultStatusHandler(status -> status.value() >= 300, (request, response) -> { throw providerError(response); })
                     .requestInterceptor((request, bytes, execution) -> {
                 if (bytes.length > 4 * 1024 * 1024) throw AiErrors.error("input_limit");
-                AiAdmission.Permit permit = acquire(s, background, deadline, recheck, cancellation, acceptedConversation);
-                try {
+                Runnable dispatch = () -> {
+                    if (System.currentTimeMillis() >= deadline) throw AiErrors.error("timeout");
+                    if (cancellation.cancelled() || Thread.currentThread().isInterrupted()) throw AiErrors.error("cancelled");
+                    clock.dispatched();
+                    if (usage != null) usage.sent();
+                };
+                onDispatch[0] = () -> {
+                    // DNS, TLS or connection acquisition may outlive permission or lease ownership.
                     recheck.run();
-                    Runnable dispatch = () -> {
-                        if (System.currentTimeMillis() >= deadline) throw AiErrors.error("timeout");
-                        if (cancellation.cancelled() || Thread.currentThread().isInterrupted()) throw AiErrors.error("cancelled");
-                        clock.dispatched();
-                        if (usage != null) usage.sent();
-                    };
-                    onDispatch[0] = () -> {
-                        if (audit == null) dispatch.run();
-                        else capture[0] = audit.begin(new String(bytes, java.nio.charset.StandardCharsets.UTF_8), c.key(), dispatch);
-                    };
-                    var response = bounded(execution.execute(request, bytes), permit, deadline, capture[0]);
-                    if (capture[0] == null) return response;
-                    return captured(response, capture[0]);
-                } catch (Throwable e) { permit.close(); throw e; }
+                    if (audit == null) dispatch.run();
+                    else capture[0] = audit.begin(new String(bytes, java.nio.charset.StandardCharsets.UTF_8), c.key(), dispatch);
+                };
+                var response = bounded(execution.execute(request, bytes), deadline, capture[0]);
+                if (capture[0] == null) return response;
+                return captured(response, capture[0]);
             });
             T result = work.run(builder, usage, clock);
             clock.receivedResult();
@@ -217,30 +216,10 @@ public class AiTransport {
             if (capture[0] != null) capture[0].finish(succeeded, succeeded ? null : error != null ? error : cancellation.cancelled() ? "cancelled" : "upstream_failed");
         }
     }
-    /**
-     * Background work and accepted conversations may reach admission while configuration is publishing.
-     * Wait only before sending HTTP, outside a transaction. Accepted conversations refresh capacity only;
-     * background work also refreshes execution policy.
-     * This is not a provider retry and cannot replay a request whose outcome is unknown. */
-    private AiAdmission.Permit acquire(CoreAiSetting settings, boolean background, long deadline,
-                                       Runnable recheck, RequestCancellation cancellation, boolean acceptedConversation) {
-        long until = Math.min(deadline, System.currentTimeMillis() + 1000);
-        while (true) {
-            if (cancellation.cancelled() || Thread.currentThread().isInterrupted()) throw AiErrors.error("cancelled");
-            if (System.currentTimeMillis() >= deadline) throw AiErrors.error("timeout");
-            recheck.run();
-            try { return acceptedConversation ? admission.acquireCurrent(background, deadline) : admission.acquire(settings, background, deadline); }
-            catch (AiErrors.Failure blocked) {
-                if ((!background && !acceptedConversation) || !"policy_blocked".equals(blocked.safeCode()) || System.currentTimeMillis() >= until) throw blocked;
-            }
-            try { Thread.sleep(Math.min(25, Math.max(1, until - System.currentTimeMillis()))); }
-            catch (InterruptedException cancelled) { Thread.currentThread().interrupt(); throw AiErrors.error("cancelled"); }
-        }
-    }
     /** One controlled interactive upstream stream. No default WebClient, retry or model-side tool execution. */
     public final class Stream implements AutoCloseable {
-        private final boolean background, acceptedConversation;
-        private Stream(boolean background, boolean acceptedConversation) { this.background = background; this.acceptedConversation = acceptedConversation; }
+        private final boolean acceptedConversation;
+        private Stream(boolean acceptedConversation) { this.acceptedConversation = acceptedConversation; }
         private final RequestCancellation cancellation = new RequestCancellation();
         private Future<?> future;
         private boolean started, closed;
@@ -259,7 +238,7 @@ public class AiTransport {
                     try {
                         var delivered = new java.util.concurrent.atomic.AtomicBoolean();
                         var budget = new AiToolProtocol.Budget(s.getMaxOutputTokens());
-                        recovery.model(deadline, guard, delivered::get, modelRequest -> perform(c, s, background, deadline, recheck, cancellation, (builder, usage, clock) -> {
+                        recovery.model(deadline, guard, delivered::get, modelRequest -> perform(c, s, deadline, recheck, cancellation, (builder, usage, clock) -> {
                             var options = (org.springframework.ai.openai.OpenAiChatOptions) prompt.getOptions();
                             var payload = json.createObjectNode();
                             if (acceptedConversation) payload.putObject("stream_options").put("include_usage", true);
@@ -285,7 +264,7 @@ public class AiTransport {
                                         readEvents(response.getBody(), options.getMaxTokens() != null ? options.getMaxTokens() : options.getMaxCompletionTokens() != null ? options.getMaxCompletionTokens() : 0, guard, text -> { delivered.set(true); delta.accept(text); }, budget, usage, clock);
                                         return Boolean.TRUE;
                                     });
-                        }, modelCapture(recovery), acceptedConversation, modelRequest));
+                        }, modelCapture(recovery), modelRequest));
                         if (!cancellation.cancelled()) completed.run();
                     } catch (Throwable failure) {
                         if (!cancellation.cancelled()) failed.accept(safeFailure(failure, deadline));
@@ -298,11 +277,10 @@ public class AiTransport {
         }
     }
     /** One model step, scheduled directly: its completion may enqueue the next step, never await a child worker. */
-    public Stream stream(boolean background, boolean acceptedConversation) { return new Stream(background, acceptedConversation); }
-    public Stream stream(boolean background) { return new Stream(background, false); }
+    public Stream stream(boolean background, boolean acceptedConversation) { return new Stream(acceptedConversation); }
+    public Stream stream(boolean background) { return new Stream(false); }
     public final class ToolStream implements AutoCloseable {
-        private final boolean background, acceptedConversation;
-        private ToolStream(boolean background, boolean acceptedConversation) { this.background = background; this.acceptedConversation = acceptedConversation; }
+        private ToolStream() { }
         private final RequestCancellation cancellation = new RequestCancellation();
         private Future<?> future;
         private boolean closed;
@@ -321,7 +299,7 @@ public class AiTransport {
                     try {
                         var delivered = new java.util.concurrent.atomic.AtomicBoolean();
                         var result = recovery.model(deadline, guard, delivered::get, modelRequest ->
-                                perform(connection, settings, background, deadline, recheck, cancellation, (builder, usage, clock) -> {
+                                perform(connection, settings, deadline, recheck, cancellation, (builder, usage, clock) -> {
                             return builder.baseUrl(connection.url()).defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + connection.key()).build()
                                 .post().uri(outbound.completionPath(connection.url())).contentType(MediaType.APPLICATION_JSON).body(payload)
                                 .exchange((request, response) -> {
@@ -330,7 +308,7 @@ public class AiTransport {
                                     if (type == null || !MediaType.TEXT_EVENT_STREAM.isCompatibleWith(type)) throw AiErrors.error("unsupported");
                                     return readToolEvents(response.getBody(), allocation, budget, guard, text -> { delivered.set(true); delta.accept(text); }, usage, clock);
                                 });
-                        }, modelCapture(recovery), acceptedConversation, modelRequest));
+                        }, modelCapture(recovery), modelRequest));
                         guard.run(); if (!cancellation.cancelled()) completed.accept(result);
                     } catch (Throwable failure) { if (!cancellation.cancelled()) failed.accept(safeFailure(failure, deadline)); }
                     finally { clearWorker(); }
@@ -341,13 +319,13 @@ public class AiTransport {
             closed = true; cancellation.cancel(); if (future != null) { future.cancel(true); executor.purge(); }
         }
     }
-    public ToolStream toolStream() { return new ToolStream(false, false); }
+    public ToolStream toolStream() { return new ToolStream(); }
     private static AiAuditManage.ModelCapture modelCapture(AiRecovery recovery) {
         var audit = recovery.audit();
         return audit == null ? null : audit::beginModel;
     }
-    public ToolStream toolStream(boolean background, boolean acceptedConversation) { return new ToolStream(background, acceptedConversation); }
-    public ToolStream toolStream(boolean background) { return new ToolStream(background, false); }
+    public ToolStream toolStream(boolean background, boolean acceptedConversation) { return new ToolStream(); }
+    public ToolStream toolStream(boolean background) { return new ToolStream(); }
     private AiToolProtocol.Step readToolEvents(InputStream input, int allocation, AiToolProtocol.Budget budget, Runnable guard,
                                                java.util.function.Consumer<String> delta, AiModelUsage.Request usage, ExchangeDeadline clock) throws IOException {
         var bounded = new FilterInputStream(input) {
@@ -473,7 +451,7 @@ public class AiTransport {
         if (!value.isTextual() || !value.asText().matches(pattern) || previous != null && !previous.equals(value.asText())) throw AiErrors.error("response_invalid");
         return value.asText();
     }
-    public Stream stream() { return new Stream(false, false); }
+    public Stream stream() { return new Stream(false); }
     private RuntimeException safeFailure(Throwable failure, long deadline) {
         if (failure instanceof AiErrors.Failure known && "model_idle_timeout".equals(known.safeCode())) return known;
         if (System.currentTimeMillis() >= deadline) return AiErrors.error("execution_timeout");
@@ -714,7 +692,7 @@ public class AiTransport {
             }
         };
     }
-    private ClientHttpResponse bounded(ClientHttpResponse response, AiAdmission.Permit permit, long deadline,
+    private ClientHttpResponse bounded(ClientHttpResponse response, long deadline,
                                        AiAuditManage.Exchange capture) throws IOException {
         return new ClientHttpResponse() {
             private InputStream body;
@@ -739,8 +717,8 @@ public class AiTransport {
                 };
                 return body;
             }
-            public void close() { try { response.close(); } finally { permit.close(); } }
+            public void close() { response.close(); }
         };
     }
-    @PreDestroy public void close() { executor.shutdownNow(); deadlines.shutdownNow(); http.close(org.apache.hc.core5.io.CloseMode.IMMEDIATE); }
+    @PreDestroy public void close() { executor.shutdownNow(); management.shutdownNow(); deadlines.shutdownNow(); http.close(org.apache.hc.core5.io.CloseMode.IMMEDIATE); }
 }

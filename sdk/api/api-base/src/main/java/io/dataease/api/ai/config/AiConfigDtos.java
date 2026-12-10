@@ -18,6 +18,7 @@ import java.util.List;
 /** 管理 HTTP 契约不包含 Spring AI 对象、密文或凭据摘要。 */
 public final class AiConfigDtos {
     private AiConfigDtos() { }
+    public static final int MAX_RUNNING_PER_CATEGORY = 100;
     public static final int DEFAULT_MAX_MODEL_REQUESTS = 30;
     /** Values round-tripped by the retired model-request controls in older clients. */
     public static final int LEGACY_TIMEOUT = 60, LEGACY_INTERACTIVE = 5, LEGACY_BACKGROUND = 2;
@@ -72,7 +73,7 @@ public final class AiConfigDtos {
     public record TestResult(boolean basic, boolean structured, String errorCode, String testProof) { }
     public record Recovery(@ExactInteger @Min(0) @Max(5) int stepRetries, @ExactInteger @Min(0) @Max(5) int attemptRetries,
                            @ExactInteger @Min(100) @Max(10000) int initialDelayMillis) { }
-    public record TaskScheduling(@ExactInteger @Min(1) @Max(100) int maxRunning, @ExactInteger @Min(1) @Max(10000) int maxQueued,
+    public record TaskScheduling(@ExactInteger @Min(1) @Max(MAX_RUNNING_PER_CATEGORY) int maxRunning, @ExactInteger @Min(1) @Max(10000) int maxQueued,
             @ExactInteger @Min(1) @Max(1000) int maxQueuedPerUser, @ExactInteger @Min(1) @Max(86400) int maxWaitSeconds) { }
     public record Retention(@ExactInteger @Min(1) @Max(3650) int auditDays, @ExactInteger @Min(1) @Max(3650) int deliveryDays) { }
     public record Settings(boolean enabled, @JsonSerialize(using = ToStringSerializer.class) Long defaultModelId,
@@ -135,7 +136,7 @@ public final class AiConfigDtos {
             @ExactInteger @Min(5) @Max(3600) Integer modelIdleTimeoutSeconds, @ExactInteger @Min(10) @Max(7200) Integer interactiveTimeoutSeconds,
             @ExactInteger @Min(10) @Max(86400) Integer backgroundTimeoutSeconds, @ExactInteger @Min(0) @Max(600) Integer interactiveMaxWaitSeconds,
             String maxInputCharsText, String maxOutputTokensText,
-            @ExactInteger @Min(1) @Max(100) Integer interactiveMaxRunning) {
+            @ExactInteger @Min(1) @Max(MAX_RUNNING_PER_CATEGORY) Integer interactiveMaxRunning) {
         // Keep binary accessors used by older extension clients. New code uses the nullable components to distinguish omission.
         public int requestTimeoutSeconds() { return legacyTimeout == null ? LEGACY_TIMEOUT : legacyTimeout; }
         public int interactiveConcurrency() { return legacyInteractiveConcurrency == null ? LEGACY_INTERACTIVE : legacyInteractiveConcurrency; }

@@ -17,8 +17,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class PoolRegression {
     public static void run(AiAdmission admission, CoreAiSetting settings) throws Exception {
         rejectedBeforeSend(admission, settings);
+        revokedDuringConnect(admission, settings);
         runCase(admission, settings, false);
         runCase(admission, settings, true);
+        mixedCapacity(admission, settings);
         System.out.println("PASS shared AI pool TCP reuse across credentials, cookie isolation, parallel timeout/cancellation isolation and recovery");
     }
     private static void rejectedBeforeSend(AiAdmission admission, CoreAiSetting settings) throws Exception {
@@ -38,6 +40,33 @@ public final class PoolRegression {
                     || !"dns_failed".equals(failure.safeCode()) || recovery.usage().modelRequests() != 0)
                 throw new AssertionError("DNS rejection must leave zero sent model requests, got " + recovery.usage().modelRequests());
         } finally { transport.close(); }
+    }
+    private static void revokedDuringConnect(AiAdmission admission, CoreAiSetting settings) throws Exception {
+        var permitted = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var received = new AtomicInteger();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1", exchange -> {
+            received.incrementAndGet(); exchange.sendResponseHeaders(403, -1); exchange.close();
+        });
+        server.start();
+        var transport = new AiTransport(new AiOutboundPolicy() {
+            @Override public java.net.InetAddress[] resolve(String host) {
+                permitted.set(false); return new java.net.InetAddress[]{java.net.InetAddress.getLoopbackAddress()};
+            }
+        }, admission, new ObjectMapper());
+        var recovery = new io.dataease.ai.engine.runtime.AiRecovery(settings);
+        try {
+            var c = connection("http://test.invalid:" + server.getAddress().getPort() + "/v1", "synthetic");
+            var prompt = new org.springframework.ai.chat.prompt.Prompt("hello", org.springframework.ai.openai.OpenAiChatOptions.builder().model("allowed").build());
+            try {
+                transport.callModel(c, settings, prompt, true, System.currentTimeMillis() + 5000,
+                        () -> { if (!permitted.get()) throw AiErrors.error("forbidden"); }, null, recovery);
+                throw new AssertionError("lost ownership during connect");
+            } catch (AiErrors.Failure failure) {
+                if (!"forbidden".equals(failure.safeCode()) || received.get() != 0 || recovery.usage().modelRequests() != 0)
+                    throw new AssertionError("connection established after revocation must send zero requests: " + received.get());
+            }
+        } finally { transport.close(); server.stop(0); }
     }
     private static void runCase(AiAdmission admission, CoreAiSetting settings, boolean interrupt) throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -92,6 +121,53 @@ public final class PoolRegression {
                 transport.discover(connection(url, "after"), settings, System.currentTimeMillis() + 3000, () -> {});
             }
         } finally { release.countDown(); transport.close(); server.stop(0); callers.shutdownNow(); workers.shutdownNow(); }
+    }
+    private static void mixedCapacity(AiAdmission admission, CoreAiSetting settings) throws Exception {
+        // Exercise the process transport at both configured maxima, with the same provider route.
+        int running = 200;
+        var arrived = new CountDownLatch(running);
+        var release = new CountDownLatch(1);
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 256);
+        var handlers = Executors.newVirtualThreadPerTaskExecutor();
+        server.setExecutor(handlers);
+        server.createContext("/v1", exchange -> {
+            try {
+                boolean discover = "GET".equals(exchange.getRequestMethod());
+                if ("Bearer business".equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
+                    arrived.countDown();
+                    if (!release.await(20, TimeUnit.SECONDS)) return;
+                }
+                byte[] bytes = (discover ? "{\"data\":[{\"id\":\"allowed\"}]}" :
+                        "{\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"OK\"},\"finish_reason\":\"stop\"}]}")
+                        .getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, bytes.length);
+                exchange.getResponseBody().write(bytes);
+            } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            finally { exchange.close(); }
+        });
+        server.start();
+        var transport = new AiTransport(new AiOutboundPolicy(), admission, new ObjectMapper());
+        var callers = Executors.newVirtualThreadPerTaskExecutor();
+        String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1";
+        var prompt = new org.springframework.ai.chat.prompt.Prompt("hello", org.springframework.ai.openai.OpenAiChatOptions.builder().model("allowed").build());
+        try {
+            var calls = new java.util.ArrayList<Future<?>>();
+            for (int i = 0; i < running; i++) {
+                boolean background = i >= 100;
+                calls.add(callers.submit(() -> transport.callModel(connection(url, "business"), settings, prompt,
+                        background, System.currentTimeMillis() + 30000, () -> {}, null, new io.dataease.ai.engine.runtime.AiRecovery(settings))));
+            }
+            if (!arrived.await(10, TimeUnit.SECONDS))
+                throw new AssertionError("only " + (running - arrived.getCount()) + " business requests reached provider out of " + running);
+            var management = connection(url, "management");
+            if (!transport.discover(management, settings, System.currentTimeMillis() + 3000, () -> {}).contains("allowed")
+                    || !"OK".equals(transport.call(management, settings, prompt, false, System.currentTimeMillis() + 3000,
+                    () -> {}).getResult().getOutput().getText())) throw new AssertionError("management requests blocked by business load");
+            release.countDown();
+            for (var call : calls) call.get(10, TimeUnit.SECONDS);
+            System.out.println("PASS one-node transport: 100 foreground + 100 background requests at upstream, management discovery and probe both completed");
+        } finally { release.countDown(); callers.shutdownNow(); transport.close(); server.stop(0); handlers.shutdownNow(); }
     }
     private static Connection connection(String url, String key) {
         return new Connection(1L, 1, "OPENAI_COMPATIBLE", url, key, "allowed");

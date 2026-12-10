@@ -97,6 +97,12 @@ public final class ConversationRegression {
         }
         throw new AssertionError("expected stream " + status + " containing " + content + ", got " + result);
     }
+    private static void queuePolicy(MockMvc mvc, ObjectMapper json, int waitSeconds, int executionSeconds) throws Exception {
+        var current = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
+        current.put("expectedVersion", current.path("rowVersion").asLong()).put("interactiveMaxWaitSeconds", waitSeconds).put("interactiveTimeoutSeconds", executionSeconds);
+        if (mvc.perform(post("/ai/settings").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(current))).andReturn().getResponse().getStatus() != 200)
+            throw new AssertionError("Authorized queue policy save");
+    }
     private static void recovery(MockMvc mvc, ObjectMapper json, int step, int attempt) throws Exception {
         var current = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
         current.put("expectedVersion", current.path("rowVersion").asLong());
@@ -434,6 +440,9 @@ public final class ConversationRegression {
             var runtime = new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), configuration, policies, keys, transport, json, dialogueAccess);
             beans.addBean("runtime", runtime);
             if (Boolean.getBoolean("ai.test.conversationSocket")) {
+                // The disconnect regression keeps three simultaneous requests alive and queues a fourth.
+                configuration.saveSettings(new SettingsChange(configuration.setting().getRowVersion(), true, saved.id(), false, null, 30000, 4096, null, null,
+                        configuration.impact("SETTINGS", saved.id() + ":true").token(), null, null, null, null, null, null, null, null, null, null, 3));
                 ConversationSocketRegression.run(manage, create, editorMillis, allowed, sent, streamRelease, enabled -> enable(configuration, enabled), mode -> {
                     unknownTool.set("unknown-write".equals(mode)); protocol.set(mode);
                 }, seconds -> configuration.saveSettings(new SettingsChange(configuration.setting().getRowVersion(), true, saved.id(),
@@ -442,6 +451,47 @@ public final class ConversationRegression {
             }
             var mvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(manage)).build();
             var configMvc = MockMvcBuilders.standaloneSetup(new io.dataease.ai.server.AiConfigurationServer(configuration, null)).build();
+            // The same three public sessions cover admission order, duplicate receipts and stopped waiters.
+            var fifoSettings = configuration.setting();
+            configuration.saveSettings(new SettingsChange(fifoSettings.getRowVersion(), true, saved.id(), false, null, 30000, 4096, null, null,
+                    configuration.impact("SETTINGS", saved.id() + ":true").token(), null, null, null, null, null, 60, null, null, null, null, 1));
+            var qa = open(mvc, json, "fifo-a"); var qb = open(mvc, json, "fifo-b"); var qc = open(mvc, json, "fifo-c");
+            String qaPath = "/ai/conversations/" + qa.path("sessionId").asText() + "/executions";
+            String qbPath = "/ai/conversations/" + qb.path("sessionId").asText() + "/executions";
+            String qcPath = "/ai/conversations/" + qc.path("sessionId").asText() + "/executions";
+            streamRelease.set(new CountDownLatch(1));
+            String aRun = start(mvc, json, qaPath, qa, "Holding A");
+            await(mvc, json, aRun + "/events", "RUNNING", "星河");
+            var body = json.writeValueAsBytes(Map.of("contextVersion", qb.path("contextVersion").asText(), "text", "Waiting B", "submissionKey", "fifo-b"));
+            var receipt = json.readTree(mvc.perform(post(qbPath).contentType(MediaType.APPLICATION_JSON).content(body)).andReturn().getResponse().getContentAsString());
+            if (!"QUEUED".equals(receipt.path("status").asText()) || receipt.path("acceptedAt").asLong() <= 0
+                    || receipt.path("queueDeadline").asLong() - receipt.path("acceptedAt").asLong() != 30000)
+                throw new AssertionError("Busy submission must return a timed QUEUED receipt: " + receipt);
+            var duplicate = json.readTree(mvc.perform(post(qbPath).contentType(MediaType.APPLICATION_JSON).content(body)).andReturn().getResponse().getContentAsString());
+            if (!receipt.equals(duplicate)) throw new AssertionError("Duplicate submission changed the waiting receipt");
+            String bRun = qbPath + "/" + receipt.path("executionId").asText();
+            String cRun = start(mvc, json, qcPath, qc, "Waiting C");
+            await(mvc, json, cRun + "/events", "QUEUED", "Waiting C");
+            queuePolicy(configMvc, json, 0, 10);
+            enable(configuration, false);
+            mvc.perform(post(aRun + "/stop"));
+            var acquired = await(mvc, json, bRun + "/events", "RUNNING", "星河");
+            if (acquired.path("deadline").asLong() - acquired.path("startedAt").asLong() != 60000)
+                throw new AssertionError("Promoted B lost execution time");
+            await(mvc, json, cRun + "/events", "QUEUED", "Waiting C");
+            mvc.perform(post(cRun + "/stop"));
+            streamRelease.get().countDown();
+            await(mvc, json, bRun + "/events", "COMPLETED", "继续");
+            var stopped = await(mvc, json, cRun + "/events", "CANCELLED", "cancelled");
+            if (stopped.path("events").get(stopped.path("events").size() - 1).path("modelRequests").asInt(-1) != 0)
+                throw new AssertionError("Stopped waiter sent a request");
+            enable(configuration, true);
+            queuePolicy(configMvc, json, 30, 60);
+            for (var entry : List.of(qa, qb, qc)) mvc.perform(delete("/ai/conversations/" + entry.path("sessionId").asText()));
+            fifoSettings = configuration.setting();
+            configuration.saveSettings(new SettingsChange(fifoSettings.getRowVersion(), true, saved.id(), false, null, 30000, 4096, null, null,
+                    configuration.impact("SETTINGS", saved.id() + ":true").token(), null, null, null, null, null, 60, null, null, null, null, 20));
+            System.out.println("PASS foreground FIFO, duplicate receipt, execution deadline and zero-send queued stop");
             var recoverySettings = json.readTree(configMvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
             if (recoverySettings.path("recovery").path("stepRetries").asInt(-1) != 2 || recoverySettings.path("recovery").path("attemptRetries").asInt(-1) != 3) throw new AssertionError("AI administrator exposes bounded recovery defaults");
 
@@ -843,8 +893,17 @@ public final class ConversationRegression {
                     .content("{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"competitor\",\"sql\":\"select 1\"}"))
                     .andReturn().getResponse().getContentAsString());
             String competingPath = "/ai/conversations/" + competing.path("sessionId").asText() + "/executions";
-            String rejectedRun = start(mvc, json, competingPath, competing, "Must be limited");
-            await(mvc, json, rejectedRun + "/events", "FAILED", "concurrency");
+            queuePolicy(configMvc, json, 0, 60);
+            try { start(mvc, json, competingPath, competing, "No queue"); throw new AssertionError("Disabled queue accepted a waiter"); }
+            catch (jakarta.servlet.ServletException busy) {
+                if (!(busy.getCause() instanceof AiErrors.Failure known) || !"interactive_queue_full".equals(known.safeCode())) throw busy;
+            }
+            queuePolicy(configMvc, json, 1, 60);
+            String rejectedRun = start(mvc, json, competingPath, competing, "Expire before release");
+            var expiredWait = await(mvc, json, rejectedRun + "/events", "FAILED", "interactive_queue_timeout");
+            if (expiredWait.hasNonNull("startedAt") || expiredWait.at("/events/1/modelRequests").asInt(-1) != 0)
+                throw new AssertionError("Expired waiter started or counted a send");
+            queuePolicy(configMvc, json, 30, 60);
             var cancelled = json.readTree(mvc.perform(post(stopRun + "/stop")).andReturn().getResponse().getContentAsString());
             if (!"CANCELLED".equals(cancelled.path("status").asText())) throw new AssertionError("stop publishes CANCELLED");
             streamRelease.get().countDown();

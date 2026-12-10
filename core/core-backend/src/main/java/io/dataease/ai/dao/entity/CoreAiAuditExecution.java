@@ -66,8 +66,11 @@ public class CoreAiAuditExecution {
     @Comment("Selected model identifier")
     private String modelIdentifier;
     @Column(name = "started_at")
-    @Comment("First actual work time")
+    @Comment("Attempt acceptance, or first recorded work for historical attempts")
     private Long startedAt;
+    @Column(name = "run_started_at")
+    @Comment("Execution start, null while queued or unknown in historical records")
+    private Long runStartedAt;
     @Column(name = "deadline")
     @Comment("Frozen execution deadline for recovery after owner loss")
     private Long deadline;

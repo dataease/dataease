@@ -14,7 +14,7 @@
 | 模型调用       | Spring AI `ChatModel.call(Prompt)`，也可通过绑定该模型的 `ChatClient` 调用     |
 | 提供商         | 当前接入 OpenAI 兼容协议；Anthropic、Gemini、Ollama 原生协议适配不属于当前交付 |
 | 传输           | Spring RestClient、Apache HttpClient 5 共享连接池、有界工作线程池              |
-| 并发协调       | 本地缓存部署使用 JVM；Redis 缓存或 distributed 部署使用 Redis 原子准入         |
+| 并发协调       | 交互任务按部署使用 JVM 或 Redis 协调，后台任务通过共享元数据库领取         |
 | 元数据         | JPA 配置表；业务调用不直接读写模型配置实体                                     |
 | 产品版本       | 社区版可使用；有效许可模式同时遵循既有组织与权限规则                           |
 
@@ -64,7 +64,7 @@ public record AiDataScope(
 
 交互上下文绑定当前请求及登录/代理身份，不能带到另一个请求或自行启动的异步线程中使用。模型和由它创建的 ChatClient 同样不能缓存为跨请求单例。
 
-同一操作的多次调用可以复用上下文，但共享不可续期的截止时间；每次 HTTP 都重新申请并发许可。`executionId` 仅为执行上下文标识，不意味着已持久化调用记录，也不提供幂等提交或自动去重。
+同一操作应复用上下文。所有模型请求、工具与重试共用本次运行名额及固定执行期限。使用 try-with-resources 在业务工作结束时释放名额。`executionId` 仅为执行上下文标识，不意味着已持久化调用记录，也不提供幂等提交或自动去重。
 
 ## 3 业务注册与交互接入示例
 
@@ -115,10 +115,11 @@ AiDataScope scope = new AiDataScope(
     false,
     null
 );
-AiExecutionContext context = contextFactory.current("dataset-explain", scope);
-ChatResponse response = modelProvider.current(context).call(prompt);
-String generatedText = response.getResult().getOutput().getText();
-// 业务继续校验结果，再返回给用户预览或进入独立的保存流程。
+try (AiExecutionContext context = contextFactory.current("dataset-explain", scope)) {
+    ChatResponse response = modelProvider.current(context).call(prompt);
+    String generatedText = response.getResult().getOutput().getText();
+    // 业务继续校验结果，再返回给用户预览或进入独立的保存流程。
+}
 ```
 
 `authorizedPromptText` 必须由业务后端按授权结果构造；不要将前端上传的资源 ID、样本开关或未经校验的上下文直接拼入模型输入。
@@ -142,13 +143,12 @@ new AiFeature.TaskIdentity(
 在业务已有任务执行器内调用：
 
 ```java
-AiExecutionContext context = contextFactory.task(
-    "dataset-explain", trustedTaskId, authorizedScope
-);
-ChatResponse response = modelProvider.current(context).call(prompt);
+try (AiExecutionContext context = contextFactory.task("dataset-explain", trustedTaskId, authorizedScope)) {
+    ChatResponse response = modelProvider.current(context).call(prompt);
+}
 ```
 
-不要从前端接收 `background=true` 切换并发池，也不要把交互上下文跨线程传递。后台任务使用独立并发额度，当前禁止发送样本。社区模式使用真实账号身份，不接受组织或代理参数。
+不要从前端接收 `background=true` 切换并发池，也不要把交互上下文跨线程传递。原生后台 SDK 与持久后台任务共享系统后台名额。持久任务按真实用户公平领取，原生后台操作只有在有空位且没有更早的持久等待者时才能直接运行，繁忙即拒绝。两种后台入口均禁止发送样本。社区模式使用真实账号身份，不接受组织或代理参数。
 
 ### 4.2 样本确认
 
@@ -166,14 +166,14 @@ ChatResponse response = modelProvider.current(context).call(prompt);
 | 单次执行最多请求模型 | 30 次         | 包含续调与实际重发，最后一次仍可成功交付                                                        |
 | 最大输入字符         | 跟随模型（0） | 配置正上限时，对最终所有消息文本、schema、stop 文本按 Unicode code point 计数；超限拒绝，不截断 |
 | 最大输出 Token       | 跟随模型（0） | 默认省略输出 Token 参数；业务可指定正值，管理员配置正上限时不得超过；自定义上限按每次请求使用   |
-| 交互并发             | 20            | 每次实际 HTTP 申请交互许可，达到上限立即拒绝                                                    |
-| 后台并发             | 5             | 与交互分开的后台许可池，达到上限立即拒绝                                                        |
+| 交互并发             | 20            | 每次尝试占一个名额，繁忙时开始前按提交顺序排队一次                                              |
+| 后台并发             | 5             | 按完整运行任务计数，持久等待者按真实用户轮转，同用户按受理顺序领取                              |
 
-这些是部署范围的两类并发额度，不是每个用户或组织各有一份。模型发现、模型测试计入交互并发；列模型和测试连接各有固定的 60 秒总期限，同一次测试的基础生成、参数协商和结构化验证共享该期限。
+两类任务的限额均按部署共享，均可设置为 1～100。交互默认最多等待 30 秒，设为 0 时关闭排队。交互等待队列最多容纳 200 次尝试，沿用单节点会话数量上限作为部署级保护值，原生交互调用也计入。降低并发上限时保留已有队列和在途任务，运行数低于新上限才继续分配；提高上限后原等待者继续竞争空位。
 
-JVM 模式使用同步保护的许可集合；Redis/集群模式使用 Lua 原子准入，节点共享计数。许可在响应关闭或异常时释放，并有期限兜底；Redis 协调不可用时拒绝新调用，不回退到节点各自计数。配置更新期间使用版本与准入屏障协调，未生效状态会阻断调用。
+本机交互任务按提交顺序分配名额，Redis/集群部署通过 Lua 协调全局顺序、运行名额和租约。协调故障时停止分配新名额。持久后台任务通过元数据库在一个短事务内领取名额并登记运行归属；原生后台 SDK 在同一协调锁下登记独立租约。
 
-线程池为 40 个工作线程、40 个排队位置；HTTP 池总连接数及单目标上限均为 40。两者保护进程资源，不替代上述业务并发限制。所有调用不能自行选择 URL、API Key、并发类别或放宽上限。
+每节点业务 HTTP 工作线程最多 200 个，管理检测另有 4 个工作线程。共享连接池的总上限和单目标上限均为 204。列模型和测连接各有 2 个独立操作名额，满额即拒绝。每项检测固定总计 60 秒，同一次测试的基础生成、参数协商和结构化验证共享时钟，每次发送重新检查管理权限。
 
 新版本默认跟随模型。管理员保存正数后作为自定义限制。配置页支持 K/M（K=1024，M=1048576）。输入字符数不等于模型上下文 Token；跟随模型不自动发现容量。模型参数能力测试仍使用至多配置值或默认 4096 Token 的合成探针，不影响运行请求跟随模型。
 
@@ -223,13 +223,13 @@ SDK 通过项目既有 `DEException` 体系抛出安全错误；业务 HTTP 边�
 
 全新部署未显式配置 AI key ring/active key 时，服务端在迁移后锁定现有 `core_ai_setting` 行，一次生成独立密钥并供同部署节点共享；已有手工配置必须保留原 keyId、全部旧密钥和 active key，缺失或不一致时拒绝 AI 操作，不重新生成覆盖。密钥不通过 SDK 或配置接口返回。数据库模式的密钥与密文同库；需要分离存储时保留外置 Secret 模式。首次安装/升级先由单节点完成迁移，再启动其他节点。轮换及配套备份恢复见 [AI 服务验证说明](../../tests/ai-service/README.md)，本次没有新增轮换 HTTP 入口。Redis 模式还需部署内一致、部署间隔离的 namespace。真实密钥由部署管理，不写入业务代码或文档。模型地址、API Key、测试、默认模型、总开关和调用限制由配置页面维护，业务无需取得或缓存凭据。
 
-Redis 许可结构全新初始化或丢失后，会进入恢复保护期；当前最长请求期限 300 秒加 10 秒宽限，期间可能拒绝调用。不要通过清 Redis、改 namespace 或降级 JVM 来规避保护期。
+Redis 许可结构全新初始化或丢失后，需等待旧运行租约安全到期并在配置协调锁下恢复。此期间可能拒绝新交互任务。不要通过清 Redis、改 namespace 或降级 JVM 来规避保护期。
 
 后续团队联调至少覆盖以下用例：
 
 - 已授权资源成功调用；未授权资源、已撤销权限、过期资源版本被拒绝。
 - 最终 Prompt（含历史和模板增补）超限被拒绝，业务指定输出预算超限被拒绝。
-- 交互与后台并发分别达到上限时正确拒绝，正常/异常/超时后可恢复调用。
+- 交互名额满时按序等待或按配置拒绝，后台任务独立按容量领取。完成、取消、异常及到期后均可释放名额。
 - 样本未确认、确认过期、输入变化、全局禁止样本以及后台样本被拒绝。
 - 服务关闭、默认模型不可用、组织禁用和身份/配置变更按规则拒绝。
 - 事务内调用被拒绝；事务外生成后，保存阶段重新检查权限与版本。

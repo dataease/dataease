@@ -294,6 +294,7 @@ public final class TaskClusterRegression {
                                       jakarta.persistence.EntityManager em, org.springframework.transaction.PlatformTransactionManager manager) {
         // Owned historical-schema fixture. Migration facts may be observed in this isolated metadata database.
         for (String column : List.of("task_max_running", "task_max_queued", "task_max_queued_per_user", "task_max_wait_seconds")) jdbc.execute("alter table core_ai_setting drop column " + column);
+        jdbc.execute("alter table core_ai_setting drop column call_limits_version");
         jdbc.execute("alter table core_ai_task drop column actor_id");
         jdbc.execute("alter table core_ai_task_attempt drop column queue_deadline");
         jdbc.execute("alter table core_ai_task_attempt drop column queue_sequence");
@@ -538,31 +539,19 @@ public final class TaskClusterRegression {
         var reopened = call(accepting, "/ai/tasks", "POST", body("idle-reenabled"));
         await(worker, "/ai/tasks/" + reopened.path("taskId").asText(), "COMPLETED");
         check(sends.get("idle-reenabled") == 1, "re-enabling AI wakes new work without replaying history");
-        for (String mode : List.of("transient", "permanent", "cancelled", "disabled")) {
-            String key = "admission-" + mode;
-            Files.deleteIfExists(output.resolve("admission-blocked"));
-            Files.createFile(output.resolve("block-background-admission"));
-            var blocked = call(worker, "/ai/tasks", "POST", body(key));
-            String blockedPath = "/ai/tasks/" + blocked.path("taskId").asText();
-            long wait = System.currentTimeMillis() + 3000;
-            while (!Files.exists(output.resolve("admission-blocked")) && System.currentTimeMillis() < wait) Thread.sleep(10);
-            check(Files.exists(output.resolve("admission-blocked")), "controlled admission barrier reached for " + mode);
-            if ("transient".equals(mode)) {
-                Thread.sleep(150); Files.delete(output.resolve("block-background-admission"));
-                await(worker, blockedPath, "COMPLETED");
-                check(sends.getOrDefault(key, 0) == 1, "transient admission publication sends exactly once after recovery");
-            } else {
-                if ("cancelled".equals(mode)) call(accepting, blockedPath + "/cancel", "POST", "");
-                if ("disabled".equals(mode)) enabled(accepting, false);
-                if ("disabled".equals(mode)) enabled(accepting, true);
-                var result = await(worker, blockedPath, "permanent".equals(mode) ? "FAILED" : "CANCELLED");
-                if ("permanent".equals(mode)) check("policy_blocked".equals(result.path("errorCode").asText())
-                        && result.path("finishedAt").asLong() - result.path("startedAt").asLong() < 2500,
-                        "persistent admission failure has a bounded pre-send wait");
-                Files.delete(output.resolve("block-background-admission"));
-                check(!sends.containsKey(key), mode + " admission never sends a model request");
-            }
-        }
+        // One dispatcher must be able to fill another slot while the first task reads metadata.
+        JsonNode slow, fast;
+        signal(workerProcess, "STOP");
+        try {
+            slow = call(accepting, "/ai/tasks", "POST", body("initial-read").replace("select 1", "controlled-start-read"));
+            fast = call(accepting, "/ai/tasks", "POST", body("other-free-slot"));
+            Files.createFile(output.resolve("start-read-enabled"));
+        } finally { signal(workerProcess, "CONT"); }
+        var quickResult = await(worker, "/ai/tasks/" + fast.path("taskId").asText(), "COMPLETED");
+        var slowResult = await(worker, "/ai/tasks/" + slow.path("taskId").asText(), "COMPLETED");
+        check(slowResult.path("finishedAt").asLong() - slowResult.path("startedAt").asLong() >= 10000
+                        && quickResult.path("finishedAt").asLong() < slowResult.path("finishedAt").asLong(),
+                "initial resource checks must not serialize independent running slots");
         idleLeases(accepting, worker, workerProcess, jdbc);
         System.out.println("PASS idle scheduling " + checks + " assertions (actual SQL and public HTTP across JVMs)");
     }
@@ -681,6 +670,7 @@ public final class TaskClusterRegression {
             check(jdbc.queryForObject("select usage_epoch from core_ai_setting where id=1", Long.class) == 0L, "2.57 adds a conservative durable epoch and is retryable on old settings");
             var delivery = new AiTaskDeliveryInit(jdbc, factory); delivery.execute(); delivery.execute();
             legacyUpgrade(jdbc, factory, em, manager);
+            new AiCallLimitsInit(jdbc, factory).execute();
             new AiTaskResourceInit(jdbc, factory, em, manager).execute();
             if (Boolean.getBoolean("ai.test.auditRecoveryOnly")) {
                 new io.dataease.listener.sql.AiAuditInit(jdbc, factory, em, manager).execute();
@@ -702,18 +692,18 @@ public final class TaskClusterRegression {
             if (Boolean.getBoolean("ai.test.policyOnly")) { policy(acceptingPort); return; }
             if (Boolean.getBoolean("ai.test.mutexOnly")) { mutex(acceptingPort); return; }
             var originalSettings = call(acceptingPort, "/ai/settings", "GET", "");
-            check(originalSettings.path("taskScheduling").path("maxRunning").asInt() == 2
-                    && originalSettings.path("taskScheduling").path("maxQueued").asInt() == 100
-                    && originalSettings.path("taskScheduling").path("maxQueuedPerUser").asInt() == 10
-                    && originalSettings.path("taskScheduling").path("maxWaitSeconds").asInt() == 300,
+            check(originalSettings.path("taskScheduling").path("maxRunning").asInt() == 5
+                    && originalSettings.path("taskScheduling").path("maxQueued").asInt() == 200
+                    && originalSettings.path("taskScheduling").path("maxQueuedPerUser").asInt() == 20
+                    && originalSettings.path("taskScheduling").path("maxWaitSeconds").asInt() == 1800,
                     "administrator settings expose separate task scheduling defaults");
             var capacity = new ArrayList<JsonNode>();
-            for (int i = 0; i < 10; i++) capacity.add(call(acceptingPort, "/ai/tasks", "POST", body("queue-default-" + i)));
+            for (int i = 0; i < 20; i++) capacity.add(call(acceptingPort, "/ai/tasks", "POST", body("queue-default-" + i)));
             check(call(acceptingPort, "/ai/tasks", "POST", body("queue-default-overflow"), "1").statusCode() != 200,
-                    "default per-actor queue accepts ten and clearly rejects eleventh");
+                    "default per-actor queue accepts twenty and rejects the twenty-first");
             check(call(acceptingPort, "/ai/tasks", "POST", body("queue-proxy-overflow"), "1", "777").statusCode() == 409,
                     "same real actor cannot bypass personal queue quota with another proxy/workspace binding");
-            check(call(acceptingPort, "/ai/tasks", "GET", "").size() == 10, "queue-full rejection leaves no false acceptance");
+            check(call(acceptingPort, "/ai/tasks", "GET", "").size() == 20, "queue-full rejection leaves no false acceptance");
             check(call(acceptingPort, "/ai/tasks", "POST", body("queue-default-0")).path("taskId").equals(capacity.get(0).path("taskId")),
                     "same submission replay precedes capacity checks");
             for (var row : capacity) call(acceptingPort, "/ai/tasks/" + row.path("taskId").asText() + "/cancel", "POST", "");
@@ -840,7 +830,7 @@ public final class TaskClusterRegression {
             var duringRead = call(b, "/ai/tasks", "POST", body("queued-during-read"));
             Thread.sleep(500);
             check("QUEUED".equals(call(a, "/ai/tasks/" + duringRead.path("taskId").asText(), "GET", "").path("status").asText()) && !sends.containsKey("queued-during-read"),
-                    "external data read retains complete Task slot after its model HTTP permit is released");
+                    "external data read retains the running task slot between model requests");
             var frontSession = call(a, "/ai/conversations", "POST", "{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"front-independent\",\"sql\":\"select 1\"}");
             String frontPath = "/ai/conversations/" + frontSession.path("sessionId").asText();
             var front = call(a, frontPath + "/executions", "POST", TaskNode.JSON.writeValueAsString(Map.of("contextVersion", frontSession.path("contextVersion").asText(), "text", "foreground-during-tool-wait")));
@@ -862,10 +852,10 @@ public final class TaskClusterRegression {
             call(a, "/ai/settings", "POST", TaskNode.JSON.writeValueAsString(retryPolicy));
             var retryWait = call(a, "/ai/tasks", "POST", body("retry-slot-resume"));
             String retryWaitPath = "/ai/tasks/" + retryWait.path("taskId").asText();
-            JsonNode waiting = null; long retryDeadline = System.currentTimeMillis() + 10000;
-            do { waiting = call(b, retryWaitPath, "GET", ""); if (waiting.path("recovery").path("technicalRetries").asInt() == 1) break; Thread.sleep(25); } while (System.currentTimeMillis() < retryDeadline);
-            check("RUNNING".equals(waiting.path("status").asText()) && waiting.path("recovery").path("technicalRetries").asInt() == 1,
-                    "automatic retry backoff remains the same running task");
+            awaitSend(b, retryWaitPath, "retry-slot-resume");
+            JsonNode waiting = call(b, retryWaitPath, "GET", "");
+            check("RUNNING".equals(waiting.path("status").asText()) && waiting.path("recovery").path("technicalRetries").asInt() == 0,
+                    "backoff retains the running task and a retry is counted only when it is sent");
             var queuedDuringRetry = call(b, "/ai/tasks", "POST", body("queued-during-auto-retry"));
             Thread.sleep(500);
             check("QUEUED".equals(call(a, "/ai/tasks/" + queuedDuringRetry.path("taskId").asText(), "GET", "").path("status").asText())
@@ -873,13 +863,11 @@ public final class TaskClusterRegression {
                     "retry backoff retains its complete task slot while no model HTTP request is in flight");
             var retried = await(b, retryWaitPath, "COMPLETED");
             check(retried.path("attemptId").equals(retryWait.path("attemptId")) && retried.path("startedAt").equals(waiting.path("startedAt"))
-                    && sends.getOrDefault("retry-slot-resume", 0) == 2, "controlled technical retry reuses the original task attempt and start time");
+                    && retried.path("recovery").path("technicalRetries").asInt() == 1 && sends.getOrDefault("retry-slot-resume", 0) == 2, "controlled technical retry reuses the original task attempt and start time");
             await(a, "/ai/tasks/" + queuedDuringRetry.path("taskId").asText(), "COMPLETED");
             var cancelledWait = call(a, "/ai/tasks", "POST", body("retry-slot-cancel"));
             String cancelledWaitPath = "/ai/tasks/" + cancelledWait.path("taskId").asText();
-            retryDeadline = System.currentTimeMillis() + 10000;
-            do { waiting = call(b, cancelledWaitPath, "GET", ""); if (waiting.path("recovery").path("technicalRetries").asInt() == 1) break; Thread.sleep(25); } while (System.currentTimeMillis() < retryDeadline);
-            check(waiting.path("recovery").path("technicalRetries").asInt() == 1, "second task entered an observable automatic retry wait");
+            awaitSend(b, cancelledWaitPath, "retry-slot-cancel");
             var queuedAfterCancel = call(b, "/ai/tasks", "POST", body("queued-after-retry-cancel"));
             call(b, cancelledWaitPath + "/cancel", "POST", "");
             await(a, "/ai/tasks/" + queuedAfterCancel.path("taskId").asText(), "COMPLETED");

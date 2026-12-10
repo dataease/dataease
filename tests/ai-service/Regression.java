@@ -318,8 +318,14 @@ public class Regression {
             Model renamed=manage.save(edit,false);check(renamed.name().equals("Renamed"),"name-only edit without retest");
             rejects(() -> manage.save(edit,false),"stale row version rejects repeat edit");
             CoreAiSetting limits=manage.setting();
-            var permit1=limiter.acquire(limits,false,System.currentTimeMillis()+10000);var permit2=limiter.acquire(limits,false,System.currentTimeMillis()+10000);
-            manage.saveSettings(withLimit(new SettingsChange(limits.getRowVersion(),limits.getEnabled(),limits.getDefaultModelId(),limits.getAllowSamples(),limits.getRequestTimeoutSeconds(),limits.getMaxInputChars(),limits.getMaxOutputTokens(),5,2,null), "interactiveMaxRunning", 1));CoreAiSetting lowered=manage.setting();rejects(() -> limiter.acquire(lowered,false,System.currentTimeMillis()+10000),"lower limit preserves active count");permit1.close();rejects(() -> limiter.acquire(lowered,false,System.currentTimeMillis()+10000),"at new limit rejects");permit2.close();limiter.acquire(lowered,false,System.currentTimeMillis()+10000).close();
+            var permit1=limiter.enter(limits); var permit2=limiter.enter(limits);
+            manage.saveSettings(withLimit(new SettingsChange(limits.getRowVersion(),limits.getEnabled(),limits.getDefaultModelId(),limits.getAllowSamples(),limits.getRequestTimeoutSeconds(),limits.getMaxInputChars(),limits.getMaxOutputTokens(),5,2,null), "interactiveMaxRunning", 1));
+            CoreAiSetting lowered=manage.setting();
+            try (var waiting = limiter.enter(lowered)) {
+                check(!waiting.tryStart(), "lower limit preserves active count");
+                permit1.close(); check(!waiting.tryStart(), "at new limit remains queued");
+                permit2.close(); check(waiting.tryStart(), "release to waiting attempt");
+            }
             check(!manage.organizations("").available(),"community does not invent organizations");
             CoreAiSetting s=manage.setting();long expected=s.getRowVersion();
             String impact=manage.impact("SETTINGS",saved.id()+":true").token();
@@ -327,12 +333,12 @@ public class Regression {
             rejects(() -> manage.action(saved.id(),new ModelAction(renamed.rowVersion(),null,null),true),"referenced model cannot delete");
             CoreAiSetting forgedCapacity = JSON.convertValue(manage.setting(), CoreAiSetting.class);
             forgedCapacity.setInteractiveConcurrency(20);
-            rejects(() -> limiter.acquire(forgedCapacity,false,System.currentTimeMillis()+10000), "matching revision cannot spoof a larger current model-request capacity");
+            rejects(() -> limiter.enter(forgedCapacity), "matching revision cannot spoof a larger current model-request capacity");
             CoreAiSetting stalePolicy = manage.setting();
             var waiting = new java.util.concurrent.CountDownLatch(1);
             var resume = new java.util.concurrent.CountDownLatch(1);
             var rejected = new java.util.concurrent.atomic.AtomicBoolean();
-            Thread oldSender = new Thread(() -> { waiting.countDown(); try { resume.await(); limiter.acquire(stalePolicy,false,System.currentTimeMillis()+10000).close(); } catch (AiErrors.Failure expectedFailure) { rejected.set(true); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); } });
+            Thread oldSender = new Thread(() -> { waiting.countDown(); try { resume.await(); limiter.enter(stalePolicy).close(); } catch (AiErrors.Failure expectedFailure) { rejected.set(true); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); } });
             oldSender.start();waiting.await();
             s=manage.setting();manage.saveSettings(withLimit(new SettingsChange(s.getRowVersion(),true,s.getDefaultModelId(),false,60,30000,4096,5,2,null), "interactiveMaxRunning", 1));
             resume.countDown();oldSender.join(3000);check(rejected.get(),"old JVM policy rejected after completed downgrade");
@@ -362,7 +368,29 @@ public class Regression {
             }
             if (Boolean.getBoolean("ai.test.modelLimitsOnly")) { ModelLimitsRegression.run(manage, limiter, permitted); return; }
             if (Boolean.getBoolean("ai.test.conversationOnly")) { ConversationRegression.run(manage, policies, keys, limiter, access); return; }
-            if (Boolean.getBoolean("ai.test.runtimeOnly")) { RuntimeRegression.run(manage, policies, keys, limiter, access); return; }
+            if (Boolean.getBoolean("ai.test.runtimeOnly")) {
+                Integer port = Integer.getInteger("ai.test.redisPort");
+                if (port != null) RedisRegression.run(settings, manager, em, port);
+                var limitsNow = manage.setting();
+                var held = new java.util.ArrayList<AiAdmission.Ticket>();
+                try {
+                    for (int i = 0; i < limitsNow.getInteractiveConcurrency() + 200; i++) held.add(limiter.enter(limitsNow));
+                    check(!held.getLast().tryStart(), "last allowed waiter must not start while full");
+                    rejects(() -> limiter.enter(limitsNow), "the 201st waiting attempt must fail immediately");
+                    held.removeFirst().close();
+                    check(!held.getLast().tryStart() && held.getFirst().tryStart(), "a later waiter cannot take the first slot");
+                } finally { held.forEach(AiAdmission.Ticket::close); }
+                System.out.println("PASS bounded foreground queue accepts 200 waiters, refuses overflow and promotes the first");
+                var components = new StaticListableBeanFactory();
+                var dispatcher = new io.dataease.ai.engine.task.AiTaskManage(em, manager,
+                        components.getBeanProvider(io.dataease.ai.engine.conversation.AiConversationScene.class),
+                        components.getBeanProvider(io.dataease.ai.engine.runtime.AiRuntimeManage.class), access, JSON);
+                components.addBean("tasks", dispatcher);
+                inject(manage, "taskLifecycle", components.getBeanProvider(io.dataease.ai.engine.task.AiTaskManage.class));
+                try { RuntimeRegression.run(manage, policies, keys, limiter, access); }
+                finally { dispatcher.destroy(); }
+                return;
+            }
             if (Boolean.getBoolean("ai.test.auditOnly")) { AuditRegression.run(manage,policies,keys,limiter,access,em,manager,jdbc,factory); return; }
             if (Boolean.getBoolean("ai.test.recoveryToolsOnly")) { ToolConversationRegression.run(manage,policies,keys,limiter,access, identity -> new io.dataease.ai.audit.AiAuditManage(em,manager,identity,JSON)); return; }
             if (Boolean.getBoolean("ai.test.recoveryOnly")) { ConversationRegression.run(manage,policies,keys,limiter,access); return; }
