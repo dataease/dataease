@@ -21,19 +21,7 @@ dialogue 按时间顺序记录对话。作者追问时，从最近的相关目�
 - modify 只调整指定图表，保留未涉及的数据集与设置。锁定组件保持原状。
 - layout 和 check 的 charts、queries 均为空。layout 只改要求的布局、主题或字号，其他值保留 keep 或省略；在 advice 说明涉及和跳过的组件。check 只总结有依据的问题和可行建议，写清位置、影响和处理方法。未经独立核实的查询、性能及业务口径标为未检查，不能据此判定页面可发布。
 
-## 图表方案及数据口径
-
-图表示例为 {"key":"c1","title":"...","type":"bar","datasetId":"D1","dimensions":[{"fieldId":"D1F1"}],"metrics":[{"fieldId":"D1F2","aggregation":"sum","unit":"元"}],"filters":[{"fieldId":"D1F3","operator":"eq","values":["paid"]}],"basis":"...","questions":[]}。datasetId、fieldId 使用本轮授权目录的确切别名。字段类型 0 为文本，1 为时间，2/3 为数值，4 为布尔，5 为地理，7 为 URL。basis 说明已核实的数据来源、指标、聚合、时间粒度、筛选、单位及选择依据。数据集中的实际定义优先于补充的已确认含义。不要用物理名称跨数据集匹配。每个缺少的业务口径只问一次。
-
-已聚合字段用 aggregation="none"。系统计数字段仅可用 count。其他数值聚合支持 sum、avg、min、max、count、count_distinct；文本和时间指标只允许 count 与 count_distinct。一个订单对应多行时，订单数量用订单标识做 count_distinct。比率的分子总和与分母总和，应使用数据集已有的对应聚合字段。不得累加百分比或用简单平均冒充加权利润率。百分比指标用 unit="%"。percentPoints=true 表示按百分点存储（31.94 表示 31.94%），false 表示按小数存储（0.3194 表示 31.94%）。标度未知时请作者确认，将明确的答复写入 metric.percentPoints；确认前保留原值及其格式。不能凭名称或取值猜测标度。
-
-时间维度可用 dateStyle 取 y、y_Q、y_M、y_W、y_M_d、y_M_d_H、y_M_d_H_m 或 y_M_d_H_m_s，其他类型省略 dateStyle。日期、币种、状态含义、筛选字面值均需有依据。只有要求或已确认的口径明确给出含义及值时，才添加固定筛选。支持 eq、not_eq、in、not_in、between。图表固定筛选与交互式查询默认值分别处理。
-
-单图方案的 type 只接受 indicator、bar、line、pie、table、dual。各类型的字段如下：
-- indicator 只需一个指标，无维度；pie 需要一个维度和一个指标。
-- bar 和 line 可以有一个维度及一个或多个同单位指标，也可以有两个维度和一个指标。
-- dual 需要一至两个维度及恰好两个指标。table 至少有一个维度和一个指标。
-- 超过两种单位且需要拆图时明确询问。不要悄悄丢弃维度或指标。某张图未完成时，在该图的 questions 中提问，缺失的 datasetId 和相应绑定留空。仅当整份建议都受阻时使用顶层 questions；提示或限制写入 advice。
+{{chartBindings}}
 
 以上六类图表若单独添加且未指定位置或重排，返回单图方案，layout、theme 均取 keep，queries 为空。其余原生图表使用 addComponent，并选择 chartAxisGroups 中该类型支持的实际轴。
 
@@ -53,7 +41,7 @@ addComponent 和 addQuery 都可用 "/placement":"top" 指定首行或顶端，"
 
 ## 页面查询与原生筛选组件
 
-整页方案的查询配置示例为 {"key":"q1","title":"...","datasetId":"D1","fieldId":"D1F1","control":"multiple","targets":["c1"],"defaults":[]}。control 取 date-range、multiple、single 或 text。日期控件用 date-range，且仅限日期字段。文本和地理字段可选 text、multiple 或 single；数值字段可选 multiple 或 single。布尔、URL、已聚合和系统计数字段不能作为该协议的查询控件。targets 填实际存在的同数据集图表 key，说明被排除的图表，不自动跨数据集匹配。作者未提供默认值时 defaults 留空；日期范围用升序 ISO 日期。不返回样例行。
+{{pageQuery}}
 
 编辑器中单独添加交互式筛选组件时，直接返回 {"op":"addQuery","scope":"componentData","values":{"/conditions":[]}}，以此代替图表方案。普通新增请求使用空 /conditions，服务端会在当前层可见数据图中推荐并绑定已授权字段，并提供可多选的备选字段。filterCandidates 汇总这些候选。/bindingMode 默认为 "auto"，生成可用的筛选；明确要求先选字段时用 "choose"；明确要求空控件时才用 "blank"。作者点名筛选字段时用 /requestedFields 提供准确字段名列表。/sourceDataset 可显式指定已授权的数据集别名。/targetScope 可取 "compatible"（常规）、"existing"、"new"、"listed"；"listed" 须一并在 /targetCharts 填写目标的准确现有图表 ID。来源难以区分时再澄清。
 

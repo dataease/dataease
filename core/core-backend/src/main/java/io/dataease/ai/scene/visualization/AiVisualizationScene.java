@@ -19,7 +19,10 @@ import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.*;
 
 @Component
 public class AiVisualizationScene implements AiConversationScene {
-    private static final String INSTRUCTIONS = AiPromptResources.read("visualization-design.md");
+    private static final String CHART_BINDINGS = AiPromptResources.read("visualization-chart-bindings.md");
+    private static final String PAGE_QUERY = AiPromptResources.read("visualization-page-query.md");
+    private static final String INSTRUCTIONS = pageInstructions("visualization-design.md");
+    private static final String CREATE_CONTENT = pageInstructions("visualization-create-content.md");
     private static final String DASHBOARD_LAYOUT = AiPromptResources.read("dashboard-layout.md");
     private static final String PAGE_CHECK = AiPromptResources.read("visualization-page-check.md");
     private static final String PAGE_REVIEW = AiPromptResources.read("visualization-page-review.md");
@@ -40,6 +43,14 @@ public class AiVisualizationScene implements AiConversationScene {
 
     private record Draft(Open opening, VisualizationCatalog.Destination destination,
                          VisualizationCatalog.Snapshot snapshot, Map<String, String> aliases, List<String> unresolved) implements SceneState { }
+
+    private static String pageInstructions(String resource) {
+        return AiPromptResources.read(resource).replace("{{chartBindings}}", CHART_BINDINGS).replace("{{pageQuery}}", PAGE_QUERY);
+    }
+
+    private static boolean initialCreation(Open opening) {
+        return "create".equals(opening.action()) && opening.plan() == null;
+    }
 
     public AiVisualizationScene(VisualizationCatalog catalog) { this.catalog = catalog; }
     @Override public String code() { return "visualization-design"; }
@@ -323,7 +334,8 @@ public class AiVisualizationScene implements AiConversationScene {
             case "check" -> "本轮只检查页面，按本轮回答语言给出建议，省略图表和查询组件。";
             default -> "本轮任务是创建新页面。";
         };
-        String instructions = dashboardLayout ? DASHBOARD_LAYOUT : INSTRUCTIONS + "\n" + operation;
+        String instructions = initialCreation(initial) ? CREATE_CONTENT
+                : dashboardLayout ? DASHBOARD_LAYOUT : INSTRUCTIONS + "\n" + operation;
         return new Context(request.resourceId(), destination.name(), revision, instructions, null, false, null,
                 new Input(state, input, null, additions));
     }
@@ -522,6 +534,28 @@ public class AiVisualizationScene implements AiConversationScene {
         return new NativeFilterSuggestions(draft.opening(),draft.snapshot().datasets(),draft.unresolved());
     }
 
+    public record LayoutFallback(String mode, AiConversationDtos.Result result) { }
+    public record CreationLayout(String instruction, String input, java.util.function.Function<String, AiConversationDtos.Result> merge,
+                                 java.util.function.Supplier<LayoutFallback> fallback) { }
+
+    /** Delegate geometry only after the content response passed the scene's authorization and schema checks. */
+    public CreationLayout creationLayout(Context context, String question, String contentAnswer, AiConversationDtos.Result original) {
+        var open = ((Input) context.sceneState()).draft().opening();
+        var plan = original.visualization();
+        if (!initialCreation(open) || !CreationLayoutAgent.eligible(plan)) return null;
+        var authorRows = CreationLayoutAgent.requirements(answerObject(contentAnswer).path("authorRows"), question, plan);
+        String input = json(Map.of("request", question, "context", CreationLayoutAgent.context(open.canvasType(), plan),
+                "authorRows", authorRows));
+        java.util.function.Function<Plan, AiConversationDtos.Result> deliver = layout -> layout == plan ? original
+                : response(context, layout, original.editorId(), original.draftVersion());
+        return new CreationLayout(CreationLayoutAgent.instruction(authorRows), input,
+                answer -> deliver.apply(CreationLayoutAgent.merge(open.canvasType(), plan, answer, authorRows, question)),
+                () -> {
+                    var fallback = CreationLayoutAgent.fallback(open.canvasType(), plan, authorRows);
+                    return new LayoutFallback(fallback.mode(), deliver.apply(fallback.plan()));
+                });
+    }
+
     private static AiConversationDtos.Result response(Context context, Plan plan, String editorId, String draftVersion) {
         var input = (Input) context.sceneState();
         if (input.selectedDraft() == null) plan = deletionLayout(input, plan, input.pending());
@@ -612,11 +646,7 @@ public class AiVisualizationScene implements AiConversationScene {
             return response(context,selected,editorId,draftVersion);
         }
         try {
-            String content = text.strip();
-            if (content.startsWith("```json\n") && content.endsWith("\n```"))
-                content = content.substring(8, content.length() - 4);
-            var tree = JSON.readTree(content);
-            if (!(tree instanceof ObjectNode object)) throw AiErrors.error("response_invalid");
+            var object = answerObject(text);
             if ("check".equals(scope.opening().action())) {
                 var inspector = new VisualizationPageCheck(scope.opening(), scope.snapshot().datasets());
                 return response(context, inspector.answer(object, context.resourceName()), editorId, draftVersion);
@@ -701,9 +731,19 @@ public class AiVisualizationScene implements AiConversationScene {
                 throw AiErrors.error("response_invalid");
             boolean dashboardLayout = DashboardLayoutSuggestion.applies(scope.opening());
             JsonNode row = dashboardLayout ? object.remove("indicatorRow") : null;
-            decode(tree, scope.aliases());
+            decode(object, scope.aliases());
             var validator = new VisualizationPlanValidator(scope.snapshot().datasets(), scope.opening());
-            var proposed = JSON.treeToValue(tree, Plan.class);
+            // Fresh content may include unsolicited positions. The layout agent owns these fields.
+            if (initialCreation(scope.opening())) {
+                object.remove("authorRows");
+                for (var chart : object.path("charts")) {
+                    if (chart instanceof ObjectNode node) node.remove("slot");
+                }
+                for (var query : object.path("queries")) {
+                    if (query instanceof ObjectNode node) node.remove("row");
+                }
+            }
+            var proposed = JSON.treeToValue(object, Plan.class);
             if ("add".equals(scope.opening().action()) && items(proposed.charts(), 64).isEmpty()
                     && items(proposed.queries(), 32).isEmpty() && strings(proposed.questions(), 32, 1000).isEmpty())
                 throw new InvalidAnswer("No executable additions were returned. Return the complete requested batch in changes with authorized chart bindings and native query conditions; descriptions alone cannot be applied.");
@@ -748,6 +788,19 @@ public class AiVisualizationScene implements AiConversationScene {
         } catch (JsonProcessingException | AiErrors.Failure malformed) {
             throw AiErrors.error("response_invalid");
         }
+    }
+
+    private static ObjectNode answerObject(String text) {
+        String content = text.strip();
+        if (content.startsWith("```json\n") && content.endsWith("\n```")) {
+            content = content.substring(8, content.length() - 4);
+        }
+        try {
+            if (JSON.readTree(content) instanceof ObjectNode object) return object;
+        } catch (JsonProcessingException invalid) {
+            throw AiErrors.error("response_invalid");
+        }
+        throw AiErrors.error("response_invalid");
     }
 
     /** A top insertion displaces existing dashboard rows. Keep unpositioned additions in native free space. */

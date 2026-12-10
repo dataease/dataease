@@ -816,6 +816,58 @@ public class AiConversationManage implements AiToolConversationFeature {
             return execution(run, state.single);
         } catch (RuntimeException failure) { state.executing.set(false); throw failure; }
     }
+    private void delegateLayout(Run run, AiRuntimeManage.Streaming stream, AiVisualizationScene.CreationLayout layout) {
+        var options = new OpenAiChatOptions();
+        options.setResponseFormat(ResponseFormat.builder().type(ResponseFormat.Type.JSON_OBJECT).build());
+        var prompt = new Prompt(List.of(new SystemMessage(layout.instruction()), new UserMessage(layout.input())), options);
+        var buffer = new StringBuilder();
+        Runnable accept = () -> {
+            synchronized (run.state) {
+                if (!"RUNNING".equals(run.status)) return;
+                try {
+                    Result arranged = layout.merge().apply(buffer.toString());
+                    complete(run, AnswerSource.MODEL_TEXT, null, arranged);
+                } catch (AiConversationScene.InvalidAnswer invalid) {
+                    finishLayoutFailure(run, layout, invalid);
+                }
+            }
+        };
+        try {
+            // Leave time to deliver the already validated content if the optional layout stage times out.
+            stream.delegate(prompt, stream.deadline() - 2000, () -> progress(run), delta -> {
+                if (buffer.length() + delta.length() > 65536) throw AiErrors.error("response_invalid");
+                buffer.append(delta);
+            }, accept, failure -> finishLayoutFailure(run, layout, failure));
+        } catch (RuntimeException failure) {
+            finishLayoutFailure(run, layout, failure);
+        }
+    }
+
+    private void finishLayoutFailure(Run run, AiVisualizationScene.CreationLayout layout, Throwable failure) {
+        synchronized (run.state) {
+            if (!"RUNNING".equals(run.status)) return;
+            String code = failure instanceof AiConversationScene.InvalidAnswer ? "response_invalid"
+                    : failure instanceof AiErrors.Failure known ? known.safeCode() : null;
+            if (code == null || !Set.of("response_invalid", "timeout", "input_limit", "output_limit", "step_limit", "concurrency",
+                    "connection_failed", "provider_rate_limit", "provider_unavailable", "upstream_failed", "unsupported").contains(code)) {
+                fail(run, failure);
+                return;
+            }
+            try {
+                progress(run);
+                authorized(run.state, () -> { run.stream.verifyDelivery(); return null; });
+                var fallback = layout.fallback().get();
+                var recovery = run.stream.recovery();
+                recovery.execute("TOOL", run.stream.deadline(), () -> progress(run), () -> true, () ->
+                        recovery.tool(UUID.randomUUID().toString(), "use_default_creation_layout", Map.of("reason", code),
+                                () -> AiToolProtocol.result(Map.of("status", "FALLBACK", "layout", fallback.mode()))));
+                complete(run, AnswerSource.MODEL_TEXT, null, fallback.result());
+            } catch (RuntimeException denied) {
+                fail(run, denied);
+            }
+        }
+    }
+
     private void discardText(Run old, boolean keepToolEvents) {
         old.question = null;
         old.text = new StringBuilder();
@@ -1065,6 +1117,11 @@ public class AiConversationManage implements AiToolConversationFeature {
     private enum AnswerSource { MODEL_TEXT, TOOL_RESULT, REQUEST_LIMIT, DRAFT_SELECTION }
     private void complete(Run run) { complete(run, AnswerSource.MODEL_TEXT, null); }
     private void complete(Run run, AnswerSource source, String finalText) {
+        complete(run, source, finalText, null);
+    }
+
+    /** Resume the same execution with the validated draft; application and replay use this exact result. */
+    private void complete(Run run, AnswerSource source, String finalText, Result prepared) {
         synchronized (run.state) {
             if (!"RUNNING".equals(run.status)) return;
             try {
@@ -1077,7 +1134,18 @@ public class AiConversationManage implements AiToolConversationFeature {
                 // Visualization result decoding can resolve permission-scoped native resources (e.g. a named material).
                 // The worker has no Servlet identity. Resolve those inputs under the same owner as delivery and apply.
                 Supplier<Result> decode = () -> scene.result(run.state.context, modelAnswer, run.resultTools, target.editorId(), target.draftVersion());
-                var result = scene instanceof AiVisualizationScene ? authorized(run.state, decode) : decode.get();
+                Result result = prepared;
+                if (result == null) {
+                    result = scene instanceof AiVisualizationScene ? authorized(run.state, decode) : decode.get();
+                    if (source == AnswerSource.MODEL_TEXT && scene instanceof AiVisualizationScene visual
+                            && run.stream instanceof AiRuntimeManage.Streaming streaming) {
+                        var layout = visual.creationLayout(run.state.context, run.task.request.text(), modelAnswer, result);
+                        if (layout != null) {
+                            delegateLayout(run, streaming, layout);
+                            return;
+                        }
+                    }
+                }
                 String answer = modelAnswer;
                 var confirmed = run.suggestions.get(result.asCandidate(null, ""));
                 if (run.controlledOutput) {

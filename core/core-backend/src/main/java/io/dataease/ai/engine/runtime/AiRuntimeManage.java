@@ -194,7 +194,8 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         private final CoreAiSetting settings;
         private Runnable verify;
         private final Runnable delivery;
-        private final AiTransport.Stream stream;
+        private AiTransport.Stream stream;
+        private boolean delegated, closed;
         private final ModelSnapshot model;
         private final AiRecovery recovery;
         private Streaming(Context context, Prompt prompt, AiConfigurationManage.Connection connection, CoreAiSetting settings, Runnable verify, Runnable delivery, ModelSnapshot model) {
@@ -214,7 +215,29 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             try { stream.start(connection, settings, prompt, context.deadline(), verify, progress, delta, completed, failed, recovery); }
             finally { connection = null; prompt = null; verify = null; }
         }
+        /** Run one server-authored follow-up under the accepted model, identity, audit and request budget. */
+        public synchronized void delegate(Prompt input, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
+                                          Runnable completed, java.util.function.Consumer<Throwable> failed) {
+            if (closed || delegated || context.background() || context.snapshot() == null) throw AiErrors.error("cancelled");
+            delegated = true;
+            progress.run();
+            recovery.usage().requireRemaining();
+            var accepted = resolve(context, settings);
+            Prompt child = AiPromptPolicy.constrain(input, accepted.getModelIdentifier(), settings.getMaxOutputTokens(),
+                    settings.getMaxInputChars(), json, accepted.getOutputTokenParameter());
+            var original = context.scope();
+            var scope = new AiDataScope(original.reference(), original.permissionVersion(), AiPromptFingerprint.of(child), false, null);
+            Context childContext = new Context(context.executionId(), context.feature(), context.actorId(), context.organizationId(), false,
+                    Math.min(context.deadline(), deadline), null, context.proxyBinding(), null, null, scope,
+                    context.deployment(), context.usageRevision(), context.snapshot());
+            Runnable recheck = () -> { resolve(childContext, settings); inspect(childContext, child); };
+            var childConnection = new AiConfigurationManage.Connection(accepted.getId(), accepted.getConfigRevision(), accepted.getProvider(),
+                    accepted.getBaseUrl(), secrets.decrypt(accepted.getKeyEnvelope(), accepted.getId()), accepted.getModelIdentifier());
+            stream = transport.stream(false, true);
+            stream.start(childConnection, settings, child, childContext.deadline(), recheck, progress, delta, completed, failed, recovery);
+        }
         @Override public synchronized void close() {
+            closed = true;
             stream.close();
             // A background attempt owns its audit outcome, even when transport closes before commit.
             if (!context.background()) finishAudit("CANCELLED");

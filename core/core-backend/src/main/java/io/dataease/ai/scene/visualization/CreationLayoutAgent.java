@@ -1,0 +1,368 @@
+package io.dataease.ai.scene.visualization;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
+import io.dataease.ai.support.AiPromptResources;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.Chart;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.CreationSlot;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.Plan;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.Query;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+/** Geometry-only delegation for a reviewed plan from the native creation wizard. */
+final class CreationLayoutAgent {
+    private static final String INSTRUCTION = AiPromptResources.read("creation-layout-agent.md");
+    private static final String RECOVER_ROWS = AiPromptResources.read("creation-layout-agent-recover-rows.md");
+    private static final ObjectMapper JSON = new ObjectMapper()
+            .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+    // The wizard uses the native default canvas and the row sizing rules in creationLayout.ts.
+    private static final int WIDTH = 1920;
+    private static final int HEIGHT = 1080;
+    private static final int COLUMNS = 72;
+    private static final int SCREEN_GAP = 16;
+    private static final int INDICATOR_WIDTH = 240;
+    private static final int CHART_WIDTH = 400;
+    private static final int INDICATOR_HEIGHT = 145;
+    private static final int CHART_HEIGHT = 260;
+    private static final int QUERY_HEIGHT = 100;
+    private static final int QUERIES_PER_LINE = 4;
+
+    private CreationLayoutAgent() { }
+
+    static boolean eligible(Plan plan) {
+        return plan != null && plan.charts() != null && !plan.charts().isEmpty()
+                && (plan.questions() == null || plan.questions().isEmpty())
+                && plan.charts().stream().allMatch(c -> c.questions() == null || c.questions().isEmpty())
+                && (plan.queries() == null || plan.queries().stream().allMatch(q -> q.targets() != null && !q.targets().isEmpty()));
+    }
+
+    static Map<String, Object> context(String canvasType, Plan plan) {
+        boolean dashboard = dashboard(canvasType);
+        var canvas = new LinkedHashMap<String, Object>();
+        canvas.put("type", canvasType);
+        canvas.put("widthPx", WIDTH);
+        canvas.put("heightPx", HEIGHT);
+        canvas.put("verticalScroll", dashboard);
+        if (dashboard) canvas.put("gridColumns", COLUMNS);
+        canvas.put("gapPx", dashboard ? 0 : SCREEN_GAP);
+        canvas.put("minWidthPx", Map.of("indicator", INDICATOR_WIDTH, "chart", CHART_WIDTH));
+        canvas.put("minHeightPx", Map.of("indicatorRow", INDICATOR_HEIGHT, "chartRow", CHART_HEIGHT,
+                "queryLine", QUERY_HEIGHT));
+        canvas.put("queriesPerLine", QUERIES_PER_LINE);
+
+        var directory = new LinkedHashMap<String, Object>();
+        directory.put("canvas", canvas);
+        directory.put("pageTitle", plan.name());
+        directory.put("layoutPreference", plan.layout());
+        directory.put("charts", plan.charts().stream()
+                .map(c -> Map.of("key", c.key(), "title", c.title(), "type", c.type())).toList());
+        directory.put("queryTitles", plan.queries() == null ? List.of() : plan.queries().stream().map(Query::title).toList());
+        return directory;
+    }
+
+    // Only retain placements tied to the author's exact text and this authorized chart directory.
+    static JsonNode requirements(JsonNode hints, String userText, Plan plan) {
+        var accepted = JSON.createArrayNode();
+        if (hints == null || !hints.isArray() || hints.size() > 65 || userText == null || !eligible(plan)) return accepted;
+        var keys = new HashSet<String>();
+        plan.charts().forEach(chart -> keys.add(chart.key()));
+        if (plan.queries() != null && !plan.queries().isEmpty()) keys.add("$query");
+        var byKey = new LinkedHashMap<String, JsonNode>();
+        var conflicts = new HashSet<String>();
+        for (var hint : hints) {
+            String key = hint.path("key").textValue();
+            String quote = hint.path("quote").textValue();
+            var value = hint.path("position");
+            if (!keys.contains(key) || quote == null || quote.isBlank() || quote.length() > 1000 || !userText.contains(quote)
+                    || hint.size() != (hint.has("equalWidth") ? 4 : 3)
+                    || hint.has("equalWidth") && !hint.get("equalWidth").isBoolean()
+                    || !("last".equals(value.textValue()) || value.isIntegralNumber() && value.canConvertToInt()
+                    && value.intValue() >= 1 && value.intValue() <= keys.size())) continue;
+            var prior = byKey.putIfAbsent(key, hint);
+            if (prior != null && !prior.get("position").equals(value)) conflicts.add(key);
+        }
+        // A filter occupies a whole row. Contradictory claims have no actionable shared placement.
+        var filter = byKey.get("$query");
+        if (filter != null && !conflicts.contains("$query")) {
+            for (var entry : byKey.entrySet()) {
+                if (!"$query".equals(entry.getKey()) && !conflicts.contains(entry.getKey())
+                        && filter.get("position").equals(entry.getValue().get("position"))) {
+                    conflicts.add(entry.getKey());
+                    conflicts.add("$query");
+                }
+            }
+        }
+        byKey.forEach((key, hint) -> { if (!conflicts.contains(key)) accepted.add(hint.deepCopy()); });
+        return accepted;
+    }
+
+    static String instruction(JsonNode authorRows) {
+        return authorRows == null || authorRows.isEmpty() ? INSTRUCTION + "\n\n" + RECOVER_ROWS : INSTRUCTION;
+    }
+
+    static Plan merge(String canvasType, Plan original, String answer, JsonNode authorRows, String userText) {
+        boolean dashboard = dashboard(canvasType);
+        require(eligible(original), "仅能编排已确认绑定的创建方案。");
+        JsonNode layout;
+        try {
+            layout = answer == null ? null : JSON.readTree(answer);
+        } catch (JsonProcessingException invalid) {
+            throw new InvalidAnswer("只返回一个合法的布局 JSON 对象。");
+        }
+        require(layout != null && layout.isObject() && layout.path("slots").isArray()
+                        && layout.size() == 1 + (layout.has("queryRow") ? 1 : 0) + (layout.has("fixedRows") ? 1 : 0)
+                        + (layout.has("authorRows") ? 1 : 0),
+                "布局只接受 slots、queryRow 和有原文依据的 authorRows。");
+        var slots = layout.get("slots");
+        require(slots.size() == original.charts().size(), "每张图表须恰好出现一次。");
+        var queries = original.queries() == null ? List.<Query>of() : original.queries();
+        Integer queryRow = queries.isEmpty() ? null : integer(layout.path("queryRow"), 0, 65);
+        require(queryRow != null || !layout.hasNonNull("queryRow"), "没有查询条件时请省略 queryRow。");
+
+        var remaining = new HashMap<String, Chart>();
+        original.charts().forEach(c -> remaining.put(c.key(), c));
+        var rows = new TreeMap<Integer, List<Chart>>();
+        for (var slot : slots) {
+            require(slot.isObject() && slot.size() == 3 && slot.path("key").isTextual(), "每项只接受 key、row 和 weight。");
+            var chart = remaining.remove(slot.get("key").textValue());
+            require(chart != null, "只使用本页的图表 key，每个 key 恰好一次。");
+            int row = integer(slot.path("row"), 1, 64);
+            int weight = integer(slot.path("weight"), 1, 12);
+            require(queryRow == null || queryRow != row, "请为查询栏保留独立的一行。");
+            rows.computeIfAbsent(row, unused -> new ArrayList<>()).add(position(chart, row, weight));
+        }
+        // The content stage has priority. Recover only missing evidence, under the same exact-quote checks.
+        if (authorRows == null || authorRows.isEmpty()) authorRows = requirements(layout.get("authorRows"), userText, original);
+        if (!authorRows.isEmpty()) return applyAuthorRows(original, dashboard, rows, queryRow, authorRows);
+        String capacity = capacityProblem(dashboard, rows.values(), queries.size());
+        require(capacity == null, capacity);
+        return withPositions(original, rows.values().stream().flatMap(List::stream).toList(), queryRow);
+    }
+
+    private static Plan applyAuthorRows(Plan plan, boolean dashboard, TreeMap<Integer, List<Chart>> rows, Integer queryRow,
+                                        JsonNode anchors) {
+        var byKey = new HashMap<String, Integer>();
+        var counts = new HashMap<Integer, Integer>();
+        var equalWidths = new HashSet<Integer>();
+        for (var anchor : anchors) {
+            var where = anchor.get("position");
+            int at = where.isTextual() ? -1 : where.intValue();
+            byKey.put(anchor.get("key").textValue(), at);
+            counts.merge(at, 1, Integer::sum);
+            if (anchor.path("equalWidth").asBoolean(false)) equalWidths.add(at);
+        }
+        var pinned = new HashMap<Integer, List<Chart>>();
+        var free = new ArrayList<List<Chart>>();
+        if (queryRow != null) rows.put(queryRow, List.of());
+        for (var entry : rows.entrySet()) {
+            var row = entry.getValue();
+            if (row.isEmpty()) {
+                var at = byKey.get("$query");
+                if (at == null) free.add(row);
+                else pinned.put(at, row);
+                continue;
+            }
+            // A single representative keeps its same-row peers; when the author identifies several
+            // charts, regroup exactly those keys even if the specialist placed them on different rows.
+            var claims = new HashSet<Integer>();
+            for (var chart : row) if (byKey.containsKey(chart.key())) claims.add(byKey.get(chart.key()));
+            Integer representative = claims.size() == 1 ? claims.iterator().next() : null;
+            if (representative != null && counts.get(representative) != 1) representative = null;
+            var rest = new ArrayList<Chart>();
+            for (var chart : row) {
+                Integer at = byKey.getOrDefault(chart.key(), representative);
+                if (at == null) rest.add(chart);
+                else pinned.computeIfAbsent(at, unused -> new ArrayList<>()).add(chart);
+            }
+            if (!rest.isEmpty()) free.add(rest);
+        }
+        // Physical row numbers include the query bar. A later requested row may need another
+        // unpinned row even when the specialist had put those unpinned charts side by side.
+        int lastNumber = pinned.keySet().stream().mapToInt(Integer::intValue).max().orElse(1);
+        while (free.size() + pinned.size() < lastNumber) {
+            int largest = -1;
+            for (int i = 0; i < free.size(); i++)
+                if (free.get(i).size() > 1 && (largest < 0 || free.get(i).size() > free.get(largest).size())) largest = i;
+            require(largest >= 0, "指定行位超出可用布局。");
+            var row = free.get(largest);
+            free.add(largest + 1, List.of(row.removeLast()));
+        }
+        int total = free.size() + pinned.size();
+        boolean equalLast = equalWidths.contains(-1);
+        if (pinned.containsKey(-1)) {
+            require(!pinned.containsKey(total), "末行与另一条指定行位冲突。");
+            pinned.put(total, pinned.remove(-1));
+            if (equalLast) equalWidths.add(total);
+        }
+        var next = free.iterator();
+        var ordered = new ArrayList<List<Chart>>(total);
+        for (int at = 1; at <= total; at++) ordered.add(pinned.containsKey(at) ? pinned.get(at) : next.next());
+        int queryCount = plan.queries() == null ? 0 : plan.queries().size();
+        String capacity = capacityProblem(dashboard, ordered.stream().filter(row -> !row.isEmpty()).toList(), queryCount);
+        require(capacity == null, capacity);
+        int firstLabel = total == 65 && ordered.getFirst().isEmpty() ? 0 : 1;
+        var charts = new ArrayList<Chart>();
+        Integer queryLabel = null;
+        for (int i = 0; i < total; i++) {
+            int label = firstLabel + i;
+            if (ordered.get(i).isEmpty()) { queryLabel = label; continue; }
+            require(label >= 1 && label <= 64, "指定行位超出原生图表行号范围。");
+            for (var chart : ordered.get(i)) {
+                int weight = equalWidths.contains(i + 1) || chart.slot() == null ? 1 : chart.slot().weight();
+                charts.add(position(chart, label, weight));
+            }
+        }
+        return withPositions(plan, List.copyOf(charts), queryLabel);
+    }
+
+    record Fallback(Plan plan, String mode) { }
+
+    static Fallback fallback(String canvasType, Plan original, JsonNode authorRows) {
+        var base = fallback(canvasType, original);
+        if (authorRows == null || authorRows.isEmpty() || "capacity_limit".equals(base.mode())) return base;
+        var plan = base.plan();
+        boolean dashboard = dashboard(canvasType);
+        var rows = new TreeMap<Integer, List<Chart>>();
+        if ("compact".equals(base.mode())) {
+            for (var chart : plan.charts()) rows.computeIfAbsent(chart.slot().row(), unused -> new ArrayList<>()).add(chart);
+        } else {
+            for (var row : nativeRows(plan, dashboard)) rows.put(rows.size() + 1, row);
+        }
+        try {
+            Integer query = plan.queries() == null || plan.queries().isEmpty() ? null : 0;
+            return new Fallback(applyAuthorRows(plan, dashboard, rows, query, authorRows), "author_rows");
+        } catch (InvalidAnswer cannotFit) {
+            return base;
+        }
+    }
+
+    /** Keep the native wizard layout when it fits. Repack only an overflowing fixed-size screen. */
+    static Fallback fallback(String canvasType, Plan original) {
+        if (dashboard(canvasType)) return new Fallback(original, "native");
+        int queries = original.queries() == null ? 0 : original.queries().size();
+        if (capacityProblem(false, nativeRows(original, false), queries) == null) return new Fallback(original, "native");
+
+        var indicators = new ArrayList<Chart>();
+        var analysis = new ArrayList<Chart>();
+        for (Chart chart : original.charts()) {
+            if (indicator(chart)) indicators.add(chart);
+            else analysis.add(chart);
+        }
+        int maxIndicators = (WIDTH - SCREEN_GAP) / (INDICATOR_WIDTH + SCREEN_GAP);
+        int maxAnalysis = (WIDTH - SCREEN_GAP) / (CHART_WIDTH + SCREEN_GAP);
+        int maxAnalysisRows = Math.min(analysis.size(), (HEIGHT - SCREEN_GAP) / (CHART_HEIGHT + SCREEN_GAP));
+        for (int chartRows = Math.ceilDiv(analysis.size(), maxAnalysis); chartRows <= maxAnalysisRows; chartRows++) {
+            for (int kpiRows = Math.ceilDiv(indicators.size(), maxIndicators); kpiRows >= 0; kpiRows--) {
+                int used = Math.min(kpiRows * maxIndicators, indicators.size());
+                var rows = balancedRows(indicators.subList(0, used), kpiRows);
+                for (var row : balancedRows(analysis, chartRows)) {
+                    int free = WIDTH - SCREEN_GAP - row.size() * (CHART_WIDTH + SCREEN_GAP);
+                    int end = Math.min(indicators.size(), used + free / (INDICATOR_WIDTH + SCREEN_GAP));
+                    row.addAll(indicators.subList(used, end));
+                    used = end;
+                    rows.add(row);
+                }
+                if (used == indicators.size() && capacityProblem(false, rows, queries) == null) {
+                    var positioned = new ArrayList<Chart>();
+                    for (int i = 0; i < rows.size(); i++) {
+                        for (var chart : rows.get(i)) positioned.add(position(chart, i + 1, 1));
+                    }
+                    return new Fallback(withPositions(original, List.copyOf(positioned), queries == 0 ? null : 0), "compact");
+                }
+            }
+        }
+        return new Fallback(original, "capacity_limit");
+    }
+
+    private static boolean indicator(Chart chart) {
+        return "indicator".equals(chart.type());
+    }
+
+    // Legacy unslotted screens start a new row on each group change, preserving the model's chart order.
+    private static List<List<Chart>> nativeRows(Plan plan, boolean dashboard) {
+        var rows = new ArrayList<List<Chart>>();
+        int previousLimit = 0;
+        for (Chart chart : plan.charts()) {
+            int limit = dashboard ? 2 : 3;
+            if (indicator(chart)) limit = 4;
+            else if ("trend".equals(plan.layout()) && "line".equals(chart.type())) limit = 1;
+            if (limit != previousLimit || rows.getLast().size() == limit) rows.add(new ArrayList<>());
+            rows.getLast().add(chart);
+            previousLimit = limit;
+        }
+        return rows;
+    }
+
+    private static List<List<Chart>> balancedRows(List<Chart> items, int rowCount) {
+        var rows = new ArrayList<List<Chart>>(rowCount);
+        int from = 0;
+        for (int remaining = rowCount; remaining > 0; remaining--) {
+            int end = from + Math.ceilDiv(items.size() - from, remaining);
+            rows.add(new ArrayList<>(items.subList(from, end)));
+            from = end;
+        }
+        return rows;
+    }
+
+    private static Chart position(Chart chart, int row, int weight) {
+        return new Chart(chart.key(), chart.title(), chart.type(), chart.datasetId(), chart.dimensions(), chart.metrics(),
+                chart.filters(), chart.basis(), chart.questions(), new CreationSlot(row, weight));
+    }
+
+    private static Plan withPositions(Plan original, List<Chart> ordered, Integer queryRow) {
+        var positionedQueries = original.queries() == null ? List.<Query>of() : original.queries().stream()
+                .map(q -> new Query(q.key(), q.title(), q.datasetId(), q.fieldId(), q.control(), q.targets(), q.defaults(), queryRow))
+                .toList();
+        return new Plan(original.name(), original.layout(), original.theme(), ordered, positionedQueries,
+                original.questions(), original.advice(), original.fontSize(), original.placements(), original.changes(),
+                original.contextReads(), original.filterChoices(), original.deletionMovableIds(), original.route(),
+                original.readingSuggestions(), original.checkFocus(), original.layoutSuggestions(),
+                original.verifiedGridCandidateIds(), original.verifiedLayoutComponentIds());
+    }
+
+    private static String capacityProblem(boolean dashboard, Collection<List<Chart>> rows, int queryCount) {
+        int gap = dashboard ? 0 : SCREEN_GAP;
+        int rowCount = rows.size() + (queryCount > 0 ? 1 : 0);
+        int requiredHeight = (rowCount + 1) * gap + Math.ceilDiv(queryCount, QUERIES_PER_LINE) * QUERY_HEIGHT;
+        for (var row : rows) {
+            int requiredWidth = gap * (row.size() + 1);
+            boolean onlyIndicators = true;
+            for (var chart : row) {
+                boolean indicator = indicator(chart);
+                onlyIndicators &= indicator;
+                int width = indicator ? INDICATOR_WIDTH : CHART_WIDTH;
+                requiredWidth += dashboard ? Math.ceilDiv(width * COLUMNS, WIDTH) : width;
+            }
+            if (requiredWidth > (dashboard ? COLUMNS : WIDTH)) return "同行图表超过可读宽度，请调整分行。";
+            requiredHeight += onlyIndicators ? INDICATOR_HEIGHT : CHART_HEIGHT;
+        }
+        return dashboard || requiredHeight <= HEIGHT ? null : "各行的最小高度与间距已超过一屏，请调整分行。";
+    }
+
+    private static int integer(JsonNode value, int min, int max) {
+        require(value.isIntegralNumber() && value.canConvertToInt() && value.intValue() >= min && value.intValue() <= max,
+                "行号和宽度权重必须是协议范围内的整数。");
+        return value.intValue();
+    }
+
+    private static boolean dashboard(String canvasType) {
+        require("dashboard".equals(canvasType) || "dataV".equals(canvasType), "无法识别新建画布类型。");
+        return "dashboard".equals(canvasType);
+    }
+
+    private static void require(boolean valid, String reason) {
+        if (!valid) throw new InvalidAnswer(reason);
+    }
+}

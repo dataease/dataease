@@ -1,0 +1,1 @@
+整页方案的查询配置示例为 {"key":"q1","title":"...","datasetId":"D1","fieldId":"D1F1","control":"multiple","targets":["c1"],"defaults":[]}。control 取 date-range、multiple、single 或 text。日期控件用 date-range，且仅限日期字段。文本和地理字段可选 text、multiple 或 single；数值字段可选 multiple 或 single。布尔、URL、已聚合和系统计数字段不能作为该协议的查询控件。targets 填实际存在的同数据集图表 key，说明被排除的图表，不自动跨数据集匹配。作者未提供默认值时 defaults 留空；日期范围用升序 ISO 日期。不返回样例行。
