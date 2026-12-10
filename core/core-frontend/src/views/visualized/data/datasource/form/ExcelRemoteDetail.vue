@@ -577,6 +577,7 @@ const loadData = () => {
       request.passwd = Base64.encode(request.passwd)
       request.copySourceId = form.value.copySourceId
       request.datasourceId = form.value.id || 0
+      request.pid = form.value.pid || 0
       request.editType = form.value.editType
       request.persist = true
       loading.value = true

@@ -80,7 +80,6 @@ public class MysqlEngineProvider extends EngineProvider {
                 insetSql = insetSql + updateColumns.stream().collect(Collectors.joining(","));
             }
         }
-        System.out.println(insetSql);
         return insetSql;
     }
 

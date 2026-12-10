@@ -82,6 +82,7 @@ const originFieldItem = reactive({
 let apiItemList = reactive<ApiConfiguration[]>([])
 let paramsList = reactive<ApiConfiguration[]>([])
 let credentialSourceId: string | number | undefined
+let credentialPid: string | number | undefined
 let fields = reactive<Field[]>([])
 
 let apiItem = reactive<ApiItem>({
@@ -215,6 +216,7 @@ const initApiItem = (
   }
 
   credentialSourceId = from.copy ? undefined : from.id
+  credentialPid = from.pid
   copyItem.value = val.copy
   copyDs.value = from.copy
   dsType.value = from.type
@@ -268,6 +270,7 @@ const showApiData = () => {
       checkApiItem(
         {
           datasourceId: credentialSourceId,
+          pid: credentialPid,
           dsType: dsType.value,
           data: data,
           type: 'apiStructure',
@@ -463,6 +466,7 @@ const stepNext = () => {
   formLoading.value = true
   const payload = {
     datasourceId: credentialSourceId,
+    pid: credentialPid,
     dsType: dsType.value,
     data: Base64.encode(JSON.stringify(apiItem)),
     paramsList: params
@@ -515,6 +519,7 @@ const validateItem = () => {
   formLoading.value = true
   const payload = {
     datasourceId: credentialSourceId,
+    pid: credentialPid,
     dsType: dsType.value,
     data: Base64.encode(JSON.stringify(apiItem)),
     paramsList: params
