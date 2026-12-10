@@ -2,9 +2,17 @@ package io.dataease.config;
 
 import org.hibernate.boot.model.naming.Identifier;
 import org.hibernate.dialect.PostgreSQLDialect;
+import org.hibernate.dialect.PostgreSQLSqlAstTranslator;
 import org.hibernate.dialect.pagination.LimitHandler;
 import org.hibernate.dialect.pagination.LimitOffsetLimitHandler;
+import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.query.sqm.FetchClauseType;
+import org.hibernate.sql.ast.SqlAstTranslator;
+import org.hibernate.sql.ast.SqlAstTranslatorFactory;
+import org.hibernate.sql.ast.spi.StandardSqlAstTranslatorFactory;
+import org.hibernate.sql.ast.tree.Statement;
+import org.hibernate.sql.ast.tree.predicate.LikePredicate;
+import org.hibernate.sql.exec.spi.JdbcOperation;
 import org.hibernate.tool.schema.extract.internal.ColumnInformationImpl;
 import org.hibernate.tool.schema.extract.spi.ColumnInformation;
 import org.hibernate.tool.schema.internal.TableMigrator;
@@ -37,6 +45,33 @@ public class GBase8cDialect extends PostgreSQLDialect {
     public static class OracleMode extends GBase8cDialect {
 
         private static final int CHAR_LENGTH_FLAG = 1 << 30;
+
+        @Override
+        public SqlAstTranslatorFactory getSqlAstTranslatorFactory() {
+            return new StandardSqlAstTranslatorFactory() {
+                @Override
+                protected <T extends JdbcOperation> SqlAstTranslator<T> buildTranslator(
+                        SessionFactoryImplementor factory, Statement statement) {
+                    return new PostgreSQLSqlAstTranslator<>(factory, statement) {
+                        @Override
+                        public void visitLikePredicate(LikePredicate predicate) {
+                            if (predicate.getEscapeCharacter() != null) {
+                                super.visitLikePredicate(predicate);
+                                return;
+                            }
+                            // A 模式将 ESCAPE '' 解释为 ESCAPE NULL；将 ! 加倍，保留模式中原有的字面字符。
+                            predicate.getMatchExpression().accept(this);
+                            if (predicate.isNegated()) {
+                                appendSql(" not");
+                            }
+                            appendSql(predicate.isCaseSensitive() ? " like replace(" : " ilike replace(");
+                            predicate.getPattern().accept(this);
+                            appendSql(", '!', '!!') escape '!'");
+                        }
+                    };
+                }
+            };
+        }
 
         @Override
         protected String columnType(int sqlTypeCode) {

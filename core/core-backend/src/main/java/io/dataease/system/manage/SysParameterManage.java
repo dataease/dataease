@@ -299,9 +299,16 @@ public class SysParameterManage {
         return coreSysSettingRepository.findAll(spec);
     }
 
-    @XpackInteract(value = "perSetting")
-    public List<SettingItemVO> convert(List<CoreSysSetting> sysSettings) {
-        return sysSettings.stream().sorted(Comparator.comparing(CoreSysSetting::getSort)).map(item -> BeanUtils.copyBean(new SettingItemVO(), item)).toList();
+    public List<SettingItemVO> coreBasicSettings() {
+        return groupList("basic.").stream().map(item -> BeanUtils.copyBean(new SettingItemVO(), item))
+                .collect(Collectors.toCollection(ArrayList::new));
+    }
+
+    @XpackInteract(value = "perSetting", before = true)
+    public List<SettingItemVO> convert(List<SettingItemVO> settings) {
+        return settings.stream()
+                .sorted(Comparator.comparing(SettingItemVO::getSort, Comparator.nullsLast(Integer::compareTo)))
+                .toList();
     }
 
     @XpackInteract(value = "perSetting", replace = true)

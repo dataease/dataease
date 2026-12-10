@@ -50,9 +50,7 @@ public class SysParameterServer implements SysParameterApi {
 
     @Override
     public List<SettingItemVO> queryBasicSetting() {
-        String key = "basic.";
-        List<CoreSysSetting> coreSysSettings = sysParameterManage.groupList(key);
-        return sysParameterManage.convert(coreSysSettings);
+        return sysParameterManage.convert(sysParameterManage.coreBasicSettings());
     }
 
     @Override
