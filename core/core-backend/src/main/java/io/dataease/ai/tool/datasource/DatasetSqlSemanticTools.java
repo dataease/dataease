@@ -9,10 +9,12 @@ import org.springframework.stereotype.Component;
 
 import java.util.*;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /** Search the local registration before inspecting a selected table's current physical structure. */
 @Component
 public class DatasetSqlSemanticTools {
+    private static final int SEARCH_LIMIT = 6;
     private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
     private static final String TABLE_NOT_FOUND = AiToolProtocol.result(Map.of(
             "status", "NO_MATCH", "code", "table_not_found", "nextTool", "search_physical_tables"));
@@ -82,7 +84,11 @@ public class DatasetSqlSemanticTools {
                 registration != null ? registration.grain() : null, fields);
     }
 
-    private record Match(String table, List<String> matchedTerms, boolean exact) {}
+    private record Match(String table, List<String> matchedTerms, boolean exact) {
+        boolean nameContains(String term) {
+            return table.toLowerCase(Locale.ROOT).replace('_', ' ').contains(term.toLowerCase(Locale.ROOT).replace('_', ' '));
+        }
+    }
 
     public AiTool<AiDatasourceTools.Scope> search() {
         var definition = AiTool.readOnly("tools/dataset-sql.md", "search_registered_tables", "terms");
@@ -97,7 +103,7 @@ public class DatasetSqlSemanticTools {
                 active.run();
                 if (!table.active() || !table.available()) continue;
                 var labels = new ArrayList<String>();
-                Collections.addAll(labels, table.tableName(), table.physicalLabel());
+                Collections.addAll(labels, table.tableName(), table.tableName().replace('_', ' '), table.physicalLabel());
                 Collections.addAll(labels, table.description(), table.grain());
                 for (var field : fields.getOrDefault(table.tableName(), List.of())) {
                     Collections.addAll(labels, field.fieldName(), field.physicalComment());
@@ -111,8 +117,20 @@ public class DatasetSqlSemanticTools {
             matches.sort(Comparator.comparing(Match::exact).reversed()
                     .thenComparing(Comparator.comparingInt((Match m) -> m.matchedTerms().size()).reversed())
                     .thenComparing(Match::table));
+            var selected = candidates(matches, terms);
             metadata.authorize(scope);
-            return AiToolProtocol.result(Map.of("tables", matches.stream().limit(6).toList(), "more", matches.size() > 6));
+            String result = AiToolProtocol.result(Map.of("tables", selected, "more", matches.size() > selected.size()));
+            selected.forEach(match -> scope.recordCandidate(match.table()));
+            return result;
         });
+    }
+
+    private static List<Match> candidates(List<Match> ranked, List<String> terms) {
+        if (ranked.size() <= SEARCH_LIMIT) return ranked;
+        // A common field can match every spelling. Reserve a table-name hit for each clue when possible.
+        var leaders = terms.stream().flatMap(term -> ranked.stream()
+                .filter(match -> match.matchedTerms().contains(term))
+                .min(Comparator.comparing(match -> !match.nameContains(term))).stream());
+        return Stream.concat(leaders, ranked.stream()).distinct().limit(SEARCH_LIMIT).toList();
     }
 }

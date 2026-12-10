@@ -69,6 +69,9 @@ public class AiDatasourceTools {
         public boolean isCross() { return isCross; }
         @Nullable public DatasourceExecutionVersion executionVersion() { return executionVersion; }
 
+        void recordCandidate(String table) { turnCatalog.candidates.add(table); }
+        public boolean isCandidate(String table) { return turnCatalog.candidates.contains(table); }
+
         /** A physical object only enters proposal scope after an authorized, current-turn field read. */
         public void recordChecked(TableFields physical, boolean full, List<String> requested) {
             var previous = turnCatalog.checked.get(physical.table());
@@ -106,6 +109,7 @@ public class AiDatasourceTools {
 
     private static final class TurnCatalog {
         private PhysicalTableCatalog directory;
+        private final Set<String> candidates = new HashSet<>();
         private final Map<String, TableFields> fields = new HashMap<>();
         private final Map<String, CheckedTable> checked = new HashMap<>();
         private final Map<String, Set<String>> ambiguousFields = new HashMap<>();

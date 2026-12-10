@@ -51,10 +51,7 @@ final class DatasetSqlAuthorOutput {
                 tableNames(data.path("candidates"), visible);
                 if ("table_outside_task".equals(data.path("code").asText())) visible.put("code", "table_outside_task");
             }
-            case "search_registered_tables" -> {
-                tableNames(data.path("tables"), visible);
-                if ("table_outside_task".equals(data.path("code").asText())) visible.put("code", "table_outside_task");
-            }
+            case "search_registered_tables" -> tableNames(data.path("tables"), visible);
             case "read_relations" -> choice(data, visible, "status", RELATION_STATES);
             case "read_sql_guide" -> {
                 String topic = data.path("topic").asText();
