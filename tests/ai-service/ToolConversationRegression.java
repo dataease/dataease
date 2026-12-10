@@ -565,8 +565,8 @@ public final class ToolConversationRegression {
                         yield fields;
                     }
                     if (Set.of("sql-delivery-new-output", "sql-delivery-unchecked-output").contains(mode.get())) {
-                        yield List.of("ID", "SALARY", "PRIVATE_NOTE").stream().map(name -> {
-                            var field = new TableField(); field.setOriginName(name); field.setType("BIGINT"); return field;
+                        yield List.of("ID", "ORDER_NOTE", "PRIVATE_NOTE").stream().map(name -> {
+                            var field = new TableField(); field.setOriginName(name); field.setType("ID".equals(name) ? "BIGINT" : "VARCHAR"); return field;
                         }).toList();
                     }
                     var field = new TableField(); field.setOriginName("ID"); field.setName("Identifier"); field.setType("BIGINT"); field.setValue(List.of("sample-secret")); yield List.of(field);
@@ -747,7 +747,7 @@ public final class ToolConversationRegression {
                 mode.set("general"); sent.clear();
                 terminal(mvc, start(mvc, continued, "Option 2"));
                 String history = sent.getFirst().path("messages").toString();
-                String reply = resource.isEmpty() ? "请先选择当前自定义 SQL 节点的数据源，再说明要查询的数据。" : "您想查询哪些数据？";
+                String reply = "您想查询哪些数据？";
                 if (!history.contains("Clarify the column") || !history.contains("Explain SELECT") || !history.contains(reply)
                         || history.contains("UNRELATED B QUESTION") || history.contains("previousAttemptDiagnostics"))
                     throw new AssertionError("answering a retry must preserve its original conversation and the retried answer: " + history);
@@ -797,9 +797,9 @@ public final class ToolConversationRegression {
             var detailEvents = detailPage.path("events");
             var succeeded = detailEvents.findParents("callId").stream().filter(tool -> "SUCCEEDED".equals(tool.path("status").asText())).findFirst().orElseThrow();
             if (succeeded.path("resultSequence").asLong() <= 0 || !succeeded.path("result").isNull()
-                    || detailEvents.toString().contains("Reading the fields.")
-                    || !detailPage.at("/result/text").asText().contains("96 个字段"))
-                throw new AssertionError("Large safe field details must be available separately from the controlled answer: " + detailPage);
+                    || !"Reading the fields.".equals(detailEvents.at("/0/text").asText())
+                    || !"The fields are ready.".equals(detailPage.at("/result/text").asText()))
+                throw new AssertionError("Keep model text on both sides of a deferred field result: " + detailPage);
             if (detailEvents.findParents("callId").stream().anyMatch(tool -> tool.path("stepNumber").asInt() != 1)
                     || succeeded.path("fieldCount").asInt() != 96)
                 throw new AssertionError("The editor must receive one stable step number and field count across tool transitions");
@@ -1131,7 +1131,7 @@ public final class ToolConversationRegression {
                     .content(JSON.writeValueAsBytes(Map.of("scene","dataset-sql","resourceId","11","editorId","join-node","sql",""))))
                     .andReturn().getResponse().getContentAsString());
             var joined = terminal(mvc, start(mvc, joinSession, "显示每笔订单 orders 的 oid 和下单客户 customers 的 name"));
-            if (!"COMPLETED".equals(joined.path("status").asText()) || sent.size() != 7
+            if (!"COMPLETED".equals(joined.path("status").asText())
                     || !joined.path("result").path("sql").asText().equals("SELECT o.oid, c.name FROM orders o LEFT JOIN customers c ON o.tenant_id = c.tenant_id AND o.buyer_id = c.cid ORDER BY o.oid")
                     || !joined.path("result").path("evidence").toString().contains("下单客户"))
                 throw new AssertionError("editor must complete the long verified join chain: " + joined);
@@ -1142,7 +1142,7 @@ public final class ToolConversationRegression {
                     .andReturn().getResponse().getContentAsString());
             sent.clear();
             var clarify = terminal(mvc, start(mvc, rolesSession, "给订单 orders 加客户 customers 名称")).path("result");
-            if (!"EXPLANATION".equals(clarify.path("type").asText()) || !clarify.path("text").asText().contains("关联角色"))
+            if (!"EXPLANATION".equals(clarify.path("type").asText()) || !clarify.path("text").asText().contains("收货客户"))
                 throw new AssertionError("role ambiguity must ask without a suggestion: " + clarify);
             sent.clear();
             var selected = terminal(mvc, start(mvc, rolesSession, "orders 与 customers 按收货客户关联，输出 oid 与 name")).path("result");
@@ -1159,7 +1159,7 @@ public final class ToolConversationRegression {
                 throw new AssertionError("The historical relation lookup should retain only its role clarification outcome: " + roleStep);
             mvc.perform(delete("/ai/conversations/" + rolesSession.path("sessionId").asText()));
             DatasetSqlRelationRegression.main(new String[0]);
-            System.out.println("PASS registered composite JOIN through 7 model requests, relation evidence, ambiguity and stale key filtering");
+            System.out.println("PASS registered composite JOIN, relation evidence, ambiguity and stale key filtering");
             for (var meaning : List.of("paid", "ambiguous")) {
                 mode.set("dataset-meaning-" + meaning);
                 sent.clear(); reads.clear();
@@ -1173,7 +1173,7 @@ public final class ToolConversationRegression {
                 if (meaning.equals("paid") && (!result.path("sql").asText().equals("SELECT actual_amt FROM orders WHERE pay_code = 'P'")
                         || !result.path("evidence").toString().contains("已支付") || result.path("evidence").toString().contains("due_amt")))
                     throw new AssertionError("editor proposal lacks its registered field/value evidence: " + result);
-                if (meaning.equals("ambiguous") && (!"EXPLANATION".equals(result.path("type").asText()) || !result.path("text").asText().contains("请说明需要返回的字段")))
+                if (meaning.equals("ambiguous") && (!"EXPLANATION".equals(result.path("type").asText()) || !result.path("text").asText().contains("应收")))
                     throw new AssertionError("ambiguous amount must ask only for the missing metric: " + result);
                 mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
             }

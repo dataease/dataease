@@ -173,7 +173,6 @@ public class AiConversationManage implements AiToolConversationFeature {
     private static final int INLINE_TOOL_RESULT_BYTES = 2048;
     private static final long LEASE_MILLIS = 15000;
     private static final long EDITOR_GRACE_MILLIS = 30000;
-    private record ConfirmedSuggestion(String id, int modelRequest) {}
     private static final class Run {
         final State state;
         final Task task;
@@ -187,13 +186,12 @@ public class AiConversationManage implements AiToolConversationFeature {
         AiAdmission.Ticket ticket;
         Runnable begin;
         boolean active() { return "RUNNING".equals(status) || "QUEUED".equals(status); }
-        boolean modelTextPresent;
         List<AiToolProtocol.Message> transcript = new ArrayList<>();
         final Set<String> toolIds = new HashSet<>(), toolRequests = new HashSet<>();
         AiConversationScene.ToolExecution tools;
         // Only successful calls contribute to the formal recommendation; raw bindings stay server-side.
         final List<Tool> resultTools = new ArrayList<>();
-        final Map<Result, ConfirmedSuggestion> suggestions = new LinkedHashMap<>();
+        final Map<Result, String> suggestions = new LinkedHashMap<>();
         final Map<Long, Tool> deferredTools = new HashMap<>();
         final Map<String, AiConversationScene.HistoricalStep> steps = new LinkedHashMap<>();
         int toolSteps;
@@ -925,7 +923,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 run.events.stream().filter(event -> event.sequence() > after).toList(), run.result, run.task.id, run.attemptId, run.attemptNumber,
                 run.sourceAttemptId, retryEligible(run), recoveryProgress(run), run.metering,
                 run.suggestions.entrySet().stream()
-                        .map(entry -> visibleSuggestion(entry.getKey(), entry.getValue().id())).toList(),
+                        .map(entry -> visibleSuggestion(entry.getKey(), entry.getValue())).toList(),
                 run.ticket.acceptedAt(), run.ticket.queueDeadline(), runningSince(run), run.ticket.deadline(), waitingQuestion(run));
     }
     private Result visibleSuggestion(Result result, String candidateId) {
@@ -966,9 +964,9 @@ public class AiConversationManage implements AiToolConversationFeature {
         }
         if (run.active()) throw AiErrors.error("invalid");
         return run.suggestions.entrySet().stream()
-                .filter(entry -> entry.getValue().id().equals(candidateId))
+                .filter(entry -> entry.getValue().equals(candidateId))
                 .findFirst()
-                .map(entry -> entry.getKey().asCandidate(entry.getValue().id(), ""))
+                .map(entry -> entry.getKey().asCandidate(entry.getValue(), ""))
                 .orElseThrow(() -> AiErrors.error("invalid"));
     }
     private AiConversationScene.Context verifySuggestionReference(State continuation, SuggestionReference reference) {
@@ -999,8 +997,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (!"RUNNING".equals(run.status)) return;
             progress(run);
             if (run.events.size() >= 20000 || run.text.length() + text.length() > 262144) throw AiErrors.error("response_invalid");
-            run.modelTextPresent |= !text.isBlank();
-            if (!run.text.isEmpty() && !run.events.isEmpty() && run.events.getLast().tool() != null) run.text.append("\n\n");
+            if (run.state.editor != null && !run.text.isEmpty() && !run.events.isEmpty() && run.events.getLast().tool() != null) run.text.append("\n\n");
             run.text.append(text);
             run.events.add(new Event(++run.sequence, "TEXT", text, null));
         }
@@ -1013,14 +1010,13 @@ public class AiConversationManage implements AiToolConversationFeature {
             try {
                 authorized(run.state, () -> { run.stream.verifyDelivery(); return null; });
                 progress(run);
-                if (source == AnswerSource.MODEL_TEXT && !run.modelTextPresent) throw AiErrors.error("response_invalid");
+                if (source == AnswerSource.MODEL_TEXT && run.text.toString().isBlank()) throw AiErrors.error("response_invalid");
                 var target = run.state.view;
                 var scene = scene(target.scene());
                 String answer = finalText != null && scene.editorConversation() ? finalText : run.text.toString();
                 var result = scene.result(run.state.context, answer, run.resultTools, target.editorId(), target.draftVersion());
                 var confirmed = run.suggestions.get(result.asCandidate(null, ""));
-                if (source == AnswerSource.REQUEST_LIMIT && (!scene.applicable(result) || scene.editorConversation()
-                        && (confirmed == null || confirmed.modelRequest() != run.stream.recovery().usage().modelRequests()))) {
+                if (source == AnswerSource.REQUEST_LIMIT && !scene.applicable(result)) {
                     terminate(run, "FAILED", "step_limit");
                     return;
                 }
@@ -1057,7 +1053,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                     run.task.historyVersion = ++run.state.historyVersion;
                 }
                 run.state.turns++;
-                run.result = confirmed == null ? result : result.asCandidate(confirmed.id(), answer);
+                run.result = confirmed == null ? result : result.asCandidate(confirmed, answer);
                 terminate(run, "COMPLETED", null);
             } catch (RuntimeException failure) { fail(run, failure); }
         }
@@ -1384,9 +1380,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                     toolsAtProposal.add(new Tool(call.id(), call.name(), "SUCCEEDED", arguments, result));
                     var candidate = scene.result(run.state.context, "", toolsAtProposal, target.editorId(), target.draftVersion());
                     if (scene.applicable(candidate)) {
-                        int modelRequest = stream.recovery().usage().modelRequests();
-                        run.suggestions.compute(candidate, (ignored, previous) -> new ConfirmedSuggestion(
-                                previous == null ? UUID.randomUUID().toString() : previous.id(), modelRequest));
+                        run.suggestions.computeIfAbsent(candidate, ignored -> UUID.randomUUID().toString());
                         recorded = true;
                         toolEvent(run, call, "SUCCEEDED", arguments, result, null);
                     }
@@ -1419,7 +1413,8 @@ public class AiConversationManage implements AiToolConversationFeature {
         synchronized (run.state) {
             if (!run.active()) return;
             String error = failure instanceof AiErrors.Failure known ? known.safeCode() : "upstream_failed";
-            if ("step_limit".equals(error) && run.stream instanceof AiRuntimeManage.ToolStreaming)
+            if ("step_limit".equals(error) && run.stream instanceof AiRuntimeManage.ToolStreaming
+                    && !scene(run.state.view.scene()).editorConversation())
                 complete(run, AnswerSource.REQUEST_LIMIT, "");
             else if (Set.of("forbidden", "scope_changed").contains(error)) invalidate(run.state);
             else terminate(run, "FAILED", error);
