@@ -727,7 +727,8 @@ public final class ToolConversationRegression {
                 opening.put("previousSessionId", second.path("sessionId").asText());
                 var unrelated = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                         .content(JSON.writeValueAsBytes(opening))).andReturn().getResponse().getContentAsString());
-                mode.set("general"); terminal(mvc, start(mvc, unrelated, "UNRELATED B QUESTION"));
+                String intervening = "以后都用英文回答。请说明怎么选列。";
+                mode.set("general"); terminal(mvc, start(mvc, unrelated, intervening));
                 mode.set("text-clarification-omitted"); sent.clear();
                 var retry = JSON.readTree(mvc.perform(post(path + "/retry").contentType(MediaType.APPLICATION_JSON)
                         .content(JSON.writeValueAsBytes(Map.of("retryKey", "retry-envelope", "expectedAttemptId", failed.path("attemptId").asText()))))
@@ -736,7 +737,7 @@ public final class ToolConversationRegression {
                 var messages = sent.getFirst().path("messages");
                 var input = JSON.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                         .readTree(messages.get(messages.size() - 1).path("content").asText());
-                if (!"Clarify the column".equals(input.path("userMessage").asText())
+                if (messages.toString().contains(intervening) || !"Clarify the column".equals(input.path("userMessage").asText())
                         || !resource.equals(input.at("/currentTarget/resourceId").asText())
                         || !input.path("previousAttemptDiagnostics").hasNonNull("reason")
                         || !input.at("/previousAttemptDiagnostics/proposal").isNull() || sent.size() != 1)
@@ -749,8 +750,9 @@ public final class ToolConversationRegression {
                 String history = sent.getFirst().path("messages").toString();
                 String reply = "您想查询哪些数据？";
                 if (!history.contains("Clarify the column") || !history.contains("Explain SELECT") || !history.contains(reply)
-                        || history.contains("UNRELATED B QUESTION") || history.contains("previousAttemptDiagnostics"))
-                    throw new AssertionError("answering a retry must preserve its original conversation and the retried answer: " + history);
+                        || !history.contains(intervening) || history.indexOf(intervening) > history.indexOf(reply)
+                        || !history.contains("retryOf") || history.contains("previousAttemptDiagnostics"))
+                    throw new AssertionError("follow-ups must include intervening turns before the retried answer: " + history);
                 mvc.perform(delete("/ai/conversations/" + unrelated.path("sessionId").asText()));
                 mvc.perform(delete("/ai/conversations/" + continued.path("sessionId").asText()));
                 mvc.perform(delete("/ai/conversations/" + second.path("sessionId").asText()));

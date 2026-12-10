@@ -7,17 +7,21 @@ import io.dataease.ai.engine.conversation.AiConversationScene.HistoricalStep;
 
 /** A session's ordered editor answers, including stopped attempts and answers with no tools. */
 final class EditorStepHistory {
-    record Answer(String executionId, Context context, List<HistoricalStep> steps) {
+    record Answer(String executionId, Context context, List<HistoricalStep> steps, EditorDialogue.Exchange dialogue) {
         Answer { steps = List.copyOf(steps); }
     }
 
     // Frozen contexts of the same editor conversation share answer order, even when the user
-    // manually retries an older execution. The dialogue prompt for a retry still uses its own branch.
+    // manually retries an older execution. Only the retry itself uses its frozen input.
     private final Map<String, Answer> executions = new LinkedHashMap<>();
 
     synchronized int record(String executionId, Context context, List<HistoricalStep> steps) {
-        executions.put(executionId, new Answer(executionId, context, steps));
+        executions.put(executionId, new Answer(executionId, context, steps, null));
         return executions.size();
+    }
+
+    synchronized void complete(String id, List<HistoricalStep> steps, EditorDialogue.Exchange dialogue) {
+        executions.put(id, new Answer(id, executions.get(id).context(), steps, dialogue));
     }
 
     synchronized List<Answer> answers() { return List.copyOf(executions.values()); }
