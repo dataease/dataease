@@ -4,6 +4,7 @@ import io.dataease.ai.audit.AiAuditManage;
 import io.dataease.ai.dao.entity.*;
 import io.dataease.ai.engine.conversation.AiConversationManage;
 import io.dataease.ai.engine.conversation.AiConversationScene;
+import io.dataease.ai.engine.runtime.AiRecovery;
 import io.dataease.ai.engine.runtime.AiRuntimeManage;
 import io.dataease.ai.engine.runtime.AiToolConversationFeature;
 import io.dataease.ai.engine.runtime.AiToolProtocol;
@@ -411,6 +412,10 @@ public class AiTaskManage implements AiToolConversationFeature {
     }
     void ended(CoreAiTaskAttempt attempt, String state, String code, String result) {
         long now = System.currentTimeMillis();
+        // Acquiring the terminal locks can outlast the execution. Use the same instant for the verdict and audit.
+        if ("COMPLETED".equals(state) && attempt.getDeadline() != null && now >= attempt.getDeadline()) {
+            state = "FAILED"; code = "execution_timeout"; result = null;
+        }
         attempt.setStatus(state); attempt.setErrorCode(code); attempt.setFinishedAt(now);
         if (result != null || attempt.getNoticeAckAt() == null) attempt.setResultJson(result);
         attempt.setDeliveryExpiresAt(now + TimeUnit.DAYS.toMillis(em.find(CoreAiSetting.class, 1L).getDeliveryRetentionDays()));
@@ -849,8 +854,7 @@ public class AiTaskManage implements AiToolConversationFeature {
         active(run); authorized(run.work.owner(), () -> { scene(run.work.input().scene()).authorize(run.work.context()); return null; });
     }
     private record RecoverySnapshot(io.dataease.api.ai.config.AiConfigDtos.Recovery policy, io.dataease.api.ai.conversation.AiConversationDtos.RecoveryProgress progress, String source, Integer maxModelRequests) { }
-    private void recoveryProgress(Run run) {
-        var progress = run.stream.recovery().progress();
+    private void recoveryProgress(Run run, AiRecovery.Progress progress) {
         String snapshot = encode(new RecoverySnapshot(run.stream.recovery().policy(), new io.dataease.api.ai.conversation.AiConversationDtos.RecoveryProgress(
                 progress.stepId(), progress.stepKind(), progress.technicalRetries(), progress.corrections(), progress.reason()), run.recoverySource, run.maxModelRequests));
         boolean saved = Boolean.TRUE.equals(tx.execute(status -> em.createQuery("update CoreAiTaskAttempt a set a.recoveryJson=:progress where a.id=:id and a.status='RUNNING' and a.fence=:fence and a.nodeId=:node")
@@ -907,7 +911,7 @@ public class AiTaskManage implements AiToolConversationFeature {
         } else stream.recovery().freeze(new io.dataease.api.ai.config.AiConfigDtos.Recovery(0, 0, 1000));
         stream.recovery().link(new io.dataease.api.ai.runtime.AiExecutionLink(work.taskId().toString(), work.attemptId().toString(), attemptIdentity.getAttemptNumber(),
                 attemptIdentity.getSourceAttemptId() == null ? null : attemptIdentity.getSourceAttemptId().toString()));
-        stream.recovery().observe(ignored -> recoveryProgress(run));
+        stream.recovery().observe(progress -> recoveryProgress(run, progress));
         bindModel(work, stream.executionId(), stream.model());
         if (stream instanceof AiRuntimeManage.ToolStreaming tools) tools.send(input, () -> progress(run), value -> append(run, value), step -> step(run, step), failure -> fail(run, failure));
         else ((AiRuntimeManage.Streaming) stream).start(() -> progress(run), value -> append(run, value), () -> complete(run, draft), failure -> fail(run, failure));
