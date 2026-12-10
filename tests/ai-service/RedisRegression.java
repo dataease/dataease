@@ -40,6 +40,8 @@ public final class RedisRegression {
             for(int i=0;i<s.getInteractiveConcurrency();i++)holders.add((i%2==0?a:b).enter(s));
             var head=b.enter(s); var next=a.enter(s);
             if(head.tryStart()||next.tryStart())throw new AssertionError("full pool must queue");
+            // A slow resource check can prevent either waiter from polling for more than one lease.
+            for (int i = 0; i < 8; i++) { Thread.sleep(2000); a.renew(); b.renew(); }
             holders.getFirst().close();
             if(next.tryStart()||!head.tryStart()||next.tryStart())throw new AssertionError("later node skipped FIFO head");
             head.close(); if(!next.tryStart())throw new AssertionError("next waiter did not start");

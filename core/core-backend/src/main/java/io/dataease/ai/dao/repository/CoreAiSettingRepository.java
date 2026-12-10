@@ -9,6 +9,6 @@ public interface CoreAiSettingRepository extends JpaRepository<CoreAiSetting, Lo
     Long currentUsageEpoch();
 
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_READ)
-    @org.springframework.data.jpa.repository.Query("select s from CoreAiSetting s where s.id=1")
-    java.util.Optional<CoreAiSetting> admissionPolicy();
+    @org.springframework.data.jpa.repository.Query("select s from CoreAiSetting s where s.id=1 and s.rowVersion=?1")
+    java.util.Optional<CoreAiSetting> admissionPolicy(Long expectedVersion);
 }
