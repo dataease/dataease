@@ -95,7 +95,7 @@
 
 ## propose_sql.namespace
 
-物理表的限定名必须匹配当前节点核对的命名空间。跨源模式由 DataEase 绑定节点的数据源，SQL 中使用该源内的表原名。
+表的限定名与当前节点不符。请在 FROM 或 JOIN 中使用 expectedTableReference 给出的完整表引用，保留其中的定界符。
 
 ## propose_sql.table_unchecked
 

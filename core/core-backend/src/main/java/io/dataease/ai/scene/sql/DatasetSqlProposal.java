@@ -18,6 +18,8 @@ import org.apache.calcite.sql.parser.SqlParseException;
 
 import java.util.*;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /** Fail closed for an editor draft whose physical lineage cannot be established from this turn's reads. */
 final class DatasetSqlProposal {
@@ -56,11 +58,15 @@ final class DatasetSqlProposal {
 
     static final class Rejected extends IllegalArgumentException {
         final String code;
+        final String expectedTableReference;
 
-        private Rejected(String code) { this.code = code; }
+        private Rejected(String code, String expectedTableReference) {
+            this.code = code;
+            this.expectedTableReference = expectedTableReference;
+        }
     }
 
-    static Rejected reject(String code) { return new Rejected(code); }
+    static Rejected reject(String code) { return new Rejected(code, null); }
 
     static Map<String, Object> rejected(String code) {
         return Map.of("status", "INVALID", "code", code,
@@ -77,7 +83,10 @@ final class DatasetSqlProposal {
             return Map.of("status", "NOT_RUN", "referencesVerified", true, "references", verifier.references,
                     "joins", DatasetSqlEvidence.joins(statement, scope::knownTable));
         } catch (Rejected failure) {
-            return rejected(failure.code);
+            var feedback = new LinkedHashMap<>(rejected(failure.code));
+            if (failure.expectedTableReference != null)
+                feedback.put("expectedTableReference", failure.expectedTableReference);
+            return feedback;
         }
     }
 
@@ -262,13 +271,13 @@ final class DatasetSqlProposal {
                 var checked = scope.checkedTable(name);
                 if (checked == null) throw reject("table_unchecked");
                 if (checked.ambiguous() || identifiers.caseAmbiguous() && checked.foldedAmbiguous()) throw reject("ambiguous");
-                var namespace = checked.namespace();
-                if (identifiers.cross() || namespace == null || namespace.isBlank()) {
-                    if (parts.size() != 1) throw reject("namespace");
-                } else if (parts.size() != 2 || !namespace.equals(parts.getFirst())) {
-                    throw reject("namespace");
-                }
                 if (identifiers.cross() && name.contains(".")) throw reject("identifier");
+                var namespace = scope.executionNamespace(name);
+                if (!namespace.equals(parts.subList(0, parts.size() - 1))) {
+                    String reference = Stream.concat(namespace.stream(), Stream.of(name))
+                            .map(identifiers::quote).collect(Collectors.joining("."));
+                    throw new Rejected("namespace", reference);
+                }
                 var fields = checked.fields().stream().map(AiDatasourceTools.Field::name).toList();
                 references.computeIfAbsent(name, ignored -> new LinkedHashSet<>());
                 binding = new Binding(alias == null ? parts : qualifier, name, fields, checked.complete());
