@@ -9,6 +9,7 @@ import io.dataease.ai.security.credential.AiSecrets;
 import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.security.identity.AiIdentityScope;
 import io.dataease.ai.support.AiErrors;
+import io.dataease.api.ai.config.AiConfigDtos.AiLengthLimit;
 
 import static io.dataease.api.ai.config.AiConfigDtos.*;
 import io.dataease.permission.util.V3UserUtil;
@@ -63,13 +64,24 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 taskScheduling(s), new Recovery(s.getRecoveryStepRetries(), s.getRecoveryAttemptRetries(), s.getRecoveryInitialDelayMillis()),
                 new Retention(s.getAuditRetentionDays(), s.getDeliveryRetentionDays()), s.getMaxModelRequests(),
                 s.getModelIdleTimeoutSeconds(), s.getInteractiveTimeoutSeconds(), s.getBackgroundTimeoutSeconds(), s.getInteractiveMaxWaitSeconds(),
-                AiLengthLimit.display(s.getMaxInputChars(), s.getMaxInputUnit()), AiLengthLimit.display(s.getMaxOutputTokens(), s.getMaxOutputUnit()),
+                new AiLengthLimit(s.getMaxInputChars(), s.getMaxInputUnit()).display(),
+                new AiLengthLimit(s.getMaxOutputTokens(), s.getMaxOutputUnit()).display(),
                 s.getInteractiveConcurrency(), CALL_LIMIT_DEFAULTS);
         access.verify(identity, true);
         return result;
     }
     private TaskScheduling taskScheduling(CoreAiSetting s) {
         return new TaskScheduling(s.getTaskMaxRunning(), s.getTaskMaxQueued(), s.getTaskMaxQueuedPerUser(), s.getTaskMaxWaitSeconds());
+    }
+    private static AiLengthLimit resolveLength(String text, Integer numeric, int previous, String previousUnit) {
+        var saved = new AiLengthLimit(previous, previousUnit);
+        boolean changed = numeric != null && numeric != previous;
+        // Older pages echo the previous unit text even when editing only the integer.
+        if (changed && (text == null || saved.display().equals(text.strip()))) return new AiLengthLimit(numeric, null);
+        if (text == null) return saved;
+        var parsed = AiLengthLimit.parse(text, numeric);
+        if (parsed == null) throw AiErrors.error("invalid");
+        return parsed;
     }
     public Settings saveSettings(SettingsChange c) {
         access.configuration(); validate(c);
@@ -97,8 +109,8 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 if (Boolean.TRUE.equals(s.getEnabled()) && !c.enabled()) s.setUsageEpoch(Math.addExact(s.getUsageEpoch(), 1L));
                 s.setEnabled(c.enabled()); s.setDefaultModelId(c.defaultModelId()); s.setAllowSamples(c.allowSamples());
                 if (c.maxModelRequests() != null) s.setMaxModelRequests(c.maxModelRequests().intValueExact());
-                var input = AiLengthLimit.resolve(c.maxInputCharsText(), c.inputChars(), s.getMaxInputChars(), s.getMaxInputUnit());
-                var output = AiLengthLimit.resolve(c.maxOutputTokensText(), c.outputTokens(), s.getMaxOutputTokens(), s.getMaxOutputUnit());
+                var input = resolveLength(c.maxInputCharsText(), c.inputChars(), s.getMaxInputChars(), s.getMaxInputUnit());
+                var output = resolveLength(c.maxOutputTokensText(), c.outputTokens(), s.getMaxOutputTokens(), s.getMaxOutputUnit());
                 s.setMaxInputChars(input.value()); s.setMaxInputUnit(input.unit());
                 s.setMaxOutputTokens(output.value()); s.setMaxOutputUnit(output.unit());
                 if (c.modelIdleTimeoutSeconds() != null) s.setModelIdleTimeoutSeconds(c.modelIdleTimeoutSeconds());

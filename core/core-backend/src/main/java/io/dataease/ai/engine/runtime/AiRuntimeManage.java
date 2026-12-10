@@ -118,8 +118,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         if (!conversation) access.verify(identity, false);
         CoreAiSetting settings = json.convertValue(configuration.setting(), CoreAiSetting.class);
         CoreAiOrgPolicy policy = enabledPolicy(identity.organization(), settings);
-        Long selected = policy != null && "SPECIFIED".equals(policy.getMode()) ? policy.getModelId() : settings.getDefaultModelId();
-        CoreAiModel model = json.convertValue(configuration.available(selected), CoreAiModel.class);
+        CoreAiModel model = json.convertValue(resolveModel(settings, policy), CoreAiModel.class);
         Context context = new Context(UUID.randomUUID().toString(), feature, identity.actor(), identity.organization(), false,
                 System.currentTimeMillis() + settings.getInteractiveTimeoutSeconds() * 1000L,
                 RequestContextHolder.getRequestAttributes(), binding(), null, null, scope, identity.deployment(), conversation ? null : usageRevision(settings, policy),
@@ -141,8 +140,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         access.verify(new AiAccess.Identity(identity.actorId(), identity.organizationId(), identity.proxyOrganizationId(), deployment), false);
         var settings = json.convertValue(configuration.setting(), CoreAiSetting.class);
         var policy = enabledPolicy(identity.organizationId(), settings);
-        Long selected = policy != null && "SPECIFIED".equals(policy.getMode()) ? policy.getModelId() : settings.getDefaultModelId();
-        var model = json.convertValue(configuration.available(selected), CoreAiModel.class);
+        var model = json.convertValue(resolveModel(settings, policy), CoreAiModel.class);
         return new Context(UUID.randomUUID().toString(), feature, identity.actorId(), identity.organizationId(), true,
                 deadline == Long.MAX_VALUE ? System.currentTimeMillis() + settings.getBackgroundTimeoutSeconds() * 1000L : deadline,
                 null, identity.actorId() + ":" + (identity.proxyOrganizationId() == null ? "none" : identity.proxyOrganizationId()), taskId, identity.identityVersion(), scope, deployment, usageRevision(settings, policy), new ExecutionSnapshot(settings, model, null, new AiRecovery(settings)));
@@ -510,18 +508,12 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         if (modelId != null && !Boolean.TRUE.equals(configuration.live(modelId).getEnabled())) throw AiErrors.error("model_unavailable");
     }
     public void verifyTaskAdmission(AiAccess.Identity owner) {
-        verifyUsage(owner); resolveModel(owner.organization(), configuration.setting());
+        access.verify(owner, false);
+        var settings = configuration.setting();
+        resolveModel(settings, enabledPolicy(owner.organization(), settings));
     }
-    private CoreAiModel resolveModel(Long organizationId, CoreAiSetting s) {
-        if (!Boolean.TRUE.equals(s.getEnabled())) throw AiErrors.error("disabled");
-        Long selected = s.getDefaultModelId();
-        if (organizationId != null) {
-            CoreAiOrgPolicy policy = policies.findById(organizationId).orElse(null);
-            if (policy != null) {
-                if ("DISABLED".equals(policy.getMode())) throw AiErrors.error("organization_disabled");
-                if ("SPECIFIED".equals(policy.getMode())) selected = policy.getModelId();
-            }
-        }
+    private CoreAiModel resolveModel(CoreAiSetting settings, CoreAiOrgPolicy policy) {
+        Long selected = policy != null && "SPECIFIED".equals(policy.getMode()) ? policy.getModelId() : settings.getDefaultModelId();
         return configuration.available(selected);
     }
 }
