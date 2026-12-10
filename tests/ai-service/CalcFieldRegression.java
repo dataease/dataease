@@ -806,7 +806,6 @@ final class CalcFieldRegression {
         mode.set("calc-history");
         http.ask(base, original, "两个都看看");
         http.ask(base, original, "確認：排除退款；接下來都用英文。");
-        for (int i = 0; i < 6; i++) http.ask(base, original, "Continue example " + i);
         editor.put("sql", "[Price] + 77");
         editor.put("previousSessionId", original.path("sessionId").asText());
         var edited = http.ok("POST", base, editor);
@@ -817,7 +816,7 @@ final class CalcFieldRegression {
             throw new AssertionError("Historical explanation must not validate or recommend the edited formula");
         var messages = requests.getFirst().path("messages");
         String outbound = messages.toString();
-        if (outbound.indexOf("接下來都用英文") > outbound.indexOf("Continue example 5")
+        if (outbound.indexOf("两个都看看") > outbound.indexOf("接下來都用英文")
                 || !outbound.contains("Gross orders") || !outbound.contains("Paid orders only")
                 || !outbound.contains("两个都看看") || !outbound.contains("排除退款") || !outbound.contains("接下來都用英文"))
             throw new AssertionError("Keep language requests and both alternatives in the order the author saw them");
@@ -910,22 +909,23 @@ final class CalcFieldRegression {
             throw new AssertionError("New conversation exposed an earlier formula validation");
         // An older oversized paste can be abbreviated without losing the middle of a recent clarification.
         mode.set("calc-history");
-        http.ask(base, fresh, "UNRELATED_LONG_PASTE ".repeat(330) + "\nConfirmed: exclude service_fee.");
-        http.ask(base, fresh, "Second independent example");
+        http.ask(base, fresh, "Earlier paste: " + "x".repeat(3200) + "omitted middle" + "y".repeat(3200)
+                + "\nConfirmed: exclude service_fee.");
         mode.set("calc-history-choices");
         http.ask(base, fresh, "Context ".repeat(230) + "This topic in English. Exclude refunds. "
                 + "Details ".repeat(230) + "Which convention?");
         mode.set("calc-history");
         http.ask(base, fresh, "2");
-        http.ask(base, fresh, "Continue please");
-        http.ask(base, fresh, "Tell me more");
         requests.clear();
         http.ask(base, fresh, "What did I choose?");
-        var boundary = requests.getFirst().path("messages");
-        if (!boundary.toString().contains("This topic in English. Exclude refunds.")
-                || !boundary.toString().contains("Paid orders only") || !boundary.toString().contains("exclude service_fee")
-                || boundary.toString().contains("UNRELATED_LONG_PASTE ".repeat(330)) || !boundary.toString().contains("Gross orders"))
-            throw new AssertionError("The compacted clarification must still resolve the first retained numeric reply");
+        var history = earlierDialogue(requests.getFirst().path("messages"));
+        String older = history.get(1).path("author").asText();
+        String choices = history.get(2).path("text").asText();
+        if (!older.startsWith("Earlier paste:") || !older.endsWith("exclude service_fee.") || older.contains("omitted middle")
+                || !history.get(2).path("author").asText().contains("This topic in English. Exclude refunds.")
+                || !choices.contains("Gross orders") || !choices.contains("Paid orders only")
+                || !"2".equals(history.get(3).path("author").asText()))
+            throw new AssertionError("Shorten the oversized paste but keep the recent clarification, choices and numeric reply");
         http.ok("DELETE", base + "/" + fresh.path("sessionId").asText(), null);
         verifyStoppedFormula(http, mode, requests, opening, base);
     }

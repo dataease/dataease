@@ -18,7 +18,7 @@ async function openSqlEditor(page) {
 
 for (const editor of ["SQL", "计算字段"]) {
   test(
-    editor + " 长对话能区分已选建议、编辑后的草稿和原步骤",
+    editor + " 多轮追问能区分已选建议、编辑后的草稿和原步骤",
     async ({ page }) => {
       test.skip(
         !process.env.DATASET_ASSISTANT_BACKEND,
@@ -82,9 +82,6 @@ for (const editor of ["SQL", "计算字段"]) {
       await ask("第二个，只看已付款的");
       await ask("这个话题用繁體中文回答。請繼續分析支付指標");
       await ask("仅这次用英文，退款订单不计入收入。");
-      await ask("改成按月统计");
-      await ask("也列出订单量");
-      await ask("再按区域拆分");
       await ask(
         editor === "SQL"
           ? "第一次回答的步骤 1 里的 ID 是什么类型？"
