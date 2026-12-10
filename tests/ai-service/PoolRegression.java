@@ -15,12 +15,17 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class PoolRegression {
+    public static void main(String[] args) throws Exception {
+        Regression.initializeMessages();
+        // Exercise transport capacity independently of business admission and database setup.
+        mixedCapacity(null, new CoreAiSetting(), 200);
+    }
     public static void run(AiAdmission admission, CoreAiSetting settings) throws Exception {
         rejectedBeforeSend(admission, settings);
         revokedDuringConnect(admission, settings);
         runCase(admission, settings, false);
         runCase(admission, settings, true);
-        mixedCapacity(admission, settings);
+        mixedCapacity(admission, settings, 1);
         System.out.println("PASS shared AI pool TCP reuse across credentials, cookie isolation, parallel timeout/cancellation isolation and recovery");
     }
     private static void rejectedBeforeSend(AiAdmission admission, CoreAiSetting settings) throws Exception {
@@ -122,9 +127,7 @@ public final class PoolRegression {
             }
         } finally { release.countDown(); transport.close(); server.stop(0); callers.shutdownNow(); workers.shutdownNow(); }
     }
-    private static void mixedCapacity(AiAdmission admission, CoreAiSetting settings) throws Exception {
-        // Exercise the process transport at both configured maxima, with the same provider route.
-        int running = 200;
+    private static void mixedCapacity(AiAdmission admission, CoreAiSetting settings, int running) throws Exception {
         var arrived = new CountDownLatch(running);
         var release = new CountDownLatch(1);
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 256);
@@ -165,7 +168,7 @@ public final class PoolRegression {
                     () -> {}).getResult().getOutput().getText())) throw new AssertionError("management requests blocked by business load");
             release.countDown();
             for (var call : calls) call.get(10, TimeUnit.SECONDS);
-            System.out.println("PASS one-node transport: 200 business requests at upstream, management discovery and probe both completed");
+            System.out.println("PASS one-node transport: business requests at upstream=" + running + ", management discovery and probe both completed");
         } finally { release.countDown(); callers.shutdownNow(); transport.close(); server.stop(0); handlers.shutdownNow(); }
     }
     private static Connection connection(String url, String key) {
