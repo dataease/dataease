@@ -165,7 +165,9 @@ public final class RuntimeRegression {
             int beforeOldContext = calls.get();
             rejects("scope_changed", () -> unaccepted.call("old native context"));
             if (calls.get() != beforeOldContext) throw new AssertionError("revoked native epoch reached transport");
-            if (!"OK".equals(provider.current(provider.current("synthetic-sql", scope)).call("fresh native attempt"))) throw new AssertionError("fresh native context may bind current epoch");
+            try (var fresh = provider.current("synthetic-sql", scope)) {
+                if (!"OK".equals(provider.current(fresh).call("fresh native attempt"))) throw new AssertionError("fresh native context may bind current epoch");
+            }
             System.out.println("PASS AI native call and ChatClient, final input budget, stream rejection, revocation, context isolation and scope binding");
         }finally{RequestContextHolder.resetRequestAttributes();transport.close();}
     }
