@@ -61,7 +61,8 @@ public final class AiToolProtocol {
                 function.put("name", tool.name()); function.put("description", tool.description());
                 var params = function.putObject("parameters"); params.put("type", "object"); params.put("additionalProperties", false);
                 var properties = params.putObject("properties"); var required = params.putArray("required");
-                if (tool.editorProposal()) properties.putObject("followUp").put("type", "boolean");
+                if (tool.editorProposal()) properties.putObject("followUp").put("type", "boolean")
+                        .put("description", AiPromptResources.section("tools/editor.md", "followUp"));
                 tool.parameters().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
                     properties.putObject(entry.getKey()).put("type", "string").put("description", entry.getValue()); required.add(entry.getKey());
                 });
