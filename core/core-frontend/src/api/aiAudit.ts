@@ -46,6 +46,7 @@ export interface AiAuditSummary {
   settingRevision: number | null
   modelIdentifier: string | null
   startedAt: number | null
+  runStartedAt?: number | null
   finishedAt: number | null
   retentionExpiresAt: number | null
   status: string | null

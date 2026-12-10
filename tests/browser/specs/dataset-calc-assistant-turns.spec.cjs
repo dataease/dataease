@@ -123,6 +123,56 @@ async function completed(drawer, index) {
   return turn;
 }
 
+test("a queued question keeps its original wait time and can stop before any model request", async ({ page }) => {
+  await serveTurns(page);
+  const run = {
+    sessionId: "s1",
+    executionId: "e1",
+    contextVersion: "v1",
+    attemptId: "a1",
+    status: "QUEUED",
+  };
+  const queued = { sequence: 1, type: "QUEUED" };
+  await page.route("**/s1/executions?*", route => {
+    run.acceptedAt = Date.now() - 20000;
+    return route.fulfill({ json: run });
+  });
+  let stopped = false;
+  const terminal = () => ({
+    ...run,
+    status: "CANCELLED",
+    retryEligible: true,
+    cursor: 2,
+    events: [{ sequence: 2, type: "CANCELLED", modelRequests: 0 }],
+    metering: { elapsedMillis: 22000, usageStatus: "MISSING" },
+  });
+  await page.route("**/executions/e1/events?*", route => {
+    const after = Number(new URL(route.request().url()).searchParams.get("after"));
+    const result = stopped ? terminal() : { ...run, cursor: 1, events: [] };
+    if (!after) result.events.unshift(queued);
+    return route.fulfill({ json: result });
+  });
+  await page.route("**/executions/e1/stop?*", route => {
+    stopped = true;
+    return route.fulfill({ json: terminal() });
+  });
+  await page.goto("/");
+  const drawer = await openDrawer(page);
+  await ask(drawer, "计算利润率");
+  const question = drawer.getByRole("article");
+  await expect(question).toContainText("计算利润率");
+  const timer = question.getByRole("timer");
+  const seconds = async () => Number((await timer.innerText()).match(/已等待 (\d+) 秒/)[1]);
+  const initial = await seconds();
+  expect(initial).toBeGreaterThanOrEqual(20);
+  await expect.poll(seconds).toBeGreaterThan(initial);
+  await button(drawer, "停止生成").click();
+  await expect(timer).toHaveCount(0);
+  await expect(question).toContainText("回答已停止");
+  await expect(question).toContainText("未向模型发送请求");
+  await expect(button(question, "重试")).toBeEnabled();
+});
+
 test("a timed-out model answer retains its original formula and retries under the same question", async ({ page, context }) => {
   const state = await serveTurns(page);
   const retryRequests = [];

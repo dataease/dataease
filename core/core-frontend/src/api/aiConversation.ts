@@ -115,7 +115,12 @@ export const openConversation = (
   )
 export const sendConversationTurn = (id: string, contextVersion: string, text: string) =>
   data<AiConversationAnswer>(
-    request.post({ url: `/ai/conversations/${id}/turns`, data: { contextVersion, text } })
+    request.post({
+      url: `/ai/conversations/${id}/turns`,
+      data: { contextVersion, text },
+      // Admission can wait up to 10 minutes before a two-hour run. Allow time for delivery.
+      timeout: (10 + 120 + 1) * 60_000
+    })
   )
 export const cancelConversationOpening = (openKey: string) =>
   request.delete({
@@ -129,11 +134,18 @@ export const closeConversation = (id: string, userInitiated = false) =>
     handleErrorLocally: true
   })
 
-export interface AiConversationExecution {
+interface AiConversationTiming {
+  acceptedAt?: number | null
+  queueDeadline?: number | null
+  startedAt?: number | null
+  deadline?: number | null
+  question?: string | null
+}
+export interface AiConversationExecution extends AiConversationTiming {
   sessionId: string
   executionId: string
   contextVersion: string
-  status: 'RUNNING' | 'COMPLETED' | 'CANCELLED' | 'FAILED'
+  status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'CANCELLED' | 'FAILED'
   deadline: number
   context?: AiConversationSession
   taskId?: string
@@ -214,7 +226,7 @@ export interface AiAnswerMetering {
   outputTokens: number | null
   usageStatus: 'COMPLETE' | 'PARTIAL' | 'MISSING'
 }
-export interface AiConversationEvents {
+export interface AiConversationEvents extends AiConversationTiming {
   metering?: AiAnswerMetering | null
   sessionId: string
   executionId: string
