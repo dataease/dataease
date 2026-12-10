@@ -3,7 +3,9 @@ package io.dataease.ai.engine.conversation;
 import java.util.*;
 
 /** Only author-visible dialogue enters the prompt. Original tool results remain behind the history tool. */
-final class EditorDialogue {
+public final class EditorDialogue {
+    private EditorDialogue() {}
+
     record Exchange(String author, String text, Map<String, Object> facts) {}
 
     private static final int HISTORY_CHARACTERS = 6000;
@@ -27,7 +29,7 @@ final class EditorDialogue {
     }
 
     // Keep both ends of a long paste, including any question or clarification that follows it.
-    static String excerpt(String text) {
+    public static String excerpt(String text) {
         return excerpt(text, NOTE_CHARACTERS);
     }
 
