@@ -264,12 +264,13 @@ export const startConversationExecution = (
   submissionKey?: string,
   generationBasis?: AiGenerationBasis,
   subscription?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  choice?: { answerNumber: number; optionNumber: number; text: string }
 ) =>
   data<AiConversationExecution>(
     request.post({
       url: `/ai/conversations/${id}/executions`,
-      data: { contextVersion, text, submissionKey, generationBasis, subscription },
+      data: { contextVersion, text, submissionKey, generationBasis, subscription, choice },
       signal,
       handleErrorLocally: true
     })

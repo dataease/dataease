@@ -81,7 +81,7 @@ public final class ToolConversationRegression {
 
         @Override public AiConversationDtos.Execution start(String id, AiConversationDtos.Turn request) {
             return super.start(id, new AiConversationDtos.Turn(request.contextVersion(), request.text(),
-                    request.submissionKey(), request.generationBasis(), SUBSCRIPTION));
+                    request.submissionKey(), request.generationBasis(), SUBSCRIPTION, request.choice()));
         }
 
         @Override public AiConversationDtos.Execution retry(String id, String execution, AiConversationDtos.Retry request) {
@@ -269,7 +269,7 @@ public final class ToolConversationRegression {
                     content = frame(Map.of("content", "Incomplete answer"), "length");
                 } else if (mode.get().startsWith("text-clarification-")) {
                     var delta = new LinkedHashMap<String, Object>();
-                    delta.put("content", "您想查询哪些数据？");
+                    delta.put("content", mode.get().endsWith("empty") ? "您想查询哪些数据？\n1. 订单数量\n2. 销售金额" : "您想查询哪些数据？");
                     if (mode.get().endsWith("empty")) delta.put("tool_calls", List.of());
                     content = frame(delta, "stop");
                     if (mode.get().endsWith("empty")) content += "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":0}}\n\n";
@@ -773,17 +773,31 @@ public final class ToolConversationRegression {
                         || meter.hasNonNull("outputTokens")) throw new AssertionError("No usage reported: " + meter);
                 var reply = answer.path("result");
                 if (sent.size() != 1 || !"EXPLANATION".equals(reply.path("type").asText())
-                        || !"您想查询哪些数据？".equals(reply.path("text").asText()) || reply.hasNonNull("sql"))
+                        || !reply.path("text").asText().startsWith("您想查询哪些数据？") || reply.hasNonNull("sql"))
                     throw new AssertionError("Plain clarification with " + shape + " tool calls must reach the author: " + reply);
                 var path = "/ai/conversations/" + session.path("sessionId").asText() + "/executions";
+                var follow = new LinkedHashMap<String, Object>();
+                follow.put("contextVersion", session.path("contextVersion").asText());
+                follow.put("text", "第 1 次回答的选项 2，销售金额");
+                boolean clicked = shape.equals("empty");
+                var choice = Map.of("answerNumber", 1, "optionNumber", 2, "text", "销售金额");
+                if (clicked) follow.put("choice", choice);
                 var next = JSON.readTree(mvc.perform(post(path).locale(Locale.TAIWAN).contentType(MediaType.APPLICATION_JSON)
-                        .content(JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(), "text", "2"))))
+                        .content(JSON.writeValueAsBytes(follow)))
                         .andReturn().getResponse().getContentAsString());
                 terminal(mvc, path + "/" + next.path("executionId").asText());
                 var messages = sent.getLast().path("messages");
                 if (!messages.get(0).path("content").asText().contains("zh-TW")
                         || !messages.toString().contains("您想查询哪些数据？") || !messages.get(messages.size() - 1).path("content").asText().contains("2"))
-                    throw new AssertionError("A numeric follow-up needs the previous dialogue and the current UI language as fallback");
+                    throw new AssertionError("A follow-up needs the previous dialogue and the current UI language as fallback");
+                String question = messages.get(messages.size() - 1).path("content").asText();
+                var selected = question.startsWith("{") ? JSON.readTree(question).path("choice") : null;
+                if (clicked ? !JSON.valueToTree(choice).equals(selected) : selected != null && !selected.isMissingNode())
+                    throw new AssertionError("Only an actual shortcut supplies its source, option number and original label");
+                terminal(mvc, start(mvc, session, "继续"));
+                var continued = sent.getLast().path("messages");
+                var prior = JSON.readTree(continued.get(continued.size() - 2).path("content").asText());
+                if (clicked != prior.has("choice")) throw new AssertionError("Keep the source of the reply in history");
                 mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
             }
             reads.clear(); readTargets.clear();

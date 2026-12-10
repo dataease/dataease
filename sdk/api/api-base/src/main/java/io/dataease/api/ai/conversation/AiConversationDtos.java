@@ -86,9 +86,14 @@ public final class AiConversationDtos {
                                   @JsonInclude(JsonInclude.Include.NON_NULL) Integer candidateNumber) {
         public GenerationBasis(BasisKind kind, Integer number, boolean matchesDraft) { this(kind, number, matchesDraft, null); }
     }
+    /** A shortcut reported by the editor. Its label and number are conversational input only. */
+    public record ReplyChoice(int answerNumber, int optionNumber, @NotBlank @Size(max = 30000) String text) {}
     public record Turn(@NotBlank @Size(max = 100) String contextVersion,
                        @NotBlank @Size(max = 30000) String text, @Size(max = 100) String submissionKey, GenerationBasis generationBasis,
-                       @Size(max = 64) String subscription) {
+                       @Size(max = 64) String subscription, @Valid @JsonInclude(JsonInclude.Include.NON_NULL) ReplyChoice choice) {
+        public Turn(String contextVersion, String text, String submissionKey, GenerationBasis generationBasis, String subscription) {
+            this(contextVersion, text, submissionKey, generationBasis, subscription, null);
+        }
         public Turn(String contextVersion, String text, String submissionKey, GenerationBasis generationBasis) {
             this(contextVersion, text, submissionKey, generationBasis, null);
         }
