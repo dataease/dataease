@@ -1144,7 +1144,8 @@ public final class ToolConversationRegression {
             var channelSession = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "channel-node",
                             "sql", "")))).andReturn().getResponse().getContentAsString());
-            var options = terminal(mvc, start(mvc, channelSession, "查询 channe1 的编号"));
+            String mistypedTable = "channel".replace('l', '1');
+            var options = terminal(mvc, start(mvc, channelSession, "查询 " + mistypedTable + " 的编号"));
             String channelQuestion = options.at("/result/text").asText();
             if (!options.path("suggestions").isEmpty() || !channelQuestion.contains("当前渠道") || !channelQuestion.contains("历史归档")
                     || !reads.containsAll(List.of("channel_live", "channel_archive")))
