@@ -14,6 +14,7 @@ import lombok.Getter;
 import lombok.Setter;
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Locale;
 
 /** 管理 HTTP 契约不包含 Spring AI 对象、密文或凭据摘要。 */
 public final class AiConfigDtos {
@@ -33,6 +34,40 @@ public final class AiConfigDtos {
             MODEL_REQUESTS_2_68, 0, 0, "0", "0", 20, 30, new TaskScheduling(5, 200, 20, 1800),
             new Recovery(2, 3, 1000), new Retention(30, 7));
     public static final CallLimitDefaults CALL_LIMIT_DEFAULTS = CALL_LIMITS_2_68;
+
+    /** Exact character/token count and the administrator's display unit. */
+    public record AiLengthLimit(int value, String unit) {
+        // Even 1 / 2^20 needs only 20 decimal places. Ignore padding before doing bounded arithmetic.
+        private static final java.util.regex.Pattern LENGTH = java.util.regex.Pattern.compile(
+                "(?=[0-9]|\\.[0-9])0*+([0-9]{0,10})(?:\\.([0-9]{1,20})0*+)?\\s*([kKmM]?)");
+
+        /** Returns null for omitted, invalid or inconsistent text. */
+        public static AiLengthLimit parse(String text, Integer numeric) {
+            if (text == null) return null;
+            var match = LENGTH.matcher(text.strip());
+            if (!match.matches()) return null;
+            String suffix = match.group(3).toUpperCase(Locale.ROOT);
+            String unit = suffix.isEmpty() ? null : suffix;
+            String whole = match.group(1).isEmpty() ? "0" : match.group(1);
+            String decimal = match.group(2) == null ? whole : whole + "." + match.group(2);
+            try {
+                int value = new BigDecimal(decimal).multiply(scale(unit)).intValueExact();
+                if ((value == 0 && unit != null) || (numeric != null && numeric != value)) return null;
+                return new AiLengthLimit(value, unit);
+            } catch (ArithmeticException invalid) {
+                return null;
+            }
+        }
+
+        public String display() {
+            return unit == null ? Integer.toString(value) : BigDecimal.valueOf(value).divide(scale(unit))
+                    .stripTrailingZeros().toPlainString() + unit;
+        }
+
+        private static BigDecimal scale(String unit) {
+            return BigDecimal.valueOf("K".equals(unit) ? 1024 : "M".equals(unit) ? 1048576 : 1);
+        }
+    }
 
     // Jackson's default integer coercion truncates fractions before Jakarta validation.
     @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
