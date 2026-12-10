@@ -64,7 +64,7 @@ public class ConcurrentMoveRegression {
             var second = pool.submit(() -> move(store, 20, 10, start));
             if (first.get(20, TimeUnit.SECONDS) == second.get(20, TimeUnit.SECONDS)) throw new AssertionError("expected exactly one accepted move");
             if (jdbc.queryForObject("select count(*) from core_dataset_group where pid=0", Integer.class) != 1
-                    || jdbc.queryForObject("select revision from core_resource_move_guard", Long.class) != 1) {
+                    || jdbc.queryForObject("select revision from core_resource_move_guard", Long.class) != 0) {
                 throw new AssertionError("failed move was not rolled back");
             }
             System.out.println("PASS opposing moves: one committed, second rejected, no cycle");
@@ -73,7 +73,7 @@ public class ConcurrentMoveRegression {
                 license.when(LicenseUtil::licenseValid).thenReturn(false);
                 long parent = jdbc.queryForObject("select pid from core_dataset_group where id=10", Long.class);
                 store.move(BusiResourceEnum.DATASET, 10L, parent, new DatasetGroupInfoDTO());
-                if (guard.version() != 1) throw new AssertionError("same-parent community move changed revision");
+                if (guard.version() != 0) throw new AssertionError("same-parent community move changed revision");
             }
             verifyPostFailure(jdbc, tm);
         }
@@ -106,7 +106,7 @@ public class ConcurrentMoveRegression {
             license.when(LicenseUtil::licenseValid).thenReturn(true);
             move.execute(ResourceMoveCommand.of(BusiResourceEnum.DATASET, 30L, 0L, new DatasetGroupInfoDTO()),
                     plan -> { if (!plan.noop()) throw new AssertionError("expected a checked no-op"); });
-            if (jdbc.queryForObject("select revision from core_resource_move_guard", Long.class) != 1L)
+            if (jdbc.queryForObject("select revision from core_resource_move_guard", Long.class) != 0L)
                 throw new AssertionError("same-parent enterprise move changed revision");
             try {
                 move.execute(ResourceMoveCommand.of(BusiResourceEnum.DATASET, 30L, 10L, new DatasetGroupInfoDTO()),
@@ -117,17 +117,17 @@ public class ConcurrentMoveRegression {
             }
             if (jdbc.queryForObject("select pid from core_dataset_group where id=30", Long.class) != 0L
                     || jdbc.queryForObject("select count(*) from move_test_acl", Integer.class) != 0
-                    || jdbc.queryForObject("select revision from core_resource_move_guard", Long.class) != 1L) {
+                    || jdbc.queryForObject("select revision from core_resource_move_guard", Long.class) != 0L) {
                 throw new AssertionError("business data, ACL and revision must all roll back");
             }
             move.execute(ResourceMoveCommand.of(BusiResourceEnum.DATASET, 30L, 20L, new DatasetGroupInfoDTO()),
                     plan -> jdbc.update("update core_dataset_group set pid=20 where id=30"));
             if (jdbc.queryForObject("select count(*) from move_test_acl", Integer.class) != 1
-                    || jdbc.queryForObject("select revision from core_resource_move_guard", Long.class) != 2L) {
-                throw new AssertionError("successful enterprise post must advance revision");
+                    || jdbc.queryForObject("select revision from core_resource_move_guard", Long.class) != 0L) {
+                throw new AssertionError("successful enterprise post must preserve the retired revision");
             }
         }
-        System.out.println("PASS local enterprise post failure rolls back business parent, ACL and revision");
+        System.out.println("PASS local enterprise post failure rolls back business parent and ACL without revision writes");
     }
 
     private static boolean move(CoreResourceMoveStore store, long source, long target, CyclicBarrier start) throws Exception {

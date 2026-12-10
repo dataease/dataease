@@ -49,6 +49,7 @@ import {
 import {
   takeEmbeddedImportDraft,
   takeImportDraft,
+  startImportDraftCleanup,
   type ExcelImportDraft
 } from '@/views/menu/spreadsheet/excel-import/draft'
 import type { ImportedSheet } from '@/views/menu/spreadsheet/excel-import/protocol'
@@ -1339,6 +1340,7 @@ onBeforeMount(() => {
 })
 
 onMounted(() => {
+  if (!isEmbedded) startImportDraftCleanup()
   window.addEventListener('pagehide', cacheRawDraftBeforeUnload)
 })
 

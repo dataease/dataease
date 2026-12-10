@@ -37,6 +37,13 @@ public class RsaUtils {
 
     private static final String PK_SEPARATOR = "-pk_separator-";
 
+    /**
+     * 解密前允许的最大 RSA 密文长度。正常登录/分享密码只有 1 个 2048-bit 块（256 字节），
+     * 4 KiB 上限既能覆盖合法场景，又能阻止攻击者拼接数万密文块消耗 CPU。
+     */
+    public static final int MAX_RSA_CIPHERTEXT_BYTES = 4096;
+    public static final int MAX_RSA_CIPHERTEXT_BASE64_CHARS = (MAX_RSA_CIPHERTEXT_BYTES + 2) / 3 * 4;
+
     private static RsaManage rsaManage;
 
     private static String staticAesKey;
@@ -106,11 +113,14 @@ public class RsaUtils {
     }
 
     private static String decrypt(String data, PrivateKey privateKey) throws Exception {
+        if (data == null || data.length() > MAX_RSA_CIPHERTEXT_BASE64_CHARS) {
+            throw new IllegalArgumentException("RSA ciphertext too long");
+        }
         Cipher cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding");
         cipher.init(Cipher.DECRYPT_MODE, privateKey);
         byte[] bytes = Base64.getDecoder().decode(data);
         int blockSize = modulusBytes(privateKey);
-        if (bytes.length == 0 || bytes.length % blockSize != 0) {
+        if (bytes.length == 0 || bytes.length > MAX_RSA_CIPHERTEXT_BYTES || bytes.length % blockSize != 0) {
             throw new IllegalArgumentException("Invalid RSA ciphertext length");
         }
         try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -150,6 +160,12 @@ public class RsaUtils {
         rsaModel.setPublicKey(publicKey);
         rsaModel.setAesKey(generateAesKey());
         return rsaModel;
+    }
+
+    public static void checkCiphertextLength(String data) {
+        if (data == null || data.length() > MAX_RSA_CIPHERTEXT_BASE64_CHARS) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
     }
 
     public static String decryptStr(String data, String privateKey) {

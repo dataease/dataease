@@ -874,13 +874,17 @@ const confirmEditCalc = () => {
   })
 }
 
+const PREVIEW_DEFAULT_COLUMN_WIDTH = 132
+const PREVIEW_TEXT_COLUMN_WIDTH = 160
+const PREVIEW_FIXED_COLUMN_WIDTH = 150
+
 const generateColumns = (arr: Field[]) =>
   arr.map(ele => ({
     key: ele.dataeaseName,
     deType: ele.deType,
     dataKey: ele.dataeaseName,
     title: ele.name,
-    width: 150,
+    width: ele.deType === 0 ? PREVIEW_TEXT_COLUMN_WIDTH : PREVIEW_DEFAULT_COLUMN_WIDTH,
     headerCellRenderer: ({ column }) => (
       <div class="flex-align-center">
         <ElIcon>
@@ -2250,7 +2254,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
         <div v-if="!datasourceTableData.length && searchTable !== ''" class="el-empty">
           <div
             class="el-empty__description"
-            style="margin-top: 80px; color: #5e6d82; text-align: center; font-size: 14px"
+            style="margin-top: 80px; font-size: 14px; color: #5e6d82; text-align: center"
           >
             {{ t('data_set.relevant_content_found') }}
           </div>
@@ -2528,7 +2532,12 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
                   v-for="(column, index) in columns"
                   :prop="column.dataKey"
                   :label="column.title"
-                  :width="columns.length - 1 === index ? 150 : 'auto'"
+                  :width="
+                    columns.length - 1 === index
+                      ? Math.max(PREVIEW_FIXED_COLUMN_WIDTH, column.width)
+                      : undefined
+                  "
+                  :min-width="columns.length - 1 === index ? undefined : column.width"
                   :fixed="columns.length - 1 === index ? 'right' : false"
                 >
                   <template #header>
@@ -2558,7 +2567,16 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
           </div>
           <div v-show="tabActive !== 'preview' && !!allfields.length" class="batch-area">
             <div class="manage-container">
-              <el-collapse v-model="state.fieldCollapse" class="style-collapse">
+              <el-collapse
+                v-model="state.fieldCollapse"
+                class="style-collapse"
+                :class="{
+                  'pin-quota':
+                    (!onlyPendingDrift || batchDimensions.length) &&
+                    state.fieldCollapse.includes('dimension') &&
+                    !state.fieldCollapse.includes('quota')
+                }"
+              >
                 <el-collapse-item
                   v-if="!onlyPendingDrift || batchDimensions.length"
                   name="dimension"
@@ -2574,7 +2592,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
                     @selection-change="setDeTypeSelection"
                     ref="dimensionsTable"
                     :data="batchDimensions"
-                    :height="quotaTableHeight"
+                    :max-height="quotaTableHeight"
                     style="width: 100%"
                   >
                     <el-table-column :selectable="selectable" type="selection" width="40" />
@@ -2824,7 +2842,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
                   <el-table
                     @selection-change="setDeTypeSelection"
                     ref="quotaTable"
-                    :height="quotaTableHeight"
+                    :max-height="quotaTableHeight"
                     :data="batchQuota"
                     style="width: 100%"
                   >
@@ -3985,6 +4003,16 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
 }
 
 .style-collapse {
+  &.pin-quota {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+
+    .quota-manage-header {
+      margin-top: auto;
+    }
+  }
+
   :deep(.ed-collapse-item__header),
   :deep(.ed-collapse-item__wrap) {
     border-bottom: none !important;

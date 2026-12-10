@@ -1,9 +1,14 @@
 """Run the core move writer on an isolated H2 database with the workspace's local build dependencies."""
 from pathlib import Path
+import argparse
 import subprocess
 import tempfile
 import zipfile
 
+parser = argparse.ArgumentParser()
+parser.add_argument('--resource-operations-only', action='store_true',
+                    help='Run resource operations without the separate legacy Excel duplicate-key import fixture')
+args = parser.parse_args()
 root = Path(__file__).resolve().parents[3]
 m2 = Path.home() / '.m2/repository'
 java = Path.home() / '.sdkman/candidates/java/current/bin'
@@ -23,11 +28,13 @@ with tempfile.TemporaryDirectory(prefix='core-business-move-') as directory:
     mockito = m2 / 'org/mockito/mockito-core/5.17.0/mockito-core-5.17.0.jar'
     cp[1:1] = [mockito, *m2.glob('net/bytebuddy/*/1.17.8/*.jar'), *m2.glob('org/objenesis/objenesis/3.3/*.jar')]
     sources = [
+        root / 'sdk/api/api-permissions/src/main/java/io/dataease/api/permissions/auth/api/InteractiveAuthApi.java',
         *(root / 'sdk/common/src/main/java/io/dataease/resource/move').glob('*.java'),
         root / 'sdk/api/api-base/src/main/java/io/dataease/api/visualization/request/DataVisualizationBaseRequest.java',
         root / 'core/core-backend/src/main/java/io/dataease/resource/CoreResourceMoveStore.java',
         root / 'core/core-backend/src/main/java/io/dataease/visualization/server/DataVisualizationServer.java',
         root / 'core/core-backend/src/main/java/io/dataease/visualization/manage/CoreVisualizationManage.java',
+        root / 'core/core-backend/src/main/java/io/dataease/visualization/manage/VisualizationDraftManage.java',
         root / 'sdk/common/src/main/java/io/dataease/resource/ConsistentResourcePermissionRead.java',
         root / 'sdk/common/src/main/java/io/dataease/resource/DatabaseResourceMoveGuard.java',
         root / 'sdk/common/src/main/java/io/dataease/initSql/SqlIndexSupport.java',
@@ -39,7 +46,11 @@ with tempfile.TemporaryDirectory(prefix='core-business-move-') as directory:
         root / 'core/core-backend/src/main/java/io/dataease/datasource/server/DatasourceServer.java',
         root / 'core/core-backend/src/main/java/io/dataease/datasource/manage/DatasourceSaveOrchestrator.java',
         root / 'sdk/api/api-base/src/main/java/io/dataease/api/ds/vo/BusiCreateFolderRequest.java',
+        *[root / ('sdk/api/api-base/src/main/java/io/dataease/api/ds/vo/' + name + '.java')
+          for name in ('RemoteExcelRequest', 'ExcelSheetAppendPreview', 'ExcelSheetAppendConfirm')],
         Path(__file__).with_name('CanvasFilingRegression.java'),
+        Path(__file__).with_name('CanvasNameAdmissionRegression.java'),
+        root / 'core/core-backend/src/main/java/io/dataease/config/JpaUpdateNonNullAspect.java',
         Path(__file__).with_name('CanvasCopyTransactionRegression.java'),
         root / 'core/core-backend/src/main/java/io/dataease/config/MaterialInheritanceAspect.java',
         root / 'core/core-backend/src/main/java/io/dataease/datasource/manage/DataSourceManage.java',
@@ -66,10 +77,12 @@ with tempfile.TemporaryDirectory(prefix='core-business-move-') as directory:
     subprocess.run([java / 'javac', '-parameters', '-sourcepath', '', '-cp', classpath,
                     '-processorpath', lombok, '-d', dest, *sources], check=True)
     subprocess.run([java / 'java', '-cp', classpath, 'CoreBusinessMoveRegression'], check=True)
+    subprocess.run([java / 'java', '-javaagent:' + str(mockito), '-cp', classpath, 'CanvasNameAdmissionRegression'], check=True)
     subprocess.run([java / 'java', '-javaagent:' + str(mockito), '-cp', classpath, 'CanvasFilingRegression'], check=True)
     subprocess.run([java / 'java', '-javaagent:' + str(mockito), '-cp', classpath, 'CanvasCopyTransactionRegression'], check=True)
     subprocess.run([java / 'java', '-javaagent:' + str(mockito), '-cp', classpath, 'DatasourceDeletionRegression'], check=True)
     subprocess.run([java / 'java', '-cp', classpath, 'io.dataease.resource.GuardRegression'], check=True)
     subprocess.run([java / 'java', '-javaagent:' + str(mockito), '-cp', classpath, 'io.dataease.resource.ConcurrentMoveRegression'], check=True)
-    subprocess.run([java / 'java', '-javaagent:' + str(mockito), '-cp', classpath, 'DatasourceUpdateRegression'], check=True)
+    subprocess.run([java / 'java', '-javaagent:' + str(mockito), '-cp', classpath, 'DatasourceUpdateRegression',
+                    *(['--resource-operations-only'] if args.resource_operations_only else [])], check=True)
     subprocess.run([java / 'java', '-javaagent:' + str(mockito), '-cp', classpath, 'DatasourceOwnedEffectsTest'], check=True)

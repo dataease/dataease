@@ -59,6 +59,8 @@ public class CanvasFilingRegression {
             p.setName("Dashboard"); p.setExtraFlag1(2);
             em.flush();
             var server = new DataVisualizationServer();
+            field(server, "dataVisualizationInfoRepository",
+                    mock(io.dataease.visualization.dao.auto.mapper.DataVisualizationInfoRepository.class));
             var guard = mock(ResourceMoveGuard.class);
             var manage = mock(CoreVisualizationManage.class);
             var draft = mock(VisualizationDraftManage.class);
@@ -84,6 +86,32 @@ public class CanvasFilingRegression {
             order.verify(writeCheck).check(10L, io.dataease.constant.BusiResourceEnum.PANEL, false);
             order.verify(manage).saveDraftContent(any());
             verify(guard, never()).markChanged();
+            // Removing the extra metadata projection conflict must not bypass the original
+            // content revision check. Use the production checker and a real pessimistic JPA read.
+            var revisions = new VisualizationDraftManage();
+            var rows = new org.springframework.data.jpa.repository.support.JpaRepositoryFactory(em)
+                    .getRepository(io.dataease.visualization.dao.auto.mapper.DataVisualizationInfoRepository.class);
+            field(revisions, "dataVisualizationInfoRepository", rows);
+            field(server, "visualizationDraftManage", revisions);
+            info.setContentId("current-content");
+            request.setCheckHistory(true);
+            request.setExpectedContentId("old-content");
+            clearInvocations(manage, charts);
+            try {
+                server.updateCanvas(request);
+                throw new AssertionError("stale canvas content revision must still be rejected");
+            } catch (DEException expected) {
+                if (expected.getCategory() != ErrorCategory.CONFLICT
+                        || !Map.of("currentContentId", "current-content").equals(expected.getErrorData())) throw expected;
+            }
+            verifyNoInteractions(manage, charts);
+            request.setExpectedContentId("current-content");
+            server.updateCanvas(request);
+            verify(manage).saveDraftContent(any());
+            field(server, "visualizationDraftManage", draft);
+            request.setCheckHistory(false);
+            System.out.println("PASS canvas save preserves the original revision check and current-version confirmation");
+
             // The projection and content revision still match after moving the ancestor.
             clearInvocations(manage, charts, guard);
             p.setOrgId(9L);
@@ -116,9 +144,28 @@ public class CanvasFilingRegression {
 
             doNothing().when(writeCheck).check(10L, io.dataease.constant.BusiResourceEnum.PANEL, false);
             request.setPid(25L);
-            expectConflict(() -> server.updateCanvas(request));
-            verify(guard, never()).markChanged();
-            verify(manage, never()).innerEdit(any());
+            server.updateCanvas(request);
+            if (!Objects.equals(request.getPid(), 42L)) throw new AssertionError("old directory was not normalized");
+            verify(manage).innerEdit(argThat(v -> Objects.equals(v.getPid(), 42L)));
+            when(draft.lock(10L)).thenReturn(info);
+            request.setPid(25L);
+            server.updateBase(request);
+            if (!Objects.equals(request.getPid(), 42L)) throw new AssertionError("rename used an old directory");
+            verify(manage, times(2)).innerEdit(argThat(v -> Objects.equals(v.getPid(), 42L)));
+            field(server, "dataVisualizationInfoRepository", rows);
+            request.setOpt(io.dataease.commons.constants.DataVisualizationConstants.RESOURCE_OPT_TYPE.RENAME);
+            request.setNodeType("leaf"); request.setPid(25L);
+            server.nameCheck(request);
+            if (!Objects.equals(request.getPid(), 42L)) throw new AssertionError("name precheck used an old directory");
+            request.setOpt(io.dataease.commons.constants.DataVisualizationConstants.RESOURCE_OPT_TYPE.MOVE);
+            request.setPid(25L);
+            server.nameCheck(request);
+            if (!Objects.equals(request.getPid(), 25L)) throw new AssertionError("move lost its target directory");
+            request.setOpt(null);
+
+            clearInvocations(manage, charts);
+            request.setPid(25L);
+
 
             info.setPid(-1L);
             info.setCreateBy("other");
@@ -132,7 +179,7 @@ public class CanvasFilingRegression {
             p.setPid(25L); p.setOrgId(9L);
             when(per.findById(10L)).thenReturn(Optional.of(p));
             server.updateCanvas(request);
-            verify(guard).markChanged();
+            verify(guard, never()).markChanged();
             verify(manage).registerProvisional(any());
             verify(manage).innerEdit(argThat(v -> Objects.equals(v.getOrgId(), 9L) && Objects.equals(v.getPid(), 25L)));
             var store = new io.dataease.resource.CoreResourceMoveStore(new JPAQueryFactory(em), null, null, guard);
@@ -156,7 +203,7 @@ public class CanvasFilingRegression {
                 if (expected.getCategory() != io.dataease.exception.ErrorCategory.FORBIDDEN) throw expected;
             }
             em.getTransaction().rollback();
-            System.out.println("PASS pure draft save, stale parent rejection, provisional owner, first organization filing and business creation destinations");
+            System.out.println("PASS pure draft save, stale parent normalization, provisional owner, first organization filing and business creation destinations");
         }
     }
 }

@@ -379,6 +379,7 @@ public class XpackShareManage {
     private boolean pwdValid(XpackShare xpackShare, String ciphertext) {
         if (StringUtils.isBlank(xpackShare.getPwd())) return true;
         if (StringUtils.isBlank(ciphertext)) return false;
+        RsaUtils.checkCiphertextLength(ciphertext);
         String text = RsaUtils.decryptStr(ciphertext);
         int splitIndex = text.indexOf(",");
         String pwd;
@@ -393,6 +394,7 @@ public class XpackShareManage {
     }
 
     public boolean validatePwd(XpackSharePwdValidator validator) {
+        RsaUtils.checkCiphertextLength(validator.getCiphertext());
         String ciphertext = RsaUtils.decryptStr(validator.getCiphertext());
         String pwd;
         int splitIndex = ciphertext.indexOf(",");

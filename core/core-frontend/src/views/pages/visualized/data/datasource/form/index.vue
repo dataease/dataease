@@ -760,6 +760,8 @@ const init = (nodeInfo: Form | Param, id?: string, res?: object, supportSetKey: 
     Object.assign(form, cloneDeep(defaultForm))
     pid.value = id || '0'
   }
+  form.pid = pid.value
+  form2.pid = pid.value
   activeStep.value = Number(editDs.value)
   activeApiStep.value = activeStep.value
 

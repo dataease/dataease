@@ -3,6 +3,7 @@ import io.dataease.exception.ErrorCategory;
 import io.dataease.resource.CoreResourceMoveStore;
 import io.dataease.resource.move.DatasourceDeletePermissionProvider;
 import io.dataease.resource.move.ResourceMoveGuard;
+import io.dataease.resource.move.LockedResourceManageCheck;
 import io.dataease.dao.auto.repo.PerBusiResourceRepository;
 import io.dataease.utils.LogUtil;
 
@@ -53,7 +54,6 @@ import io.dataease.datasource.provider.ExcelUtils;
 import io.dataease.datasource.provider.ExcelFileGuard;
 import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
 import io.dataease.constant.AuthEnum;
-import io.dataease.constant.AuthResourceEnum;
 import io.dataease.constant.BusiResourceEnum;
 import io.dataease.system.manage.CorePermissionManage;
 import io.dataease.datasource.type.H2;
@@ -124,6 +124,8 @@ import static io.dataease.datasource.server.DatasourceTaskServer.ScheduleType.RI
 public class DatasourceServer implements DatasourceApi {
     @Resource
     private ResourceMoveGuard resourceMoveGuard;
+    @Resource
+    private LockedResourceManageCheck lockedResourceManageCheck;
     @Resource
     private PerBusiResourceRepository perBusiResourceRepository;
     @Autowired
@@ -301,14 +303,15 @@ public class DatasourceServer implements DatasourceApi {
 
     @Transactional
     public DatasourceDTO reName(BusiRenameRequest busiDsRequest) {
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
+        boolean isOrgRoot = Boolean.TRUE.equals(busiDsRequest.getOrgRoot());
+        lockedResourceManageCheck.check(busiDsRequest.getId(), BusiResourceEnum.DATASOURCE, isOrgRoot);
         DatasourceDTO dataSourceDTO = new DatasourceDTO();
         BeanUtils.copyBean(dataSourceDTO, busiDsRequest);
         if (StringUtils.isEmpty(dataSourceDTO.getName())) {
             DEException.throwException("名称不能为空！");
         }
         CoreDatasource datasource = dataSourceManage.getDatasource(dataSourceDTO.getId());
-        boolean isOrgRoot = Boolean.TRUE.equals(busiDsRequest.getOrgRoot());
         if (datasource == null && isOrgRoot) {
             datasource = new CoreDatasource();
             datasource.setId(dataSourceDTO.getId());
@@ -327,7 +330,7 @@ public class DatasourceServer implements DatasourceApi {
     @DeLog(id = "#p0.id", pid = "#p0.pid", ot = LogOT.CREATE, st = LogST.DATASOURCE)
     @Transactional
     public DatasourceDTO createFolder(BusiCreateFolderRequest busiDsRequest) {
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
         resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASOURCE, busiDsRequest.getPid());
         DatasourceDTO dataSourceDTO = new DatasourceDTO();
         BeanUtils.copyBean(dataSourceDTO, busiDsRequest);
@@ -460,6 +463,7 @@ public class DatasourceServer implements DatasourceApi {
         try {
             datasourceSaveOrchestrator.executePlannedEdit(expectedSource, requestDatasource, execution,
                     dataSourceDTO.getNodeType(), () -> {
+                        dataSourceDTO.setPid(requestDatasource.getPid());
                         strategyFor(dataSourceDTO.getType()).executeUpdate(dataSourceDTO, sourceData, requestDatasource, execution);
                         if (dataSourceDTO.getType().equals(DatasourceConfiguration.DatasourceType.Excel.name())) {
                             ExcelUtils.mergeSheets(requestDatasource, sourceData);
@@ -518,6 +522,10 @@ public class DatasourceServer implements DatasourceApi {
 
     @Override
     public DatasourceDTO validate(BusiDsRequest busiDsRequest) throws DEException {
+        if (busiDsRequest.getId() == null || busiDsRequest.getId() <= 0) {
+            // 新建数据源的校验请求：与 save 保持一致，校验目标目录的写入（管理）权限。
+            resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASOURCE, busiDsRequest.getPid());
+        }
         DatasourceDTO dataSourceDTO = new DatasourceDTO();
         BeanUtils.copyBean(dataSourceDTO, busiDsRequest);
         dataSourceDTO.setConfiguration(restoreConfiguration(dataSourceDTO.getConfiguration(),
@@ -534,6 +542,7 @@ public class DatasourceServer implements DatasourceApi {
 
     @Override
     public List<String> getSchema(BusiDsRequest busiDsRequest) throws DEException {
+        checkGetSchemaPermission(busiDsRequest);
         DatasourceDTO dataSourceDTO = new DatasourceDTO();
         BeanUtils.copyBean(dataSourceDTO, busiDsRequest);
         dataSourceDTO.setConfiguration(restoreConfiguration(dataSourceDTO.getConfiguration(),
@@ -764,7 +773,6 @@ public class DatasourceServer implements DatasourceApi {
 
     private void deleteDatasourceRows(Collection<CoreDatasource> rows) {
         if (rows.isEmpty()) return;
-        resourceMoveGuard.markChanged();
         for (var row : rows) {
             // Keep the same compatibility decode as DataSourceManage.getDatasource without mutating the row.
             deleteDatasourceData(row, (String) EncryptUtils.aesDecrypt(row.getConfiguration()));
@@ -788,7 +796,7 @@ public class DatasourceServer implements DatasourceApi {
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public void delete(Long datasourceId, boolean rootOrgNode) throws DEException {
         // Keep the synchronous external cleanup and metadata deletion within the same structural lock.
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
         if (rootOrgNode) {
             // 组织同名根目录为虚拟目录：跳过自身，递归删除 pid 指向它的子节点
             Specification<CoreDatasource> findByPidSpec = (root, query, cb) -> cb.equal(root.get("pid"), datasourceId);
@@ -1000,12 +1008,14 @@ public class DatasourceServer implements DatasourceApi {
         String tableName = req.get("tableName");
         String name = req.get("name");
         Long datasourceId = Long.valueOf(req.get("datasourceId"));
+        checkSyncDatasourcePermission(datasourceId);
         datasourceSyncManage.extractDataForTable(datasourceId, name, tableName, datasourceTaskServer.selectByDSId(datasourceId).getUpdateType());
     }
 
     @Override
     public void syncApiDs(Map<String, String> req) throws Exception {
         Long datasourceId = Long.valueOf(req.get("datasourceId"));
+        checkSyncDatasourcePermission(datasourceId);
         CoreDatasourceTask coreDatasourceTask = datasourceTaskServer.selectByDSId(datasourceId);
         CoreDatasource coreDatasource = dataSourceManage.getCoreDatasource(datasourceId);
         String updateTypeStr = StringUtils.defaultIfBlank(coreDatasourceTask.getUpdateType(),
@@ -1024,6 +1034,15 @@ public class DatasourceServer implements DatasourceApi {
             datasourceSyncManage.extractedData(null, coreDatasource, updateType, MANUAL.toString());
         }
 
+    }
+
+    private void checkSyncDatasourcePermission(Long datasourceId) {
+        if (datasourceId == null || datasourceId <= 0
+                || V3UserUtil.getUid() == null || V3UserUtil.getLink() != null
+                || !corePermissionManage.checkAuth(
+                        new BusiPerCheckDTO(datasourceId, BusiResourceEnum.DATASOURCE, AuthEnum.MANAGE))) {
+            throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
+        }
     }
 
     public static <T> List<T> deepCopy(List<T> originalList) {
@@ -1078,6 +1097,7 @@ public class DatasourceServer implements DatasourceApi {
         if (remoteExcelRequest == null || StringUtils.isBlank(remoteExcelRequest.getUrl())) {
             throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
+        checkLoadRemoteFilePermission(remoteExcelRequest);
         try {
             remoteExcelRequest.setUserName(new String(Base64.getDecoder().decode(
                     java.util.Objects.toString(remoteExcelRequest.getUserName(), "")), java.nio.charset.StandardCharsets.UTF_8));
@@ -1109,6 +1129,37 @@ public class DatasourceServer implements DatasourceApi {
         return excelFileData;
     }
 
+    private void checkLoadRemoteFilePermission(RemoteExcelRequest request) {
+        if (V3UserUtil.getUid() == null || V3UserUtil.getLink() != null) {
+            throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
+        }
+        Long datasourceId = request.getDatasourceId();
+        if (datasourceId == null || datasourceId <= 0) {
+            // 新建远程 Excel 的加载请求：与 save 保持一致，校验目标目录的写入（管理）权限。
+            resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASOURCE, request.getPid());
+            return;
+        }
+        if (!corePermissionManage.checkAuth(
+                new BusiPerCheckDTO(datasourceId, BusiResourceEnum.DATASOURCE, AuthEnum.MANAGE))) {
+            throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
+        }
+    }
+
+    private void checkGetSchemaPermission(BusiDsRequest request) {
+        if (V3UserUtil.getUid() == null || V3UserUtil.getLink() != null) {
+            throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
+        }
+        Long datasourceId = request.getId();
+        if (datasourceId == null || datasourceId <= 0) {
+            // 新建数据源时获取 schema：与 save 保持一致，校验目标目录的写入（管理）权限。
+            resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASOURCE, request.getPid());
+            return;
+        }
+        if (!corePermissionManage.checkAuth(
+                new BusiPerCheckDTO(datasourceId, BusiResourceEnum.DATASOURCE, AuthEnum.MANAGE))) {
+            throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
+        }
+    }
 
     public ExcelAppendPreviewVO previewAppend(ExcelAppendPreviewRequest request) throws DEException {
         if (request == null || request.getDatasourceId() == null || StringUtils.isBlank(request.getFileKey())) {
@@ -1567,19 +1618,20 @@ public class DatasourceServer implements DatasourceApi {
             }
             originals = JsonUtil.parseList(stored.getConfiguration(), listTypeReference);
         } else {
-            // 新建 API 数据源的测试请求：要求数据源菜单管理权限，避免任意登录用户触发 SSRF。
+            // 新建 API 数据源的测试请求：与 save 保持一致，校验目标目录的写入（管理）权限。
             if (V3UserUtil.getUid() == null || V3UserUtil.getLink() != null) {
                 throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
             }
-            InteractiveAuthApi authApi = CommonBeanFactory.getBean(InteractiveAuthApi.class);
-            if (authApi != null) {
-                // 菜单服务装配时以 checkMenu 为唯一判定，拒绝或异常直接抛出，不回退到角色或资源兜底。
-                authApi.checkMenu(new BusiPerCheckDTO(AuthResourceEnum.DATASOURCE.getMenuId(),
-                        BusiResourceEnum.MENU, AuthEnum.MANAGE));
-            } else if (!corePermissionManage.checkAuth(
-                    new BusiPerCheckDTO(AuthResourceEnum.DATASOURCE.getMenuId(), BusiResourceEnum.MENU, AuthEnum.MANAGE))) {
-                throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
+            Long pid = null;
+            String pidStr = request.get("pid");
+            if (StringUtils.isNotBlank(pidStr)) {
+                try {
+                    pid = Long.valueOf(pidStr);
+                } catch (NumberFormatException e) {
+                    throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+                }
             }
+            resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASOURCE, pid);
         }
         apiDefinition = restoreApiDefinition(apiDefinition, originals);
         apiDefinition.setType("table");
@@ -2205,6 +2257,18 @@ public class DatasourceServer implements DatasourceApi {
                 throw new DEException(ResultCode.PARAM_IS_INVALID.code(), Translator.get("i18n_configuration_type_mismatch"));
             }
             originals = JsonUtil.parseList(stored.getConfiguration(), listTypeReference);
+        } else {
+            // 新建数据源的多维表查询：与 save 保持一致，校验目标目录的写入（管理）权限。
+            Long pid = null;
+            String pidStr = request.get("pid");
+            if (StringUtils.isNotBlank(pidStr)) {
+                try {
+                    pid = Long.valueOf(pidStr);
+                } catch (NumberFormatException e) {
+                    throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+                }
+            }
+            resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASOURCE, pid);
         }
         apiDefinition = restoreApiDefinition(apiDefinition, originals);
         paramsList.add(apiDefinition);
