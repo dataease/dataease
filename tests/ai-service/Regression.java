@@ -75,6 +75,11 @@ public class Regression {
         c.setName(model.name()); c.setProvider(model.provider()); c.setBaseUrl(model.baseUrl());
         c.setModelIdentifier(model.modelIdentifier()); return c;
     }
+    private static SettingsChange withLimit(SettingsChange current, String field, int value) {
+        var body = JSON.valueToTree(current);
+        ((com.fasterxml.jackson.databind.node.ObjectNode) body).put(field, value);
+        return JSON.convertValue(body, SettingsChange.class);
+    }
     private static SettingsChange enableService(AiConfigurationManage manage) {
         return new SettingsChange(manage.setting().getRowVersion(), true, null, false, 60, 30000, 4096, 5, 2, null);
     }
@@ -314,11 +319,11 @@ public class Regression {
             rejects(() -> manage.save(edit,false),"stale row version rejects repeat edit");
             CoreAiSetting limits=manage.setting();
             var permit1=limiter.acquire(limits,false,System.currentTimeMillis()+10000);var permit2=limiter.acquire(limits,false,System.currentTimeMillis()+10000);
-            manage.saveSettings(new SettingsChange(limits.getRowVersion(),limits.getEnabled(),limits.getDefaultModelId(),limits.getAllowSamples(),limits.getRequestTimeoutSeconds(),limits.getMaxInputChars(),limits.getMaxOutputTokens(),1,1,null));CoreAiSetting lowered=manage.setting();rejects(() -> limiter.acquire(lowered,false,System.currentTimeMillis()+10000),"lower limit preserves active count");permit1.close();rejects(() -> limiter.acquire(lowered,false,System.currentTimeMillis()+10000),"at new limit rejects");permit2.close();limiter.acquire(lowered,false,System.currentTimeMillis()+10000).close();
+            manage.saveSettings(withLimit(new SettingsChange(limits.getRowVersion(),limits.getEnabled(),limits.getDefaultModelId(),limits.getAllowSamples(),limits.getRequestTimeoutSeconds(),limits.getMaxInputChars(),limits.getMaxOutputTokens(),5,2,null), "interactiveMaxRunning", 1));CoreAiSetting lowered=manage.setting();rejects(() -> limiter.acquire(lowered,false,System.currentTimeMillis()+10000),"lower limit preserves active count");permit1.close();rejects(() -> limiter.acquire(lowered,false,System.currentTimeMillis()+10000),"at new limit rejects");permit2.close();limiter.acquire(lowered,false,System.currentTimeMillis()+10000).close();
             check(!manage.organizations("").available(),"community does not invent organizations");
             CoreAiSetting s=manage.setting();long expected=s.getRowVersion();
             String impact=manage.impact("SETTINGS",saved.id()+":true").token();
-            manage.saveSettings(new SettingsChange(expected,true,saved.id(),false,60,30000,4096,5,2,impact));
+            manage.saveSettings(withLimit(new SettingsChange(expected,true,saved.id(),false,60,30000,4096,5,2,impact), "interactiveMaxRunning", 5));
             rejects(() -> manage.action(saved.id(),new ModelAction(renamed.rowVersion(),null,null),true),"referenced model cannot delete");
             CoreAiSetting forgedCapacity = JSON.convertValue(manage.setting(), CoreAiSetting.class);
             forgedCapacity.setInteractiveConcurrency(20);
@@ -329,7 +334,7 @@ public class Regression {
             var rejected = new java.util.concurrent.atomic.AtomicBoolean();
             Thread oldSender = new Thread(() -> { waiting.countDown(); try { resume.await(); limiter.acquire(stalePolicy,false,System.currentTimeMillis()+10000).close(); } catch (AiErrors.Failure expectedFailure) { rejected.set(true); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); } });
             oldSender.start();waiting.await();
-            s=manage.setting();manage.saveSettings(new SettingsChange(s.getRowVersion(),true,s.getDefaultModelId(),false,60,30000,4096,1,1,null));
+            s=manage.setting();manage.saveSettings(withLimit(new SettingsChange(s.getRowVersion(),true,s.getDefaultModelId(),false,60,30000,4096,5,2,null), "interactiveMaxRunning", 1));
             resume.countDown();oldSender.join(3000);check(rejected.get(),"old JVM policy rejected after completed downgrade");
             s=manage.setting();String clear=manage.impact("SETTINGS","null:true").token();
             manage.saveSettings(new SettingsChange(s.getRowVersion(),true,null,false,60,30000,4096,5,2,clear));
@@ -392,8 +397,8 @@ public class Regression {
             CoreAiSetting disabledDefault=manage.setting();
             manage.saveSettings(new SettingsChange(disabledDefault.getRowVersion(),false,next.id(),false,60,30000,4096,5,2,manage.impact("SETTINGS",next.id()+":false").token()));
             CoreAiSetting closed=manage.setting();
-            manage.saveSettings(new SettingsChange(closed.getRowVersion(),false,next.id(),false,30,30000,4096,5,2,null));
-            check(manage.setting().getRequestTimeoutSeconds()==30,"stopped default does not block closing service or editing limits");
+            manage.saveSettings(withLimit(new SettingsChange(closed.getRowVersion(),false,next.id(),false,60,30000,4096,5,2,null), "interactiveTimeoutSeconds", 30));
+            check(manage.setting().getInteractiveTimeoutSeconds()==30,"stopped default does not block closing service or editing limits");
             CoreAiSetting clearStopped=manage.setting();
             manage.saveSettings(new SettingsChange(clearStopped.getRowVersion(),false,null,false,60,30000,4096,5,2,manage.impact("SETTINGS","null:false").token()));
             CoreAiSetting emptyDefault=manage.setting();String stoppedImpact=manage.impact("SETTINGS",next.id()+":false").token();
