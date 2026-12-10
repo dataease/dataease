@@ -355,7 +355,13 @@ public final class ConversationRegression {
                         exchange.getResponseBody().write(chunk("途中", null).getBytes(StandardCharsets.UTF_8));
                         exchange.getResponseBody().flush();
                     }
-                    release.await(body.toString().contains("hold beyond grace") ? 45 : Boolean.getBoolean("ai.test.conversationSocket") ? 10 : 20, TimeUnit.SECONDS);
+                    if (body.toString().contains("Only heartbeat and usage after content")) {
+                        // If these frames reset the five-second idle clock, the final answer will incorrectly succeed.
+                        for (int i = 0; i < 6 && !release.await(1, TimeUnit.SECONDS); i++) {
+                            exchange.getResponseBody().write(": heartbeat\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":7}}\n\n".getBytes(StandardCharsets.UTF_8));
+                            exchange.getResponseBody().flush();
+                        }
+                    } else release.await(body.toString().contains("hold beyond grace") ? 45 : Boolean.getBoolean("ai.test.conversationSocket") ? 10 : 20, TimeUnit.SECONDS);
                     exchange.getResponseBody().write("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"继续\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".getBytes(StandardCharsets.UTF_8));
                 } catch (InterruptedException failure) { Thread.currentThread().interrupt(); }
                 finally { exchange.close(); }
@@ -617,7 +623,8 @@ public final class ConversationRegression {
                 var session = open(mvc, json, beforeContent ? "idle-before" : "idle-after");
                 var path = "/ai/conversations/" + session.path("sessionId").asText();
                 try {
-                    var run = start(mvc, json, path + "/executions", session, "Wait for effective model output");
+                    var run = start(mvc, json, path + "/executions", session,
+                            beforeContent ? "Wait for effective model output" : "Only heartbeat and usage after content");
                     if (!firstChunk.get().await(5, TimeUnit.SECONDS)) throw new AssertionError("Controlled request did not start");
                     if (beforeContent) {
                         for (int n = 0; n < 450 && sent.size() < 2; n++) Thread.sleep(20);
@@ -626,6 +633,8 @@ public final class ConversationRegression {
                     }
                     var page = await(mvc, json, run + "/events", beforeContent ? "COMPLETED" : "FAILED", beforeContent ? "继续" : "model_idle_timeout");
                     var last = page.path("events").get(page.path("events").size() - 1);
+                    if (!beforeContent && page.at("/metering/inputTokens").asInt(-1) != 7)
+                        throw new AssertionError("Usage must be counted without renewing the idle clock");
                     if (sent.size() != (beforeContent ? 2 : 1) || last.path("modelRequests").asInt(-1) != sent.size()
                             || page.at("/recovery/technicalRetries").asInt(-1) != (beforeContent ? 1 : 0) || !page.toString().contains("星河"))
                         throw new AssertionError("Observed upstream count, delivered text and actual retries must match final events: " + page);
@@ -903,6 +912,17 @@ public final class ConversationRegression {
             var expiredWait = await(mvc, json, rejectedRun + "/events", "FAILED", "interactive_queue_timeout");
             if (expiredWait.hasNonNull("startedAt") || expiredWait.at("/events/1/modelRequests").asInt(-1) != 0)
                 throw new AssertionError("Expired waiter started or counted a send");
+            // Hold the session monitor so the stop endpoint observes expiry before either scheduled sweep.
+            var sessions = (Map<?, ?>) org.springframework.test.util.ReflectionTestUtils.getField(manage, "sessions");
+            synchronized (sessions.get(competing.path("sessionId").asText())) {
+                String late = start(mvc, json, competingPath, competing, "Stop after the queue deadline");
+                var queued = await(mvc, json, late + "/events", "QUEUED", "Stop after the queue deadline");
+                Thread.sleep(Math.max(0, queued.path("queueDeadline").asLong() - System.currentTimeMillis() + 1));
+                var stoppedLate = json.readTree(mvc.perform(post(late + "/stop")).andReturn().getResponse().getContentAsString());
+                if (!"FAILED".equals(stoppedLate.path("status").asText()) || !"interactive_queue_timeout".equals(stoppedLate.at("/events/0/error").asText())
+                        || stoppedLate.at("/events/0/modelRequests").asInt(-1) != 0)
+                    throw new AssertionError("Late stop must preserve the unsent queue timeout: " + stoppedLate);
+            }
             queuePolicy(configMvc, json, 30, 60);
             var cancelled = json.readTree(mvc.perform(post(stopRun + "/stop")).andReturn().getResponse().getContentAsString());
             if (!"CANCELLED".equals(cancelled.path("status").asText())) throw new AssertionError("stop publishes CANCELLED");
@@ -929,14 +949,16 @@ public final class ConversationRegression {
             truncated.set(false);
             var timeoutSettings = configuration.setting();
             configuration.saveSettings(new SettingsChange(timeoutSettings.getRowVersion(), true, saved.id(), false, null, 30000, 4096, null, null,
-                    configuration.impact("SETTINGS", saved.id() + ":true").token(), null, null, null, null, null, 10, null, null, null, null, 1));
-            streamRelease.set(new CountDownLatch(1));
+                    configuration.impact("SETTINGS", saved.id() + ":true").token(), null, null, null, null, 5, 10, null, null, null, null, 1));
+            protocol.set("private-unattended");
             String timeoutRun = start(mvc, json, streamingPath, streamingSession, "Finite whole-turn timeout");
-            await(mvc, json, timeoutRun + "/events", "FAILED", "execution_timeout");
-            streamRelease.get().countDown();
+            var timedOut = await(mvc, json, timeoutRun + "/events", "FAILED", "execution_timeout");
+            var terminalEvent = timedOut.path("events").get(timedOut.path("events").size() - 1);
+            if (terminalEvent.path("modelRequests").asInt(-1) != 1 || timedOut.toString().contains("private-unattended"))
+                throw new AssertionError("Private reasoning must renew only the idle clock, without replay or disclosure");
             var normalSettings = configuration.setting();
             configuration.saveSettings(new SettingsChange(normalSettings.getRowVersion(), true, saved.id(), false, null, 30000, 4096, null, null,
-                    configuration.impact("SETTINGS", saved.id() + ":true").token(), null, null, null, null, null, 60, null, null, null, null, 1));
+                    configuration.impact("SETTINGS", saved.id() + ":true").token(), null, null, null, null, 180, 60, null, null, null, null, 1));
             // Fast supplier packetization must make progress within the configured deadline even with a slow external READ boundary.
             var burstSettings = configuration.setting();
             configuration.saveSettings(new SettingsChange(burstSettings.getRowVersion(), true, saved.id(), false, null, 30000, 4096, null, null,

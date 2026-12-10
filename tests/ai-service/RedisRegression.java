@@ -38,12 +38,22 @@ public final class RedisRegression {
             if(!"ACTIVE".equals(a.state(s).name()))throw new AssertionError("recovery under DB lock");
             List<AiAdmission.Ticket> holders=new ArrayList<>();
             for(int i=0;i<s.getInteractiveConcurrency();i++)holders.add((i%2==0?a:b).enter(s));
+            Regression.failAdmissionCommit(new TransactionTemplate(manager), a, s);
             var head=b.enter(s); var next=a.enter(s);
+            var deadlines = redis.opsForZSet().rangeWithScores(prefix+"wait-deadline",0,0);
+            if (deadlines.iterator().next().getScore().longValue() != head.queueDeadline())
+                throw new AssertionError("queue deadline must match actual Redis admission");
             if(head.tryStart()||next.tryStart())throw new AssertionError("full pool must queue");
             // A slow resource check can prevent either waiter from polling for more than one lease.
-            for (int i = 0; i < 8; i++) { Thread.sleep(2000); a.renew(); b.renew(); }
+            a.startRenewals(); b.startRenewals();
+            try { Thread.sleep(16000); }
+            finally { a.stopRenewals(); b.stopRenewals(); }
+            holders.forEach(AiAdmission.Ticket::check);
             holders.getFirst().close();
             if(next.tryStart()||!head.tryStart()||next.tryStart())throw new AssertionError("later node skipped FIFO head");
+            var latest = redis.opsForZSet().reverseRangeWithScores(prefix+"running",1,1); // skip the +inf sentinel
+            if (latest.iterator().next().getScore().longValue() != head.startedAt()+15000)
+                throw new AssertionError("execution must start at the Redis grant");
             head.close(); if(!next.tryStart())throw new AssertionError("next waiter did not start");
             redis.delete(prefix+"running");
             CoreAiSetting current=s; blocked(()->a.enter(current));

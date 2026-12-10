@@ -914,6 +914,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         synchronized (state) {
             Run run = run(state, execution);
             // Ownership is enough to clean up one's execution even after resource permission was lost.
+            enforceDeadline(run, System.currentTimeMillis());
             terminate(run, "CANCELLED", "cancelled", "USER_CANCELLED");
             try { authorized(state, () -> { check(state); return null; }); }
             catch (RuntimeException failure) { invalidate(state); throw failure; }
