@@ -57,6 +57,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 /** Public dialogue -> controlled model HTTP -> actual SQL scene -> existing DE metadata API seam. */
 public final class ToolConversationRegression {
     private static final String DETAIL_COMMENT = "private field detail marker";
+    private static final String OPTIONS = "您想查询哪些数据？\n1. 订单数量\n2. 销售金额";
 
     // These MockMvc model/permission fixtures have no STOMP server. Supply a connected transport
     // at the editor boundary. The real HTTP/STOMP suite exercises the challenge and disconnection.
@@ -272,7 +273,7 @@ public final class ToolConversationRegression {
                     content = frame(Map.of("content", "Incomplete answer"), "length");
                 } else if (mode.get().startsWith("text-clarification-")) {
                     var delta = new LinkedHashMap<String, Object>();
-                    delta.put("content", mode.get().endsWith("empty") ? "您想查询哪些数据？\n1. 订单数量\n2. 销售金额" : "您想查询哪些数据？");
+                    delta.put("content", OPTIONS);
                     if (mode.get().endsWith("empty")) delta.put("tool_calls", List.of());
                     content = frame(delta, "stop");
                     if (mode.get().endsWith("empty")) content += "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":0}}\n\n";
@@ -779,7 +780,7 @@ public final class ToolConversationRegression {
                         || meter.hasNonNull("outputTokens")) throw new AssertionError("No usage reported: " + meter);
                 var reply = answer.path("result");
                 if (sent.size() != 1 || !"EXPLANATION".equals(reply.path("type").asText())
-                        || !reply.path("text").asText().startsWith("您想查询哪些数据？") || reply.hasNonNull("sql"))
+                        || !OPTIONS.equals(reply.path("text").asText()) || reply.hasNonNull("sql"))
                     throw new AssertionError("Plain clarification with " + shape + " tool calls must reach the author: " + reply);
                 var path = "/ai/conversations/" + session.path("sessionId").asText() + "/executions";
                 var follow = new LinkedHashMap<String, Object>();
@@ -793,17 +794,18 @@ public final class ToolConversationRegression {
                         .andReturn().getResponse().getContentAsString());
                 terminal(mvc, path + "/" + next.path("executionId").asText());
                 var messages = sent.getLast().path("messages");
+                var question = JSON.readTree(messages.get(messages.size() - 1).path("content").asText());
                 if (!messages.get(0).path("content").asText().contains("zh-TW")
-                        || !messages.toString().contains("您想查询哪些数据？") || !messages.get(messages.size() - 1).path("content").asText().contains("2"))
+                        || !OPTIONS.equals(question.at("/earlierDialogue/0/text").asText())
+                        || !follow.get("text").equals(question.path("userMessage").asText()))
                     throw new AssertionError("A follow-up needs the previous dialogue and the current UI language as fallback");
-                String question = messages.get(messages.size() - 1).path("content").asText();
-                var selected = question.startsWith("{") ? JSON.readTree(question).path("choice") : null;
-                if (clicked ? !JSON.valueToTree(choice).equals(selected) : selected != null && !selected.isMissingNode())
+                JsonNode selected = clicked ? JSON.valueToTree(choice) : null;
+                if (!Objects.equals(selected, question.get("choice")))
                     throw new AssertionError("Only an actual shortcut supplies its source, option number and original label");
                 terminal(mvc, start(mvc, session, "继续"));
                 var continued = sent.getLast().path("messages");
                 var prior = earlierDialogue(continued).get(1);
-                if (clicked != prior.has("choice")) throw new AssertionError("Keep the source of the reply in history");
+                if (!Objects.equals(selected, prior.get("choice"))) throw new AssertionError("Keep the source of the reply in history");
                 mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
             }
             reads.clear(); readTargets.clear();
