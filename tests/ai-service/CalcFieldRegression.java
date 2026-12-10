@@ -1547,19 +1547,24 @@ final class CalcFieldRegression {
             if (!"DETAIL_PASS".equals(candidate.path("validation").asText()) || !expected.equals(candidate.path("expression").asText()))
                 throw new AssertionError("dialect correction " + candidate);
             String cause = "pg".equals(connector) ? "formula_execution_failed" : "invalid_formula";
-            if (!requests.get(2).toString().contains(cause))
-                throw new AssertionError("Wrong reason for the rejected candidate: " + requests.get(2));
+            var reasons = new HashSet<String>();
+            String date = "";
+            for (var message : requests.getLast().path("messages")) {
+                if (!"tool".equals(message.path("role").asText())) continue;
+                var result = JSON.readTree(message.path("content").asText());
+                if (result.has("code")) reasons.add(result.path("code").asText());
+                if (result.has("date")) date = result.path("date").asText();
+            }
+            if (!reasons.contains(cause))
+                throw new AssertionError("Expected " + cause + " for the rejected candidate, got " + reasons);
             String system = requests.getFirst().at("/messages/0/content").asText();
             if (!system.contains("read_dialect_guide") || system.contains("FROM_UNIXTIME(") || system.contains("EXTRACT(MONTH"))
                 throw new AssertionError("Load date functions only when the author needs them");
-            var afterGuide = requests.get(1).path("messages");
-            var guide = JSON.readTree(afterGuide.get(afterGuide.size() - 1).path("content").asText());
-            String date = guide.path("date").asText();
             if (!date.contains(extract ? "EXTRACT(MONTH FROM date_column)" : "MONTH(date_column)")
                     || date.contains("TO_CHAR(date_column, 'YYYY-MM')") != "pg".equals(example.dialect())
                     || date.contains("FROM_UNIXTIME(") != "mysql".equals(example.dialect()) || !date.contains("1 至 12")
                     || independent && !PLUGIN_DATE.equals(date))
-                throw new AssertionError("Wrong month reference for the calculated field: " + guide);
+                throw new AssertionError("Wrong month reference for the calculated field: " + date);
             byte[] apply = JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
                     "draftVersion", session.path("draftVersion").asText()));
             var checked = JSON.readTree(mvc.perform(post(path + "/check-application").contentType(MediaType.APPLICATION_JSON)
