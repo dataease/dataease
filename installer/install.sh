@@ -332,6 +332,21 @@ function check_and_prepare_env_params() {
    fi
    set +a
 
+   # 全新安装生成随机 admin 初始密码，写入 .env 后重启/升级复用，避免使用公开默认密码。
+   if [[ "$INSTALL_TYPE" == "install" && -z "${DE_ADMIN_PWD:-}" ]]; then
+      local generated_pwd
+      generated_pwd=$(uuidgen 2>/dev/null | tr -d '-' || cat /proc/sys/kernel/random/uuid 2>/dev/null | tr -d '-')
+      if [[ -z "$generated_pwd" ]]; then
+         generated_pwd=$(openssl rand -hex 16 2>/dev/null)
+      fi
+      if [[ -n "$generated_pwd" ]]; then
+         DE_ADMIN_PWD="DE-${generated_pwd}"
+      else
+         DE_ADMIN_PWD="DataEase@123456"
+      fi
+      export DE_ADMIN_PWD
+   fi
+
    prompt_database_config
    set_database_profile
    validate_database_password || exit 1
@@ -671,7 +686,7 @@ function start_de_service() {
    echo
    if [[ $INSTALL_TYPE != "upgrade" ]];then
       echo -e "======================= 安装完成 =======================\n" 2>&1 | tee -a ${CURRENT_DIR}/install.log
-      echo -e "系统登录信息如下:\n\t访问地址: http://服务器IP:$access_port\n\t用户名: admin\n\t初始密码: DataEase@123456" 2>&1 | tee -a ${CURRENT_DIR}/install.log
+      echo -e "系统登录信息如下:\n\t访问地址: http://服务器IP:$access_port\n\t用户名: admin\n\t初始密码: ${DE_ADMIN_PWD:-DataEase@123456}" 2>&1 | tee -a ${CURRENT_DIR}/install.log
    else
       echo -e "======================= 升级完成 =======================\n" 2>&1 | tee -a ${CURRENT_DIR}/install.log
    fi
