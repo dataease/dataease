@@ -16,10 +16,11 @@ final class EditorDialogue {
             var turn = entry.dialogue();
             if (turn == null) continue;
             var answer = new LinkedHashMap<>(turn.facts());
-            answer.put("author", excerpt(turn.author(), Math.max(NOTE_CHARACTERS, remaining)));
-            remaining -= turn.author().length();
-            answer.put("text", excerpt(turn.text(), Math.max(NOTE_CHARACTERS, remaining)));
-            remaining -= turn.text().length();
+            // Split the remaining space, letting either side use what the other does not need.
+            int share = Math.max(NOTE_CHARACTERS, remaining / 2);
+            answer.put("author", excerpt(turn.author(), Math.max(share, remaining - turn.text().length())));
+            answer.put("text", excerpt(turn.text(), Math.max(share, remaining - turn.author().length())));
+            remaining = Math.max(0, remaining - turn.author().length() - turn.text().length());
             dialogue.addFirst(answer);
         }
         return dialogue;

@@ -383,6 +383,8 @@ final class CalcFieldRegression {
                     : frame(Map.of("content", "Historical validation"), "stop");
         }
         if ("calc-history-choices".equals(mode)) return frame(Map.of("content", "Which revenue convention?\n1. Gross orders\n2. Paid orders only"), "stop");
+        if ("calc-history-long-choices".equals(mode)) return frame(Map.of("content",
+                "Reporting context. ".repeat(20) + "\n1. Order date\n2. Settlement date\n" + "Example calculation. ".repeat(20)), "stop");
         if ("calc-history".equals(mode)) return frame(Map.of("content", "Historical validation"), "stop");
         String explanation = switch (mode) {
             case "calc-unit-ask" -> "Which Amount do you mean, the source column or the calculated field? What is its unit?";
@@ -926,6 +928,22 @@ final class CalcFieldRegression {
                 || !choices.contains("Gross orders") || !choices.contains("Paid orders only")
                 || !"2".equals(history.get(3).path("author").asText()))
             throw new AssertionError("Shorten the oversized paste but keep the recent clarification, choices and numeric reply");
+
+        mode.set("calc-history-long-choices");
+        http.ask(base, fresh, "Keep answering in English. " + "Order details ".repeat(460) + "Which date should we use?");
+        mode.set("calc-history");
+        requests.clear();
+        http.ask(base, fresh, "第二个");
+        var followUp = requests.getFirst().path("messages");
+        var question = JSON.readTree(followUp.get(followUp.size() - 1).path("content").asText());
+        var prior = question.path("earlierDialogue");
+        var latest = prior.get(prior.size() - 1);
+        String author = latest.path("author").asText();
+        String options = latest.path("text").asText();
+        if (!"第二个".equals(question.path("userMessage").asText()) || question.has("choice")
+                || !author.startsWith("Keep answering in English.") || !author.endsWith("Which date should we use?")
+                || !options.contains("1. Order date") || !options.contains("2. Settlement date"))
+            throw new AssertionError("A long question must leave room for the options a typed follow-up refers to");
         http.ok("DELETE", base + "/" + fresh.path("sessionId").asText(), null);
         verifyStoppedFormula(http, mode, requests, opening, base);
     }
