@@ -16,6 +16,15 @@ import java.util.ArrayList;
 public class GBase8cDialect extends PostgreSQLDialect {
 
     @Override
+    protected String columnType(int sqlTypeCode) {
+        return switch (sqlTypeCode) {
+            // The native driver binds character LOBs as text, not PostgreSQL OIDs.
+            case SqlTypes.CLOB, SqlTypes.NCLOB -> "text";
+            default -> super.columnType(sqlTypeCode);
+        };
+    }
+
+    @Override
     public boolean supportsFetchClause(FetchClauseType type) {
         return false;
     }
