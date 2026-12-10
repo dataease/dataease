@@ -874,13 +874,17 @@ const confirmEditCalc = () => {
   })
 }
 
+const PREVIEW_DEFAULT_COLUMN_WIDTH = 132
+const PREVIEW_TEXT_COLUMN_WIDTH = 160
+const PREVIEW_FIXED_COLUMN_WIDTH = 150
+
 const generateColumns = (arr: Field[]) =>
   arr.map(ele => ({
     key: ele.dataeaseName,
     deType: ele.deType,
     dataKey: ele.dataeaseName,
     title: ele.name,
-    width: 150,
+    width: ele.deType === 0 ? PREVIEW_TEXT_COLUMN_WIDTH : PREVIEW_DEFAULT_COLUMN_WIDTH,
     headerCellRenderer: ({ column }) => (
       <div class="flex-align-center">
         <ElIcon>
@@ -2250,7 +2254,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
         <div v-if="!datasourceTableData.length && searchTable !== ''" class="el-empty">
           <div
             class="el-empty__description"
-            style="margin-top: 80px; color: #5e6d82; text-align: center; font-size: 14px"
+            style="margin-top: 80px; font-size: 14px; color: #5e6d82; text-align: center"
           >
             {{ t('data_set.relevant_content_found') }}
           </div>
@@ -2528,7 +2532,12 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
                   v-for="(column, index) in columns"
                   :prop="column.dataKey"
                   :label="column.title"
-                  :width="columns.length - 1 === index ? 150 : 'auto'"
+                  :width="
+                    columns.length - 1 === index
+                      ? Math.max(PREVIEW_FIXED_COLUMN_WIDTH, column.width)
+                      : undefined
+                  "
+                  :min-width="columns.length - 1 === index ? undefined : column.width"
                   :fixed="columns.length - 1 === index ? 'right' : false"
                 >
                   <template #header>
