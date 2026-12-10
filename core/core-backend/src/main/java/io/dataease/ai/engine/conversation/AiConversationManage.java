@@ -1063,8 +1063,8 @@ public class AiConversationManage implements AiToolConversationFeature {
         String instructions = scene(state.view.scene()).instruction(state.context);
         if (scene(state.view.scene()).editorConversation()) {
             String locale = LocaleContextHolder.getLocale().toLanguageTag();
-            instructions = EDITOR_INSTRUCTION + "\n"
-                    + AiPromptResources.section("conversation.md", "editorLocale").formatted(locale) + "\n\n" + instructions;
+            instructions = EDITOR_INSTRUCTION + "\n\n" + instructions + "\n\n"
+                    + AiPromptResources.section("conversation.md", "editorLocale").formatted(locale);
         }
         if (state.suggestionOrigin != null)
             instructions += "\n" + AiToolProtocol.result(Map.of("suggestionOrigin", targetData(state.suggestionOrigin)));
