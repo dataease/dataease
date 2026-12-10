@@ -1348,7 +1348,7 @@ test("formula correction shows both validation outcomes and keeps the detail bei
   await expect(process.locator(":scope > button")).toHaveAttribute("aria-expanded", "true");
   await expect(rejected).toHaveAttribute("open", "");
   await expect(summary).toHaveText("执行过程 · 总耗时 2.67 s");
-  await expect(answer).toContainText("已校验修正后的公式。");
+  await expect(answer).toHaveText("正在确认修正结果。已校验修正后的公式。");
   expect((await summary.boundingBox()).y).toBeLessThan((await answer.boundingBox()).y);
   await summary.click();
   await expect(rejected.locator("summary")).toBeHidden();
@@ -1365,9 +1365,7 @@ test("formula correction shows both validation outcomes and keeps the detail bei
   await expect(passed.locator("summary")).toHaveText("步骤 2 · 校验公式 [orders_id] · 通过");
   await expect(passed).not.toHaveAttribute("open", "");
   await expect(process).not.toContainText("已校验修正后的公式。");
-  await expect(
-    drawer.getByText("已校验修正后的公式。", { exact: true })
-  ).toBeVisible();
+  await expect(answer).toBeVisible();
 });
 
 for (const legacyHeader of [true, false]) {
