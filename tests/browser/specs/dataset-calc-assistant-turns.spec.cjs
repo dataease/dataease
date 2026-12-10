@@ -395,7 +395,7 @@ test("numbered clarification choices fit the narrow panel and accept a typed num
   await ask(drawer, "2");
   await completed(drawer, 2);
   await expect(choices.nth(1)).toBeDisabled();
-  await expect(choices.nth(1)).toHaveAttribute("aria-pressed", "true");
+  await expect(choices.nth(1)).toHaveAttribute("aria-pressed", "false");
   await expect(choices.nth(0)).toHaveAttribute("aria-pressed", "false");
 });
 
@@ -590,7 +590,8 @@ test("the current formula or any selected turn is frozen as the basis of each qu
   await ask(drawer, "每条记录计为一");
   await completed(drawer, 5);
   expect(state.opens[4].sql).toBe("");
-  await ask(drawer, "根据第二轮保留三位小数");
+  await drawer.getByRole("combobox", { name: "本轮引用来源" }).selectOption("2");
+  await ask(drawer, "保留三位小数");
   await completed(drawer, 6);
   expect(state.opens[5].sql).toBe(second);
   expect(state.checks).toEqual(["s1", "s1", "s2"]);
@@ -637,13 +638,14 @@ test("asking about a previous validation preserves the edited formula and origin
   await expect(drawer.locator(".cm-content")).toHaveText(manual);
 });
 
-test("explicit revalidation uses the current draft even with a pending suggestion", async ({ page }) => {
+test("the selected draft stays visible when asking to revalidate with a pending suggestion", async ({ page }) => {
   const state = await serveTurns(page);
   await page.goto("/");
   const drawer = await openDrawer(page);
   await drawer.locator(".cm-content").fill(manual);
   await ask(drawer, "给这个公式提一个建议");
   await completed(drawer, 1);
+  await drawer.getByRole("combobox", { name: "本轮引用来源" }).selectOption({ label: "编辑器当前公式" });
   await ask(drawer, "重新校验当前公式");
   await completed(drawer, 2);
   expect(state.opens[1].sql).toBe(manual);
@@ -1107,21 +1109,16 @@ test("a single blank basis keeps the discussion and recomputes the next formula 
   await expect(source.locator("option:checked")).toContainText("编辑器当前公式");
   await expect(firstLine).toContainText(manual);
   await ask(drawer, "按订单统计");
-  const original = await completed(drawer, 1);
+  await completed(drawer, 1);
   await expect(source.locator("option:checked")).toContainText("建议 #1");
   await expect(firstLine).toContainText(first);
   await source.selectOption({ label: "不引用公式" });
-  await ask(drawer, "沿用这个业务口径");
+  await ask(drawer, "参考上一版的业务口径");
   const without = await completed(drawer, 2);
   expect(state.opens[1]).toMatchObject({ previousSessionId: "s1", sql: "" });
   await expect(without.getByText(/生成依据/)).toHaveCount(0);
   await expect(source.locator("option:checked")).toContainText("建议 #2");
   await expect(firstLine).toContainText(second);
-  await button(original, "基于此建议追问").click();
-  await ask(drawer, "请从头写，沿用刚才确定的口径");
-  const scratch = await completed(drawer, 3);
-  expect(state.opens[2]).toMatchObject({ previousSessionId: "s2", sql: "" });
-  await expect(scratch.getByText(/生成依据/)).toHaveCount(0);
 });
 
 test("new conversation closes a running formula reply and starts from the current field", async ({

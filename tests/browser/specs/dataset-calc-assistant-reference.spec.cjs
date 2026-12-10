@@ -130,7 +130,7 @@ test("locate the original formula question from its retry suggestion while keepi
   expect(openings.map((opening) => opening.sql)).toEqual(["[orders_id]", ""]);
 });
 
-test("starting from scratch shows the effective source before sending and resets it for the next turn", async ({
+test("asking to start over preserves a manually selected suggestion for this turn", async ({
   page,
 }) => {
   const openings = await serveAnswers(page, [
@@ -150,14 +150,9 @@ test("starting from scratch shows the effective source before sending and resets
   await source.selectOption({ label: "建议 #1 · 订单数" });
   const input = panel.getByRole("textbox");
   await input.fill("请从头写");
-  await expect(source.locator("option:checked")).toHaveText("不引用公式");
-  const hint = panel.getByText("提问要求从头写，本轮不引用。", { exact: true });
-  await expect(hint).toBeVisible();
-  await expect(button(panel, "查看公式")).toBeHidden();
-  await input.fill("修改这个建议");
-  await expect(hint).toBeHidden();
+  await expect(button(panel, "查看公式")).toBeVisible();
   await expect(source.locator("option:checked")).toHaveText("建议 #1 · 订单数");
   await ask(panel, "请从头写");
-  expect(openings[1]).toMatchObject({ previousSessionId: "s1", sql: "" });
+  expect(openings[1]).toMatchObject({ previousSessionId: "s1", sql: "[orders_id]" });
   await expect(source.locator("option:checked")).toContainText("自动");
 });

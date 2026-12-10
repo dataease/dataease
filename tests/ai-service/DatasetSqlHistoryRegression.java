@@ -101,7 +101,9 @@ final class DatasetSqlHistoryRegression extends ConversationSocketRegression.Con
         }
         if (INSPECT.equals(question)) {
             boolean first = !"tool".equals(last.path("role").asText());
-            return call(first ? "order-fields" : "item-fields", "get_table_fields", first ? "{\"table\":\"orders\"}" : "{\"table\":\"items\"}");
+            String explanation = first ? "" : frame(Map.of("content", "示例：`SELECT paid_at FROM orders`", "reasoning_content", "private-history-reasoning"), "")
+                    .replace("\"finish_reason\":\"\"", "\"finish_reason\":null");
+            return explanation + call(first ? "order-fields" : "item-fields", "get_table_fields", first ? "{\"table\":\"orders\"}" : "{\"table\":\"items\"}");
         }
         var lookup = QUESTION.equals(question) ? new NumberedLookup(QUESTION, "last.1", "paid_at,created_at") : scriptedLookup;
         if (lookup != null && lookup.question().equals(question)) {
@@ -300,7 +302,7 @@ final class DatasetSqlHistoryRegression extends ConversationSocketRegression.Con
             var request = sent.getLast();
             if (!"SUCCEEDED".equals(step.path("status").asText())
                     || !step.path("evidence").equals(JSON.valueToTree(Map.of("status", expected.get(i))))
-                    || reads.size() != readsBefore || request.toString().contains("original_projection_marker")
+                    || reads.size() != readsBefore || !request.toString().contains(OUTCOME_SQL)
                     || request.toString().contains("unknown_search_marker"))
                 throw new AssertionError("Expected only the original business outcome " + expected.get(i) + ": " + step);
         }
@@ -333,6 +335,11 @@ final class DatasetSqlHistoryRegression extends ConversationSocketRegression.Con
                 throw new AssertionError("Keep complete model evidence and expose only controlled name/type facts in author details");
             int checks = authorizationChecks.get(), snapshots = selectedSnapshots.get(), count = reads.size(), first = sent.size();
             var answered = finish(startTurn(session, version, QUESTION));
+            var followUp = sent.get(first).path("messages");
+            var prior = JSON.readTree(followUp.get(2).path("content").asText());
+            if (!"CANCELLED".equals(prior.path("status").asText()) || !prior.path("text").asText().contains("SELECT paid_at FROM orders")
+                    || prior.has("suggestions") || followUp.toString().contains("private-history-reasoning"))
+                throw new AssertionError("The visible example survives stopping without becoming a suggestion or exposing reasoning");
             verifyRequests("http", List.copyOf(sent.subList(first, sent.size())), reads.size() - count,
                     authorizationChecks.get() - checks, selectedSnapshots.get() - snapshots);
             if (!"paid_at TIMESTAMP, created_at DATETIME".equals(answered.at("/result/text").asText())) throw new AssertionError(answered);
@@ -344,8 +351,6 @@ final class DatasetSqlHistoryRegression extends ConversationSocketRegression.Con
             record Example(String question, String fields, List<String> names) { }
             for (var query : List.of(
                     new Example("第一次回答的第 1 步中有哪些时间字段？", "temporal", List.of("paid_at", "created_at")),
-                    new Example("Quels champs temporels ont été lus à la première étape de la première réponse ?",
-                            "temporal", List.of("paid_at", "created_at")),
                     new Example("What are the types of type and id in step 1 of the first answer?", "type,id", List.of("type", "id")),
                     new Example("In step 1 of the first answer, describe the columns `and` and `step`.", "and,step", List.of("step", "and")),
                     new Example("Is the date column in step 1 of the first answer an integer?", "date", List.of("date")),

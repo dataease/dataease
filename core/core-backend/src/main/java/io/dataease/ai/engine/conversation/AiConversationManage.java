@@ -119,6 +119,8 @@ public class AiConversationManage implements AiToolConversationFeature {
         final AiConversationScene.Context suggestionOrigin;
         final List<Message> history = new ArrayList<>();
         final List<AiToolProtocol.Message> toolHistory = new ArrayList<>();
+        final List<EditorDialogue.Exchange> dialogue = new ArrayList<>();
+        boolean editorToolHistory;
         EditorStepHistory stepHistory = new EditorStepHistory();
         volatile List<HistoryTarget> historyTargets = List.of();
         final Set<String> deliveredTasks = new HashSet<>();
@@ -154,15 +156,13 @@ public class AiConversationManage implements AiToolConversationFeature {
         final boolean toolConversation;
         final boolean synchronousHistory;
         final int priorAnswers;
-        final EditorDialogue editorDialogue;
         final Map<String, Object> selectedSuggestion;
         final Locale editorLocale;
         long historyVersion;
         final Map<String, Run> retries = new HashMap<>();
         Run first, latest;
-        Task(State state, Turn request, Prompt prompt, AiToolProtocol.Input input, long historyVersion, EditorDialogue editorDialogue, boolean synchronousHistory) {
+        Task(State state, Turn request, Prompt prompt, AiToolProtocol.Input input, long historyVersion, boolean synchronousHistory) {
             this.synchronousHistory = synchronousHistory;
-            this.editorDialogue = editorDialogue;
             this.selectedSuggestion = selection(state, request);
             this.editorLocale = LocaleContextHolder.getLocale();
             this.state = state; this.request = request; this.prompt = prompt; this.input = input; this.historyVersion = historyVersion;
@@ -179,6 +179,8 @@ public class AiConversationManage implements AiToolConversationFeature {
         final String attemptId = UUID.randomUUID().toString();
         final String sourceAttemptId;
         final int attemptNumber;
+        int answerNumber;
+        final Integer retryOf;
         Metering metering;
         boolean replayUnsafe;
         String question;
@@ -210,6 +212,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             lease = task.synchronousHistory ? Long.MAX_VALUE : System.currentTimeMillis() + leaseMillis;
             this.state = state; this.task = task; this.question = task.request.text(); this.stream = stream;
             sourceAttemptId = task.latest == null ? null : task.latest.attemptId;
+            retryOf = task.latest == null ? null : task.latest.answerNumber;
             attemptNumber = task.latest == null ? 1 : task.latest.attemptNumber + 1;
         }
     }
@@ -368,14 +371,19 @@ public class AiConversationManage implements AiToolConversationFeature {
                         throw AiErrors.error("scope_changed");
                     if (source.executing.get() || source.historyVersion != sourceHistory) throw AiErrors.error("concurrency");
                     created.stepHistory = source.stepHistory;
-                    if (source.context.resourceId().equals(context.resourceId()) && source.context.isCross() == context.isCross())
-                        created.selectedSuggestion = source.selectedSuggestion;
-                    created.history.addAll(source.history); created.toolHistory.addAll(source.toolHistory);
-                    var targets = new ArrayList<>(source.historyTargets);
-                    int size = source.toolHistory.isEmpty() ? source.history.size() : source.toolHistory.size();
-                    int lastEnd = source.historyTargets.isEmpty() ? 0 : source.historyTargets.getLast().endExclusive();
-                    if (size > lastEnd) targets.add(new HistoryTarget(source.context, size));
-                    created.historyTargets = List.copyOf(targets);
+                    if (source.editor != null) {
+                        created.dialogue.addAll(source.dialogue);
+                        created.editorToolHistory = source.editorToolHistory;
+                        if (source.context.resourceId().equals(context.resourceId()) && source.context.isCross() == context.isCross())
+                            created.selectedSuggestion = source.selectedSuggestion;
+                    } else {
+                        created.history.addAll(source.history); created.toolHistory.addAll(source.toolHistory);
+                        var targets = new ArrayList<>(source.historyTargets);
+                        int size = source.toolHistory.isEmpty() ? source.history.size() : source.toolHistory.size();
+                        int lastEnd = targets.isEmpty() ? 0 : targets.getLast().endExclusive();
+                        if (size > lastEnd) targets.add(new HistoryTarget(source.context, size));
+                        created.historyTargets = List.copyOf(targets);
+                    }
                     created.turns = source.turns; created.historyVersion = source.historyVersion;
                 }
                 // Reject before retiring a previous context. A full registry must not break a live editor.
@@ -396,7 +404,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 }
                 created.opening = request;
                 bind(created, "open", request.openKey(), opening, null);
-                // Replaced idle editors keep only bounded result/task records; no history or interaction quota.
+                // Keep each editor snapshot's dialogue for a retry on that branch. Ordinary sessions release history.
                 if (!single) for (State previous : sessions.values()) {
                     if (previous.single || !same(previous.owner, owner) || !previous.view.editorId().equals(request.editorId())) continue;
                     synchronized (previous) {
@@ -536,13 +544,16 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (state.executing.get()) throw AiErrors.error("concurrency");
             if (state.turns >= MAX_TURNS || state.stepHistory.size() >= MAX_TURNS) throw AiErrors.error("input_limit");
             String answer = result.text() + (result.sql() == null ? "" : "\nSQL:\n" + result.sql());
-            if (state.toolHistory.isEmpty()) {
+            if (state.editor != null) {
+                int number = state.stepHistory.record(attemptId, state.context, List.of());
+                state.dialogue.add(new EditorDialogue.Exchange(input.text(), result.text(),
+                        answerFacts(state, number, "COMPLETED", null, List.of(), result)));
+            } else if (state.toolHistory.isEmpty()) {
                 state.history.add(new UserMessage(input.text())); state.history.add(new AssistantMessage(answer));
             } else {
                 state.toolHistory.add(AiToolProtocol.Message.text("user", input.text()));
                 state.toolHistory.add(AiToolProtocol.Message.text("assistant", answer));
             }
-            if (scene(state.view.scene()).editorConversation()) state.stepHistory.record(attemptId, state.context, List.of());
             state.turns++; state.historyVersion++; state.deliveredTasks.add(attemptId);
         }
     }
@@ -556,7 +567,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             synchronized (state) {
                 if (state.retired) throw AiErrors.error("scope_changed");
                 requireConnection(state, request.subscription());
-                if (state.toolHistory.isEmpty() && scene(state.view.scene()).editorConversation()
+                if (!state.editorToolHistory && state.editor != null
                         && state.stepHistory.answers().stream().anyMatch(answer -> !answer.steps().isEmpty())) {
                     // A stopped execution can have recorded steps before any tool conversation was committed.
                     var task = prepareTask(state, request, List.of(EditorStepSearch.TOOL), true);
@@ -569,8 +580,8 @@ public class AiConversationManage implements AiToolConversationFeature {
         try {
             authorized(state, () -> { check(state); return null; });
             if (state.turns >= MAX_TURNS || state.stepHistory.size() >= MAX_TURNS) throw AiErrors.error("input_limit");
-            if (!state.toolHistory.isEmpty()) throw AiErrors.error("unsupported");
-            var dialogue = editorDialogue(state, request.text());
+            if (state.editorToolHistory || !state.toolHistory.isEmpty()) throw AiErrors.error("unsupported");
+            var dialogue = editorDialogue(state);
             var messages = promptHistory(state, dialogue);
             messages.add(new UserMessage(currentQuestion(state, request, dialogue)));
             Prompt prompt = new Prompt(messages);
@@ -585,10 +596,14 @@ public class AiConversationManage implements AiToolConversationFeature {
                 String text = response.getResult().getOutput().getText();
                 if (text == null || text.isBlank()) throw AiErrors.error("response_invalid");
                 if (state.retired) throw AiErrors.error("scope_changed");
-                state.history.add(new UserMessage(request.text())); state.history.add(new AssistantMessage(text)); state.turns++; state.historyVersion++;
-                if (scene(state.view.scene()).editorConversation()) {
+                state.turns++; state.historyVersion++;
+                if (state.editor != null) {
                     state.selectedSuggestion = selection(state, request);
-                    state.stepHistory.record(execution.executionId(), state.context, List.of());
+                    int number = state.stepHistory.record(execution.executionId(), state.context, List.of());
+                    state.dialogue.add(new EditorDialogue.Exchange(request.text(), text,
+                            answerFacts(state, number, "COMPLETED", request.generationBasis(), List.of(), null)));
+                } else {
+                    state.history.add(new UserMessage(request.text())); state.history.add(new AssistantMessage(text));
                 }
                 return new Answer(id, execution.executionId(), state.view.contextVersion(), "COMPLETED", text);
             });
@@ -618,12 +633,12 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
 
     private Task prepareTask(State state, Turn request, List<AiToolProtocol.Definition> definitions, boolean synchronousHistory) {
-        var dialogue = editorDialogue(state, request.text());
+        var dialogue = editorDialogue(state);
         var messages = promptHistory(state, dialogue);
         String question = authorized(state, () -> currentQuestion(state, request, dialogue));
         messages.add(new UserMessage(question));
         return new Task(state, request, new Prompt(List.copyOf(messages)),
-                toolInput(state, messages.getFirst().getText(), question, definitions, dialogue), state.historyVersion, dialogue, synchronousHistory);
+                toolInput(state, messages.getFirst().getText(), question, definitions, dialogue), state.historyVersion, synchronousHistory);
     }
     public Execution start(String id, Turn request) {
         State state = owned(id);
@@ -728,7 +743,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (stream instanceof AiRuntimeManage.ToolStreaming) run.transcript.addAll(input.messages());
             for (Run old : state.runs.values()) discardText(old, scene(state.view.scene()).editorConversation());
             if (!state.single && scene(state.view.scene()).editorConversation())
-                state.stepHistory.record(stream.executionId(), state.context, List.of());
+                run.answerNumber = state.stepHistory.record(stream.executionId(), state.context, List.of());
             state.runs.put(stream.executionId(), run); state.active = run; state.singleFinished = false;
             task.latest = run; if (task.first == null) task.first = run;
             if (retryKey != null) task.retries.put(retryKey, run);
@@ -1020,36 +1035,20 @@ public class AiConversationManage implements AiToolConversationFeature {
                     terminate(run, "FAILED", "step_limit");
                     return;
                 }
-                boolean editorRetry = run.sourceAttemptId != null && scene(run.state.view.scene()).editorConversation();
-                boolean recordHistory = !run.state.single && (run.state.retired ? editorRetry : run.task.historyVersion == run.state.historyVersion);
-                if (run.state.single || recordHistory) {
+                if (run.state.editor == null && !run.state.single && !run.state.retired
+                        && run.task.historyVersion == run.state.historyVersion) {
                     run.state.history.clear();
                     run.state.toolHistory.clear();
-                }
-                if (recordHistory) {
-                    // A retry can finish after this editor has moved to another question. Rebuild
-                    // its branch from the original task, including the answer to which a user can reply.
-                    if (run.task.synchronousHistory) {
-                        run.task.editorDialogue.original().forEach(message -> run.state.history.add(chatMessage(message)));
-                        run.state.history.add(new UserMessage(run.task.request.text()));
-                        run.state.history.add(new AssistantMessage(run.text.toString()));
-                    } else if (run.stream instanceof AiRuntimeManage.ToolStreaming && scene(run.state.view.scene()).editorConversation()) {
-                        run.state.toolHistory.addAll(run.task.editorDialogue.original());
-                        run.state.toolHistory.add(AiToolProtocol.Message.text("user", run.task.request.text()));
-                        run.state.toolHistory.add(AiToolProtocol.Message.text("assistant", run.text.toString()));
-                    } else if (run.stream instanceof AiRuntimeManage.ToolStreaming) {
+                    if (run.stream instanceof AiRuntimeManage.ToolStreaming) {
                         var completed = new ArrayList<>(run.transcript);
                         completed.set(run.task.input.messages().size() - 1, AiToolProtocol.Message.text("user", run.question));
                         run.state.toolHistory.addAll(completed.stream().filter(message -> !"system".equals(message.role())).toList());
                     } else {
                         var original = run.task.prompt.getInstructions();
-                        if (run.task.editorDialogue == null) run.state.history.addAll(original.subList(1, original.size() - 1));
-                        else run.task.editorDialogue.original().forEach(message -> run.state.history.add(chatMessage(message)));
+                        run.state.history.addAll(original.subList(1, original.size() - 1));
                         run.state.history.add(new UserMessage(run.task.request.text()));
                         run.state.history.add(new AssistantMessage(run.text.toString()));
                     }
-                    run.state.selectedSuggestion = run.task.selectedSuggestion;
-                    run.state.retryContinuation = editorRetry ? run.stream.executionId() : null;
                     run.task.historyVersion = ++run.state.historyVersion;
                 }
                 run.state.turns++;
@@ -1060,7 +1059,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
 
     /** Attribute historical messages without promoting stale metadata to the current tool scope. */
-    private String instruction(State state, int omitted) {
+    private String instruction(State state) {
         String instructions = scene(state.view.scene()).instruction(state.context);
         if (scene(state.view.scene()).editorConversation()) {
             String locale = LocaleContextHolder.getLocale().toLanguageTag();
@@ -1073,12 +1072,9 @@ public class AiConversationManage implements AiToolConversationFeature {
         var ranges = new ArrayList<Map<String, Object>>();
         int start = 0;
         for (var target : state.historyTargets) {
-            if (target.endExclusive() > omitted) ranges.add(Map.of("fromInclusive", Math.max(0, start - omitted),
-                    "toExclusive", target.endExclusive() - omitted, "target", targetData(target.context())));
+            ranges.add(Map.of("fromInclusive", start,
+                    "toExclusive", target.endExclusive(), "target", targetData(target.context())));
             start = target.endExclusive();
-        }
-        if (scene(state.view.scene()).editorConversation()) {
-            return instructions + "\n" + AiToolProtocol.result(Map.of("currentTarget", targetData(state.context), "historicalTargets", ranges));
         }
         String stateSection = state.context.editorResource() != null ? "manualPreview"
                 : state.context.resourceId().isBlank() ? "unselected" : "selected";
@@ -1099,21 +1095,16 @@ public class AiConversationManage implements AiToolConversationFeature {
         }
         return target;
     }
-    private EditorDialogue editorDialogue(State state, String question) {
+    private EditorDialogue editorDialogue(State state) {
         if (!scene(state.view.scene()).editorConversation()) return null;
-        var original = state.toolHistory.isEmpty() ? state.history.stream()
-                .map(message -> AiToolProtocol.Message.text(message.getMessageType().getValue(), message.getText())).toList() : state.toolHistory;
-        return EditorDialogue.project(original, question, index -> {
-            for (var target : state.historyTargets) if (index < target.endExclusive()) return target.context().resourceId();
-            return state.context.resourceId();
-        });
+        return EditorDialogue.project(state.dialogue, JSON);
     }
     private static Message chatMessage(AiToolProtocol.Message message) {
         return "user".equals(message.role()) ? new UserMessage(message.content()) : new AssistantMessage(message.content());
     }
     private ArrayList<Message> promptHistory(State state, EditorDialogue dialogue) {
         var messages = new ArrayList<Message>();
-        messages.add(new SystemMessage(instruction(state, dialogue == null ? 0 : dialogue.omitted())));
+        messages.add(new SystemMessage(instruction(state)));
         if (dialogue == null) messages.addAll(state.history);
         else dialogue.recent().forEach(message -> messages.add(chatMessage(message)));
         return messages;
@@ -1149,8 +1140,8 @@ public class AiConversationManage implements AiToolConversationFeature {
             }
             if (!state.selectedSuggestion.isEmpty() && (basis == null || basis.kind() != BasisKind.NONE))
                 envelope.put("selectedSuggestion", state.selectedSuggestion);
-            if (dialogue.omitted() > 0) envelope.put("earlierDialogue", dialogue.notes());
-            if (!envelope.isEmpty()) {
+            if (!dialogue.notes().isEmpty()) envelope.put("earlierDialogue", dialogue.notes());
+            if (!envelope.isEmpty() || state.opening.previousSessionId() != null) {
                 envelope.put("currentTarget", targetData(state.context));
                 envelope.put("userMessage", question);
                 try { return JSON.writeValueAsString(envelope); }
@@ -1424,6 +1415,45 @@ public class AiConversationManage implements AiToolConversationFeature {
             else terminate(run, "FAILED", error);
         }
     }
+    private static Map<String, Object> answerFacts(State state, int number, String status, GenerationBasis basis,
+                                                    Collection<Result> delivered, Result result) {
+        var facts = new LinkedHashMap<String, Object>();
+        facts.put("answerNumber", number);
+        facts.put("status", status);
+        facts.put("target", targetData(state.context));
+        if (basis != null) facts.put("generationBasis", basis);
+        if (state.suggestionOrigin != null) facts.put("suggestionOrigin", targetData(state.suggestionOrigin));
+        // Match the editor's #N to the final card, or the last delivered card after interruption.
+        var cards = new ArrayList<>(delivered);
+        Result primary = cards.isEmpty() ? null : cards.getLast();
+        if (result != null && (result.sql() != null || result.calcField() != null)) {
+            primary = result.asCandidate(null, "");
+            if (!cards.contains(primary)) cards.add(primary);
+        }
+        var suggestions = new ArrayList<Map<String, Object>>();
+        for (var card : cards) {
+            String id = card.equals(primary) ? "#" + number : "#" + number + "." + (suggestions.size() + 1);
+            suggestions.add(Map.of("number", id, "validation", card.sql() != null ? "NOT_RUN" : card.calcField().validation(),
+                    "text", EditorDialogue.excerpt(card.sql() != null ? card.sql() : card.calcField().expression())));
+        }
+        if (!suggestions.isEmpty()) facts.put("suggestions", suggestions);
+        return facts;
+    }
+
+    private static void recordAnswer(Run run, String status) {
+        var state = run.state;
+        var facts = answerFacts(state, run.answerNumber, status, run.task.request.generationBasis(),
+                run.suggestions.keySet(), run.result);
+        if (run.retryOf != null) facts.put("retryOf", run.retryOf);
+        if (!run.steps.isEmpty()) facts.put("steps", run.steps.values().stream()
+                .map(step -> Map.of("number", step.number(), "action", step.name(), "status", step.status())).toList());
+        state.dialogue.add(new EditorDialogue.Exchange(run.task.request.text(), run.text.toString(), facts));
+        state.selectedSuggestion = run.task.selectedSuggestion;
+        if ("COMPLETED".equals(status) && !run.task.synchronousHistory && run.task.toolConversation) state.editorToolHistory = true;
+        state.retryContinuation = run.retryOf == null ? null : run.stream.executionId();
+        state.historyVersion++;
+    }
+
     private void terminate(Run run, String status, String error) {
         terminate(run, status, error, null);
     }
@@ -1444,7 +1474,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                         step.name(), status, step.parameters(), null, error));
             run.events.add(new Event(++run.sequence, "TOOL", null, error, ended));
         }
-        if (!run.state.closed && !run.state.single && scene(run.state.view.scene()).editorConversation()) {
+        if (!run.state.closed && run.state.editor != null) {
+            recordAnswer(run, status);
             run.state.stepHistory.record(run.stream.executionId(), run.state.context, List.copyOf(run.steps.values()));
         }
         run.steps.clear();
@@ -1486,7 +1517,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 }
                 state.operations.clear();
             }
-            state.history.clear(); state.toolHistory.clear(); state.historyTargets = List.of(); state.stepHistory = new EditorStepHistory(); state.runs.clear(); state.tasks.clear(); sessions.remove(state.view.sessionId(), state);
+            state.dialogue.clear(); state.history.clear(); state.toolHistory.clear(); state.historyTargets = List.of(); state.stepHistory = new EditorStepHistory(); state.runs.clear(); state.tasks.clear(); sessions.remove(state.view.sessionId(), state);
         }
     }
     public void cancelOpening(String openKey) {

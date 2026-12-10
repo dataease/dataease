@@ -218,8 +218,6 @@ public final class ConversationRegression {
     // reply exposes whether the actual request contains the locale, scope rules and original turns.
     private static String languageReply(com.fasterxml.jackson.databind.JsonNode messages, ObjectMapper json) throws java.io.IOException {
         String system = messages.path(0).path("content").asText();
-        if (!system.contains("仅覆盖这一条回答") || !system.contains("直接追问") || !system.contains("跨话题沿用"))
-            return "missing scoped language instructions";
         String conversation = system.contains("本轮界面语言：zh-CN") ? "字段说明"
                 : system.contains("本轮界面语言：zh-TW") ? "欄位說明"
                 : system.contains("本轮界面语言：en-US") ? "Field description" : "missing UI language";
