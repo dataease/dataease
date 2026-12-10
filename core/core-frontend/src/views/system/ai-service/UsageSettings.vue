@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { CaretBottom } from '@element-plus/icons-vue'
 import { Icon } from '@/components/icon-custom'
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
+import { presentError } from '@/config/axios/errorPresenter'
 import { useI18n } from '@/hooks/web/useI18n'
 import {
   getAiOrgs,
@@ -166,6 +167,8 @@ const save = async () => {
     }
     drawer.value = ''
     emit('saved')
+  } catch (error) {
+    presentError(error)
   } finally {
     saving.value = false
   }
