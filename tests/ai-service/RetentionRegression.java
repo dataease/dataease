@@ -261,7 +261,8 @@ public final class RetentionRegression {
     }
     private static void recoveredAudits(AiAuditManage audit, org.springframework.test.web.servlet.MockMvc mvc,
             org.springframework.jdbc.core.JdbcTemplate jdbc, Class<?> cleanupClass, Object cleanup) throws Exception {
-        long deadline = System.currentTimeMillis() - 1000;
+        // Recovery leaves five seconds for an in-flight terminal callback.
+        long deadline = System.currentTimeMillis() - 6000;
         var model = new AiRuntimeManage.ModelSnapshot(1L, 1L, 1L, "owned-model");
         var orphan = audit.session(new AuditContext("orphan-audit", deadline), model, 1L, null, "owned-resource", 45);
         var completed = orphan.begin("MODEL", "captured-request", null); completed.output("captured-response"); completed.finish(true, null);

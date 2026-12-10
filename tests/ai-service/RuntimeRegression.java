@@ -116,6 +116,24 @@ public final class RuntimeRegression {
             try{sample.call("sample");throw new AssertionError("sample master switch");}catch(AiErrors.Failure expected){}
             var task=provider.current(provider.task("synthetic-sql","task-1",sampleScope));
             try{task.call("sample");throw new AssertionError("background samples");}catch(AiErrors.Failure expected){}
+            if (Boolean.getBoolean("ai.test.runtimeOnly")) {
+                var slots = new java.util.ArrayList<AiExecutionContext>();
+                try {
+                    int limit = configuration.setting().getTaskMaxRunning();
+                    for (int i = 0; i < limit; i++) {
+                        var nativeTask = provider.task("synthetic-sql", "native-" + i, scope);
+                        slots.add(nativeTask);
+                        if (!"OK".equals(provider.current(nativeTask).call("native job"))) throw new AssertionError("registered task denied");
+                    }
+                    try (var extra = provider.task("synthetic-sql", "native-extra", scope)) {
+                        try { provider.current(extra).call("full"); throw new AssertionError("direct SDK bypassed background capacity"); }
+                        catch (AiErrors.Failure expected) { if (!"concurrency".equals(expected.safeCode())) throw expected; }
+                        slots.removeFirst().close();
+                        if (!"OK".equals(provider.current(extra).call("free"))) throw new AssertionError("native slot not released");
+                    }
+                } finally { slots.forEach(AiExecutionContext::close); }
+                System.out.println("PASS registered SDK background attempts share durable capacity and release on close");
+            }
             var configMvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(new io.dataease.ai.server.AiConfigurationServer(configuration, null)).build();
             var mapper = new ObjectMapper();
             var off = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(configMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/ai/settings")).andReturn().getResponse().getContentAsString());

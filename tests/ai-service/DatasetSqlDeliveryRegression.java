@@ -155,7 +155,9 @@ final class DatasetSqlDeliveryRegression {
                     var result = byExecution.path(0);
                     if (byExecution.size() != 1 || !execution.equals(result.path("executionId").asText())
                             || !"CANCELLED".equals(result.path("status").asText()) || !reason.equals(result.path("cancellationReason").asText())
-                            || result.hasNonNull("failureCode") || result.hasNonNull("startedAt")
+                            || result.hasNonNull("failureCode") || result.path("startedAt").asLong() <= 0
+                            || result.path("runStartedAt").asLong() < result.path("startedAt").asLong()
+                            || result.at("/tokenUsage/modelRequests").asInt(-1) != 0 || result.path("modelCount").asInt(-1) != 0
                             || result.path("lastSequence").asInt(-1) != 0 || requests.size() != before
                             || !lookup(mvc, accepted.getHeader(ErrorResponses.REQUEST_ID)).equals(byExecution))
                         throw new AssertionError("Incorrect audit classification or unexpected model work after " + action + ": " + byExecution);

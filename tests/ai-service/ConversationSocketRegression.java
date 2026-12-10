@@ -511,6 +511,16 @@ public final class ConversationSocketRegression {
         Accepted expires = start(client, base, "lost-route", "hold beyond grace");
         Accepted resumes = start(client, base, "resumed-route", "hold beyond grace");
         Accepted live = start(client, base, "live-route", "hold beyond grace");
+        Accepted queued = start(client, base, "queued-route", "Waiting for live editors");
+        try (var tab = Tab.open(port, client, "writer")) {
+            var page = bindAndRead(queued, tab, 0);
+            if (!"QUEUED".equals(page.path("status").asText()) || page.path("acceptedAt").asLong() <= 0)
+                throw new AssertionError("Socket must report live waiting status");
+            try (var reconnect = Tab.open(port, client, "writer")) {
+                var replay = bindAndRead(queued, reconnect, 0);
+                if (!page.path("queueDeadline").equals(replay.path("queueDeadline"))) throw new AssertionError("Reconnect reset waiting time");
+            }
+        } finally { close(queued); }
         var http = new EditorHttp();
         long resumeAfter;
         try (var silent = Tab.open(port, client, "writer"); var liveTab = Tab.open(port, client, "writer", true)) {

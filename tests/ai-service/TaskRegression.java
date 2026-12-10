@@ -390,8 +390,9 @@ public final class TaskRegression {
             configuration.saveSettings(new io.dataease.api.ai.config.AiConfigDtos.SettingsChange(restoredPolicy.getRowVersion(), true, saved.id(), false, null, 30000, 4096, null, null, null, originalScheduling, new io.dataease.api.ai.config.AiConfigDtos.Recovery(2, 3, 1000), null, null, null, null, null, null, null, null, 1));
             var submitted = json.readTree(mvc.perform(post("/ai/tasks").contentType("application/json").content(request.replace("same-submit", "background"))).andReturn().getResponse().getContentAsString());
             String backgroundPath = "/ai/tasks/" + submitted.path("taskId").asText();
-            // Saturate I pool: a true detached task must use B pool and cannot require a polling lease.
-            try (var interactive = admission.acquire(configuration.setting(), false, System.currentTimeMillis() + 30000)) {
+            // A durable task uses its own running slot while the only interactive slot is occupied.
+            try (var interactive = admission.enter(configuration.setting())) {
+                if (interactive.startedAt() <= 0) throw new AssertionError("expected a running interactive task");
                 tasks.start();
                 Thread.sleep(1000);
                 com.fasterxml.jackson.databind.JsonNode done = null;
@@ -401,7 +402,7 @@ public final class TaskRegression {
                     Thread.sleep(25);
                 }
                 if (!"COMPLETED".equals(done.path("status").asText()) || !"durable answer".equals(done.path("result").path("text").asText())
-                        || !"task-model-v1".equals(done.path("modelIdentifier").asText())) throw new AssertionError("detached durable completion with pinned model through B pool: " + done);
+                        || !"task-model-v1".equals(done.path("modelIdentifier").asText())) throw new AssertionError("detached durable completion with a pinned model and a background slot: " + done);
             }
             var origin = json.readTree(chatMvc.perform(post("/ai/conversations").contentType("application/json").content("{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"editor\",\"sql\":\"select 1\"}")).andReturn().getResponse().getContentAsString());
             String originRequest = request.replace("same-submit", "origin-task").replace("\"text\":\"explain\"", "\"text\":\"background-question\",\"origin\":{\"sessionId\":\"" + origin.path("sessionId").asText() + "\",\"contextVersion\":\"" + origin.path("contextVersion").asText() + "\"}");
@@ -534,6 +535,6 @@ public final class TaskRegression {
             var setting = configuration.setting();
             configuration.saveSettings(new io.dataease.api.ai.config.AiConfigDtos.SettingsChange(setting.getRowVersion(), true, previous, false, 60, 30000, 4096, 5, 2, configuration.impact("SETTINGS", previous + ":true").token()));
         }
-        System.out.println("PASS task HTTP acceptance/idempotency, retry source binding, exact IDs, B pool/text/tools, revoked result/cancel isolation, repeated terminal commit failure recovery without model rerun");
+        System.out.println("PASS task HTTP acceptance/idempotency, retry source binding, exact IDs, background capacity/text/tools, revoked result/cancel isolation, repeated terminal commit failure recovery without model rerun");
     }
 }

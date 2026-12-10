@@ -1,5 +1,6 @@
 package io.dataease.ai.engine.conversation;
 
+import io.dataease.ai.engine.runtime.AiAdmission;
 import io.dataease.ai.engine.runtime.AiRuntimeManage;
 import io.dataease.ai.engine.runtime.AiToolConversationFeature;
 import io.dataease.ai.engine.runtime.AiToolProtocol;
@@ -44,6 +45,10 @@ public class AiConversationManage implements AiToolConversationFeature {
     private static final class OperationBinding {
         final String fingerprint;
         volatile long expiresAt;
+        boolean expired(long now) {
+            var owner = state;
+            return owner != null && owner.editor == null ? owner.expired() : now >= expiresAt;
+        }
         volatile boolean ended;
         volatile State state;
         volatile Task task;
@@ -102,8 +107,11 @@ public class AiConversationManage implements AiToolConversationFeature {
     private static final class State {
         EditorActivity editor;
         Object activity() { return editor == null ? this : editor; }
+        // Generic conversations retain the existing idle lifetime. A live attempt has its own
+        // queue, execution and disconnect clocks, including when it crosses that idle boundary.
+        volatile long keepUntil;
         boolean expired() {
-            return editor == null ? System.currentTimeMillis() >= view.expiresAt() : editor.expired();
+            return editor == null ? System.currentTimeMillis() >= Math.max(view.expiresAt(), keepUntil) : editor.expired();
         }
         final Session view;
         final AiAccess.Identity owner;
@@ -172,11 +180,13 @@ public class AiConversationManage implements AiToolConversationFeature {
         final String attemptId = UUID.randomUUID().toString();
         final String sourceAttemptId;
         final int attemptNumber;
-        final long startedNanos;
         Metering metering;
         boolean replayUnsafe;
         String question;
         final AiRuntimeManage.StreamHandle stream;
+        AiAdmission.Ticket ticket;
+        Runnable begin;
+        boolean active() { return "RUNNING".equals(status) || "QUEUED".equals(status); }
         final boolean controlledOutput;
         int modelTextLength;
         boolean modelTextPresent;
@@ -199,11 +209,10 @@ public class AiConversationManage implements AiToolConversationFeature {
         final long leaseMillis;
         volatile long lease;
         volatile String status = "RUNNING";
-        Run(State state, Task task, AiRuntimeManage.StreamHandle stream, long startedNanos, boolean editor, boolean controlledOutput) {
-            this.startedNanos = startedNanos;
+        Run(State state, Task task, AiRuntimeManage.StreamHandle stream, boolean editor, boolean controlledOutput) {
             this.controlledOutput = controlledOutput;
             leaseMillis = editor ? EDITOR_GRACE_MILLIS : LEASE_MILLIS;
-            lease = task.synchronousHistory ? stream.deadline() : System.currentTimeMillis() + leaseMillis;
+            lease = task.synchronousHistory ? Long.MAX_VALUE : System.currentTimeMillis() + leaseMillis;
             this.state = state; this.task = task; this.question = task.request.text(); this.stream = stream;
             sourceAttemptId = task.latest == null ? null : task.latest.attemptId;
             attemptNumber = task.latest == null ? 1 : task.latest.attemptNumber + 1;
@@ -211,6 +220,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
     private final EditorConversationRoute editorRoute;
     private final Map<String, State> sessions = new ConcurrentHashMap<>();
+    private final Queue<Run> waiting = new ConcurrentLinkedQueue<>();
     // Keep only opaque IDs and whether they expired offline. Losing a marker must not
     // turn an unknown outcome into either a confirmed expiry or an authorization denial.
     private final Map<String, Boolean> offlineExpiry = Collections.synchronizedMap(new LinkedHashMap<>() {
@@ -240,7 +250,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         var binding = lookup(new OperationKey(owner, kind, key));
         if (binding != null) {
             if (binding.fingerprint != null && !binding.fingerprint.equals(fingerprint)) throw AiErrors.error("conflict");
-            if (binding.state == null || System.currentTimeMillis() >= binding.expiresAt) {
+            if (binding.state == null || binding.expired(System.currentTimeMillis())) {
                 if (binding.ended) throw ended(owner);
                 throw AiErrors.error("scope_changed");
             }
@@ -284,6 +294,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         this.scenes = scenes.stream().collect(Collectors.toUnmodifiableMap(AiConversationScene::code, scene -> scene));
         this.runtime = runtime; this.access = access;
         expiry.scheduleWithFixedDelay(this::expire, 1, 1, TimeUnit.SECONDS);
+        expiry.scheduleWithFixedDelay(this::promote, 100, 100, TimeUnit.MILLISECONDS);
     }
     @Override public boolean supportsStreaming() { return true; }
     @Override public String code() { return "development-assistant"; }
@@ -499,9 +510,12 @@ public class AiConversationManage implements AiToolConversationFeature {
     private Execution execution(Run run, boolean context) {
         var state = run.state;
         return new Execution(state.view.sessionId(), run.stream.executionId(), state.view.contextVersion(), run.status, run.stream.deadline(),
-                context ? state.view : null, run.task.id, run.attemptId, run.attemptNumber, run.sourceAttemptId, retryEligible(run), recoveryProgress(run));
+                context ? state.view : null, run.task.id, run.attemptId, run.attemptNumber, run.sourceAttemptId, retryEligible(run), recoveryProgress(run),
+                run.ticket.acceptedAt(), run.ticket.queueDeadline(), runningSince(run), waitingQuestion(run));
     }
     /** Only a still-open, same-owner editing activity may become a background result's origin. */
+    private static Long runningSince(Run run) { return run.ticket.startedAt() == 0 ? null : run.ticket.startedAt(); }
+    private static String waitingQuestion(Run run) { return "QUEUED".equals(run.status) ? run.task.request.text() : null; }
     public void validateTaskOrigin(io.dataease.api.ai.task.AiTaskDtos.Origin origin,
                                    io.dataease.api.ai.task.AiTaskDtos.Submit input, AiConversationScene.Context context) {
         if (origin == null || origin.sessionId() == null) throw AiErrors.error("scope_changed");
@@ -567,32 +581,34 @@ public class AiConversationManage implements AiToolConversationFeature {
             Prompt prompt = new Prompt(messages);
             var scope = new AiDataScope(id, state.view.contextVersion(), AiPromptFingerprint.of(prompt), false, null);
             var engine = runtime.getObject();
-            var execution = engine.currentConversation(code(), scope);
-            var response = engine.current(execution).call(prompt);
-            // 身份和资源权限可能在模型执行时变化；交付和写入历史前再次复核。
-            authorized(state, () -> { check(state); return null; });
-            if (System.currentTimeMillis() >= execution.deadline()) throw AiErrors.error("execution_timeout");
-            String text = response.getResult().getOutput().getText();
-            if (text == null || text.isBlank()) throw AiErrors.error("response_invalid");
-            if (state.retired) throw AiErrors.error("scope_changed");
-            var scene = scene(state.view.scene());
-            if (scene.controlledEditorOutput()) text = scene.editorAnswer(state.context, request.text(), false, List.of(),
-                    EditorDialogue.replyLocale(dialogue, request.text(), LocaleContextHolder.getLocale()));
-            state.history.add(new UserMessage(request.text())); state.history.add(new AssistantMessage(text)); state.turns++; state.historyVersion++;
-            if (scene(state.view.scene()).editorConversation()) {
-                state.selectedSuggestion = selection(state, request);
-                state.stepHistory.record(execution.executionId(), state.context, List.of());
+            state.keepUntil = Long.MAX_VALUE;
+            try (var execution = engine.currentConversation(code(), scope)) {
+                var response = engine.current(execution).call(prompt);
+                // 身份和资源权限可能在模型执行时变化；交付和写入历史前再次复核。
+                authorized(state, () -> { check(state); return null; });
+                if (System.currentTimeMillis() >= execution.deadline()) throw AiErrors.error("execution_timeout");
+                String text = response.getResult().getOutput().getText();
+                if (text == null || text.isBlank()) throw AiErrors.error("response_invalid");
+                if (state.retired) throw AiErrors.error("scope_changed");
+                var scene = scene(state.view.scene());
+                if (scene.controlledEditorOutput()) text = scene.editorAnswer(state.context, request.text(), false, List.of(),
+                        EditorDialogue.replyLocale(dialogue, request.text(), LocaleContextHolder.getLocale()));
+                state.history.add(new UserMessage(request.text())); state.history.add(new AssistantMessage(text)); state.turns++; state.historyVersion++;
+                if (scene(state.view.scene()).editorConversation()) {
+                    state.selectedSuggestion = selection(state, request);
+                    state.stepHistory.record(execution.executionId(), state.context, List.of());
+                }
+                return new Answer(id, execution.executionId(), state.view.contextVersion(), "COMPLETED", text);
             }
-            return new Answer(id, execution.executionId(), state.view.contextVersion(), "COMPLETED", text);
-        } finally { state.executing.set(false); }
+        } finally { state.keepUntil = 0; state.executing.set(false); }
     }
     private Answer awaitSynchronousAnswer(Run run) {
         State state = run.state;
         synchronized (state) {
             try {
-                while ("RUNNING".equals(run.status)) {
+                while (run.active()) {
                     long remaining = run.stream.deadline() - System.currentTimeMillis();
-                    if (remaining <= 0) terminate(run, "FAILED", "execution_timeout");
+                    if (remaining <= 0) enforceDeadline(run, System.currentTimeMillis());
                     else state.wait(remaining);
                 }
                 authorized(state, () -> { check(state); return null; });
@@ -677,6 +693,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         }
     }
     private Execution recordedReplay(Run run, boolean isolated) {
+        enforceDeadline(run, System.currentTimeMillis());
         runtime.getObject().recordExecutionRequest(run.stream.executionId());
         return execution(run, isolated);
     }
@@ -685,7 +702,6 @@ public class AiConversationManage implements AiToolConversationFeature {
         if (state.singleFinished || state.retired) requireCapacity(state, false);
         if (state.runs.size() >= 50 || state.stepHistory.size() >= MAX_TURNS) throw AiErrors.error("input_limit");
         if (!state.executing.compareAndSet(false, true)) throw AiErrors.error("concurrency");
-        long startedNanos = System.nanoTime();
         try {
             authorized(state, () -> { check(state); return null; });
             String id = state.view.sessionId();
@@ -711,8 +727,11 @@ public class AiConversationManage implements AiToolConversationFeature {
                 stream = runtime.getObject().stream(code(), scope, prompt);
             }
             var scene = scene(state.view.scene());
-            var run = new Run(state, task, stream, startedNanos, !state.single && scene.editorConversation(), scene.controlledEditorOutput());
-            run.tools = scene.beginTurn(state.context, task.request.text());
+            var run = new Run(state, task, stream, !state.single && scene.editorConversation(), scene.controlledEditorOutput());
+            run.ticket = stream.admitForeground();
+            state.keepUntil = Long.MAX_VALUE;
+            run.status = run.ticket.startedAt() == 0 ? "QUEUED" : "RUNNING";
+            if ("QUEUED".equals(run.status)) run.events.add(new Event(++run.sequence, "QUEUED", null, null));
             stream.recovery().link(new AiExecutionLink(task.id, run.attemptId, run.attemptNumber, run.sourceAttemptId));
             if (stream instanceof AiRuntimeManage.ToolStreaming) run.transcript.addAll(input.messages());
             for (Run old : state.runs.values()) discardText(old, scene(state.view.scene()).editorConversation());
@@ -724,18 +743,52 @@ public class AiConversationManage implements AiToolConversationFeature {
             var capture = stream.recovery().audit();
             if (capture != null) {
                 if (state.editor != null) capture.bindConversation(state.view.sessionId());
-                capture.acceptRequest();
+                capture.acceptForeground(run.ticket);
             }
-            try {
-                if (stream instanceof AiRuntimeManage.ToolStreaming tools) tools.send(input, () -> progress(run), text -> append(run, text), step -> toolStep(run, step), failure -> fail(run, failure));
+            var acceptedInput = input;
+            run.begin = () -> {
+                run.tools = scene.beginTurn(state.context, task.request.text());
+                if (stream instanceof AiRuntimeManage.ToolStreaming tools) tools.send(acceptedInput, () -> progress(run), text -> append(run, text), step -> toolStep(run, step), failure -> fail(run, failure));
                 else ((AiRuntimeManage.Streaming) stream).start(() -> progress(run), text -> append(run, text), () -> complete(run), failure -> fail(run, failure));
+            };
+            try {
+                if ("RUNNING".equals(run.status)) begin(run);
+                else waiting.add(run);
             } catch (RuntimeException failure) {
                 fail(run, failure);
-                // The editor already owns this attempt and can read its terminal event by execution ID.
+                // Preserve immediate validation errors for synchronous and one-shot callers.
                 if (state.editor == null || task.synchronousHistory || state.closed || !"FAILED".equals(run.status)) throw failure;
             }
             return execution(run, state.single);
         } catch (RuntimeException failure) { state.executing.set(false); throw failure; }
+    }
+    // Check only the local head on short waits. The global coordinator decides order across nodes
+    // and direct SDK callers. The slower permission sweep also refreshes leases for later waiters.
+    private void promote() {
+        for (Run run; (run = waiting.peek()) != null; ) {
+            synchronized (run.state) {
+                if (!"QUEUED".equals(run.status)) { waiting.remove(run); continue; }
+                try {
+                    enforceDeadline(run, System.currentTimeMillis());
+                    if (!run.active()) continue;
+                    if (!run.ticket.tryStart()) return;
+                    begin(run);
+                } catch (RuntimeException failure) { fail(run, failure); }
+            }
+        }
+    }
+    private void begin(Run run) {
+        var work = run.begin;
+        run.begin = null;
+        if ("QUEUED".equals(run.status)) {
+            waiting.remove(run);
+            run.status = "RUNNING";
+            run.events.add(new Event(++run.sequence, "RUNNING", null, null));
+            var capture = run.stream.recovery().audit();
+            if (capture != null) capture.startForeground(run.ticket);
+            if (run.task.synchronousHistory) run.state.notifyAll();
+            authorized(run.state, () -> { check(run.state); work.run(); return null; });
+        } else work.run();
     }
     private void discardText(Run old, boolean keepToolEvents) {
         old.question = null;
@@ -800,7 +853,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 @Override public Events read(long cursor, boolean heartbeat, java.util.function.BooleanSupplier authenticated) {
                     synchronized (state) {
                         if (state.closed) throw AiErrors.error("scope_changed");
-                        if (!heartbeat && cursor == run.sequence && "RUNNING".equals(run.status)) return null;
+                        if (!heartbeat && cursor == run.sequence && run.active()) return null;
                         if (!authenticated.getAsBoolean()) throw AiErrors.error("forbidden");
                         return events(state, execution, cursor, run.leaseMillis != EDITOR_GRACE_MILLIS);
                     }
@@ -808,7 +861,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 @Override public void renewLease() {
                     synchronized (state) {
                         long now = System.currentTimeMillis();
-                        if (run.leaseMillis == EDITOR_GRACE_MILLIS && now < run.lease && "RUNNING".equals(run.status))
+                        if (run.leaseMillis == EDITOR_GRACE_MILLIS && now < run.lease && run.active())
                             run.lease = now + run.leaseMillis;
                     }
                 }
@@ -824,14 +877,14 @@ public class AiConversationManage implements AiToolConversationFeature {
                 authorized(state, () -> {
                     // Failed/cancelled attempts retain their safe task identity for explicit new attempts.
                     // Delivery verification already authorizes this conversation through the runtime feature.
-                    if (Set.of("RUNNING", "COMPLETED").contains(run.status)) run.stream.verifyDelivery();
+                    if ((run.active() || "COMPLETED".equals(run.status))) run.stream.verifyDelivery();
                     else check(state);
                     return null;
                 });
             } catch (RuntimeException failure) {
                 if (permissionReadConflict(failure)) throw failure;
                 if (failure instanceof AiErrors.Failure known && Set.of("conflict", "disabled", "organization_disabled", "model_unavailable", "configuration_unavailable").contains(known.safeCode())) {
-                    if (!"RUNNING".equals(run.status)) throw failure;
+                    if (!run.active()) throw failure;
                     run.text = new StringBuilder(); run.events.clear(); run.deferredTools.clear(); run.steps.clear(); run.suggestions.clear(); run.result = null;
                     terminate(run, "FAILED", known.safeCode());
                 } else { invalidate(state); throw failure; }
@@ -847,7 +900,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         synchronized (state) {
             Run run = run(state, execution);
             authorized(state, () -> {
-                if (Set.of("RUNNING", "COMPLETED").contains(run.status)) run.stream.verifyDelivery();
+                if ((run.active() || "COMPLETED".equals(run.status))) run.stream.verifyDelivery();
                 else check(state);
                 return null;
             });
@@ -876,8 +929,9 @@ public class AiConversationManage implements AiToolConversationFeature {
         return new Events(session.sessionId(), run.stream.executionId(), session.contextVersion(), run.status, run.sequence,
                 run.events.stream().filter(event -> event.sequence() > after).toList(), run.result, run.task.id, run.attemptId, run.attemptNumber,
                 run.sourceAttemptId, retryEligible(run), recoveryProgress(run), run.metering,
-                "RUNNING".equals(run.status) ? List.of() : run.suggestions.entrySet().stream()
-                        .map(entry -> visibleSuggestion(entry.getKey(), entry.getValue().id())).toList());
+                run.active() ? List.of() : run.suggestions.entrySet().stream()
+                        .map(entry -> visibleSuggestion(entry.getKey(), entry.getValue().id())).toList(),
+                run.ticket.acceptedAt(), run.ticket.queueDeadline(), runningSince(run), run.ticket.deadline(), waitingQuestion(run));
     }
     private Result visibleSuggestion(Result result, String candidateId) {
         var field = result.calcField();
@@ -915,7 +969,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 throw AiErrors.error("invalid");
             return run.result;
         }
-        if ("RUNNING".equals(run.status)) throw AiErrors.error("invalid");
+        if (run.active()) throw AiErrors.error("invalid");
         return run.suggestions.entrySet().stream()
                 .filter(entry -> entry.getValue().id().equals(candidateId))
                 .findFirst()
@@ -939,6 +993,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     /** Parsing only fills a bounded private buffer; event delivery/history commit always verify current authority. */
     private void progress(Run run) {
         if (run.state.closed || !"RUNNING".equals(run.status)) throw AiErrors.error("cancelled");
+        run.ticket.check();
         long now = System.currentTimeMillis();
         String expired = expiryReason(run, now);
         if (expired != null) throw AiErrors.error(expired);
@@ -1383,7 +1438,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
     private void fail(Run run, Throwable failure) {
         synchronized (run.state) {
-            if (!"RUNNING".equals(run.status)) return;
+            if (!run.active()) return;
             String error = failure instanceof AiErrors.Failure known ? known.safeCode() : "upstream_failed";
             if ("step_limit".equals(error) && run.stream instanceof AiRuntimeManage.ToolStreaming)
                 complete(run, AnswerSource.REQUEST_LIMIT, "");
@@ -1395,9 +1450,10 @@ public class AiConversationManage implements AiToolConversationFeature {
         terminate(run, status, error, null);
     }
     private void terminate(Run run, String status, String error, String cancellationReason) {
-        if (!"RUNNING".equals(run.status)) return;
+        if (!run.active()) return;
+        waiting.remove(run); run.begin = null;
         var usage = run.stream.recovery().usage();
-        run.metering = usage.finish(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - run.startedNanos));
+        run.metering = usage.finish(Math.max(0, System.currentTimeMillis() - run.ticket.acceptedAt()));
         run.failureCode = error;
         run.cursorBeforeTermination = run.sequence;
         // Model text resumes only after the current tool ends. Use the visible event so a cleared projection stays cleared.
@@ -1418,10 +1474,13 @@ public class AiConversationManage implements AiToolConversationFeature {
                 usage.modelRequests(), usage.maxModelRequests()));
         if (run.task.synchronousHistory) run.state.notifyAll();
         if (run.state.single) run.state.singleFinished = true;
-        if (run.state.active == run) { run.state.active = null; run.state.executing.set(false); }
+        if (run.state.active == run) {
+            run.state.keepUntil = System.currentTimeMillis() + run.leaseMillis;
+            run.state.active = null; run.state.executing.set(false);
+        }
         run.resultTools.clear(); run.tools = null; run.question = null; run.transcript = new ArrayList<>(); run.toolIds.clear(); run.toolRequests.clear(); run.retainedFailures.clear();
-        run.stream.finishAudit(status, cancellationReason, "FAILED".equals(status) ? error : null);
-        run.stream.close();
+        try { run.stream.finishAudit(status, cancellationReason, "FAILED".equals(status) ? error : null); }
+        finally { run.stream.close(); }
     }
     private void invalidate(State state) {
         invalidate(state, false);
@@ -1598,13 +1657,14 @@ public class AiConversationManage implements AiToolConversationFeature {
         var scene = code == null ? null : scenes.get(code); if (scene == null || scene.backgroundOnly()) throw AiErrors.error("unsupported"); return scene;
     }
     private String expiryReason(Run run, long now) {
-        if (now >= run.stream.deadline() && run.stream.deadline() <= run.lease) return "execution_timeout";
+        if (now >= run.stream.deadline() && run.stream.deadline() <= run.lease)
+            return "QUEUED".equals(run.status) ? "interactive_queue_timeout" : "execution_timeout";
         if (now >= run.lease) return run.leaseMillis == EDITOR_GRACE_MILLIS ? "connection_interrupted" : "scope_changed";
         return null;
     }
     private void enforceDeadline(Run run, long now) {
         String expired = expiryReason(run, now);
-        if (expired == null || !"RUNNING".equals(run.status)) return;
+        if (expired == null || !run.active()) return;
         if ("scope_changed".equals(expired)) {
             invalidate(run.state);
             throw AiErrors.error(expired);
@@ -1613,7 +1673,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
     private void expire() {
         long now = System.currentTimeMillis();
-        operations.entrySet().removeIf(entry -> entry.getValue().expiresAt <= now);
+        operations.entrySet().removeIf(entry -> entry.getValue().expired(now));
         sessions.forEach((id, state) -> {
             synchronized (state) {
                 if (state.expired()) { invalidate(state); return; }
@@ -1622,7 +1682,14 @@ public class AiConversationManage implements AiToolConversationFeature {
                 if (run == null) return;
                 try {
                     enforceDeadline(run, now);
-                    if ("RUNNING".equals(run.status)) authorized(state, () -> { check(state); return null; });
+                    if (run.active()) authorized(state, () -> { check(state); return null; });
+                    if ("QUEUED".equals(run.status)) {
+                        enforceDeadline(run, System.currentTimeMillis());
+                        try { if (run.active() && run.ticket.tryStart()) begin(run); }
+                        catch (RuntimeException failure) { fail(run, failure); }
+                    } else if ("RUNNING".equals(run.status)) {
+                        try { run.ticket.check(); } catch (RuntimeException failure) { fail(run, failure); }
+                    }
                 }
                 catch (AiErrors.Failure revoked) { invalidate(state); return; }
                 catch (RuntimeException unavailable) { return; }

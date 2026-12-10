@@ -311,9 +311,11 @@ public final class AuditRegression {
             var previousRequest = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
             org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(new org.springframework.web.context.request.ServletRequestAttributes(new org.springframework.mock.web.MockHttpServletRequest()));
             String nativeExecution;
+            io.dataease.api.ai.runtime.AiExecutionContext nativeContext;
             int beforeNative = sends.get();
             try {
                 var context = runtime.current("native-audit", new io.dataease.api.ai.runtime.AiDataScope("owned-native", "v1", null, false, null));
+                nativeContext = context;
                 nativeExecution = context.executionId();
                 var nativeModel = runtime.current(context);
                 if (!"native-answer".equals(nativeModel.call("native-first")) || !"native-answer".equals(nativeModel.call("native-second")))
@@ -333,11 +335,20 @@ public final class AuditRegression {
             var response = json.readTree(mvc.perform(post("/ai/conversations/capabilities/sql.assist").contentType("application/json")
                     .content("{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"audit-editor\",\"sql\":\"select 1\",\"text\":\"audit-question\"}")).andReturn().getResponse().getContentAsString());
             String execution = response.path("executionId").asText();
+            var waitingSummary = json.readTree(mvc.perform(get("/ai/audit/" + execution + "/summary")).andReturn().getResponse().getContentAsString());
+            if (!"QUEUED".equals(response.path("status").asText()) || !"QUEUED".equals(waitingSummary.path("status").asText())
+                    || waitingSummary.hasNonNull("runStartedAt") || waitingSummary.path("startedAt").asLong() != response.path("acceptedAt").asLong())
+                throw new AssertionError("Admission, including an unsent waiting attempt, must be traceable");
+            nativeContext.close();
             for (int index = 0; index < 200; index++) {
                 var events = json.readTree(mvc.perform(get("/ai/conversations/" + response.path("sessionId").asText() + "/executions/" + execution + "/events").param("after", "0")).andReturn().getResponse().getContentAsString());
                 if ("COMPLETED".equals(events.path("status").asText())) break;
                 Thread.sleep(20);
             }
+            var finishedSummary = json.readTree(mvc.perform(get("/ai/audit/" + execution + "/summary")).andReturn().getResponse().getContentAsString());
+            if (finishedSummary.path("runStartedAt").asLong() <= finishedSummary.path("startedAt").asLong()
+                    || finishedSummary.path("durationMillis").asLong() != finishedSummary.path("finishedAt").asLong() - response.path("acceptedAt").asLong())
+                throw new AssertionError("Audit elapsed time omitted waiting or lost the actual start");
             var detail = mvc.perform(get("/ai/audit/" + execution)).andReturn().getResponse();
             if (detail.getStatus() != 200) throw new AssertionError("administrator can inspect persisted actual execution audit via HTTP, got " + detail.getStatus());
             var evidence = json.readTree(detail.getContentAsString());
@@ -851,6 +862,12 @@ public final class AuditRegression {
         var original = awaitTask(mvc, json, path, "FAILED");
         String originalExecution = original.path("executionId").asText();
         assertDiagnosticMatch(mvc, json, originalReceipt, originalExecution);
+        var timing = json.readTree(mvc.perform(get("/ai/audit/" + originalExecution + "/summary")).andReturn().getResponse().getContentAsString());
+        if (timing.path("startedAt").asLong() < task.path("createdAt").asLong()
+                || timing.path("startedAt").asLong() >= original.path("startedAt").asLong()
+                || timing.path("runStartedAt").asLong() != original.path("startedAt").asLong()
+                || timing.path("durationMillis").asLong() != timing.path("finishedAt").asLong() - timing.path("startedAt").asLong())
+            throw new AssertionError("Background audit must include this attempt's queue wait and preserve its claim time");
 
         mode.set("normal");
         var retry = mvc.perform(post(path + "/retry").contentType("application/json").content(json.writeValueAsBytes(
@@ -862,6 +879,10 @@ public final class AuditRegression {
         String nextExecution = next.path("executionId").asText();
         if (nextExecution.isBlank() || nextExecution.equals(originalExecution)) throw new AssertionError("A task retry needs its own execution");
         assertDiagnosticMatch(mvc, json, retryReceipt, nextExecution);
+        var retried = json.readTree(mvc.perform(get("/ai/audit/" + nextExecution + "/summary")).andReturn().getResponse().getContentAsString());
+        if (retried.path("startedAt").asLong() < original.path("finishedAt").asLong()
+                || retried.path("runStartedAt").asLong() != next.path("startedAt").asLong())
+            throw new AssertionError("Background retry inherited the original task's queue clock");
         long expired = System.currentTimeMillis() - 1;
         jdbc.update("update core_ai_task_attempt set delivery_expires_at=? where id=?", expired, original.path("attemptId").asLong());
         cleanup.clean();

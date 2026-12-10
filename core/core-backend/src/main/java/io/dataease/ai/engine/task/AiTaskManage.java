@@ -58,11 +58,21 @@ public class AiTaskManage implements AiToolConversationFeature {
     private final ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "de-ai-task-heartbeat"));
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "de-ai-task-dispatch"));
     private final ScheduledExecutorService monitor = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "de-ai-task-monitor"));
-    private final ExecutorService businessWorkers = new ThreadPoolExecutor(0, 20, 60, TimeUnit.SECONDS,
-            new SynchronousQueue<>(), work -> daemon(work, "de-ai-business-task"));
+    // A slow initial resource read must not hold the dispatcher or prevent another claim.
+    private final ExecutorService workers = taskWorkers();
+    private static ExecutorService taskWorkers() {
+        int limit = AiConfigDtos.MAX_RUNNING_PER_CATEGORY;
+        var pool = new ThreadPoolExecutor(limit, limit, 60, TimeUnit.SECONDS, new ArrayBlockingQueue<>(limit),
+                work -> daemon(work, "de-ai-business-task"));
+        pool.allowCoreThreadTimeOut(true);
+        return pool;
+    }
     private final Semaphore wakeup = new Semaphore(0);
     private long nextPolicyCheck;
     private long nextMaintenance;
+    // Native SDK tasks have no persisted task attempt. Each owns a renewable lease in the
+    // same store as dispatcher nodes, under a separate key prefix; slots are never revived.
+    private final Map<String, Long> sdkDeadlines = new ConcurrentHashMap<>();
     private final Map<Long, Run> running = new ConcurrentHashMap<>();
     private record Work(Long taskId, Long attemptId, String nodeId, String fence, AiAccess.Identity owner, Submit input,
                         AiConversationScene.Context context, long deadline, AiAuditManage.TaskAttempt businessAudit) { }
@@ -262,6 +272,73 @@ public class AiTaskManage implements AiToolConversationFeature {
             var claim = new CoreAiTaskResource(); claim.setResourceKey(key); claim.setTaskId(task); claim.setAttemptId(attempt); em.persist(claim);
         }
     }
+    public interface SdkSlot extends AutoCloseable {
+        void check();
+        @Override void close();
+    }
+
+    /** A trusted native task may start immediately only when no durable task is waiting. */
+    public SdkSlot admitSdk(AiExecutionContext context) {
+        if (!context.background()) throw AiErrors.error("forbidden");
+        String id = "sdk-" + UUID.randomUUID();
+        long deadline = context.deadline();
+        synchronized (leaseLock) {
+            if (stopped) throw AiErrors.error("cancelled");
+            tx.executeWithoutResult(status -> {
+                coordinate();
+                expireWaiting();
+                long now = System.currentTimeMillis();
+                if (deadline <= now) throw AiErrors.error("execution_timeout");
+                em.createQuery("delete from CoreAiTaskNode n where n.id like 'sdk-%' and n.heartbeatAt<=:cutoff")
+                        .setParameter("cutoff", now - NODE_LEASE_MILLIS).executeUpdate();
+                if (hasTasks("('QUEUED')") || capacityFull()) throw AiErrors.error("concurrency");
+                var lease = new CoreAiTaskNode();
+                lease.setId(id); lease.setHeartbeatAt(now); em.persist(lease);
+            });
+            sdkDeadlines.put(id, deadline);
+        }
+        return new SdkSlot() {
+            public void check() {
+                if (System.currentTimeMillis() >= deadline) throw AiErrors.error("execution_timeout");
+                if (!sdkDeadlines.containsKey(id) || em.createQuery(
+                        "select count(n) from CoreAiTaskNode n where n.id=:id and n.heartbeatAt>:cutoff", Long.class)
+                        .setParameter("id", id).setParameter("cutoff", System.currentTimeMillis() - NODE_LEASE_MILLIS)
+                        .getSingleResult() == 0L) throw AiErrors.error("cancelled");
+            }
+            public void close() {
+                if (sdkDeadlines.remove(id) != null) releaseSdk(List.of(id));
+            }
+        };
+    }
+
+    private void releaseSdk(Collection<String> ids) {
+        if (ids.isEmpty()) return;
+        try {
+            tx.executeWithoutResult(status -> em.createQuery("delete from CoreAiTaskNode n where n.id in :ids")
+                    .setParameter("ids", ids).executeUpdate());
+        } finally { wakeup.release(); }
+    }
+
+    private void renewSdk() {
+        if (sdkDeadlines.isEmpty()) return;
+        long now = System.currentTimeMillis();
+        var expired = new ArrayList<String>();
+        sdkDeadlines.forEach((id, end) -> { if (end <= now && sdkDeadlines.remove(id, end)) expired.add(id); });
+        releaseSdk(expired);
+        var live = List.copyOf(sdkDeadlines.keySet());
+        if (!live.isEmpty()) tx.executeWithoutResult(status -> em.createQuery(
+                "update CoreAiTaskNode n set n.heartbeatAt=:now where n.id in :ids and n.heartbeatAt>:cutoff")
+                .setParameter("ids", live).setParameter("now", now).setParameter("cutoff", now - NODE_LEASE_MILLIS).executeUpdate());
+    }
+
+    private boolean capacityFull() {
+        long active = em.createQuery("select count(a) from CoreAiTaskAttempt a where a.status='RUNNING'", Long.class).getSingleResult();
+        long sdk = em.createQuery("select count(n) from CoreAiTaskNode n where n.id like 'sdk-%' and n.heartbeatAt>:cutoff", Long.class)
+                .setParameter("cutoff", System.currentTimeMillis() - NODE_LEASE_MILLIS).getSingleResult();
+        int limit = em.createQuery("select s.taskMaxRunning from CoreAiSetting s where s.id=1", Integer.class).getSingleResult();
+        return active + sdk >= limit;
+    }
+
     private CoreAiTaskSchedule coordinate() {
         var coordinator = em.find(CoreAiTaskSchedule.class, 1L, LockModeType.PESSIMISTIC_WRITE);
         if (coordinator == null) throw AiErrors.error("configuration_unavailable");
@@ -296,7 +373,7 @@ public class AiTaskManage implements AiToolConversationFeature {
     public List<Task> active() {
         var owner = identity();
         var rows = em.createQuery("select t from CoreAiTask t, CoreAiTaskAttempt a where t.currentAttemptId=a.id and t.ownerBinding=:owner and a.status in ('QUEUED','RUNNING') order by t.createdAt", CoreAiTask.class)
-                .setParameter("owner", AiAccess.binding(owner)).setMaxResults(10020).getResultList();
+                .setParameter("owner", AiAccess.binding(owner)).setMaxResults(10000 + AiConfigDtos.MAX_RUNNING_PER_CATEGORY).getResultList();
         return rows.stream().filter(task -> !(scene(input(task).scene()) instanceof AiBusinessTaskScene))
                 .map(task -> checkedView(task, owner)).toList();
     }
@@ -557,6 +634,9 @@ public class AiTaskManage implements AiToolConversationFeature {
         scheduler.execute(this::dispatchLoop);
     }
     private void pulse() {
+        if (!stopped) {
+            try { renewSdk(); } catch (RuntimeException unavailable) { /* Stale leases expire and cannot be resurrected. */ }
+        }
         String lease = nodeId;
         if (stopped || lease == null || running.isEmpty() && !lease.equals(claimingLease)) return;
         try {
@@ -604,9 +684,10 @@ public class AiTaskManage implements AiToolConversationFeature {
                 interrupted(null);
                 nextMaintenance = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
             }
-            while (!stopped && running.size() < 20 && hasTasks("('QUEUED')")) {
+            while (!stopped && running.size() < AiConfigDtos.MAX_RUNNING_PER_CATEGORY && hasTasks("('QUEUED')")) {
                 Run run = claimRun(); if (run == null) break;
-                try { authorized(run.work.owner(), () -> { execute(run); return null; }); } catch (RuntimeException failure) { fail(run, failure); }
+                try { workers.execute(() -> startRun(run)); }
+                catch (RejectedExecutionException unavailable) { fail(run, AiErrors.error("concurrency")); }
             }
             return ACTIVE_POLL_MILLIS;
         } catch (RuntimeException unavailable) {
@@ -647,9 +728,8 @@ public class AiTaskManage implements AiToolConversationFeature {
     }
     /** No business authorization or external metadata read holds a task/database lock. Capacity does not skip revocation. */
     private void invalidateUnauthorized() {
-        boolean capacityFull = em.createQuery("select count(a) from CoreAiTaskAttempt a where a.status='RUNNING'", Long.class).getSingleResult()
-                >= em.find(CoreAiSetting.class, 1L).getTaskMaxRunning();
-        var candidates = em.createQuery("select t from CoreAiTask t, CoreAiTaskAttempt a where t.currentAttemptId=a.id and (a.status='QUEUED' or (a.status='RUNNING' and a.nodeId=:node)) order by t.createdAt", CoreAiTask.class).setParameter("node", nodeId).setMaxResults(10020).getResultList();
+        boolean capacityFull = capacityFull();
+        var candidates = em.createQuery("select t from CoreAiTask t, CoreAiTaskAttempt a where t.currentAttemptId=a.id and (a.status='QUEUED' or (a.status='RUNNING' and a.nodeId=:node)) order by t.createdAt", CoreAiTask.class).setParameter("node", nodeId).setMaxResults(10000 + AiConfigDtos.MAX_RUNNING_PER_CATEGORY).getResultList();
         for (var task : candidates) {
             var attempt = em.find(CoreAiTaskAttempt.class, task.getCurrentAttemptId());
             try {
@@ -699,7 +779,7 @@ public class AiTaskManage implements AiToolConversationFeature {
     private Work claim(String existingLease) {
         return tx.execute(status -> {
             coordinate();
-            if (em.createQuery("select count(a) from CoreAiTaskAttempt a where a.status='RUNNING'", Long.class).getSingleResult() >= em.find(CoreAiSetting.class, 1L).getTaskMaxRunning()) return null;
+            if (capacityFull()) return null;
             boolean activate = existingLease == null;
             String lease = activate ? UUID.randomUUID().toString() : existingLease;
             if (!activate) {
@@ -735,7 +815,7 @@ public class AiTaskManage implements AiToolConversationFeature {
                         attempt.getSourceAttemptId() == null ? null : attempt.getSourceAttemptId().toString());
                 String executionId = UUID.randomUUID().toString();
                 attempt.setExecutionId(executionId);
-                businessAudit = new AiAuditManage.TaskAttempt(executionId, link, now, deadline);
+                businessAudit = new AiAuditManage.TaskAttempt(executionId, link, attempt.getCreatedAt(), now, deadline);
             }
             return new Work(task.getId(), id, lease, fence, decode(task.getOwnerJson(), AiAccess.Identity.class), input, context(task), deadline, businessAudit);
         });
@@ -777,16 +857,32 @@ public class AiTaskManage implements AiToolConversationFeature {
                 .setParameter("progress", snapshot).setParameter("id", run.work.attemptId()).setParameter("fence", run.work.fence()).setParameter("node", run.work.nodeId()).executeUpdate() == 1));
         if (!saved) throw AiErrors.error("cancelled");
     }
-    private void execute(Run run) {
+    private void startRun(Run run) {
+        try {
+            synchronized (run) {
+                progress(run);
+                run.businessThread = Thread.currentThread();
+            }
+            var scene = scene(run.work.input().scene());
+            authorized(run.work.owner(), () -> { execute(run, scene); return null; });
+            if (scene instanceof AiBusinessTaskScene) terminal(run, "COMPLETED", null, null);
+        } catch (RuntimeException failure) {
+            fail(run, failure);
+        } finally {
+            synchronized (run) { run.businessThread = null; }
+        }
+    }
+
+    private void execute(Run run, AiConversationScene scene) {
         check(run);
-        var work = run.work; var scene = scene(work.input().scene());
+        var work = run.work;
         var attemptIdentity = em.find(CoreAiTaskAttempt.class, work.attemptId());
         var acceptedPolicy = attemptIdentity.getRecoveryJson() == null ? null : decode(attemptIdentity.getRecoveryJson(), RecoverySnapshot.class);
         if (acceptedPolicy != null && acceptedPolicy.maxModelRequests() != null) {
             run.maxModelRequests = acceptedPolicy.maxModelRequests();
         }
         if (scene instanceof AiBusinessTaskScene business) {
-            businessWorkers.execute(() -> executeBusiness(run, business, acceptedPolicy));
+            executeBusiness(run, business, acceptedPolicy);
             return;
         }
         var definitions = scene.tools(work.context());
@@ -802,6 +898,8 @@ public class AiTaskManage implements AiToolConversationFeature {
             run.transcript.add(AiToolProtocol.Message.text("user", work.input().text())); input = new AiToolProtocol.Input(run.transcript, definitions);
             stream = runtime.getObject().streamTaskTools(code(), work.taskId().toString(), new AiDataScope(work.taskId().toString(), version, AiToolProtocol.fingerprint(input), false, null), input, work.deadline(), run.maxModelRequests);
         }
+        var capture = stream.recovery().audit();
+        if (capture != null) capture.taskTimes(attemptIdentity.getCreatedAt(), attemptIdentity.getStartedAt());
         run.stream = stream;
         // Legacy records never had an acceptance snapshot. Do not infer one from current admin settings.
         if (acceptedPolicy != null && "ACCEPTED".equals(acceptedPolicy.source())) {
@@ -823,63 +921,49 @@ public class AiTaskManage implements AiToolConversationFeature {
     }
     private void executeBusiness(Run run, AiBusinessTaskScene scene, RecoverySnapshot acceptedPolicy) {
         var work = run.work;
-        synchronized (run) {
-            progress(run);
-            run.businessThread = Thread.currentThread();
-        }
-        try {
-            authorized(work.owner(), () -> {
-                var version = work.attemptId() + ":" + work.fence();
-                var scope = new AiDataScope(work.taskId().toString(), version, null, false, null);
-                var calls = runtime.getObject().businessCalls(code(), scope, work.businessAudit(),
-                        acceptedPolicy != null && "ACCEPTED".equals(acceptedPolicy.source()) ? acceptedPolicy.policy()
-                                : new AiConfigDtos.Recovery(0, 0, 1000), run.maxModelRequests);
-                bindModel(work, work.businessAudit().executionId(), calls.model());
-                scene.execute(work.context(), new AiBusinessTaskScene.Execution() {
-                    @Override
-                    public void check() {
-                        AiTaskManage.this.check(run);
-                    }
+        var version = work.attemptId() + ":" + work.fence();
+        var scope = new AiDataScope(work.taskId().toString(), version, null, false, null);
+        var calls = runtime.getObject().businessCalls(code(), scope, work.businessAudit(),
+                acceptedPolicy != null && "ACCEPTED".equals(acceptedPolicy.source()) ? acceptedPolicy.policy()
+                        : new AiConfigDtos.Recovery(0, 0, 1000), run.maxModelRequests);
+        bindModel(work, work.businessAudit().executionId(), calls.model());
+        scene.execute(work.context(), new AiBusinessTaskScene.Execution() {
+            @Override
+            public void check() {
+                AiTaskManage.this.check(run);
+            }
 
-                    @Override
-                    public <T> T call(Prompt prompt, java.util.function.Function<String, T> validate) {
-                        check();
-                        var attempt = work.businessAudit();
-                        String result = calls.send().apply(prompt).getResult().getOutput().getText();
-                        try {
-                            return validate.apply(result);
-                        } catch (RuntimeException invalid) {
-                            attempt.validationFailed();
-                            throw invalid;
-                        }
-                    }
+            @Override
+            public <T> T call(Prompt prompt, java.util.function.Function<String, T> validate) {
+                check();
+                var attempt = work.businessAudit();
+                String result = calls.send().apply(prompt).getResult().getOutput().getText();
+                try {
+                    return validate.apply(result);
+                } catch (RuntimeException invalid) {
+                    attempt.validationFailed();
+                    throw invalid;
+                }
+            }
 
-                    @Override
-                    public <T> T write(java.util.function.Supplier<T> operation) {
-                        check();
-                        return tx.execute(status -> {
-                            em.find(CoreAiTask.class, work.taskId(), LockModeType.PESSIMISTIC_WRITE);
-                            var attempt = em.find(CoreAiTaskAttempt.class, work.attemptId(), LockModeType.PESSIMISTIC_WRITE);
-                            em.refresh(attempt);
-                            active(run);
-                            T summary = operation.get();
-                            progress(run);
-                            attempt.setResultJson(encode(new Result("BUSINESS_SUMMARY", encode(summary), null,
-                                    work.context().resourceId(), work.context().resourceName(), work.context().revision(),
-                                    work.input().editorId(), null)));
-                            return summary;
-                        });
-                    }
+            @Override
+            public <T> T write(java.util.function.Supplier<T> operation) {
+                check();
+                return tx.execute(status -> {
+                    em.find(CoreAiTask.class, work.taskId(), LockModeType.PESSIMISTIC_WRITE);
+                    var attempt = em.find(CoreAiTaskAttempt.class, work.attemptId(), LockModeType.PESSIMISTIC_WRITE);
+                    em.refresh(attempt);
+                    active(run);
+                    T summary = operation.get();
+                    progress(run);
+                    attempt.setResultJson(encode(new Result("BUSINESS_SUMMARY", encode(summary), null,
+                            work.context().resourceId(), work.context().resourceName(), work.context().revision(),
+                            work.input().editorId(), null)));
+                    return summary;
                 });
-                check(run);
-                return null;
-            });
-            terminal(run, "COMPLETED", null, null);
-        } catch (RuntimeException failure) {
-            fail(run, failure);
-        } finally {
-            synchronized (run) { run.businessThread = null; }
-        }
+            }
+        });
+        check(run);
     }
 
     private void append(Run run, String value) {
@@ -1010,7 +1094,13 @@ public class AiTaskManage implements AiToolConversationFeature {
     }
     @PreDestroy public void destroy() {
         synchronized (leaseLock) { stopped = true; }
-        scheduler.shutdownNow(); heartbeat.shutdownNow(); monitor.shutdownNow(); businessWorkers.shutdownNow();
-        if (started.get()) { try { interruptOwn(); } finally { running.values().forEach(this::close); running.clear(); } }
+        scheduler.shutdownNow(); heartbeat.shutdownNow(); monitor.shutdownNow(); workers.shutdownNow();
+        try {
+            if (started.get()) { try { interruptOwn(); } finally { running.values().forEach(this::close); running.clear(); } }
+        } finally {
+            var slots = List.copyOf(sdkDeadlines.keySet());
+            sdkDeadlines.clear();
+            releaseSdk(slots);
+        }
     }
 }

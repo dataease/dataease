@@ -12,10 +12,13 @@ import org.springframework.ai.openai.api.ResponseFormat;
 import org.springframework.stereotype.Component;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.*;
+import java.util.concurrent.Semaphore;
 
 @Component
 public class AiModelTestManage {
     private static final long TEST_TIMEOUT_MILLIS = 60_000;
+    private final Semaphore discoveries = new Semaphore(AiTransport.MANAGEMENT_PER_OPERATION);
+    private final Semaphore tests = new Semaphore(AiTransport.MANAGEMENT_PER_OPERATION);
     private static final String BASIC_PROBE = AiPromptResources.section("model-test.md", "basic");
     private static final String STRUCTURED_PROBE = AiPromptResources.section("model-test.md", "structured");
     private final AiConfigurationManage configuration;
@@ -26,13 +29,22 @@ public class AiModelTestManage {
         this.configuration = configuration; this.transport = transport; this.access = access; this.json = json;
     }
     public List<String> discover(Candidate candidate) {
+        long deadline = System.currentTimeMillis() + TEST_TIMEOUT_MILLIS;
         var connection = configuration.candidate(candidate, false);
-        var settings = configuration.setting();
-        return transport.discover(connection, settings, System.currentTimeMillis() + TEST_TIMEOUT_MILLIS, configuration.maintenanceCheck(connection, candidate));
+        var recheck = configuration.maintenanceCheck(connection, candidate);
+        if (!discoveries.tryAcquire()) throw AiErrors.error("concurrency");
+        try { return transport.discover(connection, configuration.setting(), deadline, recheck); }
+        finally { discoveries.release(); }
     }
     public TestResult test(Candidate candidate, boolean savedSummary) {
+        long started = System.currentTimeMillis();
         var connection = configuration.candidate(candidate, true);
-        var settings = configuration.setting(); long started = System.currentTimeMillis();
+        if (!tests.tryAcquire()) throw AiErrors.error("concurrency");
+        try { return probe(candidate, savedSummary, connection, started); }
+        finally { tests.release(); }
+    }
+    private TestResult probe(Candidate candidate, boolean savedSummary, AiConfigurationManage.Connection connection, long started) {
+        var settings = configuration.setting();
         long deadline = started + TEST_TIMEOUT_MILLIS;
         AiAccess.Identity identity = access.configurationIdentity();
         Runnable recheck = configuration.maintenanceCheck(connection, candidate, identity);
@@ -46,7 +58,7 @@ public class AiModelTestManage {
                 transport.call(connection, settings, new Prompt(BASIC_PROBE, options), false, deadline, recheck);
             } catch (AiErrors.Failure failure) {
                 if (!"max_tokens_unsupported".equals(failure.safeCode())) throw failure;
-                // 仅明确参数不支持时有限协商一次，非通用重试；每次实际 HTTP 仍独立准入和鉴权。
+                // 仅明确参数不支持时协商一次。所有探测共享本次检测名额和期限，每次发送复核权限。
                 parameter = "MAX_COMPLETION_TOKENS";
                 options.setMaxTokens(null); options.setMaxCompletionTokens(probeTokens);
                 transport.call(connection, settings, new Prompt(BASIC_PROBE, options), false, deadline, recheck);
@@ -61,8 +73,9 @@ public class AiModelTestManage {
                         .readTree(result.getResult().getOutput().getText());
             } catch (com.fasterxml.jackson.core.JsonProcessingException invalidJson) { throw AiErrors.error("response_invalid"); }
             if (!parsed.isObject() || parsed.size() != 1 || !parsed.path("ok").isBoolean() || !parsed.path("ok").asBoolean()) throw AiErrors.error("response_invalid");
-            structured = true;
             recheck.run();
+            if (System.currentTimeMillis() >= deadline) throw AiErrors.error("timeout");
+            structured = true;
             // 行内测试只更新摘要；可能更新连接版本，不签发编辑保存凭证。
             String proof = savedSummary ? null : configuration.testProof(connection, parameter, identity);
             if (savedSummary) configuration.testSummary(connection, true, started, null, parameter);

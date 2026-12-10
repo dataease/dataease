@@ -108,7 +108,12 @@ public final class AiConversationDtos {
     }
     public record RecoveryProgress(String stepId, String stepKind, int technicalRetries, int corrections, String reason) { }
     public record Execution(String sessionId, String executionId, String contextVersion, String status, long deadline, Session context,
-                            String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery) {
+                            String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery,
+                            Long acceptedAt, Long queueDeadline, Long startedAt, String question) {
+        public Execution(String sessionId, String executionId, String contextVersion, String status, long deadline, Session context,
+                         String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery) {
+            this(sessionId, executionId, contextVersion, status, deadline, context, taskId, attemptId, attemptNumber, sourceAttemptId, retryEligible, recovery, null, null, null, null);
+        }
         public Execution(String sessionId, String executionId, String contextVersion, String status, long deadline, Session context,
                          String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible) {
             this(sessionId, executionId, contextVersion, status, deadline, context, taskId, attemptId, attemptNumber, sourceAttemptId, retryEligible, null);
@@ -193,7 +198,13 @@ public final class AiConversationDtos {
     public record Metering(long elapsedMillis, Long inputTokens, Long outputTokens, String usageStatus) { }
     public record Events(String sessionId, String executionId, String contextVersion, String status, long cursor, java.util.List<Event> events, Result result,
                          String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery, Metering metering,
-                         @JsonInclude(JsonInclude.Include.NON_EMPTY) java.util.List<Result> suggestions) {
+                         @JsonInclude(JsonInclude.Include.NON_EMPTY) java.util.List<Result> suggestions, Long acceptedAt, Long queueDeadline, Long startedAt, Long deadline, String question) {
+        public Events(String sessionId, String executionId, String contextVersion, String status, long cursor, java.util.List<Event> events, Result result,
+                      String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery, Metering metering,
+                      java.util.List<Result> suggestions) {
+            this(sessionId, executionId, contextVersion, status, cursor, events, result, taskId, attemptId, attemptNumber, sourceAttemptId, retryEligible, recovery,
+                    metering, suggestions, null, null, null, null, null);
+        }
         public Events(String sessionId, String executionId, String contextVersion, String status, long cursor, java.util.List<Event> events, Result result,
                       String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery, Metering metering) {
             this(sessionId, executionId, contextVersion, status, cursor, events, result, taskId, attemptId, attemptNumber, sourceAttemptId, retryEligible, recovery, metering, java.util.List.of());

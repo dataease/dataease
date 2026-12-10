@@ -96,7 +96,10 @@ public class AiRetentionCleanup {
             if (attempt == null && (row.getDeadline() == null || row.getDeadline() > now)) return;
             if (row.getRetentionDays() == null || row.getRetentionDays() < 1) return;
             long finished = attempt == null ? row.getDeadline() : attempt.getFinishedAt();
-            row.setStatus(attempt == null ? "INTERRUPTED" : attempt.getStatus()); row.setFinishedAt(finished);
+            boolean waited = attempt == null && "QUEUED".equals(row.getStatus());
+            row.setStatus(waited ? "FAILED" : attempt == null ? "INTERRUPTED" : attempt.getStatus());
+            if (waited) row.setFailureCode("interactive_queue_timeout");
+            row.setFinishedAt(finished);
             row.setRetentionExpiresAt(finished + java.util.concurrent.TimeUnit.DAYS.toMillis(row.getRetentionDays()));
             if (attempt != null && "FAILED".equals(attempt.getStatus())) row.setFailureCode(attempt.getErrorCode());
             row.setIncomplete(true); row.setRecoveredAt(now);

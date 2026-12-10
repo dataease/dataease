@@ -22,6 +22,7 @@ import org.springframework.web.context.request.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 
 public final class TokenCapabilityRegression {
@@ -31,7 +32,26 @@ public final class TokenCapabilityRegression {
     public static void run(AiConfigurationManage config,CoreAiOrgPolicyRepository policies,AiAccess access,AiSecrets keys,AiAdmission admission,AtomicBoolean permitted)throws Exception{
         var json=new ObjectMapper();var requests=new AtomicInteger();var mode=new AtomicInteger();var bodies=new ArrayList<com.fasterxml.jackson.databind.JsonNode>();
         HttpServer server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        var handlers = Executors.newVirtualThreadPerTaskExecutor();
+        server.setExecutor(handlers);
+        var block = new AtomicBoolean();
+        var entered = new CountDownLatch(4);
+        var release = new CountDownLatch(1);
+        Runnable barrier = () -> {
+            if (!block.get()) return;
+            entered.countDown();
+            try { if (!release.await(5, TimeUnit.SECONDS)) throw new AssertionError("probe did not release"); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        };
+        server.createContext("/v1/models", exchange -> {
+            barrier.run();
+            byte[] bytes = "{\"data\":[{\"id\":\"completion-only\"}]}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try { exchange.getResponseBody().write(bytes); } finally { exchange.close(); }
+        });
         server.createContext("/v1/chat/completions",exchange->{
+            barrier.run();
             requests.incrementAndGet();var body=json.readTree(exchange.getRequestBody());synchronized(bodies){bodies.add(body);}
             boolean firstStyle=body.has("max_tokens");String response;int status;
             if(mode.get()==1){status=400;response="{\"error\":{\"code\":\"invalid_request_error\",\"param\":\"model\",\"message\":\"synthetic-private-error\"}}";}
@@ -55,13 +75,21 @@ public final class TokenCapabilityRegression {
             byte[] bytes=response.getBytes(StandardCharsets.UTF_8);exchange.getResponseHeaders().set("Content-Type","application/json");exchange.sendResponseHeaders(status,bytes.length);try{exchange.getResponseBody().write(bytes);}finally{exchange.close();}
         });server.start();
         var outbound=new AiOutboundPolicy() {public String normalize(String url){return url;}public InetAddress[] resolve(String host)throws UnknownHostException{return InetAddress.getAllByName(host);}};
-        var deadlines=new ArrayList<Long>();
+        var deadlines=Collections.synchronizedList(new ArrayList<Long>());
+        var discoveryDeadline = new AtomicLong();
         var transport=new AiTransport(outbound,admission,json){
+            @Override public List<String> discover(AiConfigurationManage.Connection c, io.dataease.ai.dao.entity.CoreAiSetting s, long deadline, Runnable recheck) {
+                discoveryDeadline.set(deadline); return super.discover(c, s, deadline, recheck);
+            }
             @Override public org.springframework.ai.chat.model.ChatResponse call(AiConfigurationManage.Connection c,io.dataease.ai.dao.entity.CoreAiSetting s,Prompt p,boolean task,long deadline,Runnable recheck){deadlines.add(deadline);return super.call(c,s,p,task,deadline,recheck);}
         };
         try{
             var tests=new AiModelTestManage(config,transport,access,json);String address="http://127.0.0.1:"+server.getAddress().getPort()+"/v1";
-            Candidate c=candidate(config,address);TestResult result=tests.test(c,false);
+            Candidate c=candidate(config,address);
+            long beforeTest = System.currentTimeMillis();
+            TestResult result=tests.test(c,false);
+            if (deadlines.isEmpty() || deadlines.get(0) < beforeTest + 60000 || deadlines.get(0) > System.currentTimeMillis() + 60000)
+                throw new AssertionError("connection test did not use its fixed 60s deadline");
             if(!result.basic()||!result.structured()||requests.get()!=3||deadlines.stream().distinct().count()!=1)throw new AssertionError("finite capability negotiation/shared deadline");
             if(!bodies.get(0).has("max_tokens")||bodies.get(1).has("max_tokens")||!bodies.get(2).has("max_completion_tokens"))throw new AssertionError("schema must use negotiated field");
             var format=bodies.get(2).path("response_format");
@@ -79,7 +107,13 @@ public final class TokenCapabilityRegression {
             AiFeature feature=new AiFeature(){public String code(){return "completion-test";}public void authorize(AiExecutionContext c){}public void authorizeInput(AiExecutionContext c,Prompt p){}};
             var provider=new AiRuntimeManage(new StaticListableBeanFactory(Map.of("feature",feature)).getBeanProvider(AiFeature.class),config,policies,keys,transport,json,access);
             RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest()));
-            try{var context=provider.current("completion-test",new AiDataScope("dataset:1@v1","permissions:v1",null,false,null));if(!"OK".equals(provider.current(context).call("runtime")))throw new AssertionError("runtime result");}finally{RequestContextHolder.resetRequestAttributes();}
+            io.dataease.permission.util.V3UserUtil.setUid(1L);
+            try (var context = provider.current("completion-test", new AiDataScope("dataset:1@v1", "permissions:v1", null, false, null))) {
+                if (!"OK".equals(provider.current(context).call("runtime"))) throw new AssertionError("runtime result");
+            } finally {
+                io.dataease.permission.util.V3UserUtil.clear();
+                RequestContextHolder.resetRequestAttributes();
+            }
             var last=bodies.get(bodies.size()-1);if(last.has("max_tokens")||!last.has("max_completion_tokens"))throw new AssertionError("runtime default ignored capability");
             Candidate inline=new Candidate();inline.setId(saved.id());inline.setExpectedVersion(saved.rowVersion());inline.setExpectedConfigRevision(saved.configRevision());inline.setProvider(saved.provider());inline.setBaseUrl(saved.baseUrl());inline.setModelIdentifier(saved.modelIdentifier());
             TestResult inlineResult=tests.test(inline,true);if(!inlineResult.structured()||inlineResult.testProof()!=null)throw new AssertionError("inline test must not expose a save proof");
@@ -93,7 +127,34 @@ public final class TokenCapabilityRegression {
                 if(!rejected.basic()||rejected.structured()||rejected.testProof()!=null||!"response_invalid".equals(rejected.errorCode())
                         ||requests.get()!=before+3)throw new AssertionError("invalid JSON structure accepted or retried: "+invalid);
             }
+            mode.set(0);
+            var probeCandidate = candidate(config, address);
+            long beforeDiscover = System.currentTimeMillis();
+            if (!tests.discover(probeCandidate).equals(List.of("completion-only"))
+                    || discoveryDeadline.get() < beforeDiscover + 60000 || discoveryDeadline.get() > System.currentTimeMillis() + 60000)
+                throw new AssertionError("model discovery did not use its fixed 60s deadline");
+            block.set(true);
+            try (var callers = Executors.newVirtualThreadPerTaskExecutor()) {
+                var discoveryA = callers.submit(() -> tests.discover(probeCandidate));
+                var discoveryB = callers.submit(() -> tests.discover(probeCandidate));
+                var probeA = callers.submit(() -> tests.test(probeCandidate, false));
+                var probeB = callers.submit(() -> tests.test(probeCandidate, false));
+                try {
+                    if (!entered.await(4, TimeUnit.SECONDS)) throw new AssertionError("two simultaneous probes of each kind did not reach provider");
+                    for (Runnable extra : List.<Runnable>of(() -> tests.discover(probeCandidate), () -> tests.test(probeCandidate, false))) {
+                        try { extra.run(); throw new AssertionError("unbounded management probe"); }
+                        catch (AiErrors.Failure busy) { if (!"concurrency".equals(busy.safeCode())) throw busy; }
+                        permitted.set(false);
+                        try { extra.run(); throw new AssertionError("unauthorized management probe"); }
+                        catch (AiErrors.Failure denied) { if (!"forbidden".equals(denied.safeCode())) throw denied; }
+                        finally { permitted.set(true); }
+                    }
+                } finally { block.set(false); release.countDown(); }
+                if (discoveryA.get().size() != 1 || discoveryB.get().size() != 1 || !probeA.get().structured() || !probeB.get().structured())
+                    throw new AssertionError("in-flight management operations were displaced");
+            }
+            System.out.println("PASS two discovery operations + two connection tests, independent fixed 60s deadlines, capacity refusal and permission recheck");
             System.out.println("PASS AI JSON-only compatible provider, strict local structure/trailing-content validation, token negotiation, signed capability, no generic retry and reauthorization");
-        }finally{permitted.set(true);transport.close();server.stop(0);}
+        }finally{permitted.set(true);transport.close();server.stop(0);handlers.shutdownNow();}
     }
 }

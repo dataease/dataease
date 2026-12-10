@@ -18,7 +18,7 @@ public final class AiErrors {
             case "result_expired", "editor_ended" -> new Contract(50001, ErrorCategory.NOT_FOUND);
             case "forbidden", "disabled", "organization_disabled", "session_invalidated" -> new Contract(70001, ErrorCategory.FORBIDDEN);
             case "editor_disconnected", "session_capacity", "conflict", "concurrency", "task_resource_busy",
-                    "task_queue_full", "task_user_queue_full" -> new Contract(50005, ErrorCategory.CONFLICT);
+                    "interactive_queue_full", "interactive_queue_timeout", "task_queue_full", "task_user_queue_full" -> new Contract(50005, ErrorCategory.CONFLICT);
             case null, default -> new Contract(500, null);
         };
     }

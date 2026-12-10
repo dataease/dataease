@@ -13,15 +13,20 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import java.util.*;
 
-/** 独立 I/B 池。Redis 模式故障关闭，绝不退回 JVM 计数。 */
+/** Whole foreground attempts. All Redis keys use the same cluster hash slot. */
 @Component
 public class AiAdmission {
     public record State(long revision, String name) { }
-    public interface Permit extends AutoCloseable { @Override void close(); }
+    // The session registry already bounds a node to 200 active conversations. Apply the same bound
+    // to waiting attempts across the deployment, including direct SDK calls without a conversation.
+    private static final int MAX_WAITING = 200;
+    private static final long LEASE_MS = 15000;
+    private int capacity;
+    private final Map<String, Ticket> local = new LinkedHashMap<>();
+    private final Map<String, Ticket> running = new java.util.concurrent.ConcurrentHashMap<>();
     private final boolean cluster;
     private final StringRedisTemplate redis;
     private final CoreAiSettingRepository settings;
-    private final Map<String, Long> interactive = new HashMap<>(), background = new HashMap<>();
     private String updating;
     private long appliedRevision = -1;
     private final List<String> keys;
@@ -31,21 +36,27 @@ public class AiAdmission {
             local t=redis.call('TIME'); local now=t[1]*1000+math.floor(t[2]/1000)
             local op=ARGV[1]; local rev=tonumber(ARGV[2]); local p=KEYS[1]
             if redis.call('EXISTS',p)==0 then
-              redis.call('HSET',p,'state','RECOVERING','ready',now+310000,'revision',rev,'epoch',ARGV[#ARGV])
+              redis.call('HSET',p,'state','RECOVERING','ready',now+15000,'revision',rev,'epoch',ARGV[#ARGV])
             end
             local state=redis.call('HGET',p,'state'); local epoch=redis.call('HGET',p,'epoch')
-            local intact=redis.call('ZSCORE',KEYS[2],'__sentinel:'..epoch) and redis.call('ZSCORE',KEYS[3],'__sentinel:'..epoch)
+            local intact=redis.call('ZSCORE',KEYS[2],'__sentinel:'..epoch) and redis.call('ZSCORE',KEYS[3],'__sentinel:'..epoch) and redis.call('ZSCORE',KEYS[4],'__sentinel:'..epoch) and redis.call('ZSCORE',KEYS[5],'__sentinel:'..epoch)
             if not intact and state~='RECOVERING' then
-              redis.call('HSET',p,'state','RECOVERING','ready',now+310000); state='RECOVERING'
+              redis.call('HSET',p,'state','RECOVERING','ready',now+15000); state='RECOVERING'
             end
             if op=='state' then return state..':'..redis.call('HGET',p,'revision') end
             if op=='release' then
-              if ARGV[5]~=epoch then return 'STALE' end
-              redis.call('ZREM',KEYS[tonumber(ARGV[3])],ARGV[4]); return 'OK'
+              if ARGV[4]~=epoch then return 'STALE' end
+              redis.call('ZREM',KEYS[2],ARGV[3]); redis.call('ZREM',KEYS[3],ARGV[3]); redis.call('ZREM',KEYS[4],ARGV[3]); redis.call('ZREM',KEYS[5],ARGV[3]); return 'OK'
+            end
+            if op=='renew' then
+              if state=='RECOVERING' or ARGV[3]~=epoch then return 'STALE' end
+              local expiry=tonumber(redis.call('ZSCORE',KEYS[2],ARGV[4]))
+              if not expiry or expiry<=now then return 'STALE' end
+              redis.call('ZADD',KEYS[2],now+tonumber(ARGV[5]),ARGV[4]); return 'OK'
             end
             if op=='recover' then
               if state=='ACTIVE' and tonumber(redis.call('HGET',p,'revision'))~=rev then
-                redis.call('HSET',p,'state','RECOVERING','ready',now+310000); return 'WAIT'
+                redis.call('HSET',p,'state','UPDATING','ready',now); return 'NEEDS_DB'
               end
               if (state=='RECOVERING' or state=='UPDATING') and now>=tonumber(redis.call('HGET',p,'ready')) then return 'NEEDS_DB' end
               return 'WAIT'
@@ -53,10 +64,10 @@ public class AiAdmission {
             if op=='recover_locked' then
               if (state~='RECOVERING' and state~='UPDATING') or now<tonumber(redis.call('HGET',p,'ready')) then return 'WAIT' end
               if state=='RECOVERING' then
-                epoch=ARGV[#ARGV]; redis.call('DEL',KEYS[2],KEYS[3])
-                redis.call('ZADD',KEYS[2],'+inf','__sentinel:'..epoch); redis.call('ZADD',KEYS[3],'+inf','__sentinel:'..epoch)
+                epoch=ARGV[#ARGV]; redis.call('DEL',KEYS[2],KEYS[3],KEYS[4],KEYS[5])
+                redis.call('ZADD',KEYS[2],'+inf','__sentinel:'..epoch); redis.call('ZADD',KEYS[3],'+inf','__sentinel:'..epoch); redis.call('ZADD',KEYS[4],'+inf','__sentinel:'..epoch); redis.call('ZADD',KEYS[5],'+inf','__sentinel:'..epoch)
               end
-              redis.call('HSET',p,'state','ACTIVE','revision',rev,'epoch',epoch); redis.call('HDEL',p,'owner'); return 'OK'
+              redis.call('HSET',p,'state','ACTIVE','revision',rev,'epoch',epoch,'capacity',ARGV[3]); redis.call('HDEL',p,'owner'); return 'OK'
             end
             if op=='assert_owner' then
               if state~='UPDATING' or redis.call('HGET',p,'owner')~=ARGV[3] then return 'BLOCKED' end
@@ -64,18 +75,37 @@ public class AiAdmission {
             end
             if op=='finish' then
               if state~='UPDATING' or redis.call('HGET',p,'owner')~=ARGV[3] then return 'BLOCKED' end
-              redis.call('HSET',p,'state','ACTIVE','revision',rev); redis.call('HDEL',p,'owner'); return 'OK'
+              redis.call('HSET',p,'state','ACTIVE','revision',rev,'capacity',ARGV[4]); redis.call('HDEL',p,'owner'); return 'OK'
             end
-            if state~='ACTIVE' or tonumber(redis.call('HGET',p,'revision'))~=rev then return 'BLOCKED' end
+            local id=ARGV[3]
+            if op=='poll' and (epoch~=ARGV[4] or state=='RECOVERING') then return 'STALE' end
+            if op~='poll' and (state~='ACTIVE' or tonumber(redis.call('HGET',p,'revision'))~=rev) then return 'BLOCKED' end
             if op=='begin' then
-              redis.call('HSET',p,'state','UPDATING','owner',ARGV[3],'ready',now+60000); return 'OK'
+              redis.call('HSET',p,'state','UPDATING','owner',id,'ready',now+60000); return 'OK'
             end
-            local pool=KEYS[tonumber(ARGV[3])]; redis.call('ZREMRANGEBYSCORE',pool,'-inf',now)
-            if op=='acquire' then
-              if tonumber(ARGV[5])<=0 or tonumber(ARGV[5])>300000 then return 'TIMEOUT' end
-              if redis.call('ZSCORE',pool,ARGV[4]) then return 'BLOCKED' end
-              if redis.call('ZCARD',pool)-1>=tonumber(ARGV[6]) then return 'LIMIT' end
-              redis.call('ZADD',pool,now+tonumber(ARGV[5])+10000,ARGV[4]); return 'OK:'..epoch
+            redis.call('ZREMRANGEBYSCORE',KEYS[2],'-inf',now)
+            for _,expired in ipairs(redis.call('ZRANGEBYSCORE',KEYS[4],'-inf',now)) do
+              redis.call('ZREM',KEYS[3],expired); redis.call('ZREM',KEYS[4],expired); redis.call('ZREM',KEYS[5],expired)
+            end
+            local cap=tonumber(redis.call('HGET',p,'capacity'))
+            local free=cap and redis.call('ZCARD',KEYS[2])-1<cap
+            if op=='enter' then
+              if cap~=tonumber(ARGV[5]) then return 'BLOCKED' end
+              if free and redis.call('ZCARD',KEYS[3])==1 then
+                redis.call('ZADD',KEYS[2],now+tonumber(ARGV[6]),id); return 'RUN:'..epoch
+              end
+              if tonumber(ARGV[4])<=0 or redis.call('ZCARD',KEYS[3])-1>=tonumber(ARGV[7]) then return 'FULL' end
+              redis.call('ZADD',KEYS[3],redis.call('HINCRBY',p,'sequence',1),id)
+              redis.call('ZADD',KEYS[4],now+math.min(tonumber(ARGV[4]),tonumber(ARGV[6])),id)
+              redis.call('ZADD',KEYS[5],now+tonumber(ARGV[4]),id); return 'WAIT:'..epoch
+            end
+            if op=='poll' then
+              local deadline=tonumber(redis.call('ZSCORE',KEYS[5],id))
+              if not deadline then return 'EXPIRED' end
+              redis.call('ZADD',KEYS[4],math.min(deadline,now+tonumber(ARGV[5])),id)
+              if state~='ACTIVE' or not free or redis.call('ZRANK',KEYS[3],id)~=0 then return 'WAIT' end
+              redis.call('ZREM',KEYS[3],id); redis.call('ZREM',KEYS[4],id); redis.call('ZREM',KEYS[5],id)
+              redis.call('ZADD',KEYS[2],now+tonumber(ARGV[5]),id); return 'RUN'
             end
             return 'BLOCKED'
             """;
@@ -89,7 +119,7 @@ public class AiAdmission {
         redis = factory == null ? null : new StringRedisTemplate(factory);
         this.settings = settings;
         String prefix = namespace.matches("[A-Za-z0-9_-]{1,64}") ? "de:ai:{" + namespace + ":admission}:" : null;
-        keys = prefix == null ? List.of() : List.of(prefix + "policy", prefix + "I", prefix + "B");
+        keys = prefix == null ? List.of() : List.of(prefix + "policy-v2", prefix + "running", prefix + "waiting", prefix + "expires", prefix + "wait-deadline");
         transactions = new org.springframework.transaction.support.TransactionTemplate(manager);
         transactions.setTimeout(30);
     }
@@ -116,45 +146,97 @@ public class AiAdmission {
         else synchronized (this) { if (!Objects.equals(owner, updating)) throw AiErrors.error("conflict"); }
     }
     public void finishUpdate(String owner, CoreAiSetting current, boolean committed) {
-        if (cluster) { if (!"OK".equals(run("finish", current, owner))) throw AiErrors.error("policy_blocked"); }
-        else synchronized (this) { if (Objects.equals(owner, updating)) { appliedRevision = current.getRevision(); updating = null; } }
+        if (cluster) { if (!"OK".equals(run("finish", current, owner, current.getInteractiveConcurrency().toString()))) throw AiErrors.error("policy_blocked"); }
+        else synchronized (this) { if (Objects.equals(owner, updating)) { appliedRevision = current.getRevision(); capacity = current.getInteractiveConcurrency(); updating = null; } }
     }
-    /** Execution policy is frozen, but every new HTTP request still consumes current global capacity. */
-    public Permit acquireCurrent(boolean task, long deadline) {
-        return acquire(settings.findById(1L).orElseThrow(() -> AiErrors.error("policy_blocked")), task, deadline);
-    }
-    public Permit acquire(CoreAiSetting s, boolean task, long deadline) {
-        if (deadline <= System.currentTimeMillis()) throw AiErrors.error("timeout");
-        String owner = UUID.randomUUID().toString();
-        int limit = task ? s.getBackgroundConcurrency() : s.getInteractiveConcurrency();
-        if (cluster) {
-            String result = run("acquire", s, task ? "3" : "2", owner, "" + Math.min(300000, deadline - System.currentTimeMillis()), "" + limit);
-            if (result == null || !result.startsWith("OK:")) throw AiErrors.error("LIMIT".equals(result) ? "concurrency" : "policy_blocked");
-            return () -> { try { run("release", s, task ? "3" : "2", owner, result.substring(3)); } catch (RuntimeException ignored) { /* 有界租期兜底；新请求仍失败关闭。 */ } };
+    public final class Ticket implements AutoCloseable {
+        private final CoreAiSetting settings;
+        private final String id = UUID.randomUUID().toString();
+        private final long acceptedAt, queueDeadline, duration;
+        private String epoch;
+        private volatile long startedAt, leaseUntil;
+        private volatile boolean closed;
+        private Ticket(CoreAiSetting settings) {
+            this.settings = settings;
+            acceptedAt = System.currentTimeMillis();
+            queueDeadline = acceptedAt + 1000L * settings.getInteractiveMaxWaitSeconds();
+            duration = 1000L * settings.getInteractiveTimeoutSeconds();
         }
-        // A second standalone JVM may observe a configuration committed by another node.
-        // Verify the exact published revision/capacity under the DB row lock; never trust an old caller snapshot.
-        try {
-            return transactions.execute(tx -> {
-                CoreAiSetting current = settings.admissionPolicy().orElseThrow(() -> AiErrors.error("policy_blocked"));
-                synchronized (this) {
-                    if (updating != null || appliedRevision > current.getRevision()
-                            || !Objects.equals(s.getRevision(), current.getRevision())
-                            || !Objects.equals(s.getInteractiveConcurrency(), current.getInteractiveConcurrency())
-                            || !Objects.equals(s.getBackgroundConcurrency(), current.getBackgroundConcurrency())) throw AiErrors.error("policy_blocked");
-                    appliedRevision = current.getRevision();
-                    Map<String, Long> pool = task ? background : interactive;
-                    long now = System.currentTimeMillis(); pool.values().removeIf(expiry -> expiry <= now);
-                    int currentLimit = task ? current.getBackgroundConcurrency() : current.getInteractiveConcurrency();
-                    if (pool.size() >= currentLimit) throw AiErrors.error("concurrency");
-                    pool.put(owner, deadline + 10000);
-                    return (Permit) () -> { synchronized (AiAdmission.this) { pool.remove(owner); } };
-                }
-            });
-        } catch (AiErrors.Failure failure) { throw failure; }
-        catch (RuntimeException unavailable) {
-            synchronized (this) { interactive.remove(owner); background.remove(owner); }
-            throw AiErrors.error("policy_blocked");
+        public long acceptedAt() { return acceptedAt; }
+        public long queueDeadline() { return queueDeadline; }
+        public long startedAt() { return startedAt; }
+        public long deadline() { return startedAt == 0 ? queueDeadline : startedAt + duration; }
+        private void start(long beforeAcquire) {
+            startedAt = beforeAcquire;
+            if (cluster) { leaseUntil = beforeAcquire + LEASE_MS; running.put(id, this); }
+        }
+        public synchronized boolean tryStart() {
+            if (closed) throw AiErrors.error("cancelled");
+            if (startedAt != 0) { check(); return true; }
+            long now = System.currentTimeMillis();
+            if (now >= queueDeadline) throw AiErrors.error("interactive_queue_timeout");
+            if (cluster) {
+                String result = run("poll", settings, id, epoch, "" + LEASE_MS);
+                if ("RUN".equals(result)) start(now);
+                else if (!"WAIT".equals(result)) throw AiErrors.error("EXPIRED".equals(result) && System.currentTimeMillis() >= queueDeadline ? "interactive_queue_timeout" : "policy_blocked");
+            } else synchronized (AiAdmission.this) {
+                retire(now);
+                if (!local.containsKey(id)) throw AiErrors.error("interactive_queue_timeout");
+                if (updating == null && local.values().stream().filter(t -> t.startedAt != 0).count() < capacity
+                        && local.values().stream().filter(t -> t.startedAt == 0).findFirst().orElse(null) == this) start(now);
+            }
+            return startedAt != 0;
+        }
+        public void check() {
+            long now = System.currentTimeMillis();
+            if (closed) throw AiErrors.error("cancelled");
+            if (startedAt != 0 && now >= deadline()) throw AiErrors.error("execution_timeout");
+            if (cluster && startedAt != 0 && now >= leaseUntil) throw AiErrors.error("policy_blocked");
+        }
+        @Override public synchronized void close() {
+            if (closed) return;
+            closed = true; running.remove(id);
+            if (!cluster) { synchronized (AiAdmission.this) { local.remove(id); } }
+            else try { run("release", settings, id, epoch); } catch (RuntimeException unavailable) { /* finite lease or wait */ }
+        }
+    }
+    private void retire(long now) {
+        local.values().removeIf(t -> t.closed || now >= t.deadline());
+    }
+    public Ticket enter(CoreAiSetting s) {
+        if (cluster) {
+            var t = new Ticket(s);
+            String result = run("enter", s, t.id, "" + (t.queueDeadline - t.acceptedAt), "" + s.getInteractiveConcurrency(), "" + LEASE_MS, "" + MAX_WAITING);
+            if (result == null || !result.contains(":")) throw AiErrors.error("FULL".equals(result) ? "interactive_queue_full" : "policy_blocked");
+            t.epoch = result.substring(result.indexOf(':') + 1);
+            if (result.startsWith("RUN:")) t.start(t.acceptedAt);
+            return t;
+        }
+        return transactions.execute(tx -> {
+            CoreAiSetting current = settings.admissionPolicy().orElseThrow(() -> AiErrors.error("policy_blocked"));
+            synchronized (this) {
+                if (updating != null || !Objects.equals(current.getRevision(), s.getRevision())
+                        || !Objects.equals(current.getInteractiveConcurrency(), s.getInteractiveConcurrency())
+                        || !Objects.equals(current.getInteractiveMaxWaitSeconds(), s.getInteractiveMaxWaitSeconds()))
+                    throw AiErrors.error("policy_blocked");
+                capacity = current.getInteractiveConcurrency(); appliedRevision = current.getRevision();
+                Ticket t = new Ticket(s); retire(t.acceptedAt);
+                long queued = local.values().stream().filter(x -> x.startedAt == 0).count();
+                if (queued == 0 && local.size() < capacity) t.start(t.acceptedAt);
+                else if (s.getInteractiveMaxWaitSeconds() == 0 || queued >= MAX_WAITING) throw AiErrors.error("interactive_queue_full");
+                local.put(t.id, t); return t;
+            }
+        });
+    }
+    @Scheduled(fixedDelay = 2500)
+    public void renew() {
+        for (var t : running.values()) synchronized (t) {
+            long now = System.currentTimeMillis();
+            if (t.closed || now >= t.deadline() || now >= t.leaseUntil) { running.remove(t.id); continue; }
+            try {
+                if ("OK".equals(run("renew", t.settings, t.epoch, t.id, "" + LEASE_MS))) t.leaseUntil = now + LEASE_MS;
+                else t.leaseUntil = now;
+            } catch (RuntimeException unavailable) { /* Fail closed at the last confirmed lease. */ }
         }
     }
     @Scheduled(fixedDelay = 10000)
@@ -169,7 +251,7 @@ public class AiAdmission {
                             .setParameter("v", before.getRowVersion()).executeUpdate();
                     if (changed != 1) throw AiErrors.error("conflict");
                     em.refresh(before);
-                    run("recover_locked", before);
+                    run("recover_locked", before, before.getInteractiveConcurrency().toString());
                 });
             } catch (RuntimeException ignored) { /* 不解除屏障；设置接口持续报告运行状态。 */ }
         });

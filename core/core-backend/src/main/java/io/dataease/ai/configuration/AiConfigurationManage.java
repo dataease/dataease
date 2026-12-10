@@ -40,6 +40,9 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
     @Resource private AiAdmission admission;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.beans.factory.ObjectProvider<AiTaskManage> taskLifecycle;
+    public AiTaskManage.SdkSlot admitSdk(io.dataease.api.ai.runtime.AiExecutionContext context) {
+        return taskLifecycle.getObject().admitSdk(context);
+    }
     private void disabled(Long organization, String reason) {
         if (taskLifecycle != null) taskLifecycle.getObject().policyDisabled(organization, reason);
     }
