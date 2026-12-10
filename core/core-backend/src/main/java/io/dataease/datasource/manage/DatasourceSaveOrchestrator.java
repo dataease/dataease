@@ -74,7 +74,7 @@ public class DatasourceSaveOrchestrator {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Long commitPlannedCreate(DatasourceDTO dto, CreateExecution execution, Long expectedOrgId) {
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
         Long org = resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASOURCE, dto.getPid());
         if (!Objects.equals(org, expectedOrgId)) {
             throw DEException.of(ErrorCategory.CONFLICT, "i18n_error_conflict");
@@ -89,7 +89,7 @@ public class DatasourceSaveOrchestrator {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Long commitCreate(DatasourceDTO dto, Long executionId) {
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
         resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASOURCE, dto.getPid());
         return persistCreate(dto, executionId, currentNodeId());
     }
@@ -134,7 +134,7 @@ public class DatasourceSaveOrchestrator {
 
     @Transactional
     public void commitStatus(CoreDatasource resource, String status) {
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
         CoreDatasource update = new CoreDatasource();
         update.setId(resource.getId());
         update.setName(resource.getName());
@@ -161,8 +161,12 @@ public class DatasourceSaveOrchestrator {
             return configuration == null ? null : DigestUtils.sha256Hex(configuration);
         }
 
+        boolean sameLocation(EditSource current) {
+            return current != null && Objects.equals(id, current.id) && Objects.equals(pid, current.pid);
+        }
+
         boolean sameConfiguration(EditSource current) {
-            return current != null && Objects.equals(id, current.id) && Objects.equals(pid, current.pid)
+            return sameLocation(current)
                     && Objects.equals(name, current.name) && Objects.equals(type, current.type)
                     && Objects.equals(version, current.version) && Objects.equals(configurationDigest, current.configurationDigest);
         }
@@ -234,7 +238,7 @@ public class DatasourceSaveOrchestrator {
         });
         resourceMoveGuard.lock();
         lockedResourceManageCheck.check(record.getId(), BusiResourceEnum.DATASOURCE, false);
-        dataSourceManage.checkEditForCommit(record, nodeType, expected);
+        dataSourceManage.checkEditForCommit(record, nodeType);
         long now = System.currentTimeMillis();
         if (executionRepository.claimPendingEdit(executionId, record.getId(), currentNodeId(), now, now + LEASE_MILLIS) != 1) {
             throw DEException.of(ErrorCategory.CONFLICT, "i18n_error_conflict");

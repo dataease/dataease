@@ -32,7 +32,8 @@ public class DatasourceDeletionRegression {
         var metadata = mock(DatasourceMetadataAccess.class);
         var manager = mock(DataSourceManage.class);
         var external = mock(CalciteProvider.class);
-        CanvasFilingRegression.field(service, "resourceMoveGuard", new DatabaseResourceMoveGuard(jdbc));
+        var guard = new DatabaseResourceMoveGuard(jdbc);
+        CanvasFilingRegression.field(service, "resourceMoveGuard", guard);
         CanvasFilingRegression.field(service, "coreDatasourceRepository", repos);
         CanvasFilingRegression.field(service, "dataSourceManage", manager);
         CanvasFilingRegression.field(service, "calciteProvider", external);
@@ -45,7 +46,7 @@ public class DatasourceDeletionRegression {
         List<String> steps = new ArrayList<>();
         Runnable requireLock = () -> {
             if (!TransactionSynchronizationManager.isActualTransactionActive()
-                    || jdbc.queryForObject("select revision from core_resource_move_guard", Long.class) != 1L) {
+                    || !guard.held()) {
                 throw new AssertionError("the transaction must own the guard before cleanup");
             }
         };

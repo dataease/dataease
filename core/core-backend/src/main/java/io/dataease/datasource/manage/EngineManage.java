@@ -301,7 +301,7 @@ public class EngineManage {
         initDatasource.setStatus("success");
         initDatasource.setTaskStatus("WaitingForExecution");
         V3UserUtil.setUid(1L);
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
         coreDatasourceRepository.findById(985188400292302848L).ifPresent(coreDatasource1 -> {
             coreDatasourceRepository.deleteById(coreDatasource1.getId());
             boolean notFullDs = List.of("folder", "Excel", "API").stream().allMatch(e -> !StringUtils.contains(coreDatasource1.getType(), e));

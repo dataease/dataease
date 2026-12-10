@@ -108,7 +108,8 @@ public class DatasourceCreationRegression {
             check(cleanups.get() == before + (rollback ? 1 : 0));
             boolean exists = jdbc.queryForObject("select count(*) from core_datasource where id=?", Integer.class, lastDatasource.get()) == 1;
             check(exists == (success || scenario == Fault.UNKNOWN));
-            check(guard.version() == previousVersion + (exists ? 1 : 0));
+            check(guard.version() == previousVersion);
+            check(jdbc.queryForObject("select revision from core_resource_move_guard", Long.class) == 0L);
             String state = jdbc.queryForObject("select concat(concat(status, '/'), step) from core_datasource_save_execution where id=?",
                     String.class, lastId.get());
             check(state.equals(switch (scenario) {

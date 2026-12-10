@@ -40,14 +40,12 @@ public class CoreResourceMoveStore {
     private final JPAQueryFactory query;
     private final ResourceMoveCoordinator coordinator;
     private final CoreOptRecentManage recent;
-    private final ResourceMoveGuard guard;
 
     public CoreResourceMoveStore(JPAQueryFactory query, ResourceMoveCoordinator coordinator,
                                  CoreOptRecentManage recent, ResourceMoveGuard guard) {
         this.query = query;
         this.coordinator = coordinator;
         this.recent = recent;
-        this.guard = guard;
     }
 
     @Resource
@@ -161,7 +159,6 @@ public class CoreResourceMoveStore {
                 update.set(table.getNumber("updateBy", Long.class), V3UserUtil.getUid());
             }
             if (update.where(id.eq(sourceId), pid.eq(source.get(pid))).execute() != 1) throw conflict();
-            guard.markChanged();
             if (visualization) {
                 var draft = QSnapshotDataVisualizationInfo.snapshotDataVisualizationInfo;
                 query.update(draft).set(draft.pid, targetId).set(draft.updateTime, movedAt)

@@ -3,6 +3,7 @@ import io.dataease.exception.ErrorCategory;
 import io.dataease.resource.CoreResourceMoveStore;
 import io.dataease.resource.move.DatasourceDeletePermissionProvider;
 import io.dataease.resource.move.ResourceMoveGuard;
+import io.dataease.resource.move.LockedResourceManageCheck;
 import io.dataease.dao.auto.repo.PerBusiResourceRepository;
 import io.dataease.utils.LogUtil;
 
@@ -123,6 +124,8 @@ import static io.dataease.datasource.server.DatasourceTaskServer.ScheduleType.RI
 public class DatasourceServer implements DatasourceApi {
     @Resource
     private ResourceMoveGuard resourceMoveGuard;
+    @Resource
+    private LockedResourceManageCheck lockedResourceManageCheck;
     @Resource
     private PerBusiResourceRepository perBusiResourceRepository;
     @Autowired
@@ -300,14 +303,15 @@ public class DatasourceServer implements DatasourceApi {
 
     @Transactional
     public DatasourceDTO reName(BusiRenameRequest busiDsRequest) {
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
+        boolean isOrgRoot = Boolean.TRUE.equals(busiDsRequest.getOrgRoot());
+        lockedResourceManageCheck.check(busiDsRequest.getId(), BusiResourceEnum.DATASOURCE, isOrgRoot);
         DatasourceDTO dataSourceDTO = new DatasourceDTO();
         BeanUtils.copyBean(dataSourceDTO, busiDsRequest);
         if (StringUtils.isEmpty(dataSourceDTO.getName())) {
             DEException.throwException("名称不能为空！");
         }
         CoreDatasource datasource = dataSourceManage.getDatasource(dataSourceDTO.getId());
-        boolean isOrgRoot = Boolean.TRUE.equals(busiDsRequest.getOrgRoot());
         if (datasource == null && isOrgRoot) {
             datasource = new CoreDatasource();
             datasource.setId(dataSourceDTO.getId());
@@ -326,7 +330,7 @@ public class DatasourceServer implements DatasourceApi {
     @DeLog(id = "#p0.id", pid = "#p0.pid", ot = LogOT.CREATE, st = LogST.DATASOURCE)
     @Transactional
     public DatasourceDTO createFolder(BusiCreateFolderRequest busiDsRequest) {
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
         resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASOURCE, busiDsRequest.getPid());
         DatasourceDTO dataSourceDTO = new DatasourceDTO();
         BeanUtils.copyBean(dataSourceDTO, busiDsRequest);
@@ -459,6 +463,7 @@ public class DatasourceServer implements DatasourceApi {
         try {
             datasourceSaveOrchestrator.executePlannedEdit(expectedSource, requestDatasource, execution,
                     dataSourceDTO.getNodeType(), () -> {
+                        dataSourceDTO.setPid(requestDatasource.getPid());
                         strategyFor(dataSourceDTO.getType()).executeUpdate(dataSourceDTO, sourceData, requestDatasource, execution);
                         if (dataSourceDTO.getType().equals(DatasourceConfiguration.DatasourceType.Excel.name())) {
                             ExcelUtils.mergeSheets(requestDatasource, sourceData);
@@ -768,7 +773,6 @@ public class DatasourceServer implements DatasourceApi {
 
     private void deleteDatasourceRows(Collection<CoreDatasource> rows) {
         if (rows.isEmpty()) return;
-        resourceMoveGuard.markChanged();
         for (var row : rows) {
             // Keep the same compatibility decode as DataSourceManage.getDatasource without mutating the row.
             deleteDatasourceData(row, (String) EncryptUtils.aesDecrypt(row.getConfiguration()));
@@ -792,7 +796,7 @@ public class DatasourceServer implements DatasourceApi {
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public void delete(Long datasourceId, boolean rootOrgNode) throws DEException {
         // Keep the synchronous external cleanup and metadata deletion within the same structural lock.
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
         if (rootOrgNode) {
             // 组织同名根目录为虚拟目录：跳过自身，递归删除 pid 指向它的子节点
             Specification<CoreDatasource> findByPidSpec = (root, query, cb) -> cb.equal(root.get("pid"), datasourceId);

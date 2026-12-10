@@ -34,7 +34,7 @@ public class DatasourceMetadataAccess {
 
     @Transactional
     public void deleteDatasource(Long datasourceId) {
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
         repository.findByIdForUpdate(datasourceId).ifPresent(datasource -> {
             relations.deleteAll(relations.findWithConditions(datasourceId));
             fields.deleteAll(fields.findByTableSemantic_Datasource_Id(datasourceId));

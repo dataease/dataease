@@ -240,9 +240,24 @@ public class DatasourceUpdateRegression {
             check(sourceLocks.get() >= 3);
             check(jdbc.queryForObject("select name from core_datasource where id=3", String.class).equals("taken"));
             check(jdbc.queryForObject("select count(*) from core_datasource_save_execution where status='FAILED' and step='RECOVERY' and result='expired'", Integer.class) == 1);
-            beforeAdmission.set(id -> jdbc.update("update core_datasource set update_time=update_time+1 where id=3"));
-            CanvasFilingRegression.expectConflict(() -> endpoint.update(request));
-            verify(calcite, times(1)).update(any());
+            request.setName("taken");
+            beforeAdmission.set(id -> jdbc.update("update core_datasource set pid=2 where id=3"));
+            endpoint.update(request);
+            verify(calcite, times(2)).update(any());
+            check(jdbc.queryForObject("select pid from core_datasource where id=3", Long.class) == 2L);
+            jdbc.update("update core_datasource set pid=1 where id=3");
+            for (String change : List.of(
+                    "update core_datasource set update_time=update_time+1 where id=3",
+                    "update core_datasource set name='ordinary rename' where id=3",
+                    "update core_datasource set configuration='{\"fixture\":true}' where id=3")) {
+                beforeAdmission.set(id -> jdbc.update(change));
+                endpoint.update(request);
+                check("taken".equals(jdbc.queryForObject("select name from core_datasource where id=3", String.class)));
+                check(jdbc.queryForObject("select pid from core_datasource where id=3", Long.class) == 1L);
+            }
+            verify(calcite, times(5)).update(any());
+            clearInvocations(calcite);
+            System.out.println("PASS ordinary datasource edits accept timestamp, name and configuration changes; moved source keeps the current directory with current access");
             beforeAdmission.set(id -> revoked.set(true));
             try {
                 endpoint.update(request);
@@ -250,8 +265,22 @@ public class DatasourceUpdateRegression {
             } catch (DEException expected) {
                 check(expected.getCategory() == io.dataease.exception.ErrorCategory.FORBIDDEN);
             }
+            CanvasFilingRegression.field(endpoint, "lockedResourceManageCheck", writeCheck);
+            CanvasFilingRegression.field(endpoint, "resourceMoveGuard", guard);
+            var rename = new io.dataease.api.ds.vo.BusiRenameRequest();
+            rename.setId(3L); rename.setName("taken");
+            try {
+                new TransactionTemplate(tm).executeWithoutResult(status -> endpoint.reName(rename));
+                throw new AssertionError("rename must check current access before writing");
+            } catch (DEException expected) {
+                check(expected.getCategory() == io.dataease.exception.ErrorCategory.FORBIDDEN);
+            }
             revoked.set(false);
-            verify(calcite,times(1)).update(any());
+            var renamed = new TransactionTemplate(tm).execute(status -> endpoint.reName(rename));
+            check(renamed.getPid() == 1L);
+            check(jdbc.queryForObject("select pid from core_datasource where id=3", Long.class) == 1L);
+            System.out.println("PASS datasource rename ignores old directory and rejects revoked current access");
+            verify(calcite,never()).update(any());
             doThrow(new IllegalStateException("fixture pool failure")).when(calcite).update(any());
             try {
                 endpoint.update(request);
@@ -364,6 +393,7 @@ public class DatasourceUpdateRegression {
                 tx.setRollbackOnly();
             });
             System.out.println("PASS datasource create confirmation reads current scalar state despite stale managed PENDING execution");
+            if (Arrays.asList(args).contains("--resource-operations-only")) return;
             var bundles = new org.springframework.context.support.ResourceBundleMessageSource();
             bundles.setBasename("i18n/core");
             messages.setParentMessageSource(bundles);
