@@ -451,8 +451,9 @@ final class DatasetSqlDeliveryRegression {
             mode.set("sql-delivery-history");
             requests.clear();
             safe(terminal(mvc, start(mvc, session, "第二次回答的第 1 步结果是什么？")));
-            var historyInput = requests.getLast().path("messages");
-            if (requests.size() != 2 || !historyInput.path(historyInput.size() - 1).path("content").asText().contains("INVALID"))
+            var historyResult = requests.stream().flatMap(request -> request.path("messages").findParents("tool_call_id").stream())
+                    .filter(message -> "history-step".equals(message.path("tool_call_id").asText())).findFirst().orElseThrow();
+            if (!"INVALID".equals(JSON.readTree(historyResult.path("content").asText()).at("/evidence/status").asText()))
                 throw new AssertionError("The history tool needs the rejection outcome for the original step");
             safe(terminal(mvc, rejected));
 
@@ -497,6 +498,7 @@ final class DatasetSqlDeliveryRegression {
                 throw new AssertionError("Ambiguous grounded candidates must wait for the author's choice: " + ambiguous);
 
             mode.set("sql-delivery-accepted");
+            int before = requests.size();
             var accepted = terminal(mvc, start(mvc, session, "只查 AI_PROBE 的 ID 列，解释一下这样写的好处"));
             safe(accepted);
             if (!PROPOSED_SQL.equals(accepted.at("/result/sql").asText())
@@ -511,10 +513,17 @@ final class DatasetSqlDeliveryRegression {
                             "candidateId", candidate.path("candidateId").asText())))).andReturn().getResponse();
             if (application.getStatus() != 200 || !PROPOSED_SQL.equals(JSON.readTree(application.getContentAsByteArray()).path("sql").asText()))
                 throw new AssertionError("The normal apply check must return the candidate that was verified");
-            var audit = JSON.readTree(mvc.perform(get("/ai/audit/" + acceptedId)).andReturn().getResponse().getContentAsByteArray());
-            var kinds = audit.path("entries").findValuesAsText("kind");
-            if (!acceptedId.equals(audit.path("executionId").asText()) || !kinds.containsAll(List.of("MODEL", "TOOL")))
-                throw new AssertionError("The authorized administrator should see the model and tool calls: " + kinds);
+            var audit = JSON.readTree(mvc.perform(get("/ai/audit/" + acceptedId + "/entries"))
+                    .andReturn().getResponse().getContentAsByteArray());
+            var entries = audit.path("items");
+            var executed = accepted.path("events").findValues("tool").stream()
+                    .filter(tool -> "SUCCEEDED".equals(tool.path("status").asText()))
+                    .map(tool -> tool.path("name").asText()).sorted().toList();
+            var recorded = entries.findParents("kind").stream().filter(entry -> "TOOL".equals(entry.path("kind").asText()))
+                    .map(entry -> entry.path("toolName").asText()).sorted().toList();
+            if (Collections.frequency(entries.findValuesAsText("kind"), "MODEL") != requests.size() - before
+                    || executed.isEmpty() || !recorded.equals(executed))
+                throw new AssertionError("Audit must cover every actual model request and executed tool: " + recorded);
 
         } finally {
             mvc.perform(delete("/ai/conversations/" + sessionId));
