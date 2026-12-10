@@ -222,10 +222,15 @@ public final class ConversationRegression {
                 : system.contains("本轮界面语言：zh-TW") ? "欄位說明"
                 : system.contains("本轮界面语言：en-US") ? "Field description" : "missing UI language";
         String topic = null, once = null;
-        for (var message : messages) {
-            if (!"user".equals(message.path("role").asText())) continue;
-            String user = message.path("content").asText();
-            if (user.startsWith("{")) user = json.readTree(user).path("userMessage").asText();
+        String current = messages.get(messages.size() - 1).path("content").asText();
+        var questions = new ArrayList<String>();
+        if (current.startsWith("{")) {
+            var envelope = json.readTree(current);
+            for (var turn : envelope.path("earlierDialogue")) questions.add(turn.path("author").asText());
+            current = envelope.path("userMessage").asText();
+        }
+        questions.add(current);
+        for (String user : questions) {
             once = null;
             switch (user) {
                 case "接下来都用英文。解释 paid_at" -> { conversation = "Field description"; topic = null; }

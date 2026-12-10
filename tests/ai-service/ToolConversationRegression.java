@@ -94,6 +94,9 @@ public final class ToolConversationRegression {
                 .content("{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"tools\",\"sql\":\"SELECT ID FROM AI_PROBE\"}"))
                 .andReturn().getResponse().getContentAsString());
     }
+    static JsonNode earlierDialogue(JsonNode messages) throws Exception {
+        return JSON.readTree(messages.get(messages.size() - 1).path("content").asText()).path("earlierDialogue");
+    }
     static String start(MockMvc mvc, JsonNode session, String text) throws Exception {
         return start(mvc, session, text, Locale.SIMPLIFIED_CHINESE);
     }
@@ -799,7 +802,7 @@ public final class ToolConversationRegression {
                     throw new AssertionError("Only an actual shortcut supplies its source, option number and original label");
                 terminal(mvc, start(mvc, session, "继续"));
                 var continued = sent.getLast().path("messages");
-                var prior = JSON.readTree(continued.get(continued.size() - 2).path("content").asText());
+                var prior = earlierDialogue(continued).get(1);
                 if (clicked != prior.has("choice")) throw new AssertionError("Keep the source of the reply in history");
                 mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
             }
