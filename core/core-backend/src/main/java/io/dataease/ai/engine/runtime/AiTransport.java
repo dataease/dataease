@@ -77,10 +77,10 @@ public class AiTransport {
         // Spring AI 1.1.8 在空 choices 分支 WARN 完整 Prompt；精确禁用此 logger，统一返回 DE 安全错误。
         org.springframework.boot.logging.LoggingSystem.get(getClass().getClassLoader()).setLogLevel(
                 "org.springframework.ai.openai.OpenAiChatModel", org.springframework.boot.logging.LogLevel.OFF); }
-    public ChatResponse call(Connection connection, CoreAiSetting settings, Prompt prompt, boolean background, long deadline, Runnable recheck) {
+    public ChatResponse call(Connection connection, CoreAiSetting settings, Prompt prompt, long deadline, Runnable recheck) {
         return completion(connection, settings, prompt, deadline, recheck, null, null);
     }
-    public ChatResponse callModel(Connection connection, CoreAiSetting settings, Prompt prompt, boolean background, long deadline,
+    public ChatResponse callModel(Connection connection, CoreAiSetting settings, Prompt prompt, long deadline,
                                   Runnable recheck, AiAuditManage.ModelCapture audit, AiRecovery recovery) {
         return recovery.model(deadline, () -> {
             if (Thread.currentThread().isInterrupted()) throw AiErrors.error("cancelled");
@@ -218,8 +218,8 @@ public class AiTransport {
     }
     /** One controlled interactive upstream stream. No default WebClient, retry or model-side tool execution. */
     public final class Stream implements AutoCloseable {
-        private final boolean acceptedConversation;
-        private Stream(boolean acceptedConversation) { this.acceptedConversation = acceptedConversation; }
+        private final boolean includeUsage;
+        private Stream(boolean includeUsage) { this.includeUsage = includeUsage; }
         private final RequestCancellation cancellation = new RequestCancellation();
         private Future<?> future;
         private boolean started, closed;
@@ -241,7 +241,7 @@ public class AiTransport {
                         recovery.model(deadline, guard, delivered::get, modelRequest -> perform(c, s, deadline, recheck, cancellation, (builder, usage, clock) -> {
                             var options = (org.springframework.ai.openai.OpenAiChatOptions) prompt.getOptions();
                             var payload = json.createObjectNode();
-                            if (acceptedConversation) payload.putObject("stream_options").put("include_usage", true);
+                            if (includeUsage) payload.putObject("stream_options").put("include_usage", true);
                             payload.put("model", options.getModel()); payload.put("stream", true); payload.put("n", 1);
                             if (options.getMaxTokens() != null) payload.put("max_tokens", options.getMaxTokens());
                             if (options.getMaxCompletionTokens() != null) payload.put("max_completion_tokens", options.getMaxCompletionTokens());
@@ -277,8 +277,7 @@ public class AiTransport {
         }
     }
     /** One model step, scheduled directly: its completion may enqueue the next step, never await a child worker. */
-    public Stream stream(boolean background, boolean acceptedConversation) { return new Stream(acceptedConversation); }
-    public Stream stream(boolean background) { return new Stream(false); }
+    public Stream stream(boolean includeUsage) { return new Stream(includeUsage); }
     public final class ToolStream implements AutoCloseable {
         private ToolStream() { }
         private final RequestCancellation cancellation = new RequestCancellation();
@@ -324,8 +323,6 @@ public class AiTransport {
         var audit = recovery.audit();
         return audit == null ? null : audit::beginModel;
     }
-    public ToolStream toolStream(boolean background, boolean acceptedConversation) { return new ToolStream(); }
-    public ToolStream toolStream(boolean background) { return new ToolStream(); }
     private AiToolProtocol.Step readToolEvents(InputStream input, int allocation, AiToolProtocol.Budget budget, Runnable guard,
                                                java.util.function.Consumer<String> delta, AiModelUsage.Request usage, ExchangeDeadline clock) throws IOException {
         var bounded = new FilterInputStream(input) {

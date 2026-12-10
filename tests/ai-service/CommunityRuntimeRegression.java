@@ -50,7 +50,7 @@ public final class CommunityRuntimeRegression {
             public TaskIdentity taskIdentity(String taskId) { return new TaskIdentity(1L, taskOrg.get(), taskOrg.get(), "task-v1"); }
         };
         var transport = new AiTransport(new AiOutboundPolicy(), admission, new ObjectMapper()) {
-            public ChatResponse callModel(AiConfigurationManage.Connection c, CoreAiSetting s, Prompt p, boolean background, long deadline, Runnable check, io.dataease.ai.audit.AiAuditManage.ModelCapture capture, io.dataease.ai.engine.runtime.AiRecovery recovery) {
+            public ChatResponse callModel(AiConfigurationManage.Connection c, CoreAiSetting s, Prompt p, long deadline, Runnable check, io.dataease.ai.audit.AiAuditManage.ModelCapture capture, io.dataease.ai.engine.runtime.AiRecovery recovery) {
                 check.run(); if (!Objects.equals(c.id(), defaultId)) throw new AssertionError("community must use global default");
                 calls.incrementAndGet(); return new ChatResponse(List.of(new Generation(new AssistantMessage("OK"))));
             }

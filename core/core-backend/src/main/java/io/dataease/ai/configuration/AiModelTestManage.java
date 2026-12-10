@@ -55,18 +55,18 @@ public class AiModelTestManage {
         try {
             OpenAiChatOptions options = OpenAiChatOptions.builder().model(connection.identifier()).maxTokens(probeTokens).internalToolExecutionEnabled(false).build();
             try {
-                transport.call(connection, settings, new Prompt(BASIC_PROBE, options), false, deadline, recheck);
+                transport.call(connection, settings, new Prompt(BASIC_PROBE, options), deadline, recheck);
             } catch (AiErrors.Failure failure) {
                 if (!"max_tokens_unsupported".equals(failure.safeCode())) throw failure;
                 // 仅明确参数不支持时协商一次。所有探测共享本次检测名额和期限，每次发送复核权限。
                 parameter = "MAX_COMPLETION_TOKENS";
                 options.setMaxTokens(null); options.setMaxCompletionTokens(probeTokens);
-                transport.call(connection, settings, new Prompt(BASIC_PROBE, options), false, deadline, recheck);
+                transport.call(connection, settings, new Prompt(BASIC_PROBE, options), deadline, recheck);
             }
             basic = true;
             // OpenAI 兼容不等于支持原生 JSON Schema；使用 JSON 模式并由 DE 严格校验结构。
             options.setResponseFormat(ResponseFormat.builder().type(ResponseFormat.Type.JSON_OBJECT).build());
-            var result = transport.call(connection, settings, new Prompt(STRUCTURED_PROBE, options), false, deadline, recheck);
+            var result = transport.call(connection, settings, new Prompt(STRUCTURED_PROBE, options), deadline, recheck);
             com.fasterxml.jackson.databind.JsonNode parsed;
             try {
                 parsed = json.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)

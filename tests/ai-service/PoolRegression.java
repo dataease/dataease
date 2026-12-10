@@ -59,7 +59,7 @@ public final class PoolRegression {
             var c = connection("http://test.invalid:" + server.getAddress().getPort() + "/v1", "synthetic");
             var prompt = new org.springframework.ai.chat.prompt.Prompt("hello", org.springframework.ai.openai.OpenAiChatOptions.builder().model("allowed").build());
             try {
-                transport.callModel(c, settings, prompt, true, System.currentTimeMillis() + 5000,
+                transport.callModel(c, settings, prompt, System.currentTimeMillis() + 5000,
                         () -> { if (!permitted.get()) throw AiErrors.error("forbidden"); }, null, recovery);
                 throw new AssertionError("lost ownership during connect");
             } catch (AiErrors.Failure failure) {
@@ -154,19 +154,18 @@ public final class PoolRegression {
         try {
             var calls = new java.util.ArrayList<Future<?>>();
             for (int i = 0; i < running; i++) {
-                boolean background = i >= 100;
                 calls.add(callers.submit(() -> transport.callModel(connection(url, "business"), settings, prompt,
-                        background, System.currentTimeMillis() + 30000, () -> {}, null, new io.dataease.ai.engine.runtime.AiRecovery(settings))));
+                        System.currentTimeMillis() + 30000, () -> {}, null, new io.dataease.ai.engine.runtime.AiRecovery(settings))));
             }
             if (!arrived.await(10, TimeUnit.SECONDS))
                 throw new AssertionError("only " + (running - arrived.getCount()) + " business requests reached provider out of " + running);
             var management = connection(url, "management");
             if (!transport.discover(management, settings, System.currentTimeMillis() + 3000, () -> {}).contains("allowed")
-                    || !"OK".equals(transport.call(management, settings, prompt, false, System.currentTimeMillis() + 3000,
+                    || !"OK".equals(transport.call(management, settings, prompt, System.currentTimeMillis() + 3000,
                     () -> {}).getResult().getOutput().getText())) throw new AssertionError("management requests blocked by business load");
             release.countDown();
             for (var call : calls) call.get(10, TimeUnit.SECONDS);
-            System.out.println("PASS one-node transport: 100 foreground + 100 background requests at upstream, management discovery and probe both completed");
+            System.out.println("PASS one-node transport: 200 business requests at upstream, management discovery and probe both completed");
         } finally { release.countDown(); callers.shutdownNow(); transport.close(); server.stop(0); handlers.shutdownNow(); }
     }
     private static Connection connection(String url, String key) {
