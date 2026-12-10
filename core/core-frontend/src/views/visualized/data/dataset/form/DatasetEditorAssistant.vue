@@ -1228,7 +1228,8 @@ const send = async (choice?: number) => {
     if (openingInterrupted.value || (submissionUnknown.value && editorSessionFailure(error)))
       return fail(error)
     awaitingReceipt = undefined
-    if (!turn.executionId && editorSessionFailure(error)) turn.unsentInput = question
+    // A rejected submission has no answer number. A lost receipt may still belong to a run.
+    if (!turn.executionId && !submissionUnknown.value) unsent()
     fail(error, turn)
   } finally {
     if (current() || (token === version && request === read && !turn.executionId)) {
@@ -1747,7 +1748,9 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           :assistant="title()"
           :issue="boundaryIssue"
           :disabled="false"
-          :no-formula="false"
+          :no-formula="
+            !!calcFieldDraft && boundaryIssue.step === 'submission_step' && !conversationPaused
+          "
         />
         <p v-if="failure" role="alert">{{ failure }}</p>
       </template>

@@ -264,13 +264,19 @@ test("the editor uses one route for its first request, follow-up reads and close
   expect(events.url.searchParams.get("after")).toBe("0");
 });
 
-test("clarification accepts keyboard input and one choice on the current question", async ({
+test("clarification keeps answer numbers after rejected admission and marks only clicked choices", async ({
   page,
 }) => {
   const state = await backend(page, {
     explain: true,
     answer: "您想查询哪些数据？\n1. 订单数量\n2. 销售金额",
   });
+  await page.route("**/session-1/executions?*", (route) =>
+    route.fulfill({
+      status: 409,
+      json: { category: "CONFLICT", messageKey: "i18n_ai_interactive_queue_full" },
+    })
+  );
   await enter(page);
   await expand(page);
   const panel = control(page, "panel");
@@ -281,9 +287,14 @@ test("clarification accepts keyboard input and one choice on the current questio
   await input.press("Shift+Enter");
   await expect(input).toHaveValue("查询\n");
   await input.press("Enter");
+  await expect(panel.getByRole("alert")).toContainText("助手繁忙，本次请求未开始");
+  await expect(panel.getByRole("article")).toHaveCount(0);
+  await expect(input).toHaveValue("查询\n");
+  await input.press("Enter");
   const first = panel.getByRole("article").first();
   const choice = first.getByRole("button", { name: /^2[、.)]\s*销售金额$/ });
   await expect(choice).toBeEnabled();
+  await expect(panel.getByRole("alert")).toHaveCount(0);
   expect(state.starts).toBe(1);
   await choice.click();
   await expect(choice).toBeDisabled();
@@ -296,9 +307,10 @@ test("clarification accepts keyboard input and one choice on the current questio
       .nth(1)
       .getByRole("button", { name: /^1[、.)]\s*订单数量$/ })
   ).toBeEnabled();
-  await input.fill("只统计已支付的订单");
+  const typedChoice = "回答 2，选项 2 · 销售金额";
+  await input.fill(typedChoice);
   await input.press("Enter");
-  await expect.poll(() => state.lastQuestion).toBe("只统计已支付的订单");
+  await expect.poll(() => state.lastQuestion).toBe(typedChoice);
   expect(state.lastChoice).toBeUndefined();
   expect(state.starts).toBe(3);
 });
