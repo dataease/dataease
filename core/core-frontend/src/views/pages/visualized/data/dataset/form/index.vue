@@ -2567,7 +2567,16 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
           </div>
           <div v-show="tabActive !== 'preview' && !!allfields.length" class="batch-area">
             <div class="manage-container">
-              <el-collapse v-model="state.fieldCollapse" class="style-collapse">
+              <el-collapse
+                v-model="state.fieldCollapse"
+                class="style-collapse"
+                :class="{
+                  'pin-quota':
+                    (!onlyPendingDrift || batchDimensions.length) &&
+                    state.fieldCollapse.includes('dimension') &&
+                    !state.fieldCollapse.includes('quota')
+                }"
+              >
                 <el-collapse-item
                   v-if="!onlyPendingDrift || batchDimensions.length"
                   name="dimension"
@@ -2583,7 +2592,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
                     @selection-change="setDeTypeSelection"
                     ref="dimensionsTable"
                     :data="batchDimensions"
-                    :height="quotaTableHeight"
+                    :max-height="quotaTableHeight"
                     style="width: 100%"
                   >
                     <el-table-column :selectable="selectable" type="selection" width="40" />
@@ -2833,7 +2842,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
                   <el-table
                     @selection-change="setDeTypeSelection"
                     ref="quotaTable"
-                    :height="quotaTableHeight"
+                    :max-height="quotaTableHeight"
                     :data="batchQuota"
                     style="width: 100%"
                   >
@@ -3994,6 +4003,16 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
 }
 
 .style-collapse {
+  &.pin-quota {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+
+    .quota-manage-header {
+      margin-top: auto;
+    }
+  }
+
   :deep(.ed-collapse-item__header),
   :deep(.ed-collapse-item__wrap) {
     border-bottom: none !important;
