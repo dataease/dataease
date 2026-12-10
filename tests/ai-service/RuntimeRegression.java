@@ -24,6 +24,10 @@ import java.util.*;
 import java.util.concurrent.atomic.*;
 
 public final class RuntimeRegression {
+    private static void rejects(String code, Runnable action) {
+        try { action.run(); throw new AssertionError("Expected " + code); }
+        catch (AiErrors.Failure failure) { if (!code.equals(failure.safeCode())) throw failure; }
+    }
     private static void usageReads(AiRuntimeManage runtime, AiConfigurationManage configuration,
                                    CoreAiOrgPolicyRepository policies, AiAccess access) throws Exception {
         // Current identity is synthetic here; settings and workspace policies are read from isolated H2.
@@ -85,12 +89,14 @@ public final class RuntimeRegression {
         try{
             usageReads(provider, configuration, policies, access);
             var scope=new AiDataScope("dataset:1@v1","permissions:v1",null,false,null);
-            var context=provider.current("synthetic-sql",scope);ChatModel model=provider.current(context);
-            if(!"OK".equals(model.call("hello")))throw new AssertionError("direct call");
-            if(!"OK".equals(ChatClient.builder(model).build().prompt().user("hello via ChatClient").call().content()))throw new AssertionError("ChatClient call");
+            var context=provider.current("synthetic-sql",scope);
+            ChatModel revoked=provider.current(context);
+            if(!"OK".equals(revoked.call("hello")))throw new AssertionError("direct call");
+            if(!"OK".equals(ChatClient.builder(revoked).build().prompt().user("hello via ChatClient").call().content()))throw new AssertionError("ChatClient call");
             revokeOnResponse.set(true);
-            try { model.call("revoke during generation"); throw new AssertionError("delivery after permission revoked"); } catch (AiErrors.Failure expected) { }
+            rejects("forbidden", () -> revoked.call("revoke during generation"));
             revokeOnResponse.set(false); allowed.set(true);
+            var model = provider.current(provider.current("synthetic-sql", scope));
             int before=calls.get();
             var advisor = new org.springframework.ai.chat.client.advisor.api.CallAdvisor() {
                 public String getName(){return "synthetic-over-budget";}
@@ -99,23 +105,22 @@ public final class RuntimeRegression {
                     return chain.nextCall(new org.springframework.ai.chat.client.ChatClientRequest(new Prompt("x".repeat(30001)),request.context()));
                 }
             };
-            try{ChatClient.builder(model).defaultAdvisors(advisor).build().prompt("short before advisor").call().content();throw new AssertionError("Advisor bypassed final budget");}catch(AiErrors.Failure expected){}
-
-            try{model.call("x".repeat(30001));throw new AssertionError("final input budget");}catch(AiErrors.Failure expected){}
-            try{model.stream(new Prompt("hello")).blockLast();throw new AssertionError("stream must reject");}catch(AiErrors.Failure expected){}
+            rejects("input_limit", () -> ChatClient.builder(model).defaultAdvisors(advisor).build().prompt("short before advisor").call().content());
+            rejects("input_limit", () -> model.call("x".repeat(30001)));
+            rejects("unsupported", () -> model.stream(new Prompt("hello")).blockLast());
             if(calls.get()!=before)throw new AssertionError("rejected capability reached transport");
-            allowed.set(false);try{model.call("hello");throw new AssertionError("revocation");}catch(AiErrors.Failure expected){}allowed.set(true);
+            allowed.set(false); rejects("forbidden", () -> model.call("hello")); allowed.set(true);
             RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest()));
-            try{model.call("hello");throw new AssertionError("proxy reused across requests");}catch(AiErrors.Failure expected){}
+            rejects("forbidden", () -> model.call("hello"));
             RequestContextHolder.setRequestAttributes(attributes);
             var boundScope=new AiDataScope("dataset:1@v1","permissions:v1",AiPromptFingerprint.of(new Prompt("original")),false,null);
             var bound=provider.current(provider.current("synthetic-sql",boundScope));
-            try{bound.call("changed");throw new AssertionError("bound input changed");}catch(AiErrors.Failure expected){}
+            rejects("scope_changed", () -> bound.call("changed"));
             var sampleScope=new AiDataScope("dataset:1@v1","permissions:v1",AiPromptFingerprint.of(new Prompt("sample")),true,"confirmed");
             var sample=provider.current(provider.current("synthetic-sql",sampleScope));
-            try{sample.call("sample");throw new AssertionError("sample master switch");}catch(AiErrors.Failure expected){}
+            rejects("samples_denied", () -> sample.call("sample"));
             var task=provider.current(provider.task("synthetic-sql","task-1",sampleScope));
-            try{task.call("sample");throw new AssertionError("background samples");}catch(AiErrors.Failure expected){}
+            rejects("samples_denied", () -> task.call("sample"));
             if (Boolean.getBoolean("ai.test.runtimeOnly")) {
                 var slots = new java.util.ArrayList<AiExecutionContext>();
                 try {
@@ -134,17 +139,31 @@ public final class RuntimeRegression {
                 } finally { slots.forEach(AiExecutionContext::close); }
                 System.out.println("PASS registered SDK background attempts share durable capacity and release on close");
             }
-            var configMvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(new io.dataease.ai.server.AiConfigurationServer(configuration, null)).build();
-            var mapper = new ObjectMapper();
-            var off = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(configMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/ai/settings")).andReturn().getResponse().getContentAsString());
-            off.put("expectedVersion", off.path("rowVersion").asLong()); off.put("enabled", false);
-            off.put("impactToken", mapper.readTree(configMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/ai/settings/impact").param("defaultModelId", off.path("defaultModelId").asText()).param("enabled", "false")).andReturn().getResponse().getContentAsString()).path("token").asText());
-            if (configMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/ai/settings").contentType("application/json").content(mapper.writeValueAsBytes(off))).andReturn().getResponse().getStatus() != 200) throw new AssertionError("native epoch off accepted");
-            var on = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(configMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/ai/settings")).andReturn().getResponse().getContentAsString());
-            on.put("expectedVersion", on.path("rowVersion").asLong()); on.put("enabled", true);
-            if (configMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/ai/settings").contentType("application/json").content(mapper.writeValueAsBytes(on))).andReturn().getResponse().getStatus() != 200) throw new AssertionError("native epoch on accepted");
+            before = calls.get();
+            var pending = provider.current(provider.current("synthetic-sql", scope));
+            Long id = configuration.setting().getDefaultModelId();
+            String token = configuration.impact("DISABLE", id.toString()).token();
+            configuration.action(id, new io.dataease.api.ai.config.AiConfigDtos.ModelAction(configuration.detail(id).rowVersion(), false, token), false);
+            rejects("scope_changed", () -> pending.call("model disabled before admission"));
+            configuration.action(id, new io.dataease.api.ai.config.AiConfigDtos.ModelAction(configuration.detail(id).rowVersion(), true, null), false);
+            if (calls.get() != before) throw new AssertionError("rejected foreground call reached transport");
+            var unaccepted = provider.current(provider.current("synthetic-sql", scope));
+            try (var accepted = provider.current("synthetic-sql", scope)) {
+                var running = provider.current(accepted);
+                running.call("accepted before shutdown");
+                var configMvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(new io.dataease.ai.server.AiConfigurationServer(configuration, null)).build();
+                var mapper = new ObjectMapper();
+                var off = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(configMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/ai/settings")).andReturn().getResponse().getContentAsString());
+                off.put("expectedVersion", off.path("rowVersion").asLong()); off.put("enabled", false);
+                off.put("impactToken", mapper.readTree(configMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/ai/settings/impact").param("defaultModelId", off.path("defaultModelId").asText()).param("enabled", "false")).andReturn().getResponse().getContentAsString()).path("token").asText());
+                if (configMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/ai/settings").contentType("application/json").content(mapper.writeValueAsBytes(off))).andReturn().getResponse().getStatus() != 200) throw new AssertionError("native epoch off accepted");
+                var on = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(configMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/ai/settings")).andReturn().getResponse().getContentAsString());
+                on.put("expectedVersion", on.path("rowVersion").asLong()); on.put("enabled", true);
+                if (configMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/ai/settings").contentType("application/json").content(mapper.writeValueAsBytes(on))).andReturn().getResponse().getStatus() != 200) throw new AssertionError("native epoch on accepted");
+                if (!"OK".equals(running.call("same accepted attempt"))) throw new AssertionError("accepted attempt lost snapshot");
+            }
             int beforeOldContext = calls.get();
-            try { model.call("old native context"); throw new AssertionError("native context revived after missed shutdown"); } catch (AiErrors.Failure expected) { }
+            rejects("scope_changed", () -> unaccepted.call("old native context"));
             if (calls.get() != beforeOldContext) throw new AssertionError("revoked native epoch reached transport");
             if (!"OK".equals(provider.current(provider.current("synthetic-sql", scope)).call("fresh native attempt"))) throw new AssertionError("fresh native context may bind current epoch");
             System.out.println("PASS AI native call and ChatClient, final input budget, stream rejection, revocation, context isolation and scope binding");

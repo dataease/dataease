@@ -763,7 +763,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         } catch (RuntimeException failure) { state.executing.set(false); throw failure; }
     }
     // Check only the local head on short waits. The global coordinator decides order across nodes
-    // and direct SDK callers. The slower permission sweep also refreshes leases for later waiters.
+    // and direct SDK callers.
     private void promote() {
         for (Run run; (run = waiting.peek()) != null; ) {
             synchronized (run.state) {

@@ -23,7 +23,7 @@ public class AiAdmission {
     private static final long LEASE_MS = 15000;
     private int capacity;
     private final Map<String, Ticket> local = new LinkedHashMap<>();
-    private final Map<String, Ticket> running = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, Ticket> leased = new java.util.concurrent.ConcurrentHashMap<>();
     private final boolean cluster;
     private final StringRedisTemplate redis;
     private final CoreAiSettingRepository settings;
@@ -50,9 +50,13 @@ public class AiAdmission {
             end
             if op=='renew' then
               if state=='RECOVERING' or ARGV[3]~=epoch then return 'STALE' end
-              local expiry=tonumber(redis.call('ZSCORE',KEYS[2],ARGV[4]))
-              if not expiry or expiry<=now then return 'STALE' end
-              redis.call('ZADD',KEYS[2],now+tonumber(ARGV[5]),ARGV[4]); return 'OK'
+              local id=ARGV[4]; local untilTime=now+tonumber(ARGV[5])
+              local expiry=tonumber(redis.call('ZSCORE',KEYS[2],id))
+              if expiry and expiry>now then redis.call('ZADD',KEYS[2],untilTime,id); return 'OK' end
+              local waiting=tonumber(redis.call('ZSCORE',KEYS[4],id))
+              local deadline=tonumber(redis.call('ZSCORE',KEYS[5],id))
+              if not waiting or waiting<=now or not deadline or deadline<=now then return 'STALE' end
+              redis.call('ZADD',KEYS[4],math.min(deadline,untilTime),id); return 'OK'
             end
             if op=='recover' then
               if state=='ACTIVE' and tonumber(redis.call('HGET',p,'revision'))~=rev then
@@ -168,7 +172,7 @@ public class AiAdmission {
         public long deadline() { return startedAt == 0 ? queueDeadline : startedAt + duration; }
         private void start(long beforeAcquire) {
             startedAt = beforeAcquire;
-            if (cluster) { leaseUntil = beforeAcquire + LEASE_MS; running.put(id, this); }
+            if (cluster) leaseUntil = beforeAcquire + LEASE_MS;
         }
         public synchronized boolean tryStart() {
             if (closed) throw AiErrors.error("cancelled");
@@ -178,7 +182,8 @@ public class AiAdmission {
             if (cluster) {
                 String result = run("poll", settings, id, epoch, "" + LEASE_MS);
                 if ("RUN".equals(result)) start(now);
-                else if (!"WAIT".equals(result)) throw AiErrors.error("EXPIRED".equals(result) && System.currentTimeMillis() >= queueDeadline ? "interactive_queue_timeout" : "policy_blocked");
+                else if ("WAIT".equals(result)) leaseUntil = now + LEASE_MS;
+                else throw AiErrors.error("EXPIRED".equals(result) && System.currentTimeMillis() >= queueDeadline ? "interactive_queue_timeout" : "policy_blocked");
             } else synchronized (AiAdmission.this) {
                 retire(now);
                 if (!local.containsKey(id)) throw AiErrors.error("interactive_queue_timeout");
@@ -195,7 +200,7 @@ public class AiAdmission {
         }
         @Override public synchronized void close() {
             if (closed) return;
-            closed = true; running.remove(id);
+            closed = true; leased.remove(id);
             if (!cluster) { synchronized (AiAdmission.this) { local.remove(id); } }
             else try { run("release", settings, id, epoch); } catch (RuntimeException unavailable) { /* finite lease or wait */ }
         }
@@ -204,21 +209,27 @@ public class AiAdmission {
         local.values().removeIf(t -> t.closed || now >= t.deadline());
     }
     public Ticket enter(CoreAiSetting s) {
-        if (cluster) {
-            var t = new Ticket(s);
-            String result = run("enter", s, t.id, "" + (t.queueDeadline - t.acceptedAt), "" + s.getInteractiveConcurrency(), "" + LEASE_MS, "" + MAX_WAITING);
-            if (result == null || !result.contains(":")) throw AiErrors.error("FULL".equals(result) ? "interactive_queue_full" : "policy_blocked");
-            t.epoch = result.substring(result.indexOf(':') + 1);
-            if (result.startsWith("RUN:")) t.start(t.acceptedAt);
-            return t;
-        }
         return transactions.execute(tx -> {
-            CoreAiSetting current = settings.admissionPolicy().orElseThrow(() -> AiErrors.error("policy_blocked"));
+            // Model and organization writes also advance this row, even when the capacity revision stays unchanged.
+            // Hold its read lock until the local or shared queue has accepted this exact snapshot.
+            CoreAiSetting current = settings.admissionPolicy(s.getRowVersion()).orElseThrow(() -> AiErrors.error("scope_changed"));
+            if (!Objects.equals(current.getRevision(), s.getRevision())
+                    || !Objects.equals(current.getInteractiveConcurrency(), s.getInteractiveConcurrency())
+                    || !Objects.equals(current.getInteractiveMaxWaitSeconds(), s.getInteractiveMaxWaitSeconds()))
+                throw AiErrors.error("policy_blocked");
+            if (cluster) {
+                var t = new Ticket(s);
+                String result = run("enter", s, t.id, "" + (t.queueDeadline - t.acceptedAt), "" + s.getInteractiveConcurrency(), "" + LEASE_MS, "" + MAX_WAITING);
+                if (result == null || !result.contains(":")) throw AiErrors.error("FULL".equals(result) ? "interactive_queue_full" : "policy_blocked");
+                t.epoch = result.substring(result.indexOf(':') + 1);
+                if (result.startsWith("RUN:")) t.start(t.acceptedAt);
+                else t.leaseUntil = t.acceptedAt + LEASE_MS;
+                // Keep queue ownership independent of slow resource checks. Renewal never promotes a waiter.
+                leased.put(t.id, t);
+                return t;
+            }
             synchronized (this) {
-                if (updating != null || !Objects.equals(current.getRevision(), s.getRevision())
-                        || !Objects.equals(current.getInteractiveConcurrency(), s.getInteractiveConcurrency())
-                        || !Objects.equals(current.getInteractiveMaxWaitSeconds(), s.getInteractiveMaxWaitSeconds()))
-                    throw AiErrors.error("policy_blocked");
+                if (updating != null) throw AiErrors.error("policy_blocked");
                 capacity = current.getInteractiveConcurrency(); appliedRevision = current.getRevision();
                 Ticket t = new Ticket(s); retire(t.acceptedAt);
                 long queued = local.values().stream().filter(x -> x.startedAt == 0).count();
@@ -230,9 +241,9 @@ public class AiAdmission {
     }
     @Scheduled(fixedDelay = 2500)
     public void renew() {
-        for (var t : running.values()) synchronized (t) {
+        for (var t : leased.values()) synchronized (t) {
             long now = System.currentTimeMillis();
-            if (t.closed || now >= t.deadline() || now >= t.leaseUntil) { running.remove(t.id); continue; }
+            if (t.closed || now >= t.deadline() || now >= t.leaseUntil) { leased.remove(t.id); continue; }
             try {
                 if ("OK".equals(run("renew", t.settings, t.epoch, t.id, "" + LEASE_MS))) t.leaseUntil = now + LEASE_MS;
                 else t.leaseUntil = now;
