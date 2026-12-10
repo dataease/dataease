@@ -503,30 +503,10 @@ export default {
       'Your background task queue is full. Try again after a waiting task starts or is cancelled.',
     failure_queue_timeout:
       'The background task exceeded its maximum queue wait and was not started.',
-    task_scheduling: 'Background task scheduling',
-    task_scheduling_hint:
-      'Task slots are independent of model request limits. Lower limits preserve accepted work and its existing wait deadlines.',
-    task_maxRunning: 'Running task limit',
-    task_maxQueued: 'System queued task limit',
-    task_maxQueuedPerUser: 'Queued task limit per user',
-    task_maxWaitSeconds: 'Maximum wait (seconds)',
     failure_provider_unavailable:
       'The model service is temporarily unavailable after bounded recovery.',
     failure_outcome_unknown:
       'The tool outcome is unknown. Verify it before any new action; this task cannot be replayed.',
-
-    retention_title: 'Data retention',
-    retention_hint:
-      'Audit retention uses settings at execution start; results and pending notices use settings at task completion. Existing expiry times stay fixed; expired content cannot be restored. Cleanup runs in batches every minute; notice acknowledgement does not remove audit early.',
-    retention_auditDays: 'Audit retention days',
-    retention_deliveryDays: 'Result and pending notice retention days',
-
-    recovery_title: 'Controlled recovery',
-    recovery_hint:
-      'Applies to new attempts. Set either retry count to 0 to disable automatic technical retries. Tool safety, total steps and original deadlines still apply.',
-    recovery_stepRetries: 'Technical retries per step',
-    recovery_attemptRetries: 'Technical retries per attempt',
-    recovery_initialDelayMillis: 'Initial wait (milliseconds)',
 
     records: 'Call records',
     failure_historical_referenced:
@@ -782,24 +762,94 @@ export default {
     samples: 'Allow sample rows',
     samples_hint: 'Confirm each interactive call. Background tasks never send samples.',
     limits: 'Invocation limits',
-    limits_summary: 'Timeout {timeout}s · Interactive {interactive} · Background {background}',
-    maxModelRequests: 'Maximum model requests per question',
-    model_requests_hint:
-      'Each request sent to the model counts once, including technical retries. Multiple tool calls in one response use no additional requests.',
-    requestTimeoutSeconds: 'Request timeout (seconds)',
-    length_follow_model: 'Follow model',
-    length_custom: 'Custom limit',
-    length_placeholder: 'e.g. 65536, 64K, 1M',
-    length_invalid:
-      'Enter a positive integer, optionally using K/M, up to 2147483647 after conversion.',
-    length_hint:
-      'Follow model adds no DE input character or output token limit; the provider decides. Model capacity is not detected automatically. A custom output limit applies to each model request. Input is measured in characters, not context tokens. K = 1024, M = 1048576. Timeouts, step counts and transport size protections still apply.',
-    maxInputChars: 'Maximum input (characters)',
-    maxOutputTokens: 'Maximum output (tokens)',
-    interactiveConcurrency: 'Interactive model request concurrency',
-    backgroundConcurrency: 'Background model request concurrency',
-    background_hint:
-      'Background model request concurrency must not exceed interactive model request concurrency.',
+    call: {
+      summary:
+        'Interactive tasks run for up to {frontTime}, {front} at a time. Background tasks run for up to {backTime}, {back} at a time.',
+      upgrade: 'Update the server before configuring call limits.',
+      scope:
+        'These limits apply to all users and models. All workspaces share the available slots.',
+      execution: 'Execution limits',
+      queue: 'Concurrency and queues',
+      retry: 'Automatic retries',
+      retention: 'Data retention',
+      timeouts: 'Timeouts',
+      requests: 'Model requests',
+      foreground: 'Interactive tasks',
+      background: 'Background tasks',
+      retryRules: 'Retry rules',
+      expiry: 'Retention periods',
+      modelIdleTimeoutSeconds: 'Model inactivity timeout',
+      modelIdleTimeoutSecondsHint:
+        'Starts when each request is sent. New answer text, reasoning or tool arguments restart the timer. A timeout allows a retry only if safe and within the remaining limits.',
+      interactiveTimeoutSeconds: 'Interactive execution timeout',
+      interactiveTimeoutSecondsHint:
+        'The turn stops when this time runs out. Lookup, validation and retries share the time from the start of execution. Queue time is separate. Output cannot extend the deadline.',
+      backgroundTimeoutSeconds: 'Background execution timeout',
+      backgroundTimeoutSecondsHint:
+        'Starts when the background task begins running. The task stops at the deadline. Queue time is separate.',
+      maxModelRequests: 'Model requests per execution',
+      maxModelRequestsHint:
+        'Each send counts once, including follow-up requests and automatic resends. Multiple tools in one reply add no requests. Further sends stop at the limit.',
+      maxInputChars: 'Maximum input length',
+      maxInputCharsHint: 'Measured in characters per request. Oversized input cannot be sent.',
+      maxInputCharsCount: '{count} characters',
+      maxOutputTokens: 'Maximum output length',
+      maxOutputTokensHint:
+        'Caps output tokens per model request. The answer may be cut short at the limit.',
+      maxOutputTokensCount: '{count} tokens per request',
+      lengthHint:
+        'When following the model, DataEase adds no limit for that field and does not detect model capacity. Custom values accept numbers, K or M. 1K = 1,024 and 1M = 1,048,576.',
+      interactiveMaxRunning: 'Concurrent interactive tasks',
+      interactiveMaxRunningHint:
+        'Each turn holds one slot until it ends. When all slots are in use, new tasks wait in submission order.',
+      interactiveMaxWaitSeconds: 'Maximum interactive wait',
+      interactiveMaxWaitSecondsHint:
+        'Starts on joining the queue. Set to 0 to disable waiting. If the wait expires or the queue is full, the task never starts and the user can submit again.',
+      maxRunning: 'Concurrent background tasks',
+      maxRunningHint:
+        'Background tasks have their own slots. Lowering the limit lets running tasks finish.',
+      maxWaitSeconds: 'Maximum background wait',
+      maxWaitSecondsHint:
+        'Starts on joining the queue. Tasks that are still waiting at the deadline expire.',
+      maxQueued: 'System queue limit',
+      maxQueuedHint:
+        'Counts waiting background tasks across all users. A full queue rejects new tasks.',
+      maxQueuedPerUser: 'Queue limit per user',
+      maxQueuedPerUserHint:
+        "Counts each user's waiting background tasks across workspaces. At the limit, the user must wait for space.",
+      stepRetries: 'Retries per step',
+      stepRetriesHint:
+        'Extra attempts after a failure, when safe. A request is never resent automatically once part of its answer is visible.',
+      attemptRetries: 'Total retries per execution',
+      attemptRetriesHint:
+        'Extra attempts across all steps. Setting either retry limit to 0 disables automatic retries.',
+      initialDelayMillis: 'Delay before the first retry',
+      initialDelayMillisHint:
+        'Later retries wait progressively longer. These delays count toward the execution timeout.',
+      auditDays: 'Execution audit records',
+      auditDaysHint:
+        'The number of days is fixed when execution starts. Retention runs from the end of execution. Existing expiry dates stay unchanged.',
+      deliveryDays: 'Task results and pending notifications',
+      deliveryDaysHint:
+        'Retention starts when a task ends. Extending it cannot restore deleted data.',
+      mode: '{name} mode',
+      unit: '{name} unit',
+      follow: 'Follow model',
+      custom: 'Custom',
+      example: '65536, 64K, 1.5M',
+      invalidLength:
+        'Enter a number with optional K or M. It must convert to a whole number from 1 to 2,147,483,647.',
+      range: 'Must equal a whole number from {min} to {max} {unit}.',
+      minutes: 'min',
+      seconds: 's',
+      milliseconds: 'ms',
+      times: 'times',
+      tasks: 'tasks',
+      days: 'days',
+      restore: 'Restore defaults',
+      restoreHint: 'All four tabs, including retention',
+      restored: 'All defaults, including retention, are ready to review. Save to apply them.'
+    },
     runtime_pending: 'Settings are saved but not yet active. Refresh shortly.',
     select_all: 'Select all current search results',
     select_org: 'Select {name}'

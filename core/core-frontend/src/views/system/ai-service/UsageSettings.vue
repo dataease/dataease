@@ -1,9 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import TaskSchedulingSettings from './TaskSchedulingSettings.vue'
-import RecoverySettings from './RecoverySettings.vue'
-import RetentionSettings from './RetentionSettings.vue'
-import LengthLimitInput from './LengthLimitInput.vue'
+import CallLimitsSettings from './CallLimitsSettings.vue'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { CaretBottom } from '@element-plus/icons-vue'
 import { Icon } from '@/components/icon-custom'
@@ -37,6 +34,13 @@ const mode = ref('')
 const selectedModel = ref<string | null>(null)
 const modelOptions = ref<AiModel[]>([])
 const settingsDraft = ref<AiSettings>()
+const limitEditor = ref<InstanceType<typeof CallLimitsSettings>>()
+const duration = (seconds: number) =>
+  seconds % 60 === 0 ? seconds / 60 + ' ' + tr('call.minutes') : seconds + ' ' + tr('call.seconds')
+const restore = () => {
+  limitEditor.value.restore(settingsDraft.value.defaults)
+  ElMessage.success(tr('call.restored'))
+}
 const formBaseline = ref('')
 let generation = 0
 const allSelected = computed(
@@ -61,37 +65,6 @@ const effective = computed(() => {
   return choices.value.find(m => m.id === id && m.enabled && m.validated)?.name
 })
 const formValue = () => JSON.stringify([mode.value, selectedModel.value, settingsDraft.value])
-const limits = [
-  { key: 'requestTimeoutSeconds', min: 5, max: 300 },
-  { key: 'maxModelRequests', min: 1, max: 2147483647 },
-  { key: 'maxInputChars', min: 0, max: 2147483647 },
-  { key: 'maxOutputTokens', min: 0, max: 2147483647 },
-  { key: 'interactiveConcurrency', min: 1, max: 20 },
-  { key: 'backgroundConcurrency', min: 1, max: 20 }
-] as const
-const supportedLimits = computed(() =>
-  limits.filter(
-    limit => limit.key !== 'maxModelRequests' || props.settings.maxModelRequests !== undefined
-  )
-)
-const validTaskScheduling = () => {
-  const limits = settingsDraft.value?.taskScheduling
-  return (
-    !limits ||
-    (Number.isInteger(limits.maxRunning) &&
-      limits.maxRunning >= 1 &&
-      limits.maxRunning <= 20 &&
-      Number.isInteger(limits.maxQueued) &&
-      limits.maxQueued >= 1 &&
-      limits.maxQueued <= 10000 &&
-      Number.isInteger(limits.maxQueuedPerUser) &&
-      limits.maxQueuedPerUser >= 1 &&
-      limits.maxQueuedPerUser <= 1000 &&
-      Number.isInteger(limits.maxWaitSeconds) &&
-      limits.maxWaitSeconds >= 1 &&
-      limits.maxWaitSeconds <= 86400)
-  )
-}
 const valid = computed(() => {
   if (drawer.value === 'org' || drawer.value === 'batch')
     return (
@@ -101,30 +74,7 @@ const valid = computed(() => {
           model => model.id === selectedModel.value && model.enabled && model.validated
         ))
     )
-  const s = settingsDraft.value
-  return Boolean(
-    s &&
-      supportedLimits.value.every(({ key, min, max }) => {
-        const value = s[key]
-        return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
-      }) &&
-      s.backgroundConcurrency <= s.interactiveConcurrency &&
-      validTaskScheduling() &&
-      s.retention &&
-      [s.retention.auditDays, s.retention.deliveryDays].every(
-        days => Number.isInteger(days) && days >= 1 && days <= 3650
-      ) &&
-      s.recovery &&
-      Number.isInteger(s.recovery.stepRetries) &&
-      s.recovery.stepRetries >= 0 &&
-      s.recovery.stepRetries <= 5 &&
-      Number.isInteger(s.recovery.attemptRetries) &&
-      s.recovery.attemptRetries >= 0 &&
-      s.recovery.attemptRetries <= 5 &&
-      Number.isInteger(s.recovery.initialDelayMillis) &&
-      s.recovery.initialDelayMillis >= 100 &&
-      s.recovery.initialDelayMillis <= 10000
-  )
+  return Boolean(settingsDraft.value)
 })
 const load = async () => {
   if (!props.settings.organizationPolicyAvailable) return
@@ -175,20 +125,7 @@ const openOrg = async (org?: AiOrg) => {
   drawer.value = org ? 'org' : 'batch'
 }
 const openSettings = (kind: 'data' | 'limits') => {
-  settingsDraft.value = {
-    ...props.settings,
-    taskScheduling: props.settings.taskScheduling
-      ? { ...props.settings.taskScheduling }
-      : undefined,
-    retention: { ...(props.settings.retention ?? { auditDays: 30, deliveryDays: 7 }) },
-    recovery: {
-      ...(props.settings.recovery ?? {
-        stepRetries: 2,
-        attemptRetries: 3,
-        initialDelayMillis: 1000
-      })
-    }
-  }
+  settingsDraft.value = { ...props.settings }
   mode.value = ''
   selectedModel.value = null
   formBaseline.value = formValue()
@@ -196,7 +133,7 @@ const openSettings = (kind: 'data' | 'limits') => {
 }
 const close = async (done?: () => void) => {
   if (saving.value) return
-  if (formValue() !== formBaseline.value) {
+  if (limitEditor.value?.dirty || formValue() !== formBaseline.value) {
     try {
       await ElMessageBox.confirm(tr('discard_text'), tr('discard_title'), {
         confirmButtonText: tr('discard'),
@@ -213,6 +150,8 @@ const close = async (done?: () => void) => {
 }
 const save = async () => {
   if (!valid.value || saving.value) return
+  const limits = limitEditor.value?.submit()
+  if (drawer.value === 'limits' && !limits) return
   saving.value = true
   try {
     if (drawer.value === 'org' || drawer.value === 'batch') {
@@ -221,7 +160,7 @@ const save = async () => {
       await load()
       ElMessage.success(tr('save_success'))
     } else if (settingsDraft.value) {
-      const saved = await saveAiSettings(settingsDraft.value)
+      const saved = await saveAiSettings(settingsDraft.value, undefined, limits)
       if (saved.runtimeState !== 'ACTIVE') ElMessage.warning(tr('runtime_pending'))
       else ElMessage.success(tr('save_success'))
     }
@@ -341,24 +280,31 @@ watch(
       <section>
         <div>
           <h2>{{ tr('limits') }}</h2>
-          <p>
+          <p v-if="settings.defaults">
             {{
-              tr('limits_summary', {
-                timeout: settings.requestTimeoutSeconds,
-                interactive: settings.interactiveConcurrency,
-                background: settings.backgroundConcurrency
+              tr('call.summary', {
+                frontTime: duration(settings.interactiveTimeoutSeconds),
+                backTime: duration(settings.backgroundTimeoutSeconds),
+                front: settings.interactiveMaxRunning,
+                back: settings.taskScheduling.maxRunning
               })
             }}
           </p>
+          <p v-else>{{ tr('call.upgrade') }}</p>
         </div>
-        <el-button link type="primary" :aria-label="tr('limits')" @click="openSettings('limits')">{{
-          tr('configure_settings')
-        }}</el-button>
+        <el-button
+          link
+          type="primary"
+          :disabled="!settings.defaults"
+          :aria-label="tr('limits')"
+          @click="openSettings('limits')"
+          >{{ tr('configure_settings') }}</el-button
+        >
       </section>
     </div>
     <el-drawer
       :model-value="Boolean(drawer)"
-      size="600px"
+      :size="drawer === 'limits' ? '650px' : '600px'"
       :title="
         tr(
           drawer === 'org'
@@ -374,7 +320,10 @@ watch(
       :close-on-click-modal="false"
       :close-on-press-escape="!saving"
       class="ai-usage-drawer"
-      :class="{ 'ai-org-drawer': drawer === 'org' || drawer === 'batch' }"
+      :class="{
+        'ai-org-drawer': drawer === 'org' || drawer === 'batch',
+        'ai-limits-drawer': drawer === 'limits'
+      }"
     >
       <el-form
         v-if="drawer === 'org' || drawer === 'batch'"
@@ -492,55 +441,33 @@ watch(
           />
         </div>
       </div>
-      <el-form
-        v-else-if="settingsDraft"
-        label-position="top"
+      <CallLimitsSettings
+        v-else-if="drawer === 'limits' && settingsDraft"
+        ref="limitEditor"
+        :limits="settingsDraft"
         :disabled="saving"
-        class="ai-limits-form"
-        ><p class="ai-secondary">{{ tr('length_hint') }}</p>
-        <el-form-item v-for="limit in supportedLimits" :key="limit.key" :label="tr(limit.key)"
-          ><LengthLimitInput
-            v-if="limit.key === 'maxInputChars' || limit.key === 'maxOutputTokens'"
-            v-model="settingsDraft[limit.key]"
-            :label="tr(limit.key)" />
-          <template v-else-if="limit.key === 'maxModelRequests'">
-            <el-input
-              v-model.number="settingsDraft.maxModelRequests"
-              type="number"
-              :min="limit.min"
-              :max="limit.max"
-              step="1"
-              :aria-label="tr(limit.key)"
-            />
-            <p class="ai-secondary">{{ tr('model_requests_hint') }}</p>
-          </template>
-          <el-input-number
-            v-else
-            v-model="settingsDraft[limit.key]"
-            :min="limit.min"
-            :max="limit.max"
-            :precision="0"
-            controls-position="right"
-        /></el-form-item>
-        <p class="ai-secondary">{{ tr('background_hint') }}</p>
-        <TaskSchedulingSettings
-          v-if="settingsDraft.taskScheduling"
-          v-model="settingsDraft.taskScheduling"
-        />
-        <RecoverySettings v-if="settingsDraft.recovery" v-model="settingsDraft.recovery" />
-        <RetentionSettings v-if="settingsDraft.retention" v-model="settingsDraft.retention" />
-      </el-form>
-      <template #footer
-        ><el-button :disabled="saving" @click="close()">{{ tr('cancel') }}</el-button
-        ><el-button
-          type="primary"
-          :disabled="!valid || (drawer === 'org' && formValue() === formBaseline)"
-          :loading="saving"
-          @click="save"
-          >{{
-            drawer === 'batch' ? tr('apply_orgs', { count: targets.length }) : tr('save')
-          }}</el-button
-        ></template
+      />
+      <template #footer>
+        <div :class="{ 'limits-footer': drawer === 'limits' }">
+          <div v-if="drawer === 'limits'" class="restore">
+            <el-button link type="primary" :disabled="saving" @click="restore">{{
+              tr('call.restore')
+            }}</el-button>
+            <span class="ai-secondary">{{ tr('call.restoreHint') }}</span>
+          </div>
+          <div>
+            <el-button :disabled="saving" @click="close()">{{ tr('cancel') }}</el-button
+            ><el-button
+              type="primary"
+              :disabled="!valid || (drawer === 'org' && formValue() === formBaseline)"
+              :loading="saving"
+              @click="save"
+              >{{
+                drawer === 'batch' ? tr('apply_orgs', { count: targets.length }) : tr('save')
+              }}</el-button
+            >
+          </div>
+        </div></template
       >
     </el-drawer>
   </div>
@@ -807,14 +734,23 @@ h2 {
     margin: 4px 0 0;
   }
 }
-.ai-limits-form {
-  .ed-form-item {
-    margin-bottom: 16px;
-  }
-  :deep(.ed-input-number) {
-    width: 100%;
+.limits-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+
+  .restore {
+    display: flex;
+    flex-direction: column;
+    text-align: left;
+    margin-right: auto;
+    align-items: flex-start;
+    gap: 2px;
   }
 }
+
 @media (max-width: 1100px) {
   .ai-settings-cards {
     grid-template-columns: 1fr;
@@ -823,6 +759,10 @@ h2 {
 </style>
 
 <style lang="less">
+.ai-usage-drawer.ai-limits-drawer .ed-drawer__footer {
+  height: auto;
+}
+
 .ai-usage-drawer.ai-org-drawer {
   --ai-org-surface: #f5f6f7;
   --ai-org-border: #dee0e3;

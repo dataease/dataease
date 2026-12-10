@@ -121,7 +121,14 @@ for (const name of ['数据使用范围', '调用限制']) {
     const drawer = page.getByRole('dialog', { name, exact: true })
     await expect(drawer).toBeVisible()
     await expect(drawer.getByRole('button', { name: '取消', exact: true })).toBeInViewport()
-    if (name === '调用限制') await expect(drawer.getByRole('spinbutton')).toHaveCount(5)
+    if (name === '调用限制') {
+      await expect(drawer.getByRole('tab')).toHaveText([
+        '执行限制',
+        '并发与排队',
+        '自动重试',
+        '数据留存'
+      ])
+    }
     await drawer.getByRole('button', { name: '取消', exact: true }).click()
     await expect(drawer).not.toBeVisible()
     expect(writes).toEqual([])
