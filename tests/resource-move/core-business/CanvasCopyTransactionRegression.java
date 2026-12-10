@@ -102,17 +102,21 @@ public class CanvasCopyTransactionRegression {
         var oldAttributes = new NameMatchTransactionAttributeSource();
         oldAttributes.addTransactionalMethod("copy", new RuleBasedTransactionAttribute());
         var old = proxy(target, aspect, manager, oldAttributes);
-        expect(ErrorCategory.CONFLICT, () -> old.copy(request(10L)));
+        expect(ErrorCategory.FORBIDDEN, () -> old.copy(request(11L)));
         verifyNoInteractions(copies, lifecycle);
 
         var current = proxy(target, aspect, manager, new AnnotationTransactionAttributeSource());
         expect(ErrorCategory.FORBIDDEN, () -> current.copy(request(11L)));
         verifyNoInteractions(copies, lifecycle);
+        long legacyId = Long.parseLong(old.copy(request(10L)));
+        if (jdbc.queryForObject("select pid from copy_fixture where id = ?", Long.class, legacyId) != -1L)
+            throw new AssertionError("RR copy must commit as a provisional draft");
+        clearInvocations(lifecycle);
         long id = Long.parseLong(current.copy(request(10L)));
         long parent = jdbc.queryForObject("select pid from copy_fixture where id = ?", Long.class, id);
         if (parent != -1L) throw new AssertionError("copy must commit as a provisional draft");
         verify(lifecycle).inherit(eq(Set.of(33L)), any());
-        System.out.println("PASS default-RR canvas copy: old conflict, denied before copy, RC material authorization and provisional commit");
+        System.out.println("PASS default-RR canvas copy: RR allowed, denied before copy, RC material authorization and provisional commit");
     }
 
     private static DataVisualizationServer proxy(DataVisualizationServer target, MaterialInheritanceAspect aspect,

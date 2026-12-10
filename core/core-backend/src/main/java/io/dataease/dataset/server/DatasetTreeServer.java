@@ -56,13 +56,6 @@ public class DatasetTreeServer implements DatasetTreeApi {
     public DatasetGroupInfoDTO save(DatasetGroupInfoDTO datasetNodeDTO) throws Exception {
         if (datasetNodeDTO.getId() == null) {
             rootFolderCreatePermissionManage.check(datasetNodeDTO.getPid(), BusiResourceEnum.DATASET);
-        } else if (datasetNodeDTO.getPid() != null) {
-            var saved = coreDatasetGroupRepository.findById(datasetNodeDTO.getId()).orElseThrow(() ->
-                    io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.NOT_FOUND,
-                            "i18n_error_not_found"));
-            if (!Objects.equals(saved.getPid(), datasetNodeDTO.getPid())) {
-                rootFolderCreatePermissionManage.check(datasetNodeDTO.getPid(), BusiResourceEnum.DATASET);
-            }
         }
         return datasetGroupManage.save(datasetNodeDTO, false, true);
     }

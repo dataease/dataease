@@ -140,7 +140,7 @@ public class CoreVisualizationManage {
     @XpackInteract(value = "visualizationResourceTree", before = false)
     @Transactional
     public void delete(Long id, boolean rootOrgNode) {
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
         if (!rootOrgNode) {
             DataVisualizationInfo info = dataVisualizationInfoRepository.findById(id).orElse(null);
             if (ObjectUtils.isEmpty(info)) {
@@ -197,7 +197,7 @@ public class CoreVisualizationManage {
     }
 
     public Long preInnerSave(DataVisualizationInfo visualizationInfo) {
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
         if (visualizationInfo.getId() == null) {
             Long id = IDUtils.snowID();
             visualizationInfo.setId(id);

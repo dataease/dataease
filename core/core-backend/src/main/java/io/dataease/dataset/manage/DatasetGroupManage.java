@@ -139,7 +139,7 @@ public class DatasetGroupManage {
                 datasetGroupInfoDTO.setCreateTime(time);
                 datasetGroupInfoDTO.setLastUpdateTime(time);
                 datasetGroupInfoDTO.setPid(datasetGroupInfoDTO.getPid() == null ? 0L : datasetGroupInfoDTO.getPid());
-                resourceMoveGuard.lockForChange();
+                resourceMoveGuard.lock();
                 if (!Objects.equals(destinationOrg, resourceMoveStore.checkCreationDestination(
                         BusiResourceEnum.DATASET, datasetGroupInfoDTO.getPid()))) {
                     throw DEException.of(ErrorCategory.CONFLICT, "i18n_error_conflict");
@@ -148,9 +148,6 @@ public class DatasetGroupManage {
             } else {
                 if (Boolean.TRUE.equals(datasetGroupInfoDTO.getOrgRoot())) {
                     throw DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
-                }
-                if (Objects.equals(datasetGroupInfoDTO.getId(), datasetGroupInfoDTO.getPid())) {
-                    DEException.throwException(Translator.get("i18n_pid_not_eq_id"));
                 }
                 Objects.requireNonNull(CommonBeanFactory.getBean(this.getClass())).innerEdit(datasetGroupInfoDTO);
             }
@@ -185,7 +182,7 @@ public class DatasetGroupManage {
 
     @XpackInteract(value = "authResourceTree", before = false)
     public void innerEdit(DatasetGroupInfoDTO datasetGroupInfoDTO) {
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
         boolean organizationRoot = Boolean.TRUE.equals(datasetGroupInfoDTO.getOrgRoot());
         lockedResourceManageCheck.check(datasetGroupInfoDTO.getId(), BusiResourceEnum.DATASET, organizationRoot);
         if (organizationRoot) {
@@ -195,9 +192,7 @@ public class DatasetGroupManage {
         var stored = queryFactory.select(group.pid, group.nodeType).from(group)
                 .where(group.id.eq(datasetGroupInfoDTO.getId())).fetchOne();
         if (stored == null) throw DEException.of(ErrorCategory.NOT_FOUND, "i18n_error_not_found");
-        if (datasetGroupInfoDTO.getPid() != null && !Objects.equals(stored.get(group.pid), datasetGroupInfoDTO.getPid())) {
-            throw DEException.of(ErrorCategory.CONFLICT, "i18n_error_conflict");
-        }
+        // Ordinary edits keep the current directory; only the move endpoint changes it.
         datasetGroupInfoDTO.setPid(stored.get(group.pid));
         datasetGroupInfoDTO.setNodeType(stored.get(group.nodeType));
         checkName(datasetGroupInfoDTO);
@@ -209,7 +204,7 @@ public class DatasetGroupManage {
 
     @XpackInteract(value = "authResourceTree", before = false)
     public void innerSave(DatasetGroupInfoDTO datasetGroupInfoDTO) {
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
         checkName(datasetGroupInfoDTO);
         CoreDatasetGroup coreDatasetGroup = BeanUtils.copyBean(new CoreDatasetGroup(), datasetGroupInfoDTO);
         coreDatasetGroupRepository.saveAndFlush(coreDatasetGroup);
@@ -237,7 +232,7 @@ public class DatasetGroupManage {
 
     @XpackInteract(value = "authResourceTree", before = false)
     public void delete(Long id, boolean rootOrgNode) {
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
         if (!rootOrgNode) {
             CoreDatasetGroup coreDatasetGroup = coreDatasetGroupRepository.findById(id).orElse(null);
             if (ObjectUtils.isEmpty(coreDatasetGroup)) {

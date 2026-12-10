@@ -11,7 +11,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import io.dataease.exception.ErrorCategory;
 
@@ -54,23 +53,21 @@ public class GuardRegression {
                 new org.springframework.transaction.annotation.AnnotationTransactionAttributeSource()));
         var guard = (io.dataease.resource.move.ResourceMoveGuard) proxy.getProxy();
         var reads = new ConsistentResourcePermissionRead(tm, guard, jdbc);
-        try {
-            tx.executeWithoutResult(s -> guard.markChanged());
-            throw new AssertionError("mark without owning guard");
-        } catch (IllegalStateException expected) {
-            check(guard.version() == 12);
-        }
+        // Legacy extension calls are inert and do not require or advance a revision.
+        guard.markChanged();
+        check(guard.version() == 0);
         tx.executeWithoutResult(s -> {
             guard.lock();
             guard.lock();
-            check(guard.held() && guard.version() == 12);
+            check(guard.held() && guard.version() == 0);
             guard.markChanged();
             tx.executeWithoutResult(nested -> guard.lockForChange());
-            check(guard.version() == 13);
+            check(guard.version() == 0);
             check(reads.consistent(ResourcePermissionScope::active));
             s.setRollbackOnly();
         });
-        check(guard.version() == 12);
+        check(guard.version() == 0);
+        check(jdbc.queryForObject("select revision from core_resource_move_guard where id=1", Long.class) == 12);
         var otherNode = new JdbcDataSource();
         otherNode.setURL(ds.getURL());
         var otherJdbc = new JdbcTemplate(otherNode);
@@ -82,30 +79,27 @@ public class GuardRegression {
         var committed = new CountDownLatch(1);
         try (var pool = Executors.newSingleThreadExecutor()) {
             var read = pool.submit(() -> {
-                try {
-                    reads.consistent(() -> {
-                        check(ResourcePermissionScope.active());
-                        boolean allowed = jdbc.queryForObject("select count(*) from move_test_access", Integer.class) == 1;
-                        snapshotStarted.countDown();
-                        await(committed);
-                        return allowed;
-                    });
-                    throw new AssertionError("stale allow");
-                } catch (DEException conflict) {
-                    check(conflict.getCategory() == io.dataease.exception.ErrorCategory.CONFLICT);
-                    check(!ResourcePermissionScope.active());
-                }
+                check(reads.consistent(() -> {
+                    check(ResourcePermissionScope.active());
+                    boolean allowed = jdbc.queryForObject("select count(*) from move_test_access", Integer.class) == 1;
+                    snapshotStarted.countDown();
+                    await(committed);
+                    return allowed;
+                }));
+                check(!ResourcePermissionScope.active());
             });
             await(snapshotStarted);
             otherWrites.executeWithoutResult(s -> {
                 otherGuard.lock();
-                otherJdbc.update("delete from move_test_access where id=1");
                 otherGuard.markChanged();
+                otherJdbc.update("update core_resource_move_guard set revision=revision+1 where id=1");
             });
             committed.countDown();
             read.get(5, TimeUnit.SECONDS);
         }
-        check(reads.consistent(guard::version) == 13);
+        check(reads.consistent(guard::version) == 0);
+        check(reads.consistent(() -> jdbc.queryForObject("select count(*) from move_test_access", Integer.class)) == 1);
+        otherJdbc.update("delete from move_test_access where id=1");
         check(reads.consistent(() -> jdbc.queryForObject("select count(*) from move_test_access", Integer.class)) == 0);
         check(!ResourcePermissionScope.active());
         var checks = new AtomicInteger();
@@ -114,10 +108,10 @@ public class GuardRegression {
             otherWrites.executeWithoutResult(s -> otherGuard.lock());
             return guard.version();
         });
-        check(checks.get() == 1 && stableVersion == 13);
-        testReplay(reads, tx, jdbc, guard, () -> otherWrites.executeWithoutResult(s -> otherGuard.lockForChange()));
+        check(checks.get() == 1 && stableVersion == 0);
         testSuspensionAndPureLock(tx, guard, reads, otherWrites, otherGuard);
-        System.out.println("PASS database guard: rollback, REQUIRED reentry, suspension, pure lock and concurrent commit");
+        testReplay(reads, tx, jdbc, guard, () -> otherWrites.executeWithoutResult(s -> otherGuard.lockForChange()));
+        System.out.println("PASS database coordination: legacy revision calls inert, REQUIRED reentry, suspension, pure lock and concurrent commit");
     }
 
     private static void testSuspensionAndPureLock(TransactionTemplate tx,
@@ -136,7 +130,7 @@ public class GuardRegression {
             guard.lockForChange();
             guard.markChanged();
         });
-        check(guard.version() == before + 2 && !guard.held());
+        check(guard.version() == before && !guard.held());
 
         var locked = new CountDownLatch(1);
         var release = new CountDownLatch(1);
@@ -149,45 +143,38 @@ public class GuardRegression {
             await(locked);
             try {
                 var reading = pool.submit(() -> reads.consistent(guard::version));
-                check(reading.get(2, TimeUnit.SECONDS) == before + 2);
+                check(reading.get(2, TimeUnit.SECONDS) == before);
             } finally {
                 release.countDown();
             }
             holder.get(5, TimeUnit.SECONDS);
         }
-        check(guard.version() == before + 2);
+        check(guard.version() == before);
     }
 
     private static void testReplay(ConsistentResourcePermissionRead reads, TransactionTemplate tx, JdbcTemplate jdbc,
                                    io.dataease.resource.move.ResourceMoveGuard guard, Runnable advance) {
         var calls = new AtomicInteger();
-        var completed = new AtomicInteger();
         long start = guard.version();
         long current = reads.replayable(() -> {
-            int attempt = calls.incrementAndGet();
-            check(completed.get() == attempt - 1);
+            calls.incrementAndGet();
+            check(ResourcePermissionScope.active());
             check(TransactionSynchronizationManager.isCurrentTransactionReadOnly());
             check(jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Integer>)
                     java.sql.Connection::getTransactionIsolation) == java.sql.Connection.TRANSACTION_READ_COMMITTED);
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override public void afterCompletion(int status) {
-                    int expected = attempt == 1 ? STATUS_ROLLED_BACK : STATUS_COMMITTED;
-                    if (status == expected) completed.incrementAndGet();
-                }
-            });
-            long observed = guard.version();
-            if (attempt == 1) advance.run();
-            return observed;
+            advance.run();
+            return guard.version();
         });
-        check(current == start + 1 && calls.get() == 2 && completed.get() == 2);
+        check(current == start && calls.get() == 1);
 
         calls.set(0);
-        expectConflict(() -> reads.replayable(() -> {
+        check(reads.replayable(() -> {
             calls.incrementAndGet();
+            advance.run();
             advance.run();
             return true;
         }));
-        check(calls.get() == 2);
+        check(calls.get() == 1);
 
         for (ErrorCategory category : java.util.List.of(ErrorCategory.CONFLICT, ErrorCategory.FORBIDDEN)) {
             calls.set(0);
@@ -202,9 +189,9 @@ public class GuardRegression {
         var joined = new TransactionTemplate(tx.getTransactionManager());
         joined.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
         calls.set(0);
-        joined.executeWithoutResult(s -> expectConflict(() -> reads.replayable(() -> {
+        joined.executeWithoutResult(s -> reads.replayable(() -> {
             calls.incrementAndGet(); advance.run(); return null;
-        })));
+        }));
         check(calls.get() == 1);
         calls.set(0);
         tx.executeWithoutResult(s -> {
@@ -212,15 +199,22 @@ public class GuardRegression {
             reads.replayable(() -> { calls.incrementAndGet(); return null; });
         });
         check(calls.get() == 1 && !ResourcePermissionScope.active());
-        System.out.println("PASS replayable read: fresh RC transactions, bounded retry, business failures and writers run once");
-    }
-
-    private static void expectConflict(Runnable action) {
-        try {
-            action.run();
-            throw new AssertionError("expected revision conflict");
-        } catch (DEException e) {
-            check(e.getCategory() == ErrorCategory.CONFLICT);
+        for (int isolation : java.util.List.of(
+                org.springframework.transaction.TransactionDefinition.ISOLATION_REPEATABLE_READ,
+                org.springframework.transaction.TransactionDefinition.ISOLATION_SERIALIZABLE)) {
+            var existing = new TransactionTemplate(tx.getTransactionManager());
+            existing.setIsolationLevel(isolation);
+            existing.executeWithoutResult(status -> {
+                check(reads.consistent(ResourcePermissionScope::active));
+                check(jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Integer>)
+                        java.sql.Connection::getTransactionIsolation) == isolation);
+                check(!status.isRollbackOnly());
+            });
         }
+        // No permission read should depend on the global coordination row anymore.
+        jdbc.execute("delete from core_resource_move_guard");
+        check(reads.consistent(() -> true));
+        check(!ResourcePermissionScope.active());
+        System.out.println("PASS ordinary authorization: no global conflicts/replay, existing RC/RR/serializable transactions and original business failures");
     }
 }
