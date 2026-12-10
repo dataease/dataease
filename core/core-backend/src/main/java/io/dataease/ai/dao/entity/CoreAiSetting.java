@@ -6,6 +6,8 @@ import lombok.Getter;
 import lombok.Setter;
 import org.hibernate.annotations.Comment;
 
+import static io.dataease.api.ai.config.AiConfigDtos.*;
+
 @Getter
 @Setter
 @Entity
@@ -34,61 +36,89 @@ public class CoreAiSetting extends AiConfigEntity {
     private Boolean allowSamples = false;
 
     @Column(name = "request_timeout_seconds", nullable = false)
-    @Comment("request_timeout_seconds")
-    private Integer requestTimeoutSeconds = 60;
+    @Comment("Legacy timeout retained for earlier clients and historical compatibility")
+    private Integer requestTimeoutSeconds = LEGACY_TIMEOUT;
+
+    @Column(name = "model_idle_timeout_seconds")
+    @Comment("Longest interval without new model output, in seconds")
+    private Integer modelIdleTimeoutSeconds = CALL_LIMIT_DEFAULTS.modelIdleTimeoutSeconds();
+
+    @Column(name = "interactive_timeout_seconds")
+    @Comment("Interactive execution time after starting, in seconds")
+    private Integer interactiveTimeoutSeconds = CALL_LIMIT_DEFAULTS.interactiveTimeoutSeconds();
+
+    @Column(name = "background_timeout_seconds")
+    @Comment("Background execution time after starting, in seconds")
+    private Integer backgroundTimeoutSeconds = CALL_LIMIT_DEFAULTS.backgroundTimeoutSeconds();
+
+    @Column(name = "interactive_max_wait_seconds")
+    @Comment("Maximum interactive queue wait in seconds, zero disables queueing")
+    private Integer interactiveMaxWaitSeconds = CALL_LIMIT_DEFAULTS.interactiveMaxWaitSeconds();
+
+    @Column(name = "max_input_unit", length = 1)
+    @Comment("Preferred K/M unit for the input character limit, null for plain numbers")
+    private String maxInputUnit;
+
+    @Column(name = "max_output_unit", length = 1)
+    @Comment("Preferred K/M unit for the output token limit, null for plain numbers")
+    private String maxOutputUnit;
+
+    @Column(name = "call_limits_version")
+    @Comment("Applied one-time pre-release call limits migration")
+    private Integer callLimitsVersion = 1;
 
     @Column(name = "max_model_requests", nullable = false)
-    @org.hibernate.annotations.ColumnDefault("12")
+    @org.hibernate.annotations.ColumnDefault("" + DEFAULT_MAX_MODEL_REQUESTS)
     @Comment("Maximum model requests per conversation attempt, including resends")
-    private Integer maxModelRequests = io.dataease.api.ai.config.AiConfigDtos.DEFAULT_MAX_MODEL_REQUESTS;
+    private Integer maxModelRequests = CALL_LIMIT_DEFAULTS.maxModelRequests();
 
     @Column(name = "max_input_chars", nullable = false)
     @Comment("max_input_chars")
-    private Integer maxInputChars = 0;
+    private Integer maxInputChars = CALL_LIMIT_DEFAULTS.maxInputChars();
 
     @Column(name = "max_output_tokens", nullable = false)
     @Comment("max_output_tokens")
-    private Integer maxOutputTokens = 0;
+    private Integer maxOutputTokens = CALL_LIMIT_DEFAULTS.maxOutputTokens();
 
     @Column(name = "interactive_concurrency", nullable = false)
-    @Comment("interactive_concurrency")
-    private Integer interactiveConcurrency = 5;
+    @Comment("Shared interactive task capacity")
+    private Integer interactiveConcurrency = CALL_LIMIT_DEFAULTS.interactiveMaxRunning();
 
     @Column(name = "background_concurrency", nullable = false)
-    @Comment("background_concurrency")
-    private Integer backgroundConcurrency = 2;
+    @Comment("Legacy background model request capacity")
+    private Integer backgroundConcurrency = LEGACY_BACKGROUND;
 
     @Column(name = "task_max_running", nullable = false)
-    @Comment("Shared complete background task slots, independent of model HTTP permits")
-    private Integer taskMaxRunning = 2;
+    @Comment("Shared complete background task capacity")
+    private Integer taskMaxRunning = CALL_LIMIT_DEFAULTS.taskScheduling().maxRunning();
     @Column(name = "task_max_queued", nullable = false)
     @Comment("Shared accepted waiting task limit")
-    private Integer taskMaxQueued = 100;
+    private Integer taskMaxQueued = CALL_LIMIT_DEFAULTS.taskScheduling().maxQueued();
     @Column(name = "task_max_queued_per_user", nullable = false)
     @Comment("Waiting task limit per real actor across workspaces")
-    private Integer taskMaxQueuedPerUser = 10;
+    private Integer taskMaxQueuedPerUser = CALL_LIMIT_DEFAULTS.taskScheduling().maxQueuedPerUser();
     @Column(name = "task_max_wait_seconds", nullable = false)
     @Comment("Waiting deadline snapshotted at acceptance")
-    private Integer taskMaxWaitSeconds = 300;
+    private Integer taskMaxWaitSeconds = CALL_LIMIT_DEFAULTS.taskScheduling().maxWaitSeconds();
     @Column(name = "recovery_step_retries", nullable = false)
     @Comment("Maximum technical retries per failed step")
-    private Integer recoveryStepRetries = 2;
+    private Integer recoveryStepRetries = CALL_LIMIT_DEFAULTS.recovery().stepRetries();
 
     @Column(name = "recovery_attempt_retries", nullable = false)
     @Comment("Maximum technical retries in one attempt")
-    private Integer recoveryAttemptRetries = 3;
+    private Integer recoveryAttemptRetries = CALL_LIMIT_DEFAULTS.recovery().attemptRetries();
 
     @Column(name = "recovery_initial_delay_millis", nullable = false)
     @Comment("Initial technical retry wait, milliseconds")
-    private Integer recoveryInitialDelayMillis = 1000;
+    private Integer recoveryInitialDelayMillis = CALL_LIMIT_DEFAULTS.recovery().initialDelayMillis();
 
     @Column(name = "audit_retention_days", nullable = false)
     @Comment("Audit retention days, snapshotted when execution starts")
-    private Integer auditRetentionDays = 30;
+    private Integer auditRetentionDays = CALL_LIMIT_DEFAULTS.retention().auditDays();
 
     @Column(name = "delivery_retention_days", nullable = false)
     @Comment("Result and pending notice retention days, snapshotted when attempt ends")
-    private Integer deliveryRetentionDays = 7;
+    private Integer deliveryRetentionDays = CALL_LIMIT_DEFAULTS.retention().deliveryDays();
 
     @Column(name = "revision", nullable = false)
     @Comment("revision")

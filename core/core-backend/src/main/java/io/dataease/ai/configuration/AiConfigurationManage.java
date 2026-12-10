@@ -10,7 +10,7 @@ import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.security.identity.AiIdentityScope;
 import io.dataease.ai.support.AiErrors;
 
-import io.dataease.api.ai.config.AiConfigDtos.*;
+import static io.dataease.api.ai.config.AiConfigDtos.*;
 import io.dataease.permission.util.V3UserUtil;
 import io.dataease.utils.IDUtils;
 import jakarta.annotation.Resource;
@@ -47,13 +47,21 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
     public CoreAiSetting setting() {
         return settings.findById(1L).orElseThrow(() -> AiErrors.error("configuration_unavailable"));
     }
+    public Long currentUsageEpoch() {
+        return settings.currentUsageEpoch();
+    }
     public Settings querySettings() {
         AiAccess.Identity identity = access.configurationIdentity();
         CoreAiSetting s = setting();
         AiAdmission.State state = admission.state(s);
-        var result = new Settings(s.getEnabled(), s.getDefaultModelId(), s.getAllowSamples(), s.getRequestTimeoutSeconds(),
-                s.getMaxInputChars(), s.getMaxOutputTokens(), s.getInteractiveConcurrency(), s.getBackgroundConcurrency(),
-                s.getRevision(), s.getRowVersion(), s.getRevision(), state.revision(), state.name(), identity.deployment().organizations(), taskScheduling(s), new Recovery(s.getRecoveryStepRetries(), s.getRecoveryAttemptRetries(), s.getRecoveryInitialDelayMillis()), new Retention(s.getAuditRetentionDays(), s.getDeliveryRetentionDays()), s.getMaxModelRequests());
+        var result = new Settings(s.getEnabled(), s.getDefaultModelId(), s.getAllowSamples(), LEGACY_TIMEOUT,
+                s.getMaxInputChars(), s.getMaxOutputTokens(), LEGACY_INTERACTIVE, LEGACY_BACKGROUND,
+                s.getRevision(), s.getRowVersion(), s.getRevision(), state.revision(), state.name(), identity.deployment().organizations(),
+                taskScheduling(s), new Recovery(s.getRecoveryStepRetries(), s.getRecoveryAttemptRetries(), s.getRecoveryInitialDelayMillis()),
+                new Retention(s.getAuditRetentionDays(), s.getDeliveryRetentionDays()), s.getMaxModelRequests(),
+                s.getModelIdleTimeoutSeconds(), s.getInteractiveTimeoutSeconds(), s.getBackgroundTimeoutSeconds(), s.getInteractiveMaxWaitSeconds(),
+                AiLengthLimit.display(s.getMaxInputChars(), s.getMaxInputUnit()), AiLengthLimit.display(s.getMaxOutputTokens(), s.getMaxOutputUnit()),
+                s.getInteractiveConcurrency(), CALL_LIMIT_DEFAULTS);
         access.verify(identity, true);
         return result;
     }
@@ -62,7 +70,8 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
     }
     public Settings saveSettings(SettingsChange c) {
         access.configuration(); validate(c);
-        if (c.backgroundConcurrency() > c.interactiveConcurrency()) throw AiErrors.error("invalid");
+        if (c.requestTimeoutSeconds() != LEGACY_TIMEOUT || c.interactiveConcurrency() != LEGACY_INTERACTIVE
+                || c.backgroundConcurrency() != LEGACY_BACKGROUND) throw AiErrors.error("legacy_limits");
         requireOwnTransaction();
         String owner = admission.beginUpdate(setting());
         try {
@@ -85,9 +94,16 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 if (Boolean.TRUE.equals(s.getEnabled()) && !c.enabled()) s.setUsageEpoch(Math.addExact(s.getUsageEpoch(), 1L));
                 s.setEnabled(c.enabled()); s.setDefaultModelId(c.defaultModelId()); s.setAllowSamples(c.allowSamples());
                 if (c.maxModelRequests() != null) s.setMaxModelRequests(c.maxModelRequests().intValueExact());
-                s.setRequestTimeoutSeconds(c.requestTimeoutSeconds()); s.setMaxInputChars(c.maxInputChars());
-                s.setMaxOutputTokens(c.maxOutputTokens()); s.setInteractiveConcurrency(c.interactiveConcurrency());
-                s.setBackgroundConcurrency(c.backgroundConcurrency()); s.setRevision(s.getRevision() + 1);
+                var input = AiLengthLimit.resolve(c.maxInputCharsText(), c.inputChars(), s.getMaxInputChars(), s.getMaxInputUnit());
+                var output = AiLengthLimit.resolve(c.maxOutputTokensText(), c.outputTokens(), s.getMaxOutputTokens(), s.getMaxOutputUnit());
+                s.setMaxInputChars(input.value()); s.setMaxInputUnit(input.unit());
+                s.setMaxOutputTokens(output.value()); s.setMaxOutputUnit(output.unit());
+                if (c.modelIdleTimeoutSeconds() != null) s.setModelIdleTimeoutSeconds(c.modelIdleTimeoutSeconds());
+                if (c.interactiveTimeoutSeconds() != null) s.setInteractiveTimeoutSeconds(c.interactiveTimeoutSeconds());
+                if (c.backgroundTimeoutSeconds() != null) s.setBackgroundTimeoutSeconds(c.backgroundTimeoutSeconds());
+                if (c.interactiveMaxWaitSeconds() != null) s.setInteractiveMaxWaitSeconds(c.interactiveMaxWaitSeconds());
+                if (c.interactiveMaxRunning() != null) s.setInteractiveConcurrency(c.interactiveMaxRunning());
+                s.setRevision(s.getRevision() + 1);
                 if (c.recovery() != null) {
                     s.setRecoveryStepRetries(c.recovery().stepRetries()); s.setRecoveryAttemptRetries(c.recovery().attemptRetries());
                     s.setRecoveryInitialDelayMillis(c.recovery().initialDelayMillis());
