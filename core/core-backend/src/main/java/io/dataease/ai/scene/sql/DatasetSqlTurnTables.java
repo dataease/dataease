@@ -1,26 +1,26 @@
 package io.dataease.ai.scene.sql;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.datasource.provider.PhysicalTableCatalog;
 
-import java.io.IOException;
 import java.util.Arrays;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /** Physical reads may follow the author's reference or an authorized discovery in this turn. */
 final class DatasetSqlTurnTables {
-    private static final ObjectMapper JSON = new ObjectMapper();
     private static final Set<String> GENERAL_TERMS = Set.of("read", "select", "show", "query", "table", "tables",
             "data", "records", "fields", "columns", "id", "查看", "显示", "顯示", "查询", "查詢", "数据", "資料", "表", "字段", "欄位");
+    private final AiDatasourceTools metadata;
+    private final AiDatasourceTools.Scope scope;
     private final String question;
     private final String basis;
-    private final Set<String> candidates = new HashSet<>();
     private Set<String> draftTables;
 
-    DatasetSqlTurnTables(String question, String basis) {
+    DatasetSqlTurnTables(AiDatasourceTools metadata, AiDatasourceTools.Scope scope, String question, String basis) {
+        this.metadata = metadata;
+        this.scope = scope;
         this.question = question;
         this.basis = basis;
     }
@@ -28,46 +28,31 @@ final class DatasetSqlTurnTables {
     boolean includes(String reference, DatasetSqlIdentifiers names, long deadline) {
         if (reference == null || reference.isBlank() || reference.length() > 1024) return false;
         if (question == null) return true; // Direct scene callers do not execute an author turn.
-        if (contains(reference)) return true;
+        boolean literal = allowed(reference, names, deadline);
         String physical = PhysicalTableCatalog.referenceName(reference);
-        if (physical != null && contains(physical)) return true;
+        if (physical == null || physical.equals(reference)) return literal;
+        boolean parsed = allowed(physical, names, deadline);
+        // resolveTable prefers a literal catalog name (including dots) over a qualified reference.
+        if (literal == parsed) return literal;
+        return metadata.hasPhysicalTable(scope, reference) ? literal : parsed;
+    }
+
+    private boolean allowed(String name, DatasetSqlIdentifiers names, long deadline) {
+        if (scope.isCandidate(name) || mentions(name, 0)) return true;
         if (draftTables == null) draftTables = names == null ? Set.of() : DatasetSqlProposal.draftTables(basis, names, deadline);
-        return draftTables.contains(reference) || physical != null && draftTables.contains(physical);
+        return draftTables.contains(name);
     }
 
-    private boolean contains(String name) {
-        return candidates.contains(name) || DatasetSqlAuthorIntent.mentions(question, name, false);
+    private boolean mentions(String name, int flags) {
+        return !name.isBlank() && name.length() <= 1024
+                && Pattern.compile("(?<![A-Za-z0-9_$])" + Pattern.quote(name) + "(?![A-Za-z0-9_$])", flags)
+                .matcher(question).find();
     }
 
-    String groundedTerms(String text) {
+    String physicalTerms(String text) {
         if (text == null || question == null) return text;
         return String.join(",", Arrays.stream(text.split("[,，]")).map(String::strip).distinct()
                 .filter(term -> !GENERAL_TERMS.contains(term.toLowerCase(Locale.ROOT))
-                        && DatasetSqlAuthorIntent.mentions(question, term)).toList());
-    }
-
-    void record(String tool, String result) {
-        String entry = switch (tool) {
-            case "search_registered_tables" -> "tables";
-            case "search_physical_tables" -> "candidates";
-            default -> null;
-        };
-        if (entry == null || question == null) return;
-        try {
-            var discovery = JSON.readTree(result);
-            if (discovery.path("more").asBoolean()) return;
-            var matches = new HashMap<String, Set<String>>();
-            for (var hit : discovery.path(entry)) {
-                var table = hit.path("table");
-                if (!table.isTextual() || table.asText().isBlank()) continue;
-                for (var term : hit.path("matchedTerms")) {
-                    if (term.isTextual() && DatasetSqlAuthorIntent.mentions(question, term.asText()))
-                        matches.computeIfAbsent(term.asText(), ignored -> new HashSet<>()).add(table.asText());
-                }
-            }
-            matches.values().stream().filter(tables -> tables.size() == 1).forEach(candidates::addAll);
-        } catch (IOException ignored) {
-            // An unreadable tool result cannot expand the turn's scope.
-        }
+                        && mentions(term, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE)).toList());
     }
 }

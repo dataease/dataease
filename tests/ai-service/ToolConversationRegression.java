@@ -334,25 +334,21 @@ public final class ToolConversationRegression {
                 } else if (mode.get().equals("dataset-channel")) {
                     var messages = body.path("messages");
                     var last = messages.get(messages.size() - 1);
-                    if ("tool".equals(last.path("role").asText())) {
-                        var data = JSON.readTree(last.path("content").asText());
-                        content = data.has("candidates") ? frame(Map.of("content", "保留 orders，选择渠道：\n1. " +
-                                data.path("candidates").get(0).path("table").asText() + "\n2. " +
-                                data.path("candidates").get(1).path("table").asText()), "stop")
-                                : frame(Map.of("content", "已读取 " + data.path("table").asText()), "stop");
-                    } else if (last.path("content").asText().contains("第 2 个")) {
-                        String chosen = null;
-                        for (var message : messages) {
-                            if ("assistant".equals(message.path("role").asText()))
-                                for (var line : message.path("content").asText().split("\\R"))
-                                    if (line.startsWith("2. ")) chosen = line.substring(3);
-                        }
-                        content = call("choice", "get_table_fields", JSON.writeValueAsString(Map.of("table", chosen)));
-                    } else content = call("channels", "search_physical_tables", "{\"terms\":\"渠道\"}");
+                    content = switch (last.path("tool_call_id").asText()) {
+                        case "" -> last.path("content").asText().contains("第一个")
+                                ? call("selected", "search_registered_tables", "{\"terms\":\"channel_live\"}")
+                                : call("channels", "search_registered_tables", "{\"terms\":\"channel\"}");
+                        case "channels" -> call("live", "get_table_fields", "{\"table\":\"channel_live\"}");
+                        case "live" -> call("archive", "get_table_fields", "{\"table\":\"channel_archive\"}");
+                        case "archive" -> frame(Map.of("content", "你要当前渠道的编号，还是历史归档中的编号？"), "stop");
+                        case "selected" -> call("choice", "get_table_fields", "{\"table\":\"channel_live\"}");
+                        case "choice" -> call("offer", "propose_sql", "{\"sql\":\"SELECT channel_id FROM channel_live\"}");
+                        default -> frame(Map.of("content", "缺少可核对的渠道。"), "stop");
+                    };
                 } else if (mode.get().startsWith("dataset-join")) {
                     String previous = body.path("messages").get(body.path("messages").size() - 1).path("content").asText();
                     content = switch (sent.size()) {
-                        case 1 -> call("search", "search_registered_tables", "{\"terms\":\"订单\"}");
+                        case 1 -> call("search", "search_registered_tables", "{\"terms\":\"订单,客户\"}");
                         case 2 -> call("orders", "get_table_fields", "{\"table\":\"orders\"}");
                         case 3 -> call("customers", "get_table_fields", "{\"table\":\"customers\"}");
                         case 4 -> call("guide", "read_sql_guide", "{\"topic\":\"join\"}");
@@ -470,7 +466,8 @@ public final class ToolConversationRegression {
                     }
                     if (mode.get().startsWith("batch-")) {
                         var users = new DatasetTableDTO(); users.setTableName("per_user"); users.setName("平台用户");
-                        yield List.of(users);
+                        var roles = new DatasetTableDTO(); roles.setTableName("per_user_role"); roles.setName("角色分配");
+                        yield List.of(users, roles);
                     }
                     if (mode.get().equals("sql-field-history")) {
                         for (String name : List.of("orders", "items")) {
@@ -510,9 +507,12 @@ public final class ToolConversationRegression {
                         timestamp.setFieldType("DATETIME");
                         yield List.of(timestamp);
                     }
-                    if (mode.get().startsWith("batch-") && request.getDatasourceId() == 11L && "per_user".equals(request.getTableName())) {
-                        reads.add("per_user");
-                        var field = new TableField(); field.setOriginName("id"); field.setFieldType("BIGINT"); yield List.of(field);
+                    if (mode.get().startsWith("batch-") && request.getDatasourceId() == 11L && Set.of("per_user", "per_user_role").contains(request.getTableName())) {
+                        reads.add(request.getTableName());
+                        var names = "per_user".equals(request.getTableName()) ? List.of("id") : List.of("user_id", "role_id");
+                        yield names.stream().map(name -> {
+                            var field = new TableField(); field.setOriginName(name); field.setFieldType("BIGINT"); return field;
+                        }).toList();
                     }
                     if (mode.get().equals("sql-field-history")) {
                         reads.add(request.getTableName());
@@ -520,7 +520,7 @@ public final class ToolConversationRegression {
                         if (request.getDatasourceId() == 12L && !observed.isEmpty()) observed.getFirst().setName("second-source-paid");
                         yield observed;
                     }
-                    if (mode.get().equals("dataset-channel") && request.getDatasourceId() == 11L && "channel_live".equals(request.getTableName())) {
+                    if (mode.get().equals("dataset-channel") && request.getDatasourceId() == 11L && Set.of("channel_live", "channel_archive").contains(request.getTableName())) {
                         reads.add(request.getTableName());
                         var f = new TableField(); f.setOriginName("channel_id"); f.setFieldType("BIGINT"); yield List.of(f);
                     }
@@ -1116,20 +1116,24 @@ public final class ToolConversationRegression {
             mode.set("dataset-channel"); sent.clear(); reads.clear();
             var channelSession = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "channel-node",
-                            "sql", "SELECT oid FROM orders")))).andReturn().getResponse().getContentAsString());
-            var options = terminal(mvc, start(mvc, channelSession, "保留订单，补充销售渠道。")).path("result");
-            if (!reads.equals(List.of("tables")) || !options.path("text").asText().contains("channel_archive"))
-                throw new AssertionError("Finding candidates must leave fields unread: " + options);
-            var chosen = terminal(mvc, start(mvc, channelSession, "第 2 个 channel_live")).path("result");
-            if (!reads.equals(List.of("tables", "tables", "channel_live")) || !chosen.path("text").asText().contains("channel_live"))
-                throw new AssertionError("Number must resolve against the earlier choices; reauthorize and read only that table: " + chosen);
+                            "sql", "")))).andReturn().getResponse().getContentAsString());
+            var options = terminal(mvc, start(mvc, channelSession, "查询 chanenl 的编号"));
+            String channelQuestion = options.at("/result/text").asText();
+            if (!options.path("suggestions").isEmpty() || !channelQuestion.contains("当前渠道") || !channelQuestion.contains("历史归档")
+                    || !reads.containsAll(List.of("channel_live", "channel_archive")))
+                throw new AssertionError("Compare both registered tables and preserve the question about their uses: " + options);
+            sent.clear();
+            var chosen = terminal(mvc, start(mvc, channelSession, "第一个"));
+            if (!sent.getFirst().path("messages").toString().contains(channelQuestion)
+                    || !"SELECT channel_id FROM channel_live".equals(chosen.at("/suggestions/0/sql").asText()))
+                throw new AssertionError("A natural choice should carry the channelQuestion forward to a checked suggestion: " + chosen);
             mvc.perform(delete("/ai/conversations/" + channelSession.path("sessionId").asText()));
             mode.set("dataset-join");
             sent.clear(); reads.clear();
             var joinSession = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("scene","dataset-sql","resourceId","11","editorId","join-node","sql",""))))
                     .andReturn().getResponse().getContentAsString());
-            var joined = terminal(mvc, start(mvc, joinSession, "显示每笔订单 orders 的 oid 和下单客户 customers 的 name"));
+            var joined = terminal(mvc, start(mvc, joinSession, "显示每笔订单的编号和下单客户名称"));
             if (!"COMPLETED".equals(joined.path("status").asText())
                     || !joined.path("result").path("sql").asText().equals("SELECT o.oid, c.name FROM orders o LEFT JOIN customers c ON o.tenant_id = c.tenant_id AND o.buyer_id = c.cid ORDER BY o.oid")
                     || !joined.path("result").path("evidence").toString().contains("下单客户"))
@@ -1140,11 +1144,11 @@ public final class ToolConversationRegression {
                     .content(JSON.writeValueAsBytes(Map.of("scene","dataset-sql","resourceId","11","editorId","roles-node","sql",""))))
                     .andReturn().getResponse().getContentAsString());
             sent.clear();
-            var clarify = terminal(mvc, start(mvc, rolesSession, "给订单 orders 加客户 customers 名称")).path("result");
+            var clarify = terminal(mvc, start(mvc, rolesSession, "给订单加客户名称")).path("result");
             if (!"EXPLANATION".equals(clarify.path("type").asText()) || !clarify.path("text").asText().contains("收货客户"))
                 throw new AssertionError("role ambiguity must ask without a suggestion: " + clarify);
             sent.clear();
-            var selected = terminal(mvc, start(mvc, rolesSession, "orders 与 customers 按收货客户关联，输出 oid 与 name")).path("result");
+            var selected = terminal(mvc, start(mvc, rolesSession, "按收货客户")).path("result");
             if (!selected.path("sql").asText().contains("o.ship_customer_id = c.cid")
                     || selected.path("evidence").toString().contains("下单客户"))
                 throw new AssertionError("role choice applies to this suggestion: " + selected);

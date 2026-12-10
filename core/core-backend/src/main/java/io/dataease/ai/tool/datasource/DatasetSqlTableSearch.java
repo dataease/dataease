@@ -91,8 +91,12 @@ public final class DatasetSqlTableSearch {
                 candidates.add(new Candidate(candidates.size() + 1, table, label, found));
             }
             metadata.authorize(scope);
-            return AiToolProtocol.result(Map.of("resourceId", scope.resourceId(), "candidates", candidates,
+            String result = AiToolProtocol.result(Map.of("resourceId", scope.resourceId(), "candidates", candidates,
                     "more", matched > LIMIT, "status", tables.isEmpty() ? "EMPTY_CATALOG" : matched == 0 ? "NO_MATCH" : "MATCHED"));
+            if (matched <= LIMIT) {
+                for (var term : terms) if (term.best.size() == 1) scope.recordCandidate(term.best.first().table());
+            }
+            return result;
         });
     }
 

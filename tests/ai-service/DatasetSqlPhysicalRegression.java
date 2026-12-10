@@ -165,7 +165,7 @@ public final class DatasetSqlPhysicalRegression {
             @Override public Datasource authorize(Scope scope) { return resolve(scope.resourceId()); }
             @Override protected PhysicalTableCatalog openCatalog(long id) {
                 var tables = new ArrayList<DatasetTableDTO>();
-                for (String name : List.of("Orders", "History", "Order]Headers", "Order`Headers")) {
+                for (String name : List.of("Orders", "History", "Order]Headers", "Order`Headers", "other.per_user")) {
                     var table = new DatasetTableDTO();
                     table.setTableName(name);
                     table.setName("Orders".equals(name) ? "Active sales" : "");
@@ -182,6 +182,10 @@ public final class DatasetSqlPhysicalRegression {
                 new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()),
                 DatasetSqlRelationRegression.registry(List.of()));
         var context = scene.resolve("11", "");
+        var discoveryTurn = scene.beginTurn(context, "查询所有用户");
+        call(discoveryTurn, "search_registered_tables", "terms", "user");
+        // The catalog contains a literal dotted name. Finding per_user must not authorize that separate table.
+        assertStatus(discoveryTurn, "get_table_fields", "table", "other.per_user", "table_outside_task");
         var turn = scene.beginTurn(context, "Summarize active sales");
         assertStatus(turn, "get_table_fields", "table", "History", "table_outside_task");
         if (!reads.isEmpty()) throw new AssertionError("A read outside task scope reached the driver: " + reads);

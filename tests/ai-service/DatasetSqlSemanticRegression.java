@@ -65,6 +65,17 @@ public final class DatasetSqlSemanticRegression {
         if (suggested.size() != 1 || !"orders".equals(suggested.get(0).path("table").asText())
                 || !suggested.get(0).path("matchedTerms").equals(json.valueToTree(List.of("销售订单", "待结算说明"))))
             throw new AssertionError("Both generated table and field descriptions must be searchable: " + suggested);
+        var users = scene.beginTurn(scene.resolve("12", ""), "查询所有用户");
+        var hits = json.readTree(users.execute("search_registered_tables", Map.of("terms", "用户,member"), () -> {}, Long.MAX_VALUE));
+        var names = hits.findValuesAsText("table");
+        if (!hits.path("more").asBoolean() || !names.contains("members") || names.stream().noneMatch(n -> n.startsWith("archive_"))
+                || names.contains("per_user"))
+            throw new AssertionError("A short result must cover both clues in the selected source: " + hits);
+        var visible = users.execute("get_table_fields", Map.of("table", "members"), () -> {}, Long.MAX_VALUE);
+        var omitted = registry.list(12L).tables().stream().map(TableSemantic::tableName).filter(n -> !names.contains(n)).findFirst().orElseThrow();
+        var hidden = users.execute("get_table_fields", Map.of("table", omitted), () -> {}, Long.MAX_VALUE);
+        if (!json.readTree(visible).has("fields") || !"table_outside_task".equals(json.readTree(hidden).path("code").asText()))
+            throw new AssertionError("Only returned candidates may be inspected after truncation");
         var fullTurn = scene.beginTurn(context, "Query orders with all columns and a constant column quoted");
         var details = fullTurn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
         if (!details.contains("实付金额") || !details.contains("已支付") || !details.contains("每订单一行")
@@ -120,12 +131,25 @@ public final class DatasetSqlSemanticRegression {
     static DatasourceSemanticManage registry() {
         return new DatasourceSemanticManage(null, null, null, null) {
             @Override public Semantics list(Long id) {
+                if (id == 12L) {
+                    var tables = new java.util.ArrayList<TableSemantic>();
+                    for (long i = 1; i <= 7; i++)
+                        tables.add(new TableSemantic(i, "archive_" + i, "用户快照", "", true, "", true, true, 1, 0));
+                    tables.add(new TableSemantic(8L, "members", "Accounts", "", true, "", true, true, 1, 0));
+                    return new Semantics(tables);
+                }
                 return new Semantics(List.of(new TableSemantic(1L, "orders", "销售订单", "每订单一行",
                         true, "销售", true, false, 6, 5),
                         new TableSemantic(2L, "old_orders", "旧订单", "", true, "", false, true, 0, 0),
-                        new TableSemantic(3L, "per_user", "平台用户表", "每个用户一行", true, "", true, true, 1, 0)));
+                        new TableSemantic(3L, "per_user", "平台用户表", "每个用户一行", true, "", true, true, 1, 0),
+                        new TableSemantic(4L, "per_user_role", "角色分配", "每项授权一行", true, "", true, true, 1, 0),
+                        new TableSemantic(5L, "channel_live", "当前渠道", "", true, "", true, true, 1, 0),
+                        new TableSemantic(6L, "channel_archive", "历史归档", "", true, "", true, true, 1, 0),
+                        new TableSemantic(7L, "customers", "客户", "", true, "", true, true, 1, 0)));
             }
             @Override public List<FieldSemantic> registeredFields(Long id) {
+                if (id == 12L) return java.util.stream.LongStream.rangeClosed(1, 7)
+                        .mapToObj(i -> new FieldSemantic("archive_" + i, "member_id", "", "", "", false, "INT", "", List.of())).toList();
                 return List.of(field("actual_amt", "实付金额", "DECIMAL", true, List.of()),
                         field("pay_code", "支付状态", "CHAR", true, List.of(new ValueReference("P", "已支付"), new ValueReference("example-only", ""))),
                         field("due_amt", "应收金额", "DECIMAL", true, List.of()),

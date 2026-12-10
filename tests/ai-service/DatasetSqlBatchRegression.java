@@ -45,7 +45,6 @@ final class DatasetSqlBatchRegression {
 
     private static List<Call> calls(String mode) {
         return switch (mode) {
-            case "batch-discover" -> List.of(REGISTERED, PHYSICAL);
             case "batch-reversed" -> List.of(PHYSICAL, REGISTERED);
             case "batch-read" -> List.of(FIELDS, GUIDE);
             case "batch-early", "batch-resubmit" -> List.of(OFFER, FIELDS);
@@ -61,13 +60,15 @@ final class DatasetSqlBatchRegression {
         var messages = body.path("messages");
         var last = messages.get(messages.size() - 1);
         if ("batch-table-scope".equals(mode)) {
-            if ("user".equals(last.path("role").asText()))
-                return call("outside", FIELDS.name(), JSON.writeValueAsString(Map.of("table", "irrelevant_table")));
-            if ("outside".equals(last.path("tool_call_id").asText()))
-                return call("foreign-namespace", FIELDS.name(), JSON.writeValueAsString(Map.of("table", "\"other\".\"per_user\"")));
-            if ("foreign-namespace".equals(last.path("tool_call_id").asText()))
-                return call(FIELDS.id(), FIELDS.name(), FIELDS.arguments());
-            return frame(Map.of("content", "已核对当前数据源的字段。"), "stop");
+            return switch (last.path("tool_call_id").asText()) {
+                case "" -> call("search", REGISTERED.name(), "{\"terms\":\"per user\"}");
+                case "search" -> fragments(List.of(
+                        new Call("outside", FIELDS.name(), "table", "orders"),
+                        new Call("foreign", FIELDS.name(), "table", "\"other\".\"per_user\""),
+                        new Call("roles", FIELDS.name(), "table", "per_user_role"), FIELDS));
+                case "fields" -> call(OFFER.id(), OFFER.name(), OFFER.arguments());
+                default -> frame(Map.of("content", "已核对当前数据源的字段。"), "stop");
+            };
         }
         if ("batch-budget-proposal".equals(mode)) return call(CONSTANT.id(), CONSTANT.name(), CONSTANT.arguments());
         if (Set.of("batch-budget-explain", "batch-budget-retry-candidate").contains(mode))
@@ -121,9 +122,7 @@ final class DatasetSqlBatchRegression {
                 var session = openEditor(mvc, scenario);
                 try {
                     String executions = "/ai/conversations/" + session.path("sessionId").asText() + "/executions";
-                    String question = Set.of("proposal", "retry-candidate").contains(scenario)
-                            ? scenario + " with the constant output id" : scenario;
-                    var turn = JSON.writeValueAsBytes(Map.of("text", question, "contextVersion", session.path("contextVersion").asText(),
+                    var turn = JSON.writeValueAsBytes(Map.of("text", scenario, "contextVersion", session.path("contextVersion").asText(),
                             "submissionKey", "budget-" + scenario));
                     var accepted = JSON.readTree(mvc.perform(post(executions).contentType(MediaType.APPLICATION_JSON)
                             .content(turn)).andReturn().getResponse().getContentAsString());
@@ -215,9 +214,7 @@ final class DatasetSqlBatchRegression {
         mode.set("batch-twelve-reads");
         sent.clear();
         var manyReads = openEditor(mvc, mode.get());
-        String terms = java.util.stream.IntStream.range(0, 12).mapToObj(index -> "catalog-term-" + index)
-                .collect(java.util.stream.Collectors.joining(", "));
-        var finalPage = terminal(mvc, start(mvc, manyReads, "核对 " + terms + "，再生成常量列 id"));
+        var finalPage = terminal(mvc, start(mvc, manyReads, "核对目录后生成常量列 id"));
         var ids = finalPage.path("events").findParents("callId").stream()
                 .filter(tool -> "SUCCEEDED".equals(tool.path("status").asText())).map(tool -> tool.path("callId").asText()).toList();
         var expectedSteps = new ArrayList<String>();
@@ -231,7 +228,7 @@ final class DatasetSqlBatchRegression {
                 || !expectedProviderIds.equals(sent.getLast().path("messages").findValuesAsText("tool_call_id")))
             throw new AssertionError("Twelve distinct metadata reads must retain their provider IDs and lead to a checked suggestion: " + finalPage);
         mvc.perform(delete("/ai/conversations/" + manyReads.path("sessionId").asText()));
-        for (String scenario : List.of("batch-discover", "batch-reversed", "batch-read", "batch-early", "batch-resubmit", "batch-duplicate-id")) {
+        for (String scenario : List.of("batch-reversed", "batch-read", "batch-early", "batch-resubmit", "batch-duplicate-id")) {
             sent.clear(); reads.clear(); mode.set(scenario);
             var session = openEditor(mvc, scenario);
             var expected = calls(scenario);
@@ -253,14 +250,10 @@ final class DatasetSqlBatchRegression {
                     throw new AssertionError(scenario + " did not complete the batch: " + page);
                 var results = results(sent.get(1), expected);
                 if (discover) {
-                    var completed = page.path("events").findParents("callId").stream()
-                            .filter(t -> "SUCCEEDED".equals(t.path("status").asText())).toList();
-                    if (!"per_user".equals(results.get("registered").at("/tables/0/table").asText())
-                            || !"per_user".equals(results.get("physical").at("/candidates/0/table").asText())
-                            || !reads.equals(List.of("tables")) || completed.size() != 2
-                            || !REGISTERED.name().equals(completed.get(0).path("name").asText()) || !numberedStep(completed.get(0), 1)
-                            || !PHYSICAL.name().equals(completed.get(1).path("name").asText()) || !numberedStep(completed.get(1), 2))
-                        throw new AssertionError("Registered and physical candidates must retain their source and execution order: " + results + " " + completed);
+                    if (!results.get("registered").findValuesAsText("table").containsAll(List.of("per_user", "per_user_role"))
+                            || !results.get("physical").findValuesAsText("table").contains("per_user")
+                            || reads.stream().anyMatch(read -> !"tables".equals(read)))
+                        throw new AssertionError("Keep each search result with its own call and leave fields unread: " + results);
                 } else {
                     if (!"id".equals(results.get("fields").at("/fields/0/name").asText()) || !reads.equals(List.of("tables", "per_user")))
                         throw new AssertionError("Named-table lookup must use current authorized fields: " + results + " " + reads);
@@ -274,16 +267,25 @@ final class DatasetSqlBatchRegression {
             if ("batch-resubmit".equals(scenario)) {
                 mode.set("batch-table-scope");
                 sent.clear(); reads.clear();
-                var repaired = terminal(mvc, start(mvc, session, "再核对一次 per_user 的表字段"));
-                if (!"COMPLETED".equals(repaired.path("status").asText()) || sent.size() != 4
-                        || !reads.equals(List.of("tables", "per_user")))
-                    throw new AssertionError("An out-of-scope table name must allow a corrected read in the same turn");
-                var outsideTask = lastToolResult(sent.get(1));
-                var missingTable = lastToolResult(sent.get(2));
+                var repaired = terminal(mvc, start(mvc, session, "查询 per user 所有数据"));
+                var observed = new HashMap<String, JsonNode>();
+                for (var message : sent.getLast().path("messages")) {
+                    if ("tool".equals(message.path("role").asText()))
+                        observed.put(message.path("tool_call_id").asText(), JSON.readTree(message.path("content").asText()));
+                }
+                if (!OFFER.value().equals(repaired.at("/result/sql").asText())
+                        || !observed.get("search").findValuesAsText("table").containsAll(List.of("per_user", "per_user_role"))
+                        || !"每个用户一行".equals(observed.get("fields").path("grain").asText())
+                        || !"每项授权一行".equals(observed.get("roles").path("grain").asText())
+                        || !observed.get("roles").findValuesAsText("name").contains("role_id")
+                        || repaired.at("/result/evidence").toString().contains("per_user_role"))
+                    throw new AssertionError("Compare both live structures and cite only the selected table: " + observed);
+                var outsideTask = observed.get("outside");
+                var missingTable = observed.get("foreign");
                 if (!"table_outside_task".equals(outsideTask.path("code").asText()) || outsideTask.has("fields")
                         || !"table_not_found".equals(missingTable.path("code").asText()) || missingTable.has("fields")
                         || !OFFER.value().equals(terminal(mvc, run).at("/result/sql").asText()))
-                    throw new AssertionError("An out-of-scope read must leave fields private and preserve the previous SQL suggestion");
+                    throw new AssertionError("Out-of-scope reads must keep fields private and preserve the previous suggestion");
             }
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
         }
@@ -345,10 +347,5 @@ final class DatasetSqlBatchRegression {
 
     private static boolean numberedStep(JsonNode tool, int step) {
         return tool.path("stepNumber").asInt() == step && Integer.toString(step).equals(tool.path("callId").asText());
-    }
-
-    private static JsonNode lastToolResult(JsonNode request) throws Exception {
-        var messages = request.path("messages");
-        return JSON.readTree(messages.get(messages.size() - 1).path("content").asText());
     }
 }

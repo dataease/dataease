@@ -114,7 +114,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         var scope = scope(context);
         var tools = beginTurn(context, scope);
         String basis = Objects.toString(context.sqlBasis(), "");
-        var tables = new DatasetSqlTurnTables(question, basis);
+        var tables = new DatasetSqlTurnTables(metadata, scope, question, basis);
         var proposal = new AiTool<AiDatasourceTools.Scope>(PROPOSE, (authorizedScope, arguments, active, deadline) -> {
             if (context.resourceId().isBlank()) throw AiErrors.error("unsupported");
             var source = metadata.authorize(authorizedScope);
@@ -128,8 +128,8 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         });
         return (name, arguments, active, deadline) -> {
             if (PROPOSE.name().equals(name)) return proposal.execute(scope, arguments, active, deadline);
-            if ("search_registered_tables".equals(name) || "search_physical_tables".equals(name)) {
-                String grounded = tables.groundedTerms(arguments.get("terms"));
+            if ("search_physical_tables".equals(name)) {
+                String grounded = tables.physicalTerms(arguments.get("terms"));
                 if (grounded != null) {
                     if (grounded.isBlank()) return AiToolProtocol.result(DatasetSqlProposal.rejected("table_outside_task"));
                     arguments = Map.of("terms", grounded);
@@ -147,9 +147,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
                 for (var parameter : references) if (!tables.includes(arguments.get(parameter), identifiers, deadline))
                     return AiToolProtocol.result(DatasetSqlProposal.rejected("table_outside_task"));
             }
-            String result = tools.execute(name, arguments, active, deadline);
-            tables.record(name, result);
-            return result;
+            return tools.execute(name, arguments, active, deadline);
         };
     }
 
