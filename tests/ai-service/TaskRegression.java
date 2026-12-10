@@ -233,15 +233,15 @@ public final class TaskRegression {
         mvc.perform(post(path + "/cancel"));
         mvc.perform(post("/ai/tasks/" + changed.path("taskId").asText() + "/cancel"));
         var bounded = new ArrayList<String>();
-        for (int i = 0; i < 10; i++) {
+        for (int i = 0; i < 20; i++) {
             var accepted = json.readTree(mvc.perform(post("/ai/tasks").contentType("application/json").content(request.replace("same-submit", "bounded-" + i))).andReturn().getResponse().getContentAsString());
             bounded.add("/ai/tasks/" + accepted.path("taskId").asText());
         }
-        if (json.readTree(mvc.perform(get("/ai/tasks")).andReturn().getResponse().getContentAsString()).size() != 10) throw new AssertionError("only current owner's bounded active tasks listed");
+        if (json.readTree(mvc.perform(get("/ai/tasks")).andReturn().getResponse().getContentAsString()).size() != 20) throw new AssertionError("only current owner's bounded active tasks listed");
         boolean boundedReject = false;
-        try { mvc.perform(post("/ai/tasks").contentType("application/json").content(request.replace("same-submit", "bounded-eleventh"))); }
+        try { mvc.perform(post("/ai/tasks").contentType("application/json").content(request.replace("same-submit", "bounded-twenty-first"))); }
         catch (jakarta.servlet.ServletException expected) { boundedReject = expected.getCause() instanceof io.dataease.ai.support.AiErrors.Failure; }
-        if (!boundedReject) throw new AssertionError("eleventh queued task rejected before unbounded admission");
+        if (!boundedReject) throw new AssertionError("twenty-first queued task rejected before unbounded admission");
         for (String boundedPath : bounded) mvc.perform(post(boundedPath + "/cancel"));
         var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/chat/completions", exchange -> {
@@ -303,7 +303,7 @@ public final class TaskRegression {
             candidate.setModelIdentifier("task-model-v1"); candidate.setApiKey("synthetic-key");
             candidate.setTestProof(configuration.testProof(configuration.candidate(candidate, true))); var saved = configuration.save(candidate, true);
             var setting = configuration.setting();
-            configuration.saveSettings(new io.dataease.api.ai.config.AiConfigDtos.SettingsChange(setting.getRowVersion(), true, saved.id(), false, 60, 30000, 4096, 1, 1, configuration.impact("SETTINGS", saved.id() + ":true").token()));
+            configuration.saveSettings(new io.dataease.api.ai.config.AiConfigDtos.SettingsChange(setting.getRowVersion(), true, saved.id(), false, null, 30000, 4096, null, null, configuration.impact("SETTINGS", saved.id() + ":true").token(), null, null, null, null, null, null, null, null, null, null, 1));
             beans.addBean("tasks", tasks);
             beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(io.dataease.api.ai.runtime.AiFeature.class), configuration, policies, keys, transport, json, access, audit));
             var configMvc = MockMvcBuilders.standaloneSetup(new io.dataease.ai.server.AiConfigurationServer(configuration, null)).build();
@@ -387,7 +387,7 @@ public final class TaskRegression {
             var retriedPolicy = await(mvc, json, policyPath, "FAILED");
             if (retriedPolicy.path("recovery").path("technicalRetries").asInt() != 0 || policySends.get() != 3 || newPolicyAttempt.path("attemptNumber").asInt() != 2) throw new AssertionError("only an explicitly new attempt adopts the new zero-retry policy");
             var restoredPolicy = configuration.setting();
-            configuration.saveSettings(new io.dataease.api.ai.config.AiConfigDtos.SettingsChange(restoredPolicy.getRowVersion(), true, saved.id(), false, 60, 30000, 4096, 1, 1, null, originalScheduling, new io.dataease.api.ai.config.AiConfigDtos.Recovery(2, 3, 1000)));
+            configuration.saveSettings(new io.dataease.api.ai.config.AiConfigDtos.SettingsChange(restoredPolicy.getRowVersion(), true, saved.id(), false, null, 30000, 4096, null, null, null, originalScheduling, new io.dataease.api.ai.config.AiConfigDtos.Recovery(2, 3, 1000), null, null, null, null, null, null, null, null, 1));
             var submitted = json.readTree(mvc.perform(post("/ai/tasks").contentType("application/json").content(request.replace("same-submit", "background"))).andReturn().getResponse().getContentAsString());
             String backgroundPath = "/ai/tasks/" + submitted.path("taskId").asText();
             // Saturate I pool: a true detached task must use B pool and cannot require a polling lease.

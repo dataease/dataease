@@ -63,6 +63,9 @@ public final class AuditRegression {
         var allowResponse = new java.util.concurrent.CountDownLatch(1);
         server.createContext("/v1/chat/completions", exchange -> {
             var request = json.readTree(exchange.getRequestBody()); sends.incrementAndGet();
+            if ("idle-native".equals(mode.get())) {
+                try { Thread.sleep(6300); } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+            }
             if ("held-audit-write".equals(mode.get())) {
                 received.countDown();
                 waitFor(allowResponse);
@@ -107,8 +110,8 @@ public final class AuditRegression {
             if ("slow".equals(mode.get())) body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"cancelled-partial\"},\"finish_reason\":null}]}\n\n";
             if ("echo".equals(mode.get())) body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello synthetic-audit-\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"secret goodbye\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
             if ("invalid-json".equals(mode.get())) body = "{\"unexpected\":\"invalid-private-payload synthetic-audit-secret\"}";
-            if ("native".equals(mode.get())) body = "{\"id\":\"native-audit\",\"object\":\"chat.completion\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"native-answer\"},\"finish_reason\":\"stop\"}]}";
-            exchange.getResponseHeaders().set("Content-Type", Set.of("invalid-json", "native").contains(mode.get()) ? "application/json" : "text/event-stream");
+            if (Set.of("native", "idle-native").contains(mode.get())) body = "{\"id\":\"native-audit\",\"object\":\"chat.completion\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"native-answer\"},\"finish_reason\":\"stop\"}]}";
+            exchange.getResponseHeaders().set("Content-Type", Set.of("invalid-json", "native", "idle-native").contains(mode.get()) ? "application/json" : "text/event-stream");
             exchange.sendResponseHeaders(200, 0);
             try {
                 exchange.getResponseBody().write(body.getBytes(StandardCharsets.UTF_8)); exchange.getResponseBody().flush();
@@ -251,7 +254,7 @@ public final class AuditRegression {
             } finally { allowWrite.countDown(); allowResponse.countDown(); }
             await(mvc, json, active, "COMPLETED");
             retention = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
-            retention.put("expectedVersion", retention.path("rowVersion").asLong()).put("requestTimeoutSeconds", 5);
+            retention.put("expectedVersion", retention.path("rowVersion").asLong()).put("interactiveTimeoutSeconds", 10);
             mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(retention)));
             mode.set("held-audit-preparation");
             int beforePreparation = sends.get();
@@ -263,7 +266,7 @@ public final class AuditRegression {
             var page = ToolConversationRegression.terminal(mvc, expiredRun);
             var last = page.path("events").path(page.path("events").size() - 1);
             var expiredAudit = json.readTree(mvc.perform(get("/ai/audit/" + expired.path("executionId").asText())).andReturn().getResponse().getContentAsString());
-            if (!"timeout".equals(last.path("error").asText()) || last.path("modelRequests").asInt(-1) != 0
+            if (!"execution_timeout".equals(last.path("error").asText()) || last.path("modelRequests").asInt(-1) != 0
                     || sends.get() != beforePreparation || !expired.path("executionId").equals(expiredAudit.path("executionId")) || !expiredAudit.path("entries").isEmpty())
                 throw new AssertionError("Deadline before dispatch must yield zero upstream sends, zero model requests and no MODEL audit entry: " + last);
             System.out.println("PASS blocked audit write allows upstream dispatch and a RUNNING audit before response headers; deadline during preparation yields 0 sends, 0 counted requests and 0 MODEL entries");
@@ -283,8 +286,27 @@ public final class AuditRegression {
                 throw new AssertionError("Cancelled preparation must not create a MODEL entry or reach the provider");
             mvc.perform(delete("/ai/conversations/" + stopped.path("sessionId").asText()));
             retention = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
-            retention.put("expectedVersion", retention.path("rowVersion").asLong()).put("requestTimeoutSeconds", 60);
+            retention.put("expectedVersion", retention.path("rowVersion").asLong()).put("interactiveTimeoutSeconds", 60);
             mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(retention)));
+            var slowPolicy = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
+            slowPolicy.put("expectedVersion", slowPolicy.path("rowVersion").asLong()).put("modelIdleTimeoutSeconds", 5);
+            slowPolicy.withObjectProperty("recovery").put("stepRetries", 0);
+            mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(slowPolicy)));
+            mode.set("idle-native");
+            var savedRequest = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(new org.springframework.web.context.request.ServletRequestAttributes(new org.springframework.mock.web.MockHttpServletRequest()));
+            try {
+                var slow = runtime.current("native-audit", new io.dataease.api.ai.runtime.AiDataScope("owned-native", "v1", null, false, null));
+                try { runtime.current(slow).call("slow non-streaming response"); throw new AssertionError("Non-streaming idle deadline was ignored"); }
+                catch (AiErrors.Failure expiredCall) { if (!"model_idle_timeout".equals(expiredCall.safeCode())) throw expiredCall; }
+                var summary = json.readTree(mvc.perform(get("/ai/audit/" + slow.executionId() + "/summary")).andReturn().getResponse().getContentAsString());
+                if (!"model_idle_timeout".equals(summary.path("failureCode").asText()) || summary.at("/tokenUsage/modelRequests").asInt() != 1)
+                    throw new AssertionError("One real idle request and its failure must be queryable: " + summary);
+            } finally { org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(savedRequest); }
+            slowPolicy = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
+            slowPolicy.put("expectedVersion", slowPolicy.path("rowVersion").asLong()).put("modelIdleTimeoutSeconds", 180);
+            slowPolicy.withObjectProperty("recovery").put("stepRetries", 2);
+            mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(slowPolicy)));
             mode.set("native");
             var previousRequest = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
             org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(new org.springframework.web.context.request.ServletRequestAttributes(new org.springframework.mock.web.MockHttpServletRequest()));
@@ -937,7 +959,7 @@ public final class AuditRegression {
                 .andReturn().getResponse().getContentAsString());
     }
     private static void waitFor(java.util.concurrent.CountDownLatch gate) {
-        try { if (!gate.await(10, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("Timed out waiting for audit test boundary"); }
+        try { if (!gate.await(18, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("Timed out waiting for audit test boundary"); }
         catch (InterruptedException e) { throw new AssertionError(e); }
     }
     private static void await(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json, com.fasterxml.jackson.databind.JsonNode run, String status) throws Exception {

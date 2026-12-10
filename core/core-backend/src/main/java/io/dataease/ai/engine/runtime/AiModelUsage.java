@@ -61,10 +61,14 @@ public final class AiModelUsage {
     final class Request {
         private final ProviderReport report = new ProviderReport();
 
+        private final Runnable onSend;
+        Request(Runnable onSend) { this.onSend = onSend; }
+
         void sent() {
             synchronized (AiModelUsage.this) {
                 if (finished) throw AiErrors.error("cancelled");
                 requireRemaining();
+                onSend.run();
                 sent.add(this);
             }
         }

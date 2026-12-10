@@ -75,7 +75,7 @@ public final class AiSqlStaticValidator implements AutoCloseable {
         Runnable check = () -> {
             active.run();
             if (Thread.currentThread().isInterrupted()) throw AiErrors.error("cancelled");
-            if (System.currentTimeMillis() >= deadline) throw AiErrors.error("timeout");
+            if (System.currentTimeMillis() >= deadline) throw AiErrors.error("execution_timeout");
         };
         check.run();
         if (projection == null && !"mysql".equalsIgnoreCase(dialect)) return result("UNSUPPORTED", "dialect");

@@ -422,11 +422,11 @@ public final class TaskClusterRegression {
             call(a, newPath + "/cancel", "POST", ""); release.get("slow-mutex-after-lease").countDown();
         } finally { signal(workerOne, "CONT"); signal(workerTwo, "CONT"); }
         var timeoutPolicy = (com.fasterxml.jackson.databind.node.ObjectNode) call(a, "/ai/settings", "GET", "");
-        timeoutPolicy.put("expectedVersion", timeoutPolicy.path("rowVersion").asLong()); timeoutPolicy.put("requestTimeoutSeconds", 5);
+        timeoutPolicy.put("expectedVersion", timeoutPolicy.path("rowVersion").asLong()); timeoutPolicy.put("backgroundTimeoutSeconds", 10);
         call(a, "/ai/settings", "POST", TaskNode.JSON.writeValueAsString(timeoutPolicy));
         var timeout = call(a, "/ai/tasks", "POST", mutexBody("slow-mutex-timeout", "TIMEOUT"));
         String timeoutPath = "/ai/tasks/" + timeout.path("taskId").asText(); awaitSend(a, timeoutPath, "slow-mutex-timeout");
-        check(await(b, timeoutPath, "FAILED").path("errorCode").asText().equals("timeout"), "execution deadline fences running resource owner");
+        check(await(b, timeoutPath, "FAILED").path("errorCode").asText().equals("execution_timeout"), "execution deadline fences running resource owner");
         var afterTimeout = call(b, "/ai/tasks", "POST", mutexBody("mutex-after-timeout", "TIMEOUT"));
         check(afterTimeout.path("taskId").isTextual(), "execution timeout releases resource before a new submission"); release.get("slow-mutex-timeout").countDown();
         await(a, "/ai/tasks/" + afterTimeout.path("taskId").asText(), "COMPLETED");
@@ -691,7 +691,7 @@ public final class TaskClusterRegression {
                 var model = new CoreAiModel(); model.setId(42L); model.setName("controlled task model"); model.setNameKey("controlled-task-model");
                 model.setModelIdentifier("cluster-model-v1"); model.setBaseUrl("http://127.0.0.1:" + provider.getAddress().getPort() + "/v1");
                 model.setKeyEnvelope(TaskNode.secrets().encrypt("synthetic-key", 42L)); model.setValidatedRevision(1L); em.persist(model);
-                var setting = em.find(CoreAiSetting.class, 1L); setting.setEnabled(true); setting.setDefaultModelId(42L); setting.setRequestTimeoutSeconds(60); em.flush();
+                var setting = em.find(CoreAiSetting.class, 1L); setting.setEnabled(true); setting.setDefaultModelId(42L); setting.setBackgroundTimeoutSeconds(60); em.flush();
             });
             // A queued request survives the accepting process without ever having an execution owner.
             var accepting = node("accepting", false); int acceptingPort = port("accepting");
@@ -748,12 +748,12 @@ public final class TaskClusterRegression {
             var expiring = call(acceptingPort, "/ai/tasks", "POST", body("expired-before-start"));
             settings(acceptingPort, 2, 100, 10, 300);
             var budgetPolicy = (com.fasterxml.jackson.databind.node.ObjectNode) call(acceptingPort, "/ai/settings", "GET", "");
-            budgetPolicy.put("expectedVersion", budgetPolicy.path("rowVersion").asLong()); budgetPolicy.put("requestTimeoutSeconds", 5);
+            budgetPolicy.put("expectedVersion", budgetPolicy.path("rowVersion").asLong()); budgetPolicy.put("backgroundTimeoutSeconds", 10);
             call(acceptingPort, "/ai/settings", "POST", TaskNode.JSON.writeValueAsString(budgetPolicy));
             var budgetTask = call(acceptingPort, "/ai/tasks", "POST", body("execution-after-wait"));
             var startingRead = call(acceptingPort, "/ai/tasks", "POST", body("deadline-includes-initial-read").replace("select 1", "controlled-start-read"));
             Files.createFile(output.resolve("start-read-enabled"));
-            Thread.sleep(3100);
+            Thread.sleep(10100);
             var queued = call(acceptingPort, "/ai/tasks", "POST", body("queued-after-restart"));
             check("QUEUED".equals(queued.path("status").asText()), "unstarted task durably queued"); accepting.destroyForcibly().waitFor();
             var first = node("first", true); var second = node("second", true); int a = port("first"), b = port("second");
@@ -767,14 +767,14 @@ public final class TaskClusterRegression {
             check("CANCELLED".equals(revokedResult.path("status").asText()) && !sends.containsKey("resource-revoked-before-start"),
                     "resource permission is rechecked before claimed queued work can execute");
             var budgetResult = await(a, "/ai/tasks/" + budgetTask.path("taskId").asText(), "COMPLETED");
-            check(budgetResult.path("finishedAt").asLong() - budgetResult.path("createdAt").asLong() > 5000
-                    && budgetResult.path("finishedAt").asLong() - budgetResult.path("startedAt").asLong() < 5000,
-                    "execution has its own fixed five-second budget beginning after queue wait");
+            check(budgetResult.path("finishedAt").asLong() - budgetResult.path("createdAt").asLong() > 10000
+                    && budgetResult.path("finishedAt").asLong() - budgetResult.path("startedAt").asLong() < 10000,
+                    "execution has its own fixed ten-second budget beginning after queue wait");
             var readDeadline = await(b, "/ai/tasks/" + startingRead.path("taskId").asText(), "FAILED");
-            check("timeout".equals(readDeadline.path("errorCode").asText()) && !sends.containsKey("deadline-includes-initial-read"),
+            check("execution_timeout".equals(readDeadline.path("errorCode").asText()) && !sends.containsKey("deadline-includes-initial-read"),
                     "initial authorized data read counts toward the execution deadline fixed when RUNNING starts");
             var restorePolicy = (com.fasterxml.jackson.databind.node.ObjectNode) call(a, "/ai/settings", "GET", "");
-            restorePolicy.put("expectedVersion", restorePolicy.path("rowVersion").asLong()); restorePolicy.put("requestTimeoutSeconds", 60);
+            restorePolicy.put("expectedVersion", restorePolicy.path("rowVersion").asLong()); restorePolicy.put("backgroundTimeoutSeconds", 60);
             call(a, "/ai/settings", "POST", TaskNode.JSON.writeValueAsString(restorePolicy));
             // Simultaneous retry of one submission at different real HTTP backends yields one task and one model send.
             var pool = Executors.newFixedThreadPool(2);

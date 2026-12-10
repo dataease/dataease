@@ -72,7 +72,7 @@ public final class RuntimeRegression {
             public TaskIdentity taskIdentity(String id){return new TaskIdentity(1L,null,"v1");}
         };
         AiTransport transport = new AiTransport(new AiOutboundPolicy(),admission,new ObjectMapper()) {
-            @Override public ChatResponse call(AiConfigurationManage.Connection c,CoreAiSetting s,Prompt p,boolean background,long deadline,Runnable recheck){
+            @Override public ChatResponse callModel(AiConfigurationManage.Connection c,CoreAiSetting s,Prompt p,boolean background,long deadline,Runnable recheck, io.dataease.ai.audit.AiAuditManage.ModelCapture capture, io.dataease.ai.engine.runtime.AiRecovery recovery){
                 recheck.run();calls.incrementAndGet();
                 if(!"general-chat".equals(p.getOptions().getModel()))throw new AssertionError("resolved model");
                 if (revokeOnResponse.get()) allowed.set(false);

@@ -16,10 +16,15 @@ public final class AiRecovery {
     public AiModelUsage usage() { return usage; }
     private int stepLimit, attemptLimit, delay;
     private boolean frozen;
-    private int retries, corrections;
+    private int retries, retriesReserved, corrections;
     private io.dataease.api.ai.runtime.AiExecutionLink link;
-    public synchronized void link(io.dataease.api.ai.runtime.AiExecutionLink link) {
-        if (usage.modelRequests() != 0 || this.link != null) throw AiErrors.error("conflict"); this.link = java.util.Objects.requireNonNull(link);
+    public void link(io.dataease.api.ai.runtime.AiExecutionLink link) {
+        synchronized (usage) {
+            synchronized (this) {
+                if (usage.modelRequests() != 0 || this.link != null) throw AiErrors.error("conflict");
+                this.link = java.util.Objects.requireNonNull(link);
+            }
+        }
     }
     public synchronized io.dataease.api.ai.runtime.AiExecutionLink link() { return link; }
     public io.dataease.api.ai.config.AiConfigDtos.Recovery policy() { return new io.dataease.api.ai.config.AiConfigDtos.Recovery(stepLimit, attemptLimit, delay); }
@@ -53,21 +58,28 @@ public final class AiRecovery {
         corrections++; publish(progress.stepId(), progress.stepKind(), "model_correction"); return true;
     }
     public <T> T execute(String kind, long deadline, Runnable guard, BooleanSupplier delivered, Supplier<T> work) {
+        return attempts(kind, deadline, guard, delivered, dispatch -> { dispatch.run(); return work.get(); });
+    }
+    <T> T model(long deadline, Runnable guard, BooleanSupplier delivered, java.util.function.Function<AiModelUsage.Request, T> work) {
+        return attempts("MODEL", deadline, guard, delivered, dispatch -> work.apply(usage.new Request(dispatch)));
+    }
+    private <T> T attempts(String kind, long deadline, Runnable guard, BooleanSupplier delivered, java.util.function.Function<Runnable, T> work) {
+        Runnable dispatch = () -> {};
         String step = UUID.randomUUID().toString(); int retry = 0;
         publish(step, kind, null);
         while (true) {
             guard.run();
             try {
-                return work.get();
+                return work.apply(dispatch);
             }
             catch (RuntimeException failure) {
                 String code = failure instanceof AiErrors.Failure known ? known.safeCode() : AiTransport.connectionFailure(failure);
                 synchronized (this) {
-                    if (delivered.getAsBoolean() || !Set.of("connection_failed", "provider_rate_limit", "provider_unavailable").contains(code)
-                            || retry >= stepLimit || retries >= attemptLimit || System.currentTimeMillis() >= deadline) throw failure;
-                    if ("MODEL".equals(kind)) usage.requireRemaining();
-                    retry++; retries++; publish(step, kind, code);
+                    if (delivered.getAsBoolean() || !Set.of("model_idle_timeout", "connection_failed", "provider_rate_limit", "provider_unavailable").contains(code)
+                            || retry >= stepLimit || retriesReserved >= attemptLimit || System.currentTimeMillis() >= deadline) throw failure;
+                    retry++; retriesReserved++;
                 }
+                if ("MODEL".equals(kind)) usage.requireRemaining();
                 long vendor = failure instanceof AiErrors.Failure known ? known.retryAfterMillis() : 0;
                 long wait = Math.max(vendor, Math.min(30000L, (long) delay << Math.min(retry - 1, 4)) + ThreadLocalRandom.current().nextLong(101));
                 long until = Math.min(deadline, System.currentTimeMillis() + wait);
@@ -76,6 +88,11 @@ public final class AiRecovery {
                     try { Thread.sleep(Math.min(50, Math.max(1, until - System.currentTimeMillis()))); }
                     catch (InterruptedException stopped) { Thread.currentThread().interrupt(); throw AiErrors.error("cancelled"); }
                 }
+                guard.run();
+                if (System.currentTimeMillis() >= deadline) throw AiErrors.error("execution_timeout");
+                dispatch = () -> {
+                    synchronized (this) { retries++; publish(step, kind, code); }
+                };
             }
         }
     }
