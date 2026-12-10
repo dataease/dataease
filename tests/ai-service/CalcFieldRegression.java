@@ -334,6 +334,9 @@ final class CalcFieldRegression {
     }
 
     String respond(String mode, int step) throws Exception {
+        if ("calc-escaped-key".equals(mode))
+            return call("escaped", "propose_calc_field", JSON.writeValueAsString(Map.of("expression", "[Price]",
+                    "name", "synthetic-key", "groupType", "q", "deType", "3")).replace("-", "\\u002d"));
         if ("calc-explain".equals(mode))
             return frame(Map.of("content", "The draft converts cents to yuan. An example with rounding is `ROUND([Price] / 100, 2)`."), "stop");
         if ("calc-outage".equals(mode) && step > 1)
@@ -575,6 +578,14 @@ final class CalcFieldRegression {
             connector = "mysql";
             ordersPlugin.setAiSqlBaseDialect("calcite");
         }
+        mode.set("calc-escaped-key");
+        var credentialSession = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                .content(opening)).andReturn().getResponse().getContentAsString());
+        var blocked = terminal(mvc, start(mvc, credentialSession, "Suggest a field"));
+        if (!"FAILED".equals(blocked.path("status").asText()) || blocked.toString().contains("synthetic-key")
+                || !blocked.path("suggestions").isEmpty() || !blocked.path("events").findParents("callId").isEmpty())
+            throw new AssertionError("Reject a decoded credential before publishing tool arguments or executing a proposal");
+        mvc.perform(delete("/ai/conversations/" + credentialSession.path("sessionId").asText()));
         verifyDateTimeFormats(mvc, mode, requests, opening);
         ToolConversationRegression.verifyTopicTrace(mvc, mode, requests, opening);
         verifyColumnAccess(mvc, mode, requests, opening);

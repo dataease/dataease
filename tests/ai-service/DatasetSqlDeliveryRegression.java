@@ -42,6 +42,10 @@ final class DatasetSqlDeliveryRegression {
             case "sql-delivery-echo" -> frame(Map.of("content", "Example: synthetic-"), "")
                     .replace("\"finish_reason\":\"\"", "\"finish_reason\":null")
                     + frame(Map.of("content", "key. Values"), "stop");
+            case "sql-delivery-across-requests", "sql-delivery-short" -> "user".equals(last.path("role").asText())
+                    ? frame(Map.of("content", "Example: synthetic-"), "").replace("\"finish_reason\":\"\"", "\"finish_reason\":null")
+                        + call("malformed", "get_table_fields", "{}")
+                    : frame(Map.of("content", mode.equals("sql-delivery-short") ? "s" : "key. Values"), "stop");
             case "sql-delivery-explain" -> frame(Map.of("content", messages.toString().contains("sales_count")
                     ? "sales_count counts the matching rows" : "LEFT JOIN preserves every row on the left"), "stop");
             case "sql-delivery-rejected" -> "user".equals(last.path("role").asText())
@@ -459,6 +463,17 @@ final class DatasetSqlDeliveryRegression {
             String visible = streamedText(echoed);
             if (visible.contains("synthetic-key") || !visible.endsWith("Values") || !visible.equals(echoed.at("/result/text").asText()))
                 throw new AssertionError("An echoed connection key split across frames must stay out of events and the final answer");
+
+            mode.set("sql-delivery-across-requests");
+            var continued = terminal(mvc, start(mvc, session, "Continue the example."));
+            String joined = streamedText(continued);
+            if (joined.contains("synthetic-key") || !joined.startsWith("Example: ") || !joined.endsWith("Values"))
+                throw new AssertionError("A correction without a visible step must not join credential fragments in author text");
+
+            mode.set("sql-delivery-short");
+            var shortReply = terminal(mvc, start(mvc, session, "Finish with one letter."));
+            if (!"Example: synthetic-s".equals(streamedText(shortReply)))
+                throw new AssertionError("Release an unmatched prefix and a short final answer exactly once");
 
             mode.set("sql-delivery-metadata");
             safe(terminal(mvc, start(mvc, session, "核对 AI_PROBE 的列")));

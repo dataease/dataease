@@ -290,14 +290,15 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
 
         void finish() {
             if (!pending.isEmpty()) output.accept(pending);
+            pending = "";
         }
 
-        AiToolProtocol.Step finish(AiToolProtocol.Step step) {
-            finish();
+        AiToolProtocol.Step finish(AiToolProtocol.Step step, String carried) {
+            if (step.calls().isEmpty()) finish();
             for (var call : step.calls()) {
                 if (call.id().contains(key) || call.arguments().contains(key)) throw AiErrors.error("response_invalid");
             }
-            return new AiToolProtocol.Step(redact(step.text()), step.calls());
+            return new AiToolProtocol.Step(redact(step.calls().isEmpty() ? carried + step.text() : step.text()), step.calls());
         }
     }
 
@@ -383,6 +384,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         private final AiRecovery recovery;
         private final String modelIdentifier;
         private AiTransport.ToolStream active;
+        private ConversationText authorText;
         private AiConfigurationManage.Connection connection;
         private volatile boolean closed;
         private ToolStreaming(Context context, CoreAiSetting settings, CoreAiModel model, int maxCallsPerReply, int maxModelRequests) {
@@ -404,6 +406,16 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         public ModelSnapshot model() { return new ModelSnapshot(modelId, configRevision, credentialRevision, modelIdentifier); }
         public void verifyDelivery() { verify(false); }
         public void verifyStep() { verify(true); }
+        // Invalid arguments can trigger another model request without a visible boundary.
+        // Flush a possible key prefix only when the author actually sees a tool or the answer ends.
+        public void beforeVisibleTool() {
+            authorText.finish();
+        }
+        public synchronized void checkArguments(Map<String, String> arguments) {
+            if (closed) throw AiErrors.error("cancelled");
+            if (arguments.values().stream().anyMatch(value -> value.contains(connection.key())))
+                throw AiErrors.error("response_invalid");
+        }
         public void result(String result) { budget.result(result); }
         public void send(AiToolProtocol.Input input, Runnable progress, java.util.function.Consumer<String> delta,
                                       java.util.function.Consumer<AiToolProtocol.Step> completed, java.util.function.Consumer<Throwable> failed) {
@@ -428,16 +440,18 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             synchronized (this) {
                 if (closed) throw AiErrors.error("cancelled"); progress.run();
                 active = transport.toolStream();
-                var text = new ConversationText(connection.key(), delta);
+                if (authorText == null) authorText = new ConversationText(connection.key(), delta);
+                var text = authorText;
+                String carried = text.pending;
                 active.start(connection, settings, payload, context.deadline(), allocation, budget, recheck, progress,
                         context.background() ? delta : text::append,
-                        context.background() ? completed : step -> completed.accept(text.finish(step)), failed, recovery);
+                        context.background() ? completed : step -> completed.accept(text.finish(step, carried)), failed, recovery);
             }
         }
         public synchronized void close() {
             closed = true;
             if (active != null) active.close();
-            active = null; connection = null;
+            active = null; connection = null; authorText = null;
             if (!context.background()) { context.close(); finishAudit("CANCELLED"); }
         }
     }
