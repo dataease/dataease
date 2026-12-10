@@ -70,6 +70,8 @@ final class DatasetSqlPreviewRegression {
         var last = messages.get(messages.size() - 1);
         String role = last.path("role").asText();
         String turn = last.path("tool_call_id").asText();
+        if ("user".equals(role) && last.path("content").asText().equals("Check this preview"))
+            return frame(Map.of("content", "Checking"), "length");
         if ("user".equals(role) && !last.path("content").asText().contains(REPAIR))
             return frame(Map.of("content", "The preview alone does not establish the cause."), "stop");
         if ("user".equals(role)) return frame(Map.of("content", CHECK, "tool_calls", List.of(
@@ -118,6 +120,23 @@ final class DatasetSqlPreviewRegression {
             calculated.connector = "pg";
             var postgres = run(previews, POSTGRES_DRAFT, 8, false);
             answer(mvc, postgres, POSTGRES_DRAFT, "UNKNOWN_COLUMN", sent, true);
+            var original = open(mvc, postgres, POSTGRES_DRAFT);
+            var interrupted = terminal(mvc, start(mvc, original, "Check this preview"));
+            if (!"FAILED".equals(interrupted.path("status").asText())) throw new AssertionError("Expected interruption");
+            var edited = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                    .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11",
+                            "editorId", "preview-diagnostics", "sql", FIXED, "previousSessionId", original.path("sessionId").asText()))))
+                    .andReturn().getResponse().getContentAsString());
+            sent.clear();
+            terminal(mvc, start(mvc, edited, "What failed in that earlier preview?"));
+            var messages = sent.getFirst().path("messages");
+            var prior = JSON.readTree(messages.get(2).path("content").asText());
+            if (!POSTGRES_DRAFT.equals(prior.path("sqlBasis").asText()) || !"UNKNOWN_COLUMN".equals(prior.at("/manualPreview/outcome").asText())
+                    || prior.at("/manualPreview/revision").asInt() != 8 || messages.get(0).toString().contains("UNKNOWN_COLUMN")
+                    || List.of(SECRET, ROW, PARAMETERS, postgres.get("evidence").toString()).stream().anyMatch(messages.toString()::contains))
+                throw new AssertionError("The prior failure, SQL and revision belong to the interrupted answer only");
+            mvc.perform(delete("/ai/conversations/" + edited.path("sessionId").asText()));
+            mvc.perform(delete("/ai/conversations/" + original.path("sessionId").asText()));
             answer(mvc, run(previews, FIXED, 9, true), FIXED, "SUCCESS", sent, false);
             for (String sql : List.of("SELECT broken FROM AI_PROBE", "SELECT invalid_parameters FROM AI_PROBE"))
                 answer(mvc, run(previews, sql, 10, false), sql, "FAILED", sent, false);
