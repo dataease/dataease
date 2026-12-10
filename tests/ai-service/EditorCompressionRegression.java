@@ -24,7 +24,7 @@ final class EditorCompressionRegression {
         if ("按已付款订单生成建议".equals(question)) {
             String lastCall = last.path("tool_call_id").asText();
             if (lastCall.isEmpty()) return calc
-                    ? call("old-validation", "propose_calc_field", JSON.writeValueAsString(Map.of("expression", FORMULA, "name", "双倍价格", "groupType", "q", "deType", "3")))
+                    ? call("old-validation", "propose_calc_field", JSON.writeValueAsString(Map.of("expression", FORMULA, "name", "双倍价格", "groupType", "q", "deType", "3", "followUp", true)))
                     : call("old-schema", "get_table_fields", "{\"table\":\"AI_PROBE\"}");
             if (lastCall.equals("old-schema")) return call("old-sql", "propose_sql", JSON.writeValueAsString(Map.of("sql", SQL)));
             reply = "已生成建议";

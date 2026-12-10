@@ -1249,36 +1249,28 @@ public class AiConversationManage implements AiToolConversationFeature {
                 requests = prepareCalls(run, stream, scene, step.calls(), formulaBatch);
             }
             var results = new HashMap<String, String>();
-            boolean clarification = false;
-            boolean finish = false;
+            boolean deferAlternatives = false;
             for (var request : requests) {
                 // The first call was authorized at receipt. Recheck before even exposing the next tool's STARTED event.
                 if (!results.isEmpty())
                     authorized(run.state, () -> { check(run.state); stream.verifyStep(); return null; });
                 String result = request.feedback();
-                if (clarification) result = AiToolProtocol.result(Map.of("status", "DEFERRED"));
+                if (deferAlternatives) result = AiToolProtocol.result(Map.of("status", "DEFERRED"));
                 if (result == null) {
-                    var outcome = executeTool(run, stream, scene, request, formulaBatch);
-                    // Reselecting a retained failure has no new invocation or transcript entry.
-                    if (outcome == null) { complete(run, AnswerSource.TOOL_RESULT, ""); return; }
-                    result = outcome.modelResult();
-                    finish |= outcome.terminal();
-                    if (formulaBatch && !AiToolProtocol.invalidResult(result)) {
-                        // Stop on a dataset preview error shared by the remaining candidates.
-                        if (scene.retainToolFailure(request.call().name(), result)) { complete(run, AnswerSource.TOOL_RESULT, ""); return; }
-                        synchronized (run.state) {
-                            progress(run);
-                            var target = run.state.view;
-                            var candidate = scene.result(run.state.context, "", List.of(run.resultTools.getLast()), target.editorId(), target.draftVersion());
-                            if (scene.applicable(candidate)) { complete(run, AnswerSource.TOOL_RESULT, ""); return; }
-                        }
-                        // Return the choices to the model, pairing every remaining, unexecuted call with a deferral.
-                        clarification = true;
-                    }
+                    result = executeTool(run, stream, scene, request, formulaBatch);
+                    if (result == null) { complete(run, AnswerSource.TOOL_RESULT, ""); return; }
+                    // Only an invalid formula warrants trying another alternative in this batch.
+                    // A continuation needs a paired result even for calls that did not run.
+                    deferAlternatives = formulaBatch && !AiToolProtocol.invalidResult(result);
                 } else {
                     stream.result(result);
                 }
                 results.put(request.call().id(), result);
+            }
+            // When all alternatives failed validation, asking for another batch costs one correction round.
+            if (formulaBatch && !deferAlternatives && !stream.recovery().correct(requests.getLast().canonical())) {
+                complete(run, AnswerSource.TOOL_RESULT, "");
+                return;
             }
             synchronized (run.state) {
                 progress(run);
@@ -1286,7 +1278,6 @@ public class AiConversationManage implements AiToolConversationFeature {
                 for (var call : step.calls())
                     run.transcript.add(AiToolProtocol.Message.result(call, results.get(call.id())));
             }
-            if (finish || formulaBatch && !clarification) { complete(run, AnswerSource.TOOL_RESULT, ""); return; }
             // The previous response/permit is already closed. Enqueue the next step, without waiting on this worker.
             var input = new AiToolProtocol.Input(run.transcript, run.task.input.tools());
             stream.send(input, () -> progress(run), text -> append(run, text), next -> toolStep(run, next), failure -> fail(run, failure));
@@ -1337,9 +1328,8 @@ public class AiConversationManage implements AiToolConversationFeature {
         return prepared;
     }
 
-    private record CompletedCall(String modelResult, boolean terminal) {}
-
-    private CompletedCall executeTool(Run run, AiRuntimeManage.ToolStreaming stream, AiConversationScene scene, PreparedCall request, boolean formulaBatch) {
+    /** Return feedback for the next model request, or null when the tool outcome completes the answer. */
+    private String executeTool(Run run, AiRuntimeManage.ToolStreaming stream, AiConversationScene scene, PreparedCall request, boolean formulaBatch) {
         var call = request.call();
         var arguments = request.arguments();
         var definition = request.definition();
@@ -1354,7 +1344,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 if (formulaBatch) {
                     String feedback = scene.modelToolResult(previous.name(), previous.result());
                     stream.result(feedback);
-                    return new CompletedCall(feedback, false);
+                    return feedback;
                 }
                 return null;
             }
@@ -1411,7 +1401,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                     if (!retained) throw AiErrors.error(scene.invalidToolResultCode(call.name(), result));
                     finish = true;
                 }
-            } else if (!formulaBatch && retained) finish = true;
+            }
         } catch (RuntimeException failure) {
             if (!recorded && (!(failure instanceof AiErrors.Failure known) || !Set.of("forbidden", "scope_changed", "conflict").contains(known.safeCode())))
                 toolEvent(run, call, "FAILED", arguments, result, failure instanceof AiErrors.Failure reason ? reason.safeCode() : "upstream_failed");
@@ -1423,8 +1413,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (!recorded) toolEvent(run, call, "SUCCEEDED", arguments, result, null);
             if (retained) run.retainedFailures.put(canonical, run.resultTools.getLast());
         }
-        finish |= recorded && !request.followUp();
-        return new CompletedCall(modelResult, finish);
+        return finish || recorded && !request.followUp() ? null : modelResult;
     }
     private void fail(Run run, Throwable failure) {
         synchronized (run.state) {
