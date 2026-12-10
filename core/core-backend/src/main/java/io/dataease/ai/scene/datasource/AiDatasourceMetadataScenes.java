@@ -277,7 +277,9 @@ public class AiDatasourceMetadataScenes {
                         + ", errorCode=" + AiErrors.code(failure), failure);
                 execution.check();
                 summary = execution.write(() -> new Summary(previous.written(), previous.skipped(), previous.failed() + 1, AiErrors.code(failure), io.dataease.ai.support.AiFailureTrace.format(failure)));
-                if (summary.failed() == selectedTables.size()) throw failure;
+                // A model send refused by the attempt's limit or deadline ends the run, including later tables.
+                if (Set.of("step_limit", "model_idle_timeout", "execution_timeout").contains(summary.errorCode())
+                        || summary.failed() == selectedTables.size()) throw failure;
             }
         }
     }

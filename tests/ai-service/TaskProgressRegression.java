@@ -198,6 +198,18 @@ public final class TaskProgressRegression {
 
         verifyTaskRetryAudit(port, provider);
         verifyHistoricalAudit(port, jdbc, taskId);
+
+        provider.invalidSemantics(Set.of());
+        jdbc.update("update core_ai_setting set max_model_requests=1 where id=1");
+        String limited = request(port, semantics, "POST", tables).path("id").asText();
+        var stopped = metadataResult(port, semantics, limited);
+        var row = request(port, "/ai/audit/lookup?number=" + limited, "GET", null).path(0);
+        var summary = request(port, "/ai/audit/" + row.path("executionId").asText() + "/summary", "GET", null);
+        if (!"PARTIAL".equals(stopped.path("status").asText()) || stopped.path("failed").asInt(-1) != 1
+                || !"step_limit".equals(stopped.path("errorCode").asText()) || !"FAILED".equals(row.path("status").asText())
+                || !"step_limit".equals(summary.path("failureCode").asText()) || summary.at("/tokenUsage/modelRequests").asInt(-1) != 1)
+            throw new AssertionError("a second table needing a send must end the attempt with the real request limit: " + stopped + " " + row + " " + summary);
+        System.out.println("PASS metadata table continuation stops the whole attempt at the shared request limit and retains the real model exchange");
     }
     private static void verifyMetadataExchanges(int port, JsonNode execution, List<String> tables, List<String> models,
                                                 List<Long> revisions, Set<String> invalidTables) throws Exception {
