@@ -33,7 +33,7 @@ final class DatasetSqlPreviewRegression {
     private static final String ORACLE_DRAFT = "SELECT ID FROM AI_PROBE";
     private static final String POSTGRES_DRAFT = "SELECT Typo AS \"ID\" FROM \"AI_PROBE\"";
     private static final String FIXED = "SELECT \"ID\" FROM \"AI_PROBE\"";
-    private static final String EARLY = "SELECT \"ID\" FROM \"AI_PROBE\" WHERE 1 = 1";
+    private static final String REPAIR = "为什么报错，帮我改一下";
     private static final String CHECK = "I will check the SQL from the selected preview.";
     private static final String SECRET = "driver-secret-value";
     private static final String ROW = "preview-secret-row";
@@ -70,12 +70,16 @@ final class DatasetSqlPreviewRegression {
         var last = messages.get(messages.size() - 1);
         String role = last.path("role").asText();
         String turn = last.path("tool_call_id").asText();
+        if ("user".equals(role) && !last.path("content").asText().contains(REPAIR))
+            return frame(Map.of("content", "The preview alone does not establish the cause."), "stop");
         if ("user".equals(role)) return frame(Map.of("content", CHECK, "tool_calls", List.of(
                 Map.of("id", "early", "type", "function", "index", 0,
-                        "function", Map.of("name", "propose_sql", "arguments", JSON.writeValueAsString(Map.of("sql", EARLY)))))), "tool_calls");
-        if ("early".equals(turn) && messages.get(0).path("content").asText().matches("(?s).*\"outcome\":\"UNKNOWN_(TABLE|COLUMN)\".*"))
+                        "function", Map.of("name", "propose_sql", "arguments", JSON.writeValueAsString(Map.of("sql", FIXED)))))), "tool_calls");
+        var feedback = JSON.readTree(last.path("content").asText());
+        if ("early".equals(turn) && "table_unchecked".equals(feedback.path("code").asText()))
             return call("read", "get_table_fields", "{\"table\":\"AI_PROBE\"}");
-        if ("read".equals(turn)) return call("checked", "propose_sql", JSON.writeValueAsString(Map.of("sql", FIXED)));
+        if ("read".equals(turn) && feedback.path("fields").findValuesAsText("name").contains("ID"))
+            return call("checked", "propose_sql", JSON.writeValueAsString(Map.of("sql", FIXED)));
         return frame(Map.of("content", "The available preview information does not confirm a repair."), "stop");
     }
 
@@ -120,12 +124,15 @@ final class DatasetSqlPreviewRegression {
 
             var altered = new LinkedHashMap<>(postgres);
             altered.put("outcome", "UNKNOWN_TABLE");
-            altered.put("evidence", altered.get("evidence") + "tampered");
+            altered.remove("evidence");
+            answer(mvc, altered, POSTGRES_DRAFT, "UNVERIFIED", sent, false);
+            altered.put("evidence", postgres.get("evidence") + "tampered");
             answer(mvc, altered, POSTGRES_DRAFT, "UNVERIFIED", sent, false);
             var expired = new LinkedHashMap<>(postgres);
             var claims = keys.verify(postgres.get("evidence").toString(), "dataset-sql-preview");
             expired.put("evidence", keys.sign("dataset-sql-preview", claims, -1));
-            answer(mvc, expired, POSTGRES_DRAFT, "UNVERIFIED", sent, false);
+            // The expired run proves nothing. The draft and freshly authorized fields can still support a suggestion.
+            answer(mvc, expired, POSTGRES_DRAFT, "UNVERIFIED", sent, true);
 
             var differentRun = new LinkedHashMap<>(postgres);
             differentRun.put("runId", UUID.randomUUID().toString());
@@ -159,7 +166,7 @@ final class DatasetSqlPreviewRegression {
             mode.set("general");
             sent.clear();
         }
-        System.out.println("PASS trusted formal preview evidence, Oracle and PostgreSQL classification, verified repair and manual rerun, unknown and forged facts, updated source, expired proof and revoked READ");
+        System.out.println("PASS trusted formal preview evidence, Oracle and PostgreSQL classification, revalidation after authorized reads, manual rerun, pasted errors, missing and forged facts, updated source, expired proof and revoked READ");
     }
 
     private static JsonNode answer(MockMvc mvc, Map<String, Object> preview, String sql, String outcome,
@@ -168,21 +175,24 @@ final class DatasetSqlPreviewRegression {
         var session = open(mvc, preview, sql);
         var id = session.path("sessionId").asText();
         try {
-            String question = repaired ? "Why did this preview fail? Repair it using the ID field from AI_PROBE."
-                    : "Why did this preview fail?";
+            String question = repaired ? REPAIR : "我看到 unknown column，能确认这次预览的情况吗？";
             var eventPath = start(mvc, session, question, Locale.US);
             var result = terminal(mvc, eventPath);
             if (!result.path("status").asText().equals("COMPLETED") || sent.isEmpty()
                     || !sent.getFirst().at("/messages/0/content").asText().contains("\"outcome\":\"" + outcome + "\""))
                 throw new AssertionError("Expected only the server-known preview outcome " + outcome + ": " + result);
-            for (String excluded : List.of(SECRET, ROW, PARAMETERS, preview.get("evidence").toString())) {
-                if (sent.toString().contains(excluded) || result.toString().contains(excluded))
+            for (String excluded : new String[]{SECRET, ROW, PARAMETERS, (String) preview.get("evidence")}) {
+                if (excluded != null && (sent.toString().contains(excluded) || result.toString().contains(excluded)))
                     throw new AssertionError("Private preview contents reached assistant inputs or outputs");
             }
-            if (result.toString().contains("WHERE 1 = 1"))
-                throw new AssertionError("Rejected tool arguments reached the author");
+            var input = sent.getFirst().path("messages");
+            var user = input.get(input.size() - 1);
+            if (!"user".equals(user.path("role").asText()) || !user.path("content").asText().contains(question))
+                throw new AssertionError("Keep the author's own report in the question");
             if (repaired) {
-                if (!FIXED.equals(result.at("/suggestions/0/sql").asText()) || result.path("suggestions").size() != 1)
+                if (!result.path("events").findValuesAsText("outcome").containsAll(List.of("INVALID", "NOT_RUN"))
+                        || !"ID".equals(result.at("/suggestions/0/evidence/0/fields/0/name").asText())
+                        || !FIXED.equals(result.at("/suggestions/0/sql").asText()) || result.path("suggestions").size() != 1)
                     throw new AssertionError("Only the repair checked after the metadata read should be visible: " + result);
                 var application = mvc.perform(post(eventPath + "/check-application").contentType(MediaType.APPLICATION_JSON)
                         .content(JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
@@ -195,11 +205,11 @@ final class DatasetSqlPreviewRegression {
                 var kinds = audit.path("entries").findValuesAsText("kind");
                 if (!kinds.containsAll(List.of("MODEL", "TOOL")))
                     throw new AssertionError("The repair's model calls and validation must be visible to an authorized audit reader");
-            } else if (!result.path("suggestions").isEmpty()) {
-                throw new AssertionError("Unresolved preview did not justify a repair");
+            } else if (result.at("/result/text").asText().isBlank() || !result.path("suggestions").isEmpty()) {
+                throw new AssertionError("The pasted error belongs to the question and can be explained without a suggestion");
             }
             var recovered = terminal(mvc, eventPath);
-            if (!recovered.path("result").equals(result.path("result")) || recovered.toString().contains("WHERE 1 = 1"))
+            if (!recovered.path("result").equals(result.path("result")) || !recovered.path("suggestions").equals(result.path("suggestions")))
                 throw new AssertionError("Recovery must retain the same controlled diagnostic and checked repair");
             return result;
         } finally {

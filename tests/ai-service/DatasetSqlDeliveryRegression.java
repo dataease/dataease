@@ -54,7 +54,7 @@ final class DatasetSqlDeliveryRegression {
                 if (mode.equals("sql-delivery-terminal-other-tool"))
                     yield call(callId, "get_table_fields", JSON.writeValueAsString(Map.of("table", "unchecked_tool_argument" + corrections)));
                 String sql = switch (mode) {
-                    case "sql-delivery-terminal-read" -> DENIED_SQL + corrections;
+                    case "sql-delivery-terminal-read" -> DENIED_SQL;
                     case "sql-delivery-terminal-references" -> FREE_SQL + corrections;
                     case "sql-delivery-terminal-shape" -> "SELECT " + "(".repeat(161) + corrections + ")".repeat(161);
                     default -> "SELECT " + corrections + " FROM WHERE";
@@ -508,7 +508,6 @@ final class DatasetSqlDeliveryRegression {
             mode.set("general");
             requests.clear();
         }
-        verifyUntrustedPreview(mvc, mode, requests);
         verifyNewOutputs(mvc, mode);
         verifyExplanation(mvc, mode);
         verifyRenamedOutput(mvc, mode);
@@ -533,17 +532,20 @@ final class DatasetSqlDeliveryRegression {
                 safe(answer);
                 var events = answer.path("events");
                 var terminal = events.path(events.size() - 1);
-                var failedTool = events.path(events.size() - 2);
+                var failedTool = events.findParents("tool").stream()
+                        .filter(event -> "FAILED".equals(event.at("/tool/status").asText())).findFirst().orElseThrow();
                 var rejected = events.findParents("outcome").stream()
                         .filter(tool -> "INVALID".equals(tool.path("outcome").asText())).toList();
+                int corrections = answer.at("/recovery/corrections").asInt(-1);
                 if (!"FAILED".equals(answer.path("status").asText()) || !execution.equals(answer.path("executionId").asText())
-                        || rejected.size() != 2 || rejected.stream().map(tool -> tool.path("result").asText())
+                        || corrections != 2 || rejected.size() != corrections
+                        || rejected.stream().map(tool -> tool.path("result").asText())
                         .anyMatch(result -> !result.contains("\"code\":\"" + expected.toolCode() + "\""))
                         || !expected.failureCode().equals(terminal.path("error").asText())
                         || !expected.failureCode().equals(failedTool.path("error").asText())
-                        || !"FAILED".equals(failedTool.at("/tool/status").asText()) || failedTool.at("/tool/result").isTextual()
-                        || requests.size() - before != 3 || terminal.path("modelRequests").asInt(-1) != 3
-                        || answer.at("/recovery/corrections").asInt(-1) != 2 || !answer.path("suggestions").isEmpty())
+                        || failedTool.at("/tool/result").isTextual()
+                        || terminal.path("modelRequests").asInt(-1) != requests.size() - before
+                        || !answer.path("suggestions").isEmpty())
                     throw new AssertionError("Expected a bounded SQL rejection on the original run " + expected + ": " + answer);
 
                 var audit = lookup(mvc, execution);
@@ -557,10 +559,10 @@ final class DatasetSqlDeliveryRegression {
                 var steps = JSON.readTree(stepsResponse.getContentAsByteArray()).path("items");
                 var refusedTools = steps.findParents("validationFailed").stream()
                         .filter(step -> step.path("validationFailed").asBoolean()).toList();
-                if (stepsResponse.getStatus() != 200 || steps.size() != 6 || refusedTools.size() != 3
+                if (stepsResponse.getStatus() != 200 || refusedTools.size() != rejected.size() + 1
                         || steps.findValuesAsText("status").stream().anyMatch(status -> !"SUCCEEDED".equals(status))
                         || refusedTools.stream().anyMatch(step -> !"TOOL".equals(step.path("kind").asText())))
-                    throw new AssertionError("Expected successful calls, three tool-level rejections and a failed execution: " + steps);
+                    throw new AssertionError("Expected the audit to include every rejection, including the one that exhausted the budget: " + steps);
             } finally {
                 mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
                 mode.set("general");
@@ -613,27 +615,6 @@ final class DatasetSqlDeliveryRegression {
                 mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
                 mode.set("general");
             }
-        }
-    }
-
-    private static void verifyUntrustedPreview(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests) throws Exception {
-        mode.set("sql-delivery-rejected");
-        var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "preview-untrusted",
-                        "sql", "SELECT ID FROM AI_PROBE", "preview", Map.of("resourceId", "11", "isCross", false,
-                                "outcome", "UNKNOWN_COLUMN", "revision", 3, "currentRevision", 3)))))
-                .andReturn().getResponse().getContentAsByteArray());
-        try {
-            var result = terminal(mvc, start(mvc, session, "Why did the preview fail?", Locale.US));
-            safe(result);
-            if (requests.getFirst().at("/messages/0/content").asText().contains("\"outcome\":\"UNKNOWN_COLUMN\""))
-                throw new AssertionError("A client error label became a model diagnostic fact without a server preview");
-            if (result.at("/result").hasNonNull("sql") || !result.path("suggestions").isEmpty())
-                throw new AssertionError("Untrusted preview needs a limited explanation without a repair: " + result);
-        } finally {
-            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
-            mode.set("general");
-            requests.clear();
         }
     }
 

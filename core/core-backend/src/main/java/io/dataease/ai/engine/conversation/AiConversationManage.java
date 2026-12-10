@@ -1356,6 +1356,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         String modelResult;
         boolean finish = false;
         boolean retained;
+        boolean invalid;
         boolean recorded = false;
         try {
             if (definition.retrySafety() == AiToolProtocol.RetrySafety.UNKNOWN) run.replayUnsafe = true;
@@ -1390,11 +1391,10 @@ public class AiConversationManage implements AiToolConversationFeature {
             stream.result(modelResult);
             retained = scene.retainToolFailure(call.name(), result);
             // Alternatives already belong to this reply. Testing another one needs no model correction round.
-            if (!formulaBatch && AiToolProtocol.invalidResult(result)) {
-                if (!stream.recovery().correct(canonical)) {
-                    if (!retained) throw AiErrors.error(scene.invalidToolResultCode(call.name(), result));
-                    finish = true;
-                }
+            invalid = !formulaBatch && AiToolProtocol.invalidResult(result);
+            if (invalid && !stream.recovery().correct(canonical)) {
+                if (!retained) throw AiErrors.error(scene.invalidToolResultCode(call.name(), result));
+                finish = true;
             }
         } catch (RuntimeException failure) {
             if (!recorded && (!(failure instanceof AiErrors.Failure known) || !Set.of("forbidden", "scope_changed", "conflict").contains(known.safeCode())))
@@ -1406,6 +1406,10 @@ public class AiConversationManage implements AiToolConversationFeature {
             progress(run);
             if (!recorded) toolEvent(run, call, "SUCCEEDED", arguments, result, null);
             if (retained) run.retainedFailures.put(canonical, run.resultTools.getLast());
+            else if (invalid && definition.editorProposal() && definition.retrySafety() == AiToolProtocol.RetrySafety.READ_ONLY) {
+                // New field evidence can validate the same SQL. A fresh call ID and the usual budgets still apply.
+                run.toolRequests.remove(canonical);
+            }
         }
         return finish || recorded && !request.followUp() ? null : modelResult;
     }

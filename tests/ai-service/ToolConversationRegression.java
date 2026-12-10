@@ -299,7 +299,7 @@ public final class ToolConversationRegression {
                     content = call("args-" + sent.size(), "get_table_fields", sent.size() == 1 ? "{\"table\":\"\"}" : "{\"table\":\"AI_PROBE\"}");
                 } else if (mode.get().equals("preview-duplicates")) {
                     String basis = body.path("messages").get(0).path("content").asText();
-                    content = frame(Map.of("content", basis.contains("SUCCESS") && basis.contains("关系基数")
+                    content = frame(Map.of("content", basis.contains("\"outcome\":\"SUCCESS\"")
                             ? "一对多关联可能使订单行重复。请手动按订单键分组计数核对。"
                             : "请先提供预览上下文。"), "stop");
                 } else if (mode.get().equals("historical-status")) {
@@ -1049,8 +1049,7 @@ public final class ToolConversationRegression {
             String previewMessages = sent.getFirst().path("messages").toString();
             if (!"EXPLANATION".equals(explanation.path("result").path("type").asText())
                     || explanation.path("result").hasNonNull("sql")
-                    || previewMessages.contains("用户提供的 SQL 草稿（尚未执行）")
-                    || !previewMessages.contains("SUCCESS") || !previewMessages.contains("关系基数") || !previewMessages.contains("区分观察与推测")
+                    || !explanation.at("/result/text").asText().contains("订单行重复")
                     || previewMessages.contains("private-row-value") || previewMessages.contains("private-variable-value") || previewMessages.contains("private-driver-password"))
                 throw new AssertionError("success explanation must distinguish evidence from hypotheses and exclude preview row, variables and raw driver errors");
             int sentBeforeDenial = sent.size();

@@ -152,7 +152,7 @@ AI 生成和人工保存的表说明、字段说明都可以参与检索。助�
 单源模式使用实际执行引擎的方言，跨源模式使用 Calcite；一个 SQL 节点始终绑定一个选中数据源。
 跨库关联由作者在数据集画布上配置。
 
-编辑器将可用系统变量的显示名提供给助手，应用 SQL 后仍通过原参数设置配置类型和默认值。正式编辑器手动运行时，服务端签发一份 10 分钟内有效的预览凭据，绑定运行标识、数据源版本、执行模式、展开前的 SQL、草稿版本、参数摘要和作者身份。追问时复查运行依据和数据源读取权限，只向模型提供经过确认的结果分类。原始驱动异常、预览明细和参数实值留在手动预览流程。证据无效、缺失或原因无法确认时，助手会说明缺少的依据。作者可以在原预览数据源内确认相关表列。有依据的修正仍通过只读、方言和表列引用核对，应用后由作者手动重跑。
+编辑器将可用系统变量的显示名提供给助手，应用 SQL 后仍通过原参数设置配置类型和默认值。正式编辑器手动运行时，服务端签发一份 10 分钟内有效的预览凭据，绑定运行标识、数据源版本、执行模式、展开前的 SQL、草稿版本、参数摘要和作者身份。追问时复查运行依据和数据源读取权限，只向模型提供经过确认的结果分类。原始驱动异常、预览明细和参数实值留在手动预览流程。作者粘贴的报错只作为线索。凭据缺失、过期或不匹配时，预览标为 `UNVERIFIED`，不能据此判断执行结果。助手仍可在这次预览的原目标内，依据所选 SQL 和本轮获准读取的资料独立查证。解释时区分已确认的事实、可能原因和待核对条件。
 
 正式抽屉的浏览器回归入口为 `npm --prefix tests/browser test -- --config=playwright.dataset-sql-assistant.config.cjs`。用例从数据集编辑界面打开真实抽屉，使用合成 API 响应。后端会话与工具行为通过 `tests/ai-service/run.py --recovery-tools` 的受控模型 HTTP 链路验证，依赖准备见下方 AI 服务验证说明。
 
@@ -173,8 +173,10 @@ flowchart TD
     Propose --> Ready{"支持生成建议？"}
     Ready -->|否| Unsupported["返回 UNSUPPORTED_DIALECT"]
     Ready -->|是| ReadOnly{"通过只读、方言和表列引用核对？"}
-    ReadOnly -->|否| Invalid["返回 INVALID，按原因修正或等待作者确认"]
-    Invalid --> Propose
+    ReadOnly -->|否| Invalid["返回 INVALID 和可披露的原因"]
+    Invalid -->|补查| Check
+    Invalid -->|解释或追问| Explain
+    Invalid -->|重新提交| Propose
     ReadOnly -->|是| Suggest["返回 NOT_RUN<br/>展示 SQL 建议和已核对的表列依据"]
     Suggest -->|继续修改建议| Ask
     Suggest -->|作者点击应用| Apply["如需覆盖草稿或跨数据源复制，先请作者确认"]
@@ -216,7 +218,7 @@ sequenceDiagram
             C->>M: 返回方言限制
         else 未通过只读、方言或表列引用核对
             S-->>C: INVALID
-            C->>M: 返回原因，模型可修改后重新提交
+            C->>M: 在纠正预算内反馈原因，模型可解释、追问、补查或重提
         else 通过本轮核对
             S-->>C: NOT_RUN，附已核对的表、字段和可提取的 JOIN 引用
             C-->>E: 立即展示已核对的建议及其依据
@@ -250,6 +252,8 @@ sequenceDiagram
 新增内置方言或插件专题时，开发验收分别核对检索命中、参照专题后的实库结果，以及真实模型面对自然提问时的查阅行为。[助手方言专题验收](../development/validation.md#助手方言专题验收)
 
 图中的 `propose_sql` 属于正式编辑器的 `dataset-sql` 场景。助手默认显式列出任务所需的字段。服务端核对查询中实际引用的物理表列，包括投影、筛选、关联和分组中的引用。出现未核对、无法解析或有歧义的引用时返回 `INVALID`。`NOT_RUN` 表示建议通过单条只读、方言兼容性和表列引用的静态检查，可以应用到草稿。作者点击「运行」时才会执行预览。通用 `sql` 场景注册了另一个同名工具，使用静态校验器的 `PASS` 作为可应用条件。[建议核对](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlProposal.java) · [依据提取](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlEvidence.java) · [通用 SQL 工具定义](../../core/core-backend/src/main/java/io/dataease/ai/tool/sql/AiSqlTools.java)
+
+例如，模型提交的 SQL 引用了本轮尚未核对的表，工具会拒绝该建议。补读字段后，模型可用新的调用编号原样重提 SQL。服务端按本轮证据重新校验，只有通过的建议才可应用。模型纠正受已有次数、请求预算和期限约束，与连接等技术故障的重试分别计数。已保留的公式失败结果和可能有副作用的调用沿用原有重复调用限制。
 
 ## 数据集计算字段助手
 

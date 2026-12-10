@@ -31,7 +31,7 @@ final class DatasetSqlAuthorOutput {
     private static final Set<String> GUIDANCE = Set.of("projection", "aggregate", "join", "monthly", "parameters");
     private static final Set<String> REJECTION_REASONS = Set.of(
             "read_query", "parse", "native_syntax", "unsupported_shape", "identifier", "namespace", "table_unchecked", "column_unchecked",
-            "ambiguous", "wildcard_scope", "preview_unconfirmed");
+            "ambiguous", "wildcard_scope");
 
     private DatasetSqlAuthorOutput() { }
 
