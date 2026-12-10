@@ -903,9 +903,13 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
             : tr(formula.reason || 'unknown_failure')
       }
     }
-    const options = page.result.type === 'EXPLANATION' && clarification(page.result.text)
-    turn.answer = options ? options.question : page.result.text
-    if (options) turn.choices = options.choices
+    // Older results can supply the final paragraph without TEXT events.
+    turn.answer ||= page.result.text
+    const options = page.result.type === 'EXPLANATION' && clarification(turn.answer)
+    if (options) {
+      turn.answer = options.question
+      turn.choices = options.choices
+    }
   }
   if (page.status === 'CANCELLED') {
     turn.issue = {
@@ -1657,6 +1661,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           </details>
           <AssistantProcess
             :process="turn.process"
+            :readonly="turn.archived"
             :elapsed="turn.metering && elapsedLabel(turn.metering.elapsedMillis)"
             :status="turn.status"
             :session-id="turn.session?.sessionId"
@@ -1669,13 +1674,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
             :tables="singleSqlSuggestion(turn)?.evidence"
           />
         </div>
-        <AssistantAnswer
-          v-if="turn.answer"
-          :text="turn.answer"
-          :suggestions="turnSuggestions(turn).map(result => suggestionText(result) ?? '')"
-          :formula-suggestion="!!calcFieldDraft"
-          :readonly="turn.archived"
-        />
+        <AssistantAnswer v-if="turn.answer" :text="turn.answer" :readonly="turn.archived" />
         <div v-if="turn.choices" class="clarification-choices">
           <el-button
             v-for="(choice, i) in turn.choices"
