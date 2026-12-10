@@ -22,7 +22,7 @@ public interface CoreDatasourceFieldSemanticRepository extends JpaRepository<Cor
                             or length(trim(coalesce(f.businessName, ''))) > 0
                             or length(trim(coalesce(f.description, ''))) > 0
                             or length(trim(coalesce(f.aliases, ''))) > 0
-                            or (f.valueReferences is not null and f.valueReferences <> '' and f.valueReferences <> '[]')
+                            or (length(f.valueReferences) > 0 and f.valueReferences <> '[]')
                        then 1 else 0 end) as confirmedFieldCount
             from CoreDatasourceFieldSemantic f
             where f.tableSemantic.datasource.id = :datasourceId
