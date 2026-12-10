@@ -245,7 +245,10 @@ public final class DatasetSqlPhysicalRegression {
         source.set("mysql");
         var ticks = scene.beginTurn(scene.resolve("11", ""), "Show Label`Text in Order`Headers");
         call(ticks, "get_table_fields", "table", "Order`Headers");
-        assertStatus(ticks, "propose_sql", "sql", "SELECT `Label``Text` FROM `Sales`.`Order``Headers`", "NOT_RUN");
+        var missing = json.readTree(call(ticks, "propose_sql", "sql", "SELECT `Label``Text` FROM `Order``Headers`"));
+        if (!"namespace".equals(missing.path("code").asText())) throw new AssertionError(missing);
+        String reference = missing.path("expectedTableReference").asText();
+        assertStatus(ticks, "propose_sql", "sql", "SELECT `Label``Text` FROM " + reference, "NOT_RUN");
         assertStatus(ticks, "propose_sql", "sql", "SELECT `Label``Text` FROM `Sales`.`Order``Headers` LIMIT 10 OFFSET 1", "NOT_RUN");
         var ambiguous = scene.beginTurn(scene.resolve("11", ""), "Show History");
         ambiguous.execute("get_named_table_fields", Map.of("table", "History", "fields", "NetAmount"), () -> {}, Long.MAX_VALUE);
@@ -256,7 +259,9 @@ public final class DatasetSqlPhysicalRegression {
         var calcite = scene.beginTurn(cross, "Show NetAmount in Orders");
         call(calcite, "get_table_fields", "table", "Orders");
         assertStatus(calcite, "propose_sql", "sql", "SELECT `NetAmount` FROM `Orders`", "NOT_RUN");
-        assertStatus(calcite, "propose_sql", "sql", "SELECT `NetAmount` FROM `Sales`.`Orders`", "namespace");
+        var qualified = json.readTree(call(calcite, "propose_sql", "sql", "SELECT `NetAmount` FROM `Sales`.`Orders`"));
+        if (!"namespace".equals(qualified.path("code").asText()) || !"`Orders`".equals(qualified.path("expectedTableReference").asText()))
+            throw new AssertionError("A cross-source correction must keep the physical name without the source schema: " + qualified);
     }
 
     private static TableField field(String name) {
