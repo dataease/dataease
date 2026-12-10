@@ -910,12 +910,13 @@ final class CalcFieldRegression {
         var lookup = historicalResult(requests);
         if (!"MISSING".equals(lookup.path("lookup").asText()) || lookup.has("evidence"))
             throw new AssertionError("New conversation exposed an earlier formula validation");
-        // The selected reply is the first retained message. Its list of choices has just been compacted.
+        // An older oversized paste can be abbreviated without losing the middle of a recent clarification.
         mode.set("calc-history");
-        http.ask(base, fresh, "UNRELATED_LONG_PASTE ".repeat(220) + "\nConfirmed: exclude service_fee.");
+        http.ask(base, fresh, "UNRELATED_LONG_PASTE ".repeat(330) + "\nConfirmed: exclude service_fee.");
         http.ask(base, fresh, "Second independent example");
         mode.set("calc-history-choices");
-        http.ask(base, fresh, "Which convention?");
+        http.ask(base, fresh, "Context ".repeat(230) + "This topic in English. Exclude refunds. "
+                + "Details ".repeat(230) + "Which convention?");
         mode.set("calc-history");
         http.ask(base, fresh, "2");
         http.ask(base, fresh, "Continue please");
@@ -923,8 +924,9 @@ final class CalcFieldRegression {
         requests.clear();
         http.ask(base, fresh, "What did I choose?");
         var boundary = requests.getFirst().path("messages");
-        if (!boundary.toString().contains("Paid orders only") || !boundary.toString().contains("exclude service_fee")
-                || boundary.toString().contains("UNRELATED_LONG_PASTE ".repeat(220)) || !boundary.toString().contains("Gross orders"))
+        if (!boundary.toString().contains("This topic in English. Exclude refunds.")
+                || !boundary.toString().contains("Paid orders only") || !boundary.toString().contains("exclude service_fee")
+                || boundary.toString().contains("UNRELATED_LONG_PASTE ".repeat(330)) || !boundary.toString().contains("Gross orders"))
             throw new AssertionError("The compacted clarification must still resolve the first retained numeric reply");
         http.ok("DELETE", base + "/" + fresh.path("sessionId").asText(), null);
         verifyStoppedFormula(http, mode, requests, opening, base);
