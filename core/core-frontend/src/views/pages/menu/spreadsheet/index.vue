@@ -74,6 +74,7 @@ import {
   setEmbeddedImportDraft,
   stageImportDraft,
   discardImportDraft,
+  startImportDraftCleanup,
   type ExcelImportDraft
 } from '@/views/menu/spreadsheet/excel-import/draft'
 import type { ImportedSheet } from '@/views/menu/spreadsheet/excel-import/protocol'
@@ -474,6 +475,9 @@ const createNewSpreadsheet = async (data?: BusiTreeNode, draft?: ExcelImportDraf
   }
   const openType = wsCache.get('open-backend') === '1' ? '_self' : '_blank'
   const importId = draft ? await stageImportDraft(draft) : undefined
+  if (draft && !importId) {
+    throw new Error(t('spreadsheet.excel_import.applyFailed'))
+  }
   const routeObj = {
     path: '/spreadsheet-editor',
     query: { opt: 'create', pid: data?.id || 0, importId }
@@ -794,6 +798,7 @@ const refreshAfterCopy = (event: MessageEvent) => {
 }
 
 onMounted(() => {
+  if (!isEmbedded.value) startImportDraftCleanup()
   window.addEventListener('message', refreshAfterCopy)
   document.addEventListener('fullscreenchange', handleFullscreenChange)
 })
