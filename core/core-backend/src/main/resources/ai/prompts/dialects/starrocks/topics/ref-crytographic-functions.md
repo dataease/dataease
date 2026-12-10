@@ -1,4 +1,4 @@
-# crytographic functions · aes_decrypt 至 to_base64
+# cryptographic functions · aes_decrypt 至 to_base64
 
 > 在 StarRocks 3.5 比较 AES 加密解密、摘要、Base64 解码为文本或二进制的结果时读。
 

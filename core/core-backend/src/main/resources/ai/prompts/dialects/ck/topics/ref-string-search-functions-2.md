@@ -28,7 +28,7 @@
 
 ### multiFuzzyMatchAnyIndex
 
-`multiFuzzyMatchAnyIndex(haystack, distance, [pattern1, pattern2, ..., patternn])`
+`multiFuzzyMatchAnyIndex(haystack, distance, [pattern1, pattern2, ..., patternN])`
 
 适用于 20.1.0 起。返回在指定编辑距离内与 haystack 中任意一个模式匹配的索引 (从 1 开始) ，否则返回 0。UInt64
 
@@ -36,7 +36,7 @@
 
 ### multiMatchAllIndices
 
-`multiMatchAllIndices(haystack, [pattern1, pattern2, ..., patternn])`
+`multiMatchAllIndices(haystack, [pattern1, pattern2, ..., patternN])`
 
 所有匹配项的索引 (从 1 开始) 组成的数组，索引顺序任意。如果未找到匹配，则返回空数组。Array(UInt64)
 
@@ -52,7 +52,7 @@
 
 ### multiMatchAnyIndex
 
-`multiMatchAnyIndex(haystack, [pattern1, pattern2, ..., patternn])`
+`multiMatchAnyIndex(haystack, [pattern1, pattern2, ..., patternN])`
 
 适用于 20.1.0 起。返回第一个匹配成功的模式的索引 (从 1 开始) ，如果未找到匹配则返回 0。UInt64
 
