@@ -31,6 +31,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.CollectionUtils;
 
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
@@ -368,13 +370,14 @@ public class EngineManage {
 
 
     public static class PgJdbcUrlParser implements JdbcUrlParser {
-        private static final Pattern PATTERN = Pattern.compile("jdbc:(?:postgresql|kingbase8|kingbase|gaussdb)://(.*):(\\d+)/(.*?)(?:\\?(.*))?$");
+        private static final Pattern PATTERN = Pattern.compile("jdbc:(?:postgresql|kingbase8|kingbase|gaussdb|gbase8c)://(.*):(\\d+)/(.*?)(?:\\?(.*))?$");
         private static final Pattern SCHEMA_PATTERN = Pattern.compile("(^|&)currentSchema=([^&]+)");
 
         @Override
         public Map<String, String> parse(String url, Environment env) {
             Matcher matcher = PATTERN.matcher(url);
             if (!matcher.find()) return null;
+            boolean gbase8c = url.startsWith("jdbc:gbase8c:");
             Map<String, String> config = new HashMap<>();
             config.put("host", matcher.group(1));
             config.put("port", matcher.group(2));
@@ -385,7 +388,12 @@ public class EngineManage {
                 if (schema.find()) {
                     String schemaValue = schema.group(2);
                     if (StringUtils.isNotEmpty(schemaValue)) {
-                        config.put("schema", schemaValue.replace("\"", ""));
+                        if (gbase8c) {
+                            String decoded = URLDecoder.decode(schemaValue, StandardCharsets.UTF_8);
+                            config.put("schema", StringUtils.unwrap(decoded, '"').replace("\"\"", "\""));
+                        } else {
+                            config.put("schema", schemaValue.replace("\"", ""));
+                        }
                     }
                 }
                 config.put("extraParams", Arrays.stream(params.split("&"))
@@ -395,15 +403,22 @@ public class EngineManage {
                 config.put("extraParams", "");
             }
             String driverClassName = env.getProperty("spring.datasource.driver-class-name");
-            if (url.startsWith("jdbc:kingbase")) {
+            String type = "pg";
+            if (gbase8c) {
+                type = "gbase8c";
+                driverClassName = JdbcUrlSecurityPolicy.trustedDriverClass(type);
+                config.putIfAbsent("schema", env.getProperty("spring.jpa.properties.hibernate.default_schema", "public"));
+            } else if (url.startsWith("jdbc:kingbase")) {
+                type = "kingbase";
                 driverClassName = StringUtils.defaultIfBlank(driverClassName, "com.kingbase8.Driver");
             } else if (url.startsWith("jdbc:gaussdb")) {
+                type = "gaussdb";
                 driverClassName = StringUtils.defaultIfBlank(driverClassName, "com.huawei.gaussdb.jdbc.Driver");
             }
             if (StringUtils.isNotEmpty(driverClassName)) {
                 config.put("driver", driverClassName);
             }
-            config.put("type", url.startsWith("jdbc:kingbase") ? "kingbase" : (url.startsWith("jdbc:gaussdb") ? "gaussdb" : "pg"));
+            config.put("type", type);
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));
             return config;
@@ -580,6 +595,8 @@ public class EngineManage {
                             parserMap.put("jdbc:kingbase://", new PgJdbcUrlParser());
                         } else if (jdbcUrl.startsWith("jdbc:gaussdb://")) {
                             parserMap.put("jdbc:gaussdb://", new PgJdbcUrlParser());
+                        } else if (jdbcUrl.startsWith("jdbc:gbase8c://")) {
+                            parserMap.put("jdbc:gbase8c://", new PgJdbcUrlParser());
                         } else if (jdbcUrl.startsWith("jdbc:sqlserver://")) {
                             parserMap.put("jdbc:sqlserver://", new SqlserverJdbcUrlParser());
                         } else if (jdbcUrl.startsWith("jdbc:dm://")) {
