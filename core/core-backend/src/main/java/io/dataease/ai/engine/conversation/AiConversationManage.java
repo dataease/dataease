@@ -1291,6 +1291,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 continue;
             }
             var arguments = parsed.values();
+            stream.checkArguments(arguments);
             String canonical = call.name() + ":" + new TreeMap<>(arguments);
             String feedback = null;
             if (formulaBatch && (definition.retrySafety() != AiToolProtocol.RetrySafety.READ_ONLY || scene.proposedContent(call.name(), arguments) == null))
@@ -1340,6 +1341,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 run.toolIds.add(call.id());
                 run.toolRequests.add(canonical);
             }
+            stream.beforeVisibleTool();
             run.toolSteps++;
         }
         toolEvent(run, call, "STARTED", arguments, null, null);
