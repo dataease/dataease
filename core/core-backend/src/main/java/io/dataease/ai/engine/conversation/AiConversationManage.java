@@ -582,7 +582,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             var scope = new AiDataScope(id, state.view.contextVersion(), AiPromptFingerprint.of(prompt), false, null);
             var engine = runtime.getObject();
             state.keepUntil = Long.MAX_VALUE;
-            try (var execution = engine.currentConversation(code(), scope)) {
+            return engine.conversation(code(), scope, execution -> {
                 var response = engine.current(execution).call(prompt);
                 // 身份和资源权限可能在模型执行时变化；交付和写入历史前再次复核。
                 authorized(state, () -> { check(state); return null; });
@@ -599,7 +599,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                     state.stepHistory.record(execution.executionId(), state.context, List.of());
                 }
                 return new Answer(id, execution.executionId(), state.view.contextVersion(), "COMPLETED", text);
-            }
+            });
         } finally { state.keepUntil = 0; state.executing.set(false); }
     }
     private Answer awaitSynchronousAnswer(Run run) {

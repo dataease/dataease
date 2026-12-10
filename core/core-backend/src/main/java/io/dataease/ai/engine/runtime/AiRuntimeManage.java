@@ -46,6 +46,12 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         boolean externalTask;
         AiAuditManage.Session capture;
         boolean closed;
+        synchronized void fail(RuntimeException failure) {
+            if (capture == null || closed) return;
+            String code = AiErrors.code(failure);
+            if ("cancelled".equals(code)) capture.end("CANCELLED");
+            else capture.end("FAILED", null, code);
+        }
         synchronized void close() {
             if (closed) return;
             closed = true;
@@ -92,8 +98,17 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
     @Override public AiExecutionContext current(String feature, AiDataScope scope) {
         return foreground(feature, scope, false);
     }
-    public AiExecutionContext currentConversation(String feature, AiDataScope scope) {
-        return foreground(feature, scope, true);
+    /** Delivery and history validation are part of the same audited synchronous turn. */
+    public <T> T conversation(String feature, AiDataScope scope, java.util.function.Function<AiExecutionContext, T> turn) {
+        var context = foreground(feature, scope, true);
+        try {
+            return turn.apply(context);
+        } catch (RuntimeException failure) {
+            context.snapshot().lifecycle.fail(failure);
+            throw failure;
+        } finally {
+            context.close();
+        }
     }
     private Context foreground(String feature, AiDataScope scope, boolean conversation) {
         Objects.requireNonNull(scope); feature(feature);
@@ -209,11 +224,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                     if (System.currentTimeMillis() >= deadline) throw AiErrors.error("execution_timeout");
                     return response;
                 } catch (RuntimeException failure) {
-                    if (capture != null) {
-                        String code = AiErrors.code(failure);
-                        if ("cancelled".equals(code)) capture.end("CANCELLED");
-                        else capture.end("FAILED", null, code);
-                    }
+                    life.fail(failure);
                     if (context.snapshot().lifecycle.ticket != null || context.snapshot().lifecycle.externalTask)
                         context.close();
                     throw failure;
@@ -289,7 +300,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         }
     }
     public Streaming stream(String feature, AiDataScope scope, Prompt input) {
-        return stream((Context) currentConversation(feature, scope), input, null);
+        return stream(foreground(feature, scope, true), input, null);
     }
     public Streaming streamTask(String feature, String taskId, AiDataScope scope, Prompt input) {
         return stream((Context) task(feature, taskId, scope), input, null);
@@ -391,7 +402,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         return streamTools(feature, scope, input, 1);
     }
     public ToolStreaming streamTools(String feature, AiDataScope scope, AiToolProtocol.Input input, int maxCallsPerReply) {
-        return streamTools((Context) currentConversation(feature, scope), input, maxCallsPerReply, null);
+        return streamTools(foreground(feature, scope, true), input, maxCallsPerReply, null);
     }
     public ToolStreaming streamTaskTools(String feature, String taskId, AiDataScope scope, AiToolProtocol.Input input) {
         return streamTools((Context) task(feature, taskId, scope), input, 1, null);
