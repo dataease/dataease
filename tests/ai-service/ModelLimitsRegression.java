@@ -190,9 +190,9 @@ public final class ModelLimitsRegression {
         var transport = new AiTransport(new AiOutboundPolicy(), admission, json);
         var connection = new AiConfigurationManage.Connection(1L, 1, "OPENAI_COMPATIBLE", "http://127.0.0.1:" + server.getAddress().getPort() + "/v1", "synthetic", "synthetic");
         try {
-            transport.call(connection, settings, defaultPrompt, false, System.currentTimeMillis() + 5000, () -> { });
+            transport.call(connection, settings, defaultPrompt, System.currentTimeMillis() + 5000, () -> { });
             check(!wire.get().has("max_tokens") && !wire.get().has("max_completion_tokens"), "native wire must omit model-default output parameter");
-            transport.call(connection, settings, explicit, false, System.currentTimeMillis() + 5000, () -> { });
+            transport.call(connection, settings, explicit, System.currentTimeMillis() + 5000, () -> { });
             check(wire.get().path("max_tokens").asInt() == 65536, "native explicit 64K reaches the provider intact");
             for (boolean tools : new boolean[]{false, true}) {
                 wireRequests.clear(); temporaryFailures.set(tools ? 1 : 0);

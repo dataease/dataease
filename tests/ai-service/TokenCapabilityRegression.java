@@ -81,7 +81,7 @@ public final class TokenCapabilityRegression {
             @Override public List<String> discover(AiConfigurationManage.Connection c, io.dataease.ai.dao.entity.CoreAiSetting s, long deadline, Runnable recheck) {
                 discoveryDeadline.set(deadline); return super.discover(c, s, deadline, recheck);
             }
-            @Override public org.springframework.ai.chat.model.ChatResponse call(AiConfigurationManage.Connection c,io.dataease.ai.dao.entity.CoreAiSetting s,Prompt p,boolean task,long deadline,Runnable recheck){deadlines.add(deadline);return super.call(c,s,p,task,deadline,recheck);}
+            @Override public org.springframework.ai.chat.model.ChatResponse call(AiConfigurationManage.Connection c,io.dataease.ai.dao.entity.CoreAiSetting s,Prompt p,long deadline,Runnable recheck){deadlines.add(deadline);return super.call(c,s,p,deadline,recheck);}
         };
         try{
             var tests=new AiModelTestManage(config,transport,access,json);String address="http://127.0.0.1:"+server.getAddress().getPort()+"/v1";

@@ -204,7 +204,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                     AiAuditManage.ModelCapture modelCapture = capture == null ? null : capture::beginModel;
                     if (audit != null && attempt != null) modelCapture = attempt.model(audit, context, snapshot, s.getRevision(),
                             feature(context.feature()).auditReference(context), s.getAuditRetentionDays(), recovery);
-                    ChatResponse response = transport.callModel(connection, s, finalPrompt, context.background(), deadline, recheck, modelCapture, recovery);
+                    ChatResponse response = transport.callModel(connection, s, finalPrompt, deadline, recheck, modelCapture, recovery);
                     caller(context); recheck.run();
                     if (System.currentTimeMillis() >= deadline) throw AiErrors.error("execution_timeout");
                     return response;
@@ -264,7 +264,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         private final ModelSnapshot model;
         private final AiRecovery recovery;
         private Streaming(Context context, Prompt prompt, AiConfigurationManage.Connection connection, CoreAiSetting settings, Runnable verify, Runnable delivery, ModelSnapshot model, Integer maxRequests) {
-            this.stream = transport.stream(context.background(), true); this.model = model;
+            this.stream = transport.stream(true); this.model = model;
             // Retain the accepted request budget throughout all technical retries.
             this.recovery = maxRequests == null ? context.snapshot().recovery() : new AiRecovery(settings, maxRequests);
             if (audit != null) recovery.audit(auditSession(context, model, settings.getRevision(), recovery, settings.getAuditRetentionDays()));
@@ -376,7 +376,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             };
             synchronized (this) {
                 if (closed) throw AiErrors.error("cancelled"); progress.run();
-                active = transport.toolStream(context.background(), true);
+                active = transport.toolStream();
                 active.start(connection, settings, payload, context.deadline(), allocation, budget, recheck, progress, delta, completed, failed, recovery);
             }
         }
