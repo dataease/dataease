@@ -35,6 +35,8 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.orm.jpa.JpaTransactionManager;
 import org.springframework.orm.jpa.SharedEntityManagerCreator;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.ai.chat.prompt.*;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import java.lang.reflect.Field;
@@ -93,6 +95,20 @@ public class Regression {
         }
         var after = manage.setting();
         check(!after.getEnabled() && change.expectedVersion().equals(after.getRowVersion()), "failed enable rolls back");
+    }
+    static void failAdmissionCommit(TransactionTemplate tx, AiAdmission admission, CoreAiSetting settings) {
+        var failure = new IllegalStateException("injected commit failure");
+        try {
+            tx.executeWithoutResult(status -> {
+                admission.enter(settings);
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override public void beforeCommit(boolean readOnly) { throw failure; }
+                });
+            });
+            throw new AssertionError("admission transaction unexpectedly committed");
+        } catch (IllegalStateException expected) {
+            if (expected != failure) throw expected;
+        }
     }
     private static void rejectsWith(String code, Runnable work) {
         try {
@@ -374,11 +390,15 @@ public class Regression {
                 var limitsNow = manage.setting();
                 var held = new java.util.ArrayList<AiAdmission.Ticket>();
                 try {
-                    for (int i = 0; i < limitsNow.getInteractiveConcurrency() + 200; i++) held.add(limiter.enter(limitsNow));
+                    failAdmissionCommit(new TransactionTemplate(manager), limiter, limitsNow);
+                    int capacity = limitsNow.getInteractiveConcurrency();
+                    for (int i = 0; i < capacity + 200; i++) held.add(limiter.enter(limitsNow));
+                    var firstWaiting = held.get(capacity);
+                    check(!firstWaiting.tryStart(), "first waiter must queue while full");
                     check(!held.getLast().tryStart(), "last allowed waiter must not start while full");
-                    rejects(() -> limiter.enter(limitsNow), "the 201st waiting attempt must fail immediately");
+                    rejectsWith("interactive_queue_full", () -> limiter.enter(limitsNow));
                     held.removeFirst().close();
-                    check(!held.getLast().tryStart() && held.getFirst().tryStart(), "a later waiter cannot take the first slot");
+                    check(!held.getLast().tryStart() && firstWaiting.tryStart(), "a later waiter cannot take the first slot");
                 } finally { held.forEach(AiAdmission.Ticket::close); }
                 System.out.println("PASS bounded foreground queue accepts 200 waiters, refuses overflow and promotes the first");
                 var components = new StaticListableBeanFactory();

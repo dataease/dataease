@@ -11,7 +11,11 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** Whole foreground attempts. All Redis keys use the same cluster hash slot. */
 @Component
@@ -23,7 +27,8 @@ public class AiAdmission {
     private static final long LEASE_MS = 15000;
     private int capacity;
     private final Map<String, Ticket> local = new LinkedHashMap<>();
-    private final Map<String, Ticket> leased = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, Ticket> leased = new ConcurrentHashMap<>();
+    private ScheduledExecutorService renewals;
     private final boolean cluster;
     private final StringRedisTemplate redis;
     private final CoreAiSettingRepository settings;
@@ -49,14 +54,24 @@ public class AiAdmission {
               redis.call('ZREM',KEYS[2],ARGV[3]); redis.call('ZREM',KEYS[3],ARGV[3]); redis.call('ZREM',KEYS[4],ARGV[3]); redis.call('ZREM',KEYS[5],ARGV[3]); return 'OK'
             end
             if op=='renew' then
-              if state=='RECOVERING' or ARGV[3]~=epoch then return 'STALE' end
-              local id=ARGV[4]; local untilTime=now+tonumber(ARGV[5])
-              local expiry=tonumber(redis.call('ZSCORE',KEYS[2],id))
-              if expiry and expiry>now then redis.call('ZADD',KEYS[2],untilTime,id); return 'OK' end
-              local waiting=tonumber(redis.call('ZSCORE',KEYS[4],id))
-              local deadline=tonumber(redis.call('ZSCORE',KEYS[5],id))
-              if not waiting or waiting<=now or not deadline or deadline<=now then return 'STALE' end
-              redis.call('ZADD',KEYS[4],math.min(deadline,untilTime),id); return 'OK'
+              local untilTime=now+tonumber(ARGV[3]); local renewed={}
+              for i=4,#ARGV-1,2 do
+                local id=ARGV[i+1]; local ok=false
+                if state~='RECOVERING' and ARGV[i]==epoch then
+                  local expiry=tonumber(redis.call('ZSCORE',KEYS[2],id))
+                  if expiry and expiry>now then
+                    redis.call('ZADD',KEYS[2],untilTime,id); ok=true
+                  else
+                    local waiting=tonumber(redis.call('ZSCORE',KEYS[4],id))
+                    local deadline=tonumber(redis.call('ZSCORE',KEYS[5],id))
+                    if waiting and waiting>now and deadline and deadline>now then
+                      redis.call('ZADD',KEYS[4],math.min(deadline,untilTime),id); ok=true
+                    end
+                  end
+                end
+                renewed[#renewed+1]=ok and '1' or '0'
+              end
+              return table.concat(renewed)
             end
             if op=='recover' then
               if state=='ACTIVE' and tonumber(redis.call('HGET',p,'revision'))~=rev then
@@ -96,12 +111,12 @@ public class AiAdmission {
             if op=='enter' then
               if cap~=tonumber(ARGV[5]) then return 'BLOCKED' end
               if free and redis.call('ZCARD',KEYS[3])==1 then
-                redis.call('ZADD',KEYS[2],now+tonumber(ARGV[6]),id); return 'RUN:'..epoch
+                redis.call('ZADD',KEYS[2],now+tonumber(ARGV[6]),id); return 'RUN:'..epoch..':'..now
               end
               if tonumber(ARGV[4])<=0 or redis.call('ZCARD',KEYS[3])-1>=tonumber(ARGV[7]) then return 'FULL' end
               redis.call('ZADD',KEYS[3],redis.call('HINCRBY',p,'sequence',1),id)
               redis.call('ZADD',KEYS[4],now+math.min(tonumber(ARGV[4]),tonumber(ARGV[6])),id)
-              redis.call('ZADD',KEYS[5],now+tonumber(ARGV[4]),id); return 'WAIT:'..epoch
+              redis.call('ZADD',KEYS[5],now+tonumber(ARGV[4]),id); return 'WAIT:'..epoch..':'..now
             end
             if op=='poll' then
               local deadline=tonumber(redis.call('ZSCORE',KEYS[5],id))
@@ -109,7 +124,7 @@ public class AiAdmission {
               redis.call('ZADD',KEYS[4],math.min(deadline,now+tonumber(ARGV[5])),id)
               if state~='ACTIVE' or not free or redis.call('ZRANK',KEYS[3],id)~=0 then return 'WAIT' end
               redis.call('ZREM',KEYS[3],id); redis.call('ZREM',KEYS[4],id); redis.call('ZREM',KEYS[5],id)
-              redis.call('ZADD',KEYS[2],now+tonumber(ARGV[5]),id); return 'RUN'
+              redis.call('ZADD',KEYS[2],now+tonumber(ARGV[5]),id); return 'RUN:'..now
             end
             return 'BLOCKED'
             """;
@@ -155,14 +170,16 @@ public class AiAdmission {
     }
     public final class Ticket implements AutoCloseable {
         private final CoreAiSetting settings;
-        private final String id = UUID.randomUUID().toString();
+        private final String id, epoch;
         private final long acceptedAt, queueDeadline, duration;
-        private String epoch;
-        private volatile long startedAt, leaseUntil;
+        private final AtomicLong leaseUntil = new AtomicLong();
+        private volatile long startedAt;
         private volatile boolean closed;
-        private Ticket(CoreAiSetting settings) {
+        private Ticket(CoreAiSetting settings, String id, String epoch, long acceptedAt) {
             this.settings = settings;
-            acceptedAt = System.currentTimeMillis();
+            this.id = id;
+            this.epoch = epoch;
+            this.acceptedAt = acceptedAt;
             queueDeadline = acceptedAt + 1000L * settings.getInteractiveMaxWaitSeconds();
             duration = 1000L * settings.getInteractiveTimeoutSeconds();
         }
@@ -170,25 +187,29 @@ public class AiAdmission {
         public long queueDeadline() { return queueDeadline; }
         public long startedAt() { return startedAt; }
         public long deadline() { return startedAt == 0 ? queueDeadline : startedAt + duration; }
-        private void start(long beforeAcquire) {
-            startedAt = beforeAcquire;
-            if (cluster) leaseUntil = beforeAcquire + LEASE_MS;
+        // Poll and batch renewal can complete out of order. Never revive a lost lease.
+        private void renewed(long sentAt) {
+            leaseUntil.updateAndGet(previous -> previous == 0 ? 0 : Math.max(previous, sentAt + LEASE_MS));
         }
         public synchronized boolean tryStart() {
             if (closed) throw AiErrors.error("cancelled");
             if (startedAt != 0) { check(); return true; }
-            long now = System.currentTimeMillis();
-            if (now >= queueDeadline) throw AiErrors.error("interactive_queue_timeout");
             if (cluster) {
+                long now = System.currentTimeMillis();
+                if (now >= queueDeadline) throw AiErrors.error("interactive_queue_timeout");
                 String result = run("poll", settings, id, epoch, "" + LEASE_MS);
-                if ("RUN".equals(result)) start(now);
-                else if ("WAIT".equals(result)) leaseUntil = now + LEASE_MS;
+                if (result.startsWith("RUN:")) {
+                    renewed(now);
+                    startedAt = Long.parseLong(result.substring(4));
+                    check();
+                } else if ("WAIT".equals(result)) renewed(now);
                 else throw AiErrors.error("EXPIRED".equals(result) && System.currentTimeMillis() >= queueDeadline ? "interactive_queue_timeout" : "policy_blocked");
             } else synchronized (AiAdmission.this) {
+                long now = System.currentTimeMillis();
                 retire(now);
                 if (!local.containsKey(id)) throw AiErrors.error("interactive_queue_timeout");
                 if (updating == null && local.values().stream().filter(t -> t.startedAt != 0).count() < capacity
-                        && local.values().stream().filter(t -> t.startedAt == 0).findFirst().orElse(null) == this) start(now);
+                        && local.values().stream().filter(t -> t.startedAt == 0).findFirst().orElse(null) == this) startedAt = now;
             }
             return startedAt != 0;
         }
@@ -196,7 +217,7 @@ public class AiAdmission {
             long now = System.currentTimeMillis();
             if (closed) throw AiErrors.error("cancelled");
             if (startedAt != 0 && now >= deadline()) throw AiErrors.error("execution_timeout");
-            if (cluster && startedAt != 0 && now >= leaseUntil) throw AiErrors.error("policy_blocked");
+            if (cluster && startedAt != 0 && now >= leaseUntil.get()) throw AiErrors.error("policy_blocked");
         }
         @Override public synchronized void close() {
             if (closed) return;
@@ -217,37 +238,77 @@ public class AiAdmission {
                     || !Objects.equals(current.getInteractiveConcurrency(), s.getInteractiveConcurrency())
                     || !Objects.equals(current.getInteractiveMaxWaitSeconds(), s.getInteractiveMaxWaitSeconds()))
                 throw AiErrors.error("policy_blocked");
+            String id = UUID.randomUUID().toString();
+            Ticket ticket;
             if (cluster) {
-                var t = new Ticket(s);
-                String result = run("enter", s, t.id, "" + (t.queueDeadline - t.acceptedAt), "" + s.getInteractiveConcurrency(), "" + LEASE_MS, "" + MAX_WAITING);
-                if (result == null || !result.contains(":")) throw AiErrors.error("FULL".equals(result) ? "interactive_queue_full" : "policy_blocked");
-                t.epoch = result.substring(result.indexOf(':') + 1);
-                if (result.startsWith("RUN:")) t.start(t.acceptedAt);
-                else t.leaseUntil = t.acceptedAt + LEASE_MS;
-                // Keep queue ownership independent of slow resource checks. Renewal never promotes a waiter.
-                leased.put(t.id, t);
-                return t;
-            }
-            synchronized (this) {
+                // Redis timestamps define business time. Only the lease uses the conservative local send time.
+                long sentAt = System.currentTimeMillis();
+                String result = run("enter", s, id, "" + (1000L * s.getInteractiveMaxWaitSeconds()), "" + s.getInteractiveConcurrency(), "" + LEASE_MS, "" + MAX_WAITING);
+                if ("FULL".equals(result)) throw AiErrors.error("interactive_queue_full");
+                String[] reply = result == null ? new String[0] : result.split(":");
+                if (reply.length != 3) throw AiErrors.error("policy_blocked");
+                ticket = new Ticket(s, id, reply[1], Long.parseLong(reply[2]));
+                ticket.leaseUntil.set(sentAt + LEASE_MS);
+                if ("RUN".equals(reply[0])) ticket.startedAt = ticket.acceptedAt;
+                leased.put(id, ticket);
+            } else synchronized (this) {
                 if (updating != null) throw AiErrors.error("policy_blocked");
                 capacity = current.getInteractiveConcurrency(); appliedRevision = current.getRevision();
-                Ticket t = new Ticket(s); retire(t.acceptedAt);
+                ticket = new Ticket(s, id, null, System.currentTimeMillis());
+                retire(ticket.acceptedAt);
                 long queued = local.values().stream().filter(x -> x.startedAt == 0).count();
-                if (queued == 0 && local.size() < capacity) t.start(t.acceptedAt);
+                if (queued == 0 && local.size() < capacity) ticket.startedAt = ticket.acceptedAt;
                 else if (s.getInteractiveMaxWaitSeconds() == 0 || queued >= MAX_WAITING) throw AiErrors.error("interactive_queue_full");
-                local.put(t.id, t); return t;
+                local.put(id, ticket);
             }
+            // Neither Redis nor the local queue rolls back with the configuration read transaction.
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override public void afterCompletion(int status) {
+                    if (status != STATUS_COMMITTED) ticket.close();
+                }
+            });
+            return ticket;
         });
     }
-    @Scheduled(fixedDelay = 2500)
+    @jakarta.annotation.PostConstruct
+    public void startRenewals() {
+        if (!cluster) return;
+        renewals = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("de-ai-admission-renew").factory());
+        renewals.scheduleWithFixedDelay(this::renew, 2500, 2500, TimeUnit.MILLISECONDS);
+    }
+    @jakarta.annotation.PreDestroy
+    public void stopRenewals() {
+        if (renewals != null) renewals.shutdownNow();
+    }
+    // One bounded, same-slot operation per node. Never wait on a ticket's poll/close lock.
     public void renew() {
-        for (var t : leased.values()) synchronized (t) {
-            long now = System.currentTimeMillis();
-            if (t.closed || now >= t.deadline() || now >= t.leaseUntil) { leased.remove(t.id); continue; }
-            try {
-                if ("OK".equals(run("renew", t.settings, t.epoch, t.id, "" + LEASE_MS))) t.leaseUntil = now + LEASE_MS;
-                else t.leaseUntil = now;
-            } catch (RuntimeException unavailable) { /* Fail closed at the last confirmed lease. */ }
+        if (leased.isEmpty()) return;
+        long now = System.currentTimeMillis();
+        var batch = new ArrayList<Ticket>();
+        var args = new ArrayList<String>();
+        args.add(Long.toString(LEASE_MS));
+        for (Ticket ticket : leased.values()) {
+            // Redis checks the frozen queue deadline atomically with promotion.
+            if (ticket.startedAt != 0 && (now >= ticket.deadline() || now >= ticket.leaseUntil.get())) {
+                leased.remove(ticket.id);
+                continue;
+            }
+            batch.add(ticket);
+            args.add(ticket.epoch);
+            args.add(ticket.id);
+        }
+        if (batch.isEmpty()) return;
+        String result;
+        try { result = run("renew", batch.getFirst().settings, args.toArray(String[]::new)); }
+        catch (RuntimeException unavailable) { return; } // Fail closed at the last confirmed lease.
+        if (result == null || result.length() != batch.size()) return;
+        for (int i = 0; i < batch.size(); i++) {
+            Ticket ticket = batch.get(i);
+            if (result.charAt(i) == '1') ticket.renewed(now);
+            else {
+                ticket.leaseUntil.set(0);
+                leased.remove(ticket.id);
+            }
         }
     }
     @Scheduled(fixedDelay = 10000)
