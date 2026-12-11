@@ -41,7 +41,7 @@ const alertReason = computed(() => {
   const row = summary.value
   if (row?.status !== 'PARTIAL' || !failedItems.value.length) return reason.value
   return row.failureCode
-    ? failureLabel(row.failureCode, row.taskDiagnostics?.stage, !!row.taskId)
+    ? failureLabel(row.feature, row.failureCode, row.taskDiagnostics?.stage)
     : ''
 })
 const diagnosticFields = (code?: string | null, details?: AiAuditFailureDetails | null) =>
@@ -276,7 +276,7 @@ onBeforeUnmount(() => {
           <ul>
             <li v-for="item in failedItems" :key="item.item">
               <strong>{{ item.item }}</strong> ·
-              {{ failureLabel(item.errorCode, item.stage, true) }}
+              {{ failureLabel(summary.feature, item.errorCode, item.stage) }}
               <div class="ai-audit-overview-row ai-audit-overview-context">
                 <span v-for="field in diagnosticFields(item.errorCode, item)" :key="field.key">
                   {{ tr(field.key) }} {{ field.value }}

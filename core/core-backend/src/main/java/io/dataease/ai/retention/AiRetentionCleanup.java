@@ -115,7 +115,10 @@ public class AiRetentionCleanup {
                 and (
                     (not exists (select e.id from CoreAiAuditExecution e where e.id=a.executionId)
                         and ((a.finishedAt is null and a.auditRetentionDays is not null)
-                            or a.finishedAt + cast(coalesce(a.auditRetentionDays,1) as long)*86400000L>:now
+                            or (a.finishedAt + cast(coalesce(a.auditRetentionDays,1) as long)*86400000L>:now
+                                and (a.auditRetentionDays is not null or a.status<>'COMPLETED' or a.errorCode is not null
+                                    or (a.resultJson is not null and a.deliveryPurgedAt is null
+                                        and (a.deliveryExpiresAt is null or a.deliveryExpiresAt>:now))))
                             or (a.executionId is null and exists (select old.id from CoreAiAuditExecution old
                                 where old.taskId=str(a.taskId) and old.attemptId=str(a.id)))))
                     or exists (select e.id from CoreAiAuditExecution e where e.id=a.executionId
@@ -158,8 +161,7 @@ public class AiRetentionCleanup {
             row.setFinishedAt(finished);
             row.setRetentionExpiresAt(finished + java.util.concurrent.TimeUnit.DAYS.toMillis(row.getRetentionDays()));
             row.setIncomplete(true); row.setRecoveredAt(now);
-            em.createQuery("update CoreAiAuditEntry e set e.status='INTERRUPTED',e.finishedAt=:finished,e.incomplete=true,e.errorCode='interrupted' where e.executionId=:execution and e.finishedAt is null")
-                    .setParameter("finished", finished).setParameter("execution", id).executeUpdate();
+            taskAudit.closeOpenSteps(id, finished);
             em.flush();
         });
     }

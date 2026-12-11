@@ -54,14 +54,19 @@ export function useAuditLabels() {
     kind === 'TOOL' && status === 'SUCCEEDED' && validationFailed ? 'VALIDATION_FAILED' : status
   const stageLabel = (stage?: string | null) =>
     stage && taskStages.has(stage) ? t(`ai_records.stage_${stage}`) : undefined
-  const failureLabel = (code?: string | null, stage?: string | null, task = false) => {
+  const failureLabel = (feature: string | null, code?: string | null, stage?: string | null) => {
     if (!code) return t('ai_records.failure_unrecorded')
-    if (task && code === 'execution_timeout') {
+    const background = feature === 'background-assistance'
+    if (code === 'execution_timeout' && (background || feature === 'development-assistant')) {
       return t('ai_records.task_execution_timeout', {
-        setting: t('ai_service.call.backgroundTimeoutSeconds')
+        setting: t(
+          background
+            ? 'ai_service.call.backgroundTimeoutSeconds'
+            : 'ai_service.call.interactiveTimeoutSeconds'
+        )
       })
     }
-    if (task && code === 'forbidden') return t('ai_records.task_permission_denied')
+    if (background && code === 'forbidden') return t('ai_records.task_permission_denied')
     if (code === 'connection_interrupted') return t('ai_records.failure_connection_interrupted')
     if (code === 'interrupted') return t('ai_records.failure_node_interrupted')
     if (code === 'invalid' && stage === 'VALIDATE') return t('ai_records.validation_failed')
@@ -76,21 +81,22 @@ export function useAuditLabels() {
       if (row.cancellationReason === 'USER_CANCELLED') return t('ai_records.cancellation_user')
       if (row.cancellationReason === 'SESSION_INVALIDATED')
         return t('ai_records.cancellation_session')
-      if (row.taskId && row.failureCode === 'cancelled') return t('ai_records.cancellation_user')
+      if (row.feature === 'background-assistance' && row.failureCode === 'cancelled')
+        return t('ai_records.cancellation_user')
       if (!row.failureCode || row.failureCode === 'cancelled')
         return t('ai_records.cancellation_unrecorded')
     } else if (row.status === 'PARTIAL') {
       const items = row.taskDiagnostics?.failedItems
       if (items?.length) {
         const first = items[0]
-        const firstReason = failureLabel(first.errorCode, first.stage, true)
+        const firstReason = failureLabel(row.feature, first.errorCode, first.stage)
         const itemSummary = t('ai_records.partial_table_reason', {
           count: items.length,
           item: first.item,
           reason: firstReason
         })
         const recordedReason =
-          row.failureCode && failureLabel(row.failureCode, row.taskDiagnostics?.stage, !!row.taskId)
+          row.failureCode && failureLabel(row.feature, row.failureCode, row.taskDiagnostics?.stage)
         return recordedReason && recordedReason !== firstReason
           ? `${recordedReason} · ${itemSummary}`
           : itemSummary
@@ -98,7 +104,7 @@ export function useAuditLabels() {
     } else if (row.status !== 'FAILED' && row.status !== 'INTERRUPTED') {
       return ''
     }
-    return failureLabel(row.failureCode, row.taskDiagnostics?.stage, !!row.taskId)
+    return failureLabel(row.feature, row.failureCode, row.taskDiagnostics?.stage)
   }
   const featureName = (feature: string | null) => {
     switch (feature) {
