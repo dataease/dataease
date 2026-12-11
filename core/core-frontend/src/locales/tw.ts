@@ -6634,6 +6634,7 @@ export default {
     outer_params_select_data_areas: '選擇關聯的資料區域',
     outer_params_filter_tips: '篩選方式僅支援文字下拉、數字下拉和下拉樹查詢條件',
     outer_params_invalid_target: '綁定目標已失效，請重新選擇',
+    no_published_outer_params: '目標電子表格的發佈版本中沒有已啟用的外部參數。',
     outer_params_duplicate_target: '同一目標和綁定方式只能綁定一個外部參數',
     outer_params_ambiguous_targets: '活頁簿包含重複的查詢條件或資料區域識別碼，無法設定外部參數',
     outer_params_invalid_name: '參數名稱不能為空且不能重複',

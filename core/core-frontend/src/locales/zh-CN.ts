@@ -6651,6 +6651,7 @@ export default {
     outer_params_select_data_areas: '选择关联的数据区域',
     outer_params_filter_tips: '过滤方式仅支持文本下拉、数字下拉和下拉树查询条件',
     outer_params_invalid_target: '绑定目标已失效，请重新选择',
+    no_published_outer_params: '目标电子表格的发布版本中没有已启用的外部参数。',
     outer_params_duplicate_target: '同一目标和绑定方式只能绑定一个外部参数',
     outer_params_ambiguous_targets: '工作簿包含重复的查询条件或数据区域标识，无法配置外部参数',
     outer_params_invalid_name: '参数名称不能为空且不能重复',

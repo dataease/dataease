@@ -2,11 +2,8 @@
 import { useQueryScope } from '@/hooks/web/useQueryScope'
 const queryScope = useQueryScope()
 const canvasRuntime = useCanvasRuntime()
-import {
-  provideChartRuntimeCache,
-  useCanvasRuntime,
-  type ChartRuntimeCache
-} from '@/hooks/web/useChartRuntimeCache'
+import { provideChartRuntimeCache, useCanvasRuntime } from '@/hooks/web/useChartRuntimeCache'
+import type { SpreadsheetJumpParams } from '@/views/menu/spreadsheet/types/link-jump'
 import icon_info_outlined from '@/assets/svg/icon_info_outlined.svg'
 import icon_linkRecord_outlined from '@/assets/svg/icon_link-record_outlined.svg'
 import icon_viewinchat_outlined from '@/assets/svg/icon_viewinchat_outlined.svg'
@@ -484,7 +481,7 @@ const chartClick = param => {
 }
 
 // 仪表板和大屏所有额外过滤参数都在此处
-const filter = (firstLoad?: boolean, updateTreeSelections = true) => {
+const filter = (firstLoad?: boolean, updateJumpSelections = true) => {
   let query: ReturnType<typeof useFilter>
   try {
     query = useFilter(view.value.id, firstLoad, showPosition.value, canvasRuntime?.())
@@ -514,8 +511,8 @@ const filter = (firstLoad?: boolean, updateTreeSelections = true) => {
     filterObj[view.value.id] = result
     window[`de-report-filter-${sceneId}`] = JSON.stringify(filterObj)
   }
-  if (updateTreeSelections) {
-    chartRuntime.treeSelections = query.treeSelections
+  if (updateJumpSelections) {
+    chartRuntime.jumpSelections = query.jumpSelections
   }
   return result
 }
@@ -550,23 +547,35 @@ const windowsJump = (url, jumpType, size = 'middle') => {
   }
 }
 
-const collectJumpOuterParams = (
-  { request, treeSelections }: Pick<ChartRuntimeCache, 'request' | 'treeSelections'>,
-  targets: { sourceFieldActiveId: string; outerParamsName?: string }[]
-) => {
-  const outerParams: Record<
-    string,
-    { operator: string; value: unknown[]; treePaths?: string[][] }
-  > = Object.create(null)
-  for (const { sourceFieldActiveId, outerParamsName } of targets) {
-    if (!outerParamsName) continue
-
-    const selection = treeSelections?.[sourceFieldActiveId]
+const collectJumpOuterParams = (jumpInfo: {
+  linkType: string
+  targetViewInfoList?: {
+    sourceFieldActiveId: string
+    outerParamsName?: string
+    targetType: string
+    targetViewId: string
+  }[]
+}) => {
+  const spreadsheet = jumpInfo.linkType === 'spreadsheet'
+  const { request, jumpSelections } = chartRuntime
+  const outerParams: NonNullable<SpreadsheetJumpParams['queryParams']> = Object.create(null)
+  for (const target of jumpInfo.targetViewInfoList || []) {
+    const { sourceFieldActiveId } = target
+    const key = spreadsheet ? target.targetViewId : target.outerParamsName
+    if (!key || !sourceFieldActiveId || (spreadsheet && target.targetType !== 'outerParams'))
+      continue
+    const selection = jumpSelections?.[sourceFieldActiveId]
+    if (spreadsheet && selection?.range) {
+      outerParams[key] = { operator: 'between', value: selection.range }
+      continue
+    }
     const filters = (request?.filter || []).filter(
-      item => item.filterId === sourceFieldActiveId && item.filterFrom === selection?.filterFrom
+      item =>
+        String(item.filterId) === String(sourceFieldActiveId) &&
+        item.filterFrom === selection?.filterFrom
     )
-    if (selection?.paths.length) {
-      outerParams[outerParamsName] = {
+    if (selection?.paths?.length) {
+      outerParams[key] = {
         operator: 'in',
         // 普通筛选器或直接绑定图表时，继续接收原有的标量参数。
         value: filters.flatMap(item => (item.treePaths || []).map(path => path.join(','))),
@@ -577,11 +586,11 @@ const collectJumpOuterParams = (
 
     for (const item of filters) {
       if (!item.treePaths) {
-        outerParams[outerParamsName] = { operator: item.operator, value: item.value }
+        outerParams[key] = { operator: item.operator, value: item.value }
       }
     }
   }
-  return Object.keys(outerParams).length ? { ...outerParams, outerParamsVersion: 'v2' } : undefined
+  return Object.keys(outerParams).length ? outerParams : undefined
 }
 
 const jumpClick = param => {
@@ -624,11 +633,14 @@ const jumpClick = param => {
     param.sourceDvId = dvInfo.value.id
     param.sourceViewId = param.viewId
     param.sourceFieldId = dimension.id
+    let jumpParams = param
     if (jumpInfo.linkType === 'spreadsheet') {
       // 仅来源映射区分保存稿和发布版，目标电子表格始终读取发布版。
       param.sourceResourceTable = ['canvas', 'edit-preview'].includes(showPosition.value)
         ? 'snapshot'
         : 'core'
+      const queryParams = collectJumpOuterParams(jumpInfo)
+      if (queryParams) jumpParams = { ...param, queryParams }
     }
     let embeddedBaseUrl = ''
     const divSelf = isDataEaseBi.value && jumpInfo.jumpType === '_self'
@@ -636,9 +648,8 @@ const jumpClick = param => {
     if (isDataEaseBi.value) {
       embeddedBaseUrl = embeddedStore.baseUrl
     }
-    const jumpInfoParam = `&jumpInfoParam=${encodeURIComponent(
-      Base64.encode(JSON.stringify(param))
-    )}`
+    const encodedJumpInfo = encodeURIComponent(Base64.encode(JSON.stringify(jumpParams)))
+    const jumpInfoParam = `&jumpInfoParam=${encodedJumpInfo}`
 
     // 内部仪表板跳转
     if (['inner', 'spreadsheet'].includes(jumpInfo.linkType)) {
@@ -654,10 +665,7 @@ const jumpClick = param => {
             return
           }
           if (divSelf || iframeSelf) {
-            embeddedStore.setSpreadsheetJump(
-              String(jumpInfo.targetDvId),
-              encodeURIComponent(Base64.encode(JSON.stringify(param)))
-            )
+            embeddedStore.setSpreadsheetJump(String(jumpInfo.targetDvId), encodedJumpInfo)
             divEmbedded('Spreadsheet')
             return
           }
@@ -671,7 +679,8 @@ const jumpClick = param => {
         const editPreviewParams = ['canvas', 'edit-preview'].includes(showPosition.value)
           ? '&editPreview=true'
           : ''
-        const attachParams = collectJumpOuterParams(chartRuntime, jumpInfo.targetViewInfoList || [])
+        const values = collectJumpOuterParams(jumpInfo)
+        const attachParams = values ? { ...values, outerParamsVersion: 'v2' } : undefined
         const attachParamsInfo = attachParams
           ? '&attachParams=' + encodeURIComponent(Base64.encode(JSON.stringify(attachParams)))
           : ''

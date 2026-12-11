@@ -101,7 +101,10 @@ const getDayEnd = timestamp => {
   ]
 }
 
-export type TreeSelections = Record<string, { paths: string[][]; filterFrom?: 'optionFilter' }>
+export type JumpQuerySelections = Record<
+  string,
+  { paths?: string[][]; filterFrom?: 'optionFilter'; range?: unknown[] }
+>
 type TreeFilterSource = {
   filterId: string
   componentId: string
@@ -203,7 +206,7 @@ export const useFilter = (
   // 弹窗区域过滤组件是否生效
   const popupAvailable = (context?.canvasStyleData || canvasStyleData.value).popupAvailable
   const filter = []
-  const treeSelections: TreeSelections = Object.create(null)
+  const jumpSelections: JumpQuerySelections = Object.create(null)
   const componentDataCustom = context?.componentData
     ? (context.componentData as typeof componentData.value)
     : showPosition === 'multiplexing'
@@ -214,7 +217,7 @@ export const useFilter = (
       ele.component === 'VQuery' &&
       (popupAvailable || (!popupAvailable && ele.category !== 'hidden'))
   )
-  searchQuery(queryComponentList, filter, curComponentId, firstLoad, treeSelections)
+  searchQuery(queryComponentList, filter, curComponentId, firstLoad, jumpSelections)
   componentDataCustom.forEach(ele => {
     if (ele.component === 'Group') {
       const list = ele.propValue.filter(
@@ -222,7 +225,7 @@ export const useFilter = (
           item.innerType === 'VQuery' &&
           (popupAvailable || (!popupAvailable && ele.category !== 'hidden'))
       )
-      searchQuery(list, filter, curComponentId, firstLoad, treeSelections)
+      searchQuery(list, filter, curComponentId, firstLoad, jumpSelections)
 
       list.forEach(element => {
         if (element.innerType === 'DeTabs') {
@@ -232,7 +235,7 @@ export const useFilter = (
                 item.innerType === 'VQuery' &&
                 (popupAvailable || (!popupAvailable && ele.category !== 'hidden'))
             )
-            searchQuery(elementArr, filter, curComponentId, firstLoad, treeSelections)
+            searchQuery(elementArr, filter, curComponentId, firstLoad, jumpSelections)
           })
         }
       })
@@ -245,7 +248,7 @@ export const useFilter = (
                 item.innerType === 'VQuery' &&
                 (popupAvailable || (!popupAvailable && ele.category !== 'hidden'))
             )
-            searchQuery(elementArr, filter, curComponentId, firstLoad, treeSelections)
+            searchQuery(elementArr, filter, curComponentId, firstLoad, jumpSelections)
           })
         }
       })
@@ -260,18 +263,18 @@ export const useFilter = (
                 item.innerType === 'VQuery' &&
                 (popupAvailable || (!popupAvailable && v.category !== 'hidden'))
             )
-            searchQuery(listGroup, filter, curComponentId, firstLoad, treeSelections)
+            searchQuery(listGroup, filter, curComponentId, firstLoad, jumpSelections)
           }
         })
 
         const arr = itx.componentData.filter(item => item.innerType === 'VQuery')
-        searchQuery(arr, filter, curComponentId, firstLoad, treeSelections)
+        searchQuery(arr, filter, curComponentId, firstLoad, jumpSelections)
       })
     }
   })
   return {
     filter,
-    treeSelections
+    jumpSelections
   }
 }
 
@@ -371,7 +374,7 @@ export const searchQuery = (
   filter,
   curComponentId,
   firstLoad,
-  treeSelections: TreeSelections = Object.create(null)
+  jumpSelections: JumpQuerySelections = Object.create(null)
 ) => {
   queryComponentList.forEach(ele => {
     if (!!ele.propValue?.length) {
@@ -405,9 +408,9 @@ export const searchQuery = (
           }
           const selectedPaths = getTreePaths(selected)
           if (selectedPaths.length) {
-            treeSelections[item.id] = { paths: selectedPaths }
+            jumpSelections[item.id] = { paths: selectedPaths }
           } else if (optionsApplied) {
-            treeSelections[item.id] = { paths: optionPaths, filterFrom: 'optionFilter' }
+            jumpSelections[item.id] = { paths: optionPaths, filterFrom: 'optionFilter' }
           }
           appendTreeFilters(filter, selectedPaths, treeFieldIds, source)
           return
@@ -546,6 +549,10 @@ export const searchQuery = (
             )
 
             if (result?.length) {
+              if (operator === 'between') {
+                // 图表可将区间拆给起止字段或数据集参数，跳转时保留控件选择的两端。
+                jumpSelections[id] = { range: result }
+              }
               const timeZone = [1, 7].includes(+displayType)
                 ? Intl.DateTimeFormat().resolvedOptions().timeZone
                 : undefined

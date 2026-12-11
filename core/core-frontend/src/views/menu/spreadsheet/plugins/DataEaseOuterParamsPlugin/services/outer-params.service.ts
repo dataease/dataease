@@ -38,7 +38,11 @@ export class SpreadsheetOuterParamsService extends Disposable {
         throw new Error(useI18n().t('spreadsheet.load_error'))
       }
       if (!input) return
-      this.params = resolveSpreadsheetOuterParams(input.config, input.attachParams)
+      this.params = resolveSpreadsheetOuterParams(
+        input.config,
+        input.attachParams,
+        input.jumpParams
+      )
     })
     // 无查询资源或数据区域时仍须提示失败，不替换 ready，避免错误被当作无参数放行。
     void this.ready.catch(error => this.notifyError(error))
