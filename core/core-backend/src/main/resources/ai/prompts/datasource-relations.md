@@ -6,7 +6,7 @@
 
 ## 返回结果
 
-只返回一个 JSON 对象，`relations` 是建议数组。没有充分依据时返回 `{"relations":[]}`。每条建议包括以下属性。
+只返回一个 JSON 对象，`relations` 是建议数组。最多返回 %d 条，超过上限时保留证据最充分的建议。没有充分依据时返回 `{"relations":[]}`。每条建议包括以下属性。
 
 - `name` 为简短中文业务名称，`leftTable` 和 `rightTable` 为两张物理表名。
 - `conditions` 是非空数组。每项的 `leftField` 属于左表，`rightField` 属于右表。

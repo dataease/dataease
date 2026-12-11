@@ -193,7 +193,7 @@ public class AiDatasourceMetadataScenes {
     private void runRelations(Long datasourceId, List<String> selectedTables, AiBusinessTaskScene.Execution execution) {
         var snapshot = relationMetadata(datasourceId, selectedTables);
         var answer = generate(execution, AiDatasourceMetadataPrompts.RELATIONS, snapshot.values(), RelationSuggestions.class, result -> {
-            if (result.relations() == null || result.relations().size() > 100) throw AiErrors.error("invalid");
+            if (result.relations() == null || result.relations().size() > AiDatasourceMetadataPrompts.MAX_RELATIONS) throw AiErrors.error("invalid");
             return result;
         });
         execution.check();
