@@ -54,6 +54,7 @@ import TreeFieldDialog from '@/custom-component/v-query/TreeFieldDialog.vue'
 import { cloneDeep } from 'lodash-es'
 import { getDatasetTree } from '@/api/dataset'
 import { Tree } from '@/views/visualized/data/dataset/form/CreatDsGroup.vue'
+import { guid } from '@/views/visualized/data/dataset/form/util'
 import draggable from 'vuedraggable'
 import type { ManipulateType } from 'dayjs'
 import dayjs from 'dayjs'
@@ -1483,9 +1484,13 @@ const handleBeforeClose = () => {
   dialogVisible.value = false
 }
 const emits = defineEmits(['queryData', 'reRenderAll'])
+let confirmSubmitting = false
+
 const confirmClick = () => {
+  if (confirmSubmitting) return
   const baseline = new Date()
   if (validate(baseline)) return
+  confirmSubmitting = true
   defaultConfigurationRef.value?.mult()
   defaultConfigurationRef.value?.single()
   handleDialogClick()
@@ -1531,7 +1536,6 @@ const confirmClick = () => {
     cascadeArr = []
     queryElement.value.propValue = cloneDeep(conditions.value)
     snapshotStore.recordSnapshotCache('confirmClick')
-    curComponent.value.id = ''
     relationshipChartIndex.value = 0
     nextTick(() => {
       emits('reRenderAll', oldArr, cloneDeep(unref(conditions)))
@@ -1587,7 +1591,10 @@ const setCondition = (queryId: string) => {
   conditions.value = (cloneDeep(props.queryElement.propValue) || []).map(ele =>
     parameterCompletion(ele)
   )
-  init(queryId)
+  const activeId = conditions.value.some(ele => ele.id === queryId)
+    ? queryId
+    : conditions.value[0]?.id
+  init(activeId)
 }
 
 const setConditionOut = () => {
@@ -1612,6 +1619,7 @@ const setActiveSelectTab = (arr, id) => {
 }
 
 const init = (queryId: string) => {
+  confirmSubmitting = false
   initDataset()
   relationshipChartIndex.value = 0
   renameInput.value = []
@@ -1702,6 +1710,9 @@ const weightlessness = () => {
 }
 
 const parameterCompletion = ele => {
+  if (!ele.id) {
+    ele.id = guid()
+  }
   normalizeFixedTimeConfig(ele)
   Object.entries(attributes).forEach(([key, val]) => {
     ele[key] ?? (ele[key] = val)
