@@ -77,7 +77,8 @@ public final class DatasetSqlDialectRegression {
         var dialects = new AiQueryDialect(engine, () -> List.of(registeredPlugin.get()));
         var scene = new AiDatasetSqlScene(source, dialects, new io.dataease.ai.tool.datasource.DatasetSqlSemanticTools(source, DatasetSqlSemanticRegression.registry()), DatasetSqlRelationRegression.registry(List.of()));
         var unselected = scene.resolve("", "");
-        if (!unselected.instruction().contains("\"sqlGenerationSupported\":false") || !scene.tools(unselected).isEmpty())
+        if (!unselected.instruction().contains("\"selection\":\"NONE\"")
+                || !unselected.instruction().contains("\"sqlGenerationSupported\":false") || !scene.tools(unselected).isEmpty())
             throw new AssertionError("An editor without a datasource cannot offer SQL generation");
         var context = scene.resolve("11", PROPOSAL.get("sql"));
         var cross = scene.resolve(new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null, true));
@@ -413,7 +414,8 @@ public final class DatasetSqlDialectRegression {
                                         JsonNode template) throws Exception {
         var editor = scene.resolve(new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null, cross));
         boolean supported = template != null;
-        if (!editor.instruction().contains("\"sourceConnector\":" + JSON.writeValueAsString(source))
+        if (!editor.instruction().contains("\"selection\":\"SELECTED\"")
+                || !editor.instruction().contains("\"sourceConnector\":" + JSON.writeValueAsString(source))
                 || !editor.instruction().contains("\"executionDialect\":" + JSON.writeValueAsString(dialect))
                 || !editor.instruction().contains("\"dialectReferenceAvailable\":" + supported)
                 || !editor.instruction().contains("\"sqlGenerationSupported\":" + supported))

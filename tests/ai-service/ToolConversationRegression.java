@@ -206,6 +206,7 @@ public final class ToolConversationRegression {
         var calculated = new CalcFieldRegression();
         var databaseVersions = new EditorDatabaseVersionRegression();
         var fieldHistory = new DatasetSqlHistoryRegression();
+        var discoveryDatabase = new AtomicReference<java.sql.Connection>();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         var providerWorkers = Executors.newFixedThreadPool(4); server.setExecutor(providerWorkers);
         server.createContext("/v1/chat/completions", exchange -> {
@@ -257,6 +258,10 @@ public final class ToolConversationRegression {
                     }
                 } else if (mode.get().equals("sql-preview-diagnostic")) {
                     content = DatasetSqlPreviewRegression.respond(body);
+                } else if ("sql-user-discovery".equals(mode.get())) {
+                    content = DatasetSqlDiscoveryRegression.respond(body);
+                } else if (mode.get().startsWith("sql-parcels-")) {
+                    content = DatasetSqlDiscoveryRegression.parcelReply(body, "sql-parcels-click".equals(mode.get()));
                 } else if (mode.get().startsWith("sql-delivery-")) {
                     if (mode.get().equals("sql-delivery-permission-conflict") && !releaseDeliveryReply.await(20, TimeUnit.SECONDS))
                         throw new AssertionError("The SQL delivery test did not release the model reply");
@@ -463,6 +468,8 @@ public final class ToolConversationRegression {
                 case "tree" -> { var nodes = new ArrayList<BusiNodeVO>(); for (long id : List.of(11L, 12L)) { var node = new BusiNodeVO(); node.setId(id); node.setLeaf(true); node.setName("Probe " + id); nodes.add(node); } yield nodes; }
                 case "getSimpleDs" -> { var ds = new DatasourceDTO(); ds.setId((Long) args[0]); ds.setName("Probe " + args[0]); ds.setType(mode.get().equals("unsupported-dialect") ? "unregistered-dialect" : calculated.connector); ds.setUpdateTime(sourceRevision.get()); yield ds; }
                 case "getTables" -> { var request = (DatasetTableDTO) args[0]; if (!Set.of(11L, 12L).contains(request.getDatasourceId()) || request.getInfo() != null || request.getType() != null) throw new AssertionError("metadata request expanded scope"); reads.add("tables"); readTargets.add(request.getDatasourceId());
+                    if (discoveryDatabase.get() != null && request.getDatasourceId() == 11L)
+                        yield DatasetSqlDiscoveryRegression.tables(discoveryDatabase.get());
                     if (mode.get().equals("chain-retry") && transientMetadata.getAndUpdate(value -> Math.max(0, value - 1)) > 0) throw AiErrors.error("connection_failed");
                     if (mode.get().equals("preview-revoke")) secondResourceAllowed.set(false);
                     if (mode.get().equals("tool-failure")) throw new IllegalStateException("connection-secret");
@@ -512,6 +519,8 @@ public final class ToolConversationRegression {
                     yield tables; }
                 case "getTableField" -> {
                     var request = (DatasetTableFieldRequest) args[0];
+                    if (discoveryDatabase.get() != null && request.getDatasourceId() == 11L)
+                        yield DatasetSqlDiscoveryRegression.fields(discoveryDatabase.get(), request.getTableName());
                     if ("calc-es-index".equals(mode.get()) && "logs-2025.01".equals(request.getTableName())) {
                         var timestamp = new TableField();
                         timestamp.setOriginName("@timestamp");
@@ -653,7 +662,8 @@ public final class ToolConversationRegression {
             var previewEvidence = new io.dataease.ai.scene.sql.DatasetSqlPreviewEvidence(dialogueAccess, keys, metadata,
                     new AiQueryDialect(calculated.engine(), null));
             var previewMvc = DatasetSqlPreviewRegression.previewMvc(previewEvidence);
-            var datasetSql = new io.dataease.ai.scene.sql.AiDatasetSqlScene(metadata, new AiQueryDialect(calculated.engine(), null), new io.dataease.ai.tool.datasource.DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), DatasetSqlRelationRegression.registry(joinPaths)) {
+            var registrations = DatasetSqlSemanticRegression.registry(() -> discoveryDatabase.get() != null);
+            var datasetSql = new io.dataease.ai.scene.sql.AiDatasetSqlScene(metadata, new AiQueryDialect(calculated.engine(), null), new io.dataease.ai.tool.datasource.DatasetSqlSemanticTools(metadata, registrations), DatasetSqlRelationRegression.registry(joinPaths)) {
                 @Override public Map<String, Object> historicalEvidence(Context context, HistoricalStep step, HistoricalFields fields) {
                     if ("sql-field-history".equals(mode.get())) fieldHistory.selectedSnapshots.incrementAndGet();
                     return super.historicalEvidence(context, step, fields);
@@ -678,6 +688,7 @@ public final class ToolConversationRegression {
                         new io.dataease.ai.server.AiConfigurationServer(config, null)).build();
                 DatasetSqlDeliveryRegression.verifyPermissionConflict(probeMvc, manage, mode, sent, permissionConflicts,
                         releaseDeliveryReply, firstResourceAllowed);
+                DatasetSqlDiscoveryRegression.verify(probeMvc, mode, discoveryDatabase);
                 DatasetSqlDeliveryRegression.verify(probeMvc, manage, mode, sent);
                 DatasetSqlPreviewRegression.verify(probeMvc, previewMvc, keys, calculated, mode, sent, sourceRevision, firstResourceAllowed);
                 if (Boolean.getBoolean("ai.test.datasetSqlDeliveryOnly")) return;

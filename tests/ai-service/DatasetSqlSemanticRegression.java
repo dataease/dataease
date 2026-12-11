@@ -76,6 +76,14 @@ public final class DatasetSqlSemanticRegression {
         var hidden = users.execute("get_table_fields", Map.of("table", omitted), () -> {}, Long.MAX_VALUE);
         if (!json.readTree(visible).has("fields") || !"table_outside_task".equals(json.readTree(hidden).path("code").asText()))
             throw new AssertionError("Only returned candidates may be inspected after truncation");
+        var repeat = json.readTree(users.execute("search_registered_tables", Map.of("terms", "member， 用户,member"), () -> {}, Long.MAX_VALUE));
+        if (!repeat.path("tables").isEmpty() || repeat.path("previouslyReturned").asInt() != names.size())
+            throw new AssertionError("Reordering and duplicating the same clues must not page through more registered tables: " + repeat);
+        var refined = json.readTree(users.execute("search_registered_tables", Map.of("terms", "用户快照,member"), () -> {}, Long.MAX_VALUE));
+        var additions = refined.path("tables").findValuesAsText("table");
+        if (!additions.contains(omitted) || !java.util.Collections.disjoint(names, additions)
+                || json.readTree(users.execute("get_table_fields", Map.of("table", omitted), () -> {}, Long.MAX_VALUE)).path("fields").isEmpty())
+            throw new AssertionError("A refined search must expose newly matched registrations for field inspection: " + refined);
         var fullTurn = scene.beginTurn(context, "Query orders with all columns and a constant column quoted");
         var details = fullTurn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
         if (!details.contains("实付金额") || !details.contains("已支付") || !details.contains("每订单一行")
@@ -129,8 +137,13 @@ public final class DatasetSqlSemanticRegression {
     }
 
     static DatasourceSemanticManage registry() {
+        return registry(() -> false);
+    }
+
+    static DatasourceSemanticManage registry(java.util.function.BooleanSupplier empty) {
         return new DatasourceSemanticManage(null, null, null, null) {
             @Override public Semantics list(Long id) {
+                if (empty.getAsBoolean()) return new Semantics(List.of());
                 if (id == 12L) {
                     var tables = new java.util.ArrayList<TableSemantic>();
                     for (long i = 1; i <= 7; i++)
@@ -148,6 +161,7 @@ public final class DatasetSqlSemanticRegression {
                         new TableSemantic(7L, "customers", "客户", "", true, "", true, true, 1, 0)));
             }
             @Override public List<FieldSemantic> registeredFields(Long id) {
+                if (empty.getAsBoolean()) return List.of();
                 if (id == 12L) return java.util.stream.LongStream.rangeClosed(1, 7)
                         .mapToObj(i -> new FieldSemantic("archive_" + i, "member_id", "", "", "", false, "INT", "", List.of())).toList();
                 return List.of(field("actual_amt", "实付金额", "DECIMAL", true, List.of()),

@@ -251,9 +251,10 @@ final class DatasetSqlBatchRegression {
                 var results = results(sent.get(1), expected);
                 if (discover) {
                     if (!results.get("registered").findValuesAsText("table").containsAll(List.of("per_user", "per_user_role"))
-                            || !results.get("physical").findValuesAsText("table").contains("per_user")
+                            || !results.get("physical").path("candidates").isEmpty()
+                            || results.get("physical").path("previouslyReturned").asInt() != 2
                             || reads.stream().anyMatch(read -> !"tables".equals(read)))
-                        throw new AssertionError("Keep each search result with its own call and leave fields unread: " + results);
+                        throw new AssertionError("Physical search must identify the two prior registered hits, even in a reversed batch: " + results);
                 } else {
                     if (!"id".equals(results.get("fields").at("/fields/0/name").asText()) || !reads.equals(List.of("tables", "per_user")))
                         throw new AssertionError("Named-table lookup must use current authorized fields: " + results + " " + reads);

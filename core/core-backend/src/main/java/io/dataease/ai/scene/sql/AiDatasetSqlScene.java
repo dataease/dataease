@@ -88,8 +88,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         return DatasetSqlAuthorOutput.toolResult(name, result, locale);
     }
     @Override public String invalidToolResultCode(String name, String result) {
-        return PROPOSE.name().equals(name) ? DatasetSqlAuthorOutput.proposalFailureCode(result)
-                : super.invalidToolResultCode(name, result);
+        return DatasetSqlAuthorOutput.invalidToolResultCode(name, result, super.invalidToolResultCode(name, result));
     }
     @Override public void authorizeRetry(Context context) {
         var preview = preview(context);
@@ -112,10 +111,14 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     }
 
     @Override public ToolExecution beginTurn(Context context, String question) {
+        return beginTurn(context, question, List.of());
+    }
+
+    @Override public ToolExecution beginTurn(Context context, String question, List<String> previousReadTables) {
         var scope = scope(context);
         var tools = beginTurn(context, scope);
         String basis = Objects.toString(context.sqlBasis(), "");
-        var tables = new DatasetSqlTurnTables(metadata, scope, question, basis);
+        var tables = new DatasetSqlTurnTables(metadata, scope, question, basis, previousReadTables);
         var proposal = new AiTool<AiDatasourceTools.Scope>(PROPOSE, (authorizedScope, arguments, active, deadline) -> {
             if (context.resourceId().isBlank()) throw AiErrors.error("unsupported");
             var source = metadata.authorize(authorizedScope);
@@ -130,10 +133,10 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         return (name, arguments, active, deadline) -> {
             if (PROPOSE.name().equals(name)) return proposal.execute(scope, arguments, active, deadline);
             if ("search_physical_tables".equals(name)) {
-                String grounded = tables.physicalTerms(arguments.get("terms"));
-                if (grounded != null) {
-                    if (grounded.isBlank()) return AiToolProtocol.result(DatasetSqlProposal.rejected("table_outside_task"));
-                    arguments = Map.of("terms", grounded);
+                String terms = tables.physicalTerms(arguments.get("terms"));
+                if (terms != null) {
+                    if (terms.isBlank()) return AiToolProtocol.result(DatasetSqlProposal.rejected("table_outside_task"));
+                    arguments = Map.of("terms", terms);
                 }
             }
             var references = switch (name) {
@@ -215,7 +218,8 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     }
 
     @Override protected String unboundInstruction(String sql) {
-        return INSTRUCTION + "\n" + JsonUtil.toJSONString(Map.of("selection", "NONE", "sqlGenerationSupported", false, "sqlBasis", sql));
+        return INSTRUCTION + "\n" + AiPromptResources.section("conversation.md", "unselected") + "\n"
+                + JsonUtil.toJSONString(Map.of("selection", "NONE", "sqlGenerationSupported", false, "sqlBasis", sql));
     }
 
     @Override protected Context resolve(String resourceId, String sql, boolean isCross) {
@@ -238,7 +242,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
                 ? dialects.connectorName(source.type()) : dialect.displayName();
         var names = DatasetSqlIdentifiers.forDialect(dialect, isCross, source.type());
         var context = new java.util.LinkedHashMap<String, Object>(Map.of(
-                "resourceName", Objects.toString(source.name(), ""), "sourceConnector", connector,
+                "selection", "SELECTED", "resourceName", Objects.toString(source.name(), ""), "sourceConnector", connector,
                 "executionDialect", dialect.displayName(), "dialectReferenceAvailable", dialect.supported(),
                 "sqlGenerationSupported", dialect.canGenerateDraft() && names != null, "sqlBasis", sql));
         if (names != null) {

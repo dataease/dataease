@@ -520,6 +520,7 @@ for (const [code, stage, reason] of [
   ["response_truncated", "输出处理未完成", "回答已被截断"],
   ["timeout", "模型调用失败", "本轮执行超过允许的时间"],
   ["upstream_failed", "模型调用阶段中断", "本轮在调用模型服务时中断，具体原因尚未确认。"],
+  ["table_outside_task", "工具执行失败", "助手在本轮查询中还没有找到或确认这一步要用的表。"],
   ["sql_validation_failed", "SQL 校验未通过", "助手生成的 SQL 未通过校验。"],
   ["sql_read_query_required", "SQL 校验未通过", "助手生成的 SQL 不符合单条只读查询要求。"],
   ["sql_references_unverified", "SQL 校验未通过", "助手无法核实 SQL 引用的表或字段。"],
@@ -659,6 +660,34 @@ test("a corrected table lookup explains the catalog miss and keeps both suggesti
   ]);
   expect(state.closes).toBe(0);
 });
+test("a table outside the task is explained in current and legacy tool steps", async ({ page }) => {
+  const code = "table_outside_task";
+  await backend(page, {
+    tools: [{ status: "INVALID", code, message: "fixture diagnostic" }, { code }].map((result, index) => ({
+      callId: String(index + 1),
+      name: "get_table_fields",
+      status: "SUCCEEDED",
+      parameters: {},
+      result: JSON.stringify(result),
+    })),
+  });
+  await enter(page);
+  await expand(page);
+  await ask(page);
+  await expect(control(page, "apply")).toBeVisible();
+  const process = control(page, "panel").locator(".assistant-process");
+  await process.locator(":scope > button").click();
+  const steps = process.locator(".tool-step");
+  await expect(steps).toHaveCount(2);
+  for (const step of await steps.all()) {
+    const summary = step.locator("summary");
+    await expect(summary).toContainText("尚未确认目标表");
+    await summary.click();
+    await expect(step.locator(".tool-value p")).toContainText("可以换个关键词，或说明想查哪类业务数据");
+    await expect(step.locator(".tool-value pre")).toHaveCount(0);
+  }
+});
+
 test("a failed metadata tool leaves earlier authorized SQL available", async ({
   page,
 }) => {

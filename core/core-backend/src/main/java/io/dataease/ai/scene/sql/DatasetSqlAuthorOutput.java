@@ -29,6 +29,8 @@ final class DatasetSqlAuthorOutput {
             "MATCHED", "NO_MATCH", "EMPTY_CATALOG", "REGISTERED", "NO_REGISTERED_PATH", "CLARIFY_ROLE",
             "INVALID", "NOT_RUN", "UNSUPPORTED_DIALECT");
     private static final Set<String> GUIDANCE = Set.of("projection", "aggregate", "join", "monthly", "parameters");
+    private static final Set<String> TABLE_TOOLS = Set.of("search_physical_tables", "get_table_fields", "get_named_table_fields", "read_relations");
+    private static final String TABLE_OUTSIDE_TASK = "table_outside_task";
     private static final Set<String> REJECTION_REASONS = Set.of(
             "read_query", "parse", "native_syntax", "unsupported_shape", "identifier", "namespace", "table_unchecked", "column_unchecked",
             "ambiguous", "wildcard_scope");
@@ -37,25 +39,25 @@ final class DatasetSqlAuthorOutput {
 
     static String toolResult(String name, String result, Locale locale) {
         var data = read(result);
+        if (tableOutsideTask(name, data))
+            return AiToolProtocol.result(Map.of("status", "INVALID", "code", TABLE_OUTSIDE_TASK, "message", text(locale, TABLE_OUTSIDE_TASK)));
         var visible = new LinkedHashMap<String, Object>();
         switch (name) {
             case "propose_sql" -> proposal(data, visible, locale);
             case "get_table_fields", "get_named_table_fields" -> {
                 choice(data, visible, "status", Set.of("NO_MATCH", "INVALID"));
-                if ("table_outside_task".equals(data.path("code").asText())) visible.put("code", "table_outside_task");
                 copyMetadataName(data, visible, "table");
                 fields(data, visible);
             }
             case "search_physical_tables" -> {
                 choice(data, visible, "status", SEARCH_STATES);
-                tableNames(data.path("candidates"), visible);
-                if ("table_outside_task".equals(data.path("code").asText())) visible.put("code", "table_outside_task");
+                searchTables(data, "candidates", visible, locale);
             }
-            case "search_registered_tables" -> tableNames(data.path("tables"), visible);
+            case "search_registered_tables" -> searchTables(data, "tables", visible, locale);
             case "read_relations" -> choice(data, visible, "status", RELATION_STATES);
             case "read_sql_guide" -> {
                 String topic = data.path("topic").asText();
-                if (GUIDANCE.contains(topic)) visible.put("message", text(locale, "guide_" + topic));
+                if (GUIDANCE.contains(topic)) visible.put("message", text(locale, "sql_author_guide_" + topic));
             }
             case "find_historical_step" -> historical(data, visible);
             default -> { }
@@ -63,8 +65,16 @@ final class DatasetSqlAuthorOutput {
         return visible.isEmpty() ? null : AiToolProtocol.result(visible);
     }
 
-    static String proposalFailureCode(String result) {
-        return switch (read(result).path("code").asText()) {
+    private static boolean tableOutsideTask(String name, JsonNode data) {
+        return TABLE_TOOLS.contains(name) && "INVALID".equals(data.path("status").asText())
+                && TABLE_OUTSIDE_TASK.equals(data.path("code").asText());
+    }
+
+    static String invalidToolResultCode(String name, String result, String defaultCode) {
+        var data = read(result);
+        if (tableOutsideTask(name, data)) return TABLE_OUTSIDE_TASK;
+        if (!"propose_sql".equals(name)) return defaultCode;
+        return switch (data.path("code").asText()) {
             case "read_query" -> "sql_read_query_required";
             case "table_unchecked", "column_unchecked", "ambiguous" -> "sql_references_unverified";
             case "unsupported_shape" -> "sql_unsupported_shape";
@@ -82,26 +92,26 @@ final class DatasetSqlAuthorOutput {
             }
             case "UNSUPPORTED_DIALECT" -> {
                 visible.put("status", "UNSUPPORTED_DIALECT");
-                visible.put("message", text(locale, "dialect_unsupported"));
+                visible.put("message", text(locale, "sql_author_dialect_unsupported"));
             }
             case "INVALID" -> {
                 visible.put("status", "INVALID");
                 String code = data.path("code").asText();
                 boolean known = REJECTION_REASONS.contains(code);
                 if (known) visible.put("code", code);
-                visible.put("message", text(locale, known ? "rejected_" + code : "rejected"));
+                visible.put("message", text(locale, known ? "sql_author_rejected_" + code : "sql_author_rejected"));
             }
             default -> { }
         }
     }
 
-    private static String text(Locale locale, String key) {
+    private static String text(Locale locale, String key, Object... arguments) {
         Locale language = Locale.US;
         if ("zh".equals(locale.getLanguage())) {
             language = Set.of("TW", "HK", "MO").contains(locale.getCountry()) || "Hant".equals(locale.getScript())
                     ? Locale.TAIWAN : Locale.SIMPLIFIED_CHINESE;
         }
-        return Translator.getForLocale(language, "i18n_ai_sql_author_" + key);
+        return Translator.getForLocale(language, "i18n_ai_" + key, arguments);
     }
 
     private static void historical(JsonNode data, Map<String, Object> visible) {
@@ -150,7 +160,11 @@ final class DatasetSqlAuthorOutput {
         if (!fields.isEmpty()) visible.put("fields", fields);
     }
 
-    private static void tableNames(JsonNode rows, Map<String, Object> visible) {
+    private static void searchTables(JsonNode data, String key, Map<String, Object> visible, Locale locale) {
+        number(data, visible, "previouslyReturned");
+        if (visible.get("previouslyReturned") instanceof Integer count && count > 0)
+            visible.put("message", text(locale, "sql_author_previously_returned_tables", count));
+        var rows = data.path(key);
         if (!rows.isArray()) return;
         var names = new ArrayList<String>();
         for (var row : rows) {

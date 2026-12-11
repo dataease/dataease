@@ -118,6 +118,9 @@ public interface AiConversationScene {
     default ToolExecution beginTurn(Context context, String question) {
         return beginTurn(context);
     }
+    default ToolExecution beginTurn(Context context, String question, List<String> previousReadTables) {
+        return beginTurn(context, question);
+    }
     String code();
     List<Resource> resources();
     Context resolve(String resourceId, String input);

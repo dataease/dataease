@@ -5,7 +5,13 @@ import AssistantToolResult from './AssistantToolResult.vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import type { AiConversationTool } from '@/api/aiConversation'
 import { conversationFailureReason } from './assistantFailure'
-import { toolOutcome, type AnswerProcess, type ProcessEntry } from './assistantProcess'
+import {
+  isTableOutsideTask,
+  parseToolResult,
+  toolOutcome,
+  type AnswerProcess,
+  type ProcessEntry
+} from './assistantProcess'
 
 const props = defineProps<{
   process: AnswerProcess
@@ -31,10 +37,12 @@ const expanded = computed(
 )
 const format = (value: unknown) =>
   typeof value === 'string' ? value : JSON.stringify(value, null, 2)
-const verdict = (tool: AiConversationTool) => {
+const verdict = (tool: AiConversationTool, error?: string) => {
   if (active(tool)) return tr(props.sessionId ? 'tool_running' : 'incomplete')
   if (tool.status === 'CANCELLED') return tr('tool_cancelled')
-  if (tool.status === 'FAILED') return tr('tool_failed')
+  if (tool.status === 'FAILED')
+    return tr(error === 'table_outside_task' ? 'table_unconfirmed' : 'tool_failed')
+  if (isTableOutsideTask(parseToolResult(tool.result))) return tr('table_unconfirmed')
   switch (toolOutcome(tool)) {
     case 'NO_MATCH':
       return tr('table_no_match')
@@ -87,10 +95,10 @@ const actionLabel = (tool: AiConversationTool) => {
       }).trim()
     : tool.name
 }
-const outcomeLabel = (tool: AiConversationTool) =>
+const outcomeLabel = (tool: AiConversationTool, error?: string) =>
   tool.status === 'SUCCEEDED' && tool.fieldCount != null
     ? t('ai_conversation.fields_count', { count: tool.fieldCount })
-    : verdict(tool)
+    : verdict(tool, error)
 const toggleTool = (entry: ProcessEntry) => {
   if (entry.kind === 'tool') entry.open = !entry.open
 }
@@ -106,7 +114,7 @@ const toggleTool = (entry: ProcessEntry) => {
         <summary @click.prevent="toggleTool(entry)">
           <span>{{ t('ai_conversation.step_number', { number: entry.tool.stepNumber }) }} · </span>
           <strong>{{ actionLabel(entry.tool) }}</strong>
-          <span> · {{ outcomeLabel(entry.tool) }}</span>
+          <span> · {{ outcomeLabel(entry.tool, entry.error) }}</span>
         </summary>
         <dl class="tool-detail">
           <div class="tool-name">

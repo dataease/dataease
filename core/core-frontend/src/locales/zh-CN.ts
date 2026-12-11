@@ -216,6 +216,7 @@ export default {
     tool_running: '执行中',
     tool_succeeded: '成功',
     table_no_match: '当前表目录没有匹配项',
+    table_unconfirmed: '尚未确认目标表',
     tool_failed: '失败',
     tool_cancelled: '已取消',
     tool_end_reason: '原因',
@@ -471,6 +472,8 @@ export default {
     failure_session_invalidated: '当前 AI 对话已失效，无法继续读取本轮进度。',
     failure_conflict: '配置或引用已变化，请刷新后重新操作。',
     failure_invalid: 'AI 配置参数不合法。',
+    failure_table_outside_task:
+      '助手在本轮查询中还没有找到或确认这一步要用的表。可以换个关键词，或说明想查哪类业务数据，例如订单或客户。',
     failure_sql_validation_failed:
       '助手生成的 SQL 未通过校验。请明确要查询的表、字段或筛选条件后重试。',
     failure_sql_read_query_required:

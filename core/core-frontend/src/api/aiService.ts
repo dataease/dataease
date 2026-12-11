@@ -194,6 +194,7 @@ const safeFailureCodes = new Set([
   'session_invalidated',
   'conflict',
   'invalid',
+  'table_outside_task',
   'sql_validation_failed',
   'sql_read_query_required',
   'sql_references_unverified',

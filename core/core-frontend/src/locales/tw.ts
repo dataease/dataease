@@ -217,6 +217,7 @@ export default {
     tool_running: '執行中',
     tool_succeeded: '成功',
     table_no_match: '目前的資料表目錄沒有相符項目',
+    table_unconfirmed: '尚未確認目標資料表',
     tool_failed: '失敗',
     tool_cancelled: '已取消',
     tool_end_reason: '原因',
@@ -472,6 +473,8 @@ export default {
     failure_session_invalidated: '目前的 AI 對話已失效，無法繼續讀取本輪進度。',
     failure_conflict: '配置或引用已變化，請刷新後重新操作。',
     failure_invalid: 'AI 配置參數不合法。',
+    failure_table_outside_task:
+      '助手在本輪查詢中還沒有找到或確認這一步要用的資料表。可以換個關鍵字，或說明想查哪類業務資料，例如訂單或客戶。',
     failure_sql_validation_failed:
       '助手產生的 SQL 未通過驗證。請明確指定要查詢的表格、欄位或篩選條件後再試一次。',
     failure_sql_read_query_required:
