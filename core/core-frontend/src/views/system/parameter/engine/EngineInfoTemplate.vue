@@ -196,6 +196,9 @@ const getEngine = () => {
         type: '',
         sort: 0
       },
+      ...(type === 'gaussdb'
+        ? [{ pkey: 'datasource.schema', pval: configuration?.schema, type: '', sort: 0 }]
+        : []),
       {
         pkey: 'datasource.user_name',
         pval: configuration?.username,

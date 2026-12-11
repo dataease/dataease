@@ -31,6 +31,7 @@ const engineTypes = computed(() => {
     { type: 'StarRocks', name: 'StarRocks' },
     { type: 'sqlServer', name: 'SQL Server' },
     { type: 'kingbase', name: 'Kingbase' },
+    { type: 'gaussdb', name: 'GaussDB' },
     { type: 'h2', name: 'H2' }
   ]
   const dmPlugin = pluginDs.value.find(item => item.type === 'dm')
@@ -509,7 +510,9 @@ defineExpose({
       </el-form-item>
       <el-form-item
         v-if="
-          ['oracle', 'sqlServer', 'pg', 'kingbase', 'redshift', 'db2', 'dm'].includes(nodeInfo.type)
+          ['oracle', 'sqlServer', 'pg', 'kingbase', 'gaussdb', 'redshift', 'db2', 'dm'].includes(
+            nodeInfo.type
+          )
         "
         class="schema-label"
         :prop="showSchema ? '' : 'configuration.schema'"
