@@ -196,6 +196,7 @@ public final class DatasetSqlPhysicalRegression {
         // The catalog contains a literal dotted name. Finding per_user must not authorize that separate table.
         assertStatus(discoveryTurn, "get_table_fields", "table", "other.per_user", "table_outside_task");
         var turn = scene.beginTurn(context, "Summarize active sales");
+        assertStatus(turn, "search_physical_tables", "terms", "query,表", "CLARIFY_SEARCH_TERM");
         assertStatus(turn, "get_table_fields", "table", "History", "table_outside_task");
         if (!reads.isEmpty()) throw new AssertionError("A read outside task scope reached the driver: " + reads);
         var choice = scene.beginTurn(context, "1", List.of("Orders"));

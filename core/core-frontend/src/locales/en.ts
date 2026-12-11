@@ -250,6 +250,7 @@ export default {
     tool_running: 'Running',
     tool_succeeded: 'Succeeded',
     table_no_match: 'No matching table in the current catalog',
+    search_needs_business_term: 'A specific business term is needed to search for tables',
     table_unconfirmed: 'Target table unconfirmed',
     tool_failed: 'Failed',
     tool_cancelled: 'Cancelled',

@@ -44,6 +44,8 @@ const verdict = (tool: AiConversationTool, error?: string) => {
     return tr(error === 'table_outside_task' ? 'table_unconfirmed' : 'tool_failed')
   if (isTableOutsideTask(parseToolResult(tool.result))) return tr('table_unconfirmed')
   switch (toolOutcome(tool)) {
+    case 'CLARIFY_SEARCH_TERM':
+      return tr('search_needs_business_term')
     case 'NO_MATCH':
       return tr('table_no_match')
     case 'INVALID':

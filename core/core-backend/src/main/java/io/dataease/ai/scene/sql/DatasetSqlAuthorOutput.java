@@ -22,11 +22,11 @@ final class DatasetSqlAuthorOutput {
     private static final Pattern NAME_SPACE = Pattern.compile("\\p{Zs}");
     private static final Pattern FIELD_TYPE = Pattern.compile("[A-Z][A-Z0-9_]{0,63}(\\([0-9]{1,9}(,[0-9]{1,9})?\\))?");
     private static final Set<String> STEP_STATES = Set.of("STARTED", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED");
-    private static final Set<String> SEARCH_STATES = Set.of("MATCHED", "NO_MATCH", "EMPTY_CATALOG");
+    private static final Set<String> SEARCH_STATES = Set.of("MATCHED", "NO_MATCH", "EMPTY_CATALOG", "CLARIFY_SEARCH_TERM");
     private static final Set<String> RELATION_STATES = Set.of("REGISTERED", "NO_REGISTERED_PATH", "CLARIFY_ROLE");
     private static final Set<String> HISTORY_STATES = Set.of("FOUND", "MISSING", "AMBIGUOUS");
     private static final Set<String> HISTORICAL_OUTCOMES = Set.of(
-            "MATCHED", "NO_MATCH", "EMPTY_CATALOG", "REGISTERED", "NO_REGISTERED_PATH", "CLARIFY_ROLE",
+            "MATCHED", "NO_MATCH", "EMPTY_CATALOG", "CLARIFY_SEARCH_TERM", "REGISTERED", "NO_REGISTERED_PATH", "CLARIFY_ROLE",
             "INVALID", "NOT_RUN", "UNSUPPORTED_DIALECT");
     private static final Set<String> GUIDANCE = Set.of("projection", "aggregate", "join", "monthly", "parameters");
     private static final Set<String> TABLE_TOOLS = Set.of("search_physical_tables", "get_table_fields", "get_named_table_fields", "read_relations");

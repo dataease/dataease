@@ -25,7 +25,7 @@ final class DatasetSqlEvidence {
     private static final Map<String, Set<String>> HISTORICAL_OUTCOMES = Map.of(
             "propose_sql", Set.of("INVALID", "NOT_RUN", "UNSUPPORTED_DIALECT"),
             "read_relations", Set.of("REGISTERED", "NO_REGISTERED_PATH", "CLARIFY_ROLE"),
-            "search_physical_tables", Set.of("MATCHED", "NO_MATCH", "EMPTY_CATALOG"));
+            "search_physical_tables", Set.of("MATCHED", "NO_MATCH", "EMPTY_CATALOG", "CLARIFY_SEARCH_TERM"));
 
     static Map<String, Object> historicalOutcome(String tool, String result) {
         var allowed = HISTORICAL_OUTCOMES.get(tool);
