@@ -1,8 +1,11 @@
+import { parseHttpUrl } from './httpUrl'
+
 // 编辑器自定义事件
 const events = {
   redirect(url) {
-    if (url) {
-      window.location.href = url
+    const target = parseHttpUrl(url)
+    if (target) {
+      window.location.href = target.href
     }
   },
 

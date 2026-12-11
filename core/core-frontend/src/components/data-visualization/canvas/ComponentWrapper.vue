@@ -22,6 +22,7 @@ import Board from '@/components/de-board/Board.vue'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { activeWatermarkCheckUser, removeActiveWatermark } from '@/components/watermark/watermark'
 import { isMobile } from '@/utils/utils'
+import { parseHttpUrl } from '@/utils/httpUrl'
 import { isDashboard, isMainCanvas } from '@/utils/canvasUtils'
 import {
   isBlurBgEnabled,
@@ -418,7 +419,13 @@ const onWrapperClick = e => {
         dvMainStore.popAreaActiveSwitch()
       })
     } else if (config.value.events.type === 'jump') {
-      const url = config.value.events.jump.value
+      const target = parseHttpUrl(config.value.events.jump?.value)
+      if (!target) {
+        e?.preventDefault()
+        e?.stopPropagation()
+        return
+      }
+      const url = target.href
       const jumpType = config.value.events.jump.type
       try {
         if ('newPop' === jumpType) {
