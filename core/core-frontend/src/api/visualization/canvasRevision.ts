@@ -25,6 +25,7 @@ export async function postCanvasRelation(
     (canvas.dvInfo.contentId ?? null) === revision.expectedContentId
   ) {
     canvas.dvInfo.contentId = revision.contentId
+    if (canvas.dvInfo.status === 1) canvas.dvInfo.status = 2
   }
   return response
 }
