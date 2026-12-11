@@ -3,7 +3,7 @@
   lang="ts"
   generic="T extends { questionId: string; question: string; answer: string }"
 >
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import AssistantAnswer from './AssistantAnswer.vue'
 
@@ -12,7 +12,6 @@ const props = defineProps<{
   turns: T[]
   disabled?: boolean
   readonly?: boolean
-  progress?: number
   workspace?: HTMLElement | null
   editorReserve?: number
   inputTestId?: string
@@ -54,6 +53,9 @@ const keydown = (event: KeyboardEvent) => {
   if (!event.repeat) send()
 }
 const conversation = ref<HTMLElement>()
+const conversationContent = ref<HTMLElement>()
+let followingLatest = true
+let lastScrollTop = 0
 const logId = useId()
 const locatedQuestion = ref<string>()
 let highlightTimer: number | undefined
@@ -64,6 +66,7 @@ const locateQuestion = (id: string) => {
   if (!log) return
   const question = questionGroup(log, id)?.querySelector<HTMLElement>('.question')
   if (!question) return
+  followingLatest = false
   const top =
     log.scrollTop + question.getBoundingClientRect().top - log.getBoundingClientRect().top - 12
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -88,18 +91,38 @@ const latestScrollTop = (log: HTMLElement) => {
   }
   return Math.max(0, log.scrollHeight - log.clientHeight)
 }
+const atLatest = (log: HTMLElement, top: number) => Math.abs(top - log.scrollTop) <= 4
 const scrollToLatest = () => {
   const log = conversation.value
-  if (log) log.scrollTop = latestScrollTop(log)
+  if (!log) return
+  const top = latestScrollTop(log)
+  if (!followingLatest && !atLatest(log, top)) return
+  followingLatest = true
+  log.scrollTop = top
+  lastScrollTop = log.scrollTop
+}
+const onConversationScroll = () => {
+  const log = conversation.value
+  // Our own scroll event can arrive after another piece of the answer has rendered.
+  if (!log || log.scrollTop === lastScrollTop) return
+  lastScrollTop = log.scrollTop
+  followingLatest = atLatest(log, latestScrollTop(log))
+}
+const onDisclosureClick = (event: MouseEvent) => {
+  if (
+    event.target instanceof Element &&
+    event.target.closest('details:not([open]) > summary, [aria-expanded="false"]')
+  ) {
+    followingLatest = false
+  }
 }
 watch(
-  [() => props.turns.length, () => props.progress, () => props.disabled],
-  async ([count], [previous]) => {
-    const log = conversation.value
-    if (log && count === previous && Math.abs(latestScrollTop(log) - log.scrollTop) > 4) return
-    await nextTick()
+  () => props.turns.length,
+  () => {
+    followingLatest = true
     scrollToLatest()
-  }
+  },
+  { flush: 'post' }
 )
 
 const minimum = ref(0)
@@ -116,8 +139,12 @@ const measure = () => {
 watch(width, size => emit('resize', size))
 watch(() => props.editorReserve, measure)
 let observer: ResizeObserver | undefined
+let conversationObserver: ResizeObserver | undefined
 onMounted(() => {
   scrollToLatest()
+  conversationObserver = new ResizeObserver(scrollToLatest)
+  conversationObserver.observe(conversation.value!)
+  conversationObserver.observe(conversationContent.value!)
   if (props.workspace) {
     measure()
     observer = new ResizeObserver(measure)
@@ -127,6 +154,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   window.clearTimeout(highlightTimer)
+  conversationObserver?.disconnect()
   observer?.disconnect()
   window.removeEventListener('resize', measure)
 })
@@ -184,32 +212,41 @@ const resizeKey = (event: KeyboardEvent) => {
       <strong>{{ title }}</strong>
       <slot name="header-actions" />
     </header>
-    <div :id="logId" ref="conversation" class="conversation" role="log">
-      <article
-        v-for="group in groups"
-        :key="group[0].turn.questionId"
-        :data-question-id="group[0].turn.questionId"
-      >
-        <p class="question" :class="{ located: locatedQuestion === group[0].turn.questionId }">
-          {{ group[0].turn.question }}
-        </p>
-        <component
-          :is="attempt < group.length - 1 ? 'details' : 'div'"
-          v-for="({ turn, index }, attempt) in group"
-          :key="index"
-          class="attempt"
+    <div
+      :id="logId"
+      ref="conversation"
+      class="conversation"
+      role="log"
+      @scroll="onConversationScroll"
+      @click.capture="onDisclosureClick"
+    >
+      <div ref="conversationContent">
+        <article
+          v-for="group in groups"
+          :key="group[0].turn.questionId"
+          :data-question-id="group[0].turn.questionId"
         >
-          <summary v-if="attempt < group.length - 1">
-            {{ t('ai_conversation.previous_answer') }} <slot name="previous" :turn="turn" />
-          </summary>
-          <div class="attempt-content">
-            <slot name="attempt" :turn="turn" :index="index">
-              <AssistantAnswer v-if="turn.answer" :text="turn.answer" />
-            </slot>
-          </div>
-        </component>
-      </article>
-      <slot name="notice" />
+          <p class="question" :class="{ located: locatedQuestion === group[0].turn.questionId }">
+            {{ group[0].turn.question }}
+          </p>
+          <component
+            :is="attempt < group.length - 1 ? 'details' : 'div'"
+            v-for="({ turn, index }, attempt) in group"
+            :key="index"
+            class="attempt"
+          >
+            <summary v-if="attempt < group.length - 1">
+              {{ t('ai_conversation.previous_answer') }} <slot name="previous" :turn="turn" />
+            </summary>
+            <div class="attempt-content">
+              <slot name="attempt" :turn="turn" :index="index">
+                <AssistantAnswer v-if="turn.answer" :text="turn.answer" />
+              </slot>
+            </div>
+          </component>
+        </article>
+        <slot name="notice" />
+      </div>
     </div>
     <footer class="composer">
       <slot name="reference" :locate-question="locateQuestion" />
