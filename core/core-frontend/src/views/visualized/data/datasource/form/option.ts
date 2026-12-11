@@ -69,6 +69,12 @@ export const dsTypes = [
     extraParams: ''
   },
   {
+    type: 'gbase8c',
+    name: 'GBase 8c',
+    catalog: 'OLTP',
+    extraParams: 'sslmode=require&connectTimeout=10'
+  },
+  {
     type: 'gaussdb',
     name: 'GaussDB',
     catalog: 'OLTP',
