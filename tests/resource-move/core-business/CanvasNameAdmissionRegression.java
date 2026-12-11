@@ -102,6 +102,9 @@ public class CanvasNameAdmissionRegression {
             set(manage, "coreOptRecentManage", mock(CoreOptRecentManage.class));
             var revisions = new VisualizationDraftManage();
             set(revisions, "dataVisualizationInfoRepository", rows);
+            set(revisions, "snapshotDataVisualizationInfoRepository", drafts);
+            set(revisions, "coreVisualizationManage", manage);
+            set(revisions, "resourceMoveGuard", guard);
             var target = new DataVisualizationServer();
             set(target, "resourceMoveGuard", guard); set(target, "queryFactory", new JPAQueryFactory(em));
             set(target, "visualizationDraftManage", revisions); set(target, "coreVisualizationManage", manage);
@@ -166,6 +169,25 @@ public class CanvasNameAdmissionRegression {
                     }
                 }
             check(cases == 8);
+            for (int state : new int[]{0, 1, 2}) {
+                long id = 3000L + state;
+                tx.executeWithoutResult(s -> {
+                    CoreBusinessMoveRegression.visualization(em, id, 44, "association", false);
+                    var canvas = em.find(DataVisualizationInfo.class, id);
+                    canvas.setContentId("published");
+                    canvas.setStatus(state);
+                    canvas.setComponentData("[]");
+                    em.persist(io.dataease.utils.BeanUtils.copyBean(new SnapshotDataVisualizationInfo(), canvas));
+                });
+                var revision = new io.dataease.api.visualization.request.VisualizationDraftRevision(true, "published", "edited");
+                tx.executeWithoutResult(s -> revisions.lockForAssociation(id, revision));
+                for (String table : new String[]{"data_visualization_info", "snapshot_data_visualization_info"}) {
+                    check(jdbc.queryForObject("select status from " + table + " where id=?", Integer.class, id) == (state == 0 ? 0 : 2));
+                    check("edited".equals(jdbc.queryForObject("select content_id from " + table + " where id=?", String.class, id)));
+                    check("[]".equals(jdbc.queryForObject("select component_data from " + table + " where id=?", String.class, id)));
+                }
+            }
+            System.out.println("PASS association edit updates draft and published status/revision, retaining unpublished canvases");
             // Enterprise folders exist in the registry only. The extension receives the name and
             // existing flags after authorization, even if an old form sends other metadata.
             var folderManage = spy(manage);
