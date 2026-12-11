@@ -39,6 +39,11 @@ function db_defaults() {
          DB_DEFAULT_PARAMS="connectTimeout=10"
          DB_DRIVER_PATTERN="postgresql-*.jar"
          ;;
+      gbase8c)
+         DB_DEFAULT_PORT=5431
+         DB_DEFAULT_PARAMS="sslmode=require&connectTimeout=10"
+         DB_DRIVER_PATTERN="gbase8c-jdbc-*.jar"
+         ;;
       oracle)
          DB_DEFAULT_PORT=1521
          DB_DEFAULT_PARAMS="useUnicode=true&characterEncoding=UTF-8"
@@ -81,7 +86,7 @@ function set_database_profile() {
       profile="${profile#"${profile%%[![:space:]]*}"}"
       profile="${profile%"${profile##*[![:space:]]}"}"
       case "$profile" in
-         mysql|pg|oracle|dm|kingbase|sqlserver|greatsql)
+         mysql|pg|oracle|dm|kingbase|sqlserver|greatsql|gbase8c)
             [[ "$database_profile_set" == true ]] && continue
             profile="$DE_DB_TYPE"
             database_profile_set=true
@@ -180,8 +185,9 @@ function prompt_database_config() {
    echo -e "  5) Kingbase (人大金仓)"
    echo -e "  6) SQLServer"
    echo -e "  7) GreatSQL"
+   echo -e "  8) GBase 8c (Oracle/A 或 PostgreSQL/PG 兼容模式，UTF8)"
    local answer
-   read_db_input -p "请输入序号 [1-7]，默认 1 (MySQL): " answer
+   read_db_input -p "请输入序号 [1-8]，默认 1 (MySQL): " answer
    case "${answer:-1}" in
       2) DE_DB_TYPE=pg ;;
       3) DE_DB_TYPE=oracle ;;
@@ -189,6 +195,7 @@ function prompt_database_config() {
       5) DE_DB_TYPE=kingbase ;;
       6) DE_DB_TYPE=sqlserver ;;
       7) DE_DB_TYPE=greatsql ;;
+      8) DE_DB_TYPE=gbase8c ;;
       *) DE_DB_TYPE=mysql ;;
    esac
 
@@ -234,6 +241,7 @@ function copy_db_driver() {
       log_content "[错误] 安装包必须包含唯一的 ${DE_DB_TYPE} 驱动（${DB_DRIVER_PATTERN}），实际找到 ${#driver_sources[@]} 个"
       return 1
    fi
+   [[ "${1:-}" == "--check" ]] && return 0
    driver_source="${driver_sources[0]}"
    local driver_name="${driver_source##*/}"
    local driver_target="${DE_RUN_BASE}/data/driver"
@@ -699,6 +707,13 @@ function main() {
    }
    check_and_prepare_env_params
    set_run_base_path
+   if [[ "$DE_DB_TYPE" == "gbase8c" ]]; then
+      if [[ "$DE_EXTERNAL_DB" != "true" || -z "${DE_DB_SCHEMA:-}" ]]; then
+         log_content "[错误] GBase 8c 需使用外部数据库并指定已创建的 DE_DB_SCHEMA"
+         exit 1
+      fi
+      copy_db_driver --check || exit 1
+   fi
    prepare_sync_auth || exit 1
    if [[ "$INSTALL_TYPE" == "upgrade" ]]; then
       sync_auth_prepare_images "$CURRENT_DIR" || exit 1

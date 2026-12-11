@@ -277,6 +277,7 @@ public abstract class Provider {
             case pg:
             case kingbase:
             case gaussdb:
+            case gbase8c:
                 sqlDialect = PostgresqlSqlDialect.DEFAULT;
                 break;
             case redshift:
