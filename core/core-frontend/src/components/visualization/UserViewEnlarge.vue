@@ -152,11 +152,12 @@
 </template>
 
 <script setup lang="ts">
-import type { ChartRuntimeSnapshot } from '@/hooks/web/useChartRuntimeCache'
+import type { ChartRuntimeCache, ChartRuntimeSnapshot } from '@/hooks/web/useChartRuntimeCache'
 let sourceRuntime: ChartRuntimeSnapshot | undefined
+let stopWaitingForData: (() => void) | undefined
 import { waitForResourceImages } from '@/utils/resourceImageCache'
 import ComponentWrapper from '@/components/data-visualization/canvas/ComponentWrapper.vue'
-import { computed, h, nextTick, reactive, ref } from 'vue'
+import { computed, h, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { deepCopy, exportPermission, shareAllows } from '@/utils/utils'
 import icon_download_outlined from '@/assets/svg/icon_download_outlined.svg'
@@ -307,10 +308,12 @@ const dialogInit = (
   view,
   item,
   opt,
-  params: { scale: number; runtime?: ChartRuntimeSnapshot } = { scale: 0.5 }
+  params: { scale: number; runtime?: ChartRuntimeCache } = { scale: 0.5 }
 ) => {
   if (opt === 'details' && !shareAllows(1)) return
-  sourceRuntime = params.runtime
+  stopWaitingForData?.()
+  const runtime = params.runtime
+  sourceRuntime = runtime?.snapshot()
   view = sourceRuntime?.view || view
   state.scale = params.scale
   sourceViewType.value = view.type
@@ -335,7 +338,27 @@ const dialogInit = (
     } else {
       assign(viewInfo.value, DETAIL_TABLE_ATTR)
     }
-    dataDetailsOpt()
+    const viewId = view.id
+    const scoped = !!sourceRuntime
+    const readData = () =>
+      scoped
+        ? runtime.view?.id === viewId
+          ? runtime.data
+          : undefined
+        : dvMainStore.getViewDataDetails(viewId)
+    if (!readData()) {
+      detailsError.value = true
+      stopWaitingForData = watch(readData, data => {
+        if (!data || !dialogShow.value) return
+        stopWaitingForData?.()
+        sourceRuntime = runtime?.snapshot()
+        if (sourceRuntime) viewInfo.value.chartExtRequest = deepCopy(sourceRuntime.request)
+        detailsError.value = false
+        dataDetailsOpt()
+      })
+    } else {
+      dataDetailsOpt()
+    }
   }
   nextTick(() => {
     initWatermark()
@@ -352,7 +375,7 @@ const dataDetailsOpt = () => {
         chartComponentDetails.value?.renderChartFromDialog(viewInfo.value, viewDataInfo.left)
         chartComponentDetails2.value?.renderChartFromDialog(viewInfo.value, viewDataInfo.right)
       } else {
-        chartComponentDetails.value.renderChartFromDialog(viewInfo.value, viewDataInfo)
+        chartComponentDetails.value?.renderChartFromDialog(viewInfo.value, viewDataInfo)
       }
     } else {
       detailsError.value = true
@@ -365,6 +388,7 @@ const handleClick = tab => {
     const viewDataInfo = sourceRuntime
       ? sourceRuntime.data
       : dvMainStore.getViewDataDetails(viewInfo.value.id)
+    if (!viewDataInfo) return
     if (tab === 'left') {
       chartComponentDetails.value?.renderChartFromDialog(viewInfo.value, viewDataInfo.left)
     } else if (tab === 'right') {
@@ -485,8 +509,10 @@ const initWatermark = () => {
   activeWatermarkCheckUser('enlarge-inner-content', 'canvas-main', state.scale)
 }
 const handleClose = () => {
+  stopWaitingForData?.()
   G2TooltipCarousel.closeEnlargeDialogDestroy(viewInfo.value.id)
 }
+onBeforeUnmount(() => stopWaitingForData?.())
 defineExpose({
   dialogInit
 })
