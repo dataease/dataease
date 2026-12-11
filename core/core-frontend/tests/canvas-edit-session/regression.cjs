@@ -319,7 +319,7 @@ test('加载未就绪时所有公共保存入口均不发请求', async () => {
 const extract = (file, names) => {
   const source = fs
     .readFileSync(file, 'utf8')
-    .split('<script setup lang="ts">')[1]
+    .split(/<script (?:setup lang="ts"|lang="ts" setup)>/)[1]
     .split('</script>')[0]
   const ast = ts.createSourceFile(file + '.ts', source, ts.ScriptTarget.Latest, true)
   return ast.statements
@@ -333,6 +333,24 @@ const extract = (file, names) => {
     .map(statement => statement.getText(ast))
     .join('\n')
 }
+
+test('大屏底栏缩放重绘视图但不产生未保存的编辑', () => {
+  const zoom = extract('src/components/data-visualization/ComponentToolBarV3.vue', [
+    'handleScaleChange',
+    'scaleDecrease',
+    'scaleIncrease'
+  ])
+  let renders = 0
+  const context = {
+    scale: { value: 92 },
+    canvasStyleData: { value: { tScale: 1 } },
+    emitRenderChartAll: () => renders++,
+    snapshotStore: { recordSnapshotCache: () => assert.fail('缩放记录了内容编辑') }
+  }
+  vm.runInNewContext(zoom + '\nhandleScaleChange(); scaleDecrease(3); scaleIncrease(3)', context)
+  assert.equal(context.canvasStyleData.value.tScale, 0.92)
+  assert.equal(renders, 3)
+})
 for (const [file, type, key] of [
   ['src/views/dashboard/index.vue', 'dashboard', 'resourceId'],
   ['src/views/data-visualization/indexV3.vue', 'dataV', 'dvId']
