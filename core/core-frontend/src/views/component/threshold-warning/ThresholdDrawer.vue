@@ -180,10 +180,11 @@ const saveHandler = () => {
     param["id"] = thresholdId.value;
   }
   const method = isEdit.value ? thresholdEditApi : thresholdSaveApi;
+  const resourceId = chartInfo.value.resourceId
   return method(param).then((res) => {
     if (!res?.code) {
       ElMessage.success(t("common.save_success"));
-      emit("refreshList");
+      emit('refreshList', resourceId)
       cancelClick();
     }
   });
