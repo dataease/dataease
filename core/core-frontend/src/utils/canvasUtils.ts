@@ -1,5 +1,5 @@
 import { hasErrorContract } from '@/config/axios/error'
-import { checkCanvasRevision } from '@/api/visualization/canvasRevision'
+import { canvasRestoredChannel, checkCanvasRevision } from '@/api/visualization/canvasRevision'
 import { saveWithConflict } from '@/utils/canvasSaveConflict'
 import { captureCanvasSave, failCanvasEditSession } from '@/utils/canvasEditSession'
 import {
@@ -969,6 +969,11 @@ export async function recoverPublishedCanvas() {
   const { id, type, name, pid, contentId } = curDvInfo.value
   const revision = { id, contentId }
   await recoverToPublished({ id, type, name, ...checkCanvasRevision(contentId) })
+  if (typeof BroadcastChannel !== 'undefined') {
+    const channel = new BroadcastChannel(canvasRestoredChannel)
+    channel.postMessage(String(id))
+    channel.close()
+  }
   if (!isCurrentCanvasRevision(revision)) return
   await snapshotStore.clearCanvasDraft(id)
   if (isCurrentCanvasRevision(revision)) {
