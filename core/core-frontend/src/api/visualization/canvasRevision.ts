@@ -3,6 +3,8 @@ import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { isDesktop } from '@/utils/ModelUtil'
 import { guid } from '@/views/visualized/data/dataset/form/util'
 
+export const canvasRestoredChannel = 'dataease-canvas-restored'
+
 export const checkCanvasRevision = (contentId?: string | null) => ({
   checkHistory: !isDesktop(),
   expectedContentId: contentId ?? null
