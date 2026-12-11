@@ -38,8 +38,6 @@ public class GBase8cHibernateCustomizer implements HibernatePropertiesCustomizer
                 throw new IllegalStateException("Database requires UTF8 encoding, found " + encoding);
             }
             if (isGBase8c(version)) {
-                System.out.println(version);
-                System.out.println(mode);
                 applyGBase8cDialect(properties, mode);
             } else if (isGaussDB(version)) {
 
