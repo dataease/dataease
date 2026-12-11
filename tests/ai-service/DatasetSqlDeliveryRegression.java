@@ -51,11 +51,17 @@ final class DatasetSqlDeliveryRegression {
                     ? call("provider_call_id", "propose_sql", JSON.writeValueAsString(Map.of("sql", DENIED_SQL)))
                     : chunks();
             case "sql-delivery-terminal-read", "sql-delivery-terminal-references", "sql-delivery-terminal-shape",
-                 "sql-delivery-terminal-generic", "sql-delivery-terminal-other-tool" -> {
+                 "sql-delivery-terminal-generic", "sql-delivery-terminal-table-scope" -> {
                 long corrections = messages.findValuesAsText("role").stream().filter("tool"::equals).count();
                 String callId = "provider_call_id" + corrections;
-                if (mode.equals("sql-delivery-terminal-other-tool"))
-                    yield call(callId, "get_table_fields", JSON.writeValueAsString(Map.of("table", "unchecked_tool_argument" + corrections)));
+                if (mode.equals("sql-delivery-terminal-table-scope")) {
+                    String table = "unchecked_tool_argument";
+                    yield switch ((int) corrections) {
+                        case 0 -> call(callId, "get_named_table_fields", JSON.writeValueAsString(Map.of("table", table, "fields", "ID")));
+                        case 1 -> call(callId, "read_relations", JSON.writeValueAsString(Map.of("fromTable", table, "toTable", "AI_PROBE")));
+                        default -> call(callId, "get_table_fields", JSON.writeValueAsString(Map.of("table", table)));
+                    };
+                }
                 String sql = switch (mode) {
                     case "sql-delivery-terminal-read" -> DENIED_SQL;
                     case "sql-delivery-terminal-references" -> FREE_SQL + corrections;
@@ -77,9 +83,22 @@ final class DatasetSqlDeliveryRegression {
             };
             case "sql-delivery-outside-task", "sql-delivery-business-label", "sql-delivery-ambiguous" -> switch (last.path("tool_call_id").asText("")) {
                 case "" -> call("discovery", "search_physical_tables", JSON.writeValueAsString(Map.of(
-                        "terms", mode.equals("sql-delivery-outside-task") ? "AI_PROBE" : "Probe table")));
+                        "terms", mode.equals("sql-delivery-outside-task") ? "发票" : "Probe table")));
                 case "discovery" -> call("read", "get_table_fields", "{\"table\":\"AI_PROBE\"}");
-                case "read" -> call("outside", "propose_sql", JSON.writeValueAsString(Map.of("sql", PROPOSED_SQL)));
+                case "read" -> {
+                    if (!mode.equals("sql-delivery-ambiguous"))
+                        yield call("outside", "propose_sql", JSON.writeValueAsString(Map.of("sql", PROPOSED_SQL)));
+                    var first = JSON.readTree(last.path("content").asText());
+                    yield first.path("fields").findValuesAsText("name").equals(List.of("ID"))
+                            ? call("second", "get_table_fields", "{\"table\":\"AI_PROBE2\"}")
+                            : frame(Map.of("content", "Missing first structure"), "stop");
+                }
+                case "second" -> {
+                    var second = JSON.readTree(last.path("content").asText());
+                    yield second.path("fields").findValuesAsText("name").equals(List.of("ID"))
+                            ? frame(Map.of("content", "Both tables contain ID. Do you mean AI_PROBE or AI_PROBE2?"), "stop")
+                            : frame(Map.of("content", "Missing second structure"), "stop");
+                }
                 default -> chunks();
             };
             case "sql-delivery-new-output" -> switch (last.path("tool_call_id").asText("")) {
@@ -482,7 +501,7 @@ final class DatasetSqlDeliveryRegression {
             safe(outside);
             if (outside.at("/result").hasNonNull("sql") || !outside.path("suggestions").isEmpty()
                     || !outside.toString().contains("table_outside_task"))
-                throw new AssertionError("A tool search for a model-invented term must not authorize a table: " + outside);
+                throw new AssertionError("A table absent from the search result must remain outside the task: " + outside);
 
             mode.set("sql-delivery-business-label");
             var label = terminal(mvc, start(mvc, session, "Show ID from the Probe table", Locale.US));
@@ -493,9 +512,10 @@ final class DatasetSqlDeliveryRegression {
             mode.set("sql-delivery-ambiguous");
             var ambiguous = terminal(mvc, start(mvc, session, "Show ID from the Probe table", Locale.US));
             safe(ambiguous);
-            if (ambiguous.at("/result").hasNonNull("sql") || !ambiguous.path("suggestions").isEmpty()
-                    || !ambiguous.toString().contains("AI_PROBE2") || !ambiguous.toString().contains("table_outside_task"))
-                throw new AssertionError("Ambiguous grounded candidates must wait for the author's choice: " + ambiguous);
+            if (!"COMPLETED".equals(ambiguous.path("status").asText()) || ambiguous.at("/result").hasNonNull("sql")
+                    || !ambiguous.path("suggestions").isEmpty()
+                    || !ambiguous.at("/result/text").asText().contains("Do you mean AI_PROBE or AI_PROBE2?"))
+                throw new AssertionError("After inspecting indistinguishable candidates, ask which one the author wants: " + ambiguous);
 
             mode.set("sql-delivery-accepted");
             int before = requests.size();
@@ -542,7 +562,7 @@ final class DatasetSqlDeliveryRegression {
                 new Rejection("references", "table_unchecked", "sql_references_unverified"),
                 new Rejection("shape", "unsupported_shape", "sql_unsupported_shape"),
                 new Rejection("generic", "parse", "sql_validation_failed"),
-                new Rejection("other-tool", "table_outside_task", "invalid"))) {
+                new Rejection("table-scope", "table_outside_task", "table_outside_task"))) {
             var session = openForAudit(mvc, "proposal-" + expected.scenario());
             int before = requests.size();
             try {
@@ -558,6 +578,13 @@ final class DatasetSqlDeliveryRegression {
                 var rejected = events.findParents("outcome").stream()
                         .filter(tool -> "INVALID".equals(tool.path("outcome").asText())).toList();
                 int corrections = answer.at("/recovery/corrections").asInt(-1);
+                if ("table-scope".equals(expected.scenario())) {
+                    for (var tool : rejected) {
+                        var result = JSON.readTree(tool.path("result").asText());
+                        if (!result.path("message").asText().contains("find or confirm the table"))
+                            throw new AssertionError("The author needs a safe, localized reason for a rejected table read: " + result);
+                    }
+                }
                 if (!"FAILED".equals(answer.path("status").asText()) || !execution.equals(answer.path("executionId").asText())
                         || corrections != 2 || rejected.size() != corrections
                         || rejected.stream().map(tool -> tool.path("result").asText())

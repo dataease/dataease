@@ -250,6 +250,7 @@ export default {
     tool_running: 'Running',
     tool_succeeded: 'Succeeded',
     table_no_match: 'No matching table in the current catalog',
+    table_unconfirmed: 'Target table unconfirmed',
     tool_failed: 'Failed',
     tool_cancelled: 'Cancelled',
     tool_end_reason: 'Reason',
@@ -528,6 +529,8 @@ export default {
       'This AI conversation is no longer active. Its progress can’t be retrieved.',
     failure_conflict: 'Configuration changed. Refresh and retry.',
     failure_invalid: 'Invalid AI configuration.',
+    failure_table_outside_task:
+      'The assistant has yet to find or confirm the table needed for this step. Try another search term or describe the records you want, such as orders or customers.',
     failure_sql_validation_failed:
       'The generated SQL did not pass validation. Specify the tables, columns, or filters you need and try again.',
     failure_sql_read_query_required:

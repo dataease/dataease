@@ -32,14 +32,14 @@ final class EditorStepSearch {
     private record Facts(String resource, boolean cross, String table, Map<String, String> parameters, String status, String error,
                          Map<String, Object> evidence) { }
 
-    private static boolean matchesReadTable(HistoricalStep step, String subject) {
+    static String readTable(HistoricalStep step) {
         if (!"SUCCEEDED".equals(step.status()) || step.result() == null
-                || !("get_table_fields".equals(step.name()) || "get_named_table_fields".equals(step.name()))) return false;
+                || !("get_table_fields".equals(step.name()) || "get_named_table_fields".equals(step.name()))) return null;
         try {
             var read = JSON.readTree(step.result());
-            return read.path("fields").isArray() && subject.equals(read.path("table").textValue());
+            return read != null && read.path("fields").isArray() ? read.path("table").textValue() : null;
         } catch (IOException unreadable) {
-            return false;
+            return null;
         }
     }
 
@@ -101,7 +101,7 @@ final class EditorStepSearch {
                 boolean namedSubject = !"*".equals(subject);
                 boolean knownSubject = List.of("table", "name", "expression", "topic", "fromTable", "toTable").stream()
                         .anyMatch(key -> subject.equalsIgnoreCase(step.parameters().get(key)));
-                if (namedSubject && !knownSubject) knownSubject = matchesReadTable(step, subject);
+                if (namedSubject && !knownSubject) knownSubject = subject.equals(readTable(step));
                 if (namedSubject && !knownSubject && !"revalidate_current_formula".equals(step.name())) continue;
                 if (authorized.add(answer.context())) scene.authorize(answer.context());
                 var evidence = scene.historicalEvidence(answer.context(), step, projection);

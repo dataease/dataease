@@ -69,8 +69,12 @@ public class AiDatasourceTools {
         public boolean isCross() { return isCross; }
         @Nullable public DatasourceExecutionVersion executionVersion() { return executionVersion; }
 
-        void recordCandidate(String table) { turnCatalog.candidates.add(table); }
         public boolean isCandidate(String table) { return turnCatalog.candidates.contains(table); }
+        RepeatedSearch repeatedSearch(TableSearch search) { return turnCatalog.repeatedSearches.get(search); }
+        void recordSearch(TableSearch search, List<String> shown, String repeatedResult, boolean more) {
+            turnCatalog.candidates.addAll(shown);
+            turnCatalog.repeatedSearches.put(search, new RepeatedSearch(repeatedResult, more, turnCatalog.candidates.size()));
+        }
 
         /** A physical object only enters proposal scope after an authorized, current-turn field read. */
         public void recordChecked(TableFields physical, boolean full, List<String> requested) {
@@ -107,9 +111,20 @@ public class AiDatasourceTools {
         }
     }
 
+    record TableSearch(String tool, Set<String> terms) {
+        TableSearch(String tool, List<String> terms) {
+            this(tool, Set.copyOf(terms.stream().map(term -> term.toLowerCase(Locale.ROOT)).toList()));
+        }
+    }
+    record RepeatedSearch(String result, boolean more, int candidateCount) {
+        // Other clues may have revealed more matches since a truncated search. Recount without paging.
+        boolean current(Scope scope) { return !more || candidateCount == scope.turnCatalog.candidates.size(); }
+    }
+
     private static final class TurnCatalog {
         private PhysicalTableCatalog directory;
         private final Set<String> candidates = new HashSet<>();
+        private final Map<TableSearch, RepeatedSearch> repeatedSearches = new HashMap<>();
         private final Map<String, TableFields> fields = new HashMap<>();
         private final Map<String, CheckedTable> checked = new HashMap<>();
         private final Map<String, Set<String>> ambiguousFields = new HashMap<>();

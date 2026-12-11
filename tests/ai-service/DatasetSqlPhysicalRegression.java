@@ -42,6 +42,11 @@ public final class DatasetSqlPhysicalRegression {
                     current.setTableName("Channel_Live");
                     current.setName("当前渠道" + "注".repeat(40000));
                     tables.add(current);
+                    for (String name : List.of("per_user_a", "per_user_b", "users", "per_username", "superuser")) {
+                        var table = new DatasetTableDTO();
+                        table.setTableName(name);
+                        tables.add(table);
+                    }
                 }
                 return new PhysicalTableCatalog("sales-test", tables, name -> {
                     reads.add(name);
@@ -70,6 +75,10 @@ public final class DatasetSqlPhysicalRegression {
                 || found.toString().length() > 4000 || !reads.equals(List.of("directory"))) throw new AssertionError(found + " " + reads);
         if (!call(turn, "search_physical_tables", "terms", "xxx").contains("NO_MATCH"))
             throw new AssertionError("no match must distinguish an empty catalog");
+        var plural = json.readTree(call(turn, "search_physical_tables", "terms", "users"));
+        if (!plural.path("candidates").findValuesAsText("table").equals(List.of("users", "per_user_a", "per_user_b"))
+                || !"users".equals(plural.at("/candidates/1/matchedTerms/0").asText()) || plural.path("more").asBoolean())
+            throw new AssertionError("A literal plural precedes complete singular identifier parts: " + plural);
         String fields = call(turn, "get_table_fields", "table", "Channel_Live");
         if (!fields.contains("channel_id")) throw new AssertionError(fields);
         call(turn, "get_table_fields", "table", "T300");
@@ -189,6 +198,8 @@ public final class DatasetSqlPhysicalRegression {
         var turn = scene.beginTurn(context, "Summarize active sales");
         assertStatus(turn, "get_table_fields", "table", "History", "table_outside_task");
         if (!reads.isEmpty()) throw new AssertionError("A read outside task scope reached the driver: " + reads);
+        var choice = scene.beginTurn(context, "1", List.of("Orders"));
+        assertStatus(choice, "propose_sql", "sql", "SELECT COUNT(*) FROM \"Sales\".\"Orders\"", "table_unchecked");
         String discovery = call(turn, "search_physical_tables", "terms", "active sales");
         if (!discovery.contains("Orders")) throw new AssertionError(discovery);
         turn.execute("get_named_table_fields", Map.of("table", "Orders", "fields", "NetAmount"), () -> {}, Long.MAX_VALUE);
@@ -297,6 +308,7 @@ public final class DatasetSqlPhysicalRegression {
     private static void verifyBusinessAndPhysicalNames(int size) throws Exception {
         var opens = new AtomicInteger();
         var metadata = new AiDatasourceTools(null, null, null, null) {
+            @Override public Datasource resolve(String id) { return new Datasource(id, "fixture", "1", "mysql"); }
             @Override public Datasource authorize(Scope scope) { return new Datasource("11", "fixture", "1", "mysql"); }
             @Override protected PhysicalTableCatalog openCatalog(long id) {
                 opens.incrementAndGet();
@@ -326,9 +338,38 @@ public final class DatasetSqlPhysicalRegression {
                 || candidates.findValuesAsText("table").stream().noneMatch(name -> name.contains("用户表"))) {
             throw new AssertionError("Expected both physical and business-name candidates in " + size + " tables: " + result);
         }
-        var exact = json.readTree(search.execute(scope, Map.of("terms", "用户,PER_USER,USER"), () -> {}, Long.MAX_VALUE));
-        if (!"per_user".equals(exact.at("/candidates/0/table").asText()) || opens.get() != 1) {
-            throw new AssertionError("Expected an exact physical name and one authorized directory read: " + exact);
+        var refined = json.readTree(search.execute(scope, Map.of("terms", "用户,PER_USER,USER"), () -> {}, Long.MAX_VALUE));
+        var additions = refined.path("candidates").findValuesAsText("table");
+        if (additions.size() != 5 || !Collections.disjoint(candidates.findValuesAsText("table"), additions)
+                || refined.path("previouslyReturned").asInt() == 0 || opens.get() != 1) {
+            throw new AssertionError("A different clue set must fill its five places with unseen matches using the same directory: " + refined);
+        }
+        var fresh = AiDatasourceTools.Scope.editor("11", "1", false);
+        var exact = json.readTree(search.execute(fresh, Map.of("terms", "用户,PER_USER,USER"), () -> {}, Long.MAX_VALUE));
+        if (!"per_user".equals(exact.at("/candidates/0/table").asText()))
+            throw new AssertionError("Exact physical names should rank first in a fresh turn: " + exact);
+        if (size == 591) {
+            var scene = new AiDatasetSqlScene(metadata, new AiQueryDialect(new EngineManage(), null),
+                    new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()),
+                    DatasetSqlRelationRegression.registry(List.of()));
+            var turn = scene.beginTurn(scene.resolve("11", ""), "查询所有用户");
+            var translated = json.readTree(call(turn, "search_physical_tables", "terms", "user"));
+            var returned = translated.path("candidates").findValuesAsText("table");
+            if (!translated.path("more").asBoolean() || !returned.containsAll(List.of("per_user", "per_user_role")))
+                throw new AssertionError("English clues from a Chinese question must reach physical search: " + translated);
+            var omitted = List.of("per_auth_busi_user", "per_user_role", "per_user_variable",
+                    "per_user_platform", "per_user_mfa", "per_user").stream().filter(name -> !returned.contains(name)).findFirst().orElseThrow();
+            var repeated = json.readTree(call(turn, "search_physical_tables", "terms", "USER， user"));
+            if (!repeated.path("candidates").isEmpty() || !repeated.path("more").asBoolean()
+                    || repeated.path("previouslyReturned").asInt() != returned.size())
+                throw new AssertionError("An equivalent clue must not turn the omitted physical table into the next page: " + repeated);
+            assertStatus(turn, "get_table_fields", "table", omitted, "table_outside_task");
+            var narrowed = json.readTree(call(turn, "search_physical_tables", "terms", "user," + omitted));
+            var revisited = json.readTree(call(turn, "search_physical_tables", "terms", "user"));
+            if (!narrowed.path("candidates").findValuesAsText("table").equals(List.of(omitted))
+                    || !revisited.path("candidates").isEmpty() || revisited.path("more").asBoolean()
+                    || revisited.path("previouslyReturned").asInt() != returned.size() + 1)
+                throw new AssertionError("A repeated clue must account for intervening discoveries without paging: " + narrowed + revisited);
         }
     }
 

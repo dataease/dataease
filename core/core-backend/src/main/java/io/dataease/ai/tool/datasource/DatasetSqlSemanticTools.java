@@ -97,8 +97,12 @@ public class DatasetSqlSemanticTools {
             var id = Long.valueOf(scope.resourceId());
             var terms = Arrays.stream(args.get("terms").split("[,，]")).map(String::strip)
                     .filter(s -> !s.isEmpty()).distinct().limit(12).toList();
+            var search = new AiDatasourceTools.TableSearch(definition.name(), terms);
+            var repeated = scope.repeatedSearch(search);
+            if (repeated != null && repeated.current(scope)) return repeated.result();
             var fields = registry.registeredFields(id).stream().collect(Collectors.groupingBy(FieldSemantic::tableName));
             var matches = new ArrayList<Match>();
+            int matched = 0, previouslyReturned = 0;
             for (var table : registry.list(id).tables()) {
                 active.run();
                 if (!table.active() || !table.available()) continue;
@@ -112,17 +116,29 @@ public class DatasetSqlSemanticTools {
                 }
                 var found = terms.stream().filter(term -> labels.stream().filter(Objects::nonNull)
                         .anyMatch(label -> label.toLowerCase(Locale.ROOT).contains(term.toLowerCase(Locale.ROOT)))).toList();
-                if (!found.isEmpty()) matches.add(new Match(table.tableName(), found, terms.contains(table.tableName())));
+                if (found.isEmpty()) continue;
+                matched++;
+                if (scope.isCandidate(table.tableName())) {
+                    previouslyReturned++;
+                } else if (repeated == null) {
+                    matches.add(new Match(table.tableName(), found, terms.contains(table.tableName())));
+                }
             }
             matches.sort(Comparator.comparing(Match::exact).reversed()
                     .thenComparing(Comparator.comparingInt((Match m) -> m.matchedTerms().size()).reversed())
                     .thenComparing(Match::table));
             var selected = candidates(matches, terms);
+            boolean more = matched > previouslyReturned + selected.size();
             metadata.authorize(scope);
-            String result = AiToolProtocol.result(Map.of("tables", selected, "more", matches.size() > selected.size()));
-            selected.forEach(match -> scope.recordCandidate(match.table()));
+            String result = result(selected, previouslyReturned, more);
+            scope.recordSearch(search, selected.stream().map(Match::table).toList(),
+                    result(List.of(), previouslyReturned + selected.size(), more), more);
             return result;
         });
+    }
+
+    private static String result(List<Match> tables, int previous, boolean more) {
+        return AiToolProtocol.result(Map.of("tables", tables, "previouslyReturned", previous, "more", more));
     }
 
     private static List<Match> candidates(List<Match> ranked, List<String> terms) {

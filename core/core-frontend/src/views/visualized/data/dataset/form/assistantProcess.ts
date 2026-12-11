@@ -25,6 +25,15 @@ export function parseToolResult(value?: string): unknown {
   }
 }
 
+export function isTableOutsideTask(result: unknown): boolean {
+  return (
+    result !== null &&
+    typeof result === 'object' &&
+    'code' in result &&
+    result.code === 'table_outside_task'
+  )
+}
+
 export function toolOutcome(tool: AiConversationTool): string | undefined {
   if (tool.outcome != null) return tool.outcome
   const result = parseToolResult(tool.result)

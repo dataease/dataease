@@ -37,6 +37,7 @@ const failureSteps: Partial<Record<string, AnswerFailure['step']>> = {
   input_limit: 'input_step',
   output_limit: 'output_step',
   response_truncated: 'output_step',
+  table_outside_task: 'tool_step',
   sql_validation_failed: 'sql_validation_step',
   sql_read_query_required: 'sql_validation_step',
   sql_references_unverified: 'sql_validation_step',

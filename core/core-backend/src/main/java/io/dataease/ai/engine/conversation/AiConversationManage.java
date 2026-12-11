@@ -156,14 +156,16 @@ public class AiConversationManage implements AiToolConversationFeature {
         final boolean synchronousHistory;
         final int priorAnswers;
         final Map<String, Object> turnFacts;
+        final List<String> previousReadTables;
         final Map<String, Object> selectedSuggestion;
         final Locale editorLocale;
         long historyVersion;
         final Map<String, Run> retries = new HashMap<>();
         Run first, latest;
         Task(State state, Turn request, Prompt prompt, AiToolProtocol.Input input, long historyVersion,
-             boolean synchronousHistory, Map<String, Object> turnFacts) {
+             boolean synchronousHistory, Map<String, Object> turnFacts, List<String> previousReadTables) {
             this.turnFacts = turnFacts;
+            this.previousReadTables = previousReadTables;
             this.synchronousHistory = synchronousHistory;
             this.selectedSuggestion = selection(state, request);
             this.editorLocale = LocaleContextHolder.getLocale();
@@ -583,7 +585,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (state.editor != null && state.editor.toolHistory || !state.toolHistory.isEmpty()) throw AiErrors.error("unsupported");
             var facts = scene(state.view.scene()).turnFacts(state.context);
             var messages = promptHistory(state, facts.prompt());
-            messages.add(new UserMessage(currentQuestion(state, request)));
+            messages.add(new UserMessage(currentQuestion(state, request, List.of())));
             Prompt prompt = new Prompt(messages);
             var scope = new AiDataScope(id, state.view.contextVersion(), AiPromptFingerprint.of(prompt), false, null);
             var engine = runtime.getObject();
@@ -635,10 +637,15 @@ public class AiConversationManage implements AiToolConversationFeature {
     private Task prepareTask(State state, Turn request, List<AiToolProtocol.Definition> definitions, boolean synchronousHistory) {
         var facts = scene(state.view.scene()).turnFacts(state.context);
         var messages = promptHistory(state, facts.prompt());
-        String question = authorized(state, () -> currentQuestion(state, request));
+        // A bare option number refers to the preceding answer. Its business meaning belongs to the model.
+        var previousReadTables = "dataset-sql".equals(state.view.scene())
+                && (request.choice() != null || request.text().strip().matches("[1-9１-９][0-9０-９]*"))
+                ? state.stepHistory.previousReadTables(state.context) : List.<String>of();
+        String question = authorized(state, () -> currentQuestion(state, request, previousReadTables));
         messages.add(new UserMessage(question));
         return new Task(state, request, new Prompt(List.copyOf(messages)),
-                toolInput(state, messages.getFirst().getText(), question, definitions), state.historyVersion, synchronousHistory, facts.history());
+                toolInput(state, messages.getFirst().getText(), question, definitions), state.historyVersion,
+                synchronousHistory, facts.history(), previousReadTables);
     }
     public Execution start(String id, Turn request) {
         State state = owned(id);
@@ -755,7 +762,9 @@ public class AiConversationManage implements AiToolConversationFeature {
             }
             var acceptedInput = input;
             run.begin = () -> {
-                run.tools = scene.beginTurn(state.context, task.request.text());
+                // A shortcut echoes the assistant's option label, including any unverified table names.
+                String authorText = task.request.choice() == null ? task.request.text() : "";
+                run.tools = scene.beginTurn(state.context, authorText, task.previousReadTables);
                 if (stream instanceof AiRuntimeManage.ToolStreaming tools) tools.send(acceptedInput, () -> progress(run), text -> append(run, text), step -> toolStep(run, step), failure -> fail(run, failure));
                 else ((AiRuntimeManage.Streaming) stream).start(() -> progress(run), text -> append(run, text), () -> complete(run), failure -> fail(run, failure));
             };
@@ -1122,13 +1131,14 @@ public class AiConversationManage implements AiToolConversationFeature {
         else selected.put("textOmitted", true);
         return Map.copyOf(selected);
     }
-    private String currentQuestion(State state, Turn request) {
+    private String currentQuestion(State state, Turn request, List<String> previousReadTables) {
         String question = request.text();
         var scene = scene(state.view.scene());
         if (scene.editorConversation()) {
             var envelope = new LinkedHashMap<String, Object>();
             var answers = state.stepHistory.answers();
             if (!answers.isEmpty()) envelope.put("earlierDialogue", EditorDialogue.project(answers));
+            if (!previousReadTables.isEmpty()) envelope.put("previousReadTables", previousReadTables);
             var choice = request.choice();
             if (choice != null) {
                 if (answers.isEmpty() || choice.answerNumber() != answers.size() || choice.optionNumber() < 1)
@@ -1314,7 +1324,11 @@ public class AiConversationManage implements AiToolConversationFeature {
                 if (formulaBatch) {
                     if (run.toolRequests.contains(canonical)) throw AiErrors.error("duplicate_tool_call");
                 } else {
-                    if (!run.toolRequests.add(canonical)) throw AiErrors.error("duplicate_tool_call");
+                    boolean newRequest = run.toolRequests.add(canonical);
+                    // Repeating these searches reports the current match count without paging.
+                    if (!newRequest && !("dataset-sql".equals(scene.code())
+                            && Set.of("search_registered_tables", "search_physical_tables").contains(call.name())))
+                        throw AiErrors.error("duplicate_tool_call");
                     run.toolIds.add(call.id());
                 }
             }
