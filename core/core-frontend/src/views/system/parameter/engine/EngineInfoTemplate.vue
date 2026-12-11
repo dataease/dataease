@@ -196,9 +196,6 @@ const getEngine = () => {
         type: '',
         sort: 0
       },
-      ...(type === 'gbase8c'
-        ? [{ pkey: 'datasource.schema', pval: configuration?.schema, type: '', sort: 0 }]
-        : []),
       {
         pkey: 'datasource.user_name',
         pval: configuration?.username,

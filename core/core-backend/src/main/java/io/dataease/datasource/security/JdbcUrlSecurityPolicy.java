@@ -19,7 +19,6 @@ public final class JdbcUrlSecurityPolicy {
             Map.entry("oracle", "jdbc:oracle"),
             Map.entry("db2", "jdbc:db2"),
             Map.entry("gaussdb", "jdbc:gaussdb"),
-            Map.entry("gbase8c", "jdbc:gbase8c://"),
             Map.entry("pg", "jdbc:postgresql"),
             Map.entry("kingbase", "jdbc:kingbase"),
             Map.entry("redshift", "jdbc:redshift"),
