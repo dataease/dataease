@@ -37,6 +37,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -47,10 +48,15 @@ public final class MetadataTaskRegression {
     private final List<Object> controllers = new ArrayList<>();
     private final AtomicReference<Runnable> beforeCustomers = new AtomicReference<>();
     private volatile Set<String> invalidSemanticTables = Set.of();
+    private volatile Map<String, Integer> tableHttpErrors = Map.of();
+    private volatile CountDownLatch customerResponseGate;
     private volatile boolean rejectStreaming;
 
     public void beforeCustomers(Runnable operation) { beforeCustomers.set(operation); }
     public void invalidSemantics(Set<String> tables) { invalidSemanticTables = tables; }
+    public void tableHttpErrors(Map<String, Integer> errors) { tableHttpErrors = Map.copyOf(errors); }
+    public void holdCustomerResponse(CountDownLatch gate) { customerResponseGate = gate; }
+    public int requestCount() { return requests.size(); }
     public void rejectStreaming(boolean reject) { rejectStreaming = reject; }
 
     public void schema(Configuration mapping) {
@@ -158,6 +164,24 @@ public final class MetadataTaskRegression {
             return;
         }
         var data = JSON.readTree(messages.get(messages.size() - 1).path("content").asText());
+        var gate = customerResponseGate;
+        if (gate != null && "Customers".equals(data.path("metadata").path("name").asText())) {
+            try {
+                if (!gate.await(30, TimeUnit.SECONDS)) throw new AssertionError("fixture did not release the provider");
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+        var httpError = tableHttpErrors.get(data.path("metadata").path("name").asText());
+        if (httpError != null) {
+            var bodyBytes = JSON.writeValueAsBytes(Map.of("error", Map.of("code", httpError == 408 ? "private-unrecognized-code" : "gateway_timeout",
+                    "message", "private diagnostic body test marker")));
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(httpError, bodyBytes.length);
+            exchange.getResponseBody().write(bodyBytes);
+            return;
+        }
         if (data.isObject() && invalidSemanticTables.contains(data.path("metadata").path("name").asText())) {
             answer = "controlled invalid business JSON";
         } else if (data.isObject() && data.path("metadata").path("name").asText().equals("Orders")) {

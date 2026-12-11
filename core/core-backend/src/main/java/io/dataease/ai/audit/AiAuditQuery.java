@@ -402,7 +402,7 @@ final class AiAuditQuery {
         return id == null ? null : values.get(id);
     }
 
-    private static Summary summary(CoreAiAuditExecution row, Map<Long, AiAuditNames.Actor> actors,
+    private Summary summary(CoreAiAuditExecution row, Map<Long, AiAuditNames.Actor> actors,
             Map<Long, String> organizations, Map<String, String> resources, AiAuditEvidence.Statistics stats) {
         var actor = lookup(actors, row.getActorId());
         var resourceId = resourceId(row);
@@ -413,7 +413,8 @@ final class AiAuditQuery {
                 row.getIncomplete(), row.getGapCount(), row.getLastSequence(), actor == null ? null : actor.name(),
                 actor == null ? null : actor.account(), lookup(organizations, row.getOrganizationId()), resourceId,
                 lookup(resources, resourceId), AiAuditEvidence.duration(row.getStartedAt(), row.getFinishedAt()),
-                stats.usage(), stats.modelCount(), row.getCancellationReason(), row.getFailureCode(), row.getRunStartedAt());
+                stats.usage(), stats.modelCount(), row.getCancellationReason(), row.getFailureCode(), row.getRunStartedAt(),
+                evidence.taskDiagnostics(row));
     }
 
     private record Filters(String actorName, String actorAccount, String resourceName, String resourceId,

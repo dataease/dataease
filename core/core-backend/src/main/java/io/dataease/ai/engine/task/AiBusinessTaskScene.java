@@ -30,8 +30,15 @@ public interface AiBusinessTaskScene extends AiConversationScene {
 
     void execute(Context context, Execution execution);
 
+    interface BatchProgress {
+        int written();
+        int skipped();
+    }
+
     interface Execution {
         void check();
+        /** Called before continuing past a failed item in a batch. */
+        void itemFailed(String item, RuntimeException cause);
         default String call(Prompt prompt) { return call(prompt, Function.identity()); }
         /** Validate the returned business payload within the scope of its model exchange. */
         <T> T call(Prompt prompt, Function<String, T> validate);

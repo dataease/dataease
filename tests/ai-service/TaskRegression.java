@@ -210,6 +210,12 @@ public final class TaskRegression {
         String path = "/ai/tasks/" + a.path("taskId").asText();
         var cancelled = json.readTree(mvc.perform(post(path + "/cancel")).andReturn().getResponse().getContentAsString());
         if (!"CANCELLED".equals(cancelled.path("status").asText())) throw new AssertionError("queued cancellation is durable");
+        var stopped = json.readTree(mvc.perform(get("/ai/audit/lookup").param("number", a.path("taskId").asText()))
+                .andReturn().getResponse().getContentAsString());
+        if (stopped.size() != 1 || !"CANCELLED".equals(stopped.at("/0/status").asText())
+                || !"cancelled".equals(stopped.at("/0/failureCode").asText())
+                || stopped.at("/0/tokenUsage/modelRequests").asInt(-1) != 0 || stopped.at("/0/lastSequence").asInt(-1) != 0)
+            throw new AssertionError("cancelling a queued task must preserve its reason without any send: " + stopped);
         var notices = json.readTree(mvc.perform(get("/ai/tasks/notices")).andReturn().getResponse().getContentAsString());
         if (notices.size() != 1 || !"CANCELLED".equals(notices.get(0).path("status").asText())) throw new AssertionError("offline cancelled task has durable completion notice");
         mvc.perform(post("/ai/tasks/notices/" + a.path("attemptId").asText() + "/ack"));

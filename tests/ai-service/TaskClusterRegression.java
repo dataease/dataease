@@ -460,6 +460,9 @@ public final class TaskClusterRegression {
         var cleanup = new io.dataease.ai.retention.AiRetentionCleanup(em, manager);
         cleanup.clean(); cleanup.clean();
         var evidence = call(recovered, auditPath, "GET", "");
+        var interruptedSummary = call(recovered, auditPath + "/summary", "GET", "");
+        check("interrupted".equals(interruptedSummary.path("failureCode").asText()) && "INTERRUPTED".equals(interruptedSummary.path("status").asText()),
+                "the audit summary reports the authoritative worker-loss reason");
         check("INTERRUPTED".equals(evidence.path("status").asText()) && evidence.path("incomplete").asBoolean(),
                 "another node must finalize audit after its execution owner is killed");
         check(evidence.path("finishedAt").asLong() == interrupted.path("finishedAt").asLong()
@@ -492,6 +495,53 @@ public final class TaskClusterRegression {
         check(rows.path("items").findValuesAsText("executionId").contains(stoppingExecution),
                 "interrupted audit filter includes the gracefully stopped task");
         System.out.println("PASS graceful shutdown preserves the interrupted attempt in audit summary and list");
+        auditExecutionTimeouts(accepting);
+    }
+    private static void auditExecutionTimeouts(int accepting) throws Exception {
+        var settings = (com.fasterxml.jackson.databind.node.ObjectNode) call(accepting, "/ai/settings", "GET", "");
+        settings.put("expectedVersion", settings.path("rowVersion").asLong()).put("backgroundTimeoutSeconds", 10);
+        check(call(accepting, "/ai/settings", "POST", settings.toString()).path("backgroundTimeoutSeconds").asInt() == 10,
+                "the public settings endpoint accepted the ten-second background execution timeout");
+        String modelKey = "slow-audit-deadline";
+        String prepareKey = "audit-deadline-during-prepare";
+        var model = call(accepting, "/ai/tasks", "POST", body(modelKey));
+        var prepare = call(accepting, "/ai/tasks", "POST", body(prepareKey).replace("select 1", "controlled-start-read"));
+        // The accepting node has no scheduler. Hold the worker's first resource check past its deadline.
+        Files.createFile(output.resolve("start-read-enabled"));
+        node("audit-timeouts", true);
+        String modelPath = "/ai/tasks/" + model.path("taskId").asText();
+        awaitSend(accepting, modelPath, modelKey);
+        try {
+            verifyExecutionTimeout(accepting, model, modelKey, "MODEL", 1);
+            check(Files.exists(output.resolve("start-read-consumed")), "worker entered the pre-dispatch resource check");
+            verifyExecutionTimeout(accepting, prepare, prepareKey, "PREPARE", 0);
+        } finally {
+            release.get(modelKey).countDown();
+        }
+    }
+    private static void verifyExecutionTimeout(int port, JsonNode accepted, String key, String stage, int expectedSends) throws Exception {
+        String taskId = accepted.path("taskId").asText();
+        var task = await(port, "/ai/tasks/" + taskId, "FAILED");
+        String execution = task.path("executionId").asText();
+        var summary = await(port, "/ai/audit/" + execution + "/summary", "FAILED");
+        var listed = call(port, "/ai/audit?status=FAILED", "GET", "").path("items");
+        var row = java.util.stream.StreamSupport.stream(listed.spliterator(), false)
+                .filter(item -> execution.equals(item.path("executionId").asText())).findFirst().orElseThrow();
+        check("execution_timeout".equals(task.path("errorCode").asText()) && task.path("result").isNull()
+                        && task.path("startedAt").equals(summary.path("runStartedAt")) && task.path("finishedAt").equals(summary.path("finishedAt"))
+                        && task.path("finishedAt").asLong() - task.path("startedAt").asLong() >= TimeUnit.SECONDS.toMillis(10),
+                "the running task reached its configured deadline and kept its actual execution timing");
+        for (var record : List.of(row, summary)) {
+            check(taskId.equals(record.path("taskId").asText()) && "execution_timeout".equals(record.path("failureCode").asText())
+                            && stage.equals(record.at("/taskDiagnostics/stage").asText())
+                            && record.at("/tokenUsage/modelRequests").asInt(-1) == expectedSends
+                            && record.path("lastSequence").asInt(-1) == expectedSends,
+                    "audit list and detail report the same execution timeout, stage and observed requests");
+        }
+        check(sends.getOrDefault(key, 0) == expectedSends, "actual upstream request count matches audit evidence");
+        System.out.println("DIAG execution_timeout taskId=" + taskId + " executionId=" + execution + " stage=" + stage
+                + " runStartedAt=" + summary.path("runStartedAt").asLong() + " finishedAt=" + summary.path("finishedAt").asLong()
+                + " durationMillis=" + summary.path("durationMillis").asLong() + " modelRequests=" + expectedSends);
     }
     private static void idleWindow(JdbcTemplate jdbc, String label) throws Exception {
         // H2 measures executed SQL in the owned database, including transactions from the other JVM.

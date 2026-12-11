@@ -27,6 +27,12 @@ export interface AiAuditSearch extends AiAuditFilterValues {
   sortDirection?: 'asc' | 'desc'
 }
 
+export interface AiAuditFailureDetails {
+  stage?: string | null
+  httpStatus?: number | null
+  providerCode?: string | null
+}
+
 export interface AiAuditSummary {
   executionId: string
   taskId: string | null
@@ -52,6 +58,11 @@ export interface AiAuditSummary {
   status: string | null
   cancellationReason?: 'USER_CANCELLED' | 'SESSION_INVALIDATED' | null
   failureCode?: string | null
+  taskDiagnostics?:
+    | (AiAuditFailureDetails & {
+        failedItems?: (AiAuditFailureDetails & { item: string; errorCode: string })[] | null
+      })
+    | null
   incomplete: boolean | null
   gapCount: number | null
   lastSequence: number | null

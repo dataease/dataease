@@ -856,11 +856,31 @@ public final class AuditRegression {
         String originalReceipt = submitted.getHeader("X-DE-Request-ID");
         requireIssuedId(originalReceipt, null);
         if (!"QUEUED".equals(task.path("status").asText())) throw new AssertionError("The background request must first be queued");
-        assertDiagnosticMatch(mvc, json, originalReceipt, null);
+        var queued = json.readTree(mvc.perform(get("/ai/audit/lookup").param("number", task.path("taskId").asText()))
+                .andReturn().getResponse().getContentAsString());
+        String queuedExecution = queued.at("/0/executionId").asText();
+        if (queued.size() != 1 || queuedExecution.isBlank() || !"QUEUED".equals(queued.at("/0/status").asText())
+                || queued.at("/0/lastSequence").asInt(-1) != 0 || queued.at("/0/tokenUsage/modelRequests").asInt(-1) != 0
+                || !queued.at("/0/runStartedAt").isNull())
+            throw new AssertionError("an admitted task must be visible while queued without any model evidence: " + queued);
+        assertDiagnosticMatch(mvc, json, originalReceipt, queuedExecution);
+        var timeoutRequest = Map.of("capability", "sql.assist", "scene", "sql", "resourceId", "11",
+                "editorId", "queue-timeout", "submissionKey", "queue-timeout", "text", "Never sent");
+        var expiring = json.readTree(mvc.perform(post("/ai/tasks").contentType("application/json")
+                .content(json.writeValueAsBytes(timeoutRequest))).andReturn().getResponse().getContentAsString());
+        jdbc.update("update core_ai_task_attempt set queue_deadline=? where id=?", System.currentTimeMillis() - 1, expiring.path("attemptId").asLong());
         tasks.start();
+        var timedOut = awaitTask(mvc, json, "/ai/tasks/" + expiring.path("taskId").asText(), "FAILED");
+        var timedOutSummary = json.readTree(mvc.perform(get("/ai/audit/" + timedOut.path("executionId").asText() + "/summary"))
+                .andReturn().getResponse().getContentAsString());
+        if (!"queue_timeout".equals(timedOutSummary.path("failureCode").asText()) || !"QUEUE".equals(timedOutSummary.at("/taskDiagnostics/stage").asText())
+                || !timedOutSummary.path("runStartedAt").isNull() || timedOutSummary.path("lastSequence").asInt(-1) != 0
+                || timedOutSummary.at("/tokenUsage/modelRequests").asInt(-1) != 0)
+            throw new AssertionError("queue expiration must publish its reason and zero model requests: " + timedOutSummary);
         String path = "/ai/tasks/" + task.path("taskId").asText();
         var original = awaitTask(mvc, json, path, "FAILED");
         String originalExecution = original.path("executionId").asText();
+        if (!originalExecution.equals(queuedExecution)) throw new AssertionError("dispatch replaced the accepted execution ID");
         assertDiagnosticMatch(mvc, json, originalReceipt, originalExecution);
         var timing = json.readTree(mvc.perform(get("/ai/audit/" + originalExecution + "/summary")).andReturn().getResponse().getContentAsString());
         if (timing.path("startedAt").asLong() < task.path("createdAt").asLong()

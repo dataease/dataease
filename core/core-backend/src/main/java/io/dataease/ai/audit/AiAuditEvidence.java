@@ -26,6 +26,16 @@ final class AiAuditEvidence {
         this.json = json;
     }
 
+    TaskDiagnostics taskDiagnostics(CoreAiAuditExecution row) {
+        if (row.getTaskDiagnostics() == null) return null;
+        try {
+            return json.readValue(row.getTaskDiagnostics(), TaskDiagnostics.class);
+        } catch (JsonProcessingException invalid) {
+            // Older or incomplete evidence must not prevent access to the execution and its steps.
+            return null;
+        }
+    }
+
     EntryPage entries(CoreAiAuditExecution execution, EntrySearch search) {
         int page = search.page() == null ? 1 : search.page();
         int pageSize = search.pageSize() == null ? 20 : search.pageSize();

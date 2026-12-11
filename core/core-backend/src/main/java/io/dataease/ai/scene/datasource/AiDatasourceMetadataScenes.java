@@ -79,7 +79,8 @@ public class AiDatasourceMetadataScenes {
         return kind == Kind.RELATION ? "datasource-relations" : "datasource-semantics";
     }
 
-    private record Summary(int written, int skipped, int failed, String errorCode, String stackTrace) {
+    private record Summary(int written, int skipped, int failed, String errorCode, String stackTrace)
+            implements AiBusinessTaskScene.BatchProgress {
         Summary(int written, int skipped, int failed) { this(written, skipped, failed, null, null); }
     }
 
@@ -272,11 +273,12 @@ public class AiDatasourceMetadataScenes {
                             previous.skipped() + (written == 0 ? 1 : 0), previous.failed(), previous.errorCode(), previous.stackTrace());
                 });
             } catch (RuntimeException failure) {
+                execution.itemFailed(name, failure);
                 LogUtil.error("AI datasource semantic item failed: datasourceId=" + datasourceId
                         + ", itemIndex=" + selectedTables.indexOf(name)
                         + ", errorCode=" + AiErrors.code(failure), failure);
                 execution.check();
-                summary = execution.write(() -> new Summary(previous.written(), previous.skipped(), previous.failed() + 1, AiErrors.code(failure), io.dataease.ai.support.AiFailureTrace.format(failure)));
+                summary = execution.write(() -> new Summary(previous.written(), previous.skipped(), previous.failed() + 1, AiErrors.taskCode(failure), io.dataease.ai.support.AiFailureTrace.format(failure)));
                 // A model send refused by the attempt's limit or deadline ends the run, including later tables.
                 if (Set.of("step_limit", "model_idle_timeout", "execution_timeout").contains(summary.errorCode())
                         || summary.failed() == selectedTables.size()) throw failure;

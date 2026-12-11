@@ -535,6 +535,10 @@ Occupancy begins at acceptance and lasts through QUEUED, RUNNING, tool work and 
 
 ## Execution audit
 
+持久后台任务从受理起为每次尝试分配执行编号。管理员可从「AI 服务 → 调用记录」查看排队、运行及最终结果。排队超时和首次模型发送前的错误也有执行记录。模型请求和工具步骤按实际发生次数记录。自动重试保留每次调用证据，手动重试产生单独的执行记录。
+
+列表展示简要原因。详情展示可确认的阶段、安全错误码、执行编号，以及已采集的上游 HTTP 状态和可识别的供应商错误码。批量语义补全有部分结果时，审计可显示「部分完成」，列出已记录的失败表和各自原因。权限检查失败、用户取消和执行节点中断按已知事实分别展示。
+
 Actual model sends and tool invocations produce administrator audit evidence associated with the existing execution, task, attempt and recovery step identifiers. Each technical resend has a separate entry and predecessor, while model correction remains a separate count. Payload capture includes server-built system/context/history/tool definitions and consumed vendor output, including process fields and partial failed/cancelled responses. Only actual provider usage is stored; absent usage remains null. Authentication headers and known connection keys, including keys echoed across response frames, are excluded.
 
 `GET /ai/audit/{executionId}` is a bounded detail contract, separate from owner-only tasks, events, results and completion notices. Authorization targets the persisted execution workspace and rechecks current authority before delivery. The internal, unmapped `InteractiveAuthApi.checkAiAuditAccess(...)` returns explicit Boolean permission; false, null, missing or old extensions deny licensed audit access. Configuration-menu access does not grant audit permission. Community mode has no workspace administrator role. Deploy the matching public SDK/core and extension implementation together to enable the additional licensed capability; older extensions paired with this core fail closed for AI usage and configuration as well as audit. The new extension adapter requires the matching SDK common scope contract; the earlier audit-only old-SDK source-compatibility evidence does not cover this adapter.
@@ -545,11 +549,11 @@ Audit persistence uses short independent transactions with at most two writes pe
 
 既有 AI 服务设置接口与调用限制抽屉提供独立的 `retention.auditDays`（默认 30）和 `retention.deliveryDays`（默认 7），均为 1–3650 的整数天数。沿用配置管理权限与 `expectedVersion` CAS；旧客户端省略 `retention` 时保留当前值，不改变模型配置、密钥或同步 SDK 契约。
 
-审计使用执行开始时的配置快照，并以结束时间计算到期日；后台结果及待投递完成通知使用尝试进入终态时的配置计算到期日。已经写入的到期时间保持不变，调长期限不能恢复过期正文，调短期限不追溯删除既有结果。读取端按到期时间立即拒绝，过期交付使用 `result_expired` / `NOT_FOUND`（契约 2 为 HTTP 404，旧消费者沿用业务码 50001 的 HTTP 409），独立于物理清理进度；不会从管理员审计重建用户交付结果。
+持久后台任务在受理时固定审计留存天数，其他执行在开始时固定。审计以执行结束时间计算到期日；后台结果及待投递完成通知使用尝试进入终态时的配置计算到期日。已经写入的到期时间保持不变，调长期限不能恢复过期正文，调短期限不追溯删除既有结果。读取端按到期时间立即拒绝，过期交付使用 `result_expired` / `NOT_FOUND`（契约 2 为 HTTP 404，旧消费者沿用业务码 50001 的 HTTP 409），独立于物理清理进度；不会从管理员审计重建用户交付结果。
 
 清理作业为已清理的尝试写入标记，为已清理的审计保留仅含执行 ID 的墓碑。`AiRetentionCleanup` 在应用就绪后每分钟分批执行，单轮最多处理 100 个交付尝试与 100 个审计执行。公开 Java `clean()` 是运维/隔离验收使用的正式作业入口，没有新增普通用户 HTTP 清理接口或历史列表。
 
-审计记录保存执行期限、开始时的留存天数和补记标记。清理作业每轮先补记最多 100 个未结束审计：后台采用持久尝试的终态和结束时间，其他执行只在固定期限到达后标为中断；仍在排队或运行的后台尝试不被审计作业终止。普通终态留出五秒给正常回调完成写入。补记标识审计不完整，保留已采集正文及已完成条目，只结束未完成条目；带补记标记的执行拒绝迟到写入覆盖终态、到期时间或已结束条目，也不能新增条目。普通同步 SDK 的完成记录不带此标记，同一上下文后续合法调用仍逐次记录审计。该过程不恢复聊天、重放模型或生成缺失结果。
+审计记录保存执行期限、冻结的留存天数和补记标记。清理作业分批核对持久任务尝试，在可验证的身份、执行关联及留存范围内补建记录、校正终态和已知原因。完全缺少历史留存依据时，仅在原策略的最短留存期（1 天）内补建。后台使用尝试实际的结束时间计算有效期，其他未结束的执行在固定期限到达后才补记中断；仍在排队或运行的后台尝试不被审计作业终止。普通终态留出五秒给正常回调完成写入。补记标识审计不完整，保留已采集正文及已完成条目，只结束未完成条目；带补记标记的执行拒绝迟到写入覆盖终态、到期时间或已结束条目，也不能新增条目。普通同步 SDK 的完成记录不带此标记，同一上下文后续合法调用仍逐次记录审计。该过程不恢复聊天、重放模型或生成缺失结果。
 
 升级时，旧审计缺失的留存天数按当时的配置补齐。未结束记录缺失执行期限时，以开始时间加 300 秒计算。如果开始时间也缺失，则从升级时间起算。既有终态和到期时间不变，部分迁移重试不覆盖已补字段。新执行始终采用自身原始快照。
 
