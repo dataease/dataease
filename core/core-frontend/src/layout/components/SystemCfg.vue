@@ -6,7 +6,6 @@ import { computed } from 'vue'
 
 const appearanceStore = useAppearanceStoreWithOut()
 const navigateBg = computed(() => appearanceStore.getNavigateBg)
-const showDoc = computed(() => appearanceStore.getShowDoc)
 const { push, resolve } = useRouter()
 const redirectUser = () => {
   const sysMenu = resolve('/system')
@@ -26,8 +25,7 @@ const redirectUser = () => {
     <div
       class="sys-setting"
       :class="{
-        'is-light-setting': navigateBg && navigateBg === 'light',
-        'in-iframe-setting': !showDoc
+        'is-light-setting': navigateBg && navigateBg === 'light'
       }"
     >
       <el-icon @click="redirectUser">
@@ -54,9 +52,6 @@ const redirectUser = () => {
   &:hover {
     background-color: #1e2738;
   }
-}
-.in-iframe-setting {
-  margin-left: 10px !important;
 }
 .is-light-setting {
   &:hover {
