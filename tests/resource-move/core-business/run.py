@@ -1,6 +1,8 @@
 """Run the core move writer on an isolated H2 database with the workspace's local build dependencies."""
 from pathlib import Path
 import argparse
+import os
+import shutil
 import subprocess
 import tempfile
 import zipfile
@@ -8,10 +10,13 @@ import zipfile
 parser = argparse.ArgumentParser()
 parser.add_argument('--resource-operations-only', action='store_true',
                     help='Run resource operations without the separate legacy Excel duplicate-key import fixture')
+parser.add_argument('--canvas-copy-only', action='store_true', help='Run the isolated canvas copy regressions')
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[3]
 m2 = Path.home() / '.m2/repository'
 java = Path.home() / '.sdkman/candidates/java/current/bin'
+if not (java / 'javac').exists():
+    java = Path(shutil.which('javac')).parent
 with tempfile.TemporaryDirectory(prefix='core-business-move-') as directory:
     dest = Path(directory)
     cp = [dest, root / 'core/core-backend/target/classes', *(root / 'sdk').glob('**/target/classes')]
@@ -24,7 +29,12 @@ with tempfile.TemporaryDirectory(prefix='core-business-move-') as directory:
                     jar = dest / Path(name).name
                     jar.write_bytes(boot.read(name))
                 cp.append(jar)
-    cp.append(m2 / 'com/h2database/h2/2.3.232/h2-2.3.232.jar')
+    h2 = m2 / 'com/h2database/h2/2.3.232/h2-2.3.232.jar'
+    if not h2.is_file():
+        h2 = next((m2 / 'com/h2database/h2').glob('*/h2-*.jar'), None)
+    if h2 is None:
+        raise FileNotFoundError('H2 is not available in the local Maven repository')
+    cp.append(h2)
     mockito = m2 / 'org/mockito/mockito-core/5.17.0/mockito-core-5.17.0.jar'
     cp[1:1] = [mockito, *m2.glob('net/bytebuddy/*/1.17.8/*.jar'), *m2.glob('org/objenesis/objenesis/3.3/*.jar')]
     sources = [
@@ -52,6 +62,10 @@ with tempfile.TemporaryDirectory(prefix='core-business-move-') as directory:
         Path(__file__).with_name('CanvasNameAdmissionRegression.java'),
         root / 'core/core-backend/src/main/java/io/dataease/config/JpaUpdateNonNullAspect.java',
         Path(__file__).with_name('CanvasCopyTransactionRegression.java'),
+        Path(__file__).with_name('CanvasCopyBindingsRegression.java'),
+        root / 'core/core-backend/src/main/java/io/dataease/visualization/manage/VisualizationResourceStore.java',
+        root / 'core/core-backend/src/main/java/io/dataease/visualization/manage/VisualizationCopyIds.java',
+        root / 'core/core-backend/src/main/java/io/dataease/visualization/utils/VisualizationUtils.java',
         root / 'core/core-backend/src/main/java/io/dataease/config/MaterialInheritanceAspect.java',
         root / 'core/core-backend/src/main/java/io/dataease/datasource/manage/DataSourceManage.java',
         Path(__file__).with_name('DatasourceDeletionRegression.java'),
@@ -73,16 +87,35 @@ with tempfile.TemporaryDirectory(prefix='core-business-move-') as directory:
         Path(__file__).with_name('DatasourceUpdateRegression.java'),
     ]
     lombok = m2 / 'org/projectlombok/lombok/1.18.46/lombok-1.18.46.jar'
-    classpath = ':'.join(map(str, cp))
-    subprocess.run([java / 'javac', '-parameters', '-sourcepath', '', '-cp', classpath,
-                    '-processorpath', lombok, '-d', dest, *sources], check=True)
-    subprocess.run([java / 'java', '-cp', classpath, 'CoreBusinessMoveRegression'], check=True)
-    subprocess.run([java / 'java', '-javaagent:' + str(mockito), '-cp', classpath, 'CanvasNameAdmissionRegression'], check=True)
-    subprocess.run([java / 'java', '-javaagent:' + str(mockito), '-cp', classpath, 'CanvasFilingRegression'], check=True)
-    subprocess.run([java / 'java', '-javaagent:' + str(mockito), '-cp', classpath, 'CanvasCopyTransactionRegression'], check=True)
-    subprocess.run([java / 'java', '-javaagent:' + str(mockito), '-cp', classpath, 'DatasourceDeletionRegression'], check=True)
-    subprocess.run([java / 'java', '-cp', classpath, 'io.dataease.resource.GuardRegression'], check=True)
-    subprocess.run([java / 'java', '-javaagent:' + str(mockito), '-cp', classpath, 'io.dataease.resource.ConcurrentMoveRegression'], check=True)
-    subprocess.run([java / 'java', '-javaagent:' + str(mockito), '-cp', classpath, 'DatasourceUpdateRegression',
-                    *(['--resource-operations-only'] if args.resource_operations_only else [])], check=True)
-    subprocess.run([java / 'java', '-javaagent:' + str(mockito), '-cp', classpath, 'DatasourceOwnedEffectsTest'], check=True)
+    classpath = os.pathsep.join(map(str, cp))
+    copy_test = 'io.dataease.visualization.manage.CanvasCopyBindingsRegression'
+    if args.canvas_copy_only:
+        names = {'DataVisualizationServer.java', 'CoreVisualizationManage.java', 'VisualizationResourceStore.java',
+                 'VisualizationDraftManage.java', 'VisualizationCopyIds.java', 'VisualizationUtils.java',
+                 'CanvasCopyBindingsRegression.java', 'CanvasCopyTransactionRegression.java',
+                 'CanvasFilingRegression.java', 'CoreBusinessMoveRegression.java'}
+        sources = [source for source in sources if source.name in names]
+
+    def launch(tool, arguments):
+        # A full Spring Boot classpath exceeds the Windows command-line size limit.
+        argfile = dest / (tool + '.args')
+        argfile.write_text('\n'.join('"' + str(arg).replace('\\', '/').replace('"', '\\"') + '"' for arg in arguments),
+                           encoding='utf-8')
+        subprocess.run([java / tool, '@' + str(argfile)], check=True)
+
+    launch('javac', ['-encoding', 'UTF-8', '-parameters', '-sourcepath', '', '-cp', classpath,
+                     '-processorpath', lombok, '-d', dest, *sources])
+    launch('java', ['-javaagent:' + str(mockito), '-cp', classpath, copy_test])
+    if args.canvas_copy_only:
+        launch('java', ['-javaagent:' + str(mockito), '-cp', classpath, 'CanvasCopyTransactionRegression'])
+        raise SystemExit(0)
+    launch('java', ['-cp', classpath, 'CoreBusinessMoveRegression'])
+    launch('java', ['-javaagent:' + str(mockito), '-cp', classpath, 'CanvasNameAdmissionRegression'])
+    launch('java', ['-javaagent:' + str(mockito), '-cp', classpath, 'CanvasFilingRegression'])
+    launch('java', ['-javaagent:' + str(mockito), '-cp', classpath, 'CanvasCopyTransactionRegression'])
+    launch('java', ['-javaagent:' + str(mockito), '-cp', classpath, 'DatasourceDeletionRegression'])
+    launch('java', ['-cp', classpath, 'io.dataease.resource.GuardRegression'])
+    launch('java', ['-javaagent:' + str(mockito), '-cp', classpath, 'io.dataease.resource.ConcurrentMoveRegression'])
+    launch('java', ['-javaagent:' + str(mockito), '-cp', classpath, 'DatasourceUpdateRegression',
+                    *(['--resource-operations-only'] if args.resource_operations_only else [])])
+    launch('java', ['-javaagent:' + str(mockito), '-cp', classpath, 'DatasourceOwnedEffectsTest'])

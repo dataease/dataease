@@ -6,7 +6,6 @@ import io.dataease.utils.LogUtil;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.querydsl.core.Tuple;
 import com.querydsl.core.types.Projections;
 import com.querydsl.jpa.impl.JPAQueryFactory;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
@@ -191,11 +190,6 @@ public class DataVisualizationServer implements DataVisualizationApi {
     private VisualizationLinkJumpRepository visualizationLinkJumpRepository;
     @Autowired
     private VisualizationLinkageRepository visualizationLinkageRepository;
-    @Resource
-    private VisualizationLinkJumpManage visualizationLinkJumpManage;
-
-    @Resource
-    private VisualizationLinkageManage visualizationLinkageManage;
 
     @Override
     public DataVisualizationVO findCopyResource(Long dvId, String busiFlag) {
@@ -1046,48 +1040,16 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     @Override
     public String copy(DataVisualizationBaseRequest request) {
-        Long sourceDvId = request.getId(); //源仪表板ID
-        Long newDvId = IDUtils.snowID(); //目标仪表板ID
-        Long copyId = IDUtils.snowID() / 100; // 本次复制执行ID
-        // 复制仪表板
-        DataVisualizationInfo source = dataVisualizationInfoRepository.findById(sourceDvId).orElse(null);
-        DataVisualizationInfo newDv = new DataVisualizationInfo();
-        BeanUtils.copyBean(newDv, source);
-        newDv.setName(request.getName());
-        newDv.setId(newDvId);
-        newDv.setPid(request.getPid());
-        newDv.setCreateTime(System.currentTimeMillis());
-        // 复制图表 chart_view
-        chartViewManege.viewCopyWithDv(sourceDvId, newDvId, copyId, CommonConstants.RESOURCE_TABLE.CORE);
-        chartViewManege.viewCopyWithDv(sourceDvId, newDvId, copyId, CommonConstants.RESOURCE_TABLE.SNAPSHOT);
-        QCoreChartView coreChartView = QCoreChartView.coreChartView;
-        // 替换画布中的图表引用只需复制前后的 ID，避免重复加载完整配置。
-        List<Tuple> viewList = queryFactory
-                .select(coreChartView.id, coreChartView.copyFrom)
-                .from(coreChartView)
-                .where(coreChartView.copyId.eq(copyId))
-                .fetch();
-        if (!CollectionUtils.isEmpty(viewList)) {
-            String componentData = newDv.getComponentData();
-            // componentData viewId 数据  并保存
-            for (Tuple viewInfo : viewList) {
-                Long sourceViewId = viewInfo.get(coreChartView.copyFrom);
-                Long targetViewId = viewInfo.get(coreChartView.id);
-                componentData = componentData.replace(String.valueOf(sourceViewId), String.valueOf(targetViewId));
-            }
-            newDv.setComponentData(componentData);
-        }
-        // 复制图表联动信息
-        visualizationLinkageManage.copyLinkage(copyId);
-        visualizationLinkageManage.copyLinkageField(copyId);
-        // 复制图表跳转信息
-        visualizationLinkJumpManage.copyLinkJump(copyId);
-        visualizationLinkJumpManage.copyLinkJumpInfo(copyId);
-        visualizationLinkJumpManage.copyLinkJumpTargetInfo(copyId);
-        DataVisualizationInfo visualizationInfoTarget = new DataVisualizationInfo();
-        BeanUtils.copyBean(visualizationInfoTarget, newDv);
-        visualizationInfoTarget.setPid(-1L);
-        coreVisualizationManage.preInnerSave(visualizationInfoTarget);
+        resourceMoveGuard.lock();
+        Long sourceDvId = request.getId();
+        DataVisualizationInfo source = visualizationDraftManage.lock(sourceDvId);
+        Long newDvId = IDUtils.snowID();
+        DataVisualizationInfo target = BeanUtils.copyBean(new DataVisualizationInfo(), source);
+        target.setId(newDvId);
+        target.setPid(-1L);
+        target.setName(request.getName());
+        coreVisualizationManage.preInnerSave(target);
+        coreVisualizationManage.copyResource(sourceDvId, newDvId);
         return String.valueOf(newDvId);
     }
 
