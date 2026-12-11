@@ -4690,7 +4690,7 @@ export default {
     show_time: 'Show Time',
     show_week: 'Show Week',
     link_info: 'Link Information',
-    pic_upload_tips: 'Please upload an image...',
+    pic_upload_tips: 'Add image',
     pic_group: 'Image Group',
     pic_upload_tips2: 'Supports JPG, PNG, GIF, SVG',
     pic_group_upload_hint: 'Add one image at a time from the library, or upload multiple files.',
