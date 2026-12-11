@@ -258,6 +258,7 @@ public class DatasourceServer implements DatasourceApi {
                 case "pg":
                 case "kingbase":
                 case "gaussdb":
+                case "gbase8c":
                 case "redshift":
                     if (configuration.getHost().equalsIgnoreCase(compare.getHost()) && Objects.equals(configuration.getPort(), compare.getPort()) && configuration.getDataBase().equalsIgnoreCase(compare.getDataBase()) && configuration.getSchema().equalsIgnoreCase(compare.getSchema())) {
                         hasRepeat = true;
@@ -1860,6 +1861,9 @@ public class DatasourceServer implements DatasourceApi {
         datasourceSchemaDTO.setSchemaAlias(String.format(SQLConstants.SCHEMA, datasourceSchemaDTO.getId()));
         dsMap.put(datasourceSchemaDTO.getId(), datasourceSchemaDTO);
         DsTypeDTO datasourceType = datasetSQLManage.getDatasourceType(dsMap, datasourceSchemaDTO.getId());
+        if ("gbase8c".equals(datasourceSchemaDTO.getType()) && StringUtils.isNotEmpty(configuration.getSchema())) {
+            schema = quoteIdentifier(configuration.getSchema(), datasourceType.getPrefix(), datasourceType.getSuffix()) + ".";
+        }
         String quotedTable = quoteIdentifier(tableName, datasourceType.getPrefix(), datasourceType.getSuffix());
         String sql = "SELECT * FROM " + schema + quotedTable;
         Provider provider = ProviderFactory.getProvider(datasourceSchemaDTO.getType());
