@@ -132,6 +132,9 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         return c;
     }
     public AiExecutionContext task(String feature, String taskId, AiDataScope scope, long deadline) {
+        return task(feature, taskId, scope, deadline, UUID.randomUUID().toString());
+    }
+    private Context task(String feature, String taskId, AiDataScope scope, long deadline, String executionId) {
         Objects.requireNonNull(scope);
         if (taskId == null || taskId.isBlank()) throw AiErrors.error("invalid");
         AiFeature.TaskIdentity identity = feature(feature).taskIdentity(taskId);
@@ -141,7 +144,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         var settings = json.convertValue(configuration.setting(), CoreAiSetting.class);
         var policy = enabledPolicy(identity.organizationId(), settings);
         var model = json.convertValue(resolveModel(settings, policy), CoreAiModel.class);
-        return new Context(UUID.randomUUID().toString(), feature, identity.actorId(), identity.organizationId(), true,
+        return new Context(executionId, feature, identity.actorId(), identity.organizationId(), true,
                 deadline == Long.MAX_VALUE ? System.currentTimeMillis() + settings.getBackgroundTimeoutSeconds() * 1000L : deadline,
                 null, identity.actorId() + ":" + (identity.proxyOrganizationId() == null ? "none" : identity.proxyOrganizationId()), taskId, identity.identityVersion(), scope, deployment, usageRevision(settings, policy), new ExecutionSnapshot(settings, model, null, new AiRecovery(settings)));
     }
@@ -241,6 +244,10 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
 
     public boolean wasConversationInvalidated(String sessionId, String executionId) {
         return audit != null && audit.wasConversationInvalidated(sessionId, executionId);
+    }
+
+    public void syncTaskAudit(Long attemptId) {
+        if (audit != null) audit.syncTask(attemptId);
     }
 
     public void recordTaskRequest(Long taskId, Long attemptId) {
@@ -353,6 +360,9 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
     }
     public Streaming streamTask(String feature, String taskId, AiDataScope scope, Prompt input, long deadline, int maxRequests) {
         return stream((Context) task(feature, taskId, scope, deadline), input, maxRequests);
+    }
+    public Streaming streamTask(String feature, String taskId, AiDataScope scope, Prompt input, long deadline, int maxRequests, String executionId) {
+        return stream(task(feature, taskId, scope, deadline, executionId), input, maxRequests);
     }
     private Streaming stream(Context request, Prompt input, Integer maxRequests) {
         String feature = request.feature(); AiDataScope scope = request.scope();
@@ -474,6 +484,9 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
     }
     public ToolStreaming streamTaskTools(String feature, String taskId, AiDataScope scope, AiToolProtocol.Input input, long deadline, int maxModelRequests) {
         return streamTools((Context) task(feature, taskId, scope, deadline), input, 1, maxModelRequests);
+    }
+    public ToolStreaming streamTaskTools(String feature, String taskId, AiDataScope scope, AiToolProtocol.Input input, long deadline, int maxModelRequests, String executionId) {
+        return streamTools(task(feature, taskId, scope, deadline, executionId), input, 1, maxModelRequests);
     }
     private ToolStreaming streamTools(Context request, AiToolProtocol.Input input, int maxCallsPerReply, Integer acceptedMaxModelRequests) {
         String feature = request.feature(); AiDataScope scope = request.scope(); caller(request);

@@ -187,6 +187,8 @@ const safeFailureCodes = new Set([
   'provider_authentication',
   'provider_balance',
   'provider_rate_limit',
+  'provider_request_timeout',
+  'provider_gateway_timeout',
   'provider_unavailable',
   'outcome_unknown',
   'provider_rejected',

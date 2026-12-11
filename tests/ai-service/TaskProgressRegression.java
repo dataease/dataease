@@ -110,7 +110,7 @@ public final class TaskProgressRegression {
         server.start(); return server;
     }
     private static JsonNode metadataResult(int port, String path, String taskId) throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20); // Includes the real 10-second execution timeout.
         JsonNode result;
         do {
             result = request(port, path + "/status", "POST", Map.of("taskId", taskId));
@@ -157,9 +157,33 @@ public final class TaskProgressRegression {
         var partial = metadataResult(port, semantics, partialTask);
         if (!"PARTIAL".equals(partial.path("status").asText()) || partial.path("failed").asInt(-1) != 1)
             throw new AssertionError("one invalid table response must leave the datasource task partial: " + partial);
-        verifyMetadataExchanges(port, auditResult(port, partialTask, "COMPLETED"), tables,
+        var partialAudit = auditResult(port, partialTask, "PARTIAL");
+        verifyMetadataExchanges(port, partialAudit, tables,
                 List.of("next-model", "next-model"), List.of(2L, 2L), Set.of("Customers"));
+        var partialSummary = request(port, "/ai/audit/" + partialAudit.path("executionId").asText() + "/summary", "GET", null);
+        var failedItems = partialSummary.at("/taskDiagnostics/failedItems");
+        var filtered = request(port, "/ai/audit?status=PARTIAL", "GET", null);
+        if (filtered.path("total").asInt(-1) != 1 || !partialAudit.equals(filtered.path("items").path(0))
+                || failedItems.size() != 1 || !"Customers".equals(failedItems.path(0).path("item").asText())
+                || !partial.path("errorCode").equals(failedItems.path(0).path("errorCode"))
+                || !"VALIDATE".equals(failedItems.path(0).path("stage").asText()))
+            throw new AssertionError("partial execution must identify the failed table and its business error: " + partialSummary);
         System.out.println("PASS one table with invalid business output leaves both model exchanges successful and marks only its own evidence");
+        // Versions predating task diagnostics recorded successful model steps and only the business summary's counters.
+        long historicalFinish = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(2);
+        long historicalExpiry = historicalFinish + TimeUnit.DAYS.toMillis(30);
+        jdbc.update("update core_ai_task_attempt set execution_id=null,audit_retention_days=null,audit_diagnostics=null,error_code=null,"
+                        + "created_at=?,started_at=?,finished_at=? where task_id=?",
+                historicalFinish - 1000, historicalFinish - 900, historicalFinish, Long.valueOf(partialTask));
+        jdbc.update("update core_ai_audit_execution set status='COMPLETED',failure_code=null,task_diagnostics=null,"
+                        + "finished_at=?,retention_expires_at=? where id=?", historicalFinish, historicalExpiry, partialAudit.path("executionId").asText());
+        cleanRetention.run();
+        var historicalPartial = auditResult(port, partialTask, "PARTIAL");
+        if (!partialAudit.path("executionId").equals(historicalPartial.path("executionId"))
+                || !partial.path("errorCode").equals(historicalPartial.path("failureCode"))
+                || historicalPartial.path("retentionExpiresAt").asLong() != historicalExpiry || !historicalPartial.path("taskDiagnostics").isNull()
+                || historicalPartial.at("/tokenUsage/modelRequests").asInt(-1) != 2)
+            throw new AssertionError("historical batch repair must keep its prior ID, evidence and known retention without inferring failed names: " + historicalPartial);
 
         provider.invalidSemantics(Set.copyOf(tables));
         String secondTask = request(port, semantics, "POST", tables).path("id").asText();
@@ -176,13 +200,17 @@ public final class TaskProgressRegression {
         long finished = System.currentTimeMillis() - 10_000;
         String failedExecution = failure.path("executionId").asText();
         jdbc.update("update core_ai_task_attempt set finished_at=?, delivery_expires_at=? where task_id=?", finished, finished, Long.valueOf(secondTask));
-        jdbc.update("update core_ai_audit_execution set status='RUNNING',finished_at=null,retention_expires_at=null where id=?", failedExecution);
+        jdbc.update("update core_ai_audit_execution set status='RUNNING',finished_at=null,retention_expires_at=null,task_diagnostics=null,failure_code=null where id=?", failedExecution);
         cleanRetention.run();
         if (request(port, semantics + "/status", "POST", Map.of("taskId", secondTask)) != null)
             throw new AssertionError("expired metadata delivery must be unavailable");
         var recovered = auditResult(port, secondTask, "FAILED");
         if (!failedExecution.equals(recovered.path("executionId").asText()) || recovered.path("finishedAt").asLong() != finished)
             throw new AssertionError("retention recovery must preserve the audit ID and use the durable attempt end time: " + recovered);
+        var repaired = request(port, "/ai/audit/" + failedExecution + "/summary", "GET", null);
+        if (!repaired.at("/taskDiagnostics/failedItems").findValuesAsText("item").equals(tables)
+                || repaired.path("failureCode").asText("").isBlank())
+            throw new AssertionError("repair must persist both table failures before delivery cleanup: " + repaired);
         verifyMetadataExchanges(port, recovered, tables, List.of("next-model", "next-model"), List.of(2L, 2L), Set.copyOf(tables));
         auditAllowed.set(false);
         if (!request(port, "/ai/audit/lookup?number=" + secondTask, "GET", null).isEmpty()
@@ -190,6 +218,8 @@ public final class TaskProgressRegression {
             throw new AssertionError("revoked permissions must prevent task lookup and direct reads");
         auditAllowed.set(true);
         jdbc.update("update core_ai_audit_execution set retention_expires_at=? where id=?", finished, failedExecution);
+        jdbc.update("update core_ai_task_attempt set execution_id=null where task_id=?", Long.valueOf(secondTask));
+        cleanRetention.run();
         cleanRetention.run();
         if (!request(port, "/ai/audit/lookup?number=" + secondTask, "GET", null).isEmpty()
                 || response(port, "/ai/audit/" + failedExecution + "/summary", "GET", null).statusCode() != 403)
@@ -200,16 +230,117 @@ public final class TaskProgressRegression {
         verifyHistoricalAudit(port, jdbc, taskId);
 
         provider.invalidSemantics(Set.of());
+        int beforeMissing = provider.requestCount();
+        String missing = request(port, semantics, "POST", List.of("Notes")).path("id").asText();
+        var missingResult = metadataResult(port, semantics, missing);
+        var missingAudit = auditResult(port, missing, "CANCELLED");
+        var missingSummary = request(port, "/ai/audit/" + missingAudit.path("executionId").asText() + "/summary", "GET", null);
+        if (!"scope_changed".equals(missingResult.path("errorCode").asText()) || provider.requestCount() != beforeMissing
+                || !"scope_changed".equals(missingSummary.path("failureCode").asText())
+                || !"Notes".equals(missingSummary.at("/taskDiagnostics/failedItems/0/item").asText())
+                || !"PREPARE".equals(missingSummary.at("/taskDiagnostics/failedItems/0/stage").asText())
+                || missingSummary.path("lastSequence").asInt(-1) != 0 || missingSummary.at("/tokenUsage/modelRequests").asInt(-1) != 0)
+            throw new AssertionError("metadata preparation must report the selected missing table with zero sends: " + missingSummary);
+        verifyProviderTimeouts(port, semantics, provider, jdbc);
+        verifyPartialExecutionTimeout(port, semantics, provider, jdbc);
         jdbc.update("update core_ai_setting set max_model_requests=1 where id=1");
         String limited = request(port, semantics, "POST", tables).path("id").asText();
         var stopped = metadataResult(port, semantics, limited);
         var row = request(port, "/ai/audit/lookup?number=" + limited, "GET", null).path(0);
         var summary = request(port, "/ai/audit/" + row.path("executionId").asText() + "/summary", "GET", null);
         if (!"PARTIAL".equals(stopped.path("status").asText()) || stopped.path("failed").asInt(-1) != 1
-                || !"step_limit".equals(stopped.path("errorCode").asText()) || !"FAILED".equals(row.path("status").asText())
+                || !"step_limit".equals(stopped.path("errorCode").asText()) || !"PARTIAL".equals(row.path("status").asText())
                 || !"step_limit".equals(summary.path("failureCode").asText()) || summary.at("/tokenUsage/modelRequests").asInt(-1) != 1)
             throw new AssertionError("a second table needing a send must end the attempt with the real request limit: " + stopped + " " + row + " " + summary);
         System.out.println("PASS metadata table continuation stops the whole attempt at the shared request limit and retains the real model exchange");
+        verifySkippedAndHistoricalTasks(port, semantics, provider, jdbc, cleanRetention);
+    }
+    private static void verifyPartialExecutionTimeout(int port, String semantics, MetadataTaskRegression provider, JdbcTemplate jdbc) throws Exception {
+        jdbc.update("update core_datasource_table_semantic set business_description=null where datasource_id=11 and table_name='Orders'");
+        var original = jdbc.queryForMap("select background_timeout_seconds, model_idle_timeout_seconds from core_ai_setting where id=1");
+        var release = new CountDownLatch(1);
+        provider.holdCustomerResponse(release);
+        try {
+            jdbc.update("update core_ai_setting set background_timeout_seconds=10, model_idle_timeout_seconds=60 where id=1");
+            var id = request(port, semantics, "POST", List.of("Orders", "Customers")).path("id").asText();
+            var task = metadataResult(port, semantics, id);
+            var audit = auditResult(port, id, "PARTIAL");
+            long elapsed = audit.path("finishedAt").asLong() - audit.path("runStartedAt").asLong();
+            if (task.path("written").asInt() < 1 || !"PARTIAL".equals(task.path("status").asText())
+                    || !"execution_timeout".equals(task.path("errorCode").asText()) || !"execution_timeout".equals(audit.path("failureCode").asText())
+                    || audit.at("/tokenUsage/modelRequests").asInt(-1) != 2
+                    || elapsed < 10000)
+                throw new AssertionError("the second table must time out after the first committed: " + task + " " + audit);
+            System.out.println("PASS semantic task PARTIAL/execution_timeout after " + elapsed + " ms, writes=" + task.path("written")
+                    + ", diagnostics=" + audit.path("taskDiagnostics"));
+        } finally {
+            release.countDown();
+            provider.holdCustomerResponse(null);
+            jdbc.update("update core_ai_setting set background_timeout_seconds=?, model_idle_timeout_seconds=? where id=1",
+                    original.get("background_timeout_seconds"), original.get("model_idle_timeout_seconds"));
+        }
+    }
+
+    private static void verifyProviderTimeouts(int port, String semantics, MetadataTaskRegression provider, JdbcTemplate jdbc) throws Exception {
+        // Observe one response per failed table, regardless of the configured retry defaults.
+        jdbc.update("update core_ai_setting set recovery_step_retries=0, recovery_attempt_retries=0 where id=1");
+        provider.tableHttpErrors(Map.of("Orders", 408, "Customers", 504));
+        var tables = List.of("Orders", "Customers");
+        var taskId = request(port, semantics, "POST", tables).path("id").asText();
+        var task = metadataResult(port, semantics, taskId);
+        var row = auditResult(port, taskId, "FAILED");
+        var summary = request(port, "/ai/audit/" + row.path("executionId").asText() + "/summary", "GET", null);
+        var diagnostics = summary.path("taskDiagnostics");
+        if (!"provider_gateway_timeout".equals(task.path("errorCode").asText())
+                || !"provider_gateway_timeout".equals(summary.path("failureCode").asText())
+                || !"MODEL".equals(diagnostics.path("stage").asText()) || diagnostics.path("httpStatus").asInt() != 504
+                || !"gateway_timeout".equals(diagnostics.path("providerCode").asText())
+                || diagnostics.toString().contains("private diagnostic body test marker") || diagnostics.toString().contains("private-unrecognized-code")
+                || summary.at("/tokenUsage/modelRequests").asInt(-1) != 2)
+            throw new AssertionError("gateway timeout must expose bounded model diagnostics and actual request count: " + summary);
+        var items = diagnostics.path("failedItems");
+        if (!items.findValuesAsText("item").equals(tables)
+                || !items.findValuesAsText("errorCode").equals(List.of("provider_request_timeout", "provider_gateway_timeout"))
+                || !items.findValuesAsText("stage").equals(List.of("MODEL", "MODEL"))
+                || items.path(0).path("providerCode").asText(null) != null || !"gateway_timeout".equals(items.path(1).path("providerCode").asText())
+                || items.path(0).path("httpStatus").asInt() != 408 || items.path(1).path("httpStatus").asInt() != 504)
+            throw new AssertionError("each table must retain its own upstream HTTP failure: " + items);
+        provider.tableHttpErrors(Map.of());
+        System.out.println("PASS real HTTP 408 and 504 retain distinct per-table codes, stage and provider code without leaking body into summary");
+    }
+
+    private static void verifySkippedAndHistoricalTasks(int port, String semantics, MetadataTaskRegression provider,
+                                                        JdbcTemplate jdbc, Runnable cleanRetention) throws Exception {
+        jdbc.update("update core_datasource_table_semantic set confirmed=true where datasource_id=11");
+        jdbc.update("update core_datasource_field_semantic set confirmed=true where table_semantic_id in (select id from core_datasource_table_semantic where datasource_id=11)");
+        int before = provider.requestCount();
+        String taskId = request(port, semantics, "POST", List.of("Orders", "Customers")).path("id").asText();
+        var result = metadataResult(port, semantics, taskId);
+        var execution = auditResult(port, taskId, "COMPLETED");
+        if (!"SUCCESS".equals(result.path("status").asText()) || result.path("skipped").asInt() != 2
+                || provider.requestCount() != before || execution.path("lastSequence").asInt(-1) != 0
+                || execution.at("/tokenUsage/modelRequests").asInt(-1) != 0)
+            throw new AssertionError("an all-skipped task must be auditable with zero model sends: " + execution);
+
+        // Restore a legacy pre-dispatch cancellation with no execution or retained result.
+        long finished = System.currentTimeMillis() - 10_000;
+        jdbc.update("delete from core_ai_audit_execution where id=?", execution.path("executionId").asText());
+        jdbc.update("update core_ai_task set input_json='{}',context_json='{}',owner_json='{}' where id=?", Long.valueOf(taskId));
+        jdbc.update("update core_ai_task_attempt set execution_id=null,status='CANCELLED',error_code='cancelled',"
+                        + "started_at=null,finished_at=?,delivery_expires_at=?,delivery_purged_at=?,result_json=null,"
+                        + "audit_diagnostics=null,audit_retention_days=null where task_id=?", finished, finished, finished, Long.valueOf(taskId));
+        cleanRetention.run();
+        cleanRetention.run();
+        if (jdbc.queryForObject("select count(*) from core_ai_audit_execution where task_id=?", Integer.class, taskId) != 1)
+            throw new AssertionError("repeat cleanup must persist a single execution before any audit read");
+        var lookup = request(port, "/ai/audit/lookup?number=" + taskId, "GET", null);
+        var restored = lookup.path(0);
+        if (lookup.size() != 1 || !"CANCELLED".equals(restored.path("status").asText()) || !"cancelled".equals(restored.path("failureCode").asText())
+                || restored.path("finishedAt").asLong() != finished || !restored.path("runStartedAt").isNull()
+                || restored.path("lastSequence").asInt(-1) != 0 || restored.at("/tokenUsage/modelRequests").asInt(-1) != 0
+                || !restored.path("attemptId").equals(execution.path("attemptId")) || !restored.path("actorId").equals(execution.path("actorId")))
+            throw new AssertionError("legacy zero-send cancellation must persist exactly one audit across repeat cleanup: " + lookup);
+        System.out.println("PASS skipped work and historical zero-send cancellation retain one execution, no model evidence and original finish time");
     }
     private static void verifyMetadataExchanges(int port, JsonNode execution, List<String> tables, List<String> models,
                                                 List<Long> revisions, Set<String> invalidTables) throws Exception {
@@ -246,9 +377,12 @@ public final class TaskProgressRegression {
                 "expectedAttemptId", first.path("attemptId").asText()));
         var second = auditResult(port, taskId, "COMPLETED");
         var all = request(port, "/ai/audit/lookup?number=" + taskId, "GET", null);
-        if (all.size() != 2 || !all.path(0).equals(second) || !all.path(1).equals(first)
+        if (all.size() != 2 || !all.path(0).path("executionId").equals(second.path("executionId"))
+                || !all.path(1).path("executionId").equals(first.path("executionId"))
+                || !"provider_authentication".equals(all.at("/1/failureCode").asText()) || all.at("/1/taskDiagnostics/httpStatus").asInt() != 403
+                || !"MODEL".equals(all.at("/1/taskDiagnostics/stage").asText()) || !all.at("/0/failureCode").isNull()
                 || !retried.path("attemptId").equals(second.path("attemptId")) || !first.path("attemptId").equals(second.path("sourceAttemptId"))
-                || !first.equals(request(port, "/ai/audit/lookup?number=" + first.path("executionId").asText(), "GET", null).path(0)))
+                || !all.path(1).equals(request(port, "/ai/audit/lookup?number=" + first.path("executionId").asText(), "GET", null).path(0)))
             throw new AssertionError("ordinary background task lookup must return both independently auditable attempts: " + all);
         System.out.println("PASS ordinary background retry adds an independently auditable attempt to the same task number and preserves the original execution");
     }

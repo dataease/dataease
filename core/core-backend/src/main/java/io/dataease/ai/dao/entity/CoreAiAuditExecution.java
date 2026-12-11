@@ -95,6 +95,10 @@ public class CoreAiAuditExecution {
     @Column(name = "failure_code", length = 64)
     @Comment("Safe symbolic execution failure code")
     private String failureCode;
+    @JdbcTypeCode(SqlTypes.LONGVARCHAR)
+    @Column(name = "task_diagnostics", length = 131072)
+    @Comment("Observed failure stage, safe provider metadata and failed batch items")
+    private String taskDiagnostics;
     @Column(name = "incomplete")
     @Comment("Evidence is partial, degraded or has a capture gap")
     private Boolean incomplete;

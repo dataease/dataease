@@ -210,7 +210,7 @@ public class AiTransport {
         } catch (RuntimeException failure) {
             String expired = clock.expired();
             if (expired != null) { error = expired; throw AiErrors.error(expired); }
-            error = failure instanceof AiErrors.Failure known ? known.safeCode() : connectionFailure(failure); throw failure;
+            error = failure instanceof AiErrors.Failure ? AiErrors.taskCode(failure) : connectionFailure(failure); throw failure;
         } finally {
             clock.close();
             if (capture[0] != null) capture[0].finish(succeeded, succeeded ? null : error != null ? error : cancellation.cancelled() ? "cancelled" : "upstream_failed");
@@ -647,33 +647,44 @@ public class AiTransport {
                 || cause instanceof org.springframework.web.client.ResourceAccessException)) return "connection_failed";
         return "upstream_failed";
     }
+    // Only recognized machine codes may leave the provider evidence. Free-form messages can contain credentials.
+    private static final Set<String> SAFE_PROVIDER_CODES = Set.of("invalid_api_key", "authentication_error",
+            "insufficient_quota", "billing_hard_limit_reached", "billing_not_active", "rate_limit_exceeded",
+            "unsupported_parameter", "model_not_found", "context_length_exceeded", "invalid_request_error",
+            "server_error", "request_timeout", "gateway_timeout");
     private static RuntimeException providerError(ClientHttpResponse response) throws IOException {
         int status = response.getStatusCode().value();
-        if (status == 400 || status == 422 || status == 429) {
-            byte[] body = response.getBody().readNBytes(65537);
-            if (body.length <= 65536) {
-                try {
-                    var root = new ObjectMapper().readTree(body);
-                    var error = root == null ? com.fasterxml.jackson.databind.node.NullNode.getInstance() : root.path("error");
-                    if (status == 429 && java.util.Set.of("insufficient_quota", "billing_hard_limit_reached", "billing_not_active").contains(error.path("code").asText())) return AiErrors.error("provider_balance");
-                    if ("unsupported_parameter".equals(error.path("code").asText()) && "max_tokens".equals(error.path("param").asText())) return AiErrors.error("max_tokens_unsupported");
-                } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) { /* 未识别的正文不进入日志或异常。 */ }
-            }
-        }
-        long retryAfter = 0;
-        String wait = response.getHeaders().getFirst("Retry-After");
-        if (wait != null) try {
-            retryAfter = wait.matches("[0-9]{1,8}") ? Long.parseLong(wait) * 1000L
-                    : Math.max(0, java.time.ZonedDateTime.parse(wait, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - System.currentTimeMillis());
-        } catch (RuntimeException ignored) { }
-        return AiErrors.retryAfter(switch (status) {
+        String code = switch (status) {
             case 401, 403 -> "provider_authentication";
             case 402 -> "provider_balance";
             case 429 -> "provider_rate_limit";
             case 400, 404, 405, 422 -> "provider_rejected";
             case 500, 502, 503, 504 -> "provider_unavailable";
             default -> "upstream_failed";
-        }, retryAfter);
+        };
+        String providerCode = null;
+        try {
+            byte[] body = response.getBody().readNBytes(65537);
+            if (body.length <= 65536) {
+                var root = new ObjectMapper().readTree(body);
+                if (root != null) {
+                    var error = root.path("error");
+                    String reported = error.path("code").asText();
+                    if (SAFE_PROVIDER_CODES.contains(reported)) providerCode = reported;
+                    if (status == 429 && Set.of("insufficient_quota", "billing_hard_limit_reached", "billing_not_active").contains(reported))
+                        code = "provider_balance";
+                    if ((status == 400 || status == 422 || status == 429) && "unsupported_parameter".equals(reported)
+                            && "max_tokens".equals(error.path("param").asText())) code = "max_tokens_unsupported";
+                }
+            }
+        } catch (IOException ignored) { /* The observed HTTP status is still authoritative. */ }
+        long retryAfter = 0;
+        String wait = response.getHeaders().getFirst("Retry-After");
+        if (wait != null) try {
+            retryAfter = wait.matches("[0-9]{1,8}") ? Long.parseLong(wait) * 1000L
+                    : Math.max(0, java.time.ZonedDateTime.parse(wait, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - System.currentTimeMillis());
+        } catch (RuntimeException ignored) { }
+        return AiErrors.providerFailure(code, retryAfter, status, providerCode);
     }
     private ClientHttpResponse captured(ClientHttpResponse response, io.dataease.ai.audit.AiAuditManage.Exchange capture) {
         return new ClientHttpResponse() {

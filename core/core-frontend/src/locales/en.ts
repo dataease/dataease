@@ -433,7 +433,24 @@ export default {
     cancellation_reason: 'Cancellation reason',
     cancellation_user: 'Cancelled by the user',
     cancellation_session: 'Session invalidated',
-    cancellation_unrecorded: 'Not recorded',
+    cancellation_unrecorded: 'No cancellation reason was recorded.',
+    status_PARTIAL: 'Partially completed',
+    task_permission_denied: 'The permission check failed for this operation.',
+    task_execution_timeout: 'The task reached the time limit set by “{setting}”.',
+    failed_table_count: 'Tables that failed: {count}',
+    partial_table_reason: 'Tables that failed: {count}. First failure ({item}): {reason}',
+    failure_stage: 'Failure stage',
+    http_status: 'Upstream HTTP status',
+    provider_code: 'Provider error code',
+    stage_QUEUE: 'Queue',
+    stage_PREPARE: 'Task preparation',
+    stage_MODEL: 'Model request',
+    stage_TOOL: 'Tool call',
+    stage_VALIDATE: 'Result validation',
+    stage_WRITE: 'Write',
+    stage_DELIVER: 'Result delivery',
+    failure_node_interrupted: 'The execution node was interrupted before the task finished.',
+    write_unconfirmed: 'The write outcome is unknown. Check the data before retrying.',
     execution_failed: 'Execution failed',
     failure_connection_interrupted:
       'The connection was interrupted before this execution could finish.',
@@ -492,6 +509,9 @@ export default {
       'Check the full identifier. If you have the execution ID, try searching with it.'
   },
   ai_service: {
+    failure_provider_request_timeout: 'The model provider reported a request timeout (HTTP 408).',
+    failure_provider_gateway_timeout:
+      'The model gateway timed out waiting for an upstream response (HTTP 504).',
     failure_interactive_queue_full:
       'The assistant is busy. This request did not start. Try submitting it again later.',
     failure_interactive_queue_timeout:

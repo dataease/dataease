@@ -30,6 +30,8 @@ const {
   modelLabel,
   statusLabel,
   statusType,
+  stageLabel,
+  executionReason,
   featureLabel,
   missing
 } = useAuditLabels()
@@ -337,7 +339,7 @@ onBeforeUnmount(() => request?.abort())
             <el-table-column
               prop="durationMillis"
               :label="tr('result_duration')"
-              width="126"
+              min-width="210"
               sortable="custom"
               :sort-orders="['ascending', 'descending']"
             >
@@ -354,6 +356,13 @@ onBeforeUnmount(() => request?.abort())
                     {{ statusLabel(row.status) }}
                   </span>
                   <span v-else>{{ missing }}</span>
+                  <span v-if="executionReason(row)" class="ai-records-reason">
+                    <template
+                      v-if="row.status !== 'PARTIAL' && stageLabel(row.taskDiagnostics?.stage)"
+                      >{{ stageLabel(row.taskDiagnostics.stage) }} ·
+                    </template>
+                    {{ executionReason(row) }}
+                  </span>
                   <span v-if="row.durationMillis != null" class="ai-records-secondary">
                     {{ formatDuration(row) }}
                   </span>
@@ -528,6 +537,13 @@ onBeforeUnmount(() => request?.abort())
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.ai-records-item > .ai-records-reason {
+  color: var(--ed-text-color-regular);
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .ai-records-secondary {

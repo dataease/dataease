@@ -1,5 +1,6 @@
 import dayjs from 'dayjs'
 import type { AiAuditEntry, AiAuditSummary, AiAuditTokenUsage } from '@/api/aiAudit'
+import { aiFailureKey } from '@/api/aiService'
 import { useI18n } from '@/hooks/web/useI18n'
 
 const statusTypes = {
@@ -8,10 +9,13 @@ const statusTypes = {
   COMPLETED: 'success',
   SUCCEEDED: 'success',
   VALIDATION_FAILED: 'warning',
+  PARTIAL: 'warning',
   FAILED: 'danger',
   CANCELLED: 'info',
   INTERRUPTED: 'warning'
 } as const
+
+const taskStages = new Set(['QUEUE', 'PREPARE', 'MODEL', 'TOOL', 'VALIDATE', 'WRITE', 'DELIVER'])
 
 export function useAuditLabels() {
   const { t } = useI18n()
@@ -48,6 +52,54 @@ export function useAuditLabels() {
       : status ?? missing
   const stepStatus = ({ kind, status, validationFailed }: AiAuditEntry) =>
     kind === 'TOOL' && status === 'SUCCEEDED' && validationFailed ? 'VALIDATION_FAILED' : status
+  const stageLabel = (stage?: string | null) =>
+    stage && taskStages.has(stage) ? t(`ai_records.stage_${stage}`) : undefined
+  const failureLabel = (code?: string | null, stage?: string | null, task = false) => {
+    if (!code) return t('ai_records.failure_unrecorded')
+    if (task && code === 'execution_timeout') {
+      return t('ai_records.task_execution_timeout', {
+        setting: t('ai_service.call.backgroundTimeoutSeconds')
+      })
+    }
+    if (task && code === 'forbidden') return t('ai_records.task_permission_denied')
+    if (code === 'connection_interrupted') return t('ai_records.failure_connection_interrupted')
+    if (code === 'interrupted') return t('ai_records.failure_node_interrupted')
+    if (code === 'invalid' && stage === 'VALIDATE') return t('ai_records.validation_failed')
+    if (code === 'outcome_unknown' && stage === 'WRITE') return t('ai_records.write_unconfirmed')
+    const key = aiFailureKey(code)
+    return key === 'test_failed' || code === 'upstream_failed'
+      ? t('ai_records.failure_unconfirmed')
+      : t(`ai_service.${key}`)
+  }
+  const executionReason = (row: AiAuditSummary) => {
+    if (row.status === 'CANCELLED') {
+      if (row.cancellationReason === 'USER_CANCELLED') return t('ai_records.cancellation_user')
+      if (row.cancellationReason === 'SESSION_INVALIDATED')
+        return t('ai_records.cancellation_session')
+      if (row.taskId && row.failureCode === 'cancelled') return t('ai_records.cancellation_user')
+      if (!row.failureCode || row.failureCode === 'cancelled')
+        return t('ai_records.cancellation_unrecorded')
+    } else if (row.status === 'PARTIAL') {
+      const items = row.taskDiagnostics?.failedItems
+      if (items?.length) {
+        const first = items[0]
+        const firstReason = failureLabel(first.errorCode, first.stage, true)
+        const itemSummary = t('ai_records.partial_table_reason', {
+          count: items.length,
+          item: first.item,
+          reason: firstReason
+        })
+        const recordedReason =
+          row.failureCode && failureLabel(row.failureCode, row.taskDiagnostics?.stage, !!row.taskId)
+        return recordedReason && recordedReason !== firstReason
+          ? `${recordedReason} · ${itemSummary}`
+          : itemSummary
+      }
+    } else if (row.status !== 'FAILED' && row.status !== 'INTERRUPTED') {
+      return ''
+    }
+    return failureLabel(row.failureCode, row.taskDiagnostics?.stage, !!row.taskId)
+  }
   const featureName = (feature: string | null) => {
     switch (feature) {
       case 'dataset-sql':
@@ -84,6 +136,9 @@ export function useAuditLabels() {
     formatTokenUsage,
     statusType,
     statusLabel,
+    stageLabel,
+    failureLabel,
+    executionReason,
     stepStatus,
     featureLabel,
     featureName,

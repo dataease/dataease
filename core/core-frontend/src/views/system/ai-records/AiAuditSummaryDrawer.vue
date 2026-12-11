@@ -5,9 +5,9 @@ import {
   listAiAuditEntries,
   type AiAuditEntry,
   type AiAuditEntryPage,
+  type AiAuditFailureDetails,
   type AiAuditSummary
 } from '@/api/aiAudit'
-import { aiFailureKey } from '@/api/aiService'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useAuditLabels } from './auditLabels'
 import AiAuditStepEvidence from './AiAuditStepEvidence.vue'
@@ -23,6 +23,9 @@ const {
   modelLabel,
   statusLabel,
   statusType,
+  stageLabel,
+  failureLabel,
+  executionReason,
   stepStatus,
   featureLabel
 } = useAuditLabels()
@@ -32,29 +35,22 @@ const summaryId = useId()
 const evidenceId = useId()
 const summaryExpanded = ref(false)
 const failed = ref(false)
-const cancellationReason = computed(() => {
+const reason = computed(() => (summary.value ? executionReason(summary.value) : ''))
+const failedItems = computed(() => summary.value?.taskDiagnostics?.failedItems ?? [])
+const alertReason = computed(() => {
   const row = summary.value
-  if (row?.status !== 'CANCELLED') return
-  switch (row.cancellationReason) {
-    case 'USER_CANCELLED':
-      return tr('cancellation_user')
-    case 'SESSION_INVALIDATED':
-      return tr('cancellation_session')
-    default:
-      return tr('cancellation_unrecorded')
-  }
+  if (row?.status !== 'PARTIAL' || !failedItems.value.length) return reason.value
+  return row.failureCode
+    ? failureLabel(row.failureCode, row.taskDiagnostics?.stage, !!row.taskId)
+    : ''
 })
-const failureReason = computed(() => {
-  const row = summary.value
-  if (row?.status !== 'FAILED') return
-  if (!row.failureCode) return tr('failure_unrecorded')
-  if (row.failureCode === 'connection_interrupted') return tr('failure_connection_interrupted')
-  const key = aiFailureKey(row.failureCode)
-  if (key === 'test_failed' || row.failureCode === 'upstream_failed') {
-    return tr('failure_unconfirmed')
-  }
-  return t(`ai_service.${key}`)
-})
+const diagnosticFields = (code?: string | null, details?: AiAuditFailureDetails | null) =>
+  [
+    { key: 'failure_stage', value: stageLabel(details?.stage) },
+    { key: 'safe_error', value: code },
+    { key: 'http_status', value: details?.httpStatus },
+    { key: 'provider_code', value: details?.providerCode }
+  ].filter(field => field.value != null)
 const overviewMetrics = computed(() => {
   const row = summary.value
   if (!row) return []
@@ -88,7 +84,7 @@ const executionDetails = computed(() => {
   const row = summary.value
   if (!row) return []
   return [
-    { key: 'execution_id', value: row.executionId, isId: true },
+    { key: 'execution_id', value: reason.value ? null : row.executionId, isId: true },
     { key: 'task_id', value: row.taskId, isId: true },
     { key: 'attempt_number', value: row.attemptNumber },
     { key: 'workspace', value: row.organizationName ?? row.organizationId },
@@ -234,9 +230,9 @@ onBeforeUnmount(() => {
               field.value
             }}</span>
           </div>
-          <div v-if="cancellationReason" class="ai-audit-overview-row">
+          <div v-if="summary.status === 'CANCELLED'" class="ai-audit-overview-row">
             <span class="ai-audit-overview-context">{{ tr('cancellation_reason') }}</span>
-            <span>{{ cancellationReason }}</span>
+            <span>{{ reason }}</span>
           </div>
         </div>
         <el-button
@@ -250,14 +246,45 @@ onBeforeUnmount(() => {
           {{ tr('summary') }}
         </el-button>
         <el-alert
-          v-if="failureReason"
-          :title="tr('execution_failed')"
-          :description="failureReason"
-          type="error"
+          v-if="alertReason && summary.status !== 'CANCELLED'"
+          :title="
+            summary.status === 'FAILED' ? tr('execution_failed') : statusLabel(summary.status)
+          "
+          :description="alertReason"
+          :type="summary.status === 'FAILED' ? 'error' : 'warning'"
           :closable="false"
           show-icon
           class="ai-audit-execution-failure"
         />
+        <dl v-if="reason" class="ai-audit-execution-details">
+          <div
+            v-for="field in diagnosticFields(summary.failureCode, summary.taskDiagnostics)"
+            :key="field.key"
+          >
+            <dt>{{ tr(field.key) }}</dt>
+            <dd>{{ field.value }}</dd>
+          </div>
+          <div>
+            <dt>{{ tr('execution_id') }}</dt>
+            <dd>
+              <code>{{ summary.executionId }}</code>
+            </dd>
+          </div>
+        </dl>
+        <section v-if="reason && failedItems.length" class="ai-audit-failed-tables">
+          <h3>{{ t('ai_records.failed_table_count', { count: failedItems.length }) }}</h3>
+          <ul>
+            <li v-for="item in failedItems" :key="item.item">
+              <strong>{{ item.item }}</strong> ·
+              {{ failureLabel(item.errorCode, item.stage, true) }}
+              <div class="ai-audit-overview-row ai-audit-overview-context">
+                <span v-for="field in diagnosticFields(item.errorCode, item)" :key="field.key">
+                  {{ tr(field.key) }} {{ field.value }}
+                </span>
+              </div>
+            </li>
+          </ul>
+        </section>
         <dl v-show="summaryExpanded" :id="summaryId" class="ai-audit-execution-details">
           <div v-for="field in executionDetails" :key="field.key">
             <dt>{{ tr(field.key) }}</dt>
@@ -448,6 +475,28 @@ onBeforeUnmount(() => {
 .ai-audit-execution-failure {
   flex: 0 0 100%;
   margin-top: 4px;
+}
+
+.ai-audit-failed-tables {
+  flex: 0 0 100%;
+  min-width: 0;
+
+  h3 {
+    margin: 8px 0 4px;
+    font-size: 14px;
+  }
+
+  ul {
+    max-height: min(240px, 30vh);
+    margin: 0;
+    padding-inline-start: 20px;
+    overflow: auto;
+  }
+
+  li {
+    padding: 4px 0;
+    overflow-wrap: anywhere;
+  }
 }
 
 .ai-audit-execution-details {

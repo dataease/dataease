@@ -55,7 +55,7 @@ public final class TaskMigrationRegression {
         upgrade("2.54");
         upgrade("2.55");
         upgrade("2.56");
-        System.out.println("PASS dev-v3 and legacy AI upgrades including call limits and foreground audit timing through 2.69, collision protection, retry and repeat startup");
+        System.out.println("PASS dev-v3 and legacy AI upgrades through 2.70, task diagnostics, collision protection, retry and repeat startup");
     }
 
     private static void upgrade(String installedVersion) {
@@ -129,6 +129,8 @@ public final class TaskMigrationRegression {
             var callLimits = new io.dataease.listener.sql.AiCallLimitsInit(auditDdl, factory);
             beans.registerSingleton("callLimits", callLimits);
             beans.registerSingleton("auditQueueTime", new io.dataease.listener.sql.AiAuditQueueTimeInit(auditDdl, factory));
+            var taskDiagnostics = new io.dataease.listener.sql.AiTaskAuditDiagnosticsInit(jdbc, factory);
+            beans.registerSingleton("taskDiagnostics", taskDiagnostics);
             beans.registerSingleton("auditExecutionMetadata", auditExecutionMetadata);
             beans.registerSingleton("auditEvidence", auditEvidence);
             beans.registerSingleton("auditRequest", new io.dataease.listener.sql.AiAuditRequestInit(jdbc, factory, em, manager));
@@ -210,7 +212,7 @@ public final class TaskMigrationRegression {
             var expected = new ArrayList<String>();
             expected.add(failedMenu ? "2.44" : installedVersion);
             for (int minor = 45; minor <= 62; minor++) expected.add("2." + minor);
-            expected.addAll(List.of("2.65", "2.66", "2.67", "2.68", "2.69"));
+            expected.addAll(List.of("2.65", "2.66", "2.67", "2.68", "2.69", "2.70"));
             if (hasLegacyAi && jdbc.queryForObject("select run_started_at from core_ai_audit_execution where id='legacy-audit'", Long.class) != null)
                 throw new AssertionError("upgrade fabricated an execution start for a historical attempt");
             if (hasLegacyAi && (jdbc.queryForObject("select deadline from core_ai_audit_execution where id='legacy-audit'", Long.class) != 301000
@@ -253,6 +255,23 @@ public final class TaskMigrationRegression {
             if (jdbc.queryForObject("select usage_epoch from core_ai_setting where id=1", Long.class) != 0L) throw new AssertionError("legacy usage epoch default missing");
             jdbc.update("update core_ai_setting set usage_epoch=7 where id=1");
             int installedRecords = jdbc.queryForObject("select count(*) from de_standalone_version", Integer.class);
+            if ("2.44".equals(installedVersion)) {
+                jdbc.update("delete from de_standalone_version where version='2.70'");
+                jdbc.execute("alter table core_ai_task_attempt drop column audit_diagnostics");
+                jdbc.execute("alter table core_ai_task_attempt drop column audit_retention_days");
+                jdbc.execute("alter table core_ai_audit_execution drop column task_diagnostics");
+                listener.run(null);
+                if (jdbc.queryForMap("select audit_diagnostics,audit_retention_days from core_ai_task_attempt where id=1")
+                        .values().stream().anyMatch(java.util.Objects::nonNull)
+                        || jdbc.queryForObject("select task_diagnostics from core_ai_audit_execution where id='cancelled-audit'", String.class) != null)
+                    throw new AssertionError("2.69 upgrade must keep existing attempts and audits with unknown diagnostics");
+                jdbc.update("update core_ai_task_attempt set audit_diagnostics='{}', audit_retention_days=45 where id=1");
+                jdbc.update("update core_ai_audit_execution set task_diagnostics='{}' where id='cancelled-audit'");
+                taskDiagnostics.execute();
+                if (!"{}".equals(jdbc.queryForObject("select audit_diagnostics from core_ai_task_attempt where id=1 and audit_retention_days=45", String.class))
+                        || !"{}".equals(jdbc.queryForObject("select task_diagnostics from core_ai_audit_execution where id='cancelled-audit'", String.class)))
+                    throw new AssertionError("repeating 2.70 must preserve frozen retention and captured diagnostics");
+            }
             listener.run(null);
             new AiModelRequestLimitInit(jdbc, factory).execute();
             callLimits.execute();
@@ -274,7 +293,7 @@ public final class TaskMigrationRegression {
                     || jdbc.queryForObject("select count(*) from core_ai_task_attempt where id = 1", Integer.class) != 1) throw new AssertionError("repeat startup must preserve task and migration records");
             if ("2.44".equals(installedVersion)) {
                 // Restore the historical version numbers and remove migration records the old branch cannot have.
-                jdbc.update("delete from de_standalone_version where version in ('2.62','2.65','2.66','2.67','2.68','2.69')");
+                jdbc.update("delete from de_standalone_version where version in ('2.62','2.65','2.66','2.67','2.68','2.69','2.70')");
                 for (int minor = 45; minor <= 61; minor++) {
                     String oldVersion = "2." + (minor - 1);
                     jdbc.update("update de_standalone_version set version=?, script=? where version=?",

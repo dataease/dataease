@@ -583,7 +583,7 @@ test('仅有调用记录菜单时旧入口支持编号回查和查看证据，�
   ])
 })
 
-for (const { scenario, failureCode, reason } of [
+for (const { scenario, failureCode, taskDiagnostics, reason } of [
   {
     scenario: '达到模型请求次数上限',
     failureCode: 'step_limit',
@@ -593,6 +593,18 @@ for (const { scenario, failureCode, reason } of [
     scenario: '连接中断',
     failureCode: 'connection_interrupted',
     reason: '连接中断，本次执行未能完成。'
+  },
+  {
+    scenario: '供应商请求超时',
+    failureCode: 'provider_request_timeout',
+    taskDiagnostics: { stage: 'MODEL', httpStatus: 408 },
+    reason: '模型服务报告请求超时（HTTP 408）。'
+  },
+  {
+    scenario: '供应商网关超时',
+    failureCode: 'provider_gateway_timeout',
+    taskDiagnostics: { stage: 'MODEL', httpStatus: 504 },
+    reason: '模型网关等待上游服务响应超时（HTTP 504）。'
   },
   {
     scenario: '未记录原因',
@@ -606,10 +618,11 @@ for (const { scenario, failureCode, reason } of [
   }
 ]) {
   test(`调用步骤均成功时仍显示执行失败原因（${scenario}）`, async ({ page }) => {
-    state.auditSummary = { ...auditSummary, status: 'FAILED', failureCode }
+    state.auditSummary = { ...auditSummary, status: 'FAILED', failureCode, taskDiagnostics }
     state.auditEntries = [auditEntry, auditToolEntry]
     await page.goto('/?view=ai-menu&access=records')
     const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+    await expect(row).toContainText(reason)
     await row.getByRole('button', { name: '查看详情', exact: true }).click()
     const drawer = page.getByRole('dialog', { name: '调用详情' })
     const summary = drawer.getByRole('region', { name: '执行摘要', exact: true })
@@ -620,6 +633,14 @@ for (const { scenario, failureCode, reason } of [
     const failure = summary.getByRole('alert')
     await expect(failure.getByText('执行失败', { exact: true })).toBeVisible()
     await expect(failure).toContainText(reason)
+    await expect(summary.getByText(auditSummary.executionId, { exact: true })).toBeVisible()
+    if (taskDiagnostics) {
+      await expect(summary.getByText('模型调用', { exact: true })).toBeVisible()
+      await expect(summary.getByText(failureCode, { exact: true })).toBeVisible()
+      await expect(
+        summary.getByText(String(taskDiagnostics.httpStatus), { exact: true })
+      ).toBeVisible()
+    }
     const steps = drawer.getByRole('navigation', { name: '调用步骤' })
     await expect(steps.getByRole('button', { name: /成功/ })).toHaveCount(2)
     await expect(steps.getByRole('button', { name: /失败/ })).toHaveCount(0)
@@ -641,6 +662,118 @@ test('已取消的执行显示取消原因', async ({ page }) => {
   await expect(summary.getByText('用户主动取消', { exact: true })).toBeVisible()
   await expect(summary.getByText('失败原因', { exact: true })).toHaveCount(0)
   await expect(summary.getByRole('alert')).toHaveCount(0)
+})
+
+for (const [status, failureCode, stage, reason] of [
+  ['FAILED', 'execution_timeout', 'MODEL', '任务已达到「后台执行超时」设置的时限。'],
+  ['CANCELLED', 'forbidden', 'PREPARE', '本次操作未通过权限检查。'],
+  ['CANCELLED', 'cancelled', null, '用户主动取消'],
+  ['CANCELLED', null, null, '未记录取消原因'],
+  ['INTERRUPTED', 'interrupted', null, '执行节点已中断，任务未能完成。'],
+  ['INTERRUPTED', 'outcome_unknown', 'WRITE', '写入结果尚未确认，请先核实数据再决定是否重试。']
+]) {
+  test(`后台调用记录显示已知原因（${status} / ${failureCode}）`, async ({ page }) => {
+    state.auditSummary = {
+      ...auditSummary,
+      taskId: '8001',
+      status,
+      failureCode,
+      taskDiagnostics: stage ? { stage } : null
+    }
+    await page.goto('/?view=ai-menu&access=records')
+    const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+    await expect(row).toContainText(reason)
+    await row.getByRole('button', { name: '查看详情' }).click()
+    const summary = page.getByRole('region', { name: '执行摘要', exact: true })
+    await expect(summary).toContainText(reason)
+    if (failureCode) await expect(summary.getByText(failureCode, { exact: true })).toBeVisible()
+    else await expect(summary.getByText('安全错误码', { exact: true })).toHaveCount(0)
+  })
+}
+
+test('批量任务列出失败表及各表的阶段和原因', async ({ page }) => {
+  state.auditSummary = {
+    ...auditSummary,
+    status: 'PARTIAL',
+    failureCode: 'invalid',
+    taskDiagnostics: {
+      failedItems: [
+        {
+          item: 'sales',
+          errorCode: 'provider_rate_limit',
+          stage: 'MODEL',
+          httpStatus: 429,
+          providerCode: 'rate_limit_exceeded'
+        },
+        { item: 'returns', errorCode: 'invalid', stage: 'VALIDATE' }
+      ]
+    }
+  }
+  await page.goto('/?view=ai-menu&access=records')
+  const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+  await expect(row).toContainText('部分完成')
+  await expect(row).toContainText('2 张表处理失败')
+  await expect(row).toContainText('首张失败表 sales：模型服务限流')
+  await row.getByRole('button', { name: '查看详情' }).click()
+  const summary = page.getByRole('region', { name: '执行摘要', exact: true })
+  await expect(summary.getByRole('heading', { name: '2 张表处理失败' })).toBeVisible()
+  const sales = summary.getByRole('listitem').filter({ hasText: 'sales' })
+  await expect(sales).toContainText('模型服务限流')
+  await expect(sales).toContainText('模型调用')
+  await expect(sales).toContainText('429')
+  await expect(sales).toContainText('rate_limit_exceeded')
+  const returns = summary.getByRole('listitem').filter({ hasText: 'returns' })
+  await expect(returns).toContainText('业务校验未通过')
+  await expect(returns).toContainText('结果校验')
+  await expect(returns).not.toContainText('供应商错误码')
+})
+
+for (const [failureCode, reason] of [
+  ['execution_timeout', '任务已达到「后台执行超时」设置的时限。'],
+  ['step_limit', '本次执行已达到模型请求次数上限，无法继续请求模型。']
+]) {
+  test(`部分完成时保留执行原因和此前的单表原因（${failureCode}）`, async ({ page }) => {
+    state.auditSummary = {
+      ...auditSummary,
+      taskId: '8001',
+      status: 'PARTIAL',
+      failureCode,
+      taskDiagnostics: {
+        stage: 'MODEL',
+        failedItems: [{ item: 'sales', errorCode: 'invalid', stage: 'VALIDATE' }]
+      }
+    }
+    await page.goto('/?view=ai-menu&access=records')
+    const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+    await expect(row).toContainText(reason)
+    await expect(row).toContainText('1 张表处理失败')
+    await expect(row).toContainText('首张失败表 sales：业务校验未通过')
+    await row.getByRole('button', { name: '查看详情' }).click()
+    const summary = page.getByRole('region', { name: '执行摘要', exact: true })
+    await expect(summary.getByRole('alert')).toContainText(reason)
+    await expect(summary.getByText(failureCode, { exact: true })).toBeVisible()
+    await expect(summary.getByText('模型调用', { exact: true })).toBeVisible()
+    const item = summary.getByRole('listitem').filter({ hasText: 'sales' })
+    await expect(item).toContainText('业务校验未通过')
+    await expect(item).toContainText('结果校验')
+  })
+}
+
+test('自动重试成功后保留成功结果和重试步骤', async ({ page }) => {
+  state.auditEntries = [
+    { ...auditEntry, status: 'FAILED', errorCode: 'provider_unavailable' },
+    { ...auditEntry, id: '7003', sequence: 2, previousEntryId: auditEntry.id }
+  ]
+  await page.goto('/?view=ai-menu&access=records')
+  const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+  await expect(row).toContainText('已完成')
+  await expect(row).not.toContainText('失败')
+  await row.getByRole('button', { name: '查看详情' }).click()
+  const summary = page.getByRole('region', { name: '执行摘要', exact: true })
+  await expect(summary.getByRole('alert')).toHaveCount(0)
+  const steps = page.getByRole('navigation', { name: '调用步骤' })
+  await expect(steps.getByRole('button', { name: /模型请求.*失败/ })).toBeVisible()
+  await expect(steps.getByRole('button', { name: /模型请求.*成功.*自动重试/ })).toBeVisible()
 })
 
 test('成功返回的工具调用未通过校验时在步骤和详情中标记校验结果', async ({ page }) => {

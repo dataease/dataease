@@ -303,15 +303,18 @@ public final class RetentionRegression {
             jdbc.update("insert into core_ai_task(id,current_attempt_id,owner_binding,submission_hash,input_hash,owner_json,input_json,context_json,created_at) values(?,?,'owner',?,'hash','{}','partial-input','partial-context',1)",id,id,"partial-"+id);
             jdbc.update("insert into core_ai_task_attempt(id,task_id,attempt_number,retry_hash,status,created_at,finished_at,delivery_expires_at,result_json,retry_safe) values(?,?,1,?,'COMPLETED',1,2,3,'partial-result',true)",id,id,"partial-attempt-"+id);
         }
-        var commits = new java.util.concurrent.atomic.AtomicInteger();
         var fault = new org.springframework.orm.jpa.JpaTransactionManager(em.getEntityManagerFactory()) {
             @Override protected void doCommit(org.springframework.transaction.support.DefaultTransactionStatus status) {
-                if (commits.incrementAndGet() == 2) throw new org.springframework.transaction.TransactionSystemException("owned second delivery commit failure");
+                if (em.createQuery("select a.deliveryPurgedAt from CoreAiTaskAttempt a where a.id=9202", Long.class).getSingleResult() != null)
+                    throw new org.springframework.transaction.TransactionSystemException("owned second delivery commit failure");
                 super.doCommit(status);
             }
         }; fault.setRollbackOnCommitFailure(true);
         try { type.getMethod("clean").invoke(type.getConstructor(EntityManager.class,org.springframework.transaction.PlatformTransactionManager.class).newInstance(em,fault)); throw new AssertionError("fault did not execute"); }
-        catch (java.lang.reflect.InvocationTargetException expected) { }
+        catch (java.lang.reflect.InvocationTargetException expected) {
+            if (!(expected.getCause() instanceof org.springframework.transaction.TransactionSystemException faulted)
+                    || !"owned second delivery commit failure".equals(faulted.getMessage())) throw expected;
+        }
         if (jdbc.queryForObject("select result_json from core_ai_task_attempt where id=9201",String.class) != null
                 || !"partial-result".equals(jdbc.queryForObject("select result_json from core_ai_task_attempt where id=9202",String.class)))
             throw new AssertionError("completed cleanup item commits; failed next item rolls back");

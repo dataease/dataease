@@ -26,6 +26,8 @@ public interface AiAuditApi {
             this(items, total, page, pageSize, new FilterOptions(List.of(), List.of(), List.of(), List.of()));
         }
     }
+    record FailedItem(String item, String errorCode, String stage, Integer httpStatus, String providerCode) { }
+    record TaskDiagnostics(String stage, Integer httpStatus, String providerCode, List<FailedItem> failedItems, boolean partialResult) { }
     record Summary(String executionId, String taskId, String attemptId, String sourceAttemptId, Integer attemptNumber,
             @JsonSerialize(using = ToStringSerializer.class) Long actorId,
             @JsonSerialize(using = ToStringSerializer.class) Long organizationId,
@@ -36,7 +38,21 @@ public interface AiAuditApi {
             Long startedAt, Long finishedAt, Long retentionExpiresAt, String status,
             Boolean incomplete, Long gapCount, Integer lastSequence,
             String actorName, String actorAccount, String organizationName, String resourceId, String resourceName,
-            Long durationMillis, TokenUsage tokenUsage, int modelCount, String cancellationReason, String failureCode, Long runStartedAt) {
+            Long durationMillis, TokenUsage tokenUsage, int modelCount, String cancellationReason, String failureCode, Long runStartedAt,
+            TaskDiagnostics taskDiagnostics) {
+        public Summary(String executionId, String taskId, String attemptId, String sourceAttemptId, Integer attemptNumber,
+                Long actorId, Long organizationId, Long proxyOrganizationId, String feature, String resourceReference,
+                String deploymentMode, Long modelId, Long modelRevision, Long credentialRevision, Long settingRevision,
+                String modelIdentifier, Long startedAt, Long finishedAt, Long retentionExpiresAt, String status,
+                Boolean incomplete, Long gapCount, Integer lastSequence,
+                String actorName, String actorAccount, String organizationName, String resourceId, String resourceName,
+                Long durationMillis, TokenUsage tokenUsage, int modelCount, String cancellationReason, String failureCode, Long runStartedAt) {
+            this(executionId, taskId, attemptId, sourceAttemptId, attemptNumber, actorId, organizationId, proxyOrganizationId,
+                    feature, resourceReference, deploymentMode, modelId, modelRevision, credentialRevision, settingRevision,
+                    modelIdentifier, startedAt, finishedAt, retentionExpiresAt, status, incomplete, gapCount, lastSequence,
+                    actorName, actorAccount, organizationName, resourceId, resourceName, durationMillis, tokenUsage, modelCount,
+                    cancellationReason, failureCode, runStartedAt, null);
+        }
         public Summary(String executionId, String taskId, String attemptId, String sourceAttemptId, Integer attemptNumber,
                 Long actorId, Long organizationId, Long proxyOrganizationId, String feature, String resourceReference,
                 String deploymentMode, Long modelId, Long modelRevision, Long credentialRevision, Long settingRevision,
