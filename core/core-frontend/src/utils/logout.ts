@@ -1,5 +1,6 @@
 import { useUserStoreWithOut } from '@/store/modules/user'
 import router from '@/router'
+import { loginPath } from '@/utils/loginRedirect'
 import { usePermissionStoreWithOut } from '@/store/modules/permission'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { useCache } from '@/hooks/web/useCache'
@@ -56,7 +57,7 @@ export const logoutHandler = (justClean?: boolean, save_platform_status = false)
   if (wsCache.get('custom_auth_logout_url')) {
     window.location.href = wsCache.get('custom_auth_logout_url')
   }
-  router.push(justClean ? queryRedirectPath : `/login?redirect=${queryRedirectPath}`)
+  router.push(justClean ? queryRedirectPath : loginPath(queryRedirectPath))
 }
 
 const removeCache = () => {

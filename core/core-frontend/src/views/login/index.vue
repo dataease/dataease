@@ -12,6 +12,7 @@ import { useUserStoreWithOut } from '@/store/modules/user'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
 import { rsaEncryp, ensureDekey } from '@/utils/encryption'
 import router from '@/router'
+import { loginReturnPath } from '@/utils/loginRedirect'
 import { ElMessage } from 'element-plus-secondary'
 import { logoutHandler } from '@/utils/logout'
 import DeImage from '@/assets/login-desc-de.png'
@@ -85,13 +86,6 @@ const rules = reactive<FormRules>({
 
 const activeName = ref('simple')
 
-const getCurLocation = () => {
-  let queryRedirectPath = '/workbranch/index'
-  if (router.currentRoute.value.query.redirect) {
-    queryRedirectPath = router.currentRoute.value.query.redirect as string
-  }
-  return queryRedirectPath
-}
 const enterHandler = e => {
   e.target.blur()
   e.stopPropagation()
@@ -152,8 +146,7 @@ const handleLogin = () => {
           userStore.setToken(token)
           userStore.setExp(exp)
           userStore.setTime(Date.now())
-          const queryRedirectPath = getCurLocation()
-          router.push({ path: queryRedirectPath })
+          router.push(loginReturnPath(router.currentRoute.value))
         })
         .catch(() => {
           duringLogin.value = false
@@ -171,8 +164,7 @@ const invalidPwdCb = cbParam => {
       duringLogin.value = false
       return
     }
-    const queryRedirectPath = getCurLocation()
-    router.push({ path: queryRedirectPath })
+    router.push(loginReturnPath(router.currentRoute.value))
   }
 }
 const xpackLoadFail = ref(false)

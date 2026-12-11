@@ -137,6 +137,7 @@ import type { MfaData } from '@/api/login'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import router from '@/router'
+import { loginReturnPath } from '@/utils/loginRedirect'
 import { logoutHandler } from '@/utils/logout'
 import icon_left_outlined from '@/assets/svg/icon_left_outlined.svg'
 import { isMobile } from '@/utils/utils'
@@ -201,13 +202,6 @@ const next = () => {
 const back = () => {
   step.value = step.value - 1
 }
-const getCurLocation = () => {
-  let queryRedirectPath = '/workbranch/index'
-  if (router.currentRoute.value.query.redirect) {
-    queryRedirectPath = router.currentRoute.value.query.redirect as string
-  }
-  return queryRedirectPath
-}
 const back2Login = () => {
   if (!props.mfaData?.origin) {
     emits('close')
@@ -253,8 +247,7 @@ const mfaLogin = async () => {
           emits('success')
           return
         }
-        const queryRedirectPath = getCurLocation()
-        router.push({ path: queryRedirectPath })
+        router.push(loginReturnPath(router.currentRoute.value))
       }
     } catch (msg) {
       errorMsg.value = msg
