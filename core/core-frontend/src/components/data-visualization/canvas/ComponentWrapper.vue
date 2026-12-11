@@ -577,7 +577,7 @@ onBeforeUnmount(() => {
       :show-position="showPositionActive"
       :class="{ 'wrapper-edit-bar-active': active }"
       @componentImageDownload="htmlToImage"
-      @userViewEnlargeOpen="opt => emits('userViewEnlargeOpen', opt, chartRuntime.snapshot())"
+      @userViewEnlargeOpen="opt => emits('userViewEnlargeOpen', opt, chartRuntime)"
       @datasetParamsInit="() => emits('datasetParamsInit')"
     ></component-edit-bar>
     <component-selector

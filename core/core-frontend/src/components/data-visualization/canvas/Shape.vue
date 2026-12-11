@@ -439,7 +439,7 @@ const isActive = () => {
 }
 
 const userViewEnlargeOpen = opt => {
-  emit('userViewEnlargeOpen', opt, chartRuntime.snapshot())
+  emit('userViewEnlargeOpen', opt, chartRuntime)
 }
 
 const datasetParamsInit = opt => {
