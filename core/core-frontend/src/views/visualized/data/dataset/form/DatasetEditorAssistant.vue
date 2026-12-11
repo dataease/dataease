@@ -1551,7 +1551,6 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
       :readonly="conversationPaused"
       :title="title()"
       :turns="displayedTurns"
-      :progress="turns.at(-1)?.cursor"
       :disabled="
         !available ||
         conversationPaused ||

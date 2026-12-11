@@ -227,7 +227,7 @@ npm --prefix tests/browser test -- --config=playwright.dataset-sql-assistant.con
 npm --prefix tests/browser test -- --config=playwright.dataset-calc-assistant.config.cjs
 ```
 
-两组浏览器回归加载实际数据集 SQL 编辑器和计算字段抽屉，验证追问、工具明细、建议应用、停止、重答与重连。独立后台任务的幂等提交、撤销、结果读取、通知确认和原会话导入由下文的任务接口回归覆盖。
+两组浏览器回归加载实际数据集 SQL 编辑器和计算字段抽屉，验证追问、工具明细、建议应用、停止、重答与重连。SQL 配置中的编辑器用例核对 `table_outside_task` 的步骤说明、旧结果兼容和整轮失败提示。共享面板用例覆盖增量回答跟随、上翻暂停、回到底部恢复和展开详情时的阅读位置。独立后台任务的幂等提交、撤销、结果读取、通知确认和原会话导入由下文的任务接口回归覆盖。
 
 计算字段的定向后端入口为 `uv run python tests/ai-service/run.py --recovery-tools --ai-classpath /path/to/current-runtime-classpath.txt`。受控模型覆盖正文示例与建议卡、同名字段澄清和本轮纠正、参数归属、候选顺序校验、失败反馈、建议应用、方言及画布限制。实际模型能否按自然提问选择解释、生成或修正，需要在编辑器中另行核对。脚本随后运行 `CalcFieldPreviewRegression`，用合成数据在 H2 的 MySQL 兼容模式和 Calcite 上区分一行 SQL `NULL`、一行空文本、零行和执行错误，并核对文本公式的实际预览值。上面的 `playwright.dataset-calc-assistant.config.cjs` 覆盖入口可见性、手动校验、零行建议的应用以及三种界面语言的无样本提示。
 
