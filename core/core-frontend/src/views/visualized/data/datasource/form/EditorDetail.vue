@@ -289,16 +289,6 @@ const chooseSSLFile = (field: 'sslCA' | 'sslCert' | 'sslKey') => {
   }
 }
 
-const schemaTypes = [
-  'oracle',
-  'sqlServer',
-  'pg',
-  'kingbase',
-  'gaussdb',
-  'gbase8c',
-  'redshift',
-  'db2'
-]
 const setRules = () => {
   const configRules = {
     'configuration.jdbcUrl': [
@@ -391,7 +381,11 @@ const setRules = () => {
     'configuration.sshPassword': [{ validator: validateSshPassword, trigger: 'blur' }],
     'configuration.sshKey': [{ validator: validateSshkey, trigger: 'blur' }]
   }
-  if (schemaTypes.includes(form.value.type)) {
+  if (
+    ['oracle', 'sqlServer', 'pg', 'kingbase', 'gaussdb', 'redshift', 'db2'].includes(
+      form.value.type
+    )
+  ) {
     configRules['configuration.schema'] = [
       {
         required: true,
@@ -1155,7 +1149,7 @@ defineExpose({
           <el-form-item
             :label="t('data_source.connection_method')"
             prop="type"
-            v-if="!['es', 'h2', 'gbase8c'].includes(form.type)"
+            v-if="form.type !== 'es' && form.type !== 'h2'"
           >
             <el-radio-group v-model="form.configuration.urlType">
               <el-radio value="hostName">{{ t('data_source.hostname') }}</el-radio>
@@ -1300,7 +1294,11 @@ defineExpose({
             </el-radio>
           </el-form-item>
           <el-form-item
-            v-if="schemaTypes.includes(form.type)"
+            v-if="
+              ['oracle', 'sqlServer', 'pg', 'kingbase', 'gaussdb', 'redshift', 'db2'].includes(
+                form.type
+              )
+            "
             class="schema-label"
             :prop="showSchema ? '' : 'configuration.schema'"
           >
