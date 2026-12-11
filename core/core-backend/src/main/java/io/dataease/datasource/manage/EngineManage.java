@@ -341,6 +341,10 @@ public class EngineManage {
             config.put("type", "mysql");
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));
+            config.put("initialPoolSize", "5");
+            config.put("minPoolSize", "5");
+            config.put("maxPoolSize", "100");
+            config.put("queryTimeout", "30");
             return config;
         }
     }
@@ -362,6 +366,10 @@ public class EngineManage {
             config.put("type", "mysql");
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));
+            config.put("initialPoolSize", "5");
+            config.put("minPoolSize", "5");
+            config.put("maxPoolSize", "100");
+            config.put("queryTimeout", "30");
             return config;
         }
     }
@@ -406,6 +414,10 @@ public class EngineManage {
             config.put("type", url.startsWith("jdbc:kingbase") ? "kingbase" : (url.startsWith("jdbc:gaussdb") ? "gaussdb" : "pg"));
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));
+            config.put("initialPoolSize", "5");
+            config.put("minPoolSize", "5");
+            config.put("maxPoolSize", "100");
+            config.put("queryTimeout", "30");
             return config;
         }
     }
@@ -445,6 +457,10 @@ public class EngineManage {
             config.put("type", "sqlServer");
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));
+            config.put("initialPoolSize", "5");
+            config.put("minPoolSize", "5");
+            config.put("maxPoolSize", "100");
+            config.put("queryTimeout", "30");
             return config;
         }
     }
@@ -479,8 +495,8 @@ public class EngineManage {
             config.put("dataBase", "");
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));
-            config.put("initialPoolSize", "50");
-            config.put("minPoolSize", "50");
+            config.put("initialPoolSize", "5");
+            config.put("minPoolSize", "5");
             config.put("maxPoolSize", "100");
             config.put("queryTimeout", "30");
             return config;
@@ -524,6 +540,10 @@ public class EngineManage {
             config.put("type", "oracle");
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));
+            config.put("initialPoolSize", "5");
+            config.put("minPoolSize", "5");
+            config.put("maxPoolSize", "100");
+            config.put("queryTimeout", "30");
             config.put("schema", getCurrentSchema(env.getProperty("spring.datasource.hikari.connection-init-sql")));
             return config;
         }
