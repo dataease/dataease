@@ -113,7 +113,6 @@ public class EngineServer implements EngineApi {
             case "h2" -> JsonUtil.parseObject(configuration, H2.class);
             case "oracle" -> JsonUtil.parseObject(configuration, Oracle.class);
             case "pg", "kingbase", "gaussdb" -> JsonUtil.parseObject(configuration, Pg.class);
-            case "gbase8c" -> JsonUtil.parseObject(configuration, GBase8c.class);
             case "sqlServer" -> JsonUtil.parseObject(configuration, Sqlserver.class);
             default -> null;
         };
