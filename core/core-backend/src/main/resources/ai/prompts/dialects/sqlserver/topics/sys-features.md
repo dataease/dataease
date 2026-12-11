@@ -115,7 +115,7 @@ Returns 1 row with the SQL Server default configuration settings for the instanc
 
 `smart_admin.fn_get_current_xevent_settings ()`
 
-Returns 1 row for each Extended Event type supported by Smart Admn.
+Returns 1 row for each Extended Event type supported by Smart Admin.
 
 ## managed_backup.fn_get_health_status
 

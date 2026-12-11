@@ -15,19 +15,26 @@ export interface AiRetentionSettings {
   auditDays: number
   deliveryDays: number
 }
-export interface AiSettings {
-  retention?: AiRetentionSettings
-  taskScheduling?: AiTaskScheduling
-  recovery?: AiRecoverySettings
+export interface AiCallLimits {
+  retention: AiRetentionSettings
+  taskScheduling: AiTaskScheduling
+  recovery: AiRecoverySettings
+  modelIdleTimeoutSeconds: number
+  interactiveTimeoutSeconds: number
+  backgroundTimeoutSeconds: number
+  interactiveMaxRunning: number
+  interactiveMaxWaitSeconds: number
+  maxModelRequests: number
+  maxInputChars: number
+  maxOutputTokens: number
+  maxInputCharsText: string
+  maxOutputTokensText: string
+}
+export interface AiSettings extends AiCallLimits {
+  defaults: AiCallLimits
   enabled: boolean
   defaultModelId: string | null
   allowSamples: boolean
-  requestTimeoutSeconds: number
-  maxModelRequests?: number
-  maxInputChars: number
-  maxOutputTokens: number
-  interactiveConcurrency: number
-  backgroundConcurrency: number
   revision: number
   rowVersion: number
   persistedRevision: number
@@ -89,11 +96,19 @@ export interface AiImpact {
 }
 const data = <T>(promise: Promise<{ data: T }>) => promise.then(result => result.data)
 export const getAiSettings = () => data<AiSettings>(request.get({ url: '/ai/settings' }))
-export const saveAiSettings = (value: AiSettings, impactToken?: string) =>
+export const saveAiSettings = (value: AiSettings, impactToken?: string, limits?: AiCallLimits) =>
   data<AiSettings>(
     request.post({
       url: '/ai/settings',
-      data: { ...value, expectedVersion: value.rowVersion, impactToken }
+      // Older servers require the original full payload for adjacent settings.
+      data: {
+        ...(value.defaults ? limits : value),
+        enabled: value.enabled,
+        defaultModelId: value.defaultModelId,
+        allowSamples: value.allowSamples,
+        expectedVersion: value.rowVersion,
+        impactToken
+      }
     })
   )
 export const getAiModels = (search = '', page = 1, size = 10) =>
@@ -105,11 +120,14 @@ export const isAiDraftExpired = (error: unknown) =>
   (error as { messageKey?: string } | null)?.messageKey === 'i18n_ai_draft_expired'
 export const createAiDraft = () =>
   data<{ id: string; draftHandle: string }>(request.post({ url: '/ai/models/drafts' }))
+// Leave time to receive the server's result after its fixed 60-second probe deadline.
+const probeTimeout = 90_000
 export const discoverAiModels = (candidate: AiCandidate, signal: AbortSignal) =>
   data<string[]>(
     request.post({
       url: '/ai/models/discover',
       data: candidate,
+      timeout: probeTimeout,
       signal,
       handleErrorLocally: candidate.draftHandle ? isAiDraftExpired : undefined
     })
@@ -119,13 +137,14 @@ export const testAiCandidate = (candidate: AiCandidate, signal: AbortSignal) =>
     request.post({
       url: '/ai/models/test',
       data: candidate,
+      timeout: probeTimeout,
       signal,
       handleErrorLocally: candidate.draftHandle ? isAiDraftExpired : undefined
     })
   )
 export const testSavedAiModel = (id: string) =>
   data<{ basic: boolean; structured: boolean; errorCode: string | null }>(
-    request.post({ url: `/ai/models/${id}/test` })
+    request.post({ url: `/ai/models/${id}/test`, timeout: probeTimeout })
   )
 export const saveAiModel = (candidate: AiCandidate, editing: boolean) =>
   data<AiModel>(
@@ -192,6 +211,10 @@ const safeFailureCodes = new Set([
   'task_queue_full',
   'task_user_queue_full',
   'queue_timeout',
+  'interactive_queue_full',
+  'interactive_queue_timeout',
+  'execution_timeout',
+  'model_idle_timeout',
   'timeout',
   'cancelled',
   'upstream_failed',

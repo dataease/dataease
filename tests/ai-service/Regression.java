@@ -35,6 +35,8 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.orm.jpa.JpaTransactionManager;
 import org.springframework.orm.jpa.SharedEntityManagerCreator;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.ai.chat.prompt.*;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import java.lang.reflect.Field;
@@ -75,6 +77,11 @@ public class Regression {
         c.setName(model.name()); c.setProvider(model.provider()); c.setBaseUrl(model.baseUrl());
         c.setModelIdentifier(model.modelIdentifier()); return c;
     }
+    private static SettingsChange withLimit(SettingsChange current, String field, int value) {
+        var body = JSON.valueToTree(current);
+        ((com.fasterxml.jackson.databind.node.ObjectNode) body).put(field, value);
+        return JSON.convertValue(body, SettingsChange.class);
+    }
     private static SettingsChange enableService(AiConfigurationManage manage) {
         return new SettingsChange(manage.setting().getRowVersion(), true, null, false, 60, 30000, 4096, 5, 2, null);
     }
@@ -88,6 +95,20 @@ public class Regression {
         }
         var after = manage.setting();
         check(!after.getEnabled() && change.expectedVersion().equals(after.getRowVersion()), "failed enable rolls back");
+    }
+    static void failAdmissionCommit(TransactionTemplate tx, AiAdmission admission, CoreAiSetting settings) {
+        var failure = new IllegalStateException("injected commit failure");
+        try {
+            tx.executeWithoutResult(status -> {
+                admission.enter(settings);
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override public void beforeCommit(boolean readOnly) { throw failure; }
+                });
+            });
+            throw new AssertionError("admission transaction unexpectedly committed");
+        } catch (IllegalStateException expected) {
+            if (expected != failure) throw expected;
+        }
     }
     private static void rejectsWith(String code, Runnable work) {
         try {
@@ -313,23 +334,29 @@ public class Regression {
             Model renamed=manage.save(edit,false);check(renamed.name().equals("Renamed"),"name-only edit without retest");
             rejects(() -> manage.save(edit,false),"stale row version rejects repeat edit");
             CoreAiSetting limits=manage.setting();
-            var permit1=limiter.acquire(limits,false,System.currentTimeMillis()+10000);var permit2=limiter.acquire(limits,false,System.currentTimeMillis()+10000);
-            manage.saveSettings(new SettingsChange(limits.getRowVersion(),limits.getEnabled(),limits.getDefaultModelId(),limits.getAllowSamples(),limits.getRequestTimeoutSeconds(),limits.getMaxInputChars(),limits.getMaxOutputTokens(),1,1,null));CoreAiSetting lowered=manage.setting();rejects(() -> limiter.acquire(lowered,false,System.currentTimeMillis()+10000),"lower limit preserves active count");permit1.close();rejects(() -> limiter.acquire(lowered,false,System.currentTimeMillis()+10000),"at new limit rejects");permit2.close();limiter.acquire(lowered,false,System.currentTimeMillis()+10000).close();
+            var permit1=limiter.enter(limits); var permit2=limiter.enter(limits);
+            manage.saveSettings(withLimit(new SettingsChange(limits.getRowVersion(),limits.getEnabled(),limits.getDefaultModelId(),limits.getAllowSamples(),limits.getRequestTimeoutSeconds(),limits.getMaxInputChars(),limits.getMaxOutputTokens(),5,2,null), "interactiveMaxRunning", 1));
+            CoreAiSetting lowered=manage.setting();
+            try (var waiting = limiter.enter(lowered)) {
+                check(!waiting.tryStart(), "lower limit preserves active count");
+                permit1.close(); check(!waiting.tryStart(), "at new limit remains queued");
+                permit2.close(); check(waiting.tryStart(), "release to waiting attempt");
+            }
             check(!manage.organizations("").available(),"community does not invent organizations");
             CoreAiSetting s=manage.setting();long expected=s.getRowVersion();
             String impact=manage.impact("SETTINGS",saved.id()+":true").token();
-            manage.saveSettings(new SettingsChange(expected,true,saved.id(),false,60,30000,4096,5,2,impact));
+            manage.saveSettings(withLimit(new SettingsChange(expected,true,saved.id(),false,60,30000,4096,5,2,impact), "interactiveMaxRunning", 5));
             rejects(() -> manage.action(saved.id(),new ModelAction(renamed.rowVersion(),null,null),true),"referenced model cannot delete");
             CoreAiSetting forgedCapacity = JSON.convertValue(manage.setting(), CoreAiSetting.class);
             forgedCapacity.setInteractiveConcurrency(20);
-            rejects(() -> limiter.acquire(forgedCapacity,false,System.currentTimeMillis()+10000), "matching revision cannot spoof a larger current model-request capacity");
+            rejects(() -> limiter.enter(forgedCapacity), "matching revision cannot spoof a larger current model-request capacity");
             CoreAiSetting stalePolicy = manage.setting();
             var waiting = new java.util.concurrent.CountDownLatch(1);
             var resume = new java.util.concurrent.CountDownLatch(1);
             var rejected = new java.util.concurrent.atomic.AtomicBoolean();
-            Thread oldSender = new Thread(() -> { waiting.countDown(); try { resume.await(); limiter.acquire(stalePolicy,false,System.currentTimeMillis()+10000).close(); } catch (AiErrors.Failure expectedFailure) { rejected.set(true); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); } });
+            Thread oldSender = new Thread(() -> { waiting.countDown(); try { resume.await(); limiter.enter(stalePolicy).close(); } catch (AiErrors.Failure expectedFailure) { rejected.set(true); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); } });
             oldSender.start();waiting.await();
-            s=manage.setting();manage.saveSettings(new SettingsChange(s.getRowVersion(),true,s.getDefaultModelId(),false,60,30000,4096,1,1,null));
+            s=manage.setting();manage.saveSettings(withLimit(new SettingsChange(s.getRowVersion(),true,s.getDefaultModelId(),false,60,30000,4096,5,2,null), "interactiveMaxRunning", 1));
             resume.countDown();oldSender.join(3000);check(rejected.get(),"old JVM policy rejected after completed downgrade");
             s=manage.setting();String clear=manage.impact("SETTINGS","null:true").token();
             manage.saveSettings(new SettingsChange(s.getRowVersion(),true,null,false,60,30000,4096,5,2,clear));
@@ -357,7 +384,33 @@ public class Regression {
             }
             if (Boolean.getBoolean("ai.test.modelLimitsOnly")) { ModelLimitsRegression.run(manage, limiter, permitted); return; }
             if (Boolean.getBoolean("ai.test.conversationOnly")) { ConversationRegression.run(manage, policies, keys, limiter, access); return; }
-            if (Boolean.getBoolean("ai.test.runtimeOnly")) { RuntimeRegression.run(manage, policies, keys, limiter, access); return; }
+            if (Boolean.getBoolean("ai.test.runtimeOnly")) {
+                Integer port = Integer.getInteger("ai.test.redisPort");
+                if (port != null) RedisRegression.run(settings, manager, em, port);
+                var limitsNow = manage.setting();
+                var held = new java.util.ArrayList<AiAdmission.Ticket>();
+                try {
+                    failAdmissionCommit(new TransactionTemplate(manager), limiter, limitsNow);
+                    int capacity = limitsNow.getInteractiveConcurrency();
+                    for (int i = 0; i < capacity + 200; i++) held.add(limiter.enter(limitsNow));
+                    var firstWaiting = held.get(capacity);
+                    check(!firstWaiting.tryStart(), "first waiter must queue while full");
+                    check(!held.getLast().tryStart(), "last allowed waiter must not start while full");
+                    rejectsWith("interactive_queue_full", () -> limiter.enter(limitsNow));
+                    held.removeFirst().close();
+                    check(!held.getLast().tryStart() && firstWaiting.tryStart(), "a later waiter cannot take the first slot");
+                } finally { held.forEach(AiAdmission.Ticket::close); }
+                System.out.println("PASS bounded foreground queue accepts 200 waiters, refuses overflow and promotes the first");
+                var components = new StaticListableBeanFactory();
+                var dispatcher = new io.dataease.ai.engine.task.AiTaskManage(em, manager,
+                        components.getBeanProvider(io.dataease.ai.engine.conversation.AiConversationScene.class),
+                        components.getBeanProvider(io.dataease.ai.engine.runtime.AiRuntimeManage.class), access, JSON);
+                components.addBean("tasks", dispatcher);
+                inject(manage, "taskLifecycle", components.getBeanProvider(io.dataease.ai.engine.task.AiTaskManage.class));
+                try { RuntimeRegression.run(manage, policies, keys, limiter, access); }
+                finally { dispatcher.destroy(); }
+                return;
+            }
             if (Boolean.getBoolean("ai.test.auditOnly")) { AuditRegression.run(manage,policies,keys,limiter,access,em,manager,jdbc,factory); return; }
             if (Boolean.getBoolean("ai.test.recoveryToolsOnly")) { ToolConversationRegression.run(manage,policies,keys,limiter,access, identity -> new io.dataease.ai.audit.AiAuditManage(em,manager,identity,JSON)); return; }
             if (Boolean.getBoolean("ai.test.recoveryOnly")) { ConversationRegression.run(manage,policies,keys,limiter,access); return; }
@@ -392,8 +445,8 @@ public class Regression {
             CoreAiSetting disabledDefault=manage.setting();
             manage.saveSettings(new SettingsChange(disabledDefault.getRowVersion(),false,next.id(),false,60,30000,4096,5,2,manage.impact("SETTINGS",next.id()+":false").token()));
             CoreAiSetting closed=manage.setting();
-            manage.saveSettings(new SettingsChange(closed.getRowVersion(),false,next.id(),false,30,30000,4096,5,2,null));
-            check(manage.setting().getRequestTimeoutSeconds()==30,"stopped default does not block closing service or editing limits");
+            manage.saveSettings(withLimit(new SettingsChange(closed.getRowVersion(),false,next.id(),false,60,30000,4096,5,2,null), "interactiveTimeoutSeconds", 30));
+            check(manage.setting().getInteractiveTimeoutSeconds()==30,"stopped default does not block closing service or editing limits");
             CoreAiSetting clearStopped=manage.setting();
             manage.saveSettings(new SettingsChange(clearStopped.getRowVersion(),false,null,false,60,30000,4096,5,2,manage.impact("SETTINGS","null:false").token()));
             CoreAiSetting emptyDefault=manage.setting();String stoppedImpact=manage.impact("SETTINGS",next.id()+":false").token();

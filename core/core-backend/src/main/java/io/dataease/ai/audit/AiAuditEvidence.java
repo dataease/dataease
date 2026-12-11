@@ -88,7 +88,9 @@ final class AiAuditEvidence {
         var counts = new HashMap<String, UsageCount>();
         for (var execution : executions) {
             var count = new UsageCount();
-            count.includeModel(execution.getModelId(), execution.getModelIdentifier());
+            // Selection alone is not evidence of a send. Retain the historical fallback for recorded steps.
+            if (execution.getLastSequence() != null && execution.getLastSequence() > 0)
+                count.includeModel(execution.getModelId(), execution.getModelIdentifier());
             counts.put(execution.getId(), count);
         }
         try (var rows = em.createQuery("""

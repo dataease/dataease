@@ -143,13 +143,13 @@ final class EditorBudgetAuditRegression {
                 for (String ending : List.of("stop", "model-error"))
                     verifyVersions(mvc, sends, calc, ending, firstResourceAllowed, config);
             }
-            configure(mvc, settings(mvc).put("requestTimeoutSeconds", 60), 3);
+            configure(mvc, settings(mvc).put("interactiveTimeoutSeconds", 60), 3);
             verifyVersions(mvc, sends, false, "lease", firstResourceAllowed, config);
-            configure(mvc, settings(mvc).put("requestTimeoutSeconds", 5), 3);
+            configure(mvc, settings(mvc).put("interactiveTimeoutSeconds", 10), 3);
             verifyVersions(mvc, sends, true, "timeout", firstResourceAllowed, config);
         } finally {
             calculated.previewMode = "";
-            configure(mvc, settings(mvc).put("requestTimeoutSeconds", settings.path("requestTimeoutSeconds").asInt()), previous);
+            configure(mvc, settings(mvc).put("interactiveTimeoutSeconds", settings.path("interactiveTimeoutSeconds").asInt()), previous);
         }
     }
 
@@ -180,7 +180,7 @@ final class EditorBudgetAuditRegression {
                 case "stop" -> "cancelled";
                 case "model-error" -> "provider_authentication";
                 case "lease" -> "connection_interrupted";
-                case "timeout" -> "timeout";
+                case "timeout" -> "execution_timeout";
                 default -> "";
             };
             var events = page.path("events");

@@ -85,30 +85,33 @@ public class AiAuditManage {
     public static final class TaskAttempt {
         private final String executionId;
         private final AiExecutionLink link;
+        private final Long acceptedAt;
         private final long startedAt;
         private final long deadline;
         private Session session;
         private CoreAiAuditEntry lastModel;
         private boolean finished;
 
-        public TaskAttempt(String executionId, AiExecutionLink link, long startedAt, long deadline) {
+        public TaskAttempt(String executionId, AiExecutionLink link, Long acceptedAt, long startedAt, long deadline) {
             this.executionId = executionId;
             this.link = link;
+            this.acceptedAt = acceptedAt;
             this.startedAt = startedAt;
             this.deadline = deadline;
         }
+        public String executionId() { return executionId; }
         public String taskId() { return link.taskId(); }
         public long deadline() { return deadline; }
         public ModelCapture model(AiAuditManage audit, AiExecutionContext context, AiRuntimeManage.ModelSnapshot model,
-                                  Long settingsRevision, String resourceReference, int retentionDays) {
+                                  Long settingsRevision, String resourceReference, int retentionDays, AiRecovery recovery) {
             return (request, secret, dispatch) -> {
                 Session capture;
                 synchronized (this) {
                     if (finished) throw AiErrors.error("cancelled");
                     if (session == null) {
-                        session = audit.session(context, model, settingsRevision, null, resourceReference, retentionDays);
+                        session = audit.session(context, model, settingsRevision, recovery, resourceReference, retentionDays);
                         session.row.setId(executionId);
-                        session.row.setStartedAt(startedAt);
+                        session.taskTimes(acceptedAt, startedAt);
                         session.row.setDeadline(deadline);
                         session.link(link);
                     }
@@ -125,11 +128,11 @@ public class AiAuditManage {
             // The business worker validates each successful synchronous response before its next request.
             if (!finished && lastModel != null) session.validationFailed(lastModel);
         }
-        public synchronized void end(String status, long finishedAt) {
+        public synchronized void end(String status, long finishedAt, String failureCode) {
             if (finished) return;
             finished = true;
             lastModel = null;
-            if (session != null) session.end(status, finishedAt, true, null, null);
+            if (session != null) session.end(status, finishedAt, true, null, failureCode);
         }
     }
     private record ModelCall(AiRuntimeManage.ModelSnapshot model, Long settingsRevision, int retentionDays) { }
@@ -152,6 +155,32 @@ public class AiAuditManage {
             lock.lock();
             try {
                 if (row.getConversationId() == null && row.getFinishedAt() == null) row.setConversationId(conversationId);
+            } finally { lock.unlock(); }
+        }
+        /** Bind the durable attempt clocks before the first exchange. No evidence is created here. */
+        public void taskTimes(Long acceptedAt, Long claimedAt) {
+            row.setStartedAt(acceptedAt == null ? claimedAt : acceptedAt);
+            row.setRunStartedAt(claimedAt);
+        }
+        public void acceptForeground(io.dataease.ai.engine.runtime.AiAdmission.Ticket ticket) {
+            lock.lock();
+            try {
+                row.setStartedAt(ticket.acceptedAt()); // elapsed time includes admission wait
+                if (ticket.startedAt() != 0) row.setRunStartedAt(ticket.startedAt());
+                row.setDeadline(ticket.deadline());
+                row.setStatus(ticket.startedAt() == 0 ? "QUEUED" : "RUNNING");
+                requestId = AiDiagnosticRequest.currentId();
+                // Direct runs without an editor are persisted by the dispatch writer or terminal callback.
+                // Preserve the existing guarantee that their audit insert cannot block a counted send.
+                if (ticket.startedAt() == 0 || requestId != null && row.getConversationId() != null) save(this, null);
+            } finally { lock.unlock(); }
+        }
+        public void startForeground(io.dataease.ai.engine.runtime.AiAdmission.Ticket ticket) {
+            lock.lock();
+            try {
+                if (!"QUEUED".equals(row.getStatus())) return;
+                row.setStatus("RUNNING"); row.setRunStartedAt(ticket.startedAt()); row.setDeadline(ticket.deadline());
+                save(this, null);
             } finally { lock.unlock(); }
         }
         public void acceptRequest() {
@@ -188,16 +217,16 @@ public class AiAuditManage {
                 var exchange = prepared != null ? prepared : prepare(request, secret != null ? secret : knownSecret);
                 var entry = exchange.entry;
                 entry.setId(IDUtils.snowID()); entry.setExecutionId(row.getId());
+                if (dispatch != null) {
+                    if (row.getFinishedAt() != null) throw AiErrors.error("cancelled");
+                    dispatch.run();
+                }
                 var p = recovery == null ? null : recovery.progress();
                 String step = p == null || p.stepId() == null ? UUID.randomUUID().toString() : p.stepId();
                 entry.setStepId(step); entry.setKind(kind);
                 entry.setToolName(bounded(row, toolName, 128));
                 entry.setRecoveryReason(p == null ? null : p.reason());
                 entry.setTechnicalRetries(p == null ? 0 : p.technicalRetries()); entry.setCorrections(p == null ? 0 : p.corrections());
-                if (dispatch != null) {
-                    if (row.getFinishedAt() != null) throw AiErrors.error("cancelled");
-                    dispatch.run();
-                }
                 if (call == null) {
                     entry.setModelId(row.getModelId()); entry.setModelRevision(row.getModelRevision());
                     entry.setCredentialRevision(row.getCredentialRevision()); entry.setSettingRevision(row.getSettingRevision());
@@ -260,6 +289,9 @@ public class AiAuditManage {
         }
         public void end(String status, long finishedAt) {
             end(status, finishedAt, false, null, null);
+        }
+        public void end(String status, long finishedAt, String failureCode) {
+            end(status, finishedAt, false, null, failureCode);
         }
         private void end(String status, long finishedAt, boolean evidenceOnly, String cancellationReason, String failureCode) {
             lock.lock();
@@ -496,7 +528,12 @@ public class AiAuditManage {
                     }
                     if (current != null) {
                         if (current.getConversationId() != null) row.setConversationId(current.getConversationId());
-                        row.setDeadline(current.getDeadline()); row.setRetentionDays(current.getRetentionDays());
+                        if (!"QUEUED".equals(current.getStatus())) row.setDeadline(current.getDeadline());
+                        row.setRetentionDays(current.getRetentionDays());
+                        if (current.getRunStartedAt() != null) {
+                            row.setRunStartedAt(current.getRunStartedAt());
+                            if ("QUEUED".equals(row.getStatus())) row.setStatus(current.getStatus());
+                        }
                         row.setRecoveredAt(current.getRecoveredAt());
                         row.setIncomplete(Boolean.TRUE.equals(current.getIncomplete()) || Boolean.TRUE.equals(row.getIncomplete()));
                         row.setGapCount(Math.max(current.getGapCount(), row.getGapCount()));

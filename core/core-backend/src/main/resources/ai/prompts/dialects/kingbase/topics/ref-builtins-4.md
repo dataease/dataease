@@ -278,7 +278,7 @@
 
 ### RATIO_TO_REPORT
 
-`ratio_to_report ( expr ) over ( query_partion_clause )`
+`ratio_to_report ( expr ) over ( query_partition_clause )`
 
 返回numeric。
 

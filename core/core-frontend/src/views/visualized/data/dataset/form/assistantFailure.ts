@@ -27,6 +27,9 @@ export interface AnswerFailure {
 
 const failureSteps: Partial<Record<string, AnswerFailure['step']>> = {
   step_limit: 'incomplete',
+  interactive_queue_timeout: 'execution_step',
+  execution_timeout: 'execution_step',
+  model_idle_timeout: 'model_step',
   connection_interrupted: 'progress_step',
   tool_batch_limit: 'tool_protocol_step',
   duplicate_tool_call: 'tool_protocol_step',

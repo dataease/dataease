@@ -105,7 +105,7 @@ public final class ToolConversationRegression {
         return base + "/" + run.path("executionId").asText();
     }
     static JsonNode terminal(MockMvc mvc, String run) throws Exception {
-        for (int attempt = 0; attempt < 400; attempt++) {
+        for (int attempt = 0; attempt < 700; attempt++) {
             var result = JSON.readTree(mvc.perform(get(run + "/events").param("after", "0")).andReturn().getResponse().getContentAsString());
             if (!result.path("status").asText().equals("RUNNING")) return result;
             Thread.sleep(20);
@@ -171,8 +171,7 @@ public final class ToolConversationRegression {
         var s = config.setting();
         var impact = config.impact("SETTINGS", s.getDefaultModelId() + ":" + enabled);
         config.saveSettings(new SettingsChange(s.getRowVersion(), enabled, s.getDefaultModelId(), s.getAllowSamples(),
-                s.getRequestTimeoutSeconds(), s.getMaxInputChars(), s.getMaxOutputTokens(), s.getInteractiveConcurrency(),
-                s.getBackgroundConcurrency(), impact.token(), null, null, null, java.math.BigDecimal.valueOf(s.getMaxModelRequests())));
+                60, s.getMaxInputChars(), s.getMaxOutputTokens(), 5, 2, impact.token(), null, null, null, java.math.BigDecimal.valueOf(s.getMaxModelRequests())));
     }
 
     public static void run(AiConfigurationManage config, CoreAiOrgPolicyRepository policies, AiSecrets keys, AiAdmission admission, AiAccess access,
@@ -1423,9 +1422,9 @@ public final class ToolConversationRegression {
             sent.clear(); reads.clear(); mode.set("repeat"); session = open(mvc); result = terminal(mvc, start(mvc, session, "Repeat tools"));
             if (!result.path("status").asText().equals("FAILED") || sent.size() != 2 || reads.size() != 1) throw new AssertionError("repeated requests must terminate without executing again");
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
-            for (String reason : List.of("timeout", "connection_interrupted")) {
-                boolean timeout = reason.equals("timeout");
-                setting = config.setting(); config.saveSettings(new SettingsChange(setting.getRowVersion(), true, saved.id(), false, timeout ? 5 : 60, 30000, 4096, 5, 2, null));
+            for (String reason : List.of("execution_timeout", "connection_interrupted")) {
+                boolean timeout = reason.equals("execution_timeout");
+                setting = config.setting(); config.saveSettings(new SettingsChange(setting.getRowVersion(), true, saved.id(), false, null, 30000, 4096, null, null, null, null, null, null, null, null, timeout ? 10 : 60, null, null, null, null, null));
                 toolEntered.set(new CountDownLatch(1)); toolRelease.set(new CountDownLatch(1));
                 sent.clear(); reads.clear(); mode.set("slow-editor");
                 session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
@@ -1501,15 +1500,15 @@ public final class ToolConversationRegression {
             candidate.setModelIdentifier("changed-tool-chat"); candidate.setApiKey("synthetic-rotated-key");
             candidate.setTestProof(config.testProof(config.candidate(candidate, true))); config.save(candidate, false);
             setting = config.setting();
-            config.saveSettings(new SettingsChange(setting.getRowVersion(), false, saved.id(), false, 5, 30000, 512, 5, 2,
-                    config.impact("SETTINGS", saved.id() + ":false").token(), null, null, null, java.math.BigDecimal.ONE));
-            Thread.sleep(5100); // The new timeout must not replace this attempt's original deadline.
+            config.saveSettings(new SettingsChange(setting.getRowVersion(), false, saved.id(), false, null, 30000, 512, null, null,
+                    config.impact("SETTINGS", saved.id() + ":false").token(), null, null, null, java.math.BigDecimal.ONE, null, 10, null, null, null, null, null));
+            Thread.sleep(10100); // The new timeout must not replace this attempt's original deadline.
             mode.set("snapshot-recovery");
             toolRelease.get().countDown(); result = terminal(mvc, snapshotRun);
             if (!"COMPLETED".equals(result.path("status").asText()) || sent.size() != 5
                     || result.at("/recovery/technicalRetries").asInt() != 1 || result.at("/recovery/corrections").asInt() != 1
                     || !reads.contains("fields")
-                    || result.path("events").path(result.path("events").size() - 1).path("maxModelRequests").asInt() != 12
+                    || result.path("events").path(result.path("events").size() - 1).path("maxModelRequests").asInt() != setting.getMaxModelRequests()
                     || sent.stream().anyMatch(body -> !"tool-chat".equals(body.path("model").asText()))
                     || authorizations.stream().anyMatch(value -> !"Bearer synthetic-key".equals(value))
                     || sent.stream().anyMatch(body -> body.path("max_tokens").asInt() <= 512))

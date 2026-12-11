@@ -183,8 +183,7 @@ final class DatasetSqlBatchRegression {
     private static void saveLimit(AiConfigurationManage config, int limit, Recovery retries) {
         var s = config.setting();
         config.saveSettings(new SettingsChange(s.getRowVersion(), s.getEnabled(), s.getDefaultModelId(), s.getAllowSamples(),
-                s.getRequestTimeoutSeconds(), s.getMaxInputChars(), s.getMaxOutputTokens(), s.getInteractiveConcurrency(),
-                s.getBackgroundConcurrency(), null, null, retries, null, java.math.BigDecimal.valueOf(limit)));
+                60, s.getMaxInputChars(), s.getMaxOutputTokens(), 5, 2, null, null, retries, null, java.math.BigDecimal.valueOf(limit)));
     }
 
     private static Map<String, JsonNode> results(JsonNode request, List<Call> expected) throws Exception {
@@ -240,7 +239,7 @@ final class DatasetSqlBatchRegression {
             var page = terminal(mvc, run);
             var terminalEvent = page.path("events").get(page.path("events").size() - 1);
             if (terminalEvent.path("modelRequests").asInt(-1) != sent.size()
-                    || terminalEvent.path("maxModelRequests").asInt(-1) != 12)
+                    || terminalEvent.path("maxModelRequests").asInt(-1) != 30)
                 throw new AssertionError("Terminal event must report actual provider requests and the accepted limit: " + terminalEvent);
             if (!sent.getFirst().path("parallel_tool_calls").isBoolean() || sent.getFirst().get("parallel_tool_calls").asBoolean())
                 throw new AssertionError("The request must retain the existing provider setting");

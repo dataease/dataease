@@ -143,15 +143,14 @@ public final class TaskProgressRegression {
         var list = request(port, "/ai/audit", "GET", null);
         if (list.path("total").asInt() != 1 || !success.equals(list.path("items").path(0)) || !taskId.equals(success.path("taskId").asText()))
             throw new AssertionError("two metadata tables must produce one audit execution with their trusted task ID: " + list);
-        if (!"progress-model".equals(success.path("modelIdentifier").asText()) || success.path("modelCount").asInt() != 2)
-            throw new AssertionError("summary must identify the first dispatched model and count both models");
-        verifyMetadataExchanges(port, success, tables, List.of("progress-model", "next-model"), List.of(1L, 2L), Set.of());
-        for (String modelId : List.of("42", "43")) {
-            var modelPage = request(port, "/ai/audit?modelId=" + modelId, "GET", null);
-            if (modelPage.path("total").asInt() != 1 || !success.equals(modelPage.path("items").path(0))
-                    || !modelPage.at("/options/models").findValuesAsText("id").equals(List.of("42", "43")))
-                throw new AssertionError("either actually used model must find the same grouped attempt: " + modelPage);
-        }
+        if (!"progress-model".equals(success.path("modelIdentifier").asText()) || success.path("modelCount").asInt() != 1)
+            throw new AssertionError("an accepted attempt must keep its model across both tables");
+        verifyMetadataExchanges(port, success, tables, List.of("progress-model", "progress-model"), List.of(1L, 1L), Set.of());
+        var modelPage = request(port, "/ai/audit?modelId=42", "GET", null);
+        if (modelPage.path("total").asInt() != 1 || !success.equals(modelPage.path("items").path(0))
+                || !modelPage.at("/options/models").findValuesAsText("id").equals(List.of("42"))
+                || request(port, "/ai/audit?modelId=43", "GET", null).path("total").asInt() != 0)
+            throw new AssertionError("The edited model is first used by the next attempt: " + modelPage);
 
         provider.invalidSemantics(Set.of("Customers"));
         String partialTask = request(port, semantics, "POST", tables).path("id").asText();
@@ -199,6 +198,18 @@ public final class TaskProgressRegression {
 
         verifyTaskRetryAudit(port, provider);
         verifyHistoricalAudit(port, jdbc, taskId);
+
+        provider.invalidSemantics(Set.of());
+        jdbc.update("update core_ai_setting set max_model_requests=1 where id=1");
+        String limited = request(port, semantics, "POST", tables).path("id").asText();
+        var stopped = metadataResult(port, semantics, limited);
+        var row = request(port, "/ai/audit/lookup?number=" + limited, "GET", null).path(0);
+        var summary = request(port, "/ai/audit/" + row.path("executionId").asText() + "/summary", "GET", null);
+        if (!"PARTIAL".equals(stopped.path("status").asText()) || stopped.path("failed").asInt(-1) != 1
+                || !"step_limit".equals(stopped.path("errorCode").asText()) || !"FAILED".equals(row.path("status").asText())
+                || !"step_limit".equals(summary.path("failureCode").asText()) || summary.at("/tokenUsage/modelRequests").asInt(-1) != 1)
+            throw new AssertionError("a second table needing a send must end the attempt with the real request limit: " + stopped + " " + row + " " + summary);
+        System.out.println("PASS metadata table continuation stops the whole attempt at the shared request limit and retains the real model exchange");
     }
     private static void verifyMetadataExchanges(int port, JsonNode execution, List<String> tables, List<String> models,
                                                 List<Long> revisions, Set<String> invalidTables) throws Exception {
@@ -316,7 +327,7 @@ public final class TaskProgressRegression {
                 var model = new CoreAiModel(); model.setId(42L); model.setName("progress controlled"); model.setNameKey("progress-controlled");
                 model.setModelIdentifier("progress-model"); model.setBaseUrl("http://127.0.0.1:" + upstream.getAddress().getPort() + "/v1");
                 model.setKeyEnvelope(TaskNode.secrets().encrypt("synthetic-key", 42L)); model.setValidatedRevision(1L); em.persist(model);
-                var setting = em.find(CoreAiSetting.class, 1L); setting.setEnabled(true); setting.setDefaultModelId(42L); setting.setRequestTimeoutSeconds(5); em.flush();
+                var setting = em.find(CoreAiSetting.class, 1L); setting.setEnabled(true); setting.setDefaultModelId(42L); setting.setBackgroundTimeoutSeconds(10); em.flush();
             });
             var beans = new StaticListableBeanFactory();
             var auditAllowed = new AtomicBoolean(true);
@@ -456,7 +467,7 @@ public final class TaskProgressRegression {
                     System.out.println("DIAG task progress " + summary);
                 }
             } finally { DELAY.set(0); tasks.destroy(); conversations.destroy(); transport.close(); audit.close(); sqlTools.close(); api.stop(0); }
-            if (!failures.isEmpty()) throw new AssertionError("already-finished legal model output must complete promptly without consuming the 5-second deadline: " + failures);
+            if (!failures.isEmpty()) throw new AssertionError("already-finished legal model output must complete promptly without consuming the 10-second deadline: " + failures);
             System.out.println("PASS task legal private-frame burst completes through public task HTTP/SQL scene/runtime/JPA within five-second policy");
         } finally { upstream.stop(0); providerWorkers.shutdownNow(); V3UserUtil.clear(); CommunityUtils.clear(); }
     }

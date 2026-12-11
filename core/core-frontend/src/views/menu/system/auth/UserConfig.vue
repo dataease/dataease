@@ -359,25 +359,23 @@ const loadTree = async (type: number, selectFirst = true) => {
   if (selectFirst) nextTick(() => selectFirstSubject());
 };
 const hideSysMenu = () => {
-  const hiddenMenuIds = ["7"];
+  const hiddenMenuIds = ['7']
   if (selectedRoleTypeCode.value === 0) {
-    hiddenMenuIds.push("13", "62", "63");
+    hiddenMenuIds.push('13', '62', '63')
   }
-  const traverse = (nodes) => {
-    nodes.forEach((row) => {
-      if (hiddenMenuIds.includes(row["id"])) {
-        row["dataHidden"] = true;
-        row["children"]?.forEach((kid) => {
-          kid["dataHidden"] = true;
-        });
+  const traverse = (nodes, parentHidden = false) => {
+    nodes.forEach(row => {
+      const hidden = parentHidden || hiddenMenuIds.includes(row['id'])
+      if (hidden) {
+        row['dataHidden'] = true
       }
       if (row.children?.length) {
-        traverse(row.children);
+        traverse(row.children, hidden)
       }
-    });
-  };
-  traverse(state.tableData);
-};
+    })
+  }
+  traverse(state.tableData)
+}
 const getSubjectType = () => (activeName.value === "user" ? 0 : 1);
 
 const loadPermission = async (type: number) => {

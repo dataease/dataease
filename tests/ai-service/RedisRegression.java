@@ -32,22 +32,36 @@ public final class RedisRegression {
             StringRedisTemplate redis=new StringRedisTemplate(connection);
             AiAdmission a=node(settings,manager,em,connection,namespace),b=node(settings,manager,em,connection,namespace);
             CoreAiSetting s=settings.findById(1L).orElseThrow();
-            blocked(()->a.acquire(settings.findById(1L).orElseThrow(),false,System.currentTimeMillis()+10000));
+            blocked(()->a.enter(settings.findById(1L).orElseThrow()));
             a.recover();if(!"RECOVERING".equals(a.state(s).name()))throw new AssertionError("missing key must wait");
-            redis.opsForHash().put(prefix+"policy","ready","0");a.recover();s=settings.findById(1L).orElseThrow();
+            redis.opsForHash().put(prefix+"policy-v2","ready","0");a.recover();s=settings.findById(1L).orElseThrow();
             if(!"ACTIVE".equals(a.state(s).name()))throw new AssertionError("recovery under DB lock");
-            List<AiAdmission.Permit> permits=new ArrayList<>();
-            for(int i=0;i<s.getInteractiveConcurrency();i++)permits.add((i%2==0?a:b).acquire(s,false,System.currentTimeMillis()+10000));
-            CoreAiSetting current=s;blocked(()->b.acquire(current,false,System.currentTimeMillis()+10000));
-            var oldBackground=b.acquire(s,true,System.currentTimeMillis()+10000);
-            permits.get(0).close();a.acquire(s,false,System.currentTimeMillis()+10000).close();
-            redis.delete(prefix+"I");blocked(()->a.acquire(current,false,System.currentTimeMillis()+10000));
+            List<AiAdmission.Ticket> holders=new ArrayList<>();
+            for(int i=0;i<s.getInteractiveConcurrency();i++)holders.add((i%2==0?a:b).enter(s));
+            Regression.failAdmissionCommit(new TransactionTemplate(manager), a, s);
+            var head=b.enter(s); var next=a.enter(s);
+            var deadlines = redis.opsForZSet().rangeWithScores(prefix+"wait-deadline",0,0);
+            if (deadlines.iterator().next().getScore().longValue() != head.queueDeadline())
+                throw new AssertionError("queue deadline must match actual Redis admission");
+            if(head.tryStart()||next.tryStart())throw new AssertionError("full pool must queue");
+            // A slow resource check can prevent either waiter from polling for more than one lease.
+            a.startRenewals(); b.startRenewals();
+            try { Thread.sleep(16000); }
+            finally { a.stopRenewals(); b.stopRenewals(); }
+            holders.forEach(AiAdmission.Ticket::check);
+            holders.getFirst().close();
+            if(next.tryStart()||!head.tryStart()||next.tryStart())throw new AssertionError("later node skipped FIFO head");
+            var latest = redis.opsForZSet().reverseRangeWithScores(prefix+"running",1,1); // skip the +inf sentinel
+            if (latest.iterator().next().getScore().longValue() != head.startedAt()+15000)
+                throw new AssertionError("execution must start at the Redis grant");
+            head.close(); if(!next.tryStart())throw new AssertionError("next waiter did not start");
+            redis.delete(prefix+"running");
+            CoreAiSetting current=s; blocked(()->a.enter(current));
             if(!"RECOVERING".equals(b.state(s).name()))throw new AssertionError("pool loss not detected");
             a.recover();if(!"RECOVERING".equals(a.state(s).name()))throw new AssertionError("premature recovery");
-            redis.opsForHash().put(prefix+"policy","ready","0");a.recover();s=settings.findById(1L).orElseThrow();
-            List<AiAdmission.Permit> background=new ArrayList<>();for(int i=0;i<s.getBackgroundConcurrency();i++)background.add(a.acquire(s,true,System.currentTimeMillis()+10000));
-            oldBackground.close();CoreAiSetting afterLoss=s;blocked(()->b.acquire(afterLoss,true,System.currentTimeMillis()+10000));background.forEach(AiAdmission.Permit::close);permits.forEach(AiAdmission.Permit::close);
-            String stale=a.beginUpdate(s);redis.opsForHash().put(prefix+"policy","ready","0");b.recover();
+            redis.opsForHash().put(prefix+"policy-v2","ready","0");a.recover();s=settings.findById(1L).orElseThrow();
+            var fresh=a.enter(s); holders.forEach(AiAdmission.Ticket::close);next.close(); fresh.check();fresh.close();
+            String stale=a.beginUpdate(s);redis.opsForHash().put(prefix+"policy-v2","ready","0");b.recover();
             CoreAiSetting recovered=settings.findById(1L).orElseThrow();blocked(()->a.assertUpdateOwner(stale,recovered));blocked(()->a.finishUpdate(stale,recovered,true));
             String held=a.beginUpdate(recovered);
             CountDownLatch locked=new CountDownLatch(1),resume=new CountDownLatch(1);
@@ -64,7 +78,7 @@ public final class RedisRegression {
                     a.finishUpdate(held,settings.findById(1L).orElseThrow(),true);
                 }catch(Throwable error){failure.set(error);locked.countDown();}
             });writer.start();if(!locked.await(5,TimeUnit.SECONDS))throw new AssertionError("writer not locked");
-            redis.opsForHash().put(prefix+"policy","ready","0");
+            redis.opsForHash().put(prefix+"policy-v2","ready","0");
             Thread recover=new Thread(b::recover);recover.start();Thread.sleep(100);
             if(!"UPDATING".equals(a.state(recovered).name()))throw new AssertionError("recovery bypassed held DB lock");
             resume.countDown();writer.join(5000);recover.join(5000);if(failure.get()!=null)throw new AssertionError("writer failed",failure.get());
@@ -72,12 +86,12 @@ public final class RedisRegression {
             if(a.state(persisted).revision()!=persisted.getRevision())throw new AssertionError("published revision");
             String lostPublication=a.beginUpdate(persisted);
             new TransactionTemplate(manager).executeWithoutResult(tx->{CoreAiSetting setting=settings.findById(1L).orElseThrow();setting.setRevision(setting.getRevision()+1);em.flush();});
-            redis.opsForHash().put(prefix+"policy","ready","0");b.recover();CoreAiSetting authoritative=settings.findById(1L).orElseThrow();
+            redis.opsForHash().put(prefix+"policy-v2","ready","0");b.recover();CoreAiSetting authoritative=settings.findById(1L).orElseThrow();
             if(a.state(authoritative).revision()!=authoritative.getRevision())throw new AssertionError("recovery ignored committed DB revision");
             blocked(()->a.finishUpdate(lostPublication,authoritative,true));
             var other=node(settings,manager,em,connection,namespace+"_other");other.state(authoritative);
             if(!"ACTIVE".equals(a.state(authoritative).name()))throw new AssertionError("namespace collision");
-            System.out.println("PASS AI owned Redis two-node I/B admission, pool loss, epoch release, stale writer fence, held DB lock and post-commit recovery");
+            System.out.println("PASS AI owned Redis shared FIFO foreground admission, pool loss, epoch release, stale writer fence, held DB lock and post-commit recovery");
         }finally{connection.destroy();}
     }
 }

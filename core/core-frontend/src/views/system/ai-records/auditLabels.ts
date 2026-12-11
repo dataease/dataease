@@ -3,6 +3,7 @@ import type { AiAuditEntry, AiAuditSummary, AiAuditTokenUsage } from '@/api/aiAu
 import { useI18n } from '@/hooks/web/useI18n'
 
 const statusTypes = {
+  QUEUED: 'warning',
   RUNNING: 'primary',
   COMPLETED: 'success',
   SUCCEEDED: 'success',

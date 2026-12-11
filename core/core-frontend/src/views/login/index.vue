@@ -175,7 +175,7 @@ const invalidPwdCb = cbParam => {
     router.push({ path: queryRedirectPath })
   }
 }
-const xpackLoadFail = ref(!appStore.getXpackValid)
+const xpackLoadFail = ref(false)
 const loadingText = ref('加载中...')
 const loginContainer = ref()
 const loginContainerWidth = ref(0)
@@ -410,7 +410,6 @@ onMounted(async () => {
                   @load-fail="handlerFail"
                 />
                 <InvalidPwd
-                  v-if="appStore.getXpackValid"
                   ref="xpackInvalidPwd"
                   @load-fail="() => (xpackLoadFail = true)"
                   @call-back="invalidPwdCb"

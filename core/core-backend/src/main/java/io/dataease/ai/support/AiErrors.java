@@ -12,12 +12,13 @@ public final class AiErrors {
         return switch (code) {
             case "execution_route_unavailable" -> new Contract(60002, ErrorCategory.UPSTREAM);
             case "response_truncated" -> new Contract(500, ErrorCategory.UPSTREAM);
-            case "draft_expired", "model_required", "calc_sql_manual", "calc_dialect_manual", "calc_canvas_manual" ->
+            case "model_idle_timeout", "execution_timeout" -> new Contract(60005, ErrorCategory.UPSTREAM_TIMEOUT);
+            case "legacy_limits", "draft_expired", "model_required", "calc_sql_manual", "calc_dialect_manual", "calc_canvas_manual" ->
                     new Contract(500, ErrorCategory.VALIDATION);
             case "result_expired", "editor_ended" -> new Contract(50001, ErrorCategory.NOT_FOUND);
             case "forbidden", "disabled", "organization_disabled", "session_invalidated" -> new Contract(70001, ErrorCategory.FORBIDDEN);
             case "editor_disconnected", "session_capacity", "conflict", "concurrency", "task_resource_busy",
-                    "task_queue_full", "task_user_queue_full" -> new Contract(50005, ErrorCategory.CONFLICT);
+                    "interactive_queue_full", "interactive_queue_timeout", "task_queue_full", "task_user_queue_full" -> new Contract(50005, ErrorCategory.CONFLICT);
             case null, default -> new Contract(500, null);
         };
     }

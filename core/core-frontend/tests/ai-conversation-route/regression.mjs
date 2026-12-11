@@ -48,6 +48,7 @@ function page(
   })
   const api = {
     ...load('api/aiConversation', { '@/config/axios': request }),
+    ...load('api/aiService', { '@/config/axios': request }),
     ...load('api/aiTask', { '@/config/axios': request })
   }
   const sockets = []
@@ -800,16 +801,16 @@ test('a missing retry is unconfirmed until a replacement binding excludes a late
   }
 })
 
-test('answer delivery orders text, ignores repeats and reads missing tools and the terminal from the original cursor', async () => {
+test('a queued subscription follows promotion, orders text, ignores repeats and reads missing events', async () => {
   const session = { sessionId: 's', editorId: 'sql', contextVersion: 'v' }
   const frame = { ...session, executionId: 'e', attemptId: 'a', status: 'RUNNING' }
   const terminal = {
     ...frame,
     status: 'COMPLETED',
-    cursor: 4,
+    cursor: 5,
     events: [
-      { sequence: 3, type: 'TOOL', tool: { status: 'SUCCEEDED' } },
-      { sequence: 4, type: 'COMPLETED' }
+      { sequence: 4, type: 'TOOL', tool: { status: 'SUCCEEDED' } },
+      { sequence: 5, type: 'COMPLETED' }
     ]
   }
   const { followAnswer, sockets, requests } = page(
@@ -820,7 +821,7 @@ test('answer delivery orders text, ignores repeats and reads missing tools and t
   )
   const seen = []
   let cursor = 0
-  let status
+  const states = []
   const done = followAnswer({
     session,
     executionId: 'e',
@@ -828,7 +829,7 @@ test('answer delivery orders text, ignores repeats and reads missing tools and t
     cursor: () => cursor,
     update: batch => {
       cursor = batch.cursor
-      status = batch.status
+      if (batch.status !== states.at(-1)) states.push(batch.status)
       seen.push(...batch.events.map(event => event.text ?? event.tool?.status ?? event.type))
     }
   })
@@ -836,20 +837,22 @@ test('answer delivery orders text, ignores repeats and reads missing tools and t
   client.accept()
   const send = body => client.deliver('/app/ai/conversation', JSON.stringify(body))
   send({ subscription: 'answer' })
-  const first = { sequence: 1, type: 'TEXT', text: '星河' }
-  const second = { sequence: 2, type: 'TEXT', text: '继续' }
-  send({ ...frame, cursor: 2, events: [second, first, first] })
-  send({ ...frame, cursor: 2, events: [first, second] })
-  send({ ...frame, executionId: 'another', cursor: 3, events: [{ sequence: 3, text: 'other' }] })
+  send({ ...frame, status: 'QUEUED', cursor: 1, events: [{ sequence: 1, type: 'QUEUED' }] })
+  const first = { sequence: 2, type: 'TEXT', text: '星河' }
+  const second = { sequence: 3, type: 'TEXT', text: '继续' }
+  send({ ...frame, cursor: 3, events: [second, first, first] })
+  send({ ...frame, cursor: 3, events: [first, second] })
+  send({ ...frame, executionId: 'another', cursor: 4, events: [{ sequence: 4, text: 'other' }] })
   send({ ...terminal, events: [terminal.events[1]] })
   assert.equal(await done, true)
-  assert.equal(status, 'COMPLETED')
-  assert.deepEqual(seen, ['星河', '继续', 'SUCCEEDED', 'COMPLETED'])
+  assert.deepEqual(states, ['QUEUED', 'RUNNING', 'COMPLETED'])
+  assert.deepEqual(seen, ['QUEUED', '星河', '继续', 'SUCCEEDED', 'COMPLETED'])
+  assert.ok(client.sent.some(([, body]) => body.subscription === 'answer'))
   assert.deepEqual(
     requests
       .filter(url => url.pathname.endsWith('/events'))
       .map(url => [url.pathname, url.searchParams.get('after')]),
-    [['/de2api/ai/conversations/s/executions/e/events', '2']]
+    [['/de2api/ai/conversations/s/executions/e/events', '3']]
   )
 })
 
@@ -1120,5 +1123,97 @@ test('a denied subscription, denied catch-up or rejected context stops delivery 
     await assert.rejects(done, error => error === failure)
     assert.equal(requests.length, 1)
     assert.equal(client.connected, false)
+  }
+})
+
+test('HTTP recovery follows promotion past the original queue deadline without resubmitting', async () => {
+  let now = 1000
+  const replies = [
+    { status: 'QUEUED', acceptedAt: 1000, deadline: 2000, cursor: 1 },
+    { status: 'RUNNING', acceptedAt: 1000, deadline: 602000, cursor: 2 },
+    null,
+    { status: 'COMPLETED', cursor: 3 }
+  ]
+  const { recoverAnswer, requests } = page(
+    'https://example.invalid/',
+    false,
+    undefined,
+    () => {
+      const data = replies.shift()
+      if (!data) throw new Error('temporary disconnect')
+      return { data }
+    },
+    {
+      Date: { now: () => now },
+      setTimeout(fn, ms) {
+        if (ms < 2500) {
+          now += ms
+          queueMicrotask(fn)
+        }
+      },
+      clearTimeout: () => undefined
+    }
+  )
+  const states = []
+  const done = await recoverAnswer({
+    session: { sessionId: 's' },
+    executionId: 'e',
+    signal: new AbortController().signal,
+    cursor: () => states.length,
+    update: batch => states.push(batch.status),
+    phaseDeadline: 2000,
+    canSubscribe: () => false,
+    readFirst: true,
+    recovering: () => undefined,
+    terminalReadError: () => false
+  })
+  assert.equal(done, true)
+  assert.deepEqual(states, ['QUEUED', 'RUNNING', 'COMPLETED'])
+  assert.deepEqual(
+    requests.map(url => url.searchParams.get('after')),
+    ['0', '1', '2', '2']
+  )
+})
+
+test('synchronous answers and admin probes allow the server to report its own deadline', async () => {
+  const timeouts = []
+  const { api } = page('https://example.invalid/', false, undefined, config => {
+    timeouts.push(config.timeout)
+    return { data: {} }
+  })
+  await api.sendConversationTurn('s', 'v', 'question')
+  await api.testSavedAiModel('m')
+  await api.getConversationEvents('s', 'e', 0)
+  assert.ok(timeouts[0] > (600 + 7200) * 1000)
+  assert.ok(timeouts[1] > 60000)
+  assert.equal(timeouts[2], undefined)
+})
+
+test('queue and execution failures have distinct public reasons in each supported locale', () => {
+  const service = load('api/aiService', { '@/config/axios': {} })
+  for (const locale of ['zh-CN', 'tw', 'en']) {
+    const messages = load('locales/' + locale).default
+    const { terminalFailure } = load('views/visualized/data/dataset/form/assistantFailure', {
+      '@/api/aiService': service,
+      '@/hooks/web/useI18n': {
+        useI18n: () => ({
+          t: key => key.split('.').reduce((value, part) => value?.[part], messages)
+        })
+      }
+    })
+    const reasons = [
+      'interactive_queue_full',
+      'interactive_queue_timeout',
+      'execution_timeout',
+      'model_idle_timeout',
+      'step_limit'
+    ].map(error => terminalFailure({ error }, 'MODEL').reason)
+    assert.ok(reasons.every(Boolean))
+    assert.equal(new Set(reasons).size, reasons.length)
+    assert.equal(terminalFailure({ error: 'execution_timeout' }, 'TOOL').step, 'execution_step')
+    assert.equal(
+      terminalFailure({ error: 'private_provider_detail' }).reason,
+      messages.ai_conversation.unknown_failure
+    )
   }
 })

@@ -65,14 +65,14 @@ public final class SqlStaticValidationRegression {
             try {
                 validator.validate("SELECT ID FROM AI_PROBE", "MySQL", table -> FIELDS, () -> { }, System.currentTimeMillis() - 1);
                 throw new AssertionError("expired round reached SQL verdict");
-            } catch (AiErrors.Failure failure) { if (!failure.safeCode().equals("timeout")) throw failure; assertions++; }
+            } catch (AiErrors.Failure failure) { if (!failure.safeCode().equals("execution_timeout")) throw failure; assertions++; }
             try {
                 validator.validate("SELECT ID FROM AI_PROBE", "MySQL", table -> {
                     try { Thread.sleep(80); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
                     return FIELDS;
                 }, () -> { }, System.currentTimeMillis() + 60);
                 throw new AssertionError("metadata consumed round deadline but received PASS");
-            } catch (AiErrors.Failure failure) { if (!failure.safeCode().equals("timeout")) throw failure; assertions++; }
+            } catch (AiErrors.Failure failure) { if (!failure.safeCode().equals("execution_timeout")) throw failure; assertions++; }
             Thread.currentThread().interrupt();
             try {
                 validator.validate("SELECT ID FROM AI_PROBE", "MySQL", table -> FIELDS, () -> { });

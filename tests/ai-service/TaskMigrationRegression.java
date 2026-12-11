@@ -55,7 +55,7 @@ public final class TaskMigrationRegression {
         upgrade("2.54");
         upgrade("2.55");
         upgrade("2.56");
-        System.out.println("PASS dev-v3 and legacy AI upgrades including audit 2.65–2.67, collision protection, retry and repeat startup");
+        System.out.println("PASS dev-v3 and legacy AI upgrades including call limits and foreground audit timing through 2.69, collision protection, retry and repeat startup");
     }
 
     private static void upgrade(String installedVersion) {
@@ -79,11 +79,14 @@ public final class TaskMigrationRegression {
             var manager = new JpaTransactionManager(factory);
             var jdbc = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
             var failAuditUpgrade = new AtomicBoolean("2.56".equals(installedVersion));
+            var failLimitsUpgrade = new AtomicBoolean("2.50".equals(installedVersion));
             var auditDdl = new JdbcTemplate(jdbc.getDataSource()) {
                 @Override
                 public void execute(String sql) {
                     if (sql.startsWith("alter table core_ai_audit_entry add validation_failed") && failAuditUpgrade.getAndSet(false))
                         throw new IllegalStateException("controlled audit evidence DDL failure");
+                    if (sql.startsWith("alter table core_ai_setting add max_output_unit") && failLimitsUpgrade.getAndSet(false))
+                        throw new IllegalStateException("controlled call limits DDL failure");
                     super.execute(sql);
                 }
             };
@@ -104,6 +107,8 @@ public final class TaskMigrationRegression {
             var metadata = new DatasourceMetadataInit(factory, jdbc);
             if (hasLegacyAi) {
                 seedLegacyAi(installedVersion, jdbc, factory, em, manager, metadata);
+                // JDBC table patterns treat each underscore as a wildcard. This column must not suppress 2.69.
+                jdbc.execute("create table coreXaiXauditXexecution (run_started_at bigint)");
             }
             // After an upgrade from dev-v3, old menu migrations could succeed even when AI 2.44 was skipped.
             if (hasLegacyAi || "2.46".equals(installedVersion)) {
@@ -121,6 +126,9 @@ public final class TaskMigrationRegression {
             repository.afterPropertiesSet();
             beans.registerSingleton("versions", repository.getObject());
             // Register out of order so production startup must sort by migration version.
+            var callLimits = new io.dataease.listener.sql.AiCallLimitsInit(auditDdl, factory);
+            beans.registerSingleton("callLimits", callLimits);
+            beans.registerSingleton("auditQueueTime", new io.dataease.listener.sql.AiAuditQueueTimeInit(auditDdl, factory));
             beans.registerSingleton("auditExecutionMetadata", auditExecutionMetadata);
             beans.registerSingleton("auditEvidence", auditEvidence);
             beans.registerSingleton("auditRequest", new io.dataease.listener.sql.AiAuditRequestInit(jdbc, factory, em, manager));
@@ -176,6 +184,18 @@ public final class TaskMigrationRegression {
                     throw new AssertionError("2.66 partial migration must remain eligible for startup retry");
                 jdbc.update("update core_ai_audit_entry set tool_name='validate',recovery_reason='response_invalid',capture_truncated=true where id=902");
             }
+            if (failLimitsUpgrade.get()) {
+                try {
+                    listener.run(null);
+                    throw new AssertionError("call limits DDL fault was not exercised");
+                } catch (RuntimeException failure) {
+                    if (!(failure.getCause() instanceof IllegalStateException cause)
+                            || !"controlled call limits DDL failure".equals(cause.getMessage())) throw failure;
+                }
+                if (jdbc.queryForObject("select max_input_chars from core_ai_setting where id=1", Integer.class) != 12345
+                        || jdbc.queryForObject("select count(*) from de_standalone_version where version='2.68' and success=false", Integer.class) != 1)
+                    throw new AssertionError("interrupted 2.68 must leave custom settings intact for retry");
+            }
             listener.run(null);
             if (jdbc.queryForObject("select count(*) from core_menu where id=140 and pid=141 and name='ai-models'", Long.class) != 1L
                     || jdbc.queryForObject("select count(*) from core_menu where id=142 and pid=141", Long.class) != 1L) {
@@ -190,15 +210,17 @@ public final class TaskMigrationRegression {
             var expected = new ArrayList<String>();
             expected.add(failedMenu ? "2.44" : installedVersion);
             for (int minor = 45; minor <= 62; minor++) expected.add("2." + minor);
-            expected.addAll(List.of("2.65", "2.66", "2.67"));
+            expected.addAll(List.of("2.65", "2.66", "2.67", "2.68", "2.69"));
+            if (hasLegacyAi && jdbc.queryForObject("select run_started_at from core_ai_audit_execution where id='legacy-audit'", Long.class) != null)
+                throw new AssertionError("upgrade fabricated an execution start for a historical attempt");
             if (hasLegacyAi && (jdbc.queryForObject("select deadline from core_ai_audit_execution where id='legacy-audit'", Long.class) != 301000
                     || jdbc.queryForObject("select retention_days from core_ai_audit_execution where id='legacy-audit'", Integer.class) != 30))
                 throw new AssertionError("startup must apply 2.58 audit recovery after retention settings exist");
             if (hasLegacyAi && !"2.47".equals(installedVersion) && jdbc.queryForObject("select count(*) from core_datasource_table_semantic where id = 81 and table_name = 'orders'", Integer.class) != 1) throw new AssertionError("semantic content lost during task upgrade");
             if (List.of("2.49", "2.50").contains(installedVersion) && (jdbc.queryForObject("select delivery_expires_at from core_ai_task_attempt where id = 777", Long.class) != 604802000L
                     || jdbc.queryForObject("select notice_ack_at from core_ai_task_attempt where id = 777", Long.class) != 2000L)) throw new AssertionError("startup must preserve original completion expiry and acknowledge legacy result");
-            if (jdbc.queryForObject("select task_max_running from core_ai_setting where id=1", Integer.class) != 2
-                    || jdbc.queryForObject("select task_max_queued from core_ai_setting where id=1", Integer.class) != 100) throw new AssertionError("scheduler capacity defaults missing after actual startup upgrade");
+            if (jdbc.queryForObject("select task_max_running from core_ai_setting where id=1", Integer.class) != 5
+                    || jdbc.queryForObject("select task_max_queued from core_ai_setting where id=1", Integer.class) != 200) throw new AssertionError("scheduler capacity defaults missing after actual startup upgrade");
             if (List.of("2.49", "2.50").contains(installedVersion) && (jdbc.queryForObject("select queue_deadline from core_ai_task_attempt where id=778", Long.class) != 302000L
                     || jdbc.queryForObject("select actor_id from core_ai_task where id=778", Long.class) != 1L
                     || jdbc.queryForObject("select queue_sequence from core_ai_task_attempt where id=778", Long.class) == null
@@ -206,8 +228,9 @@ public final class TaskMigrationRegression {
             if (jdbc.queryForObject("select recovery_step_retries from core_ai_setting where id=1", Integer.class) != 2
                     || jdbc.queryForObject("select recovery_attempt_retries from core_ai_setting where id=1", Integer.class) != 3
                     || jdbc.queryForObject("select recovery_initial_delay_millis from core_ai_setting where id=1", Integer.class) != 1000
-                    || jdbc.queryForObject("select revision from core_ai_setting where id=1", Long.class) != (hasLegacyAi ? 42L : 1L)
-                    || jdbc.queryForObject("select max_input_chars from core_ai_setting where id=1", Integer.class) != (hasLegacyAi ? 12345 : 0)) throw new AssertionError("recovery/scheduler migration preserves existing AI configuration and supplies only new defaults");
+                    || jdbc.queryForObject("select revision from core_ai_setting where id=1", Long.class) != (hasLegacyAi ? 43L : 1L)
+                    || jdbc.queryForObject("select max_input_chars from core_ai_setting where id=1", Integer.class) != 0
+                    || jdbc.queryForObject("select enabled from core_ai_setting where id=1", Boolean.class) != hasLegacyAi) throw new AssertionError("call-limit migration resets custom limits and preserves the service switch");
             if (List.of("2.49", "2.50").contains(installedVersion) && (jdbc.queryForObject("select retry_safe from core_ai_task_attempt where id=777", Boolean.class)
                     || jdbc.queryForObject("select retry_safe from core_ai_task_attempt where id=778", Boolean.class))) throw new AssertionError("unknown legacy replay safety must fail closed for finished and queued attempts");
             if (jdbc.queryForObject("select audit_retention_days from core_ai_setting where id=1", Integer.class) != 30
@@ -223,8 +246,8 @@ public final class TaskMigrationRegression {
             jdbc.update("insert into core_ai_audit_execution(id,status,conversation_id,cancellation_reason,failure_code) "
                     + "values('cancelled-audit','CANCELLED','editor-conversation','SESSION_INVALIDATED','forbidden')");
             jdbc.queryForObject("select count(delivery_purged_at) from core_ai_task_attempt", Long.class);
-            if (jdbc.queryForObject("select max_model_requests from core_ai_setting where id=1", Integer.class) != 12)
-                throw new AssertionError("fresh and upgraded configurations must allow 12 model requests");
+            if (jdbc.queryForObject("select max_model_requests from core_ai_setting where id=1", Integer.class) != 30)
+                throw new AssertionError("fresh and upgraded configurations must allow 30 model requests");
             jdbc.update("update core_ai_setting set max_model_requests=25 where id=1");
             if (!versions.equals(expected)) throw new AssertionError("startup skipped or reordered a migration: " + versions);
             if (jdbc.queryForObject("select usage_epoch from core_ai_setting where id=1", Long.class) != 0L) throw new AssertionError("legacy usage epoch default missing");
@@ -232,6 +255,7 @@ public final class TaskMigrationRegression {
             int installedRecords = jdbc.queryForObject("select count(*) from de_standalone_version", Integer.class);
             listener.run(null);
             new AiModelRequestLimitInit(jdbc, factory).execute();
+            callLimits.execute();
             auditExecutionMetadata.execute();
             var cancelled = jdbc.queryForMap("select conversation_id,cancellation_reason,failure_code from core_ai_audit_execution where id='cancelled-audit'");
             if (!"editor-conversation".equals(cancelled.get("conversation_id"))
@@ -250,7 +274,7 @@ public final class TaskMigrationRegression {
                     || jdbc.queryForObject("select count(*) from core_ai_task_attempt where id = 1", Integer.class) != 1) throw new AssertionError("repeat startup must preserve task and migration records");
             if ("2.44".equals(installedVersion)) {
                 // Restore the historical version numbers and remove migration records the old branch cannot have.
-                jdbc.update("delete from de_standalone_version where version in ('2.62','2.65','2.66','2.67')");
+                jdbc.update("delete from de_standalone_version where version in ('2.62','2.65','2.66','2.67','2.68','2.69')");
                 for (int minor = 45; minor <= 61; minor++) {
                     String oldVersion = "2." + (minor - 1);
                     jdbc.update("update de_standalone_version set version=?, script=? where version=?",
@@ -272,6 +296,9 @@ public final class TaskMigrationRegression {
         // Simulate the already-installed AI 2.44 settings for historical AI branch snapshots.
         new AiConfigurationInit(jdbc, factory, em, manager).execute();
         jdbc.update("update core_ai_setting set enabled=true,revision=42,max_input_chars=12345 where id=1");
+        for (String column : List.of("call_limits_version", "interactive_timeout_seconds", "background_timeout_seconds",
+                "model_idle_timeout_seconds", "interactive_max_wait_seconds", "max_input_unit", "max_output_unit"))
+            jdbc.execute("alter table core_ai_setting drop column " + column);
         if (!List.of("2.52", "2.54", "2.55", "2.56").contains(installedVersion)) for (String column : List.of("task_max_running", "task_max_queued", "task_max_queued_per_user", "task_max_wait_seconds",
                 "recovery_step_retries", "recovery_attempt_retries", "recovery_initial_delay_millis")) jdbc.execute("alter table core_ai_setting drop column " + column);
         if (!"2.47".equals(installedVersion)) {

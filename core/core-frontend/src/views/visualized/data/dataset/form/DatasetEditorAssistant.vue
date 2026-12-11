@@ -16,6 +16,7 @@ import { useCache } from '@/hooks/web/useCache'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import {
+  conversationActive,
   createEditorConnection,
   editorSessionFailure,
   followConversation,
@@ -108,9 +109,11 @@ interface Turn {
   selectedChoice?: string
   process: AnswerProcess
   metering?: AiAnswerMetering
+  modelRequests?: number
   session?: AiConversationSession
   archivedTarget?: Pick<AiConversationSession, 'resourceId' | 'resourceName' | 'isCross'>
   cursor?: number
+  acceptedAt?: number
   deadline?: number
   recovering?: boolean
   executionId?: string
@@ -133,6 +136,23 @@ const failure = ref('')
 const boundaryIssue = ref<AnswerFailure>()
 // Only live turns participate in generation, references and attempt recovery.
 const turns = ref<Turn[]>([])
+// The server keeps the original acceptance time across receipt checks and reconnects.
+const now = ref(Date.now())
+watch(
+  () => expanded.value && turns.value.at(-1)?.status === 'QUEUED',
+  (queued, _, onCleanup) => {
+    if (!queued) return
+    now.value = Date.now()
+    const timer = window.setInterval(() => (now.value = Date.now()), 1000)
+    onCleanup(() => window.clearInterval(timer))
+  }
+)
+const queueLabel = (acceptedAt?: number) =>
+  acceptedAt == null
+    ? tr('task_status_queued')
+    : t('ai_conversation.waiting_seconds', {
+        seconds: Math.max(0, Math.floor((now.value - acceptedAt) / 1000))
+      })
 const history = ref<Turn[]>([])
 const displayedTurns = computed(() => [...history.value, ...turns.value])
 type EndNotice =
@@ -276,7 +296,7 @@ const endSession = (notice?: EndNotice, userInitiated = false) => {
     for (const turn of turns.value) {
       turn.archived = true
       turn.recovering = turn.retryEligible = false
-      if (['RUNNING', 'STOPPING', 'UNREACHABLE'].includes(turn.status)) {
+      if (conversationActive(turn.status) || ['STOPPING', 'UNREACHABLE'].includes(turn.status)) {
         turn.issue = undefined
       }
       // Keep display data, including any already issued diagnostic in turn.issue.
@@ -285,7 +305,7 @@ const endSession = (notice?: EndNotice, userInitiated = false) => {
         turn.archivedTarget = { resourceId, resourceName, isCross }
       }
       turn.session = turn.executionId = turn.attemptId = undefined
-      turn.cursor = turn.deadline = undefined
+      turn.cursor = turn.deadline = turn.acceptedAt = undefined
       turn.preview = turn.previewSql = turn.calcScope = undefined
       history.value.push(turn)
     }
@@ -848,6 +868,7 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
   for (const event of page.events) {
     if (event.sequence <= (turn.cursor ?? 0)) continue
     applyProcessEvent(turn, event)
+    if (event.modelRequests != null) turn.modelRequests = event.modelRequests
     turn.cursor = event.sequence
     if (event.type === 'FAILED') {
       const tool = turn.process.entries.filter(entry => entry.tool).at(-1)?.tool
@@ -859,6 +880,8 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
   }
   if (page.metering) turn.metering = page.metering
   turn.cursor = page.cursor
+  turn.acceptedAt = page.acceptedAt ?? turn.acceptedAt
+  turn.deadline = page.deadline ?? turn.deadline
   turn.status = page.status
   turn.suggestions = page.suggestions
   if (page.status === 'COMPLETED' && page.result) {
@@ -884,7 +907,7 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
     turn.answer = options ? options.question : page.result.text
     if (options) turn.choices = options.choices
   }
-  if (page.status === 'CANCELLED' && page.retryEligible) {
+  if (page.status === 'CANCELLED') {
     turn.issue = {
       step: 'stopped_step',
       reason: tr('incomplete'),
@@ -907,7 +930,11 @@ const unreachable = (turn: Turn) => {
   window.clearTimeout(recoveryTimer)
   recoveryTimer = window.setTimeout(resumeLast, 5000)
 }
-const poll = async (turn: Turn, read: AbortController) => {
+const poll = async (
+  turn: Turn,
+  read: AbortController,
+  readFirst = turn.status === 'UNREACHABLE'
+) => {
   const token = version
   try {
     const finished = await followConversation({
@@ -922,8 +949,8 @@ const poll = async (turn: Turn, read: AbortController) => {
         connection?.receivedEvents(page.sessionId)
       },
       signal: read.signal,
-      modelDeadline: turn.deadline,
-      readFirst: turn.status === 'UNREACHABLE',
+      phaseDeadline: turn.deadline,
+      readFirst,
       recovering: value => {
         turn.recovering = value
       },
@@ -1058,7 +1085,7 @@ const send = async () => {
       isCross: basis.preview?.isCross ?? isCross,
       process: { entries: [] },
       answer: '',
-      status: 'RUNNING'
+      status: 'SUBMITTING'
     }) - 1
   const turn = turns.value[index]
   busy.value = true
@@ -1210,7 +1237,9 @@ const send = async () => {
     if (!active()) return
     awaitingReceipt = undefined
     if (!run) return unsent()
-    if (submissionUnknown.value) turn.status = 'UNREACHABLE'
+    const recovered = submissionUnknown.value
+    turn.status = run.status
+    turn.acceptedAt = run.acceptedAt ?? undefined
     submissionUnknown.value = false
     turn.executionId = run.executionId
     turn.attemptId = run.attemptId
@@ -1218,7 +1247,7 @@ const send = async () => {
     if (turn.stopRequested) {
       turn.stopRequested = false
       await stopRun(turn, token)
-    } else await poll(turn, read)
+    } else await poll(turn, read, recovered || !conversationActive(run.status))
   } catch (error) {
     if (!current()) return
     if (openingInterrupted.value || (submissionUnknown.value && editorSessionFailure(error)))
@@ -1306,14 +1335,15 @@ const retryAnswer = async (source: Turn) => {
         session,
         executionId: run.executionId,
         attemptId: run.attemptId,
+        acceptedAt: run.acceptedAt ?? undefined,
         deadline: run.deadline,
         process: { entries: [] },
         answer: '',
-        status: recovered ? 'UNREACHABLE' : 'RUNNING'
+        status: run.status
       }) - 1
     next = turns.value[index]
     if (source.stopRequested) await stopRun(next, token)
-    else await poll(next, read)
+    else await poll(next, read, recovered || !conversationActive(run.status))
   } catch (error) {
     if (!current()) return
     if (next) return fail(error, next)
@@ -1363,7 +1393,7 @@ const stopRun = async (turn: Turn, token: number) => {
     let page = await stopConversationExecution(turn.session!.sessionId, turn.executionId!)
     if (!currentEditor(token)) return
     checkPageScope(turn, page)
-    if (page.status === 'RUNNING') throw new Error('response_invalid')
+    if (conversationActive(page.status)) throw new Error('response_invalid')
     const after = turn.cursor ?? 0
     if (page.cursor > after && page.events[0]?.sequence !== after + 1) {
       page = await getConversationEvents(
@@ -1572,13 +1602,24 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           {{ tr('editor_recovering') }}
         </p>
         <p
-          v-else-if="!turn.archived && turn.status === 'RUNNING' && !submissionUnknown"
+          v-else-if="!turn.archived && turn.status === 'SUBMITTING' && !submissionUnknown"
+          class="answer-status"
+          role="status"
+        >
+          {{ tr('submitting_question') }}
+        </p>
+        <p v-if="!turn.archived && turn.status === 'QUEUED'" class="answer-status" role="timer">
+          {{ queueLabel(turn.acceptedAt) }}
+        </p>
+        <p
+          v-else-if="
+            !turn.archived && !turn.recovering && turn.status === 'RUNNING' && !submissionUnknown
+          "
           class="answer-status"
           role="status"
         >
           {{ tr('running') }}
         </p>
-        <p v-if="turn.status === 'CANCELLED'">{{ tr('incomplete') }}</p>
         <p v-if="turn.recovery?.technicalRetries || turn.recovery?.corrections">
           {{ tr('technical_retries') }} {{ turn.recovery.technicalRetries }} ·
           {{ tr('corrections') }} {{ turn.recovery.corrections }}
@@ -1717,7 +1758,8 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           <span v-if="!turn.process.entries.length">{{
             elapsedLabel(turn.metering.elapsedMillis)
           }}</span>
-          <span v-if="turn.metering.usageStatus === 'MISSING'">{{ tr('usage_missing') }}</span>
+          <span v-if="turn.modelRequests === 0">{{ tr('no_model_request') }}</span>
+          <span v-else-if="turn.metering.usageStatus === 'MISSING'">{{ tr('usage_missing') }}</span>
           <template v-else>
             <span>{{ tr('input_tokens') }} {{ turn.metering.inputTokens ?? '—' }}</span>
             <span>{{ tr('output_tokens') }} {{ turn.metering.outputTokens ?? '—' }}</span>

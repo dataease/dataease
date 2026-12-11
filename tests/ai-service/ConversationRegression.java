@@ -90,12 +90,18 @@ public final class ConversationRegression {
     }
     private static com.fasterxml.jackson.databind.JsonNode await(MockMvc mvc, ObjectMapper json, String path, String status, String content) throws Exception {
         com.fasterxml.jackson.databind.JsonNode result = null;
-        for (int attempt = 0; attempt < 400; attempt++) {
+        for (int attempt = 0; attempt < 700; attempt++) {
             result = json.readTree(mvc.perform(get(path).param("after", "0")).andReturn().getResponse().getContentAsString());
             if (status.equals(result.path("status").asText()) && result.toString().contains(content)) return result;
             Thread.sleep(20);
         }
         throw new AssertionError("expected stream " + status + " containing " + content + ", got " + result);
+    }
+    private static void queuePolicy(MockMvc mvc, ObjectMapper json, int waitSeconds, int executionSeconds) throws Exception {
+        var current = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
+        current.put("expectedVersion", current.path("rowVersion").asLong()).put("interactiveMaxWaitSeconds", waitSeconds).put("interactiveTimeoutSeconds", executionSeconds);
+        if (mvc.perform(post("/ai/settings").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(current))).andReturn().getResponse().getStatus() != 200)
+            throw new AssertionError("Authorized queue policy save");
     }
     private static void recovery(MockMvc mvc, ObjectMapper json, int step, int attempt) throws Exception {
         var current = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
@@ -160,8 +166,8 @@ public final class ConversationRegression {
     private static void enable(AiConfigurationManage configuration, boolean enabled) {
         var settings = configuration.setting();
         configuration.saveSettings(new SettingsChange(settings.getRowVersion(), enabled, settings.getDefaultModelId(), settings.getAllowSamples(),
-                settings.getRequestTimeoutSeconds(), settings.getMaxInputChars(), settings.getMaxOutputTokens(),
-                settings.getInteractiveConcurrency(), settings.getBackgroundConcurrency(),
+                60, settings.getMaxInputChars(), settings.getMaxOutputTokens(),
+                5, 2,
                 configuration.impact("SETTINGS", settings.getDefaultModelId() + ":" + enabled).token()));
     }
     private static void idleMaintenance(MockMvc mvc, ObjectMapper json, AiConfigurationManage configuration,
@@ -349,7 +355,13 @@ public final class ConversationRegression {
                         exchange.getResponseBody().write(chunk("途中", null).getBytes(StandardCharsets.UTF_8));
                         exchange.getResponseBody().flush();
                     }
-                    release.await(body.toString().contains("hold beyond grace") ? 45 : Boolean.getBoolean("ai.test.conversationSocket") ? 10 : 20, TimeUnit.SECONDS);
+                    if (body.toString().contains("Only heartbeat and usage after content")) {
+                        // If these frames reset the five-second idle clock, the final answer will incorrectly succeed.
+                        for (int i = 0; i < 6 && !release.await(1, TimeUnit.SECONDS); i++) {
+                            exchange.getResponseBody().write(": heartbeat\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":7}}\n\n".getBytes(StandardCharsets.UTF_8));
+                            exchange.getResponseBody().flush();
+                        }
+                    } else release.await(body.toString().contains("hold beyond grace") ? 45 : Boolean.getBoolean("ai.test.conversationSocket") ? 10 : 20, TimeUnit.SECONDS);
                     exchange.getResponseBody().write("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"继续\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".getBytes(StandardCharsets.UTF_8));
                 } catch (InterruptedException failure) { Thread.currentThread().interrupt(); }
                 finally { exchange.close(); }
@@ -372,7 +384,7 @@ public final class ConversationRegression {
             candidate.setModelIdentifier("general-chat"); candidate.setApiKey("synthetic-key");
             candidate.setTestProof(configuration.testProof(configuration.candidate(candidate, true)));
             var saved = configuration.save(candidate, true); var s = configuration.setting();
-            configuration.saveSettings(new SettingsChange(s.getRowVersion(), true, saved.id(), false, 60, 30000, 4096, 5, Boolean.getBoolean("ai.test.conversationSocket") ? 3 : 2, configuration.impact("SETTINGS", saved.id() + ":true").token()));
+            configuration.saveSettings(new SettingsChange(s.getRowVersion(), true, saved.id(), false, 60, 30000, 4096, 5, 2, configuration.impact("SETTINGS", saved.id() + ":true").token()));
             AiConversationScene scene = new AiConversationScene() {
                 public String code() { return "sql"; }
                 public List<AiToolProtocol.Definition> tools() { return unknownTool.get() ? List.of(new AiToolProtocol.Definition("controlled_write", "Synthetic uncertain side effect, never business SQL", Map.of())) : List.of(); }
@@ -434,14 +446,58 @@ public final class ConversationRegression {
             var runtime = new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), configuration, policies, keys, transport, json, dialogueAccess);
             beans.addBean("runtime", runtime);
             if (Boolean.getBoolean("ai.test.conversationSocket")) {
+                // The disconnect regression keeps three simultaneous requests alive and queues a fourth.
+                configuration.saveSettings(new SettingsChange(configuration.setting().getRowVersion(), true, saved.id(), false, null, 30000, 4096, null, null,
+                        configuration.impact("SETTINGS", saved.id() + ":true").token(), null, null, null, null, null, null, null, null, null, null, 3));
                 ConversationSocketRegression.run(manage, create, editorMillis, allowed, sent, streamRelease, enabled -> enable(configuration, enabled), mode -> {
                     unknownTool.set("unknown-write".equals(mode)); protocol.set(mode);
                 }, seconds -> configuration.saveSettings(new SettingsChange(configuration.setting().getRowVersion(), true, saved.id(),
-                        false, seconds, 30000, 4096, 5, 2, configuration.impact("SETTINGS", saved.id() + ":true").token())));
+                        false, null, 30000, 4096, null, null, configuration.impact("SETTINGS", saved.id() + ":true").token(), null, null, null, null, null, seconds, null, null, null, null, null)));
                 return;
             }
             var mvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(manage)).build();
             var configMvc = MockMvcBuilders.standaloneSetup(new io.dataease.ai.server.AiConfigurationServer(configuration, null)).build();
+            // The same three public sessions cover admission order, duplicate receipts and stopped waiters.
+            var fifoSettings = configuration.setting();
+            configuration.saveSettings(new SettingsChange(fifoSettings.getRowVersion(), true, saved.id(), false, null, 30000, 4096, null, null,
+                    configuration.impact("SETTINGS", saved.id() + ":true").token(), null, null, null, null, null, 60, null, null, null, null, 1));
+            var qa = open(mvc, json, "fifo-a"); var qb = open(mvc, json, "fifo-b"); var qc = open(mvc, json, "fifo-c");
+            String qaPath = "/ai/conversations/" + qa.path("sessionId").asText() + "/executions";
+            String qbPath = "/ai/conversations/" + qb.path("sessionId").asText() + "/executions";
+            String qcPath = "/ai/conversations/" + qc.path("sessionId").asText() + "/executions";
+            streamRelease.set(new CountDownLatch(1));
+            String aRun = start(mvc, json, qaPath, qa, "Holding A");
+            await(mvc, json, aRun + "/events", "RUNNING", "星河");
+            var body = json.writeValueAsBytes(Map.of("contextVersion", qb.path("contextVersion").asText(), "text", "Waiting B", "submissionKey", "fifo-b"));
+            var receipt = json.readTree(mvc.perform(post(qbPath).contentType(MediaType.APPLICATION_JSON).content(body)).andReturn().getResponse().getContentAsString());
+            if (!"QUEUED".equals(receipt.path("status").asText()) || receipt.path("acceptedAt").asLong() <= 0
+                    || receipt.path("queueDeadline").asLong() - receipt.path("acceptedAt").asLong() != 30000)
+                throw new AssertionError("Busy submission must return a timed QUEUED receipt: " + receipt);
+            var duplicate = json.readTree(mvc.perform(post(qbPath).contentType(MediaType.APPLICATION_JSON).content(body)).andReturn().getResponse().getContentAsString());
+            if (!receipt.equals(duplicate)) throw new AssertionError("Duplicate submission changed the waiting receipt");
+            String bRun = qbPath + "/" + receipt.path("executionId").asText();
+            String cRun = start(mvc, json, qcPath, qc, "Waiting C");
+            await(mvc, json, cRun + "/events", "QUEUED", "Waiting C");
+            queuePolicy(configMvc, json, 0, 10);
+            enable(configuration, false);
+            mvc.perform(post(aRun + "/stop"));
+            var acquired = await(mvc, json, bRun + "/events", "RUNNING", "星河");
+            if (acquired.path("deadline").asLong() - acquired.path("startedAt").asLong() != 60000)
+                throw new AssertionError("Promoted B lost execution time");
+            await(mvc, json, cRun + "/events", "QUEUED", "Waiting C");
+            mvc.perform(post(cRun + "/stop"));
+            streamRelease.get().countDown();
+            await(mvc, json, bRun + "/events", "COMPLETED", "继续");
+            var stopped = await(mvc, json, cRun + "/events", "CANCELLED", "cancelled");
+            if (stopped.path("events").get(stopped.path("events").size() - 1).path("modelRequests").asInt(-1) != 0)
+                throw new AssertionError("Stopped waiter sent a request");
+            enable(configuration, true);
+            queuePolicy(configMvc, json, 30, 60);
+            for (var entry : List.of(qa, qb, qc)) mvc.perform(delete("/ai/conversations/" + entry.path("sessionId").asText()));
+            fifoSettings = configuration.setting();
+            configuration.saveSettings(new SettingsChange(fifoSettings.getRowVersion(), true, saved.id(), false, null, 30000, 4096, null, null,
+                    configuration.impact("SETTINGS", saved.id() + ":true").token(), null, null, null, null, null, 60, null, null, null, null, 20));
+            System.out.println("PASS foreground FIFO, duplicate receipt, execution deadline and zero-send queued stop");
             var recoverySettings = json.readTree(configMvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
             if (recoverySettings.path("recovery").path("stepRetries").asInt(-1) != 2 || recoverySettings.path("recovery").path("attemptRetries").asInt(-1) != 3) throw new AssertionError("AI administrator exposes bounded recovery defaults");
 
@@ -557,6 +613,40 @@ public final class ConversationRegression {
             enable(configuration, true); identityAllowed.set(true);
             if (sent.size() != 2 || !sent.get(0).equals(sent.get(1)) || System.currentTimeMillis() - retryStarted < 1000) throw new AssertionError("temporary model failure retries original model/input after bounded wait");
 
+            var idlePolicy = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(configMvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
+            idlePolicy.put("expectedVersion", idlePolicy.path("rowVersion").asLong()).put("modelIdleTimeoutSeconds", 5).put("maxModelRequests", 2);
+            configMvc.perform(post("/ai/settings").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(idlePolicy)));
+            protocol.set("normal");
+            for (boolean beforeContent : List.of(true, false)) {
+                sent.clear(); beforeFirst.set(beforeContent);
+                firstChunk.set(new CountDownLatch(1)); streamRelease.set(new CountDownLatch(1));
+                var session = open(mvc, json, beforeContent ? "idle-before" : "idle-after");
+                var path = "/ai/conversations/" + session.path("sessionId").asText();
+                try {
+                    var run = start(mvc, json, path + "/executions", session,
+                            beforeContent ? "Wait for effective model output" : "Only heartbeat and usage after content");
+                    if (!firstChunk.get().await(5, TimeUnit.SECONDS)) throw new AssertionError("Controlled request did not start");
+                    if (beforeContent) {
+                        for (int n = 0; n < 450 && sent.size() < 2; n++) Thread.sleep(20);
+                        if (sent.size() != 2) throw new AssertionError("An idle request with no delivered content can retry");
+                        streamRelease.get().countDown();
+                    }
+                    var page = await(mvc, json, run + "/events", beforeContent ? "COMPLETED" : "FAILED", beforeContent ? "继续" : "model_idle_timeout");
+                    var last = page.path("events").get(page.path("events").size() - 1);
+                    if (!beforeContent && page.at("/metering/inputTokens").asInt(-1) != 7)
+                        throw new AssertionError("Usage must be counted without renewing the idle clock");
+                    if (sent.size() != (beforeContent ? 2 : 1) || last.path("modelRequests").asInt(-1) != sent.size()
+                            || page.at("/recovery/technicalRetries").asInt(-1) != (beforeContent ? 1 : 0) || !page.toString().contains("星河"))
+                        throw new AssertionError("Observed upstream count, delivered text and actual retries must match final events: " + page);
+                } finally {
+                    streamRelease.get().countDown(); mvc.perform(delete(path));
+                }
+            }
+            protocol.set("framed"); beforeFirst.set(false); streamRelease.set(streamFinish);
+            idlePolicy = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(configMvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
+            idlePolicy.put("expectedVersion", idlePolicy.path("rowVersion").asLong()).put("modelIdleTimeoutSeconds", 180).put("maxModelRequests", 30);
+            configMvc.perform(post("/ai/settings").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(idlePolicy)));
+            System.out.println("PASS idle before first content retries with the last request, idle after delivery preserves text without replay");
             recovery(configMvc, json, 0, 0); sent.clear(); temporaryFailures.set(1);
             String disabledPath = start(mvc, json, "/ai/conversations/" + transientSession.path("sessionId").asText() + "/executions", transientSession, "Recovery disabled");
             await(mvc, json, disabledPath + "/events", "FAILED", "provider_unavailable");
@@ -802,8 +892,8 @@ public final class ConversationRegression {
                 throw new AssertionError("stream completes with both actual upstream increments");
             // Stop retains the context and completed history, excludes partial output, and frees interactive admission.
             var currentSettings = configuration.setting();
-            configuration.saveSettings(new SettingsChange(currentSettings.getRowVersion(), true, saved.id(), false, 60, 30000, 4096, 1, 1,
-                    configuration.impact("SETTINGS", saved.id() + ":true").token()));
+            configuration.saveSettings(new SettingsChange(currentSettings.getRowVersion(), true, saved.id(), false, null, 30000, 4096, null, null,
+                    configuration.impact("SETTINGS", saved.id() + ":true").token(), null, null, null, null, null, 60, null, null, null, null, 1));
             streamRelease.set(new CountDownLatch(1));
             String stopRun = start(mvc, json, streamingPath, streamingSession, "Cancelled partial turn");
             await(mvc, json, stopRun + "/events", "RUNNING", "星河");
@@ -812,8 +902,28 @@ public final class ConversationRegression {
                     .content("{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"competitor\",\"sql\":\"select 1\"}"))
                     .andReturn().getResponse().getContentAsString());
             String competingPath = "/ai/conversations/" + competing.path("sessionId").asText() + "/executions";
-            String rejectedRun = start(mvc, json, competingPath, competing, "Must be limited");
-            await(mvc, json, rejectedRun + "/events", "FAILED", "concurrency");
+            queuePolicy(configMvc, json, 0, 60);
+            try { start(mvc, json, competingPath, competing, "No queue"); throw new AssertionError("Disabled queue accepted a waiter"); }
+            catch (jakarta.servlet.ServletException busy) {
+                if (!(busy.getCause() instanceof AiErrors.Failure known) || !"interactive_queue_full".equals(known.safeCode())) throw busy;
+            }
+            queuePolicy(configMvc, json, 1, 60);
+            String rejectedRun = start(mvc, json, competingPath, competing, "Expire before release");
+            var expiredWait = await(mvc, json, rejectedRun + "/events", "FAILED", "interactive_queue_timeout");
+            if (expiredWait.hasNonNull("startedAt") || expiredWait.at("/events/1/modelRequests").asInt(-1) != 0)
+                throw new AssertionError("Expired waiter started or counted a send");
+            // Hold the session monitor so the stop endpoint observes expiry before either scheduled sweep.
+            var sessions = (Map<?, ?>) org.springframework.test.util.ReflectionTestUtils.getField(manage, "sessions");
+            synchronized (sessions.get(competing.path("sessionId").asText())) {
+                String late = start(mvc, json, competingPath, competing, "Stop after the queue deadline");
+                var queued = await(mvc, json, late + "/events", "QUEUED", "Stop after the queue deadline");
+                Thread.sleep(Math.max(0, queued.path("queueDeadline").asLong() - System.currentTimeMillis() + 1));
+                var stoppedLate = json.readTree(mvc.perform(post(late + "/stop")).andReturn().getResponse().getContentAsString());
+                if (!"FAILED".equals(stoppedLate.path("status").asText()) || !"interactive_queue_timeout".equals(stoppedLate.at("/events/0/error").asText())
+                        || stoppedLate.at("/events/0/modelRequests").asInt(-1) != 0)
+                    throw new AssertionError("Late stop must preserve the unsent queue timeout: " + stoppedLate);
+            }
+            queuePolicy(configMvc, json, 30, 60);
             var cancelled = json.readTree(mvc.perform(post(stopRun + "/stop")).andReturn().getResponse().getContentAsString());
             if (!"CANCELLED".equals(cancelled.path("status").asText())) throw new AssertionError("stop publishes CANCELLED");
             streamRelease.get().countDown();
@@ -838,19 +948,21 @@ public final class ConversationRegression {
             }
             truncated.set(false);
             var timeoutSettings = configuration.setting();
-            configuration.saveSettings(new SettingsChange(timeoutSettings.getRowVersion(), true, saved.id(), false, 5, 30000, 4096, 1, 1,
-                    configuration.impact("SETTINGS", saved.id() + ":true").token()));
-            streamRelease.set(new CountDownLatch(1));
+            configuration.saveSettings(new SettingsChange(timeoutSettings.getRowVersion(), true, saved.id(), false, null, 30000, 4096, null, null,
+                    configuration.impact("SETTINGS", saved.id() + ":true").token(), null, null, null, null, 5, 10, null, null, null, null, 1));
+            protocol.set("private-unattended");
             String timeoutRun = start(mvc, json, streamingPath, streamingSession, "Finite whole-turn timeout");
-            await(mvc, json, timeoutRun + "/events", "FAILED", "timeout");
-            streamRelease.get().countDown();
+            var timedOut = await(mvc, json, timeoutRun + "/events", "FAILED", "execution_timeout");
+            var terminalEvent = timedOut.path("events").get(timedOut.path("events").size() - 1);
+            if (terminalEvent.path("modelRequests").asInt(-1) != 1 || timedOut.toString().contains("private-unattended"))
+                throw new AssertionError("Private reasoning must renew only the idle clock, without replay or disclosure");
             var normalSettings = configuration.setting();
-            configuration.saveSettings(new SettingsChange(normalSettings.getRowVersion(), true, saved.id(), false, 60, 30000, 4096, 1, 1,
-                    configuration.impact("SETTINGS", saved.id() + ":true").token()));
+            configuration.saveSettings(new SettingsChange(normalSettings.getRowVersion(), true, saved.id(), false, null, 30000, 4096, null, null,
+                    configuration.impact("SETTINGS", saved.id() + ":true").token(), null, null, null, null, 180, 60, null, null, null, null, 1));
             // Fast supplier packetization must make progress within the configured deadline even with a slow external READ boundary.
             var burstSettings = configuration.setting();
-            configuration.saveSettings(new SettingsChange(burstSettings.getRowVersion(), true, saved.id(), false, 5, 30000, 4096, 1, 1,
-                    configuration.impact("SETTINGS", saved.id() + ":true").token()));
+            configuration.saveSettings(new SettingsChange(burstSettings.getRowVersion(), true, saved.id(), false, null, 30000, 4096, null, null,
+                    configuration.impact("SETTINGS", saved.id() + ":true").token(), null, null, null, null, null, 10, null, null, null, null, 1));
             sceneLatencyMillis.set(40); protocol.set("fast-private-burst");
             String burstRun = start(mvc, json, streamingPath, streamingSession, "Read a fast private/token burst within the fixed deadline");
             var burstEvents = await(mvc, json, burstRun + "/events", "COMPLETED", "完成");
@@ -860,8 +972,8 @@ public final class ConversationRegression {
                 throw new AssertionError("fast supplier burst lost visible progress or disclosed private content");
             sceneLatencyMillis.set(0); protocol.set("normal");
             var restoredSettings = configuration.setting();
-            configuration.saveSettings(new SettingsChange(restoredSettings.getRowVersion(), true, saved.id(), false, 60, 30000, 4096, 1, 1,
-                    configuration.impact("SETTINGS", saved.id() + ":true").token()));
+            configuration.saveSettings(new SettingsChange(restoredSettings.getRowVersion(), true, saved.id(), false, null, 30000, 4096, null, null,
+                    configuration.impact("SETTINGS", saved.id() + ":true").token(), null, null, null, null, null, 60, null, null, null, null, 1));
             reasoning.set(true);
             String privateReasoning = start(mvc, json, streamingPath, streamingSession, "Only visible content");
             var visible = await(mvc, json, privateReasoning + "/events", "COMPLETED", "星河");
@@ -923,8 +1035,8 @@ public final class ConversationRegression {
             String configRun = start(mvc, json, configPath, configChanged, "Configuration changes before delivery");
             if (!firstChunk.get().await(5, TimeUnit.SECONDS)) throw new AssertionError("configuration upstream started");
             var revised = configuration.setting();
-            configuration.saveSettings(new SettingsChange(revised.getRowVersion(), true, saved.id(), false, 60, 30000, 4096, 1, 1,
-                    configuration.impact("SETTINGS", saved.id() + ":true").token()));
+            configuration.saveSettings(new SettingsChange(revised.getRowVersion(), true, saved.id(), false, null, 30000, 4096, null, null,
+                    configuration.impact("SETTINGS", saved.id() + ":true").token(), null, null, null, null, null, 60, null, null, null, null, 1));
             streamRelease.get().countDown();
             await(mvc, json, configRun + "/events", "COMPLETED", "继续");
             mvc.perform(delete("/ai/conversations/" + configChanged.path("sessionId").asText()));
@@ -974,8 +1086,8 @@ public final class ConversationRegression {
             mvc.perform(delete("/ai/conversations/" + early.path("sessionId").asText()));
             // Cancel one active stream while an independent healthy stream retains its connection and lease.
             var parallelSettings = configuration.setting();
-            configuration.saveSettings(new SettingsChange(parallelSettings.getRowVersion(), true, saved.id(), false, 60, 30000, 4096, 2, 1,
-                    configuration.impact("SETTINGS", saved.id() + ":true").token()));
+            configuration.saveSettings(new SettingsChange(parallelSettings.getRowVersion(), true, saved.id(), false, null, 30000, 4096, null, null,
+                    configuration.impact("SETTINGS", saved.id() + ":true").token(), null, null, null, null, null, 60, null, null, null, null, 2));
             var parallelA = open(mvc, json, "parallel-a"); var parallelB = open(mvc, json, "parallel-b");
             String parallelPathA = "/ai/conversations/" + parallelA.path("sessionId").asText() + "/executions";
             String parallelPathB = "/ai/conversations/" + parallelB.path("sessionId").asText() + "/executions";
