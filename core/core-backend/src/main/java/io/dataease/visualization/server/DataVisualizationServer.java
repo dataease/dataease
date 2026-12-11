@@ -927,6 +927,10 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Transactional
     public void updateBase(DataVisualizationBaseRequest request) {
         resourceMoveGuard.lock();
+        if (Boolean.TRUE.equals(request.getOrgRoot())) {
+            renameOrganizationFolder(request);
+            return;
+        }
         if (request.getId() != null) {
             DataVisualizationInfo saved = visualizationDraftManage.lock(request.getId());
             if (Objects.equals(saved.getPid(), -1L)) {
@@ -943,6 +947,23 @@ public class DataVisualizationServer implements DataVisualizationApi {
         } else {
             DEException.throwException("Id can not be null");
         }
+    }
+
+    private void renameOrganizationFolder(DataVisualizationBaseRequest request) {
+        lockedResourceManageCheck.check(request.getId(), destinationType(request.getType()), true);
+        var folder = perBusiResourceRepository.findById(request.getId())
+                .orElseThrow(() -> DEException.of(ErrorCategory.NOT_FOUND, "i18n_resource_not_exists"));
+        if (Boolean.TRUE.equals(folder.getLeaf()) || StringUtils.isBlank(request.getName())) {
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
+        // Organization folders live in the resource registry and have no canvas or draft row.
+        var rename = new DataVisualizationInfo();
+        rename.setId(folder.getId());
+        rename.setOrgRoot(true);
+        rename.setName(request.getName().trim());
+        rename.setStatus(folder.getExtraFlag1());
+        rename.setMobileLayout(Objects.equals(folder.getExtraFlag(), 1));
+        coreVisualizationManage.innerEdit(rename);
     }
 
     /**

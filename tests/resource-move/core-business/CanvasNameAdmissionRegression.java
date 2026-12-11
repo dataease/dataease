@@ -166,6 +166,42 @@ public class CanvasNameAdmissionRegression {
                     }
                 }
             check(cases == 8);
+            // Enterprise folders exist in the registry only. The extension receives the name and
+            // existing flags after authorization, even if an old form sends other metadata.
+            var folderManage = spy(manage);
+            set(target, "coreVisualizationManage", folderManage);
+            var permitted = mock(LockedResourceManageCheck.Provider.class);
+            beans.registerSingleton("folderManagePermission", permitted);
+            for (var kind : new BusiResourceEnum[]{BusiResourceEnum.PANEL, BusiResourceEnum.SCREEN}) {
+                long id = 2000L + kind.getFlag();
+                String type = kind == BusiResourceEnum.PANEL ? "dashboard" : "dataV";
+                tx.executeWithoutResult(status -> {
+                    CoreBusinessMoveRegression.aclNode(em, id, 42);
+                    var folder = em.find(PerBusiResource.class, id);
+                    folder.setRtId(kind.getFlag()); folder.setOrgRoot(true); folder.setLeaf(false);
+                    folder.setExtraFlag(1); folder.setExtraFlag1(2);
+                });
+                var rename = edit(id, 99L, type, " new folder ", false);
+                rename.setOrgRoot(true); rename.setStatus(0); rename.setMobileLayout(false);
+                try { server.updateBase(rename); throw new AssertionError("community accepted organization folder"); }
+                catch (DEException denied) { check(denied.getCategory() == ErrorCategory.FORBIDDEN); }
+                license.when(LicenseUtil::licenseValid).thenReturn(true);
+                doThrow(DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden"))
+                        .doNothing().when(permitted).check(id, kind, true);
+                try { server.updateBase(rename); throw new AssertionError("revoked management accepted"); }
+                catch (DEException denied) { check(denied.getCategory() == ErrorCategory.FORBIDDEN); }
+                verify(folderManage, never()).innerEdit(any());
+                server.updateBase(rename);
+                verify(folderManage).innerEdit(argThat(info -> info.getId().equals(id)
+                        && Boolean.TRUE.equals(info.getOrgRoot()) && "new folder".equals(info.getName())
+                        && info.getStatus() == 2 && info.getMobileLayout()));
+                verify(permitted, times(2)).check(id, kind, true);
+                check(!rows.existsById(id) && !drafts.existsById(id));
+                clearInvocations(folderManage);
+                license.when(LicenseUtil::licenseValid).thenReturn(false);
+            }
+            set(target, "coreVisualizationManage", manage);
+            System.out.println("PASS registry-only dashboard and screen folder rename, preserved flags and authorization refusals");
             // First filing keeps its selected destination even though the persisted draft is at -1.
             set(target, "resourceMoveStore", mock(CoreResourceMoveStore.class));
             for (String type : new String[]{"dashboard", "dataV"}) {
