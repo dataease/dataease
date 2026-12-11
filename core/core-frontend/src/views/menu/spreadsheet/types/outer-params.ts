@@ -1,7 +1,16 @@
 import type { SpreadsheetFilterDisplayType, SpreadsheetQueryFilterItem } from './plugin'
 
 export interface SpreadsheetOuterParamsRuntime {
-  queryValues: Record<string, { self?: string[]; filter?: string[] }>
+  queryValues: Record<
+    string,
+    {
+      self?: (string | number)[]
+      filter?: string[]
+      filterByQueryKey?: boolean
+      selfTreePaths?: string[][]
+      filterTreePaths?: string[][]
+    }
+  >
   fieldFilters: Record<string, SpreadsheetQueryFilterItem[]>
 }
 

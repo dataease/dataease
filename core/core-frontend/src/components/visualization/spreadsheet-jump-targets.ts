@@ -2,6 +2,7 @@ import type { IWorkbookData } from '@univerjs/core'
 import { useI18n } from '@/hooks/web/useI18n'
 import type { BusiTreeNode } from '@/models/tree/TreeNode'
 import { findById, tree, SpreadsheetPublishStatus } from '@/views/menu/spreadsheet/api'
+import { findOuterParams } from '@/views/menu/spreadsheet/api/outer-params'
 import { loadSpreadsheetBindingContext } from '@/views/menu/spreadsheet/utils/binding-context'
 import type {
   SpreadsheetFilterConfig,
@@ -21,7 +22,7 @@ export interface SpreadsheetJumpTreeNode extends BusiTreeNode {
 export interface SpreadsheetJumpTarget {
   id: string
   title: string
-  type: 'table-info' | 'table-pivot' | 'filter'
+  type: 'table-info' | 'table-pivot' | 'filter' | 'outerParams'
   disabled: boolean
   fields: Array<{ id: string; name: string; deType?: number }>
 }
@@ -63,7 +64,10 @@ export const loadSpreadsheetJumpTargets = async (
     throw new Error(t('spreadsheet.unpublished'))
   }
   const workbook = JSON.parse(spreadsheet.sheetData) as IWorkbookData
-  const context = await loadSpreadsheetBindingContext(workbook, true)
+  const [context, outerParams] = await Promise.all([
+    loadSpreadsheetBindingContext(workbook, true),
+    findOuterParams(String(id))
+  ])
   const regions = new Map(
     extractPluginInstancesFromWorkbook(workbook)
       .filter((plugin): plugin is TablePluginConfig => ['detail', 'pivot'].includes(plugin.type))
@@ -124,6 +128,19 @@ export const loadSpreadsheetJumpTargets = async (
   ]
   if (new Set(targets.map(target => target.id)).size !== targets.length) {
     throw new Error(t('spreadsheet.binding_ambiguous_targets'))
+  }
+  // 外参按发布版的参数 ID 绑定，参数重命名不会使已保存的跳转失效。
+  if (outerParams.checked) {
+    for (const param of outerParams.outerParamsInfoArray) {
+      if (!param.checked || !param.paramsInfoId) continue
+      targets.push({
+        id: String(param.paramsInfoId),
+        title: param.paramName,
+        type: 'outerParams',
+        disabled: false,
+        fields: [{ id: '1000001', name: t('visualization.out_params_no_select') }]
+      })
+    }
   }
   return targets
 }

@@ -1,4 +1,6 @@
 import { useI18n } from '@/hooks/web/useI18n'
+import { getSpreadsheetJumpParam } from '../../DataEaseLinkJumpPlugin/utils/jump-params'
+import type { SpreadsheetJumpParams } from '../../../types/link-jump'
 import type {
   SpreadsheetOuterParamsConfig,
   SpreadsheetOuterParamsRuntime
@@ -24,19 +26,24 @@ const invalidParam = (name: string): Error => {
   return new Error(`${t('visualization.outer_param_decode_error')} [${name}]`)
 }
 
-const normalizeValues = (value: unknown, name: string): string[] => {
+const normalizeValues = (
+  value: unknown,
+  name: string,
+  preserveNumbers = false
+): (string | number)[] => {
   const values = Array.isArray(value) ? value : [value]
   return values.flatMap(item => {
     if (item === undefined || item === null || item === '') return []
     if (!['string', 'number', 'boolean'].includes(typeof item)) throw invalidParam(name)
     if (typeof item === 'number' && !Number.isFinite(item)) throw invalidParam(name)
-    return [String(item)]
+    return [preserveNumbers && typeof item === 'number' ? item : String(item)]
   })
 }
 
 export const resolveSpreadsheetOuterParams = (
   config: SpreadsheetOuterParamsConfig,
-  attachParams: Record<string, unknown> = {}
+  attachParams: Record<string, unknown> = {},
+  jumpParams?: SpreadsheetJumpParams['queryParams']
 ): SpreadsheetOuterParamsRuntime => {
   const runtime: SpreadsheetOuterParamsRuntime = {
     queryValues: Object.create(null),
@@ -50,11 +57,16 @@ export const resolveSpreadsheetOuterParams = (
     .filter(param => param.checked)
     .forEach(param => {
       const name = param.paramName
-      let rawValue = Object.prototype.hasOwnProperty.call(attachParams, name)
-        ? attachParams[name]
-        : undefined
+      const hasOuterValue = Object.prototype.hasOwnProperty.call(attachParams, name)
+      // 仅解析发布版中启用的参数，跳过历史绑定；同名的 URL、嵌入与令牌参数优先。
+      const jump =
+        !hasOuterValue && param.paramsInfoId
+          ? getSpreadsheetJumpParam(jumpParams, param.paramsInfoId)
+          : undefined
+      let rawValue = hasOuterValue ? attachParams[name] : jump
       let operator = 'in'
-      if (version === 'v2' && rawValue !== undefined && rawValue !== null) {
+      const treePaths = jump?.treePaths
+      if ((jump || version === 'v2') && rawValue != null) {
         if (typeof rawValue !== 'object' || Array.isArray(rawValue)) throw invalidParam(name)
         const item = rawValue as { operator?: unknown; value?: unknown }
         if (item.operator !== undefined) {
@@ -63,13 +75,14 @@ export const resolveSpreadsheetOuterParams = (
         }
         rawValue = item.value
       }
-      let values = normalizeValues(rawValue, name)
+      let values = normalizeValues(rawValue, name, !!jump)
       // 必填检查先于参数默认值；数值 0 和布尔 false 都属于已传值。
-      if (!values.length && param.required) {
+      const hasInput = values.length > 0 || !!treePaths?.length
+      if (!hasInput && param.required) {
         const { t } = useI18n()
         throw new Error(`${t('visualization.no_params_tips')} [${name}]`)
       }
-      if (!values.length && param.enabledDefault && param.defaultValue) {
+      if (!hasInput && param.enabledDefault && param.defaultValue) {
         try {
           const defaults = JSON.parse(param.defaultValue)
           if (!Array.isArray(defaults)) throw invalidParam(name)
@@ -79,18 +92,30 @@ export const resolveSpreadsheetOuterParams = (
           throw invalidParam(name)
         }
       }
-      if (!values.length) return
+      if (!values.length && !treePaths?.length) return
       const clear = values.length === 1 && values[0] === 'DE_EMPTY'
+      const stringValues = values.map(String)
       param.targetList.forEach(target => {
         if (target.targetType === 'query') {
           const entry = runtime.queryValues[target.targetRefId] || {}
           const mode = target.matchMode === 'filter' ? 'filter' : 'self'
           // 与仪表板一致，仅赋值绑定将 DE_EMPTY 作为清空标记；候选过滤仍按传入值筛选。
-          entry[mode] = mode === 'self' && clear ? [] : values
+          if (values.length) {
+            if (mode === 'self') entry.self = clear ? [] : values
+            else {
+              entry.filter = stringValues
+              entry.filterByQueryKey = !!jump && hasInput
+            }
+          }
+          // 同一外参可绑定树和普通查询条件，各自保留原始路径与关联字段值。
+          if (treePaths?.length) {
+            if (mode === 'self') entry.selfTreePaths = treePaths
+            else entry.filterTreePaths = treePaths
+          }
           runtime.queryValues[target.targetRefId] = entry
           return
         }
-        if (clear || !target.targetFieldId) return
+        if (!values.length || clear || !target.targetFieldId) return
         const compound = /^(eq|like)-(and|or)-(eq|like)$/.test(operator)
         if (!FIELD_OPERATORS.has(operator) && !compound) throw invalidParam(name)
         const count = operator === 'between' || compound ? 2 : 1
@@ -104,7 +129,7 @@ export const resolveSpreadsheetOuterParams = (
         filters.push({
           fieldId: target.targetFieldId,
           operator: fieldOperator,
-          value: values,
+          value: stringValues,
           parameters: [],
           isTree: false
         })

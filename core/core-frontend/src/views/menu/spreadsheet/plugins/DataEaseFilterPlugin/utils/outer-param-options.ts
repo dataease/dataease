@@ -1,5 +1,5 @@
 import { filterValueEquals } from '@/utils/componentUtils'
-import type { SpreadsheetFilterTreePath } from '../../../types/plugin'
+import type { SpreadsheetFilterCondition, SpreadsheetFilterTreePath } from '../../../types/plugin'
 import { normalizeSpreadsheetFilterTreePath } from './filter-tree-values'
 
 export interface SpreadsheetOuterParamTreeNode {
@@ -14,6 +14,21 @@ export const matchesSpreadsheetOuterParamOption = (value: unknown, optionFilter?
     const filterValue = typeof option === 'boolean' ? String(option) : option
     return filterValueEquals(filterValue, optionValue)
   })
+}
+
+// 跳转条件可能传入查询键，外部调用也可传入展示值；首项、候选与选中值使用同一匹配规则。
+export const matchesSpreadsheetSelectOption = (
+  queryValue: unknown,
+  displayValue: unknown,
+  condition: SpreadsheetFilterCondition
+) => {
+  if (condition.optionFilterKeys) {
+    return (
+      condition.optionFilterKeys.length > 0 &&
+      matchesSpreadsheetOuterParamOption(queryValue, condition.optionFilterKeys)
+    )
+  }
+  return matchesSpreadsheetOuterParamOption(displayValue, condition.optionFilter)
 }
 
 export const filterSpreadsheetOuterParamTree = <T extends { id: string | number; children?: T[] }>(

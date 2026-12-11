@@ -133,6 +133,7 @@ const normalizeCondition = (
   sortList: Array.isArray(condition.sortList) ? [...condition.sortList] : undefined,
   manualOptions: Array.isArray(condition.manualOptions) ? condition.manualOptions : [],
   optionFilter: condition.optionFilter,
+  optionFilterKeys: condition.optionFilterKeys,
   displayForm: condition.displayForm || 'dropdown',
   optionCountMode: condition.optionCountMode || 'default',
   queryMode: condition.queryMode || 'click',

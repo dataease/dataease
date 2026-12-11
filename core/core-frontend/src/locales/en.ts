@@ -7025,6 +7025,7 @@ export default {
     outer_params_filter_tips:
       'Filtering is supported only for text dropdown, number dropdown, and tree query conditions',
     outer_params_invalid_target: 'The binding target is no longer valid. Select it again.',
+    no_published_outer_params: 'The published spreadsheet has no enabled external parameters.',
     outer_params_duplicate_target:
       'Each target and binding mode can only be bound to one external parameter',
     outer_params_ambiguous_targets:
