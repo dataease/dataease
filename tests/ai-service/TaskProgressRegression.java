@@ -222,8 +222,9 @@ public final class TaskProgressRegression {
         cleanRetention.run();
         cleanRetention.run();
         if (!request(port, "/ai/audit/lookup?number=" + secondTask, "GET", null).isEmpty()
-                || response(port, "/ai/audit/" + failedExecution + "/summary", "GET", null).statusCode() != 403)
-            throw new AssertionError("expired audits must be unavailable by task and execution ID");
+                || response(port, "/ai/audit/" + failedExecution + "/summary", "GET", null).statusCode() != 403
+                || jdbc.queryForObject("select audit_diagnostics from core_ai_task_attempt where task_id=?", String.class, Long.valueOf(secondTask)) != null)
+            throw new AssertionError("audit expiry must deny both lookups and clear the attempt's diagnostic copy");
         System.out.println("PASS missing terminal callback is recovered, and task lookup survives delivery expiry with evidence until audit expiry or revocation");
 
         verifyTaskRetryAudit(port, provider);
@@ -254,6 +255,16 @@ public final class TaskProgressRegression {
             throw new AssertionError("a second table needing a send must end the attempt with the real request limit: " + stopped + " " + row + " " + summary);
         System.out.println("PASS metadata table continuation stops the whole attempt at the shared request limit and retains the real model exchange");
         verifySkippedAndHistoricalTasks(port, semantics, provider, jdbc, cleanRetention);
+
+        String successId = success.path("executionId").asText();
+        jdbc.update("update core_ai_audit_execution set incomplete=false where id=?", successId);
+        jdbc.update("update core_ai_audit_entry set status='RUNNING',finished_at=null where execution_id=? and sequence=2", successId);
+        cleanRetention.run();
+        var completed = auditResult(port, taskId, "COMPLETED");
+        var steps = request(port, "/ai/audit/" + successId + "/entries", "GET", null);
+        if (!completed.path("incomplete").asBoolean() || !"SUCCEEDED".equals(steps.at("/items/0/status").asText())
+                || !"INTERRUPTED".equals(steps.at("/items/1/status").asText()))
+            throw new AssertionError("repairing only an open step must mark its completed parent incomplete: " + completed + " " + steps);
     }
     private static void verifyPartialExecutionTimeout(int port, String semantics, MetadataTaskRegression provider, JdbcTemplate jdbc) throws Exception {
         jdbc.update("update core_datasource_table_semantic set business_description=null where datasource_id=11 and table_name='Orders'");
@@ -322,9 +333,29 @@ public final class TaskProgressRegression {
                 || execution.at("/tokenUsage/modelRequests").asInt(-1) != 0)
             throw new AssertionError("an all-skipped task must be auditable with zero model sends: " + execution);
 
-        // Restore a legacy pre-dispatch cancellation with no execution or retained result.
         long finished = System.currentTimeMillis() - 10_000;
-        jdbc.update("delete from core_ai_audit_execution where id=?", execution.path("executionId").asText());
+        String executionId = execution.path("executionId").asText();
+        jdbc.update("delete from core_ai_audit_execution where id=?", executionId);
+        cleanRetention.run();
+        if (!executionId.equals(auditResult(port, taskId, "COMPLETED").path("executionId").asText()))
+            throw new AssertionError("a newly accepted success must be recovered under its frozen ID");
+
+        jdbc.update("delete from core_ai_audit_execution where id=?", executionId);
+        jdbc.update("update core_ai_task_attempt set execution_id=null,audit_retention_days=null where task_id=?", Long.valueOf(taskId));
+        cleanRetention.run();
+        if (!request(port, "/ai/audit/lookup?number=" + taskId, "GET", null).isEmpty())
+            throw new AssertionError("an older successful attempt without audit evidence must stay absent");
+
+        String partial = TaskNode.JSON.writeValueAsString(Map.of("type", "BUSINESS_SUMMARY", "text",
+                "{\"written\":0,\"skipped\":1,\"failed\":1,\"errorCode\":\"invalid\"}"));
+        jdbc.update("update core_ai_task_attempt set result_json=? where task_id=?", partial, Long.valueOf(taskId));
+        cleanRetention.run();
+        var repaired = auditResult(port, taskId, "PARTIAL");
+        if (!"invalid".equals(repaired.path("failureCode").asText()) || !repaired.path("taskDiagnostics").isNull())
+            throw new AssertionError("a retained business summary must recover a historical partial failure without inventing details");
+
+        // Restore a legacy pre-dispatch cancellation with no execution or retained result.
+        jdbc.update("delete from core_ai_audit_execution where id=?", repaired.path("executionId").asText());
         jdbc.update("update core_ai_task set input_json='{}',context_json='{}',owner_json='{}' where id=?", Long.valueOf(taskId));
         jdbc.update("update core_ai_task_attempt set execution_id=null,status='CANCELLED',error_code='cancelled',"
                         + "started_at=null,finished_at=?,delivery_expires_at=?,delivery_purged_at=?,result_json=null,"

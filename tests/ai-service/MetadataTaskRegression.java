@@ -49,12 +49,17 @@ public final class MetadataTaskRegression {
     private final AtomicReference<Runnable> beforeCustomers = new AtomicReference<>();
     private volatile Set<String> invalidSemanticTables = Set.of();
     private volatile Map<String, Integer> tableHttpErrors = Map.of();
+    private CountDownLatch timeoutBodies = new CountDownLatch(0);
     private volatile CountDownLatch customerResponseGate;
     private volatile boolean rejectStreaming;
 
     public void beforeCustomers(Runnable operation) { beforeCustomers.set(operation); }
     public void invalidSemantics(Set<String> tables) { invalidSemanticTables = tables; }
-    public void tableHttpErrors(Map<String, Integer> errors) { tableHttpErrors = Map.copyOf(errors); }
+    public void tableHttpErrors(Map<String, Integer> errors) {
+        timeoutBodies.countDown();
+        timeoutBodies = new CountDownLatch(errors.isEmpty() ? 0 : 1);
+        tableHttpErrors = Map.copyOf(errors);
+    }
     public void holdCustomerResponse(CountDownLatch gate) { customerResponseGate = gate; }
     public int requestCount() { return requests.size(); }
     public void rejectStreaming(boolean reject) { rejectStreaming = reject; }
@@ -178,8 +183,17 @@ public final class MetadataTaskRegression {
             var bodyBytes = JSON.writeValueAsBytes(Map.of("error", Map.of("code", httpError == 408 ? "private-unrecognized-code" : "gateway_timeout",
                     "message", "private diagnostic body test marker")));
             exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.sendResponseHeaders(httpError, bodyBytes.length);
+            var release = timeoutBodies;
+            // Return the observed status and JSON, but withhold the final HTTP chunk until the
+            // client has finished the task and verified both per-table diagnostics.
+            exchange.sendResponseHeaders(httpError, 0);
             exchange.getResponseBody().write(bodyBytes);
+            exchange.getResponseBody().flush();
+            try {
+                if (!release.await(30, TimeUnit.SECONDS)) throw new AssertionError("timeout response awaited its own EOF");
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            }
             return;
         }
         if (data.isObject() && invalidSemanticTables.contains(data.path("metadata").path("name").asText())) {

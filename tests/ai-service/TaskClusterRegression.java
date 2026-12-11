@@ -453,6 +453,13 @@ public final class TaskClusterRegression {
         settings.put("expectedVersion", settings.path("rowVersion").asLong());
         settings.putObject("retention").put("auditDays", 90).put("deliveryDays", 7);
         call(accepting, "/ai/settings", "POST", settings.toString());
+        // Older in-flight batch snapshots also copied the last failed item's diagnostics to the top level.
+        var item = Map.of("item", "Orders", "stage", "MODEL", "errorCode", "provider_gateway_timeout",
+                "httpStatus", 504, "providerCode", "gateway_timeout");
+        var checkpoint = Map.of("stage", "MODEL", "httpStatus", 504, "providerCode", "gateway_timeout",
+                "failedItems", List.of(item), "partialResult", true);
+        jdbc.update("update core_ai_task_attempt set audit_diagnostics=? where execution_id=?",
+                TaskNode.JSON.writeValueAsString(checkpoint), execution);
         worker.destroyForcibly().waitFor();
         var recoveryWorker = node("audit-recovery", true);
         int recovered = port("audit-recovery");
@@ -463,6 +470,11 @@ public final class TaskClusterRegression {
         var interruptedSummary = call(recovered, auditPath + "/summary", "GET", "");
         check("interrupted".equals(interruptedSummary.path("failureCode").asText()) && "INTERRUPTED".equals(interruptedSummary.path("status").asText()),
                 "the audit summary reports the authoritative worker-loss reason");
+        var diagnostics = interruptedSummary.path("taskDiagnostics");
+        check(!diagnostics.hasNonNull("stage") && !diagnostics.hasNonNull("httpStatus") && !diagnostics.hasNonNull("providerCode")
+                        && diagnostics.path("failedItems").equals(TaskNode.JSON.valueToTree(List.of(item)))
+                        && diagnostics.path("partialResult").asBoolean(),
+                "worker loss preserves earlier failed items without attributing their HTTP response to the interruption");
         check("INTERRUPTED".equals(evidence.path("status").asText()) && evidence.path("incomplete").asBoolean(),
                 "another node must finalize audit after its execution owner is killed");
         check(evidence.path("finishedAt").asLong() == interrupted.path("finishedAt").asLong()

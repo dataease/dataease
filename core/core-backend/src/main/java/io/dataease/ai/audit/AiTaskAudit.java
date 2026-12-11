@@ -55,6 +55,7 @@ public final class AiTaskAudit {
             if (row.getRetentionExpiresAt() != null && row.getRetentionExpiresAt() <= now) return;
         }
         boolean newRow = row == null;
+        boolean legacyAttempt = attempt.getAuditRetentionDays() == null;
         Integer frozen = newRow ? null : row.getRetentionDays();
         if (frozen == null) frozen = attempt.getAuditRetentionDays();
         // One day is the minimum configurable retention. A legacy attempt cannot prove a longer policy.
@@ -63,12 +64,21 @@ public final class AiTaskAudit {
         Long finished = attempt.getFinishedAt();
         if (finished != null && newRow && finished <= now - TimeUnit.DAYS.toMillis(days)) return;
         if (newRow) {
-            // A conflicting original association must never be replaced by a second execution.
-            if (!em.createQuery("select e.id from CoreAiAuditExecution e where e.attemptId=:attempt", String.class)
+            // Only legacy IDs can disagree with a separately recorded execution. A missing ID was checked above.
+            if (legacyAttempt && attempt.getExecutionId() != null
+                    && !em.createQuery("select e.id from CoreAiAuditExecution e where e.attemptId=:attempt", String.class)
                     .setParameter("attempt", Long.toString(attemptId)).setMaxResults(1).getResultList().isEmpty()) return;
             row = newExecution(executionId, task, attempt, owner);
-            em.persist(row);
         }
+        String status = attempt.getStatus();
+        var legacy = legacyAttempt && finished != null ? legacySummary(row, attempt) : null;
+        var diagnostics = finished == null ? null : read(attempt.getAuditDiagnostics(), TaskDiagnostics.class);
+        if (finished != null) {
+            if (!Set.of("COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED").contains(status)) return;
+            if (partial(status, attempt, diagnostics, legacy, row.getStatus())) status = "PARTIAL";
+            if (newRow && legacyAttempt && "COMPLETED".equals(status)) return;
+        }
+        if (newRow) em.persist(row);
         if (attempt.getExecutionId() == null) attempt.setExecutionId(executionId);
         row.setRetentionDays(days);
         row.setStartedAt(attempt.getCreatedAt());
@@ -84,27 +94,24 @@ public final class AiTaskAudit {
             if (row.getFinishedAt() == null) row.setStatus(attempt.getStatus());
             return;
         }
-        String status = attempt.getStatus();
-        if (!Set.of("COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED").contains(status)) return;
         String code = attempt.getErrorCode();
-        var legacy = attempt.getAuditRetentionDays() == null ? legacySummary(row, attempt) : null;
         if (code == null && legacy != null) code = legacy.path("errorCode").textValue();
         if (code != null && code.matches("[a-z][a-z0-9_]{0,63}")) row.setFailureCode(code);
-        var diagnostics = read(attempt.getAuditDiagnostics(), TaskDiagnostics.class);
         if (diagnostics != null) row.setTaskDiagnostics(attempt.getAuditDiagnostics());
-        if (partial(status, attempt, diagnostics, legacy, row.getStatus())) status = "PARTIAL";
+        boolean terminalChanged = !finished.equals(row.getFinishedAt()) || !status.equals(row.getStatus());
         row.setStatus(status);
         if (row.getRetentionExpiresAt() == null) row.setRetentionExpiresAt(finished + TimeUnit.DAYS.toMillis(days));
         row.setFinishedAt(finished);
-        if (!"COMPLETED".equals(status) || recovery && newRow) row.setIncomplete(true);
+        if (!"COMPLETED".equals(status) || recovery && terminalChanged) row.setIncomplete(true);
         if (recovery || "INTERRUPTED".equals(status)) {
             row.setRecoveredAt(now);
             if (row.getLastSequence() != null && row.getLastSequence() == 0 && attempt.getStartedAt() != null
                     && (attempt.getModelId() != null || newRow && attempt.getAuditRetentionDays() == null)) {
                 // With no capture after owner loss the number of actual sends is unknown.
                 row.setGapCount(Math.max(row.getGapCount() == null ? 0L : row.getGapCount(), 1L));
+                row.setIncomplete(true);
             }
-            closeOpenSteps(executionId, finished);
+            if (closeOpenSteps(executionId, finished) > 0) row.setIncomplete(true);
         }
     }
 
@@ -155,8 +162,8 @@ public final class AiTaskAudit {
         return body;
     }
 
-    private void closeOpenSteps(String executionId, long finished) {
-        em.createQuery("update CoreAiAuditEntry e set e.status='INTERRUPTED',e.finishedAt=:finished,e.incomplete=true,e.errorCode='interrupted' "
+    public int closeOpenSteps(String executionId, long finished) {
+        return em.createQuery("update CoreAiAuditEntry e set e.status='INTERRUPTED',e.finishedAt=:finished,e.incomplete=true,e.errorCode='interrupted' "
                         + "where e.executionId=:execution and e.finishedAt is null")
                 .setParameter("finished", finished).setParameter("execution", executionId).executeUpdate();
     }

@@ -92,10 +92,7 @@ public class AiTransport {
                                     AiAuditManage.ModelCapture capture, AiModelUsage.Request request) {
         return execute(connection, settings, deadline, recheck, (client, ignored, clock) -> {
             OpenAiApi api = OpenAiApi.builder().baseUrl(connection.url()).apiKey(connection.key())
-                    .completionsPath(outbound.completionPath(connection.url())).restClientBuilder(client).responseErrorHandler(new org.springframework.web.client.DefaultResponseErrorHandler() {
-                        @Override public boolean hasError(ClientHttpResponse response) throws IOException { return response.getStatusCode().value() >= 300; }
-                        @Override public void handleError(URI uri, HttpMethod method, ClientHttpResponse response) throws IOException { throw providerError(response); }
-                    }).build();
+                    .completionsPath(outbound.completionPath(connection.url())).restClientBuilder(client).build();
             ChatResponse response = OpenAiChatModel.builder().openAiApi(api).retryTemplate(RetryTemplate.builder().maxAttempts(1).build())
                     .toolExecutionEligibilityPredicate((options, output) -> false).build().call(prompt);
             if (response == null || response.getResults().isEmpty()) throw AiErrors.error("response_invalid");
@@ -139,10 +136,10 @@ public class AiTransport {
             });
         } catch (RejectedExecutionException e) { throw AiErrors.error("concurrency"); }
         try { return future.get(remaining, TimeUnit.MILLISECONDS); }
-        catch (TimeoutException e) { cancellation.cancel(); future.cancel(true); throw AiErrors.error(timeout); }
+        catch (TimeoutException e) { cancellation.cancel(); future.cancel(true); throw cancellation.timeout(timeout); }
         catch (InterruptedException e) { cancellation.cancel(); future.cancel(true); Thread.currentThread().interrupt(); throw AiErrors.error("cancelled"); }
         catch (ExecutionException e) {
-            if (cancellation.cancelled() || System.currentTimeMillis() >= deadline) throw AiErrors.error(timeout);
+            if (cancellation.cancelled() || System.currentTimeMillis() >= deadline) throw cancellation.timeout(timeout);
             if (e.getCause() instanceof io.dataease.exception.DEException known) throw known;
             org.slf4j.LoggerFactory.getLogger(AiTransport.class).warn("AI transport failure category: {}", e.getCause().getClass().getName());
             if (e.getCause() instanceof NoClassDefFoundError missing && missing.getMessage() != null && missing.getMessage().matches("[A-Za-z0-9_/$.-]+")) {
@@ -156,6 +153,7 @@ public class AiTransport {
     private <T> T perform(Connection c, CoreAiSetting s, long deadline, Runnable recheck,
                           RequestCancellation cancellation, Work<T> work, AiAuditManage.ModelCapture audit,
                           AiModelUsage.Request usage) {
+        cancellation.providerTimeout = null; // A technical retry owns a new HTTP exchange.
         recheck.run();
         outbound.normalize(c.url());
         long budget = deadline - System.currentTimeMillis();
@@ -181,9 +179,7 @@ public class AiTransport {
         final io.dataease.ai.audit.AiAuditManage.Exchange[] capture = new io.dataease.ai.audit.AiAuditManage.Exchange[1];
         boolean succeeded = false; String error = null;
         try {
-            RestClient.Builder builder = RestClient.builder().requestFactory(factory)
-                    .defaultStatusHandler(status -> status.value() >= 300, (request, response) -> { throw providerError(response); })
-                    .requestInterceptor((request, bytes, execution) -> {
+            RestClient.Builder builder = RestClient.builder().requestFactory(factory).requestInterceptor((request, bytes, execution) -> {
                 if (bytes.length > 4 * 1024 * 1024) throw AiErrors.error("input_limit");
                 Runnable dispatch = () -> {
                     if (System.currentTimeMillis() >= deadline) throw AiErrors.error("timeout");
@@ -198,8 +194,19 @@ public class AiTransport {
                     else capture[0] = audit.begin(new String(bytes, java.nio.charset.StandardCharsets.UTF_8), c.key(), dispatch);
                 };
                 var response = bounded(execution.execute(request, bytes), deadline, capture[0]);
-                if (capture[0] == null) return response;
-                return captured(response, capture[0]);
+                var observed = capture[0] == null ? response : captured(response, capture[0]);
+                int status = observed.getStatusCode().value();
+                if (status < 300) return observed;
+                try (observed) {
+                    boolean upstreamTimeout = status == 408 || status == 504;
+                    if (upstreamTimeout) {
+                        cancellation.providerTimeout = providerError(status, observed.getHeaders(), null);
+                        clock.responseEnded();
+                    }
+                    var failure = providerError(status, observed.getHeaders(), errorBody(observed));
+                    if (upstreamTimeout) cancellation.providerTimeout = failure;
+                    throw failure;
+                }
             });
             T result = work.run(builder, usage, clock);
             clock.receivedResult();
@@ -209,7 +216,7 @@ public class AiTransport {
             succeeded = true; return result;
         } catch (RuntimeException failure) {
             String expired = clock.expired();
-            if (expired != null) { error = expired; throw AiErrors.error(expired); }
+            if (expired != null) failure = cancellation.timeout(expired);
             error = failure instanceof AiErrors.Failure ? AiErrors.taskCode(failure) : connectionFailure(failure); throw failure;
         } finally {
             clock.close();
@@ -258,7 +265,6 @@ public class AiTransport {
                             return builder.baseUrl(c.url()).defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + c.key()).build()
                                     .post().uri(outbound.completionPath(c.url())).contentType(MediaType.APPLICATION_JSON).body(payload)
                                     .exchange((request, response) -> {
-                                        if (response.getStatusCode().value() >= 300) throw providerError(response);
                                         MediaType type = response.getHeaders().getContentType();
                                         if (type == null || !MediaType.TEXT_EVENT_STREAM.isCompatibleWith(type)) throw AiErrors.error("unsupported");
                                         readEvents(response.getBody(), options.getMaxTokens() != null ? options.getMaxTokens() : options.getMaxCompletionTokens() != null ? options.getMaxCompletionTokens() : 0, guard, text -> { delivered.set(true); delta.accept(text); }, budget, usage, clock);
@@ -302,7 +308,6 @@ public class AiTransport {
                             return builder.baseUrl(connection.url()).defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + connection.key()).build()
                                 .post().uri(outbound.completionPath(connection.url())).contentType(MediaType.APPLICATION_JSON).body(payload)
                                 .exchange((request, response) -> {
-                                    if (response.getStatusCode().value() >= 300) throw providerError(response);
                                     var type = response.getHeaders().getContentType();
                                     if (type == null || !MediaType.TEXT_EVENT_STREAM.isCompatibleWith(type)) throw AiErrors.error("unsupported");
                                     return readToolEvents(response.getBody(), allocation, budget, guard, text -> { delivered.set(true); delta.accept(text); }, usage, clock);
@@ -339,7 +344,7 @@ public class AiTransport {
             if (event.isBlank()) continue;
             if ("[DONE]".equals(event)) {
                 if ("stop".equals(finish) && pending.isEmpty() && !text.toString().isBlank()) {
-                    clock.streamEnded();
+                    clock.responseEnded();
                     return new AiToolProtocol.Step(text.toString(), List.of());
                 }
                 if ("tool_calls".equals(finish) && !pending.isEmpty()) {
@@ -351,7 +356,7 @@ public class AiTransport {
                         if (!ids.add(call.id())) throw AiErrors.error("duplicate_tool_call");
                         calls.add(call);
                     }
-                    clock.streamEnded();
+                    clock.responseEnded();
                     return new AiToolProtocol.Step(text.toString(), calls);
                 }
                 throw AiErrors.error("response_invalid");
@@ -450,7 +455,8 @@ public class AiTransport {
     }
     public Stream stream() { return new Stream(false); }
     private RuntimeException safeFailure(Throwable failure, long deadline) {
-        if (failure instanceof AiErrors.Failure known && "model_idle_timeout".equals(known.safeCode())) return known;
+        if (failure instanceof AiErrors.Failure known && ("model_idle_timeout".equals(known.safeCode())
+                || Integer.valueOf(408).equals(known.httpStatus()) || Integer.valueOf(504).equals(known.httpStatus()))) return known;
         if (System.currentTimeMillis() >= deadline) return AiErrors.error("execution_timeout");
         if (failure instanceof io.dataease.exception.DEException known) return known;
         return AiErrors.error(connectionFailure(failure));
@@ -516,7 +522,7 @@ public class AiTransport {
             if (event.isBlank()) continue;
             if ("[DONE]".equals(event)) {
                 if (!finished || !text) throw AiErrors.error("response_invalid");
-                clock.streamEnded();
+                clock.responseEnded();
                 return;
             }
             com.fasterxml.jackson.databind.JsonNode root;
@@ -590,10 +596,10 @@ public class AiTransport {
             check();
             idleDeadline = Long.MAX_VALUE;
         }
-        synchronized void streamEnded() {
+        synchronized void responseEnded() {
             receivedResult();
-            // A valid protocol end does not require the peer to close its HTTP body. Give the
-            // normal close a short opportunity to reuse the socket, then abort a blocked drain.
+            // The result is known. Allow a short diagnostic body read or reusable close,
+            // then abort a peer that keeps its HTTP body open.
             drain = deadlines.schedule(() -> {
                 synchronized (this) { if (!closed && request != null) request.cancel(); }
             }, 100, TimeUnit.MILLISECONDS);
@@ -625,6 +631,11 @@ public class AiTransport {
     private static final class RequestCancellation {
         private HttpUriRequestBase request;
         private boolean cancelled;
+        private volatile RuntimeException providerTimeout;
+        RuntimeException timeout(String localCode) {
+            var observed = providerTimeout;
+            return observed == null ? AiErrors.error(localCode) : observed;
+        }
         synchronized void attach(HttpUriRequestBase request) {
             this.request = request;
             if (cancelled) request.cancel();
@@ -652,8 +663,23 @@ public class AiTransport {
             "insufficient_quota", "billing_hard_limit_reached", "billing_not_active", "rate_limit_exceeded",
             "unsupported_parameter", "model_not_found", "context_length_exceeded", "invalid_request_error",
             "server_error", "request_timeout", "gateway_timeout");
-    private static RuntimeException providerError(ClientHttpResponse response) throws IOException {
-        int status = response.getStatusCode().value();
+    private JsonNode errorBody(ClientHttpResponse response) {
+        // Keep bytes received before a slow or truncated response was closed.
+        byte[] body = new byte[65537];
+        int size = 0;
+        try {
+            var input = response.getBody();
+            while (size < body.length) {
+                int read = input.read(body, size, body.length - size);
+                if (read < 0) break;
+                size += read;
+            }
+        } catch (IOException ignored) { /* A complete JSON object may already have arrived. */ }
+        if (size == 0 || size == body.length) return null;
+        try { return json.readTree(body, 0, size); }
+        catch (IOException incomplete) { return null; }
+    }
+    private static RuntimeException providerError(int status, HttpHeaders headers, JsonNode root) {
         String code = switch (status) {
             case 401, 403 -> "provider_authentication";
             case 402 -> "provider_balance";
@@ -663,23 +689,17 @@ public class AiTransport {
             default -> "upstream_failed";
         };
         String providerCode = null;
-        try {
-            byte[] body = response.getBody().readNBytes(65537);
-            if (body.length <= 65536) {
-                var root = new ObjectMapper().readTree(body);
-                if (root != null) {
-                    var error = root.path("error");
-                    String reported = error.path("code").asText();
-                    if (SAFE_PROVIDER_CODES.contains(reported)) providerCode = reported;
-                    if (status == 429 && Set.of("insufficient_quota", "billing_hard_limit_reached", "billing_not_active").contains(reported))
-                        code = "provider_balance";
-                    if ((status == 400 || status == 422 || status == 429) && "unsupported_parameter".equals(reported)
-                            && "max_tokens".equals(error.path("param").asText())) code = "max_tokens_unsupported";
-                }
-            }
-        } catch (IOException ignored) { /* The observed HTTP status is still authoritative. */ }
+        if (root != null) {
+            var error = root.path("error");
+            String reported = error.path("code").asText();
+            if (SAFE_PROVIDER_CODES.contains(reported)) providerCode = reported;
+            if (status == 429 && Set.of("insufficient_quota", "billing_hard_limit_reached", "billing_not_active").contains(reported))
+                code = "provider_balance";
+            if ((status == 400 || status == 422 || status == 429) && "unsupported_parameter".equals(reported)
+                    && "max_tokens".equals(error.path("param").asText())) code = "max_tokens_unsupported";
+        }
         long retryAfter = 0;
-        String wait = response.getHeaders().getFirst("Retry-After");
+        String wait = headers.getFirst("Retry-After");
         if (wait != null) try {
             retryAfter = wait.matches("[0-9]{1,8}") ? Long.parseLong(wait) * 1000L
                     : Math.max(0, java.time.ZonedDateTime.parse(wait, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - System.currentTimeMillis());

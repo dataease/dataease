@@ -438,6 +438,16 @@ public class AiTaskManage implements AiToolConversationFeature {
         } else if (diagnostics == null && code != null) {
             if (run != null) diagnostics = diagnostics(run, null);
             else if (attempt.getStartedAt() == null) diagnostics = new TaskDiagnostics("QUEUE", null, null, List.of(), false);
+            else if (attempt.getAuditDiagnostics() != null) {
+                // Another node can confirm committed item failures, but cannot observe the owner's terminal stage.
+                try {
+                    var progress = json.readValue(attempt.getAuditDiagnostics(), TaskDiagnostics.class);
+                    if (progress != null) diagnostics = new TaskDiagnostics(null, null, null, progress.failedItems(), progress.partialResult());
+                } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+                    // A damaged progress snapshot must not block cancellation or worker-loss recovery.
+                }
+                attempt.setAuditDiagnostics(null);
+            }
         }
         if (diagnostics != null) attempt.setAuditDiagnostics(encode(diagnostics));
         attempt.setStatus(state); attempt.setErrorCode(code); attempt.setFinishedAt(now);
@@ -1013,9 +1023,7 @@ public class AiTaskManage implements AiToolConversationFeature {
                             work.context().resourceId(), work.context().resourceName(), work.context().revision(),
                             work.input().editorId(), null)));
                     if (!run.failedItems.isEmpty()) {
-                        var last = run.failedItems.getLast();
-                        attempt.setAuditDiagnostics(encode(new TaskDiagnostics(last.stage(), last.httpStatus(),
-                                last.providerCode(), run.failedItems, hasBatchProgress(summary))));
+                        attempt.setAuditDiagnostics(encode(new TaskDiagnostics(null, null, null, run.failedItems, hasBatchProgress(summary))));
                     }
                     return summary;
                 });

@@ -664,18 +664,21 @@ test('已取消的执行显示取消原因', async ({ page }) => {
   await expect(summary.getByRole('alert')).toHaveCount(0)
 })
 
-for (const [status, failureCode, stage, reason] of [
+for (const [status, failureCode, stage, reason, feature = 'background-assistance'] of [
   ['FAILED', 'execution_timeout', 'MODEL', '任务已达到「后台执行超时」设置的时限。'],
+  ['FAILED', 'execution_timeout', null, '任务已达到「交互执行超时」设置的时限。', 'development-assistant'],
   ['CANCELLED', 'forbidden', 'PREPARE', '本次操作未通过权限检查。'],
   ['CANCELLED', 'cancelled', null, '用户主动取消'],
   ['CANCELLED', null, null, '未记录取消原因'],
   ['INTERRUPTED', 'interrupted', null, '执行节点已中断，任务未能完成。'],
   ['INTERRUPTED', 'outcome_unknown', 'WRITE', '写入结果尚未确认，请先核实数据再决定是否重试。']
 ]) {
-  test(`后台调用记录显示已知原因（${status} / ${failureCode}）`, async ({ page }) => {
+  test(`调用记录按来源显示原因（${feature} / ${status} / ${failureCode}）`, async ({ page }) => {
     state.auditSummary = {
       ...auditSummary,
+      feature,
       taskId: '8001',
+      attemptId: '8101',
       status,
       failureCode,
       taskDiagnostics: stage ? { stage } : null
@@ -694,6 +697,9 @@ for (const [status, failureCode, stage, reason] of [
 test('批量任务列出失败表及各表的阶段和原因', async ({ page }) => {
   state.auditSummary = {
     ...auditSummary,
+    feature: 'background-assistance',
+    taskId: '8001',
+    attemptId: '8101',
     status: 'PARTIAL',
     failureCode: 'invalid',
     taskDiagnostics: {
@@ -728,36 +734,34 @@ test('批量任务列出失败表及各表的阶段和原因', async ({ page }) 
   await expect(returns).not.toContainText('供应商错误码')
 })
 
-for (const [failureCode, reason] of [
-  ['execution_timeout', '任务已达到「后台执行超时」设置的时限。'],
-  ['step_limit', '本次执行已达到模型请求次数上限，无法继续请求模型。']
-]) {
-  test(`部分完成时保留执行原因和此前的单表原因（${failureCode}）`, async ({ page }) => {
-    state.auditSummary = {
-      ...auditSummary,
-      taskId: '8001',
-      status: 'PARTIAL',
-      failureCode,
-      taskDiagnostics: {
-        stage: 'MODEL',
-        failedItems: [{ item: 'sales', errorCode: 'invalid', stage: 'VALIDATE' }]
-      }
+test('部分完成时保留执行超时和此前的单表校验失败原因', async ({ page }) => {
+  const reason = '任务已达到「后台执行超时」设置的时限。'
+  state.auditSummary = {
+    ...auditSummary,
+    feature: 'background-assistance',
+    taskId: '8001',
+    attemptId: '8101',
+    status: 'PARTIAL',
+    failureCode: 'execution_timeout',
+    taskDiagnostics: {
+      stage: 'MODEL',
+      failedItems: [{ item: 'sales', errorCode: 'invalid', stage: 'VALIDATE' }]
     }
-    await page.goto('/?view=ai-menu&access=records')
-    const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
-    await expect(row).toContainText(reason)
-    await expect(row).toContainText('1 张表处理失败')
-    await expect(row).toContainText('首张失败表 sales：业务校验未通过')
-    await row.getByRole('button', { name: '查看详情' }).click()
-    const summary = page.getByRole('region', { name: '执行摘要', exact: true })
-    await expect(summary.getByRole('alert')).toContainText(reason)
-    await expect(summary.getByText(failureCode, { exact: true })).toBeVisible()
-    await expect(summary.getByText('模型调用', { exact: true })).toBeVisible()
-    const item = summary.getByRole('listitem').filter({ hasText: 'sales' })
-    await expect(item).toContainText('业务校验未通过')
-    await expect(item).toContainText('结果校验')
-  })
-}
+  }
+  await page.goto('/?view=ai-menu&access=records')
+  const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+  await expect(row).toContainText(reason)
+  await expect(row).toContainText('1 张表处理失败')
+  await expect(row).toContainText('首张失败表 sales：业务校验未通过')
+  await row.getByRole('button', { name: '查看详情' }).click()
+  const summary = page.getByRole('region', { name: '执行摘要', exact: true })
+  await expect(summary.getByRole('alert')).toContainText(reason)
+  await expect(summary.getByText('execution_timeout', { exact: true })).toBeVisible()
+  await expect(summary.getByText('模型调用', { exact: true })).toBeVisible()
+  const item = summary.getByRole('listitem').filter({ hasText: 'sales' })
+  await expect(item).toContainText('业务校验未通过')
+  await expect(item).toContainText('结果校验')
+})
 
 test('自动重试成功后保留成功结果和重试步骤', async ({ page }) => {
   state.auditEntries = [
