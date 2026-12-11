@@ -27,6 +27,7 @@ public final class JdbcDriverPolicy {
             Map.entry("oracle", "oracle.jdbc.driver.OracleDriver"),
             Map.entry("db2", "com.ibm.db2.jcc.DB2Driver"),
             Map.entry("gaussdb", "com.huawei.gaussdb.jdbc.Driver"),
+            Map.entry("gbase8c", "com.gbase8c.Driver"),
             Map.entry("pg", "org.postgresql.Driver"),
             Map.entry("kingbase", "com.kingbase8.Driver"),
             Map.entry("redshift", "com.amazon.redshift.jdbc42.Driver"),
