@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { Lexer } from 'marked'
 import { uuid } from 'vue-uuid'
 import AssistantConversationPanel from '@/components/assistant/AssistantConversationPanel.vue'
 import AssistantReference from '@/components/assistant/AssistantReference.vue'
@@ -801,22 +802,47 @@ const checkedSuggestion = async (
   }
   return checked
 }
-// Only a question followed by a final numbered list is an invitation to choose.
+// A final numbered list needs a question or an explicit invitation to choose.
 const clarification = (text: string) => {
   const lines = text.trimEnd().split(/\r?\n/)
   const choices: string[] = []
   let number = 0
-  while (lines.length) {
-    const match = /^\s*(\d+)[.)、]\s*(\S.*)$/.exec(lines[lines.length - 1])
+  let start = lines.length
+  while (start) {
+    const match = /^\s*(\d+)[.)、]\s*(\S.*)$/.exec(lines[start - 1])
     if (!match || (number && Number(match[1]) !== number - 1)) break
     choices.unshift(match[2].trimEnd())
     number = Number(match[1])
-    lines.pop()
+    start--
   }
-  const question = lines.join('\n').trimEnd()
-  if (number === 1 && choices.length >= 2 && /[?？؟]$/.test(question)) {
+  if (number !== 1 || choices.length < 2) return
+  const question = lines.slice(0, start).join('\n').trimEnd()
+  if (!/(?:[?？؟]|(?:请选择|請選擇|\bplease (?:choose|select))\s*[:：])$/i.test(question)) return
+  // Non-Markdown markers such as “1、” remain plain paragraphs. Leave code examples intact.
+  const end = Lexer.lex(text.trimEnd()).at(-1)
+  if (
+    end?.type === 'paragraph' ||
+    (end?.type === 'list' &&
+      end.ordered &&
+      lines.slice(start).join('\n').endsWith(end.raw.trimEnd()))
+  ) {
     return { question, choices }
   }
+}
+const finishAnswer = (turn: Turn, finalText: string) => {
+  if (turn.choices) return
+  // Older results can supply the final paragraph without TEXT events.
+  turn.answer ||= finalText || ''
+  // A proposal tool can finish the turn after the model's last paragraph.
+  const entry = turn.answer.trim()
+    ? undefined
+    : [...turn.process.entries].reverse().find(item => item.kind === 'text' && item.text.trim())
+  const beforeTool = entry?.kind === 'text' ? entry : undefined
+  const options = clarification(beforeTool?.text ?? turn.answer)
+  if (!options) return
+  if (beforeTool) beforeTool.text = options.question
+  else turn.answer = options.question
+  turn.choices = options.choices
 }
 const checkPageScope = (turn: Turn, page: AiConversationEvents) => {
   if (
@@ -869,13 +895,7 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
             : tr(formula.reason || 'unknown_failure')
       }
     }
-    // Older results can supply the final paragraph without TEXT events.
-    turn.answer ||= page.result.text
-    const options = page.result.type === 'EXPLANATION' && clarification(turn.answer)
-    if (options) {
-      turn.answer = options.question
-      turn.choices = options.choices
-    }
+    finishAnswer(turn, page.result.text)
   }
   if (page.status === 'CANCELLED') {
     turn.issue = {

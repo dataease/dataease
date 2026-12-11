@@ -220,11 +220,13 @@ async function backend(page, options = {}) {
           }],
         });
       completedResults.set(id, result);
-      const events = (state.tools ?? []).map((tool, index) => ({
-        sequence: index + 1,
-        type: "TOOL",
-        tool,
-      }));
+      const events =
+        state.events?.slice() ??
+        (state.tools ?? []).map((tool, index) => ({
+          sequence: index + 1,
+          type: "TOOL",
+          tool,
+        }));
       events.push({ sequence: events.length + 1, type: "COMPLETED" });
       return reply({
         ...run,
@@ -313,6 +315,67 @@ test("clarification keeps answer numbers after rejected admission and marks only
   await expect.poll(() => state.lastQuestion).toBe(typedChoice);
   expect(state.lastChoice).toBeUndefined();
   expect(state.starts).toBe(3);
+});
+test("a choice preceding a terminal proposal tool keeps the SQL and sends its original option", async ({
+  page,
+}) => {
+  const question = "如果统计口径不同，请选择：";
+  const option = "销售  金额";
+  const state = await backend(page, {
+    answer: "",
+    events: [
+      {
+        sequence: 1,
+        type: "TEXT",
+        text: question + "\n\n1. 订单数\n2. " + option + "\n3. 其他口径？",
+      },
+      {
+        sequence: 2,
+        type: "TOOL",
+        tool: {
+          callId: "1",
+          name: "propose_sql",
+          status: "SUCCEEDED",
+          parameters: {},
+        },
+      },
+    ],
+  });
+  await enter(page);
+  await expand(page);
+  await ask(page);
+  const articles = control(page, "panel").getByRole("article");
+  const first = articles.first();
+  await expect(first.getByText(question, { exact: true })).toBeVisible();
+  await expect(first.locator(".suggestion-code pre code")).toHaveText(proposal);
+  await expect(first.locator(".assistant-answer")).not.toContainText("订单数");
+  const choice = first.getByRole("button", { name: /^2\.\s*销售 金额$/ });
+  // Later prose supersedes the earlier question, even when a code sample ends like a list.
+  state.events.push({
+    sequence: 3,
+    type: "TEXT",
+    text: "```text\n示例？\n1. 数量\n2. 金额",
+  });
+  await choice.click();
+  const next = articles.nth(1);
+  await expect(next.locator(".suggestion-code pre code")).toHaveText(proposal);
+  await expect(next.locator(".assistant-answer pre code")).toContainText(
+    "2. 金额"
+  );
+  await expect(next.locator(".clarification-choices button")).toHaveCount(0);
+  await expect(choice).toBeDisabled();
+  expect(state.lastChoice).toEqual({
+    answerNumber: 1,
+    optionNumber: 2,
+    text: option,
+  });
+  expect(state.opens[1].sql).toBe(proposal);
+  state.events = [];
+  state.answer = "核对步骤如下：\n\n1. 读取订单\n2. 检查金额";
+  await ask(page, "说明核对步骤");
+  const steps = articles.nth(2);
+  await expect(steps.locator(".assistant-answer ol li")).toHaveCount(2);
+  await expect(steps.locator(".clarification-choices button")).toHaveCount(0);
 });
 test("Markdown examples and the authorized SQL proposal can each be copied once", async ({page, context}) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);

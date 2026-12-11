@@ -85,7 +85,9 @@ async function backend(page, options = {}) {
 test("a previewed formula changes only the drawer draft and keeps explicit field properties", async ({
   page,
 }) => {
-  const state = await backend(page);
+  const state = await backend(page, {
+    text: "已生成差额。下一步核对哪个字段？\n1. 订单编号\n2. 商品编号",
+  });
   await page.goto("/?dependency=1");
   await page.getByRole("button", { name: "新建计算字段", exact: true }).click();
   const drawer = page.locator(".calc-field-drawer");
@@ -97,6 +99,9 @@ test("a previewed formula changes only the drawer draft and keeps explicit field
   await drawer.locator("textarea").fill("逐行生成差额");
   await drawer.getByRole("button", { name: "发送", exact: true }).click();
   await expect(drawer.getByText("预览校验通过", { exact: true })).toBeVisible();
+  await expect(
+    drawer.getByRole("button", { name: /^2\.\s*商品编号$/ })
+  ).toBeEnabled();
   expect(state.opens[0].scene).toBe("dataset-calc-field");
   expect(
     state.opens[0].calcField.dataset.allFields.map((f) => f.name)
