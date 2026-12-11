@@ -49,6 +49,7 @@ import QrTab from './QrTab.vue'
 import request from '@/config/axios'
 import { useCache } from '@/hooks/web/useCache'
 import router from '@/router'
+import { loginReturnPath } from '@/utils/loginRedirect'
 import { platformLoginApi, platformTokenApi, loginCategoryApi } from '@/api/login'
 import type { MfaData } from '@/api/login'
 import { useUserStoreWithOut } from '@/store/modules/user'
@@ -142,7 +143,7 @@ const ssoLogin = category => {
 const switcherCategory = (param: Categoryparam) => {
   const { category, proxy } = param
   const curOrigin = window.location.origin
-  const curLocation = getCurLocation()
+  const curLocation = loginReturnPath(router.currentRoute.value)
   if (!category || category === 'simple' || category === 'ldap') {
     qrStatus.value = false
     emits('switchTab', category || 'simple')
@@ -172,14 +173,6 @@ const switcherCategory = (param: Categoryparam) => {
   window.location.href = nextPage
 }
 
-const getCurLocation = () => {
-  let queryRedirectPath = '/workbranch/index'
-  if (router.currentRoute.value.query.redirect) {
-    queryRedirectPath = router.currentRoute.value.query.redirect as string
-  }
-  return queryRedirectPath
-}
-
 const platformLogin = origin => {
   platformLoginApi(origin, userStore.getToken)
     .then(res => {
@@ -197,14 +190,14 @@ const platformLogin = origin => {
       userStore.setExp(res.data.exp)
       userStore.setTime(Date.now())
       if (origin === 10 || isLarkPlatform()) {
-        let locationHash = window.location.hash
-        if (locationHash?.startsWith('#/login?redirect=/')) {
-          locationHash = locationHash.replace('#/login?redirect=/', '#/')
-        }
+        const route = router.currentRoute.value
+        const locationHash =
+          route.path === '/login' && route.query.redirect
+            ? '#' + loginReturnPath(route)
+            : window.location.hash
         window.location.href = window.location.origin + window.location.pathname + locationHash
       } else {
-        const queryRedirectPath = getCurLocation()
-        router.push({ path: queryRedirectPath })
+        router.push(loginReturnPath(router.currentRoute.value))
       }
     })
     .catch((e: any) => {

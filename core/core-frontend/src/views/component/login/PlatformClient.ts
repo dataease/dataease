@@ -1,3 +1,5 @@
+import router from '@/router'
+import { loginReturnPath } from '@/utils/loginRedirect'
 import { loadScript } from '@/utils/RemoteJs'
 import { getQueryString } from '@/utils/utils'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
@@ -84,14 +86,7 @@ const dingtalkClientRequest = (id?: string) => {
       onSuccess: function (result) {
         const code = result.code
         const state = `fit2cloud-dingtalk-client`
-        let targetUrl = `?code=${code}&state=${state}`
-        /* if (location.hash?.startsWith('#/preview') || location.hash?.startsWith('#/login?redirect=/preview')) {
-          targetUrl += location.hash.replace('#/login?redirect=/preview', '#/preview')
-        } */
-        if (location.hash?.startsWith('#/login?redirect=')) {
-          targetUrl += location.hash.replace('#/login?redirect=', '#')
-        }
-        toUrl(targetUrl)
+        toUrl(`?code=${code}&state=${state}`)
       },
       onFail: function (err) {
         ElMessage.error(err)
@@ -120,11 +115,7 @@ const larkClientRequest = async () => {
       success: res => {
         const { code } = res
         const state = `fit2cloud-lark-client`
-        let targetUrl = `?code=${code}&state=${state}`
-        if (location.hash?.startsWith('#/login?redirect=')) {
-          targetUrl += location.hash.replace('#/login?redirect=', '#')
-        }
-        toUrl(targetUrl)
+        toUrl(`?code=${code}&state=${state}`)
       },
       fail: error => {
         const { errno, errString } = error
@@ -139,12 +130,7 @@ const larkClientRequest = async () => {
       success: res => {
         const { code } = res
         const state = `fit2cloud-lark-client`
-        // toUrl(`?code=${code}&state=${state}`)
-        let targetUrl = `?code=${code}&state=${state}`
-        if (location.hash?.startsWith('#/login?redirect=')) {
-          targetUrl += location.hash.replace('#/login?redirect=', '#')
-        }
-        toUrl(targetUrl)
+        toUrl(`?code=${code}&state=${state}`)
       },
       fail: error => {
         const { errno, errString } = error
@@ -177,12 +163,7 @@ const larksuiteClientRequest = async () => {
       success(res) {
         const code = res?.code || res
         const state = `fit2cloud-larksuite-client`
-        // toUrl(`?code=${code}&state=${state}`)
-        let targetUrl = `?code=${code}&state=${state}`
-        if (location.hash?.startsWith('#/login?redirect=')) {
-          targetUrl += location.hash.replace('#/login?redirect=', '#')
-        }
-        toUrl(targetUrl)
+        toUrl(`?code=${code}&state=${state}`)
       },
       fail(error) {
         const { errno, errString } = error
@@ -197,7 +178,9 @@ const queryAppid = (type: string) => {
   return request.get({ url })
 }
 
-const toUrl = (url) => {
+const toUrl = (url: string) => {
   const { origin, pathname } = window.location
-  window.location.href = origin + pathname + url
+  const route = router.currentRoute.value
+  const hash = route.path === '/login' && route.query.redirect ? '#' + loginReturnPath(route) : ''
+  window.location.href = origin + pathname + url + hash
 }

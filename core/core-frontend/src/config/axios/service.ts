@@ -47,6 +47,7 @@ type InternalAxiosRequestConfigWidthLoading<T> = T & {
 
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import router from '@/router'
+import { loginPath } from '@/utils/loginRedirect'
 import { type QueryRequest } from './queryScope'
 import {
   cancelMap,
@@ -305,7 +306,7 @@ const rejectBusinessResponse = (
       if (router.currentRoute.value.fullPath) {
         queryRedirectPath = router.currentRoute.value.fullPath as string
       }
-      router.push(`/login?redirect=${queryRedirectPath}`)
+      router.push(loginPath(queryRedirectPath))
     }
   } else if (response?.config?.url.startsWith('/xpackComponent/contentPlugin/')) {
     console.error(
@@ -461,7 +462,7 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
     if (router.currentRoute.value.fullPath) {
       queryRedirectPath = router.currentRoute.value.fullPath as string
     }
-    router.push(`/login?redirect=${queryRedirectPath}`)
+    router.push(loginPath(queryRedirectPath))
   }
   if (forbiddenFailure) {
     if (header.get('DE-FORBIDDEN-FLAG') === 'Resource not exist' || reason === 'NOT_FOUND') {

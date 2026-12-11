@@ -1,4 +1,5 @@
 import router from './router'
+import { loginPath } from '@/utils/loginRedirect'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import type { RouteRecordRaw } from 'vue-router_2'
@@ -8,7 +9,13 @@ import { usePermissionStoreWithOut, pathValid, getFirstAuthMenu } from '@/store/
 import { usePageLoading } from '@/hooks/web/usePageLoading'
 import { getRoleRouters } from '@/api/common'
 import { useCache } from '@/hooks/web/useCache'
-import { isMobile, checkPlatform, isLarkPlatform, isPlatformClient } from '@/utils/utils'
+import {
+  isMobile,
+  isInIframe,
+  checkPlatform,
+  isLarkPlatform,
+  isPlatformClient
+} from '@/utils/utils'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
 import { useEmbedded } from '@/store/modules/embedded'
@@ -33,7 +40,7 @@ const embeddedWindowWhiteList = [
   '/dataset-embedded-form'
 ]
 const embeddedRouteWhiteList = ['/dataset-embedded', '/dataset-form', '/dataset-embedded-form']
-router.beforeEach(async (to, from, next) => {
+router.beforeEach(async (to, _from, next) => {
   // 后台浏览器只持有当前任务的取数绑定，独立导出页无需初始化登录会话或菜单。
   if (to.name === 'spreadsheet-export' && typeof window.querySpreadsheetExportData === 'function') {
     next()
@@ -120,21 +127,6 @@ router.beforeEach(async (to, from, next) => {
     } else {
       permissionStore.setCurrentPath(to.path)
       if (permissionStore.getIsAddRouters) {
-        let str = ''
-        if (((from.query.redirect as string) || '?').split('?')[0] === to.path) {
-          str = ((window.location.hash as string) || '?').split('?').reverse()[0]
-          if (str.includes('redirect=')) {
-            str = ''
-          }
-        }
-        if (str) {
-          to.fullPath += '?' + str
-          to.query = str.split('&').reduce((pre, itx) => {
-            const [key, val] = itx.split('=')
-            pre[key] = val
-            return pre
-          }, {})
-        }
         if (!pathValid(to.path) && to.path !== '/404' && !to.path.startsWith('/de-link')) {
           const firstPath = getFirstAuthMenu()
           next({ path: firstPath || '/404' })
@@ -159,10 +151,6 @@ router.beforeEach(async (to, from, next) => {
         router.addRoute(route as unknown as RouteRecordRaw) // 动态添加可访问路由表
       })
 
-      const redirectPath = from.query.redirect || to.path
-      const redirect = decodeURIComponent(redirectPath as string)
-      const nextData = to.path === redirect ? { ...to, replace: true } : { path: redirect }
-
       permissionStore.setIsAddRouters(true)
       await interactiveStore.initInteractive(true)
 
@@ -175,10 +163,17 @@ router.beforeEach(async (to, from, next) => {
         next({ path: '/workbranch/index' })
         return
       }
-      next(nextData)
+      next({ path: to.path, query: to.query, hash: to.hash, replace: true })
     }
   } else {
     const embeddedStore = useEmbedded()
+    const editor = to.path === '/dashboard' || to.path === '/dvCanvas'
+    const embeddedEditor =
+      isInIframe() ||
+      appStore.getIsDataEaseBi ||
+      (window.opener &&
+        (window.name === 'de-new-resource-window' ||
+          new URLSearchParams(window.location.search).has('de-embedded-window-args')))
     if (
       embeddedStore.getToken &&
       appStore.getIsIframe &&
@@ -191,7 +186,7 @@ router.beforeEach(async (to, from, next) => {
       permissionStore.setCurrentPath(to.path)
       next()
     } else if (
-      (!platform && embeddedWindowWhiteList.includes(to.path)) ||
+      (!platform && embeddedWindowWhiteList.includes(to.path) && (!editor || embeddedEditor)) ||
       whiteList.includes(to.path) ||
       to.path.startsWith('/de-link/')
     ) {
@@ -199,7 +194,7 @@ router.beforeEach(async (to, from, next) => {
       permissionStore.setCurrentPath(to.path)
       next()
     } else {
-      next(`/login?redirect=${to.fullPath || to.path}`) // 否则全部重定向到登录页
+      next(loginPath(to.fullPath))
     }
   }
 })

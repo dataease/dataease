@@ -9,6 +9,7 @@
 import { ref, nextTick } from 'vue'
 import { userInfo } from '@/api/user'
 import router from '@/router'
+import { loginPath } from '@/utils/loginRedirect'
 import { useCache } from '@/hooks/web/useCache'
 const { wsCache } = useCache()
 const loading = ref(true)
@@ -84,7 +85,7 @@ const toLogin = () => {
   if (router.currentRoute.value.fullPath) {
     queryRedirectPath = router.currentRoute.value.fullPath as string
   }
-  router.push(`/login?redirect=${queryRedirectPath}`)
+  router.push(loginPath(queryRedirectPath))
 }
 
 init()
