@@ -135,7 +135,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             if ("search_physical_tables".equals(name)) {
                 String terms = tables.physicalTerms(arguments.get("terms"));
                 if (terms != null) {
-                    if (terms.isBlank()) return AiToolProtocol.result(DatasetSqlProposal.rejected("table_outside_task"));
+                    if (terms.isBlank()) return AiToolProtocol.result(Map.of("status", "CLARIFY_SEARCH_TERM"));
                     arguments = Map.of("terms", terms);
                 }
             }

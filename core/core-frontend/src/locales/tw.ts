@@ -217,6 +217,7 @@ export default {
     tool_running: '執行中',
     tool_succeeded: '成功',
     table_no_match: '目前的資料表目錄沒有相符項目',
+    search_needs_business_term: '需要具體的業務名稱才能查找資料表',
     table_unconfirmed: '尚未確認目標資料表',
     tool_failed: '失敗',
     tool_cancelled: '已取消',

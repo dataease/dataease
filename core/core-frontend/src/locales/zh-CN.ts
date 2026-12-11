@@ -216,6 +216,7 @@ export default {
     tool_running: '执行中',
     tool_succeeded: '成功',
     table_no_match: '当前表目录没有匹配项',
+    search_needs_business_term: '需要具体的业务名称才能找表',
     table_unconfirmed: '尚未确认目标表',
     tool_failed: '失败',
     tool_cancelled: '已取消',
