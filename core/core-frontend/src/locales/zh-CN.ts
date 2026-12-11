@@ -4480,7 +4480,7 @@ export default {
     show_time: '显示时间',
     show_week: '显示星期',
     link_info: '链接信息',
-    pic_upload_tips: '请上传图片...',
+    pic_upload_tips: '添加图片',
     pic_group: '图片组',
     pic_upload_tips2: '支持JPG、PNG、GIF、SVG',
     pic_group_upload_hint: '从素材库每次追加一张，本地可批量上传。',

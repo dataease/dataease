@@ -4463,7 +4463,7 @@ export default {
     show_time: '顯示時間',
     show_week: '顯示星期',
     link_info: '鏈接信息',
-    pic_upload_tips: '請上傳圖片...',
+    pic_upload_tips: '新增圖片',
     pic_group: '圖片組',
     pic_upload_tips2: '支持JPG、PNG、GIF、SVG',
     pic_group_upload_hint: '每次從素材庫新增一張，可從本機批次上傳。',
