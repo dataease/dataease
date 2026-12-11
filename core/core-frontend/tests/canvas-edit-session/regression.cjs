@@ -351,6 +351,41 @@ test('大屏底栏缩放重绘视图但不产生未保存的编辑', () => {
   assert.equal(context.canvasStyleData.value.tScale, 0.92)
   assert.equal(renders, 3)
 })
+for (const action of ['removeLinkageSenior', 'removeJumpSenior']) {
+  test(action + ' 在当前画布关系刷新后记录一次编辑', async () => {
+    const source = extract('src/views/chart/components/editor/editor-senior/Senior.vue', [
+      action,
+      'refreshLinkageAfterChange'
+    ])
+    const pending = deferred()
+    const updates = []
+    const c = {
+      dvInfo: { value: { id: 'screen' } },
+      chart: { value: { id: 'chart' } },
+      removeLinkage: () => pending.promise,
+      removeJumpSet: () => pending.promise,
+      getPanelAllLinkageInfo: async () => ({ data: {} }),
+      queryVisualizationJumpInfo: async () => ({ data: {} }),
+      useEmitt: () => ({ emitter: { emit: () => undefined } }),
+      dvMainStore: {
+        clearViewLinkage: () => undefined,
+        setNowPanelJumpInfo: () => updates.push('refresh'),
+        setNowPanelTrackInfo: () => updates.push('refresh')
+      },
+      snapshotStore: { recordSnapshotCache: () => updates.push('edit') }
+    }
+    const remove = vm.runInNewContext(transpile(source + '\n' + action), c)
+    const request = remove()
+    assert.deepEqual(updates, [])
+    pending.resolve()
+    await request
+    assert.deepEqual(updates, ['refresh', 'edit'])
+    const oldRequest = remove()
+    c.dvInfo.value = { id: 'different-screen' }
+    await oldRequest
+    assert.deepEqual(updates, ['refresh', 'edit'])
+  })
+}
 for (const [file, type, key] of [
   ['src/views/dashboard/index.vue', 'dashboard', 'resourceId'],
   ['src/views/data-visualization/indexV3.vue', 'dataV', 'dvId']
