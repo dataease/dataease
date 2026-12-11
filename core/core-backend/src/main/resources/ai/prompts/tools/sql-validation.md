@@ -6,7 +6,7 @@
 
 ## validate_sql.sql
 
-完整的候选 SQL。遇到 INVALID 时修正引用并再次校验。遇到 UNSUPPORTED 时告诉作者当前校验范围。
+传入用户要求静态校验的完整 SQL。遇到 INVALID 时修正引用并再次校验。遇到 UNSUPPORTED 时告诉作者当前校验范围。
 
 ## propose_sql
 

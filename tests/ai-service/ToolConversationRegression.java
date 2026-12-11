@@ -213,6 +213,15 @@ public final class ToolConversationRegression {
             try {
                 var body = JSON.readTree(exchange.getRequestBody()); sent.add(body);
                 authorizations.add(exchange.getRequestHeaders().getFirst("Authorization"));
+                if (mode.get().equals("sql-text-only")) {
+                    byte[] reply = JSON.writeValueAsBytes(Map.of("choices", List.of(Map.of("index", 0,
+                            "message", Map.of("role", "assistant", "content", "This draft has not been validated."),
+                            "finish_reason", "stop"))));
+                    exchange.getResponseHeaders().set("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(200, reply.length);
+                    exchange.getResponseBody().write(reply);
+                    return;
+                }
                 if (mode.get().startsWith("batch-budget-retry-") && sent.size() == (mode.get().equals("batch-budget-retry-candidate") ? 2 : 1)) {
                     exchange.sendResponseHeaders(503, -1);
                     exchange.close();
@@ -1221,10 +1230,21 @@ public final class ToolConversationRegression {
             }
             reads.clear();
             sent.clear();
-            mode.set("arguments-correction");
             var correctionSession = open(mvc);
+            mode.set("sql-text-only");
+            var sync = mvc.perform(post("/ai/conversations/" + correctionSession.path("sessionId").asText() + "/turns")
+                    .contentType(MediaType.APPLICATION_JSON).content(JSON.writeValueAsBytes(Map.of(
+                            "contextVersion", correctionSession.path("contextVersion").asText(), "text", "Validate this SQL"))))
+                    .andReturn().getResponse();
+            String syncInstructions = sent.getFirst().at("/messages/0/content").asText();
+            if (sync.getStatus() != 200 || !sent.getFirst().path("tools").isEmpty() || !reads.isEmpty()
+                    || !syncInstructions.contains("缺少所需工具时") || syncInstructions.contains("validate_sql"))
+                throw new AssertionError("A selected datasource on /turns must allow a text-only answer without claiming a tool verdict");
+            sent.clear();
+            mode.set("arguments-correction");
             var correctionResult = terminal(mvc, start(mvc, correctionSession, "Fix invalid tool arguments"));
             if (!correctionResult.path("status").asText().equals("COMPLETED") || sent.size() != 3
+                    || !sent.getFirst().path("tools").findValuesAsText("name").contains("validate_sql")
                     || !reads.equals(List.of("tables", "fields"))) throw new AssertionError("invalid registered arguments are corrected once without executing malformed input: " + correctionResult);
             var correctionMessages = sent.get(1).path("messages");
             var feedback = JSON.readTree(correctionMessages.get(correctionMessages.size() - 1).path("content").asText());

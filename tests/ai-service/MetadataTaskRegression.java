@@ -210,10 +210,12 @@ public final class MetadataTaskRegression {
             String system = msgs.get(0).path("content").asText();
             var data = JSON.readTree(msgs.get(1).path("content").asText());
             String resource = i > 2 ? "datasource-relations.md" : "datasource-semantics.md";
-            if (!system.equals(Files.readString(Path.of("core/core-backend/src/main/resources/ai/prompts", resource)).strip()))
+            String instructions = Files.readString(Path.of("core/core-backend/src/main/resources/ai/prompts", resource)).strip();
+            if (i > 2) instructions = instructions.formatted(100);
+            if (!system.equals(instructions))
                 throw new AssertionError("Model received instructions outside the task resource " + resource);
             if (i > 2) {
-                if (!system.contains("等值连接") || !system.contains("MANY_TO_ONE") || system.contains("table.description")
+                if (!system.contains("等值连接") || !system.contains("MANY_TO_ONE") || !system.contains("最多返回 100 条") || system.contains("table.description")
                         || system.contains("请用英文回答") || !data.isArray() || data.size() != TABLES.size())
                     throw new AssertionError("Expected dedicated Chinese equijoin instructions and the selected tables together");
                 for (int t = 0; t < TABLES.size(); t++)
