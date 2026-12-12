@@ -24,7 +24,7 @@
         >
           <el-table-column :label="t('v_query.query_condition')" prop="name" show-overflow-tooltip>
             <template v-slot:default="scope">
-              <span>{{ scope.row.name }}</span>
+              <span>{{ filterInfo.filterLabels?.[scope.row.id] || scope.row.name }}</span>
             </template>
           </el-table-column>
 
@@ -400,6 +400,8 @@ const dateFormat = (value, timeGranularity) => {
 }
 
 const open = () => {
+  // 每次从已确认的报告值开始编辑，取消或关闭抽屉不保留草稿。
+  filterInfo.value.defaultFilter = deepCopy(filterInfo.value.sourceDefaultFilter)
   defaultDrawerShow.value = true
 }
 
@@ -413,7 +415,7 @@ const resetCondition = index => {
     confirmButtonText: t('dataset.confirm'),
     cancelButtonText: t('dataset.cancel')
   }).then(() => {
-    filterInfo.value.defaultFilter.splice(index, 1, filterInfo.value.sourceFilter[index])
+    filterInfo.value.defaultFilter.splice(index, 1, deepCopy(filterInfo.value.sourceFilter[index]))
   })
 }
 
@@ -661,7 +663,8 @@ const validate = () => {
 const confirm = () => {
   const missing = missingRequiredFilters(
     filterInfo.value.sourceFilter,
-    filterInfo.value.defaultFilter
+    filterInfo.value.defaultFilter,
+    filterInfo.value.filterLabels
   )
   if (missing.length) {
     ElMessage.error(t('report.filter.empty_tips', [missing.join('、')]))
@@ -674,9 +677,8 @@ const confirm = () => {
     ElMessage.warning(msg)
     return
   }
-  // do confirm
+  filterInfo.value.sourceDefaultFilter = deepCopy(filterInfo.value.defaultFilter)
   defaultDrawerShow.value = false
-  //
   const reportFilter = []
   filterInfo.value.defaultFilter.forEach(filter => {
     reportFilter.push({
@@ -690,8 +692,6 @@ const confirm = () => {
 }
 
 const cancel = () => {
-  // do cancel
-  filterInfo.value.defaultFilter = deepCopy(filterInfo.value.sourceDefaultFilter)
   defaultDrawerShow.value = false
 }
 

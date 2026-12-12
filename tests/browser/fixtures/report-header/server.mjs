@@ -1,11 +1,13 @@
 import { createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 const root = fileURLToPath(new URL('.', import.meta.url))
 const frontend = path.resolve(root, '../../../../core/core-frontend')
 const require = createRequire(path.join(frontend, 'package.json'))
-const { createServer } = await import(require.resolve('vite'))
-const { default: vue } = await import(require.resolve('@vitejs/plugin-vue'))
+const { createServer } = await import(pathToFileURL(require.resolve('vite')))
+const { default: vue } = await import(
+  pathToFileURL(require.resolve('@vitejs/plugin-vue'))
+)
 const bridge = path.join(root, 'bridge.js')
 const server = await createServer({
   configFile: false,
@@ -17,16 +19,17 @@ const server = await createServer({
       name: 'report-header-boundaries',
       enforce: 'pre',
       resolveId(id, importer) {
-        if (id === '@/utils/CanvasInfoTransUtils')
-          return path.join(root, 'filters.js')
         if (
           importer?.endsWith('/BaseForm.vue') &&
-          ['/formUtil', '/api', '/ConditionDefaultSet.vue'].some((suffix) =>
-            id.endsWith(suffix)
-          )
+          ['./formUtil', '../api'].includes(id)
         )
           return bridge
-        if (id === '@/hooks/web/useI18n') return bridge
+        // Text defaults use the real popover and inputs, not the dataset or date widgets.
+        if (
+          importer?.endsWith('/ConditionDefaultConfiguration.vue') &&
+          id.endsWith('.vue')
+        )
+          return bridge
       },
       load(id) {
         if (id.endsWith('.svg'))
@@ -48,16 +51,9 @@ const server = await createServer({
   },
   resolve: {
     alias: [
-      {
-        find: '@/utils/CanvasInfoTransUtils',
-        replacement: path.join(root, 'filters.js'),
-      },
       ...[
         '@/api/visualization/dataVisualization',
         '@/components/rich-text/TinymceEditor.vue',
-      ].map((find) => ({ find, replacement: bridge })),
-
-      ...[
         '@/hooks/web/useI18n',
         '@/utils/utils',
         '@/components/icon-custom',
@@ -68,14 +64,14 @@ const server = await createServer({
         find: 'vue',
         replacement: path.join(
           frontend,
-          'node_modules/vue/dist/vue.esm-bundler.js'
+          'node_modules/vue/dist/vue.esm-bundler.js',
         ),
       },
       {
         find: '@element-plus/icons-vue',
         replacement: path.join(
           frontend,
-          'node_modules/@element-plus/icons-vue'
+          'node_modules/@element-plus/icons-vue',
         ),
       },
       {

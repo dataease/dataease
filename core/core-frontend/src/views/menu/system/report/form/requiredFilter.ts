@@ -57,11 +57,15 @@ export const hasRequiredFilterValue = (filter: ReportFilter): boolean => {
 }
 
 // Required flags come from the resource, values from the confirmed report override.
-export const missingRequiredFilters = (source: ReportFilter[], effective: ReportFilter[]) => {
+export const missingRequiredFilters = (
+  source: ReportFilter[],
+  effective: ReportFilter[],
+  filterLabels: Record<string, string> = {}
+) => {
   const values = new Map(effective.map(filter => [String(filter.id), filter]))
   return source
     .filter(
       filter => filter.required && !hasRequiredFilterValue(values.get(String(filter.id)) || filter)
     )
-    .map(filter => filter.name)
+    .map(filter => filterLabels[filter.id] || filter.name)
 }

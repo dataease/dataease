@@ -37,20 +37,28 @@ export default function defaultConditionTrans(canvasInfo) {
   const componentDataArray = JSON.parse(componentData)
   const allFilter = []
   const componentMap = {}
-  // 获取所有查询条件
-  const collect = items =>
+  // Tab 路径仅用于区分同名条件，不写入报告保存的 filterInfo。
+  const filterLabels: Record<string, string> = {}
+  const collect = (items: unknown, tabPath = '') => {
+    if (!Array.isArray(items)) return
     items.forEach(item => {
+      // 未配置的查询组件初始 propValue 为空字符串。
+      if (!Array.isArray(item?.propValue)) return
       if (item.component === 'VQuery') {
-        item.propValue?.forEach(filterItem => {
+        item.propValue.forEach(filterItem => {
+          allFilter.push(filterItem)
           componentMap[filterItem.id] = item
+          if (tabPath) filterLabels[filterItem.id] = `${tabPath} / ${filterItem.name}`
         })
-        Array.prototype.push.apply(allFilter, item.propValue)
       } else if (item.component === 'Group') {
-        collect(item.propValue || [])
+        collect(item.propValue, tabPath)
       } else if (item.component === 'DeTabs') {
-        item.propValue?.forEach(tab => collect(tab.componentData || []))
+        item.propValue.forEach(tab => {
+          collect(tab.componentData, [tabPath, tab.title].filter(Boolean).join(' / '))
+        })
       }
     })
+  }
   collect(componentDataArray)
 
   const allDefaultFilter = deepCopy(allFilter)
@@ -67,6 +75,7 @@ export default function defaultConditionTrans(canvasInfo) {
   }
 
   return {
+    filterLabels,
     sourceFilter: allFilter,
     defaultFilter: allDefaultFilter,
     sourceDefaultFilter: deepCopy(allDefaultFilter),

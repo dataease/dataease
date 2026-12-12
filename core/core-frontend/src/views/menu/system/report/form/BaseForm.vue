@@ -331,7 +331,7 @@ const conditionDefaultSetRef = ref(null)
 const props = defineProps({
   baseFormData: {
     type: Object,
-    default: () => {}
+    default: () => ({})
   },
   isEdit: {
     type: Boolean,
@@ -361,6 +361,7 @@ const state = reactive({
   viewOptions: [] as ViewItem[],
   viewMap: {},
   customFilter: {
+    filterLabels: {},
     sourceFilter: [],
     sourceDefaultFilter: [],
     defaultFilter: []
@@ -593,7 +594,7 @@ const getFormData = async () => {
   const effective = filters.sourceDefaultFilter.map(
     filter => overrides.get(String(filter.id)) || filter
   )
-  const missing = missingRequiredFilters(filters.sourceFilter, effective)
+  const missing = missingRequiredFilters(filters.sourceFilter, effective, filters.filterLabels)
   if (missing.length) {
     ElMessage.error(t('report.filter.empty_tips', [missing.join('、')]))
     return false
