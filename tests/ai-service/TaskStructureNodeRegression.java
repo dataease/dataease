@@ -124,12 +124,12 @@ public final class TaskStructureNodeRegression {
             if (!structure.tools().stream().map(AiToolProtocol.Definition::name).toList().equals(List.of("inspect_structure")))
                 throw new AssertionError("shared metadata tools must not automatically become available to structure scene");
             for (String name : List.of("list_tables", "get_table_fields", "validate_sql", "propose_sql"))
-                expectFailure("unsupported", () -> structure.execute(selectedContext, name, Map.of(), () -> { }, System.currentTimeMillis() + 5000));
-            expectFailure("unsupported", () -> sql.execute(sqlContext, "inspect_structure", Map.of()));
-            expectFailure("unsupported", () -> sql.execute(sql.resolve("", ""), "list_tables", Map.of()));
+                expectFailure("tool_configuration_invalid", () -> structure.execute(selectedContext, name, Map.of(), () -> { }, System.currentTimeMillis() + 5000));
+            expectFailure("tool_configuration_invalid", () -> sql.execute(sqlContext, "inspect_structure", Map.of()));
+            expectFailure("tool_datasource_required", () -> sql.execute(sql.resolve("", ""), "list_tables", Map.of()));
             fieldReads.clear();
-            expectFailure("unsupported", () -> metadata.inspectStructure().execute(selection, Map.of("table", "UNSELECTED"), () -> { }, System.currentTimeMillis() + 5000));
-            expectFailure("timeout", () -> metadata.getTableFields().execute(scope, Map.of("table", "AI_PROBE"), () -> { }, 0));
+            expectFailure("tool_configuration_invalid", () -> metadata.inspectStructure().execute(selection, Map.of("table", "UNSELECTED"), () -> { }, System.currentTimeMillis() + 5000));
+            expectFailure("execution_timeout", () -> metadata.getTableFields().execute(scope, Map.of("table", "AI_PROBE"), () -> { }, 0));
             expectFailure("cancelled", () -> metadata.getTableFields().execute(scope, Map.of("table", "AI_PROBE"), () -> { throw AiErrors.error("cancelled"); }, System.currentTimeMillis() + 5000));
             if (!fieldReads.isEmpty()) throw new AssertionError("refused tools performed metadata IO");
             // Canonical projection from the pre-extraction format must retain exactly the same fingerprint.
