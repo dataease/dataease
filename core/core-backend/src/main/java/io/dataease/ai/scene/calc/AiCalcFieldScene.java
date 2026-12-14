@@ -70,7 +70,7 @@ public class AiCalcFieldScene implements AiConversationScene {
                 || editor.systemVariableNames() != null) throw AiErrors.error("invalid");
         if (editor.resourceId() == null || editor.resourceId().isBlank()) throw AiErrors.error("calc_canvas_manual");
         if (editor.isCross() == null || !Objects.equals(editor.isCross(), input.dataset().getIsCross()))
-            throw AiErrors.error("unsupported");
+            throw AiErrors.unsupported("scope_mismatch");
         var resource = metadata.resolve(editor.resourceId());
         boolean isCross = editor.isCross();
         var execution = dialects.execution(resource.type(), isCross);

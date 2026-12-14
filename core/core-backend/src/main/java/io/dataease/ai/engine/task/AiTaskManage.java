@@ -121,7 +121,7 @@ public class AiTaskManage implements AiToolConversationFeature {
         this.scenes = scenes.stream().collect(Collectors.toUnmodifiableMap(AiConversationScene::code, scene -> scene));
     }
     public Task submit(Submit request) {
-        if (request != null && request.scene() != null && scenes.get(request.scene()) instanceof AiBusinessTaskScene) throw AiErrors.error("unsupported");
+        if (request != null && request.scene() != null && scenes.get(request.scene()) instanceof AiBusinessTaskScene) throw AiErrors.unsupported("operation_unavailable");
         return submit(request, identity());
     }
 
@@ -153,7 +153,7 @@ public class AiTaskManage implements AiToolConversationFeature {
 
     private AiBusinessTaskScene businessScene(String code) {
         if (scene(code) instanceof AiBusinessTaskScene business) return business;
-        throw AiErrors.error("unsupported");
+        throw AiErrors.unsupported("operation_unavailable");
     }
 
     private BusinessStatus businessStatus(AiBusinessTaskScene scene, String resourceId, String taskId,
@@ -189,7 +189,7 @@ public class AiTaskManage implements AiToolConversationFeature {
                 || request.sql() != null && request.sql().length() > 30000
                 || request.resourceId() != null && !request.resourceId().matches("[0-9]{1,20}|")) throw AiErrors.error("invalid");
         var scene = scene(request.scene());
-        if (!scene.capability().equals(request.capability())) throw AiErrors.error("unsupported");
+        if (!scene.capability().equals(request.capability())) throw AiErrors.unsupported("operation_unavailable");
         String binding = AiAccess.binding(owner), submission = hash(binding + ":" + request.submissionKey());
         // Keep the exact V1 seven-field normalization for already persisted idempotency fingerprints.
         String legacy = encode(new LegacyInput(null, request.capability(), request.scene(), request.resourceId(), request.editorId(), request.sql(), request.text()));
@@ -246,7 +246,7 @@ public class AiTaskManage implements AiToolConversationFeature {
     public List<String> tables(String resourceId) {
         var owner = identity();
         var scene = scene("structure-mutex");
-        if (!(scene instanceof AiStructureMutexScene structure)) throw AiErrors.error("unsupported");
+        if (!(scene instanceof AiStructureMutexScene structure)) throw AiErrors.unsupported("operation_unavailable");
         return authorized(owner, () -> structure.tables(resourceId));
     }
     private List<String> resourceKeys(AiConversationScene scene, AiConversationScene.Context context) {
@@ -536,7 +536,7 @@ public class AiTaskManage implements AiToolConversationFeature {
     }
     public Task retry(Long id, Retry request) {
         var task = owned(id); var owner = identity();
-        if (scene(input(task).scene()) instanceof AiBusinessTaskScene) throw AiErrors.error("unsupported");
+        if (scene(input(task).scene()) instanceof AiBusinessTaskScene) throw AiErrors.unsupported("retry_unavailable");
         checkedView(task, owner);
         if (request == null || !key(request.retryKey()) || request.expectedAttemptId() == null) throw AiErrors.error("invalid");
         String retry = hash(task.getId() + ":" + request.retryKey());
@@ -631,7 +631,7 @@ public class AiTaskManage implements AiToolConversationFeature {
     private <T> T authorized(AiAccess.Identity owner, java.util.function.Supplier<T> operation) { return new AiIdentityScope(access).call(owner, operation); }
     private Submit input(CoreAiTask task) { return decode(task.getInputJson(), Submit.class); }
     private AiConversationScene.Context context(CoreAiTask task) { return decode(task.getContextJson(), AiConversationScene.Context.class); }
-    private AiConversationScene scene(String code) { var scene = scenes.get(code); if (scene == null) throw AiErrors.error("unsupported"); return scene; }
+    private AiConversationScene scene(String code) { var scene = scenes.get(code); if (scene == null) throw AiErrors.unsupported("operation_unavailable"); return scene; }
     private boolean key(String value) { return value != null && value.matches("[A-Za-z0-9_-]{1,100}"); }
     private String encode(Object value) { try { return json.writeValueAsString(value); } catch (Exception failure) { throw AiErrors.error("invalid"); } }
     private <T> T decode(String value, Class<T> type) { try { return json.readValue(value, type); } catch (Exception failure) { throw AiErrors.error("scope_changed"); } }

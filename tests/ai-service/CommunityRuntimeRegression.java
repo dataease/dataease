@@ -81,7 +81,7 @@ public final class CommunityRuntimeRegression {
                 provider.verifyTaskAdmission(fixture.access.capture());
                 var model = configuration.live(defaultId);
                 model.setValidatedRevision(model.getConfigRevision() - 1);
-                modelConflict("model_unavailable", () -> provider.current(feature.code(), scope));
+                modelConflict("model_unverified", () -> provider.current(feature.code(), scope));
                 model.setValidatedRevision(model.getConfigRevision());
                 model.setDeletedAt(System.currentTimeMillis());
                 modelConflict("model_unavailable", () -> provider.current(feature.code(), scope));

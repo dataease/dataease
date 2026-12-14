@@ -502,7 +502,7 @@ test("organization shutdown keeps SQL history live, but an application denial pa
   state.availabilityReason = "organization_disabled";
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   const panel = control(page, "panel");
-  await expect(panel.getByRole("status")).toContainText("当前组织已停用 AI 服务。");
+  await expect(panel.getByRole("status")).toContainText("当前工作空间已停用 AI 服务，请联系管理员。");
   await expect(panel.getByRole("status")).toContainText("恢复后可继续提问。");
   const old = panel.getByRole("article").first();
   await expect(old).toContainText("停用前的 SQL 问题");
@@ -552,7 +552,7 @@ for (const followUp of [false, true]) {
     }
     await ask(page, "  还没有发出的问题  ");
     const panel = control(page, "panel");
-    await expect(panel.getByRole("status")).toContainText("AI 服务已关闭。");
+    await expect(panel.getByRole("status")).toContainText("AI 服务已关闭，请联系管理员。");
     await expect(composer(page)).toHaveValue("  还没有发出的问题  ");
     await expect(control(page, "send")).toBeDisabled();
     await expect(panel.getByRole("article")).toHaveCount(deniedSession - 1);
@@ -582,7 +582,7 @@ for (const [code, stage, reason] of [
   ["input_limit", "输入准备未完成", "本轮输入超过长度限制"],
   ["output_limit", "输出处理未完成", "本轮输出超过长度限制"],
   ["response_truncated", "输出处理未完成", "回答已被截断"],
-  ["timeout", "模型调用失败", "本轮执行超过允许的时间"],
+  ["timeout", "模型调用失败", "模型服务请求超时"],
   ["upstream_failed", "模型调用阶段中断", "本轮在调用模型服务时中断，具体原因尚未确认。"],
   ["table_outside_task", "工具执行失败", "助手在本轮查询中还没有找到或确认这一步要用的表。"],
   ["sql_validation_failed", "SQL 校验未通过", "助手生成的 SQL 未通过校验。"],
@@ -624,7 +624,7 @@ test("authentication failure directs the SQL author to the administrator and cop
   await ask(page);
   const alert = control(page, "panel").getByRole("alert");
   await expect(alert).toContainText(
-    "模型服务拒绝认证，请联系 AI 服务管理员核对该模型的 API Key 和访问权限。"
+    "模型服务拒绝访问，请联系管理员核对认证信息和访问权限。"
   );
   await expect(alert.locator("strong")).toHaveText("模型调用失败");
   const copy = alert.getByRole("button", { name: "复制诊断信息" });
@@ -640,7 +640,7 @@ test("authentication failure directs the SQL author to the administrator and cop
   const diagnostic = await record.inputValue();
   expect(diagnostic).toContain("SQL 助手");
   expect(diagnostic).toContain("模型调用失败");
-  expect(diagnostic).toContain("模型服务拒绝认证");
+  expect(diagnostic).toContain("模型服务拒绝访问");
   expect(diagnostic).toContain(
     "执行编号（用于查询 AI 执行审计）：run-session-1"
   );
@@ -656,7 +656,7 @@ test("failed and stopped executions preserve the active draft", async ({
   await ask(page);
   const error = control(page, "panel").getByRole("article").getByRole("alert");
   await expect(error).toContainText("模型调用失败");
-  await expect(error).toContainText("模型未配置、已停用或不可用");
+  await expect(error).toContainText("当前模型不可用，请联系管理员检查模型配置。");
   await expect(
     error.getByRole("button", { name: "复制诊断信息" })
   ).toBeHidden();
@@ -853,7 +853,7 @@ test("a new conversation refreshes availability and ignores a late denial", asyn
   } finally {
     release();
   }
-  await expect(control(page, "panel")).toContainText("AI 服务已关闭。");
+  await expect(control(page, "panel")).toContainText("AI 服务已关闭，请联系管理员。");
   await expect(composer(page)).toBeEditable();
   await composer(page).fill("new draft");
   await expect(control(page, "send")).toBeDisabled();
@@ -1602,11 +1602,11 @@ test("disabling AI during a manual preview preserves its table result", async ({
     state.availabilityReason = "disabled";
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     const panel = control(page, "panel");
-    await expect(panel.getByRole("status")).toContainText("AI 服务已关闭。");
+    await expect(panel.getByRole("status")).toContainText("AI 服务已关闭，请联系管理员。");
     await expect(panel.getByRole("status")).toContainText("恢复后可继续提问。");
     await control(page, "toggle").click();
     await expand(page);
-    await expect(panel.getByRole("status")).toContainText("AI 服务已关闭。");
+    await expect(panel.getByRole("status")).toContainText("AI 服务已关闭，请联系管理员。");
     await panel.getByRole("button", { name: "新对话", exact: true }).click();
     await expect(control(page, "toggle")).toHaveCount(0);
   } finally {

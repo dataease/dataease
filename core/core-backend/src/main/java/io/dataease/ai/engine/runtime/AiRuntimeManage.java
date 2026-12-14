@@ -10,6 +10,7 @@ import io.dataease.ai.security.identity.AiIdentityScope;
 import io.dataease.ai.security.identity.AiDeploymentMode;
 import io.dataease.ai.support.AiErrors;
 
+import io.dataease.api.ai.audit.AiAuditApi.TaskDiagnostics;
 import io.dataease.api.ai.runtime.*;
 import io.dataease.permission.util.V3UserUtil;
 import org.springframework.ai.chat.model.*;
@@ -234,7 +235,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                     throw failure;
                 }
             }
-            @Override public Flux<ChatResponse> stream(Prompt prompt) { return Flux.error(AiErrors.error("unsupported")); }
+            @Override public Flux<ChatResponse> stream(Prompt prompt) { return Flux.error(AiErrors.unsupported("operation_unavailable")); }
             @Override public ChatOptions getDefaultOptions() { return ChatOptions.builder().build(); }
         };
     }
@@ -267,8 +268,8 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         long deadline();
         void verifyDelivery();
         default void finishAudit(String status) { if (recovery().audit() != null) recovery().audit().end(status); }
-        default void finishAudit(String status, String cancellationReason, String failureCode) {
-            if (recovery().audit() != null) recovery().audit().end(status, cancellationReason, failureCode);
+        default void finishAudit(String status, String cancellationReason, String failureCode, TaskDiagnostics details) {
+            if (recovery().audit() != null) recovery().audit().end(status, cancellationReason, failureCode, details);
         }
         @Override void close();
     }
@@ -368,7 +369,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         String feature = request.feature(); AiDataScope scope = request.scope();
         caller(request);
         if (TransactionSynchronizationManager.isActualTransactionActive()) throw AiErrors.error("transaction_active");
-        if (!feature(feature).supportsStreaming() || scope.samples()) throw AiErrors.error("unsupported");
+        if (!feature(feature).supportsStreaming() || scope.samples()) throw AiErrors.unsupported("operation_unavailable");
         CoreAiSetting original = settings(request);
         CoreAiModel model = resolve(request, original);
         Prompt prompt = AiPromptPolicy.constrain(input, model.getModelIdentifier(), original.getMaxOutputTokens(), original.getMaxInputChars(), json, model.getOutputTokenParameter());
@@ -491,7 +492,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
     private ToolStreaming streamTools(Context request, AiToolProtocol.Input input, int maxCallsPerReply, Integer acceptedMaxModelRequests) {
         String feature = request.feature(); AiDataScope scope = request.scope(); caller(request);
         if (TransactionSynchronizationManager.isActualTransactionActive()) throw AiErrors.error("transaction_active");
-        if (!(feature(feature) instanceof AiToolConversationFeature toolFeature) || !toolFeature.supportsStreaming() || scope.samples()) throw AiErrors.error("unsupported");
+        if (!(feature(feature) instanceof AiToolConversationFeature toolFeature) || !toolFeature.supportsStreaming() || scope.samples()) throw AiErrors.unsupported("operation_unavailable");
         if (scope.inputFingerprint() == null || !scope.inputFingerprint().equals(AiToolProtocol.fingerprint(input))) throw AiErrors.error("scope_changed");
         var original = settings(request); var model = resolve(request, original); toolFeature.authorizeToolInput(request, input);
         Context detached = new Context(request.executionId(), request.feature(), request.actorId(), request.organizationId(), request.background(),
@@ -505,7 +506,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                     case USER -> (org.springframework.ai.chat.messages.Message) new org.springframework.ai.chat.messages.UserMessage(message.getText());
                     case SYSTEM -> new org.springframework.ai.chat.messages.SystemMessage(message.getText());
                     case ASSISTANT -> new org.springframework.ai.chat.messages.AssistantMessage(message.getText());
-                    default -> throw AiErrors.error("unsupported");
+                    default -> throw AiErrors.unsupported("message_unavailable");
                 }).toList();
         try {
             var detached = json.readValue(json.writeValueAsBytes(prompt.getOptions()), org.springframework.ai.openai.OpenAiChatOptions.class);

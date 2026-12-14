@@ -179,7 +179,7 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
     private String unavailableReason(CoreAiModel model) {
         if (model == null) return "model_unavailable";
         if (!Boolean.TRUE.equals(model.getEnabled())) return "model_disabled";
-        return Objects.equals(model.getConfigRevision(), model.getValidatedRevision()) ? null : "model_unavailable";
+        return Objects.equals(model.getConfigRevision(), model.getValidatedRevision()) ? null : "model_unverified";
     }
     public Page<Model> list(String search, int page, int size) {
         AiAccess.Identity identity = access.configurationIdentity();
@@ -430,7 +430,7 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
     }
     public void batch(OrgBatch batch) {
         access.configuration();
-        if (!access.mode().organizations()) throw AiErrors.error("unsupported");
+        if (!access.mode().organizations()) throw AiErrors.unsupported("organization_configuration_unavailable");
         validate(batch);
 
         if (batch.organizations().stream().map(ExpectedOrg::id).distinct().count() != batch.organizations().size()) throw AiErrors.error("invalid");

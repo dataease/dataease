@@ -265,10 +265,10 @@ public class AiTransport {
                             return builder.baseUrl(c.url()).defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + c.key()).build()
                                     .post().uri(outbound.completionPath(c.url())).contentType(MediaType.APPLICATION_JSON).body(payload)
                                     .exchange((request, response) -> {
-                                        MediaType type = response.getHeaders().getContentType();
-                                        if (type == null || !MediaType.TEXT_EVENT_STREAM.isCompatibleWith(type)) throw AiErrors.error("unsupported");
-                                        readEvents(response.getBody(), options.getMaxTokens() != null ? options.getMaxTokens() : options.getMaxCompletionTokens() != null ? options.getMaxCompletionTokens() : 0, guard, text -> { delivered.set(true); delta.accept(text); }, budget, usage, clock);
-                                        return Boolean.TRUE;
+                                        return readStream(response, input -> {
+                                            readEvents(input, options.getMaxTokens() != null ? options.getMaxTokens() : options.getMaxCompletionTokens() != null ? options.getMaxCompletionTokens() : 0, guard, text -> { delivered.set(true); delta.accept(text); }, budget, usage, clock);
+                                            return Boolean.TRUE;
+                                        });
                                     });
                         }, modelCapture(recovery), modelRequest));
                         if (!cancellation.cancelled()) completed.run();
@@ -307,11 +307,8 @@ public class AiTransport {
                                 perform(connection, settings, deadline, recheck, cancellation, (builder, usage, clock) -> {
                             return builder.baseUrl(connection.url()).defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + connection.key()).build()
                                 .post().uri(outbound.completionPath(connection.url())).contentType(MediaType.APPLICATION_JSON).body(payload)
-                                .exchange((request, response) -> {
-                                    var type = response.getHeaders().getContentType();
-                                    if (type == null || !MediaType.TEXT_EVENT_STREAM.isCompatibleWith(type)) throw AiErrors.error("unsupported");
-                                    return readToolEvents(response.getBody(), allocation, budget, guard, text -> { delivered.set(true); delta.accept(text); }, usage, clock);
-                                });
+                                .exchange((request, response) -> readStream(response, input ->
+                                        readToolEvents(input, allocation, budget, guard, text -> { delivered.set(true); delta.accept(text); }, usage, clock)));
                         }, modelCapture(recovery), modelRequest));
                         guard.run(); if (!cancellation.cancelled()) completed.accept(result);
                     } catch (Throwable failure) { if (!cancellation.cancelled()) failed.accept(safeFailure(failure, deadline)); }
@@ -323,10 +320,57 @@ public class AiTransport {
             closed = true; cancellation.cancel(); if (future != null) { future.cancel(true); executor.purge(); }
         }
     }
+    private interface StreamReader<T> { T read(InputStream input) throws IOException; }
+    private static <T> T readStream(ClientHttpResponse response, StreamReader<T> reader) throws IOException {
+        int status = response.getStatusCode().value();
+        MediaType type;
+        try { type = response.getHeaders().getContentType(); }
+        catch (IllegalArgumentException malformed) { throw AiErrors.missingStream(status, null); }
+        if (type != null && MediaType.TEXT_EVENT_STREAM.includes(type)) {
+            try { return reader.read(response.getBody()); }
+            catch (AiErrors.Failure failure) { throw failure.withHttpStatus(status); }
+            catch (java.nio.charset.CharacterCodingException invalid) {
+                throw AiErrors.diagnostic("response_invalid", "RESPONSE", "frame", "invalid_encoding").withHttpStatus(status);
+            }
+        }
+        String category = type == null ? null : MediaType.TEXT_HTML.includes(type) ? "html"
+                : MediaType.APPLICATION_JSON.includes(type) || type.getSubtype().endsWith("+json") ? "json" : "other";
+        throw AiErrors.missingStream(status, category);
+    }
     public ToolStream toolStream() { return new ToolStream(); }
     private static AiAuditManage.ModelCapture modelCapture(AiRecovery recovery) {
         var audit = recovery.audit();
         return audit == null ? null : audit::beginModel;
+    }
+    private static JsonNode streamChoice(JsonNode root, AiModelUsage.Request usage, int allocation, boolean finished, StreamSignals signals) {
+        if (root == null || !root.isObject()) throw AiErrors.diagnostic("response_invalid", "RESPONSE", "frame", "object", root);
+        if (root.path("error").isObject()) {
+            String reported = root.path("error").path("code").asText();
+            throw AiErrors.streamError(SAFE_PROVIDER_CODES.contains(reported) ? reported : null);
+        }
+        if (root.has("error")) throw AiErrors.diagnostic("response_invalid", "RESPONSE", "error", "object", root.path("error"));
+        var choices = root.path("choices");
+        if (!choices.isArray()) throw AiErrors.diagnostic("response_invalid", "RESPONSE", "choices", "array", choices);
+        usage.report(root.get("usage"), allocation);
+        if (choices.isEmpty() && root.path("usage").isObject()) return null;
+        if (choices.size() != 1) throw AiErrors.diagnostic("response_invalid", "RESPONSE", "choices", "count");
+        if (finished) throw AiErrors.diagnostic("response_finish_invalid", "RESPONSE", "finish_reason", "after_finish");
+        var choice = choices.get(0);
+        if (!choice.isObject()) throw AiErrors.diagnostic("response_invalid", "RESPONSE", "choices[]", "object", choice);
+        var index = choice.path("index");
+        if (!index.isIntegralNumber()) throw AiErrors.diagnostic("response_invalid", "RESPONSE", "choices[].index", "integer", index);
+        if (!index.isInt() || index.intValue() != 0) throw AiErrors.diagnostic("response_invalid", "RESPONSE", "choices[].index", "out_of_range");
+        var delta = choice.path("delta");
+        if (!signals.accept(choice, delta)) return null;
+        if (!delta.isObject()) throw AiErrors.diagnostic("response_invalid", "RESPONSE", "delta", "object", delta);
+        if (delta.hasNonNull("role")) {
+            var role = delta.path("role");
+            if (!role.isTextual()) throw AiErrors.diagnostic("response_invalid", "RESPONSE", "delta.role", "string", role);
+            if (!"assistant".equals(role.textValue())) throw AiErrors.diagnostic("response_invalid", "RESPONSE", "delta.role", "invalid");
+        }
+        if (delta.hasNonNull("content") && !delta.path("content").isTextual())
+            throw AiErrors.diagnostic("response_content_invalid", "RESPONSE", "delta.content", "string", delta.path("content"));
+        return choice;
     }
     private AiToolProtocol.Step readToolEvents(InputStream input, int allocation, AiToolProtocol.Budget budget, Runnable guard,
                                                java.util.function.Consumer<String> delta, AiModelUsage.Request usage, ExchangeDeadline clock) throws IOException {
@@ -361,23 +405,21 @@ public class AiTransport {
                     clock.responseEnded();
                     return new AiToolProtocol.Step(text.toString(), calls);
                 }
+                if (finish == null) throw AiErrors.diagnostic("response_incomplete", "RESPONSE", "finish_reason", "missing_finish");
+                if (!pending.isEmpty() || "tool_calls".equals(finish))
+                    throw AiErrors.diagnostic("response_finish_invalid", "RESPONSE", "finish_reason", "conflict");
                 throw AiErrors.error("response_invalid");
             }
             com.fasterxml.jackson.databind.JsonNode root;
             try (var parser = json.getFactory().createParser(event)) {
                 parser.enable(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
                 root = json.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(parser);
-            } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) { throw AiErrors.error("response_invalid"); }
-            if (root == null || !root.isObject() || root.has("error") || !root.path("choices").isArray()) throw AiErrors.error("response_invalid");
-            usage.report(root.get("usage"), allocation);
-            var choices = root.path("choices"); if (choices.isEmpty() && root.path("usage").isObject()) continue;
-            if (choices.size() != 1 || !choices.get(0).path("index").isInt() || choices.get(0).path("index").asInt() != 0 || finish != null) throw AiErrors.error("response_invalid");
-            var choice = choices.get(0); var chunk = choice.path("delta");
-            if (!signals.accept(choice, chunk)) continue;
-            if (!chunk.isObject()) throw AiErrors.error("response_invalid");
+            } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) { throw AiErrors.diagnostic("response_invalid", "RESPONSE", "frame", "invalid_json"); }
+            var choice = streamChoice(root, usage, allocation, finish != null, signals);
+            if (choice == null) continue;
+            var chunk = choice.path("delta");
             var names = chunk.fieldNames();
             while (names.hasNext()) { String key = names.next(); if (!java.util.Set.of("role", "content", "reasoning", "reasoning_content", "tool_calls", "refusal", "function_call").contains(key) && !chunk.path(key).isNull()) throw AiErrors.error("unsupported"); }
-            if (chunk.hasNonNull("role") && !"assistant".equals(chunk.path("role").asText())) throw AiErrors.error("response_invalid");
             for (String key : List.of("content", "reasoning", "reasoning_content")) {
                 if (!chunk.hasNonNull(key)) continue;
                 if (!chunk.path(key).isTextual()) throw AiErrors.error("response_invalid");
@@ -409,7 +451,7 @@ public class AiTransport {
             if (choice.hasNonNull("finish_reason")) {
                 finish = choice.path("finish_reason").asText();
                 if ("length".equals(finish)) throw AiErrors.error("response_truncated");
-                if (!java.util.Set.of("stop", "tool_calls").contains(finish)) throw AiErrors.error("response_invalid");
+                if (!java.util.Set.of("stop", "tool_calls").contains(finish)) throw AiErrors.diagnostic("response_finish_invalid", "RESPONSE", "finish_reason", "unknown_finish");
             }
         }
     }
@@ -516,7 +558,7 @@ public class AiTransport {
         private final InputStreamReader reader;
         private final Runnable guard;
         private final StringBuilder line = new StringBuilder(), data = new StringBuilder();
-        private boolean previousCr;
+        private boolean previousCr, received;
         private int frames;
         SseFrames(InputStream input, Runnable guard) {
             var decoder = java.nio.charset.StandardCharsets.UTF_8.newDecoder()
@@ -527,28 +569,29 @@ public class AiTransport {
         String next() throws IOException {
             for (int value; (value = reader.read()) != -1;) {
                 guard.run();
+                received = true;
                 char ch = (char) value;
                 if (previousCr && ch == '\n') { previousCr = false; continue; }
                 previousCr = ch == '\r';
                 if (ch != '\n' && ch != '\r') {
-                    if (line.length() >= 65536) throw AiErrors.error("response_invalid");
+                    if (line.length() >= 65536) throw AiErrors.diagnostic("response_limit", "RESPONSE", "frame", "frame_limit");
                     line.append(ch); continue;
                 }
                 String field = line.toString(); line.setLength(0);
                 if (!field.isEmpty()) {
                     if (field.startsWith("data:")) {
                         String part = field.substring(5); if (part.startsWith(" ")) part = part.substring(1);
-                        if (data.length() + part.length() > 65536) throw AiErrors.error("response_invalid");
+                        if (data.length() + part.length() > 65536) throw AiErrors.diagnostic("response_limit", "RESPONSE", "frame", "frame_limit");
                         data.append(part).append('\n');
                     }
                     continue;
                 }
                 if (data.isEmpty()) continue;
-                if (++frames > 20000) throw AiErrors.error("response_invalid");
+                if (++frames > 20000) throw AiErrors.diagnostic("response_limit", "RESPONSE", "frame", "frame_count");
                 String event = data.substring(0, data.length() - 1); data.setLength(0);
                 return event;
             }
-            throw AiErrors.error("response_invalid");
+            throw AiErrors.diagnostic("response_incomplete", "RESPONSE", null, received ? "missing_end" : "empty_body");
         }
     }
     /** Bounded SSE framing, incrementally decoded UTF-8 including split multibyte characters. */
@@ -566,22 +609,17 @@ public class AiTransport {
             if (event.isBlank()) continue;
             if ("[DONE]".equals(event)) {
                 signals.requireCompatible();
-                if (!finished || !text) throw AiErrors.error("response_invalid");
+                if (!finished) throw AiErrors.diagnostic("response_incomplete", "RESPONSE", "finish_reason", "missing_finish");
+                if (!text) throw AiErrors.error("response_invalid");
                 clock.responseEnded();
                 return;
             }
             com.fasterxml.jackson.databind.JsonNode root;
             try { root = json.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(event); }
-            catch (com.fasterxml.jackson.core.JsonProcessingException invalid) { throw AiErrors.error("response_invalid"); }
-            if (root == null || !root.isObject() || root.has("error") || !root.path("choices").isArray()) throw AiErrors.error("response_invalid");
-            usage.report(root.get("usage"), maxTokens);
-            var choices = root.path("choices");
-            if (choices.isEmpty() && root.path("usage").isObject()) continue;
-            if (choices.size() != 1 || !choices.get(0).path("index").isInt() || choices.get(0).path("index").asInt() != 0 || finished)
-                throw AiErrors.error("response_invalid");
-            var choice = choices.get(0); var chunk = choice.path("delta");
-            if (!signals.accept(choice, chunk)) continue;
-            if (!chunk.isObject()) throw AiErrors.error("response_invalid");
+            catch (com.fasterxml.jackson.core.JsonProcessingException invalid) { throw AiErrors.diagnostic("response_invalid", "RESPONSE", "frame", "invalid_json"); }
+            var choice = streamChoice(root, usage, maxTokens, finished, signals);
+            if (choice == null) continue;
+            var chunk = choice.path("delta");
             var names = chunk.fieldNames();
             while (names.hasNext()) {
                 String name = names.next();
@@ -589,10 +627,8 @@ public class AiTransport {
             }
             if (chunk.hasNonNull("reasoning_content") && !chunk.path("reasoning_content").isTextual()
                     || chunk.hasNonNull("reasoning") && !chunk.path("reasoning").isTextual()) throw AiErrors.error("response_invalid");
-            if (chunk.hasNonNull("role") && !"assistant".equals(chunk.path("role").asText())) throw AiErrors.error("response_invalid");
             if (!chunk.path("reasoning").asText("").isEmpty() || !chunk.path("reasoning_content").asText("").isEmpty()) clock.progress();
             if (chunk.hasNonNull("content")) {
-                if (!chunk.path("content").isTextual()) throw AiErrors.error("response_invalid");
                 String content = chunk.path("content").asText();
                 if (!content.isEmpty()) {
                     clock.progress();
@@ -603,7 +639,7 @@ public class AiTransport {
             }
             if (choice.hasNonNull("finish_reason")) {
                 if ("length".equals(choice.path("finish_reason").asText())) throw AiErrors.error("response_truncated");
-                if (!"stop".equals(choice.path("finish_reason").asText())) throw AiErrors.error("response_invalid");
+                if (!"stop".equals(choice.path("finish_reason").asText())) throw AiErrors.diagnostic("response_finish_invalid", "RESPONSE", "finish_reason", "unknown_finish");
                 finished = true;
             }
         }
@@ -781,6 +817,8 @@ public class AiTransport {
                         if (count > MAX_RESPONSE) {
                             // The audit stream never receives the read that exceeded the transport limit.
                             if (capture != null) capture.markTruncated();
+                            if (getHeaders().getContentType() != null && MediaType.TEXT_EVENT_STREAM.includes(getHeaders().getContentType()))
+                                throw AiErrors.diagnostic("response_limit", "RESPONSE", null, "body_limit");
                             throw AiErrors.error("response_invalid");
                         }
                         if (System.currentTimeMillis() >= deadline) throw AiErrors.error("timeout");

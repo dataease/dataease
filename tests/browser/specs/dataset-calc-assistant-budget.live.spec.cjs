@@ -69,7 +69,7 @@ for (const [scene, probe] of [
       const sql = scene === "dataset-sql";
       const reason = budget
         ? "本轮已向模型请求 2 次，达到上限 2 次，无法继续请求。"
-        : "模型服务拒绝认证，请联系 AI 服务管理员核对该模型的 API Key 和访问权限。";
+        : "模型服务拒绝访问，请联系管理员核对认证信息和访问权限。";
       await expect(alert).toContainText(reason);
       await alert.getByText("诊断详情", { exact: true }).click();
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);

@@ -127,8 +127,8 @@ public final class AiToolProtocol {
             this.maxCallsPerReply = maxCallsPerReply;
         }
         int maxCallsPerReply() { return maxCallsPerReply; }
-        public synchronized void frame() { if (++frames > 20000) throw AiErrors.error("response_invalid"); }
-        public synchronized void raw(int bytes) { raw += bytes; if (raw > 4 * 1024 * 1024) throw AiErrors.error("response_invalid"); }
+        public synchronized void frame() { if (++frames > 20000) throw AiErrors.diagnostic("response_limit", "RESPONSE", "frame", "frame_count"); }
+        public synchronized void raw(int bytes) { raw += bytes; if (raw > 4 * 1024 * 1024) throw AiErrors.diagnostic("response_limit", "RESPONSE", null, "body_limit"); }
         public synchronized void generated(int chars) { generated += chars; if (generated > 262144L) throw AiErrors.error("output_limit"); }
         public synchronized void result(String result) { results += result.getBytes(java.nio.charset.StandardCharsets.UTF_8).length; if (results > MAX_RESULTS) throw AiErrors.error("tool_result_limit"); }
     }

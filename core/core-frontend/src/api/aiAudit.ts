@@ -31,6 +31,11 @@ export interface AiAuditFailureDetails {
   stage?: string | null
   httpStatus?: number | null
   providerCode?: string | null
+  responseType?: string | null
+  fieldPath?: string | null
+  expectedType?: string | null
+  actualType?: string | null
+  reason?: string | null
 }
 
 export interface AiAuditSummary {
