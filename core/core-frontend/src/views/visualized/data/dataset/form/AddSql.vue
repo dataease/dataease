@@ -1420,10 +1420,13 @@ const mousedownDrag = () => {
     height: 100%;
     width: 240px;
     float: left;
+    display: flex;
+    flex-direction: column;
     font-family: var(--de-custom_font, 'PingFang');
     border-right: 1px solid rgba(31, 35, 41, 0.15);
 
     .table-list-top {
+      flex: none;
       padding: 16px;
       padding-bottom: 0;
     }
@@ -1494,7 +1497,8 @@ const mousedownDrag = () => {
     }
 
     .table-checkbox-list {
-      height: calc(100% - 190px);
+      flex: 1;
+      min-height: 0;
       overflow-y: auto;
       padding: 0 8px;
 
