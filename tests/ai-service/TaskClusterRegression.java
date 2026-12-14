@@ -153,6 +153,26 @@ public final class TaskClusterRegression {
                     "editorId", "disabled-errors", "sql", "select 1", "previousSessionId", session.path("sessionId").asText())), "1", proxy);
             check(continued.statusCode() == 200, "AI policy changes preserve foreground context after " + reason);
         }
+        var session = call(port, "/ai/conversations", "POST", "{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"model-disabled\",\"sql\":\"select 1\"}");
+        var model = call(port, "/ai/models/42", "GET", "");
+        var impact = call(port, "/ai/models/42/impact?action=DISABLE", "GET", "");
+        call(port, "/ai/models/42/enabled", "POST", TaskNode.JSON.writeValueAsString(Map.of(
+                "expectedVersion", model.path("rowVersion").asLong(), "enabled", false, "impactToken", impact.path("token").asText())));
+        String path = "/ai/conversations/" + session.path("sessionId").asText() + "/executions";
+        String question = TaskNode.JSON.writeValueAsString(Map.of("contextVersion", session.path("contextVersion").asText(),
+                "submissionKey", "disabled-model", "text", "new question"));
+        for (boolean modern : List.of(true, false)) {
+            var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).timeout(java.time.Duration.ofSeconds(10))
+                    .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(question));
+            if (modern) request.header("X-DE-Error-Contract", "2");
+            var response = HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString());
+            var error = TaskNode.JSON.readTree(response.body());
+            check(error.path("code").asInt() == 500 && !error.hasNonNull("executionId") && (modern
+                    ? response.statusCode() == 400 && "VALIDATION".equals(error.path("category").asText())
+                    && "i18n_ai_model_disabled".equals(error.path("messageKey").asText()) && !error.path("retryable").asBoolean(true)
+                    : response.statusCode() == 500 && !error.has("category") && !error.has("messageKey")),
+                    "disabled model refusal: HTTP " + response.statusCode() + " " + error.path("messageKey"));
+        }
         check(sends.isEmpty(), "shutdown refusals and context continuation never reach the model transport");
         if (!failures.isEmpty()) throw new AssertionError("shutdown policy error contract failures: " + failures);
         System.out.println("PASS disabled error contracts " + checks + " assertions (actual MVC advice, contract2/legacy, global/organization)");
