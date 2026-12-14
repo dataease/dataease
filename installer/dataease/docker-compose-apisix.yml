@@ -24,7 +24,7 @@ services:
       dataease-network3:
 
   etcd:
-    image: registry.cn-qingdao.aliyuncs.com/dataease/etcd:3.5.10
+    image: registry.cn-qingdao.aliyuncs.com/dataease/etcd:3.5.36
     container_name: apisix-etcd
     restart: always
     volumes:
