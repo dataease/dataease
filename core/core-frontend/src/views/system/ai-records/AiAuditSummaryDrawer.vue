@@ -49,7 +49,12 @@ const diagnosticFields = (code?: string | null, details?: AiAuditFailureDetails 
     { key: 'failure_stage', value: stageLabel(details?.stage) },
     { key: 'safe_error', value: code },
     { key: 'http_status', value: details?.httpStatus },
-    { key: 'provider_code', value: details?.providerCode }
+    { key: 'provider_code', value: details?.providerCode },
+    { key: 'response_type', value: details?.responseType },
+    { key: 'field_path', value: details?.fieldPath },
+    { key: 'expected_type', value: details?.expectedType },
+    { key: 'actual_type', value: details?.actualType },
+    { key: 'diagnostic_reason', value: details?.reason }
   ].filter(field => field.value != null)
 const overviewMetrics = computed(() => {
   const row = summary.value

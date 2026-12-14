@@ -20,6 +20,8 @@ import io.dataease.ai.tool.datasource.AiDatasourceTools;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
+import io.dataease.api.ai.audit.AiAuditApi.FailedItem;
+import io.dataease.api.ai.audit.AiAuditApi.TaskDiagnostics;
 import io.dataease.api.ai.config.AiConfigDtos.*;
 import io.dataease.api.ai.runtime.AiFeature;
 import io.dataease.api.ds.DatasourceApi;
@@ -52,6 +54,7 @@ public final class AuditRegression {
         var json = new ObjectMapper();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         var mode = new java.util.concurrent.atomic.AtomicReference<String>("normal");
+        var replies = new java.util.concurrent.ConcurrentLinkedQueue<Reply>();
         var sends = new java.util.concurrent.atomic.AtomicInteger();
         var failures = new java.util.concurrent.atomic.AtomicInteger();
         var partialReady = new java.util.concurrent.CountDownLatch(1);
@@ -63,6 +66,14 @@ public final class AuditRegression {
         var allowResponse = new java.util.concurrent.CountDownLatch(1);
         server.createContext("/v1/chat/completions", exchange -> {
             var request = json.readTree(exchange.getRequestBody()); sends.incrementAndGet();
+            Reply reply = replies.poll();
+            if (reply != null) {
+                if (reply.type() != null) exchange.getResponseHeaders().set("Content-Type", reply.type());
+                exchange.sendResponseHeaders(reply.status(), 0);
+                try { exchange.getResponseBody().write(reply.body().getBytes(StandardCharsets.UTF_8)); }
+                finally { exchange.close(); }
+                return;
+            }
             if ("idle-native".equals(mode.get())) {
                 try { Thread.sleep(6300); } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
             }
@@ -232,6 +243,9 @@ public final class AuditRegression {
             var retention = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
             retention.put("expectedVersion",retention.path("rowVersion").asLong()); retention.putObject("retention").put("auditDays",45).put("deliveryDays",7);
             if (mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(retention))).andReturn().getResponse().getStatus() != 200) throw new AssertionError("configured audit retention through public settings API");
+            verifyLegacyDiagnostics(mvc, json, jdbc, restriction);
+            verifyStreamDiagnostics(mvc, json, replies);
+            verifyProviderDiagnostics(mvc, json, replies, sends);
             mode.set("held-audit-write"); holdAuditWrite.set(true);
             var active = invoke(mvc, json, "audit-during-send");
             try {
@@ -292,6 +306,12 @@ public final class AuditRegression {
             slowPolicy.put("expectedVersion", slowPolicy.path("rowVersion").asLong()).put("modelIdleTimeoutSeconds", 5);
             slowPolicy.withObjectProperty("recovery").put("stepRetries", 0);
             mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(slowPolicy)));
+            for (int status : List.of(500, 502, 503, 504)) {
+                replies.add(new Reply(status, "text/html", "private-payload"));
+                var details = failedSummary(mvc, json, status == 504 ? "provider_gateway_timeout" : "provider_unavailable", 1).path("taskDiagnostics");
+                if (details.path("httpStatus").asInt() != status || details.hasNonNull("providerCode"))
+                    throw new AssertionError("Unparseable errors retain the actual server response status");
+            }
             mode.set("idle-native");
             var savedRequest = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
             org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(new org.springframework.web.context.request.ServletRequestAttributes(new org.springframework.mock.web.MockHttpServletRequest()));
@@ -604,6 +624,150 @@ public final class AuditRegression {
             System.out.println("PASS AI public HTTP actual execution input/output, unknown usage, partial failure and persistent audit after chat close");
         } finally { releasePartial.countDown(); transport.close(); server.stop(0); }
     }
+    private static void verifyLegacyDiagnostics(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
+            JdbcTemplate jdbc, java.util.concurrent.atomic.AtomicReference<Set<Long>> restriction) throws Exception {
+        String stored = """
+                {"stage":"MODEL","httpStatus":504,"providerCode":"gateway_timeout","partialResult":true,
+                "failedItems":[{"item":"Orders","errorCode":"provider_gateway_timeout","stage":"MODEL","httpStatus":504,"providerCode":"gateway_timeout"}]}
+                """;
+        var item = new FailedItem("Orders", "provider_gateway_timeout", "MODEL", 504, "gateway_timeout");
+        var oldCall = new TaskDiagnostics("MODEL", 504, "gateway_timeout", List.of(item), true);
+        if (!oldCall.equals(json.readValue(stored, TaskDiagnostics.class)) || !json.readTree(stored).equals(json.valueToTree(oldCall)))
+            throw new AssertionError("The old SDK constructor must preserve the original background diagnostics payload");
+        long now = System.currentTimeMillis();
+        for (var id : List.of("legacy-partial", "legacy-expired", "legacy-other")) {
+            insertExecution(jdbc, id, "legacy-other".equals(id) ? 30L : 29L, now - 100, "legacy-expired".equals(id) ? now - 1 : now + 60000);
+            jdbc.update("update core_ai_audit_execution set feature='background-assistance',status='PARTIAL',task_diagnostics=? where id=?", stored, id);
+        }
+        restriction.set(Set.of(29L));
+        try {
+            var summary = json.readTree(mvc.perform(get("/ai/audit/legacy-partial/summary")).andReturn().getResponse().getContentAsString());
+            if (!"PARTIAL".equals(summary.path("status").asText()) || !json.readTree(stored).equals(summary.path("taskDiagnostics")))
+                throw new AssertionError("Legacy partial failure evidence must remain readable");
+            denied(mvc, "/ai/audit/legacy-other/summary");
+            denied(mvc, "/ai/audit/legacy-expired/summary");
+        } finally { restriction.set(null); }
+    }
+
+    private record Reply(int status, String type, String body) {
+        Reply(String event) { this(200, "text/event-stream", event); }
+    }
+
+    private static com.fasterxml.jackson.databind.JsonNode failedSummary(org.springframework.test.web.servlet.MockMvc mvc,
+            ObjectMapper json, String code, int requests) throws Exception {
+        return failedSummary(mvc, json, code, code, requests);
+    }
+
+    private static com.fasterxml.jackson.databind.JsonNode failedSummary(org.springframework.test.web.servlet.MockMvc mvc,
+            ObjectMapper json, String code, String auditCode, int requests) throws Exception {
+        var run = invoke(mvc, json, "diagnose-" + code);
+        String execution = run.path("executionId").asText();
+        String session = "/ai/conversations/" + run.path("sessionId").asText();
+        var events = ToolConversationRegression.terminal(mvc, session + "/executions/" + execution);
+        var last = events.path("events").path(events.path("events").size() - 1);
+        var summary = json.readTree(mvc.perform(get("/ai/audit/" + execution + "/summary")).andReturn().getResponse().getContentAsString());
+        mvc.perform(delete(session));
+        if (!"FAILED".equals(events.path("status").asText()) || !code.equals(last.path("error").asText())
+                || last.path("modelRequests").asInt() != requests || events.toString().contains("private-payload")
+                || events.toString().contains("providerCode") || events.toString().contains("fieldPath")
+                || !auditCode.equals(summary.path("failureCode").asText()) || summary.path("taskDiagnostics").toString().contains("private-payload"))
+            throw new AssertionError("Expected safe final diagnosis " + code + ", got " + last + summary.path("taskDiagnostics"));
+        return summary;
+    }
+
+    private static void verifyProviderDiagnostics(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
+            Queue<Reply> replies, java.util.concurrent.atomic.AtomicInteger sends) throws Exception {
+        record Rejection(int status, String reported, String code, String auditCode) {
+            Rejection(int status, String reported, String code) { this(status, reported, code, code); }
+        }
+        for (var test : List.of(
+                new Rejection(408, "request_timeout", "provider_request_timeout"),
+                new Rejection(401, "invalid_api_key", "provider_authentication"),
+                new Rejection(403, "authentication_error", "provider_authentication"),
+                new Rejection(402, "billing_not_active", "provider_balance"),
+                new Rejection(429, "insufficient_quota", "provider_balance"),
+                new Rejection(429, "billing_hard_limit_reached", "provider_balance"),
+                new Rejection(429, "billing_not_active", "provider_balance"),
+                new Rejection(429, "unsupported_parameter", "max_tokens_unsupported"),
+                new Rejection(422, "unsupported_parameter", "max_tokens_unsupported"),
+                new Rejection(400, "unsupported_parameter", "provider_unsupported", "provider_rejected"),
+                new Rejection(404, "model_not_found", "provider_rejected"),
+                new Rejection(405, "private-payload", "provider_rejected"),
+                new Rejection(418, "private-payload", "provider_failed", "upstream_failed"))) {
+            int before = sends.get();
+            replies.add(new Reply(test.status(), "application/json", json.writeValueAsString(Map.of("error",
+                    Map.of("code", test.reported(), "message", "private-payload", "param",
+                            "max_tokens_unsupported".equals(test.code()) ? "max_tokens" : "private-payload")))));
+            var details = failedSummary(mvc, json, test.code(), test.auditCode(), 1).path("taskDiagnostics");
+            if (sends.get() != before + 1 || !"MODEL".equals(details.path("stage").asText())
+                    || details.path("httpStatus").asInt() != test.status()
+                    || !Objects.equals("private-payload".equals(test.reported()) ? null : test.reported(), details.path("providerCode").textValue()))
+                throw new AssertionError("Unexpected provider diagnosis or retry for " + test.status() + ": " + details);
+        }
+        var limit = new Reply(429, "application/json", "{\"error\":{\"code\":\"rate_limit_exceeded\"}}");
+        replies.add(limit);
+        replies.add(new Reply("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":false}}]}\n\n"));
+        var summary = failedSummary(mvc, json, "response_content_invalid", 2);
+        var details = summary.path("taskDiagnostics");
+        var steps = json.readTree(mvc.perform(get("/ai/audit/" + summary.path("executionId").asText() + "/entries"))
+                .andReturn().getResponse().getContentAsString());
+        if (!"provider_rate_limit".equals(steps.at("/items/0/errorCode").asText()) || details.hasNonNull("providerCode")
+                || !"delta.content".equals(details.path("fieldPath").asText()) || details.path("httpStatus").asInt() != 200)
+            throw new AssertionError("A prior rate limit must stay on its own step: " + details);
+        replies.add(limit);
+        var recovered = invoke(mvc, json, "diagnose-recovery");
+        await(mvc, json, recovered, "COMPLETED");
+        var success = json.readTree(mvc.perform(get("/ai/audit/" + recovered.path("executionId").asText() + "/summary"))
+                .andReturn().getResponse().getContentAsString());
+        if (success.hasNonNull("taskDiagnostics") || success.hasNonNull("failureCode") || success.at("/tokenUsage/modelRequests").asInt() != 2)
+            throw new AssertionError("A transient failure cannot become the summary of a recovered attempt");
+        System.out.println("PASS provider status, allow-listed codes and terminal-only retry diagnosis");
+    }
+
+    private static void verifyStreamDiagnostics(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
+            Queue<Reply> replies) throws Exception {
+        for (String type : List.of("html", "json")) {
+            replies.add("html".equals(type) ? new Reply(200, "text/html", "<body>private-payload</body>")
+                    : new Reply(200, "application/json", "{\"unexpected\":\"private-payload\"}"));
+            var details = failedSummary(mvc, json, "response_not_stream", 1).path("taskDiagnostics");
+            if (!"RESPONSE".equals(details.path("stage").asText()) || details.path("httpStatus").asInt() != 200
+                    || !type.equals(details.path("responseType").asText()))
+                throw new AssertionError("An ordinary response must explain the missing stream: " + details);
+        }
+        record Invalid(String data, String code, String field, String expected, String actual) { }
+        for (var invalid : List.of(
+                new Invalid("{\"choices\":[{\"index\":0,\"delta\":{\"content\":{\"private-payload\":true}}}]}",
+                        "response_content_invalid", "delta.content", "string", "object"),
+                new Invalid("[]", "response_invalid", "frame", "object", "array"),
+                new Invalid("{\"choices\":true}", "response_invalid", "choices", "array", "boolean"),
+                new Invalid("{\"choices\":[{\"index\":\"private-payload\"}]}", "response_invalid", "choices[].index", "integer", "string"),
+                new Invalid("{\"choices\":[{\"index\":0,\"delta\":null}]}", "response_invalid", "delta", "object", "null"),
+                new Invalid("{\"choices\":[{\"index\":0,\"delta\":{\"role\":7}}]}", "response_invalid", "delta.role", "string", "integer"))) {
+            replies.add(new Reply("data: " + invalid.data() + "\n\n"));
+            var details = failedSummary(mvc, json, invalid.code(), 1).path("taskDiagnostics");
+            if (!"RESPONSE".equals(details.path("stage").asText()) || !invalid.field().equals(details.path("fieldPath").asText())
+                    || !invalid.expected().equals(details.path("expectedType").asText()) || !invalid.actual().equals(details.path("actualType").asText()))
+                throw new AssertionError("Incorrect safe field/type evidence: " + details);
+        }
+        record Broken(String body, String code, String reason) { }
+        for (var broken : List.of(
+                new Broken("", "response_incomplete", "empty_body"),
+                new Broken("data: [DONE]\n\n", "response_incomplete", "missing_finish"),
+                new Broken("data: {broken}\n\n", "response_invalid", "invalid_json"),
+                new Broken("data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"private-payload\"}]}\n\n", "response_finish_invalid", "unknown_finish"),
+                new Broken("data: " + "x".repeat(65537), "response_limit", "frame_limit"))) {
+            replies.add(new Reply(broken.body()));
+            var details = failedSummary(mvc, json, broken.code(), 1).path("taskDiagnostics");
+            if (!broken.reason().equals(details.path("reason").asText()))
+                throw new AssertionError("An incomplete or invalid model response must retain its cause: " + details);
+        }
+        replies.add(new Reply("data: {\"error\":{\"code\":\"invalid_request_error\",\"message\":\"private-payload\"}}\n\n"));
+        var service = failedSummary(mvc, json, "response_service_error", 1).path("taskDiagnostics");
+        if (!"invalid_request_error".equals(service.path("providerCode").asText()) || service.path("httpStatus").asInt() != 200)
+            throw new AssertionError("An in-stream error must preserve its actual HTTP status and approved code: " + service);
+        System.out.println("PASS public assistant events and administrator-only response diagnostics by execution ID");
+    }
+
     private static void verifyEvidencePages(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json, JdbcTemplate jdbc,
             java.util.concurrent.atomic.AtomicReference<Set<Long>> restriction) throws Exception {
         long now = System.currentTimeMillis();

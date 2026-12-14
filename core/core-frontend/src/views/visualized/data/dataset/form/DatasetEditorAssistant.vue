@@ -460,6 +460,7 @@ const publicFailureReason = (error: unknown, fallback: string) => {
     error.category !== 'INTERNAL' &&
     code !== 'provider_authentication' &&
     code !== 'upstream_failed' &&
+    code !== 'unsupported' &&
     code !== 'session_invalidated' &&
     body &&
     typeof body === 'object' &&
@@ -865,7 +866,14 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
     if (event.type === 'FAILED') {
       const tool = turn.process.entries.filter(entry => entry.tool).at(-1)?.tool
       turn.issue = {
-        ...terminalFailure(event, turn.recovery?.stepKind, tool),
+        ...terminalFailure(
+          event,
+          turn.recovery?.stepKind,
+          tool,
+          !!turn.answer.trim() ||
+            !!page.suggestions?.length ||
+            turn.process.entries.some(item => item.kind === 'text' && !!item.text.trim())
+        ),
         executionId: turn.executionId
       }
     }

@@ -1,5 +1,6 @@
 package io.dataease.api.ai.audit;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import org.springframework.web.bind.annotation.*;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
@@ -27,7 +28,17 @@ public interface AiAuditApi {
         }
     }
     record FailedItem(String item, String errorCode, String stage, Integer httpStatus, String providerCode) { }
-    record TaskDiagnostics(String stage, Integer httpStatus, String providerCode, List<FailedItem> failedItems, boolean partialResult) { }
+    record TaskDiagnostics(String stage, Integer httpStatus, String providerCode, List<FailedItem> failedItems,
+            boolean partialResult,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String responseType,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String fieldPath,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String expectedType,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String actualType,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String reason) {
+        public TaskDiagnostics(String stage, Integer httpStatus, String providerCode, List<FailedItem> failedItems, boolean partialResult) {
+            this(stage, httpStatus, providerCode, failedItems, partialResult, null, null, null, null, null);
+        }
+    }
     record Summary(String executionId, String taskId, String attemptId, String sourceAttemptId, Integer attemptNumber,
             @JsonSerialize(using = ToStringSerializer.class) Long actorId,
             @JsonSerialize(using = ToStringSerializer.class) Long organizationId,

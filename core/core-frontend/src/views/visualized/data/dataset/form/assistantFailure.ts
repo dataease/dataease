@@ -25,6 +25,7 @@ export interface AnswerFailure {
   executionId?: string
   tool?: string
   retryMessage?: string
+  incomplete?: boolean
 }
 
 const failureSteps: Partial<Record<string, AnswerFailure['step']>> = {
@@ -56,15 +57,23 @@ export function conversationFailureReason(code?: string) {
   switch (code) {
     case 'connection_interrupted':
     case 'provider_authentication':
+    case 'dns_failed':
+    case 'connection_failed':
+    case 'tls_failed':
+    case 'provider_balance':
+    case 'provider_rejected':
+    case 'max_tokens_unsupported':
+    case 'address_invalid':
+    case 'forbidden':
+    case 'samples_denied':
+    case 'scope_changed':
     case 'input_limit':
     case 'output_limit':
     case 'timeout':
       return t('ai_conversation.' + code)
     default: {
       const key = aiFailureKey(code ?? null)
-      return key === 'test_failed' || code === 'upstream_failed'
-        ? t('ai_conversation.unknown_failure')
-        : t('ai_service.' + key)
+      return key === 'test_failed' ? t('ai_conversation.unknown_failure') : t('ai_service.' + key)
     }
   }
 }
@@ -72,16 +81,16 @@ export function conversationFailureReason(code?: string) {
 export function terminalFailure(
   event: AiConversationEvents['events'][number],
   stepKind?: string | null,
-  lastTool?: AiConversationTool
+  lastTool?: AiConversationTool,
+  partialAnswer = false
 ): AnswerFailure {
   const { t } = useI18n()
   const code = event.error
   const stage = code && Object.hasOwn(failureSteps, code) ? failureSteps[code] : undefined
-  const unknown = code === 'upstream_failed' || aiFailureKey(code ?? null) === 'test_failed'
+  const unknown = aiFailureKey(code ?? null) === 'test_failed'
   let step: AnswerFailure['step'] = stage || 'execution_step'
   if (!stage && stepKind === 'MODEL') step = unknown ? 'model_interrupted' : 'model_step'
-  else if (!stage && (stepKind === 'TOOL' || (!stepKind && lastTool?.status === 'FAILED')))
-    step = 'tool_step'
+  else if (!stage && stepKind === 'TOOL') step = 'tool_step'
   let reason = conversationFailureReason(code)
   if (code === 'step_limit' && event.modelRequests != null && event.maxModelRequests != null) {
     reason = t('ai_conversation.model_request_limit', {
@@ -96,6 +105,7 @@ export function terminalFailure(
   return {
     step,
     reason,
+    incomplete: partialAnswer && step !== 'incomplete' && step !== 'output_step',
     tool:
       lastTool?.status === 'FAILED' && (step === 'tool_step' || step === 'tool_result_step')
         ? lastTool.name

@@ -1,8 +1,13 @@
 package io.dataease.ai.support;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import io.dataease.api.ai.audit.AiAuditApi.TaskDiagnostics;
 import io.dataease.exception.DEException;
 import io.dataease.exception.ErrorCategory;
 import io.dataease.i18n.Translator;
+
+import java.util.List;
+import java.util.Locale;
 
 public final class AiErrors {
     private AiErrors() { }
@@ -13,7 +18,9 @@ public final class AiErrors {
     private static Contract contract(String code) {
         return switch (code) {
             case "execution_route_unavailable" -> new Contract(60002, ErrorCategory.UPSTREAM);
-            case "response_truncated", "model_refusal", "content_filter", "legacy_function_call", "mixed_tool_protocols" ->
+            case "response_truncated", "model_refusal", "content_filter", "legacy_function_call", "mixed_tool_protocols",
+                    "response_empty", "response_content_invalid", "response_incomplete", "response_finish_invalid",
+                    "response_not_stream", "response_service_error", "response_limit" ->
                     new Contract(500, ErrorCategory.UPSTREAM);
             case "model_idle_timeout", "execution_timeout", "provider_request_timeout", "provider_gateway_timeout" ->
                     new Contract(60005, ErrorCategory.UPSTREAM_TIMEOUT);
@@ -31,6 +38,7 @@ public final class AiErrors {
         private long retryAfterMillis;
         private Integer httpStatus;
         private String providerCode;
+        private String stage, responseType, fieldPath, expectedType, actualType, reason;
         private Failure(String code) {
             this(code, contract(code));
         }
@@ -44,6 +52,63 @@ public final class AiErrors {
         public long retryAfterMillis() { return retryAfterMillis; }
         public Integer httpStatus() { return httpStatus; }
         public String providerCode() { return providerCode; }
+        public Failure withHttpStatus(int status) {
+            this.httpStatus = status;
+            return this;
+        }
+    }
+    public static Failure streamError(String providerCode) {
+        var failure = new Failure("response_service_error");
+        failure.stage = "RESPONSE";
+        failure.providerCode = providerCode;
+        return failure;
+    }
+    public static Failure missingStream(int status, String responseType) {
+        var failure = new Failure("response_not_stream");
+        failure.httpStatus = status;
+        failure.stage = "RESPONSE";
+        failure.responseType = responseType;
+        return failure;
+    }
+    // Only protocol constants and JSON types belong in diagnostics. Never retain the offending value.
+    public static Failure diagnostic(String code, String stage, String fieldPath, String reason) {
+        var failure = new Failure(code);
+        failure.stage = stage;
+        failure.fieldPath = fieldPath;
+        failure.reason = reason;
+        return failure;
+    }
+    public static Failure diagnostic(String code, String stage, String fieldPath, String expectedType, JsonNode actual) {
+        var failure = diagnostic(code, stage, fieldPath, null);
+        failure.expectedType = expectedType;
+        if (actual == null || actual.isMissingNode()) failure.reason = "missing";
+        else failure.actualType = actual.isIntegralNumber() ? "integer" : actual.getNodeType().name().toLowerCase(Locale.ROOT);
+        return failure;
+    }
+    // Keep transport classification (including retry eligibility) separate from the final author message.
+    public static String conversationCode(String code, Throwable cause) {
+        if (cause instanceof Failure failure && failure.httpStatus != null) {
+            if ("provider_rejected".equals(code) && "unsupported_parameter".equals(failure.providerCode)) return "provider_unsupported";
+            if ("upstream_failed".equals(code) && failure.httpStatus >= 300) return "provider_failed";
+        }
+        return code;
+    }
+    public static TaskDiagnostics diagnostics(String code, Throwable failure, String step) {
+        String stage = switch (code) {
+            case "interactive_queue_timeout", "interactive_queue_full" -> "QUEUE";
+            case "input_limit" -> "PREPARE";
+            case "output_limit", "response_truncated" -> "OUTPUT";
+            case "execution_timeout", "step_limit" -> "EXECUTION";
+            case "response_empty", "response_invalid", "model_refusal", "content_filter",
+                    "legacy_function_call", "mixed_tool_protocols" -> "RESPONSE";
+            case "sql_read_query_required", "sql_references_unverified", "sql_unsupported_shape", "sql_validation_failed" -> "VALIDATE";
+            case "tool_result_limit", "table_outside_task", "outcome_unknown" -> "TOOL";
+            case "tool_batch_limit", "duplicate_tool_call" -> "TOOL_VALIDATION";
+            case null, default -> step;
+        };
+        if (!(failure instanceof Failure known)) return new TaskDiagnostics(stage, null, null, List.of(), false);
+        return new TaskDiagnostics(known.stage == null ? stage : known.stage, known.httpStatus, known.providerCode,
+                List.of(), false, known.responseType, known.fieldPath, known.expectedType, known.actualType, known.reason);
     }
     public static String code(Exception error) { return error instanceof Failure failure ? failure.safeCode() : "upstream_failed"; }
     public static String taskCode(Throwable error) {
@@ -62,6 +127,12 @@ public final class AiErrors {
     // Show the specific admission failure while retaining the task cancellation and recovery reason.
     public static RuntimeException modelConflict(String reason) {
         return new Failure(reason, new Contract(500, ErrorCategory.CONFLICT, "model_unavailable"));
+    }
+    // Local capability checks keep their existing SDK code and expose only the confirmed restriction.
+    public static Failure unsupported(String reason) {
+        var failure = new Failure(reason, new Contract(500, null, "unsupported"));
+        failure.setMessageKey("i18n_ai_" + reason);
+        return failure;
     }
     public static RuntimeException error(String code) {
         return new Failure(code);

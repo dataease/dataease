@@ -50,7 +50,7 @@ public interface AiConversationScene {
         return resolve(java.util.Objects.toString(editor.resourceId(), ""), java.util.Objects.toString(editor.sql(), ""));
     }
     default Context resolveTask(String resourceId, String input, List<String> selectedTables) {
-        if (selectedTables != null && !selectedTables.isEmpty()) throw AiErrors.error("unsupported");
+        if (selectedTables != null && !selectedTables.isEmpty()) throw AiErrors.unsupported("scope_mismatch");
         return resolve(resourceId, input);
     }
     default List<AiToolProtocol.Definition> tools() { return List.of(); }

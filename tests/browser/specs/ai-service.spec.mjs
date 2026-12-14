@@ -598,13 +598,13 @@ for (const { scenario, failureCode, taskDiagnostics, reason } of [
     scenario: '供应商请求超时',
     failureCode: 'provider_request_timeout',
     taskDiagnostics: { stage: 'MODEL', httpStatus: 408 },
-    reason: '模型服务报告请求超时（HTTP 408）。'
+    reason: '模型服务报告请求超时，请稍后重试。'
   },
   {
     scenario: '供应商网关超时',
     failureCode: 'provider_gateway_timeout',
     taskDiagnostics: { stage: 'MODEL', httpStatus: 504 },
-    reason: '模型网关等待上游服务响应超时（HTTP 504）。'
+    reason: '模型网关等待服务响应超时，请稍后重试。'
   },
   {
     scenario: '未记录原因',
@@ -1484,7 +1484,7 @@ test('维护失败保留表单与手动模型标识，样本默认关闭', async
     })
   )
   await dialog.getByRole('button', { name: '测试模型', exact: true }).click()
-  await expect(dialog.getByRole('alert')).toContainText('模型返回为空或不符合响应格式')
+  await expect(dialog.getByRole('alert')).toContainText('模型返回的数据格式异常')
   await expect(dialog.getByPlaceholder('请输入模型标识')).toHaveValue('manual-model')
   await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
