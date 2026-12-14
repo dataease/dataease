@@ -7,15 +7,16 @@ import io.dataease.i18n.Translator;
 public final class AiErrors {
     private AiErrors() { }
     // Some existing business codes differ from their HTTP category's default code.
-    private record Contract(int businessCode, ErrorCategory category) { }
+    private record Contract(int businessCode, ErrorCategory category, String safeCode) {
+        private Contract(int businessCode, ErrorCategory category) { this(businessCode, category, null); }
+    }
     private static Contract contract(String code) {
         return switch (code) {
             case "execution_route_unavailable" -> new Contract(60002, ErrorCategory.UPSTREAM);
             case "response_truncated" -> new Contract(500, ErrorCategory.UPSTREAM);
             case "model_idle_timeout", "execution_timeout", "provider_request_timeout", "provider_gateway_timeout" ->
                     new Contract(60005, ErrorCategory.UPSTREAM_TIMEOUT);
-            case "legacy_limits", "draft_expired", "model_required", "model_not_configured", "model_disabled", "model_unavailable",
-                    "calc_sql_manual", "calc_dialect_manual", "calc_canvas_manual" ->
+            case "legacy_limits", "draft_expired", "model_required", "calc_sql_manual", "calc_dialect_manual", "calc_canvas_manual" ->
                     new Contract(500, ErrorCategory.VALIDATION);
             case "result_expired", "editor_ended" -> new Contract(50001, ErrorCategory.NOT_FOUND);
             case "forbidden", "disabled", "organization_disabled", "session_invalidated" -> new Contract(70001, ErrorCategory.FORBIDDEN);
@@ -34,11 +35,7 @@ public final class AiErrors {
         }
         private Failure(String code, Contract contract) {
             super(contract.businessCode(), Translator.get("i18n_ai_" + code));
-            // Task cancellation and conversation recovery share the existing model availability reason.
-            safeCode = switch (code) {
-                case "model_not_configured", "model_disabled" -> "model_unavailable";
-                case null, default -> code;
-            };
+            safeCode = contract.safeCode() == null ? code : contract.safeCode();
             if (contract.category() != null) setCategory(contract.category());
             if (contract.category() != null || "scope_changed".equals(code)) setMessageKey("i18n_ai_" + code);
         }
@@ -60,6 +57,10 @@ public final class AiErrors {
         failure.httpStatus = status;
         failure.providerCode = providerCode;
         return failure;
+    }
+    // Show the specific admission failure while retaining the task cancellation and recovery reason.
+    public static RuntimeException modelConflict(String reason) {
+        return new Failure(reason, new Contract(500, ErrorCategory.CONFLICT, "model_unavailable"));
     }
     public static RuntimeException error(String code) {
         return new Failure(code);

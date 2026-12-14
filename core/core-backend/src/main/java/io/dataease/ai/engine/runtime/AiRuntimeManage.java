@@ -591,6 +591,6 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
     }
     private CoreAiModel resolveModel(CoreAiSetting settings, CoreAiOrgPolicy policy) {
         Long selected = policy != null && "SPECIFIED".equals(policy.getMode()) ? policy.getModelId() : settings.getDefaultModelId();
-        return configuration.available(selected);
+        return configuration.executionModel(selected);
     }
 }
