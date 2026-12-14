@@ -1211,6 +1211,24 @@ test('queue and execution failures have distinct public reasons in each supporte
     assert.ok(reasons.every(Boolean))
     assert.equal(new Set(reasons).size, reasons.length)
     assert.equal(terminalFailure({ error: 'execution_timeout' }, 'TOOL').step, 'execution_step')
+    const refusal = terminalFailure({ error: 'model_refusal' }, 'MODEL')
+    const filter = terminalFailure({ error: 'content_filter' }, 'MODEL')
+    const legacy = terminalFailure({ error: 'legacy_function_call' }, 'MODEL')
+    const mixed = terminalFailure({ error: 'mixed_tool_protocols' }, 'MODEL')
+    const [refusalTitle, filterTitle, rephrase, contact] = {
+      'zh-CN': ['模型拒答', '内容过滤', /调整提问/, /联系管理员检查模型配置/],
+      tw: ['模型拒答', '內容過濾', /調整提問/, /聯絡管理員檢查模型設定/],
+      en: ['Model refusal', 'Content filter', /rephrase/i, /administrator.+model configuration/i]
+    }[locale]
+    assert.equal(messages.ai_conversation[refusal.step], refusalTitle)
+    assert.equal(messages.ai_conversation[filter.step], filterTitle)
+    assert.notEqual(refusal.reason, filter.reason)
+    assert.match(refusal.reason, rephrase)
+    assert.match(filter.reason, rephrase)
+    assert.equal(legacy.step, 'model_step')
+    assert.equal(mixed.step, 'model_step')
+    assert.match(legacy.reason, contact)
+    assert.equal(mixed.reason, legacy.reason)
     assert.equal(
       terminalFailure({ error: 'private_provider_detail' }).reason,
       messages.ai_conversation.unknown_failure

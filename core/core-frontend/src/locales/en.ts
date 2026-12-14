@@ -45,6 +45,8 @@ export default {
     output_limit: 'The output exceeds the length limit. Ask for a shorter answer and try again.',
     timeout: 'This execution timed out before the answer was complete.',
     model_step: 'Model call failed',
+    model_refusal: 'Model refusal',
+    content_filter: 'Content filter',
     tool_step: 'Tool execution failed',
     execution_step: 'Answer failed',
     validation_step: 'Validation failed',
@@ -585,6 +587,13 @@ export default {
     failure_upstream_failed:
       'Model request failed. Check connection, authentication and service status.',
     failure_response_invalid: 'The model response is empty or invalid.',
+    failure_model_refusal: 'The model declined to answer. Rephrase your question and try again.',
+    failure_content_filter:
+      'A content filter blocked this request. Rephrase your question and try again.',
+    failure_legacy_function_call:
+      'The model returned an incompatible tool call format. Ask an administrator to check the model configuration.',
+    failure_mixed_tool_protocols:
+      'The model returned an incompatible tool call format. Ask an administrator to check the model configuration.',
     failure_response_truncated:
       'The model reached its output length limit. The response was truncated and is incomplete. Request a shorter answer or ask an administrator to increase the output limit before retrying.',
     failure_unsupported: 'This model option or capability is not supported.',

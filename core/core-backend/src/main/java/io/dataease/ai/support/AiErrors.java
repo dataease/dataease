@@ -13,7 +13,8 @@ public final class AiErrors {
     private static Contract contract(String code) {
         return switch (code) {
             case "execution_route_unavailable" -> new Contract(60002, ErrorCategory.UPSTREAM);
-            case "response_truncated" -> new Contract(500, ErrorCategory.UPSTREAM);
+            case "response_truncated", "model_refusal", "content_filter", "legacy_function_call", "mixed_tool_protocols" ->
+                    new Contract(500, ErrorCategory.UPSTREAM);
             case "model_idle_timeout", "execution_timeout", "provider_request_timeout", "provider_gateway_timeout" ->
                     new Contract(60005, ErrorCategory.UPSTREAM_TIMEOUT);
             case "legacy_limits", "draft_expired", "model_required", "calc_sql_manual", "calc_dialect_manual", "calc_canvas_manual" ->

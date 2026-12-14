@@ -6,6 +6,8 @@ export interface AnswerFailure {
   step:
     | 'progress_step'
     | 'model_step'
+    | 'model_refusal'
+    | 'content_filter'
     | 'model_interrupted'
     | 'input_step'
     | 'output_step'
@@ -37,6 +39,10 @@ const failureSteps: Partial<Record<string, AnswerFailure['step']>> = {
   input_limit: 'input_step',
   output_limit: 'output_step',
   response_truncated: 'output_step',
+  model_refusal: 'model_refusal',
+  content_filter: 'content_filter',
+  legacy_function_call: 'model_step',
+  mixed_tool_protocols: 'model_step',
   table_outside_task: 'tool_step',
   sql_validation_failed: 'sql_validation_step',
   sql_read_query_required: 'sql_validation_step',
