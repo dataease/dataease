@@ -7,7 +7,7 @@ export default function defaultConditionTrans(canvasInfo) {
   const componentMap = {}
   // 获取所有查询条件
   componentDataArray.forEach(item => {
-    if (item.component === 'VQuery') {
+    if (item.component === 'VQuery' && Array.isArray(item.propValue)) {
       item.propValue.forEach(filterItem => {
         componentMap[filterItem.id] = item
       })

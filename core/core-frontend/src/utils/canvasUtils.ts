@@ -48,6 +48,7 @@ import { isDesktop } from '@/utils/ModelUtil'
 import { ShorthandMode } from '@/Types'
 import { formatterItem } from '@/views/chart/components/js/formatter'
 import { initializeDynamicTimeDefaults } from '@/custom-component/v-query/dynamic-time-default'
+import { normalizeQueryPropValue } from '@/custom-component/v-query/normalize-query-prop-value'
 const { t } = useI18n()
 const appearanceStore = useAppearanceStoreWithOut()
 const { wsCache } = useCache()
@@ -607,6 +608,7 @@ export function initCanvasDataPrepare(dvId, params, callBack) {
     const canvasStyleResult = JSON.parse(canvasInfo.canvasStyleData)
     const canvasViewInfoPreview = canvasInfo.canvasViewInfo
     if (!Array.isArray(canvasDataResult)) throw new Error('Invalid canvas component data')
+    normalizeQueryPropValue(canvasDataResult)
     historyAdaptor(canvasStyleResult, canvasDataResult, canvasInfo, attachInfo, canvasVersion)
     initializeDynamicTimeDefaults(canvasDataResult)
     const curPreviewGap =
@@ -721,8 +723,8 @@ export function initCanvasDataMobile(dvId, params, callBack) {
         ele.style = mStyle || style
         ele.events = mEvents || events
         ele.commonBackground = mCommonBackground || commonBackground
-        if (ele.component === 'VQuery') {
-          ele.propValue?.forEach(queryItem => {
+        if (ele.component === 'VQuery' && Array.isArray(ele.propValue)) {
+          ele.propValue.forEach(queryItem => {
             queryItem.placeholder = queryItem.mPlaceholder || queryItem.placeholder
             queryItem.queryConditionWidth =
               queryItem.mQueryConditionWidth || queryItem.queryConditionWidth

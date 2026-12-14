@@ -371,7 +371,9 @@ const releaseSelect = id => {
 }
 
 const fillRequireVal = arr => {
-  element.value.propValue?.forEach(next => {
+  const conditionList = element.value.propValue
+  if (!Array.isArray(conditionList)) return
+  conditionList.forEach(next => {
     if (arr.some(itx => next.checkedFields.includes(itx)) && next.required) {
       if (next.displayType === '8') {
         const { conditionValueF, conditionValueS, conditionType } = next
@@ -492,7 +494,8 @@ const getQueryConditionWidth = () => {
 
 const getCascadeList = () => {
   const { propValue, cascade = [] } = props.element
-  const defaultValueFirstItemMap = propValue.reduce((pre, next) => {
+  const conditionList = Array.isArray(propValue) ? propValue : []
+  const defaultValueFirstItemMap = conditionList.reduce((pre, next) => {
     pre[next.id] = next.defaultValueFirstItem
     return pre
   }, {})
