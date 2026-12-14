@@ -155,6 +155,27 @@ public final class JdbcUrlSecurityPolicy {
         return jdbcUrl;
     }
 
+    /**
+     * 校验配置中的 dataBase / schema 标识符：只允许普通标识符字符，拒绝引号、
+     * 空白、注释、分号等 SQL 元字符。与 {@link #validate} 互补，
+     * 因为 dataBase / schema 不经过 jdbcUrl 校验但会进入元数据查询。
+     */
+    public static void validateIdentifiers(String dataBase, String schema) {
+        validateIdentifier("dataBase", dataBase);
+        validateIdentifier("schema", schema);
+    }
+
+    private static void validateIdentifier(String name, String value) {
+        if (StringUtils.isBlank(value)) {
+            return;
+        }
+        String normalized = canonicalize(value);
+        if (normalized.length() > 64 || !normalized.matches("[A-Za-z0-9_$#@.-]+")
+                || StringUtils.contains(normalized, "--") || StringUtils.contains(normalized, "/*")) {
+            DEException.throwException("Illegal identifier: " + name);
+        }
+    }
+
     public static String trustedDriverClass(String type) {
         return JdbcDriverPolicy.trustedDriverClass(type);
     }

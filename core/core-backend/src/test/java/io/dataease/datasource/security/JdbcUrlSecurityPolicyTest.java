@@ -80,6 +80,24 @@ public class JdbcUrlSecurityPolicyTest {
     }
 
     @Test
+    public void validateIdentifiersRejectsSqlInjection() {
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validateIdentifiers("test", "x' OR nspname='public"));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validateIdentifiers("test'/**/UNION/**/SELECT/**/user()", null));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validateIdentifiers("test;DROP TABLE t", "public"));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validateIdentifiers(null, "public schema"));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validateIdentifiers(null, "s--"));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validateIdentifiers("a/*b", null));
+    }
+
+    @Test
+    public void validateIdentifiersAllowsOrdinaryIdentifiers() {
+        JdbcUrlSecurityPolicy.validateIdentifiers("test", "public");
+        JdbcUrlSecurityPolicy.validateIdentifiers("catalog.db", "my_schema");
+        JdbcUrlSecurityPolicy.validateIdentifiers("my-db", "schema$1");
+        JdbcUrlSecurityPolicy.validateIdentifiers(null, null);
+    }
+
+    @Test
     public void validateAllowsSafeKingbaseAndPgJdbcUrl() {
         assertEquals("jdbc:kingbase8://127.0.0.1:1/db?currentSchema=public",
                 JdbcUrlSecurityPolicy.validate("kingbase", "com.kingbase8.Driver", "jdbc:kingbase8://127.0.0.1:1/db?currentSchema=public", ""));

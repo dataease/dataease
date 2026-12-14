@@ -43,6 +43,7 @@ import io.dataease.datasource.manage.DatasourceMetadataAccess;
 import io.dataease.datasource.manage.DatasourceSyncManage;
 import io.dataease.datasource.manage.EngineConfigManage;
 import io.dataease.datasource.manage.EngineManage;
+import io.dataease.datasource.security.JdbcUrlSecurityPolicy;
 import io.dataease.datasource.manage.DatasourceScheduleManage;
 import io.dataease.datasource.manage.DatasourceInvokeManage;
 import io.dataease.datasource.manage.DatasetTableQueryManage;
@@ -1803,6 +1804,21 @@ public class DatasourceServer implements DatasourceApi {
 
         if (!list.contains(datasource.getType())) {
             DEException.throwException("Datasource type not supported.");
+        }
+        validateConfigurationIdentifiers(datasource);
+    }
+
+    private void validateConfigurationIdentifiers(DatasourceDTO datasource) {
+        if (StringUtils.isBlank(datasource.getConfiguration())) {
+            return;
+        }
+        try {
+            DatasourceConfiguration configuration = JsonUtil.parseObject(datasource.getConfiguration(), DatasourceConfiguration.class);
+            JdbcUrlSecurityPolicy.validateIdentifiers(configuration.getDataBase(), configuration.getSchema());
+        } catch (DEException e) {
+            throw e;
+        } catch (Exception e) {
+            LogUtil.warn("Unable to validate datasource identifiers: " + e.getMessage());
         }
     }
 

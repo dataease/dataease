@@ -327,14 +327,16 @@ public class CalciteProvider extends Provider {
 
         try (ConnectionObj con = getConnection(datasourceRequest.getDatasource())) {
             datasourceRequest.setDsVersion(con.getConnection().getMetaData().getDatabaseMajorVersion());
-            String querySql = getTablesSql(datasourceRequest).get(0);
-            Statement statement = getStatement(con.getConnection(), 30);
-            ResultSet resultSet = statement.executeQuery(querySql);
-            if (resultSet != null) {
-                resultSet.close();
-            }
-            if (statement != null) {
-                statement.close();
+            for (QueryAndParams queryAndParams : getTablesSql(datasourceRequest)) {
+                try (PreparedStatement statement = con.getConnection().prepareStatement(queryAndParams.sql())) {
+                    statement.setQueryTimeout(30);
+                    for (int i = 0; i < queryAndParams.params().size(); i++) {
+                        statement.setString(i + 1, queryAndParams.params().get(i));
+                    }
+                    try (ResultSet resultSet = statement.executeQuery()) {
+                        // 仅验证可执行，不消费结果集
+                    }
+                }
             }
         } catch (Exception e) {
             throw e;
@@ -345,13 +347,20 @@ public class CalciteProvider extends Provider {
     @Override
     public List<DatasetTableDTO> getTables(DatasourceRequest datasourceRequest) {
         List<DatasetTableDTO> tables = new ArrayList<>();
-        try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId()); Statement statement = getStatement(con, 30)) {
+        try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId())) {
             datasourceRequest.setDsVersion(con.getMetaData().getDatabaseMajorVersion());
-            List<String> tablesSqls = getTablesSql(datasourceRequest);
-            for (String tablesSql : tablesSqls) {
-                ResultSet resultSet = statement.executeQuery(tablesSql);
-                while (resultSet.next()) {
-                    tables.add(getTableDesc(datasourceRequest, resultSet));
+            List<QueryAndParams> tablesSqls = getTablesSql(datasourceRequest);
+            for (QueryAndParams tablesSql : tablesSqls) {
+                try (PreparedStatement statement = con.prepareStatement(tablesSql.sql())) {
+                    statement.setQueryTimeout(30);
+                    for (int i = 0; i < tablesSql.params().size(); i++) {
+                        statement.setString(i + 1, tablesSql.params().get(i));
+                    }
+                    try (ResultSet resultSet = statement.executeQuery()) {
+                        while (resultSet.next()) {
+                            tables.add(getTableDesc(datasourceRequest, resultSet));
+                        }
+                    }
                 }
             }
         } catch (Exception e) {
@@ -1540,7 +1549,8 @@ public class CalciteProvider extends Provider {
                 break;
             case db2:
                 configuration = JsonUtil.parseObject(ds.getConfiguration(), Db2.class);
-                dataSource.setValidationQuery("select 1 from syscat.tables  WHERE TABSCHEMA ='DE_SCHEMA' AND \"TYPE\" = 'T'".replace("DE_SCHEMA", configuration.getSchema()));
+                dataSource.setValidationQuery("select 1 from syscat.tables  WHERE TABSCHEMA ='"
+                        + StringUtils.defaultString(configuration.getSchema()).replace("'", "''") + "' AND \"TYPE\" = 'T'");
                 if (StringUtils.isNotBlank(configuration.getUsername())) {
                     dataSource.setUsername(configuration.getUsername());
                 }
@@ -2051,8 +2061,8 @@ public class CalciteProvider extends Provider {
         return new QueryAndParams(sql, bindParams);
     }
 
-    private List<String> getTablesSql(DatasourceRequest datasourceRequest) throws DEException {
-        List<String> tableSqls = new ArrayList<>();
+    private List<QueryAndParams> getTablesSql(DatasourceRequest datasourceRequest) throws DEException {
+        List<QueryAndParams> tableSqls = new ArrayList<>();
         DatasourceConfiguration.DatasourceType datasourceType = DatasourceConfiguration.DatasourceType.valueOf(datasourceRequest.getDatasource().getType());
         DatasourceConfiguration configuration = null;
         String database = "";
@@ -2060,99 +2070,97 @@ public class CalciteProvider extends Provider {
             case StarRocks:
             case doris:
                 configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Mysql.class);
-                if (StringUtils.isEmpty(configuration.getUrlType()) || configuration.getUrlType().equalsIgnoreCase("hostName")) {
-                    database = configuration.getDataBase();
-                } else {
-                    Pattern WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mysql://(.*):(\\d+)/(.*)");
-                    if (configuration.getJdbcUrl().startsWith("jdbc:mariadb")) {
-                        WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mariadb://(.*):(\\d+)/(.*)");
-                    }
-                    Matcher matcher = WITH_SQL_FRAGMENT.matcher(configuration.getJdbcUrl());
-                    matcher.find();
-                    String[] databasePrams = matcher.group(3).split("\\?");
-                    database = databasePrams[0];
-                }
+                database = resolveDatabase(configuration);
                 if (database.contains(".")) {
-                    tableSqls.add("show tables");
+                    tableSqls.add(new QueryAndParams("show tables", List.of()));
                 } else {
-                    tableSqls.add(String.format("SELECT TABLE_NAME,TABLE_COMMENT FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = '%s' ;", database));
+                    List<String> bindParams = new ArrayList<>();
+                    String sql = bindQuery("SELECT TABLE_NAME,TABLE_COMMENT FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = %s", bindParams, database);
+                    tableSqls.add(new QueryAndParams(sql, bindParams));
                 }
                 break;
             case mongo:
-                tableSqls.add("show tables");
+                tableSqls.add(new QueryAndParams("show tables", List.of()));
                 break;
             case mysql:
             case mariadb:
             case TiDB:
                 configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Mysql.class);
-                if (StringUtils.isEmpty(configuration.getUrlType()) || configuration.getUrlType().equalsIgnoreCase("hostName")) {
-                    database = configuration.getDataBase();
-                } else {
-                    Pattern WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mysql://(.*):(\\d+)/(.*)");
-                    if (configuration.getJdbcUrl().startsWith("jdbc:mariadb")) {
-                        WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mariadb://(.*):(\\d+)/(.*)");
-                    }
-                    Matcher matcher = WITH_SQL_FRAGMENT.matcher(configuration.getJdbcUrl());
-                    matcher.find();
-                    String[] databasePrams = matcher.group(3).split("\\?");
-                    database = databasePrams[0];
-                }
-                tableSqls.add(String.format("SELECT TABLE_NAME,TABLE_COMMENT FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = '%s' ;", database));
+                database = resolveDatabase(configuration);
+                List<String> mysqlParams = new ArrayList<>();
+                String mysqlSql = bindQuery("SELECT TABLE_NAME,TABLE_COMMENT FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = %s", mysqlParams, database);
+                tableSqls.add(new QueryAndParams(mysqlSql, mysqlParams));
                 break;
             case oracle:
                 configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Oracle.class);
                 if (StringUtils.isEmpty(configuration.getSchema())) {
                     DEException.throwException(Translator.get("i18n_schema_is_empty"));
                 }
-                tableSqls.add("select table_name, comments, owner  from all_tab_comments where owner='" + configuration.getSchema() + "' AND table_type = 'TABLE'");
-                tableSqls.add("select table_name, comments, owner  from all_tab_comments where owner='" + configuration.getSchema() + "' AND table_type = 'VIEW'");
-                tableSqls.add("SELECT \n" + "    m.mview_name,\n" + "    c.comments\n" + "FROM \n" + "    ALL_MVIEWS m\n" + "LEFT JOIN \n" + "    ALL_TAB_COMMENTS c \n" + "ON \n" + "    m.owner = c.owner \n" + "    AND m.mview_name = c.table_name\n" + "    AND c.table_type = 'MATERIALIZED VIEW'\n" + "WHERE m.OWNER ='DE_SCHEMA'".replace("DE_SCHEMA", configuration.getSchema()));
+                List<String> oracleParams1 = new ArrayList<>();
+                tableSqls.add(new QueryAndParams(bindQuery("select table_name, comments, owner from all_tab_comments where owner=%s AND table_type = 'TABLE'", oracleParams1, configuration.getSchema()), oracleParams1));
+                List<String> oracleParams2 = new ArrayList<>();
+                tableSqls.add(new QueryAndParams(bindQuery("select table_name, comments, owner from all_tab_comments where owner=%s AND table_type = 'VIEW'", oracleParams2, configuration.getSchema()), oracleParams2));
+                List<String> oracleParams3 = new ArrayList<>();
+                tableSqls.add(new QueryAndParams(bindQuery("SELECT m.mview_name, c.comments FROM ALL_MVIEWS m LEFT JOIN ALL_TAB_COMMENTS c ON m.owner = c.owner AND m.mview_name = c.table_name AND c.table_type = 'MATERIALIZED VIEW' WHERE m.OWNER = %s", oracleParams3, configuration.getSchema()), oracleParams3));
                 break;
             case db2:
                 configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Db2.class);
                 if (StringUtils.isEmpty(configuration.getSchema())) {
                     DEException.throwException(Translator.get("i18n_schema_is_empty"));
                 }
-                tableSqls.add("select TABNAME, REMARKS from syscat.tables  WHERE TABSCHEMA ='DE_SCHEMA' AND \"TYPE\" = 'T'".replace("DE_SCHEMA", configuration.getSchema()));
+                List<String> db2Params = new ArrayList<>();
+                tableSqls.add(new QueryAndParams(bindQuery("select TABNAME, REMARKS from syscat.tables WHERE TABSCHEMA =%s AND \"TYPE\" = 'T'", db2Params, configuration.getSchema()), db2Params));
                 break;
             case sqlServer:
                 configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Sqlserver.class);
                 if (StringUtils.isEmpty(configuration.getSchema())) {
                     DEException.throwException(Translator.get("i18n_schema_is_empty"));
                 }
-                tableSqls.add("SELECT   \n" + "    t.name AS TableName,  \n" + "    ep.value AS TableDescription  \n" + "FROM   \n" + "    sys.tables t  \n" + "LEFT OUTER JOIN   sys.schemas sc ON sc.schema_id =t.schema_id \n" + "LEFT OUTER JOIN   \n" + "    sys.extended_properties ep ON t.object_id = ep.major_id   \n" + "                               AND ep.minor_id = 0   \n" + "                               AND ep.class = 1  \n" + "                               AND ep.name = 'MS_Description'\n" + "where sc.name ='DS_SCHEMA'".replace("DS_SCHEMA", configuration.getSchema()));
-                tableSqls.add("SELECT   \n" + "    t.name AS TableName,  \n" + "    ep.value AS TableDescription  \n" + "FROM   \n" + "    sys.views t  \n" + "LEFT OUTER JOIN   sys.schemas sc ON sc.schema_id =t.schema_id \n" + "LEFT OUTER JOIN   \n" + "    sys.extended_properties ep ON t.object_id = ep.major_id   \n" + "                               AND ep.minor_id = 0   \n" + "                               AND ep.class = 1  \n" + "                               AND ep.name = 'MS_Description'\n" + "where sc.name ='DS_SCHEMA'".replace("DS_SCHEMA", configuration.getSchema()));
+                List<String> sqlServerParams1 = new ArrayList<>();
+                tableSqls.add(new QueryAndParams(bindQuery("SELECT t.name AS TableName, ep.value AS TableDescription FROM sys.tables t LEFT OUTER JOIN sys.schemas sc ON sc.schema_id = t.schema_id LEFT OUTER JOIN sys.extended_properties ep ON t.object_id = ep.major_id AND ep.minor_id = 0 AND ep.class = 1 AND ep.name = 'MS_Description' where sc.name = %s", sqlServerParams1, configuration.getSchema()), sqlServerParams1));
+                List<String> sqlServerParams2 = new ArrayList<>();
+                tableSqls.add(new QueryAndParams(bindQuery("SELECT t.name AS TableName, ep.value AS TableDescription FROM sys.views t LEFT OUTER JOIN sys.schemas sc ON sc.schema_id = t.schema_id LEFT OUTER JOIN sys.extended_properties ep ON t.object_id = ep.major_id AND ep.minor_id = 0 AND ep.class = 1 AND ep.name = 'MS_Description' where sc.name = %s", sqlServerParams2, configuration.getSchema()), sqlServerParams2));
                 break;
             case pg:
                 configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Pg.class);
                 if (StringUtils.isEmpty(configuration.getSchema())) {
                     DEException.throwException(Translator.get("i18n_schema_is_empty"));
                 }
-                tableSqls.add("SELECT  \n" + "    relname AS TableName,  \n" + "    obj_description(relfilenode::regclass, 'pg_class') AS TableDescription  \n" + "FROM  \n" + "    pg_class  \n" + "WHERE  \n" + "   relkind in  ('r','p', 'f')  \n" + "    AND relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = 'SCHEMA') ".replace("SCHEMA", configuration.getSchema()));
-                tableSqls.add("SELECT \n" + "    c.relname AS view_name,\n" + "    COALESCE(d.description, '') AS view_description\n" + "FROM \n" + "    pg_class c\n" + "JOIN \n" + "    pg_namespace n ON c.relnamespace = n.oid\n" + "LEFT JOIN \n" + "    pg_description d ON c.oid = d.objoid\n" + "WHERE \n" + "    c.relkind = 'v'  \n" + "    AND n.nspname = 'SCHEMA'".replace("SCHEMA", configuration.getSchema()));
-                tableSqls.add("SELECT \n" + "    c.relname AS materialized_view_name,\n" + "    COALESCE(d.description, '') AS view_description\n" + "FROM \n" + "    pg_class c\n" + "JOIN \n" + "    pg_namespace n ON c.relnamespace = n.oid\n" + "LEFT JOIN \n" + "    pg_description d ON c.oid = d.objoid\n" + "WHERE \n" + "    c.relkind = 'm' and n.nspname ='SCHEMA';  ".replace("SCHEMA", configuration.getSchema()));
+                List<String> pgParams1 = new ArrayList<>();
+                tableSqls.add(new QueryAndParams(bindQuery("SELECT relname AS TableName, obj_description(relfilenode::regclass, 'pg_class') AS TableDescription FROM pg_class WHERE relkind in ('r','p', 'f') AND relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = %s)", pgParams1, configuration.getSchema()), pgParams1));
+                List<String> pgParams2 = new ArrayList<>();
+                tableSqls.add(new QueryAndParams(bindQuery("SELECT c.relname AS view_name, COALESCE(d.description, '') AS view_description FROM pg_class c JOIN pg_namespace n ON c.relnamespace = n.oid LEFT JOIN pg_description d ON c.oid = d.objoid WHERE c.relkind = 'v' AND n.nspname = %s", pgParams2, configuration.getSchema()), pgParams2));
+                List<String> pgParams3 = new ArrayList<>();
+                tableSqls.add(new QueryAndParams(bindQuery("SELECT c.relname AS materialized_view_name, COALESCE(d.description, '') AS view_description FROM pg_class c JOIN pg_namespace n ON c.relnamespace = n.oid LEFT JOIN pg_description d ON c.oid = d.objoid WHERE c.relkind = 'm' and n.nspname = %s", pgParams3, configuration.getSchema()), pgParams3));
                 break;
             case gaussdb:
                 configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), GaussDB.class);
                 if (StringUtils.isEmpty(configuration.getSchema())) {
                     DEException.throwException(Translator.get("i18n_schema_is_empty"));
                 }
-                tableSqls.add("SELECT  \n" + "    relname AS TableName,  \n" + "    obj_description(relfilenode::regclass, 'pg_class') AS TableDescription  \n" + "FROM  \n" + "    pg_class  \n" + "WHERE  \n" + "   relkind in  ('r','p', 'f')  \n" + "    AND relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = 'SCHEMA') ".replace("SCHEMA", configuration.getSchema()));
-                tableSqls.add("SELECT \n" + "    c.relname AS view_name,\n" + "    COALESCE(d.description, '') AS view_description\n" + "FROM \n" + "    pg_class c\n" + "JOIN \n" + "    pg_namespace n ON c.relnamespace = n.oid\n" + "LEFT JOIN \n" + "    pg_description d ON c.oid = d.objoid\n" + "WHERE \n" + "    c.relkind = 'v'  \n" + "    AND n.nspname = 'SCHEMA'".replace("SCHEMA", configuration.getSchema()));
-                tableSqls.add("SELECT \n" + "    c.relname AS materialized_view_name,\n" + "    COALESCE(d.description, '') AS view_description\n" + "FROM \n" + "    pg_class c\n" + "JOIN \n" + "    pg_namespace n ON c.relnamespace = n.oid\n" + "LEFT JOIN \n" + "    pg_description d ON c.oid = d.objoid\n" + "WHERE \n" + "    c.relkind = 'm' and n.nspname ='SCHEMA';  ".replace("SCHEMA", configuration.getSchema()));
+                List<String> gaussdbParams1 = new ArrayList<>();
+                tableSqls.add(new QueryAndParams(bindQuery("SELECT relname AS TableName, obj_description(relfilenode::regclass, 'pg_class') AS TableDescription FROM pg_class WHERE relkind in ('r','p', 'f') AND relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = %s)", gaussdbParams1, configuration.getSchema()), gaussdbParams1));
+                List<String> gaussdbParams2 = new ArrayList<>();
+                tableSqls.add(new QueryAndParams(bindQuery("SELECT c.relname AS view_name, COALESCE(d.description, '') AS view_description FROM pg_class c JOIN pg_namespace n ON c.relnamespace = n.oid LEFT JOIN pg_description d ON c.oid = d.objoid WHERE c.relkind = 'v' AND n.nspname = %s", gaussdbParams2, configuration.getSchema()), gaussdbParams2));
+                List<String> gaussdbParams3 = new ArrayList<>();
+                tableSqls.add(new QueryAndParams(bindQuery("SELECT c.relname AS materialized_view_name, COALESCE(d.description, '') AS view_description FROM pg_class c JOIN pg_namespace n ON c.relnamespace = n.oid LEFT JOIN pg_description d ON c.oid = d.objoid WHERE c.relkind = 'm' and n.nspname = %s", gaussdbParams3, configuration.getSchema()), gaussdbParams3));
                 break;
             case kingbase:
                 configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Kingbase.class);
                 if (StringUtils.isEmpty(configuration.getSchema())) {
                     DEException.throwException(Translator.get("i18n_schema_is_empty"));
                 }
-                tableSqls.add("SELECT  \n" + "    relname AS TableName,  \n" + "    obj_description(relfilenode::regclass, 'pg_class') AS TableDescription  \n" + "FROM  \n" + "    pg_class  \n" + "WHERE  \n" + "   relkind in  ('r','p', 'f')  \n" + "    AND relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = 'SCHEMA') ".replace("SCHEMA", configuration.getSchema()));
-                tableSqls.add("SELECT \n" + "    c.relname AS view_name,\n" + "    COALESCE(d.description, '') AS view_description\n" + "FROM \n" + "    pg_class c\n" + "JOIN \n" + "    pg_namespace n ON c.relnamespace = n.oid\n" + "LEFT JOIN \n" + "    pg_description d ON c.oid = d.objoid\n" + "WHERE \n" + "    c.relkind = 'v'  \n" + "    AND n.nspname = 'SCHEMA'".replace("SCHEMA", configuration.getSchema()));
-                tableSqls.add("SELECT \n" + "    c.relname AS materialized_view_name,\n" + "    COALESCE(d.description, '') AS view_description\n" + "FROM \n" + "    pg_class c\n" + "JOIN \n" + "    pg_namespace n ON c.relnamespace = n.oid\n" + "LEFT JOIN \n" + "    pg_description d ON c.oid = d.objoid\n" + "WHERE \n" + "    c.relkind = 'm' and n.nspname ='SCHEMA';  ".replace("SCHEMA", configuration.getSchema()));
+                List<String> kingbaseParams1 = new ArrayList<>();
+                tableSqls.add(new QueryAndParams(bindQuery("SELECT relname AS TableName, obj_description(relfilenode::regclass, 'pg_class') AS TableDescription FROM pg_class WHERE relkind in ('r','p', 'f') AND relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = %s)", kingbaseParams1, configuration.getSchema()), kingbaseParams1));
+                List<String> kingbaseParams2 = new ArrayList<>();
+                tableSqls.add(new QueryAndParams(bindQuery("SELECT c.relname AS view_name, COALESCE(d.description, '') AS view_description FROM pg_class c JOIN pg_namespace n ON c.relnamespace = n.oid LEFT JOIN pg_description d ON c.oid = d.objoid WHERE c.relkind = 'v' AND n.nspname = %s", kingbaseParams2, configuration.getSchema()), kingbaseParams2));
+                List<String> kingbaseParams3 = new ArrayList<>();
+                tableSqls.add(new QueryAndParams(bindQuery("SELECT c.relname AS materialized_view_name, COALESCE(d.description, '') AS view_description FROM pg_class c JOIN pg_namespace n ON c.relnamespace = n.oid LEFT JOIN pg_description d ON c.oid = d.objoid WHERE c.relkind = 'm' and n.nspname = %s", kingbaseParams3, configuration.getSchema()), kingbaseParams3));
                 break;
             case redshift:
                 configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), CK.class);
-                tableSqls.add("SELECT  \n" + "    relname AS TableName,  \n" + "    obj_description(relfilenode::regclass, 'pg_class') AS TableDescription  \n" + "FROM  \n" + "    pg_class  \n" + "WHERE  \n" + "   relkind in  ('r','p', 'f')  \n" + "    AND relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = 'SCHEMA') ".replace("SCHEMA", configuration.getSchema()));
+                List<String> redshiftParams = new ArrayList<>();
+                tableSqls.add(new QueryAndParams(bindQuery("SELECT relname AS TableName, obj_description(relfilenode::regclass, 'pg_class') AS TableDescription FROM pg_class WHERE relkind in ('r','p', 'f') AND relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = %s)", redshiftParams, configuration.getSchema()), redshiftParams));
                 break;
             case ck:
                 configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), CK.class);
@@ -2165,19 +2173,32 @@ public class CalciteProvider extends Provider {
                     String[] databasePrams = matcher.group(3).split("\\?");
                     database = databasePrams[0];
                 }
+                List<String> ckParams = new ArrayList<>();
                 if (datasourceRequest.getDsVersion() < 22) {
-                    tableSqls.add("SELECT name, name FROM system.tables where database='DATABASE';".replace("DATABASE", database));
+                    tableSqls.add(new QueryAndParams(bindQuery("SELECT name, name FROM system.tables where database=%s", ckParams, database), ckParams));
                 } else {
-                    tableSqls.add("SELECT name, comment FROM system.tables where database='DATABASE';".replace("DATABASE", database));
+                    tableSqls.add(new QueryAndParams(bindQuery("SELECT name, comment FROM system.tables where database=%s", ckParams, database), ckParams));
                 }
-
-
                 break;
             default:
-                tableSqls.add("show tables");
+                tableSqls.add(new QueryAndParams("show tables", List.of()));
         }
         return tableSqls;
 
+    }
+
+    private String resolveDatabase(DatasourceConfiguration configuration) {
+        if (StringUtils.isEmpty(configuration.getUrlType()) || configuration.getUrlType().equalsIgnoreCase("hostName")) {
+            return configuration.getDataBase();
+        }
+        Pattern WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mysql://(.*):(\\d+)/(.*)");
+        if (configuration.getJdbcUrl().startsWith("jdbc:mariadb")) {
+            WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mariadb://(.*):(\\d+)/(.*)");
+        }
+        Matcher matcher = WITH_SQL_FRAGMENT.matcher(configuration.getJdbcUrl());
+        matcher.find();
+        String[] databasePrams = matcher.group(3).split("\\?");
+        return databasePrams[0];
     }
 
     private String resolveDb2Username(Db2 db2) {
