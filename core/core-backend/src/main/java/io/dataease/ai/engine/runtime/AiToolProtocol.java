@@ -108,6 +108,10 @@ public final class AiToolProtocol {
     private static AiErrors.Failure badArguments(String reason) {
         return AiErrors.diagnostic("tool_arguments_invalid", "TOOL_VALIDATION", "delta.tool_calls[].function.arguments", reason);
     }
+    /** A declared argument passed schema checks but its value was rejected by the tool. */
+    public static AiErrors.Failure invalidArgumentValue() {
+        return badArguments("value");
+    }
     /** Only malformed arguments of a known tool can request model correction; never expose the exception. */
     public static String correction(Call call, AiRecovery recovery, Set<String> invalid, AiErrors.Failure malformed) {
         String canonical = call.name() + ":" + Objects.toString(call.arguments(), "").strip();
