@@ -331,7 +331,7 @@ public final class AuditRegression {
                 replies.add(new Reply(status, "text/html", "private-payload"));
                 var details = failedSummary(mvc, json, status == 504 ? "provider_gateway_timeout" : "provider_unavailable", 1).path("taskDiagnostics");
                 if (details.path("httpStatus").asInt() != status || details.hasNonNull("providerCode"))
-                    throw new AssertionError("Unparseable errors retain the actual server response status");
+                    throw new AssertionError("Unparsable errors retain the actual server response status");
             }
             mode.set("idle-native");
             var savedRequest = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
