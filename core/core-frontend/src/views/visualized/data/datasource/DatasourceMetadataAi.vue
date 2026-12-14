@@ -70,7 +70,9 @@ const finish = (data: MetadataAiTask | null) => {
       ? tr('aiNoResults')
       : tr(props.kind === 'RELATION' ? 'aiRelationResult' : 'aiSemanticResult', { ...data }))
   ElMessage({
-    message: data.errorMessage ? `${message} · ${data.errorMessage} (${data.errorCode})` : message,
+    message: data.errorMessage
+      ? `${message.replace(/[。.]+$/, '')} · ${data.errorMessage} (${data.errorCode})`
+      : message,
     type:
       data.status === 'FAILED'
         ? 'error'
