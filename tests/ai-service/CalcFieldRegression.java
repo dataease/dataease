@@ -170,6 +170,7 @@ final class CalcFieldRegression {
         var preview = new DatasetDataManage() {
             @Override public String previewCalcField(DatasetGroupInfoDTO draft, long fieldId, long deadline) throws Exception {
                 String value = draft.getAllFields().stream().filter(f -> f.getId() == fieldId).findFirst().orElseThrow().getOriginName();
+                if ("missing-verdict".equals(previewMode)) return null;
                 if ("current-formula".equals(previewMode)) {
                     if (!"[102] + 77".equals(value)) throw new AssertionError("Provider received an earlier expression: " + value);
                     previews.incrementAndGet();

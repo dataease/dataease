@@ -31,8 +31,9 @@ public record AiTool<C>(AiToolProtocol.Definition definition, Action<C> action) 
     }
 
     public String execute(C scope, Map<String, String> arguments, Runnable active, long deadline) {
-        if (!arguments.keySet().equals(definition.parameters().keySet())) throw AiErrors.error("unsupported");
-        if (arguments.values().stream().anyMatch(value -> value == null || value.isBlank())) throw AiErrors.error("invalid");
+        if (!arguments.keySet().equals(definition.parameters().keySet())
+                || arguments.values().stream().anyMatch(value -> value == null || value.isBlank()))
+            throw AiErrors.diagnostic("tool_configuration_invalid", "TOOL", null, "parameter_mismatch");
         Runnable check = () -> {
             active.run();
             if (Thread.currentThread().isInterrupted()) throw AiErrors.error("cancelled");
@@ -48,6 +49,7 @@ public record AiTool<C>(AiToolProtocol.Definition definition, Action<C> action) 
     public static <C> String execute(List<AiTool<C>> allowed, C scope, String name,
                                     Map<String, String> arguments, Runnable active, long deadline) {
         return allowed.stream().filter(tool -> tool.definition().name().equals(name)).findFirst()
-                .orElseThrow(() -> AiErrors.error("unsupported")).execute(scope, arguments, active, deadline);
+                .orElseThrow(() -> AiErrors.diagnostic("tool_configuration_invalid", "TOOL", null, "not_implemented"))
+                .execute(scope, arguments, active, deadline);
     }
 }

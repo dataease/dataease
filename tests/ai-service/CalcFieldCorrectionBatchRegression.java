@@ -176,9 +176,11 @@ final class CalcFieldCorrectionBatchRegression {
                     String expected = switch (scenario) {
                         case "truncated" -> "response_truncated";
                         case "over-budget" -> "tool_batch_limit";
-                        default -> "unsupported";
+                        case "mixed" -> "tool_combination_invalid";
+                        default -> "tool_unavailable";
                     };
-                    if (!"FAILED".equals(page.path("status").asText()) || !page.path("events").get(page.path("events").size() - 1).path("error").asText().equals(expected))
+                    if (sent.size() != 2 || !checked.equals(List.of("rejected")) || page.at("/recovery/corrections").asInt() != 1
+                            || !"FAILED".equals(page.path("status").asText()) || !page.path("events").get(page.path("events").size() - 1).path("error").asText().equals(expected))
                         throw new AssertionError("Expected " + expected + " for " + scenario + ": " + page);
                 }
                 if ("initial".equals(scenario) && sent.size() != 1)

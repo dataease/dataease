@@ -101,6 +101,8 @@ public final class ConversationRegression {
                 new Failure("response_finish_invalid", frame(Map.of("tool_calls", List.of()), "tool_calls")),
                 new Failure("tool_call_invalid", frame(Map.of("tool_calls", Map.of()), "stop")),
                 new Failure("response_content_invalid", frame(Map.of("reasoning", 42, "content", List.of()), "stop")),
+                new Failure("tool_unavailable", frame(Map.of("tool_calls", List.of(Map.of("index", 0, "id", "missing", "type", "function",
+                        "function", Map.of("name", "unavailable", "arguments", "{}")))), "tool_calls")),
                 new Failure("model_refusal", frame(refusal, "stop")),
                 new Failure("model_refusal", frame(Map.of("tool_calls", calls, "refusal", "private-refusal"), "tool_calls")),
                 new Failure("model_refusal", part(modern) + frame(refusal, "tool_calls")),

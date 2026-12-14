@@ -312,7 +312,9 @@ public class AiAuditManage {
                         && ("USER_CANCELLED".equals(cancellationReason) || "SESSION_INVALIDATED".equals(cancellationReason))) {
                     row.setCancellationReason(cancellationReason);
                 }
-                if ("FAILED".equals(status) && failureCode != null && failureCode.matches("[a-z][a-z0-9_]{0,63}")) {
+                boolean revoked = "CANCELLED".equals(status) && "SESSION_INVALIDATED".equals(cancellationReason)
+                        && details != null && "AUTHORIZATION".equals(details.stage());
+                if (("FAILED".equals(status) || revoked) && failureCode != null && failureCode.matches("[a-z][a-z0-9_]{0,63}")) {
                     row.setFailureCode(failureCode);
                     if (details != null) {
                         try { row.setTaskDiagnostics(json.writeValueAsString(details)); }

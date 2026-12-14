@@ -23,6 +23,8 @@ const taskStages = new Set([
   'OUTPUT',
   'EXECUTION',
   'TOOL_VALIDATION',
+  'AUTHORIZATION',
+  'TOOL_RESULT',
   'TOOL',
   'VALIDATE',
   'WRITE',
@@ -78,6 +80,8 @@ export function useAuditLabels() {
         )
       })
     }
+    if (stage === 'AUTHORIZATION' && code === 'forbidden')
+      return t('ai_conversation.operation_forbidden')
     if (background && code === 'forbidden') return t('ai_records.task_permission_denied')
     if (code === 'connection_interrupted') return t('ai_records.failure_connection_interrupted')
     if (code === 'interrupted') return t('ai_records.failure_node_interrupted')
@@ -89,7 +93,10 @@ export function useAuditLabels() {
   const executionReason = (row: AiAuditSummary) => {
     if (row.status === 'CANCELLED') {
       if (row.cancellationReason === 'USER_CANCELLED') return t('ai_records.cancellation_user')
-      if (row.cancellationReason === 'SESSION_INVALIDATED')
+      if (
+        row.cancellationReason === 'SESSION_INVALIDATED' &&
+        row.taskDiagnostics?.stage !== 'AUTHORIZATION'
+      )
         return t('ai_records.cancellation_session')
       if (row.feature === 'background-assistance' && row.failureCode === 'cancelled')
         return t('ai_records.cancellation_user')

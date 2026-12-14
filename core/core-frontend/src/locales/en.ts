@@ -35,6 +35,7 @@ export default {
     progress_forbidden: 'You no longer have permission to view this answer.',
     input_step: 'Input preparation stopped',
     output_step: 'Output processing stopped',
+    operation_forbidden: 'You do not have permission to perform this operation. Check your access.',
     tool_protocol_step: 'Tool call validation failed',
     tool_result_step: 'Tool result processing stopped',
     model_interrupted: 'Model call interrupted',
@@ -471,6 +472,8 @@ export default {
     diagnostic_reason: 'Diagnostic reason',
     stage_OUTPUT: 'Output processing',
     stage_EXECUTION: 'Execution limit',
+    stage_AUTHORIZATION: 'Permission check',
+    stage_TOOL_RESULT: 'Tool result processing',
     stage_TOOL_VALIDATION: 'Tool call validation',
     stage_QUEUE: 'Queue',
     stage_PREPARE: 'Task preparation',
@@ -662,6 +665,25 @@ export default {
     failure_unsupported:
       'The operation did not finish. Check the configuration and whether this feature is supported.',
     failure_output_limit: 'Requested output exceeds the system limit.',
+    failure_tool_call_invalid: 'The model returned a malformed tool call. Please try again.',
+    failure_tool_order_invalid:
+      'The model returned tool calls in an invalid sequence. Please try again.',
+    failure_tool_arguments_incomplete:
+      'The model returned incomplete or malformed operation parameters. Please try again.',
+    failure_tool_unavailable:
+      'The model requested an operation that is currently unavailable. Please try again.',
+    failure_tool_combination_invalid:
+      'The model requested operations that cannot run together. Please try again.',
+    failure_tool_arguments_invalid:
+      'The operation parameters provided by the model do not meet the requirements. Please try again.',
+    failure_tool_execution_failed:
+      'The operation failed. Try again later. If the problem continues, contact an administrator.',
+    failure_tool_result_invalid:
+      'The operation result could not be processed. Contact an administrator.',
+    failure_tool_configuration_invalid:
+      'This operation cannot be performed. Contact an administrator.',
+    failure_tool_datasource_required:
+      'No data source is available. Please select a data source again.',
     failure_tool_batch_limit:
       'The model requested too many tool calls in one reply. Processing stopped.',
     failure_duplicate_tool_call: 'The model repeated a tool call. Processing stopped.',

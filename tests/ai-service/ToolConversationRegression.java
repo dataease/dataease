@@ -139,6 +139,187 @@ public final class ToolConversationRegression {
     static String call(String id, String name, String arguments) throws JsonProcessingException {
         return frame(Map.of("tool_calls", List.of(Map.of("index", 0, "id", id, "type", "function", "function", Map.of("name", name, "arguments", arguments)))), "tool_calls");
     }
+    private static void verifyToolDiagnosis(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> sent, List<String> reads) throws Exception {
+        sent.clear();
+        reads.clear();
+        mode.set("limit-index");
+        var session = open(mvc);
+        try {
+            var run = start(mvc, session, "List tables");
+            var page = terminal(mvc, run);
+            var events = page.path("events");
+            var last = events.path(events.size() - 1);
+            var audit = "/ai/audit/" + run.substring(run.lastIndexOf('/') + 1);
+            var summary = JSON.readTree(mvc.perform(get(audit + "/summary")).andReturn().getResponse().getContentAsByteArray());
+            var diagnosis = summary.path("taskDiagnostics");
+            var steps = JSON.readTree(mvc.perform(get(audit + "/entries")).andReturn().getResponse().getContentAsByteArray()).path("items");
+            if (!"FAILED".equals(page.path("status").asText()) || !"tool_call_invalid".equals(last.path("error").asText())
+                    || sent.size() != 2 || page.at("/recovery/technicalRetries").asInt() != 1 || !reads.isEmpty()
+                    || !page.path("suggestions").isEmpty() || !events.toString().contains("The suggestion is ready.")
+                    || page.toString().contains("private-index") || page.toString().contains("fieldPath")
+                    || !"tool_call_invalid".equals(summary.path("failureCode").asText()) || diagnosis.toString().contains("private-index")
+                    || !"TOOL_VALIDATION".equals(diagnosis.path("stage").asText()) || diagnosis.hasNonNull("providerCode")
+                    || diagnosis.path("httpStatus").asInt() != 200
+                    || !"delta.tool_calls[].index".equals(diagnosis.path("fieldPath").asText())
+                    || !"integer".equals(diagnosis.path("expectedType").asText()) || !"string".equals(diagnosis.path("actualType").asText())
+                    || steps.size() != 2 || !"provider_rate_limit".equals(steps.at("/0/errorCode").asText())
+                    || !steps.findValuesAsText("kind").equals(List.of("MODEL", "MODEL")))
+                throw new AssertionError("Expected a terminal index format failure after a rate limit: " + last + diagnosis + steps);
+        } finally {
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+        }
+    }
+
+    private static void verifyMalformedCalls(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> sent, List<String> reads) throws Exception {
+        record Rejection(Object calls, String code, String field, String reasonOrType) {}
+        String invalid = "tool_call_invalid", order = "tool_order_invalid", arguments = "tool_arguments_incomplete";
+        var function = Map.of("name", "propose_sql", "arguments", "{\"sql\":\"SELECT 1\"}");
+        var first = Map.of("index", 0, "id", "a", "type", "function", "function", function);
+        var next = Map.of("index", 1, "id", "a", "type", "function", "function", function);
+        for (var test : List.of(
+                new Rejection(List.of(first, Map.of("index", 1, "id", "b", "type", "function",
+                        "function", Map.of("name", "private_unknown_name", "arguments", "{}"))), "tool_unavailable", "[].function.name", "undeclared"),
+                new Rejection(Map.of(), invalid, "", "object"),
+                new Rejection(List.of(false), invalid, "[]", "boolean"),
+                new Rejection(List.of(Map.of()), invalid, "[].index", "missing"),
+                new Rejection(List.of(Map.of("index", -1)), invalid, "[].index", "out_of_range"),
+                new Rejection(List.of(Map.of("index", 0.5)), invalid, "[].index", "number"),
+                new Rejection(List.of(next), order, "[].index", "gap"),
+                new Rejection(List.of(first, first), order, "[].index", "duplicate"),
+                new Rejection(List.of(first, next), "duplicate_tool_call", "[].id", "duplicate"),
+                new Rejection(List.of(Map.of("index", 0, "type", "function", "function", function)), invalid, "[].id", "missing"),
+                new Rejection(List.of(Map.of("index", 0, "type", "other")), invalid, "[].type", "invalid"),
+                new Rejection(List.of(Map.of("index", 0, "function", true)), invalid, "[].function", "boolean"),
+                new Rejection(List.of(Map.of("index", 0, "function", Map.of("name", "bad name"))), invalid, "[].function.name", "invalid"),
+                new Rejection(List.of(Map.of("index", 0, "function", Map.of("arguments", Map.of()))), arguments, "[].function.arguments", "object"),
+                new Rejection(List.of(Map.of("index", 0, "function", Map.of("arguments", "a".repeat(8193)))), arguments, "[].function.arguments", "length_limit"),
+                new Rejection(List.of(Map.of("index", 0, "id", "a", "type", "function", "function", Map.of("name", "propose_sql"))),
+                        arguments, "[].function.arguments", "missing"))) {
+            sent.clear();
+            mode.set("protocol:" + frame(Map.of("tool_calls", test.calls(), "content", "SQL is ready"), "tool_calls"));
+            var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"scene\":\"dataset-sql\",\"resourceId\":\"11\",\"editorId\":\"bad-call\",\"sql\":\"\"}"))
+                    .andReturn().getResponse().getContentAsByteArray());
+            reads.clear();
+            try {
+                String run = start(mvc, session, "Generate a query");
+                var page = terminal(mvc, run);
+                var events = page.path("events");
+                var audit = "/ai/audit/" + run.substring(run.lastIndexOf('/') + 1);
+                var summary = JSON.readTree(mvc.perform(get(audit + "/summary")).andReturn().getResponse().getContentAsByteArray());
+                var diagnosis = summary.path("taskDiagnostics");
+                if (sent.size() != 1 || !reads.isEmpty() || events.findValuesAsText("type").contains("TOOL")
+                        || !page.path("suggestions").isEmpty() || page.at("/recovery/corrections").asInt() != 0
+                        || !test.code().equals(events.path(events.size() - 1).path("error").asText())
+                        || !test.code().equals(summary.path("failureCode").asText()) || !"TOOL_VALIDATION".equals(diagnosis.path("stage").asText())
+                        || !("delta.tool_calls" + test.field()).equals(diagnosis.path("fieldPath").asText())
+                        || !test.reasonOrType().equals(diagnosis.path("reason").asText(diagnosis.path("actualType").asText())))
+                    throw new AssertionError("Expected " + test.code() + "/" + test.field() + "/" + test.reasonOrType() + ", got " + diagnosis);
+                if ("tool_unavailable".equals(test.code())) {
+                    var steps = JSON.readTree(mvc.perform(get(audit + "/entries")).andReturn().getResponse().getContentAsByteArray()).path("items");
+                    if (steps.size() != 1 || !"SUCCEEDED".equals(steps.at("/0/status").asText())
+                            || diagnosis.toString().contains("private_unknown_name") || page.toString().contains("private_unknown_name"))
+                        throw new AssertionError("An undeclared tool must not undo a successful model request or disclose the tool name");
+                }
+            } finally {
+                mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            }
+        }
+    }
+
+    private static void verifyArguments(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> sent, List<String> reads) throws Exception {
+        for (String reason : List.of("parse", "schema")) {
+            sent.clear();
+            reads.clear();
+            mode.set("bad-arguments-" + reason);
+            var session = open(mvc);
+            try {
+                var run = start(mvc, session, "Read table fields");
+                var page = terminal(mvc, run);
+                var events = page.path("events");
+                var audit = "/ai/audit/" + run.substring(run.lastIndexOf('/') + 1);
+                var summary = JSON.readTree(mvc.perform(get(audit + "/summary")).andReturn().getResponse().getContentAsByteArray());
+                var diagnosis = summary.path("taskDiagnostics");
+                if (sent.size() != 3 || !reads.isEmpty() || page.at("/recovery/corrections").asInt() != 2
+                        || !"tool_arguments_invalid".equals(events.path(events.size() - 1).path("error").asText())
+                        || !"TOOL_VALIDATION".equals(diagnosis.path("stage").asText())
+                        || !reason.equals(diagnosis.path("reason").asText()) || diagnosis.toString().contains("private-value"))
+                    throw new AssertionError("Expected correction limit with " + reason + " evidence: " + diagnosis);
+            } finally {
+                mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            }
+        }
+    }
+
+    private static void verifyToolExecution(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> sent, List<String> reads) throws Exception {
+        mode.set("tool-outage");
+        sent.clear();
+        reads.clear();
+        var session = open(mvc);
+        try {
+            var run = start(mvc, session, "Check tables");
+            var page = terminal(mvc, run);
+            var events = page.path("events");
+            var audit = "/ai/audit/" + run.substring(run.lastIndexOf('/') + 1);
+            var summary = JSON.readTree(mvc.perform(get(audit + "/summary")).andReturn().getResponse().getContentAsByteArray());
+            var steps = JSON.readTree(mvc.perform(get(audit + "/entries")).andReturn().getResponse().getContentAsByteArray()).path("items");
+            if (!"tool_execution_failed".equals(events.path(events.size() - 1).path("error").asText())
+                    || !"TOOL".equals(summary.at("/taskDiagnostics/stage").asText()) || sent.size() != 1
+                    || !"SUCCEEDED".equals(steps.at("/0/status").asText()) || !"connection_failed".equals(steps.at("/1/errorCode").asText())
+                    || !"TOOL".equals(steps.at("/1/kind").asText()) || steps.size() != reads.size() + 1 || reads.size() < 2)
+                throw new AssertionError("Metadata connection failure must preserve authorized retries and not implicate the model: " + events);
+        } finally {
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+        }
+    }
+
+    private static void verifyMissingVerdict(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> sent, CalcFieldRegression calculated) throws Exception {
+        mode.set("protocol:" + call("candidate", "propose_calc_field", JSON.writeValueAsString(Map.of(
+                "expression", "[Price] * 2", "name", "Result", "groupType", "q", "deType", "2"))));
+        calculated.previewMode = "missing-verdict";
+        sent.clear();
+        var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                .content(CalcFieldRegression.opening())).andReturn().getResponse().getContentAsByteArray());
+        try {
+            var run = start(mvc, session, "Double the price");
+            var page = terminal(mvc, run);
+            var events = page.path("events");
+            var audit = "/ai/audit/" + run.substring(run.lastIndexOf('/') + 1);
+            var summary = JSON.readTree(mvc.perform(get(audit + "/summary")).andReturn().getResponse().getContentAsByteArray());
+            if (!"tool_result_invalid".equals(events.path(events.size() - 1).path("error").asText()) || sent.size() != 1
+                    || !page.path("suggestions").isEmpty() || !"TOOL_RESULT".equals(summary.at("/taskDiagnostics/stage").asText()))
+                throw new AssertionError("A missing preview verdict cannot authorize a formula: " + summary.path("taskDiagnostics"));
+        } finally {
+            calculated.previewMode = "";
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+        }
+    }
+
+    private static void verifyRevokedTool(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> sent,
+                                          List<String> reads, AtomicBoolean allowed) throws Exception {
+        mode.set("deny-tool");
+        sent.clear();
+        reads.clear();
+        var session = open(mvc);
+        try {
+            var run = start(mvc, session, "List tables");
+            var audit = "/ai/audit/" + run.substring(run.lastIndexOf('/') + 1);
+            JsonNode summary = null;
+            for (int attempt = 0; attempt < 100; attempt++) {
+                summary = JSON.readTree(mvc.perform(get(audit + "/summary")).andReturn().getResponse().getContentAsByteArray());
+                if ("CANCELLED".equals(summary.path("status").asText())) break;
+                Thread.sleep(30);
+            }
+            if (!"SESSION_INVALIDATED".equals(summary.path("cancellationReason").asText()) || !reads.isEmpty()
+                    || sent.size() != 1 || !"forbidden".equals(summary.path("failureCode").asText())
+                    || !"AUTHORIZATION".equals(summary.at("/taskDiagnostics/stage").asText()))
+                throw new AssertionError("A denied operation must not run or lose the permission check: "
+                        + summary.path("status") + summary.path("failureCode") + summary.path("taskDiagnostics"));
+        } finally {
+            allowed.set(true);
+        }
+    }
+
     static void verifyTopicTrace(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening) throws Exception {
         mode.set("dialect-discovery");
         requests.clear();
@@ -222,6 +403,10 @@ public final class ToolConversationRegression {
                     exchange.getResponseBody().write(reply);
                     return;
                 }
+                if (mode.get().equals("limit-index") && sent.size() == 1) {
+                    exchange.sendResponseHeaders(429, -1);
+                    return;
+                }
                 if (mode.get().startsWith("batch-budget-retry-") && sent.size() == (mode.get().equals("batch-budget-retry-candidate") ? 2 : 1)) {
                     exchange.sendResponseHeaders(503, -1);
                     exchange.close();
@@ -235,7 +420,20 @@ public final class ToolConversationRegression {
                     exchange.getResponseBody().write(rejected); exchange.close(); return;
                 }
                 String content;
-                if ("editor-budget-audit".equals(mode.get())) {
+                if ("deny-tool".equals(mode.get())) {
+                    operationAllowed.set(false);
+                    content = call("denied", "list_tables", "{}");
+                } else if (mode.get().startsWith("bad-arguments-")) {
+                    String input = sent.size() == 1 ? "{}" : sent.size() == 2 ? "{\"table\":null}" :
+                            mode.get().endsWith("parse") ? "{private-value" : "{\"table\":3}";
+                    content = call("repair-" + sent.size(), "get_table_fields", input);
+                } else if (mode.get().startsWith("protocol:")) {
+                    content = mode.get().substring("protocol:".length());
+                } else if ("limit-index".equals(mode.get())) {
+                    content = frame(Map.of("content", "The suggestion is ready.", "tool_calls", List.of(Map.of(
+                            "index", "private-index", "id", "bad", "type", "function",
+                            "function", Map.of("name", "list_tables", "arguments", "{}")))), "tool_calls");
+                } else if ("editor-budget-audit".equals(mode.get())) {
                     var messages = body.path("messages");
                     if ("candidate-b".equals(messages.get(messages.size() - 1).path("tool_call_id").asText())
                             && messages.toString().contains("probe-keep-two")) {
@@ -485,6 +683,7 @@ public final class ToolConversationRegression {
                         yield DatasetSqlDiscoveryRegression.tables(discoveryDatabase.get());
                     if (mode.get().equals("chain-retry") && transientMetadata.getAndUpdate(value -> Math.max(0, value - 1)) > 0) throw AiErrors.error("connection_failed");
                     if (mode.get().equals("preview-revoke")) secondResourceAllowed.set(false);
+                    if (mode.get().equals("tool-outage")) throw AiErrors.error("connection_failed");
                     if (mode.get().equals("tool-failure")) throw new IllegalStateException("connection-secret");
                     if (Set.of("slow", "validate-stop", "slow-editor", "batch-stop").contains(mode.get())) { toolEntered.get().countDown(); boolean done = false; while (!done) try { done = toolRelease.get().await(5, TimeUnit.SECONDS); } catch (InterruptedException ignored) { } }
                     if (Set.of("revoke", "validate-revoke").contains(mode.get())) operationAllowed.set(false);
@@ -668,6 +867,17 @@ public final class ToolConversationRegression {
             sqlTools = new AiSqlTools(metadata);
             var scene = new AiSqlConversationScene(metadata, sqlTools);
             beans.addBean("scene", scene);
+            for (String operation : List.of("unbound", "unimplemented", "wrong-parameters")) {
+                boolean unbound = "unbound".equals(operation);
+                try {
+                    scene.execute(scene.resolve(unbound ? "" : "11", ""),
+                            unbound ? "propose_sql" : "unimplemented".equals(operation) ? "other" : "list_tables", Map.of("sql", "SELECT 1"));
+                    throw new AssertionError("The SQL tool must reject " + operation);
+                } catch (AiErrors.Failure failure) {
+                    if (!(unbound ? "tool_datasource_required" : "tool_configuration_invalid").equals(failure.safeCode()))
+                        throw new AssertionError(operation + " was attributed to " + failure.safeCode());
+                }
+            }
             var sqlOutputProof = new io.dataease.ai.tool.datasource.SqlOutputFieldProof(dialogueAccess, keys, metadata,
                     new AiQueryDialect(calculated.engine(), null), JSON);
             beans.addBean("calcField", calculated.scene(metadata, null, sqlOutputProof));
@@ -701,6 +911,13 @@ public final class ToolConversationRegression {
                         new io.dataease.ai.server.AiConfigurationServer(config, null)).build();
                 DatasetSqlDeliveryRegression.verifyPermissionConflict(probeMvc, manage, mode, sent, permissionConflicts,
                         releaseDeliveryReply, firstResourceAllowed);
+                verifyToolDiagnosis(probeMvc, mode, sent, reads);
+                verifyMalformedCalls(probeMvc, mode, sent, reads);
+                verifyArguments(probeMvc, mode, sent, reads);
+                verifyToolExecution(probeMvc, mode, sent, reads);
+                verifyMissingVerdict(probeMvc, mode, sent, calculated);
+                verifyRevokedTool(diagnosticMvc, mode, sent, reads, operationAllowed);
+                System.out.println("PASS tool validation, rate-limit retry, safe diagnostics, argument correction, execution failure, invalid verdict and revoked access");
                 DatasetSqlDiscoveryRegression.verify(probeMvc, mode, discoveryDatabase);
                 DatasetSqlDeliveryRegression.verify(probeMvc, manage, mode, sent);
                 DatasetSqlPreviewRegression.verify(probeMvc, previewMvc, keys, calculated, mode, sent, sourceRevision, firstResourceAllowed);
@@ -1466,7 +1683,7 @@ public final class ToolConversationRegression {
                 throw new AssertionError("Corrected answer must include elapsed time and one usage report per actual request: " + metering);
             if (!reads.equals(List.of("tables", "fields", "tables", "fields"))) throw new AssertionError("validator must read authorized metadata only");
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
-            var transportErrors = Map.of("batch", "tool_batch_limit", "index", "unsupported", "oversized-fields", "tool_result_limit",
+            var transportErrors = Map.of("batch", "tool_batch_limit", "index", "tool_call_invalid", "oversized-fields", "tool_result_limit",
                     "length", "response_truncated", "usage-allocation", "output_limit");
             for (String invalid : List.of("unknown", "extra", "extra-order", "duplicate", "trailing", "outside", "batch", "index", "conflict", "length", "negative-usage", "tool-failure", "missing-id", "private-limit", "usage-allocation", "oversized-fields")) {
                 sent.clear(); reads.clear(); mode.set(invalid); session = open(mvc);

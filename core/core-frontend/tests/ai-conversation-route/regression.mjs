@@ -1344,6 +1344,64 @@ test('the editor keeps response details private and separates unknown failures f
         /HTTP|API Key|max_tokens|delta\.|tool_calls|unsupported_parameter/i
       )
     }
+    const tools = {
+      tool_protocol_step: [
+        'tool_call_invalid',
+        'tool_order_invalid',
+        'tool_arguments_incomplete',
+        'tool_unavailable',
+        'tool_combination_invalid',
+        'tool_arguments_invalid',
+        'tool_batch_limit',
+        'duplicate_tool_call'
+      ],
+      tool_step: [
+        'tool_execution_failed',
+        'outcome_unknown',
+        'tool_configuration_invalid',
+        'tool_datasource_required'
+      ],
+      tool_result_step: ['tool_result_invalid', 'tool_result_limit'],
+      validation_step: ['table_outside_task'],
+      sql_validation_step: [
+        'sql_read_query_required',
+        'sql_references_unverified',
+        'sql_unsupported_shape',
+        'sql_validation_failed'
+      ]
+    }
+    for (const [step, codes] of Object.entries(tools)) {
+      const reasons = new Set()
+      for (const error of codes) {
+        const issue = terminalFailure({ error }, 'MODEL', undefined, true)
+        assert.equal(issue.step, step, locale + ' ' + error)
+        assert.ok(messages.ai_conversation[step] && issue.incomplete && issue.reason)
+        assert.doesNotMatch(issue.reason, /delta\.|tool_calls|followUp|function\.arguments/i)
+        assert.equal(executionReason({ status: 'FAILED', failureCode: error }), issue.reason)
+        reasons.add(issue.reason)
+      }
+      assert.equal(reasons.size, codes.length)
+    }
+    for (const stage of ['TOOL_VALIDATION', 'AUTHORIZATION', 'TOOL_RESULT']) {
+      assert.ok(useAuditLabels().stageLabel(stage))
+    }
+    assert.equal(
+      terminalFailure({ error: 'tool_combination_invalid' }, 'MODEL').reason,
+      {
+        'zh-CN': '模型同时请求了无法一起执行的操作，请重试。',
+        tw: '模型同時要求執行無法一起進行的操作，請重試。',
+        en: 'The model requested operations that cannot run together. Please try again.'
+      }[locale]
+    )
+    assert.equal(
+      executionReason({
+        status: 'CANCELLED',
+        cancellationReason: 'SESSION_INVALIDATED',
+        failureCode: 'forbidden',
+        taskDiagnostics: { stage: 'AUTHORIZATION' }
+      }),
+      messages.ai_conversation.operation_forbidden
+    )
     const unknown = terminalFailure({ error: 'unsupported' }, 'MODEL')
     assert.equal(unknown.step, 'model_interrupted')
     assert.equal(

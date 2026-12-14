@@ -59,7 +59,8 @@ public class AiCalcFieldScene implements AiConversationScene {
     @Override public int maxCallsPerReply() { return 4; }
     @Override public boolean usesProposalAlternatives(List<AiToolProtocol.Call> calls) {
         // Revalidation reports on the author's current draft and must run on its own.
-        if (calls.stream().anyMatch(call -> REVALIDATE.equals(call.name()))) throw AiErrors.error("unsupported");
+        if (calls.stream().anyMatch(call -> REVALIDATE.equals(call.name())))
+            throw AiErrors.diagnostic("tool_combination_invalid", "TOOL_VALIDATION", "delta.tool_calls", "revalidate_alone");
         return calls.stream().allMatch(call -> PROPOSE.equals(call.name()));
     }
     @Override public boolean editorConversation() { return true; }
@@ -185,6 +186,8 @@ public class AiCalcFieldScene implements AiConversationScene {
                 return verdict("INVALID", "formula_execution_failed", display);
             }
             guard.run();
+            if (!canApply(validation))
+                throw AiErrors.diagnostic("tool_result_invalid", "TOOL_RESULT", null, "invalid_verdict");
             return AiToolProtocol.result(Map.of("status", validation, "code", "", "expression", display, "boundExpression", bound));
         };
     }
@@ -240,7 +243,7 @@ public class AiCalcFieldScene implements AiConversationScene {
             correction.put("code", feedback.path("code").asText());
             if (feedback.hasNonNull("function")) correction.put("function", feedback.get("function").asText());
             return AiToolProtocol.result(correction);
-        } catch (java.io.IOException malformed) { throw AiErrors.error("response_invalid"); }
+        } catch (java.io.IOException malformed) { throw AiErrors.error("tool_result_invalid"); }
     }
 
     @Override public Map<String, Object> historicalEvidence(Context original, HistoricalStep step, HistoricalFields fields) {
@@ -255,7 +258,7 @@ public class AiCalcFieldScene implements AiConversationScene {
                 evidence.put("code", feedback.get("code").asText());
             if (feedback.hasNonNull("function")) evidence.put("function", feedback.get("function").asText());
             return evidence;
-        } catch (java.io.IOException malformed) { throw AiErrors.error("response_invalid"); }
+        } catch (java.io.IOException malformed) { throw AiErrors.error("tool_result_invalid"); }
     }
 
     @Override public String visibleToolResult(String name, String result) {
@@ -263,7 +266,7 @@ public class AiCalcFieldScene implements AiConversationScene {
             var visible = (com.fasterxml.jackson.databind.node.ObjectNode) CalcFieldCanvas.JSON.readTree(result);
             visible.remove("boundExpression");
             return visible.toString();
-        } catch (java.io.IOException invalid) { throw AiErrors.error("response_invalid"); }
+        } catch (java.io.IOException invalid) { throw AiErrors.error("tool_result_invalid"); }
     }
 
     @Override public boolean retainToolFailure(String name, String result) {
@@ -271,7 +274,7 @@ public class AiCalcFieldScene implements AiConversationScene {
         try {
             String status = CalcFieldCanvas.JSON.readTree(result).path("status").asText();
             return "INVALID".equals(status) || "PREVIEW_FAILED".equals(status);
-        } catch (java.io.IOException malformed) { throw AiErrors.error("response_invalid"); }
+        } catch (java.io.IOException malformed) { throw AiErrors.error("tool_result_invalid"); }
     }
 
     @Override public Result result(Context context, String text, List<Tool> tools, String editorId, String draftVersion) {
@@ -288,13 +291,13 @@ public class AiCalcFieldScene implements AiConversationScene {
                 }
                 String expression = feedback.path("expression").asText();
                 if (expression.isEmpty()) {
-                    if (canApply(status)) throw AiErrors.error("response_invalid");
+                    if (canApply(status)) throw AiErrors.error("tool_result_invalid");
                     expression = args.get("expression");
                 }
                 candidate = new CalcFieldSuggestion(expression, args.get("name"), args.get("groupType"),
                         args.get("deType").matches("[012357]") ? Integer.parseInt(args.get("deType")) : 0, status, feedback.path("code").asText(),
                         canApply(status) ? feedback.path("boundExpression").asText(null) : null, feedback.path("function").asText(null));
-            } catch (java.io.IOException malformed) { throw AiErrors.error("response_invalid"); }
+            } catch (java.io.IOException malformed) { throw AiErrors.error("tool_result_invalid"); }
         }
         return new Result(candidate == null ? "EXPLANATION" : "CALC_FIELD_SUGGESTION", text, null, context.resourceId(),
                 context.resourceName(), context.revision(), editorId, draftVersion, List.of(), candidate);
