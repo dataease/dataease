@@ -55,13 +55,16 @@ export function getDynamicTimeDefault(config: DynamicTimeConfig): Date | [Date, 
 
 interface QueryCanvasComponent {
   component: string
-  propValue?: any[]
+  // 未配置的查询组件落库为字符串 ''
+  propValue?: any
 }
 
 export function initializeDynamicTimeDefaults(components: QueryCanvasComponent[]) {
+  if (!Array.isArray(components)) return
   components.forEach(component => {
     if (component.component === 'VQuery') {
-      component.propValue?.forEach((config: DynamicTimeConfig) => {
+      if (!Array.isArray(component.propValue)) return
+      component.propValue.forEach((config: DynamicTimeConfig) => {
         if (
           config.defaultValueCheck &&
           config.timeType === 'dynamic' &&
@@ -73,9 +76,11 @@ export function initializeDynamicTimeDefaults(components: QueryCanvasComponent[]
         }
       })
     } else if (component.component === 'Group') {
-      initializeDynamicTimeDefaults(component.propValue || [])
+      if (!Array.isArray(component.propValue)) return
+      initializeDynamicTimeDefaults(component.propValue)
     } else if (component.component === 'DeTabs') {
-      component.propValue?.forEach(tab => initializeDynamicTimeDefaults(tab.componentData || []))
+      if (!Array.isArray(component.propValue)) return
+      component.propValue.forEach(tab => initializeDynamicTimeDefaults(tab?.componentData))
     }
   })
 }
