@@ -18,6 +18,7 @@ import javax.crypto.spec.SecretKeySpec;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
+import java.security.interfaces.RSAKey;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
@@ -34,10 +35,8 @@ public class RsaUtils {
 
     private static final int MAX_ENCRYPT_BLOCK = 245;
 
-    private static final int MAX_DECRYPT_BLOCK = 256;
-
     /**
-     * 解密前允许的最大 RSA 密文长度。正常登录/分享密码只有 1 个 2048-bit 块（256 字节），
+     * 解密前允许的最大 RSA 密文长度。正常登录/分享密码只有 1 个 RSA 块，
      * 4 KiB 上限既能覆盖合法场景，又能阻止攻击者拼接数万密文块消耗 CPU。
      */
     public static final int MAX_RSA_CIPHERTEXT_BYTES = 4096;
@@ -127,7 +126,8 @@ public class RsaUtils {
         cipher.init(Cipher.DECRYPT_MODE, privateKey);
         byte[] dataBytes = Base64.getDecoder().decode(data);
         int inputLen = dataBytes.length;
-        if (inputLen == 0 || inputLen > MAX_RSA_CIPHERTEXT_BYTES || inputLen % MAX_DECRYPT_BLOCK != 0) {
+        int decryptBlockSize = (((RSAKey) privateKey).getModulus().bitLength() + 7) / 8;
+        if (inputLen == 0 || inputLen > MAX_RSA_CIPHERTEXT_BYTES || inputLen % decryptBlockSize != 0) {
             throw new IllegalArgumentException("Invalid RSA ciphertext length");
         }
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -135,14 +135,14 @@ public class RsaUtils {
         byte[] cache;
         int i = 0;
         while (inputLen - offset > 0) {
-            if (inputLen - offset > MAX_DECRYPT_BLOCK) {
-                cache = cipher.doFinal(dataBytes, offset, MAX_DECRYPT_BLOCK);
+            if (inputLen - offset > decryptBlockSize) {
+                cache = cipher.doFinal(dataBytes, offset, decryptBlockSize);
             } else {
                 cache = cipher.doFinal(dataBytes, offset, inputLen - offset);
             }
             out.write(cache, 0, cache.length);
             i++;
-            offset = i * MAX_DECRYPT_BLOCK;
+            offset = i * decryptBlockSize;
         }
         out.close();
         return out.toString(StandardCharsets.UTF_8);
