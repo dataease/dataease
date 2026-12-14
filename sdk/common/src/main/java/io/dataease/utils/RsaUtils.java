@@ -2,6 +2,7 @@ package io.dataease.utils;
 
 import io.dataease.exception.DEException;
 import io.dataease.model.RSAModel;
+import io.dataease.result.ResultCode;
 import io.dataease.rsa.dao.entity.CoreRsa;
 import io.dataease.rsa.manage.RsaManage;
 import jakarta.annotation.Resource;
@@ -34,6 +35,13 @@ public class RsaUtils {
     private static final int MAX_ENCRYPT_BLOCK = 245;
 
     private static final int MAX_DECRYPT_BLOCK = 256;
+
+    /**
+     * 解密前允许的最大 RSA 密文长度。正常登录/分享密码只有 1 个 2048-bit 块（256 字节），
+     * 4 KiB 上限既能覆盖合法场景，又能阻止攻击者拼接数万密文块消耗 CPU。
+     */
+    public static final int MAX_RSA_CIPHERTEXT_BYTES = 4096;
+    public static final int MAX_RSA_CIPHERTEXT_BASE64_CHARS = (MAX_RSA_CIPHERTEXT_BYTES + 2) / 3 * 4;
 
     private static final String PK_SEPARATOR = "-pk_separator-";
 
@@ -112,10 +120,16 @@ public class RsaUtils {
     }
 
     private static String decrypt(String data, PrivateKey privateKey) throws Exception {
+        if (data == null || data.length() > MAX_RSA_CIPHERTEXT_BASE64_CHARS) {
+            throw new IllegalArgumentException("RSA ciphertext too long");
+        }
         Cipher cipher = Cipher.getInstance("RSA");
         cipher.init(Cipher.DECRYPT_MODE, privateKey);
         byte[] dataBytes = Base64.getDecoder().decode(data);
         int inputLen = dataBytes.length;
+        if (inputLen == 0 || inputLen > MAX_RSA_CIPHERTEXT_BYTES || inputLen % MAX_DECRYPT_BLOCK != 0) {
+            throw new IllegalArgumentException("Invalid RSA ciphertext length");
+        }
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         int offset = 0;
         byte[] cache;
@@ -143,6 +157,12 @@ public class RsaUtils {
         rsaModel.setPublicKey(publicKey);
         rsaModel.setAesKey(generateAesKey());
         return rsaModel;
+    }
+
+    public static void checkCiphertextLength(String data) {
+        if (data == null || data.length() > MAX_RSA_CIPHERTEXT_BASE64_CHARS) {
+            DEException.throwException(ResultCode.PARAM_IS_INVALID.code(), ResultCode.PARAM_IS_INVALID.message());
+        }
     }
 
     public static String decryptStr(String data, String privateKey) {
