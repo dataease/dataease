@@ -190,8 +190,8 @@ const hanedleMessage = (event: MessageEvent) => {
         ele.mCommonBackground = commonBackground
 
         if (ele.component === 'VQuery') {
-          ele.propValue = propValue
-          ele.propValue?.forEach(queryItem => {
+          ele.propValue = Array.isArray(propValue) ? propValue : []
+          ele.propValue.forEach(queryItem => {
             queryItem['mPlaceholder'] = queryItem.placeholder
             queryItem['mQueryConditionWidth'] = queryItem.queryConditionWidth
             queryItem.placeholder = queryItem.tempPlaceholder
