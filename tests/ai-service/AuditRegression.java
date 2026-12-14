@@ -70,7 +70,12 @@ public final class AuditRegression {
             if (reply != null) {
                 if (reply.type() != null) exchange.getResponseHeaders().set("Content-Type", reply.type());
                 exchange.sendResponseHeaders(reply.status(), 0);
-                try { exchange.getResponseBody().write(reply.body().getBytes(StandardCharsets.UTF_8)); }
+                try {
+                    if (reply.delayMillis() > 0) Thread.sleep(reply.delayMillis());
+                    exchange.getResponseBody().write(reply.body().getBytes(StandardCharsets.UTF_8));
+                    exchange.getResponseBody().flush();
+                    if (reply.closeGate() != null) waitFor(reply.closeGate());
+                } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
                 finally { exchange.close(); }
                 return;
             }
@@ -321,10 +326,12 @@ public final class AuditRegression {
                 throw new AssertionError("Cancelled preparation must not create a MODEL entry or reach the provider");
             mvc.perform(delete("/ai/conversations/" + stopped.path("sessionId").asText()));
             retention = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
-            retention.put("expectedVersion", retention.path("rowVersion").asLong()).put("interactiveTimeoutSeconds", 60);
+            retention.put("expectedVersion", retention.path("rowVersion").asLong()).put("interactiveTimeoutSeconds", 60)
+                    .put("modelIdleTimeoutSeconds", 5);
             mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(retention)));
+            verifyOpenResponses(mvc, json, replies, sends);
             var slowPolicy = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
-            slowPolicy.put("expectedVersion", slowPolicy.path("rowVersion").asLong()).put("modelIdleTimeoutSeconds", 5);
+            slowPolicy.put("expectedVersion", slowPolicy.path("rowVersion").asLong());
             slowPolicy.withObjectProperty("recovery").put("stepRetries", 0);
             mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(slowPolicy)));
             for (int status : List.of(500, 502, 503, 504)) {
@@ -672,7 +679,8 @@ public final class AuditRegression {
         } finally { restriction.set(null); }
     }
 
-    private record Reply(int status, String type, String body) {
+    private record Reply(int status, String type, String body, int delayMillis, java.util.concurrent.CountDownLatch closeGate) {
+        Reply(int status, String type, String body) { this(status, type, body, 0, null); }
         Reply(String event) { this(200, "text/event-stream", event); }
     }
 
@@ -696,6 +704,34 @@ public final class AuditRegression {
                 || !auditCode.equals(summary.path("failureCode").asText()) || summary.path("taskDiagnostics").toString().contains("private-payload"))
             throw new AssertionError("Expected safe final diagnosis " + code + ", got " + last + summary.path("taskDiagnostics"));
         return summary;
+    }
+
+    private static void verifyOpenResponses(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
+            Queue<Reply> replies, java.util.concurrent.atomic.AtomicInteger sends) throws Exception {
+        record Rejection(Reply reply, String code, String field, String expected) { }
+        for (var test : List.of(
+                new Rejection(new Reply(401, "application/json", "{\"error\":{\"code\":\"invalid_api_key\"}}"),
+                        "provider_authentication", "providerCode", "invalid_api_key"),
+                new Rejection(new Reply(401, "application/json", "{\"error\":"),
+                        "provider_authentication", "stage", "MODEL"),
+                new Rejection(new Reply(400, "application/json", "{\"error\":{\"code\":\"unsupported_parameter\",\"param\":\"max_tokens\"}}"),
+                        "max_tokens_unsupported", "providerCode", "unsupported_parameter"),
+                new Rejection(new Reply(200, "text/html", "<body>private-payload</body>"),
+                        "response_not_stream", "responseType", "html"),
+                new Rejection(new Reply("data: {broken}\n\n"), "response_invalid", "reason", "invalid_json"))) {
+            var release = new java.util.concurrent.CountDownLatch(1);
+            var reply = test.reply();
+            int before = sends.get();
+            // The diagnostic body can arrive later than the short connection drain window.
+            replies.add(new Reply(reply.status(), reply.type(), reply.body(), reply.status() == 400 ? 250 : 0, release));
+            try {
+                var details = failedSummary(mvc, json, test.code(), 1).path("taskDiagnostics");
+                if (sends.get() != before + 1 || details.path("httpStatus").asInt() != reply.status()
+                        || !test.expected().equals(details.path(test.field()).asText()))
+                    throw new AssertionError("Expected a final diagnosis before HTTP close, without replay: " + details);
+            } finally { release.countDown(); }
+        }
+        System.out.println("PASS rejected responses keep their diagnosis without waiting for HTTP close or replaying the request");
     }
 
     private static void verifyProviderDiagnostics(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
@@ -726,6 +762,13 @@ public final class AuditRegression {
                     || details.path("httpStatus").asInt() != test.status()
                     || !Objects.equals("private-payload".equals(test.reported()) ? null : test.reported(), details.path("providerCode").textValue()))
                 throw new AssertionError("Unexpected provider diagnosis or retry for " + test.status() + ": " + details);
+        }
+        String body = "{\"error\":{\"code\":\"invalid_api_key\"}}";
+        for (int bytes : List.of(65536, 65537)) {
+            replies.add(new Reply(401, "application/json", body + " ".repeat(bytes - body.length())));
+            var evidence = failedSummary(mvc, json, "provider_authentication", 1).path("taskDiagnostics");
+            if (evidence.hasNonNull("providerCode") != (bytes == 65536))
+                throw new AssertionError("Trailing bytes must count towards the error body limit");
         }
         var limit = new Reply(429, "application/json", "{\"error\":{\"code\":\"rate_limit_exceeded\"}}");
         replies.add(limit);

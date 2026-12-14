@@ -26,6 +26,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.common.io.ByteStreams;
+import com.google.common.io.CountingInputStream;
 import java.io.*;
 import java.net.*;
 import java.util.ArrayList;
@@ -203,7 +205,7 @@ public class AiTransport {
                         cancellation.providerTimeout = providerError(status, observed.getHeaders(), null);
                         clock.responseEnded();
                     }
-                    var failure = providerError(status, observed.getHeaders(), errorBody(observed));
+                    var failure = providerError(status, observed.getHeaders(), errorBody(observed, clock));
                     if (upstreamTimeout) cancellation.providerTimeout = failure;
                     throw failure;
                 }
@@ -216,9 +218,10 @@ public class AiTransport {
             succeeded = true; return result;
         } catch (RuntimeException failure) {
             String expired = clock.expired();
-            // Idle cancellation can close the socket while we are still checking for a second protocol.
+            // Idle cancellation can interrupt an optional error body or a check for a second protocol.
             boolean rejected = "model_idle_timeout".equals(expired) && failure instanceof AiErrors.Failure known
-                    && Set.of("legacy_function_call", "mixed_tool_protocols", "tool_unavailable", "model_refusal", "content_filter").contains(known.safeCode());
+                    && (known.httpStatus() != null && known.httpStatus() >= 300
+                    || Set.of("legacy_function_call", "mixed_tool_protocols", "tool_unavailable", "model_refusal", "content_filter").contains(known.safeCode()));
             if (expired != null && !rejected) failure = cancellation.timeout(expired);
             error = failure instanceof AiErrors.Failure ? AiErrors.taskCode(failure) : connectionFailure(failure); throw failure;
         } finally {
@@ -268,7 +271,7 @@ public class AiTransport {
                             return builder.baseUrl(c.url()).defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + c.key()).build()
                                     .post().uri(outbound.completionPath(c.url())).contentType(MediaType.APPLICATION_JSON).body(payload)
                                     .exchange((request, response) -> {
-                                        return readStream(response, input -> {
+                                        return readStream(response, clock, input -> {
                                             readEvents(input, options.getMaxTokens() != null ? options.getMaxTokens() : options.getMaxCompletionTokens() != null ? options.getMaxCompletionTokens() : 0, guard, text -> { delivered.set(true); delta.accept(text); }, budget, usage, clock);
                                             return Boolean.TRUE;
                                         });
@@ -310,7 +313,7 @@ public class AiTransport {
                                 perform(connection, settings, deadline, recheck, cancellation, (builder, usage, clock) -> {
                             return builder.baseUrl(connection.url()).defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + connection.key()).build()
                                 .post().uri(outbound.completionPath(connection.url())).contentType(MediaType.APPLICATION_JSON).body(payload)
-                                .exchange((request, response) -> readStream(response, input ->
+                                .exchange((request, response) -> readStream(response, clock, input ->
                                         readToolEvents(input, allocation, budget, guard, text -> { delivered.set(true); delta.accept(text); }, usage, clock)));
                         }, modelCapture(recovery), modelRequest));
                         guard.run(); if (!cancellation.cancelled()) completed.accept(result);
@@ -324,28 +327,38 @@ public class AiTransport {
         }
     }
     private interface StreamReader<T> { T read(InputStream input) throws IOException; }
-    private static <T> T readStream(ClientHttpResponse response, StreamReader<T> reader) throws IOException {
+    private static <T> T readStream(ClientHttpResponse response, ExchangeDeadline clock, StreamReader<T> reader) throws IOException {
         int status = response.getStatusCode().value();
-        MediaType type;
-        try { type = response.getHeaders().getContentType(); }
-        catch (IllegalArgumentException malformed) { throw AiErrors.missingStream(status, null); }
-        if (type != null && MediaType.TEXT_EVENT_STREAM.includes(type)) {
-            try { return reader.read(response.getBody()); }
-            catch (AiErrors.Failure failure) { throw failure.withHttpStatus(status); }
-            catch (java.nio.charset.CharacterCodingException invalid) {
-                throw AiErrors.diagnostic("response_invalid", "RESPONSE", "frame", "invalid_encoding").withHttpStatus(status);
-            }
+        try {
+            MediaType type;
+            try { type = response.getHeaders().getContentType(); }
+            catch (IllegalArgumentException malformed) { throw AiErrors.missingStream(status, null); }
+            if (type != null && MediaType.TEXT_EVENT_STREAM.includes(type)) return reader.read(response.getBody());
+            String category = type == null ? null : MediaType.TEXT_HTML.includes(type) ? "html"
+                    : MediaType.APPLICATION_JSON.includes(type) || type.getSubtype().endsWith("+json") ? "json" : "other";
+            throw AiErrors.missingStream(status, category);
+        } catch (AiErrors.Failure failure) {
+            throw failure.withHttpStatus(status);
+        } catch (java.nio.charset.CharacterCodingException invalid) {
+            throw AiErrors.diagnostic("response_invalid", "RESPONSE", "frame", "invalid_encoding").withHttpStatus(status);
+        } finally {
+            // RestClient closes the body after this callback, even when the stream was rejected.
+            clock.responseEnded();
         }
-        String category = type == null ? null : MediaType.TEXT_HTML.includes(type) ? "html"
-                : MediaType.APPLICATION_JSON.includes(type) || type.getSubtype().endsWith("+json") ? "json" : "other";
-        throw AiErrors.missingStream(status, category);
     }
     public ToolStream toolStream() { return new ToolStream(); }
     private static AiAuditManage.ModelCapture modelCapture(AiRecovery recovery) {
         var audit = recovery.audit();
         return audit == null ? null : audit::beginModel;
     }
-    private static JsonNode streamChoice(JsonNode root, AiModelUsage.Request usage, int allocation, boolean finished, StreamSignals signals) {
+    private JsonNode streamChoice(String event, AiModelUsage.Request usage, int allocation, boolean finished, StreamSignals signals) throws IOException {
+        JsonNode root;
+        try (var parser = json.getFactory().createParser(event)) {
+            if (signals.toolsAllowed) parser.enable(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
+            root = json.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(parser);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+            throw AiErrors.diagnostic("response_invalid", "RESPONSE", "frame", "invalid_json");
+        }
         if (root == null || !root.isObject()) throw AiErrors.diagnostic("response_invalid", "RESPONSE", "frame", "object", root);
         if (root.path("error").isObject()) {
             String reported = root.path("error").path("code").asText();
@@ -397,7 +410,6 @@ public class AiTransport {
             if ("[DONE]".equals(event)) {
                 signals.requireCompatible();
                 if ("stop".equals(finish) && pending.isEmpty() && !text.toString().isBlank()) {
-                    clock.responseEnded();
                     return new AiToolProtocol.Step(text.toString(), List.of());
                 }
                 if ("tool_calls".equals(finish) && !pending.isEmpty()) {
@@ -411,7 +423,6 @@ public class AiTransport {
                             throw AiToolProtocol.duplicateCallId();
                         calls.add(call);
                     }
-                    clock.responseEnded();
                     return new AiToolProtocol.Step(text.toString(), calls);
                 }
                 if (finish == null) throw AiErrors.diagnostic("response_incomplete", "RESPONSE", "finish_reason", "missing_finish");
@@ -419,12 +430,7 @@ public class AiTransport {
                     throw AiErrors.diagnostic("response_finish_invalid", "RESPONSE", "finish_reason", "conflict");
                 throw AiErrors.error("response_empty");
             }
-            com.fasterxml.jackson.databind.JsonNode root;
-            try (var parser = json.getFactory().createParser(event)) {
-                parser.enable(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
-                root = json.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(parser);
-            } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) { throw AiErrors.diagnostic("response_invalid", "RESPONSE", "frame", "invalid_json"); }
-            var choice = streamChoice(root, usage, allocation, finish != null, signals);
+            var choice = streamChoice(event, usage, allocation, finish != null, signals);
             if (choice == null) continue;
             var chunk = choice.path("delta");
             for (String key : List.of("content", "reasoning", "reasoning_content")) {
@@ -647,13 +653,9 @@ public class AiTransport {
                 signals.requireCompatible();
                 if (!finished) throw AiErrors.diagnostic("response_incomplete", "RESPONSE", "finish_reason", "missing_finish");
                 if (!text) throw AiErrors.error("response_empty");
-                clock.responseEnded();
                 return;
             }
-            com.fasterxml.jackson.databind.JsonNode root;
-            try { root = json.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(event); }
-            catch (com.fasterxml.jackson.core.JsonProcessingException invalid) { throw AiErrors.diagnostic("response_invalid", "RESPONSE", "frame", "invalid_json"); }
-            var choice = streamChoice(root, usage, maxTokens, finished, signals);
+            var choice = streamChoice(event, usage, maxTokens, finished, signals);
             if (choice == null) continue;
             var chunk = choice.path("delta");
             if (!streamText(chunk.path("reasoning")).isEmpty() || !streamText(chunk.path("reasoning_content")).isEmpty()) clock.progress();
@@ -708,7 +710,8 @@ public class AiTransport {
             idleDeadline = Long.MAX_VALUE;
         }
         synchronized void responseEnded() {
-            receivedResult();
+            if (drain != null || expired() != null) return;
+            idleDeadline = Long.MAX_VALUE;
             // The result is known. Allow a short diagnostic body read or reusable close,
             // then abort a peer that keeps its HTTP body open.
             drain = deadlines.schedule(() -> {
@@ -774,21 +777,19 @@ public class AiTransport {
             "insufficient_quota", "billing_hard_limit_reached", "billing_not_active", "rate_limit_exceeded",
             "unsupported_parameter", "model_not_found", "context_length_exceeded", "invalid_request_error",
             "server_error", "request_timeout", "gateway_timeout");
-    private JsonNode errorBody(ClientHttpResponse response) {
-        // Keep bytes received before a slow or truncated response was closed.
-        byte[] body = new byte[65537];
-        int size = 0;
+    private JsonNode errorBody(ClientHttpResponse response, ExchangeDeadline clock) {
+        // A complete JSON object is sufficient to start the short close window, even without EOF.
+        CountingInputStream body;
+        JsonNode root;
         try {
-            var input = response.getBody();
-            while (size < body.length) {
-                int read = input.read(body, size, body.length - size);
-                if (read < 0) break;
-                size += read;
-            }
-        } catch (IOException ignored) { /* A complete JSON object may already have arrived. */ }
-        if (size == 0 || size == body.length) return null;
-        try { return json.readTree(body, 0, size); }
-        catch (IOException incomplete) { return null; }
+            body = new CountingInputStream(ByteStreams.limit(response.getBody(), 65537));
+            root = json.reader().without(com.fasterxml.jackson.core.JsonParser.Feature.AUTO_CLOSE_SOURCE).readTree(body);
+        } catch (IOException incomplete) { return null; }
+        finally { clock.responseEnded(); }
+        // Trailing bytes count towards the same 64 KiB limit. A stalled peer cannot delay the result.
+        try { body.transferTo(OutputStream.nullOutputStream()); }
+        catch (IOException ignored) { /* The diagnostic object was already complete. */ }
+        return body.getCount() > 65536 ? null : root;
     }
     private static RuntimeException providerError(int status, HttpHeaders headers, JsonNode root) {
         String code = switch (status) {
