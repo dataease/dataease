@@ -357,7 +357,10 @@ public class ExtWhere2Str {
                                 whereName = String.format(SQLConstants.UNIX_TIMESTAMP, whereName);
                                 whereValue = String.format(SQLConstants.WHERE_BETWEEN, Long.parseLong(value.get(0)), Long.parseLong(value.get(1)));
                             } else {
-                                if (StringUtils.equalsIgnoreCase(request.getDatasetTableField().getType(), "date")) {
+                                // Oracle 的 DATE 类型带时分秒，按天截断会丢掉用户设置的起始时间；
+                                // 仅对 date 语义为“纯日期”的数据源保留按天补齐，单源 Oracle 走下面的全格式分支。
+                                if (StringUtils.equalsIgnoreCase(request.getDatasetTableField().getType(), "date")
+                                        && !StringUtils.equalsIgnoreCase(dsType, DatasourceConfiguration.DatasourceType.oracle.getType())) {
                                     whereValue = String.format(SQLConstants.WHERE_BETWEEN, Utils.transLong2StrShort(Long.parseLong(value.get(0))), Utils.transLong2StrShort(Long.parseLong(value.get(1))) + " 23:59:59");
                                 } else {
                                     whereValue = String.format(SQLConstants.WHERE_BETWEEN, Utils.transLong2Str(Long.parseLong(value.get(0))), Utils.transLong2Str(Long.parseLong(value.get(1))));
