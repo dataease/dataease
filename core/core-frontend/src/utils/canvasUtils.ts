@@ -47,6 +47,7 @@ import { useCache } from '@/hooks/web/useCache'
 import { isDesktop } from '@/utils/ModelUtil'
 import { ShorthandMode } from '@/Types'
 import { formatterItem } from '@/views/chart/components/js/formatter'
+import { initializeDynamicTimeDefaults } from '@/custom-component/v-query/dynamic-time-default'
 const { t } = useI18n()
 const appearanceStore = useAppearanceStoreWithOut()
 const { wsCache } = useCache()
@@ -605,7 +606,9 @@ export function initCanvasDataPrepare(dvId, params, callBack) {
     const canvasDataResult = JSON.parse(canvasInfo.componentData)
     const canvasStyleResult = JSON.parse(canvasInfo.canvasStyleData)
     const canvasViewInfoPreview = canvasInfo.canvasViewInfo
+    if (!Array.isArray(canvasDataResult)) throw new Error('Invalid canvas component data')
     historyAdaptor(canvasStyleResult, canvasDataResult, canvasInfo, attachInfo, canvasVersion)
+    initializeDynamicTimeDefaults(canvasDataResult)
     const curPreviewGap =
       dvInfo.type === 'dashboard' && canvasStyleResult['dashboard'].gap === 'yes'
         ? canvasStyleResult['dashboard'].gapSize

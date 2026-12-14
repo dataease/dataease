@@ -4,7 +4,7 @@ import type { ManipulateType } from 'dayjs'
 import { storeToRefs } from 'pinia'
 import dayjs from 'dayjs'
 import { getDynamicRange, getCustomTime } from '@/custom-component/v-query/time-format'
-import { getCustomRange } from '@/custom-component/v-query/time-format-dayjs'
+import { getDynamicTimeDefault } from '@/custom-component/v-query/dynamic-time-default'
 const dvMainStore = dvMainStoreWithOut()
 const { componentData, canvasStyleData, componentDataMultiply } = storeToRefs(dvMainStore)
 
@@ -438,45 +438,9 @@ export const searchQuery = (
               item.defaultValue = new Date(selectValue[0])
               item.selectValue = new Date(selectValue[0])
             } else {
-              const {
-                timeNum,
-                relativeToCurrentType,
-                around,
-                relativeToCurrentRange,
-                arbitraryTime,
-                timeGranularity,
-                timeNumRange,
-                relativeToCurrentTypeRange,
-                aroundRange,
-                timeGranularityMultiple,
-                arbitraryTimeRange
-              } = item
-
-              let startTime = getCustomTime(
-                timeNum,
-                relativeToCurrentType,
-                timeGranularity,
-                around,
-                arbitraryTime,
-                timeGranularityMultiple,
-                'start-panel'
-              )
-              let endTime = getCustomTime(
-                timeNumRange,
-                relativeToCurrentTypeRange,
-                timeGranularity,
-                aroundRange,
-                arbitraryTimeRange,
-                timeGranularityMultiple,
-                'end-panel'
-              )
-
-              if (!!relativeToCurrentRange && relativeToCurrentRange !== 'custom') {
-                ;[startTime, endTime] = getCustomRange(relativeToCurrentRange)
-              }
-              item.defaultValue = [startTime, endTime]
-              item.selectValue = [startTime, endTime]
-              selectValue = [startTime, endTime]
+              selectValue = getDynamicTimeDefault(item)
+              item.defaultValue = selectValue
+              item.selectValue = Array.isArray(selectValue) ? [...selectValue] : selectValue
             }
           } else if (displayType === '8') {
             selectValue = getResult(
