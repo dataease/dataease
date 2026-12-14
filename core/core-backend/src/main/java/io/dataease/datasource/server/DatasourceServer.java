@@ -2049,6 +2049,8 @@ public class DatasourceServer implements DatasourceApi {
         coreDatasourceRepository.updateTaskStatusByIds(jobStoppedCoreDatasources.stream().map(CoreDatasource::getId).collect(Collectors.toList()), TaskStatus.WaitingForExecution.name());
         //Task
         datasourceTaskServer.updateByDsIds(jobStoppedCoreDatasources.stream().map(CoreDatasource::getId).collect(Collectors.toList()));
+        //TaskLog
+        datasourceTaskServer.markInterruptedLogsByDsIds(jobStoppedCoreDatasources.stream().map(CoreDatasource::getId).collect(Collectors.toList()));
     }
 
     public boolean showFinishPage() throws DEException {
