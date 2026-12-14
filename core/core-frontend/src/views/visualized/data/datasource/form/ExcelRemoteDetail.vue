@@ -30,8 +30,7 @@ import {
   previewAppend,
   validateAppend,
   saveAppendRule,
-  getAppendRule,
-  syncApiDs
+  getAppendRule
 } from '@/api/datasource'
 import FieldMappingTable from './FieldMappingTable.vue'
 import { Base64 } from 'js-base64'
@@ -1087,12 +1086,6 @@ const saveExcelData = (sheetFileMd5, table, params, successCb, finallyCb) => {
             form.value.configuration.excelAppendRule = JSON.stringify(ruleRes.data)
           }
           ElMessage.success(t('data_source.append_rule_saved', { version }))
-          if (form.value.syncSetting.syncRate === 'RIGHTNOW') {
-            const datasourceId = res.id || table.id || form.value.id
-            if (datasourceId) {
-              syncApiDs({ datasourceId })
-            }
-          }
           afterSave()
         })
       } else {
@@ -1100,12 +1093,6 @@ const saveExcelData = (sheetFileMd5, table, params, successCb, finallyCb) => {
           message: t('commons.save_success'),
           type: 'success'
         })
-        if (form.value.syncSetting.syncRate === 'RIGHTNOW') {
-          const datasourceId = res.id || table.id || form.value.id
-          if (datasourceId) {
-            syncApiDs({ datasourceId })
-          }
-        }
         afterSave()
       }
     })

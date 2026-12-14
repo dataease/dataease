@@ -58,7 +58,7 @@ public class ApiWriteStrategy implements DatasourceWriteStrategy {
         Long taskId = task.getId();
         Long datasourceId = task.getDsId();
         receipt.record(() -> datasourceTaskServer.deleteCreatedTask(taskId, datasourceId));
-        datasourceSyncManage.addScheduleForCreate(task, receipt);
+        receipt.afterCommit(() -> datasourceSyncManage.addScheduleForCreate(task));
         orchestrator.mark(executionId, "SCHEDULE", DatasourceSaveOrchestrator.STATUS_PENDING, null);
     }
 

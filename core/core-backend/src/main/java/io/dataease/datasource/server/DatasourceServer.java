@@ -391,6 +391,7 @@ public class DatasourceServer implements DatasourceApi {
             writeStrategy.executeCreate(dataSourceDTO, coreDatasource, executionId, receipt);
             step = "COMMIT";
             datasourceSaveOrchestrator.commitPlannedCreate(dataSourceDTO, execution, destinationOrg);
+            receipt.commit();
         } catch (Exception e) {
             try {
                 var outcome = datasourceSaveOrchestrator.resolveCreateFailure(execution, dataSourceDTO.getId(), step, e.getMessage());

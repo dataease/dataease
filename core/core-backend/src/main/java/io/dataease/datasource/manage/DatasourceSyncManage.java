@@ -637,25 +637,29 @@ public class DatasourceSyncManage {
             return;
         }
 
-        if (coreDatasourceRepository.tryMarkUnderExecution(datasourceId) != 1) {
+        DatasourceServer.UpdateType updateType = DatasourceServer.UpdateType.valueOf(coreDatasourceTask.getUpdateType());
+        boolean remoteExcelAppend = coreDatasource.getType().equalsIgnoreCase("ExcelRemote")
+                && DatasourceServer.UpdateType.add_scope.equals(updateType);
+        if (remoteExcelAppend) {
+            ExcelConfiguration config = JsonUtil.parseObject(coreDatasource.getConfiguration(), ExcelConfiguration.class);
+            remoteExcelAppend = config != null && StringUtils.isNotBlank(config.getExcelAppendRule());
+        }
+        // appendUploadedExcel 内部会自行抢占 core_datasource 锁，避免这里重复抢占导致 datasource is busy。
+        if (!remoteExcelAppend && coreDatasourceRepository.tryMarkUnderExecution(datasourceId) != 1) {
             LogUtil.info("Skip synchronization task for datasource due to exist others, datasource ID : " + datasourceId);
             return;
         }
         try {
             datasourceTaskServer.markUnderExecution(coreDatasourceTask.getId());
-            DatasourceServer.UpdateType updateType = DatasourceServer.UpdateType.valueOf(coreDatasourceTask.getUpdateType());
             if (context != null) {
                 coreDatasourceRepository.updateQrtzInstanceById(
                         context.getScheduler().getSchedulerInstanceId(), datasourceId);
             }
-            if (coreDatasource.getType().equalsIgnoreCase("ExcelRemote")) {
+            if (remoteExcelAppend) {
                 ExcelConfiguration config = JsonUtil.parseObject(coreDatasource.getConfiguration(), ExcelConfiguration.class);
-                if (DatasourceServer.UpdateType.add_scope.equals(updateType)
-                        && config != null && StringUtils.isNotBlank(config.getExcelAppendRule())) {
-                    appendRemoteExcelScheduled(taskId, coreDatasource, config, coreDatasourceTask.getSyncRate(), true);
-                } else {
-                    extractedExcelData(taskId, coreDatasource, updateType, coreDatasourceTask.getSyncRate());
-                }
+                appendRemoteExcelScheduled(taskId, coreDatasource, config, coreDatasourceTask.getSyncRate(), true);
+            } else if (coreDatasource.getType().equalsIgnoreCase("ExcelRemote")) {
+                extractedExcelData(taskId, coreDatasource, updateType, coreDatasourceTask.getSyncRate());
             } else {
                 extractedData(taskId, coreDatasource, updateType, coreDatasourceTask.getSyncRate());
             }
@@ -1207,7 +1211,7 @@ public class DatasourceSyncManage {
         }
     }
 
-    public void addScheduleForCreate(CoreDatasourceTask task, DatasourceCreateReceipt receipt) {
+    public void addScheduleForCreate(CoreDatasourceTask task) {
         JobKey job = new JobKey(task.getId().toString(), task.getDsId().toString());
         TriggerKey trigger = new TriggerKey(job.getName(), job.getGroup());
         var data = scheduleManager.getDefaultJobDataMap(job.getGroup(), task.getCron(), job.getName(), task.getUpdateType());
@@ -1219,7 +1223,6 @@ public class DatasourceSyncManage {
             if (end != null && end.before(new Date())) return;
             scheduleManager.addCronJob(job, trigger, ExtractDataJob.class, task.getCron(), start, end, data);
         }
-        receipt.record(() -> scheduleManager.removeJob(job, trigger));
     }
 
     public void addSchedule(CoreDatasourceTask datasourceTask) throws DEException {
