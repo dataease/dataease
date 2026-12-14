@@ -56,49 +56,49 @@ public interface TaskMaintenanceApi {
      * 按原任务来源连接读取 SQL 草稿字段，不保存查询或修改目标表
      */
     @PostMapping("/source")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     TaskMaintenanceVO source(@Valid @RequestBody TaskMaintenanceRequest request);
 
     /**
      * 整批检查字段差异并生成计划，未通过时返回字段定位信息，不提交 DDL
      */
     @PostMapping("/preview")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     TaskMaintenanceVO preview(@Valid @RequestBody TaskMaintenanceRequest request);
 
     /**
      * 重新核验预检查指纹及风险确认后启动调整，同一任务的相同操作编号不重复应用
      */
     @PostMapping("/apply")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     TaskMaintenanceVO apply(@Valid @RequestBody TaskMaintenanceRequest request);
 
     /**
      * 继续已有调整或保存配置，跳过已完成步骤，不将结果未知的步骤直接重发
      */
     @PostMapping("/resume")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     TaskMaintenanceVO resume(@Valid @RequestBody TaskMaintenanceRequest request);
 
     /**
      * 查询数据库作业和实际结构并补记结果，不提交新的 DDL
      */
     @PostMapping("/recheck")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     TaskMaintenanceVO recheck(@Valid @RequestBody TaskMaintenanceRequest request);
 
     /**
      * 保留已核实完成的修改，恢复一致配置并结束剩余步骤
      */
     @PostMapping("/finish")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     TaskMaintenanceVO finish(@Valid @RequestBody TaskMaintenanceRequest request);
 
     /**
      * 按已保存配置执行一次全量；恢复初始化时同时结束关联调整，不修改增量方式和调度设置
      */
     @PostMapping("/full")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     TaskMaintenanceVO full(@Valid @RequestBody TaskMaintenanceRequest request);
 
     /**
@@ -106,7 +106,7 @@ public interface TaskMaintenanceApi {
      * 取数确认成功后仍按原流程完成尚未提交的替表
      */
     @PostMapping("/execution/recheck")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     TaskMaintenanceVO recheckExecution(@Valid @RequestBody TaskExecutionRecoveryRequest request);
 
     /**
@@ -114,6 +114,6 @@ public interface TaskMaintenanceApi {
      * 取数结果不明时只允许按失败结束，不解除关联初始化要求
      */
     @PostMapping("/execution/resolve")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     TaskMaintenanceVO resolveExecution(@Valid @RequestBody TaskExecutionRecoveryRequest request);
 }
