@@ -240,6 +240,13 @@ public class ChartDataServer implements ChartDataApi {
     @DeLinkPermit("#p0.dvId")
     @Override
     public void innerExportDetails(ChartExcelRequest request, HttpServletResponse response) throws Exception {
+        doExportDetails(request, response, false);
+    }
+
+    private void doExportDetails(ChartExcelRequest request, HttpServletResponse response, boolean datasetAllowed) throws Exception {
+        if ("dataset".equalsIgnoreCase(request.getDownloadType()) && !datasetAllowed) {
+            DEException.throwException("Raw dataset export is only permitted via innerExportDataSetDetails with export_detail permission");
+        }
         shareVisitorPermissionManage.require(io.dataease.share.manage.ShareVisitorPermissionManage.EXPORT_DATA);
         HttpServletRequest httpServletRequest = ((ServletRequestAttributes) RequestContextHolder.getRequestAttributes()).getRequest();
         String linkToken = httpServletRequest.getHeader(AuthConstant.LINK_TOKEN_KEY);
@@ -366,7 +373,11 @@ public class ChartDataServer implements ChartDataApi {
     @DeLinkPermit("#p0.dvId")
     @Override
     public void innerExportDataSetDetails(ChartExcelRequest request, HttpServletResponse response) throws Exception {
-        this.innerExportDetails(request, response);
+        HttpServletRequest httpServletRequest = ((ServletRequestAttributes) RequestContextHolder.getRequestAttributes()).getRequest();
+        if (StringUtils.isNotEmpty(httpServletRequest.getHeader(AuthConstant.LINK_TOKEN_KEY))) {
+            DEException.throwException("Anonymous public share links cannot export underlying raw dataset tables");
+        }
+        doExportDetails(request, response, true);
     }
 
     public static void setExcelData(Sheet detailsSheet, CellStyle cellStyle, Object[] header, List<Object[]> details, ViewDetailField[] detailFields, Integer[] excelTypes, ChartViewDTO viewInfo, Workbook wb) {
