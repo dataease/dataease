@@ -637,11 +637,12 @@ public class DatasourceSyncManage {
             return;
         }
 
-        if (datasourceTaskServer.existUnderExecutionTask(datasourceId, coreDatasourceTask.getId())) {
+        if (coreDatasourceRepository.tryMarkUnderExecution(datasourceId) != 1) {
             LogUtil.info("Skip synchronization task for datasource due to exist others, datasource ID : " + datasourceId);
             return;
         }
         try {
+            datasourceTaskServer.markUnderExecution(coreDatasourceTask.getId());
             DatasourceServer.UpdateType updateType = DatasourceServer.UpdateType.valueOf(coreDatasourceTask.getUpdateType());
             if (context != null) {
                 coreDatasourceRepository.updateQrtzInstanceById(

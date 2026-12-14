@@ -118,6 +118,10 @@ public class DatasourceTaskServer {
         coreDatasourceTaskRepository.updateTaskStatusByDsIds(dsIds, TaskStatus.WaitingForExecution.name());
     }
 
+    public void markUnderExecution(Long taskId) {
+        coreDatasourceTaskRepository.updateTaskStatusAndLastExecTime(taskId, TaskStatus.UnderExecution.name(), System.currentTimeMillis());
+    }
+
     public void markInterruptedLogsByDsIds(List<Long> dsIds) {
         coreDatasourceTaskLogRepository.markInterruptedByDsIds(dsIds, TaskStatus.Error.name(), System.currentTimeMillis());
     }
