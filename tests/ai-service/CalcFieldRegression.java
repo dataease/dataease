@@ -33,6 +33,7 @@ import io.dataease.system.manage.CorePermissionManage;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.dataset.manage.DatasetDataManage;
+import io.dataease.exception.ErrorResponses;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import java.util.*;
@@ -443,6 +444,27 @@ final class CalcFieldRegression {
                   "allFields":[{"id":"102","datasetTableId":"1","datasourceId":"11","name":"Price","originName":"ID","deType":2,"extField":0,"checked":true,
                   "description":"private-context-value"},{"id":"301","name":"","extField":2,"deType":2,"originName":"","checked":true}]}}}
                 """;
+    }
+
+    static void verifyOpeningLimit(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests) throws Exception {
+        String previous = mode.get();
+        int before = requests.size();
+        try {
+            for (String scenario : List.of("calc-large-expression", "oversized-fields")) {
+                mode.set(scenario);
+                var draft = (com.fasterxml.jackson.databind.node.ObjectNode) JSON.readTree(opening());
+                if (scenario.equals("calc-large-expression")) draft.put("sql", "字".repeat(11000));
+                var reply = mvc.perform(post("/ai/conversations").header(ErrorResponses.CONTRACT, "2")
+                        .contentType(MediaType.APPLICATION_JSON).content(JSON.writeValueAsBytes(draft))).andReturn().getResponse();
+                var error = JSON.readTree(reply.getContentAsByteArray());
+                if (reply.getStatus() != 500 || !"i18n_ai_input_limit".equals(error.path("messageKey").asText())
+                        || requests.size() != before || reply.getHeader("X-DE-AI-Audit-Request") != null)
+                    throw new AssertionError("Opening must explicitly reject oversized input before dispatch: " + scenario
+                            + " " + reply.getStatus() + " " + error.path("messageKey"));
+            }
+        } finally {
+            mode.set(previous);
+        }
     }
 
     void verifyDraftOutput(MockMvc mvc, MockMvc fieldsMvc, AtomicReference<String> mode, List<JsonNode> requests,

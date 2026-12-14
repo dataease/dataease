@@ -219,6 +219,9 @@ public class AiConversationManage implements AiToolConversationFeature {
             retryOf = task.latest == null ? null : task.latest.answerNumber;
             attemptNumber = task.latest == null ? 1 : task.latest.attemptNumber + 1;
         }
+        void checkEventCapacity() {
+            if (events.size() >= 20000) throw AiErrors.diagnostic("response_limit", "RESPONSE", null, "event_count");
+        }
     }
     private final EditorConversationRoute editorRoute;
     private final Map<String, State> sessions = new ConcurrentHashMap<>();
@@ -1021,7 +1024,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         synchronized (run.state) {
             if (!"RUNNING".equals(run.status)) return;
             progress(run);
-            if (run.events.size() >= 20000) throw AiErrors.diagnostic("response_limit", "RESPONSE", null, "event_count");
+            run.checkEventCapacity();
             if (run.text.length() + text.length() > 262144) throw AiErrors.error("output_limit");
             if (run.state.editor != null && !run.text.isEmpty() && !run.events.isEmpty() && run.events.getLast().tool() != null) run.text.append("\n\n");
             run.text.append(text);
@@ -1203,7 +1206,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     private void toolEvent(Run run, AiToolProtocol.Call call, String status, Map<String, String> arguments, String result, String error) {
         synchronized (run.state) {
             progress(run);
-            if (run.events.size() >= 20000) throw AiErrors.error("output_limit");
+            run.checkEventCapacity();
             var scene = scene(run.state.view.scene());
             var tool = new Tool(call.id(), call.name(), status, arguments, result);
             run.lastTool = call.name();
