@@ -82,6 +82,7 @@ public final class CommunityRuntimeRegression {
                 var model = configuration.live(defaultId);
                 model.setValidatedRevision(model.getConfigRevision() - 1);
                 modelConflict("model_unavailable", () -> provider.current(feature.code(), scope));
+                model.setValidatedRevision(model.getConfigRevision());
                 model.setDeletedAt(System.currentTimeMillis());
                 modelConflict("model_unavailable", () -> provider.current(feature.code(), scope));
                 try { configuration.detail(defaultId); throw new AssertionError("Deleted model detail"); }
