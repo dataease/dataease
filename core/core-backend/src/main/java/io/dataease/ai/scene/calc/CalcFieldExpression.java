@@ -47,8 +47,9 @@ public final class CalcFieldExpression {
     }
 
     /**
-     * 宽松绑定：保留结构封禁（子查询/关键字/注释/分号/比较运算等），
-     * 但允许任意函数名，仅拒绝 forbiddenFunctions 中的函数。
+     * 宽松绑定：保留结构封禁（子查询/关键字/注释/分号等），
+     * 允许任意函数名（仅拒绝 forbiddenFunctions 中的函数），
+     * 并支持受限的比较表达式：CASE WHEN ... THEN ... END 与 IF(条件, 值1, 值2)。
      */
     public static String bindLenient(String source, String adapter, Function<String, String> references,
                                      Set<String> forbiddenFunctions) {
@@ -88,6 +89,100 @@ public final class CalcFieldExpression {
             value += " " + op + " " + atom(depth);
         }
         return value;
+    }
+
+    private String caseExpression(int depth) {
+        StringBuilder result = new StringBuilder("CASE");
+        requireWord("WHEN");
+        while (true) {
+            String condition = condition(depth + 1);
+            requireWord("THEN");
+            String value = expression(depth + 1);
+            result.append(" WHEN ").append(condition).append(" THEN ").append(value);
+            if (!tryWord("WHEN")) {
+                break;
+            }
+        }
+        if (tryWord("ELSE")) {
+            result.append(" ELSE ").append(expression(depth + 1));
+        }
+        requireWord("END");
+        result.append(" END");
+        return result.toString();
+    }
+
+    private String condition(int depth) {
+        String value = conditionAnd(depth);
+        while (tryWord("OR")) {
+            value += " OR " + conditionAnd(depth);
+        }
+        return value;
+    }
+
+    private String conditionAnd(int depth) {
+        String value = comparison(depth);
+        while (tryWord("AND")) {
+            value += " AND " + comparison(depth);
+        }
+        return value;
+    }
+
+    private String comparison(int depth) {
+        String value = expression(depth);
+        String op = comparisonOperator();
+        if (op == null) {
+            return value;
+        }
+        return value + " " + op + " " + expression(depth);
+    }
+
+    private String comparisonOperator() {
+        char c = peek();
+        if (c == '=') {
+            position++;
+            return "=";
+        }
+        if (c == '>') {
+            position++;
+            if (peek() == '=') {
+                position++;
+                return ">=";
+            }
+            return ">";
+        }
+        if (c == '<') {
+            position++;
+            if (peek() == '=') {
+                position++;
+                return "<=";
+            }
+            if (peek() == '>') {
+                position++;
+                return "<>";
+            }
+            return "<";
+        }
+        if (c == '!') {
+            position++;
+            if (peek() == '=') {
+                position++;
+                return "!=";
+            }
+            throw invalid();
+        }
+        return null;
+    }
+
+    private boolean tryWord(String word) {
+        peek();
+        if (source.regionMatches(true, position, word, 0, word.length())) {
+            int end = position + word.length();
+            if (end >= source.length() || !(Character.isLetterOrDigit(source.charAt(end)) || source.charAt(end) == '_')) {
+                position = end;
+                return true;
+            }
+        }
+        return false;
     }
 
     private String atom(int depth) {
@@ -131,6 +226,20 @@ public final class CalcFieldExpression {
         String function = spelling.toUpperCase(Locale.ROOT);
         if (forbiddenFunctions != null && forbiddenFunctions.contains(function)) throw invalid();
         // Bind the supported expression shapes. The Provider checks compatibility with the actual data source.
+        if (function.equals("CASE")) {
+            return caseExpression(depth);
+        }
+        if (function.equals("IF")) {
+            require('(');
+            String condition = condition(depth + 1);
+            require(',');
+            String whenTrue = expression(depth + 1);
+            require(',');
+            String whenFalse = expression(depth + 1);
+            require(')');
+            requireManualValidation();
+            return function + "(" + condition + ", " + whenTrue + ", " + whenFalse + ")";
+        }
         if (function.equals("EXTRACT")) {
             require('(');
             requireWord("MONTH");
