@@ -5384,6 +5384,7 @@ export default {
     edit_success: 'Modified successfully',
     import_success: 'Imported successfully',
     cover_success: 'Overwrite successfully',
+    skipped_images: 'The following images were skipped',
     cover_exists_hint:
       'The same template name exists in the current category. Do you want to overwrite it?',
     template_size_hint: 'The template size must be less than 35MB',

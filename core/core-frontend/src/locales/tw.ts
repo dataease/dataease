@@ -5097,6 +5097,7 @@ export default {
     edit_success: '修改成功',
     import_success: '導入成功',
     cover_success: '覆蓋成功',
+    skipped_images: '已略過下列附圖',
     cover_exists_hint: '目前分類存在相同範本名稱，是否覆蓋？ ',
     template_size_hint: '模板大小需小於35MB',
     hint: '提示',
