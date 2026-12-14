@@ -2014,7 +2014,6 @@ const confirmExecutionMode = (isCrossMode: boolean) => {
     () => false
   )
 }
-provide('confirmDatasetExecutionMode', confirmExecutionMode)
 
 const finish = res => {
   const { id, pid, name } = res

@@ -143,7 +143,6 @@ export default {
       'Copy the original SQL from {source} into the draft for {target}? Verify it on the current target.',
     copy_to_draft: 'Copy to draft',
     current_target: 'Current target',
-    execution_mode: 'Execution mode',
     overwrite_edits: 'This will overwrite edits made after this suggestion was requested.',
     unavailable_reference: 'The referenced suggestion is unavailable.',
     editor_title: 'SQL assistant',

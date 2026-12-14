@@ -120,7 +120,6 @@ export default {
     source_copy: '将 {source} 的建议原文复制到 {target} 的草稿？请按当前目标重新核对。',
     copy_to_draft: '复制为草稿',
     current_target: '当前目标',
-    execution_mode: '执行模式',
     overwrite_edits: '这会覆盖发问后对草稿的修改。',
     unavailable_reference: '所指建议不可用。',
     editor_title: 'SQL 助手',

@@ -56,8 +56,9 @@ async function startNewConversation(page) {
   await expect(panel.getByText(pauseWarning, { exact: true })).toHaveCount(0);
   await expect(composer(page)).toHaveValue("");
 }
-async function switchMode(page) {
-  await editor(page).locator(".ed-switch__core").click();
+async function selectSource(page, name) {
+  await editor(page).locator(".ds-list").click();
+  await page.getByRole("treeitem", { name }).click();
 }
 async function closeEditor(page) {
   await editor(page).locator(".save-or-cancel > .hover-icon").click();
@@ -971,41 +972,40 @@ test("older suggestions can be copied to another source after a combined edit wa
   expect(await page.evaluate(() => window.saved)).toBeUndefined();
 });
 
-test("a late direct-mode suggestion remains historical after switching the same source to Calcite", async ({ page }) => {
+test("a late suggestion stays tied to its original source after switching sources in Calcite", async ({ page }) => {
   const state = await backend(page);
-  await enter(page);
+  await enter(page, "&cross=1");
   await expand(page);
   const draft = editor(page).locator(".cm-content");
   let release;
   const pending = new Promise((resolve) => (release = resolve));
   state.onRead = () => pending;
-  await ask(page);
-  await expect.poll(() => state.reads).toBeGreaterThan(0);
-  await switchMode(page);
-  release();
+  try {
+    await ask(page);
+    await expect.poll(() => state.reads).toBeGreaterThan(0);
+    await selectSource(page, "Warehouse B");
+  } finally {
+    release();
+  }
 
   const historical = control(page, "apply").first();
   await expect(historical).toHaveText("复制为草稿");
   await expect(draft).toHaveText(initial);
-  await historical.click();
-  const dialog = page.locator(".ed-message-box:visible");
-  await expect(dialog).toContainText("Fixture MySQL");
-  await expect(dialog).toContainText("单源");
-  await expect(dialog).toContainText("Calcite");
-  await dialog.getByRole("button", { name: "取消", exact: true }).click();
-  await expect(draft).toHaveText(initial);
 
   await ask(page, "解释当前草稿");
   await expect(control(page, "apply")).toHaveCount(2);
-  expect(state.opens[1]).toMatchObject({ resourceId: "source", isCross: true, sql: initial });
+  expect(state.opens[1]).toMatchObject({ resourceId: "second", isCross: true, sql: initial });
   await historical.click();
+  const dialog = page.locator(".ed-message-box:visible");
+  await expect(dialog).toContainText("Calcite");
   await dialog.getByRole("button", { name: "确定", exact: true }).click();
   await expect(draft).toHaveText(proposal);
+  expect(state.lastCheck).toEqual({ id: "session-1", target: "second" });
   expect(state.targetIsCross).toBe(true);
   await ask(page, "继续改写");
   await expect(control(page, "apply")).toHaveCount(3);
   expect(state.opens[2]).toMatchObject({
-    resourceId: "source",
+    resourceId: "second",
     isCross: true,
     sql: proposal,
     suggestionReference: { sessionId: "session-1", executionId: "run-session-1" },
@@ -1020,16 +1020,19 @@ test("switching the target away and back while copy authorization is pending pre
   const draft = editor(page).locator(".cm-content");
   await ask(page);
   await expect(control(page, "apply")).toBeVisible();
-  await switchMode(page);
+  await selectSource(page, "Warehouse B");
   let release;
   const pending = new Promise((resolve) => (release = resolve));
   state.onCheck = () => pending;
-  await control(page, "apply").click();
-  await page.locator(".ed-message-box:visible").getByRole("button", { name: "确定", exact: true }).click();
-  await expect.poll(() => state.checks).toBe(1);
-  await switchMode(page);
-  await switchMode(page);
-  release();
+  try {
+    await control(page, "apply").click();
+    await page.locator(".ed-message-box:visible").getByRole("button", { name: "确定", exact: true }).click();
+    await expect.poll(() => state.checks).toBe(1);
+    await selectSource(page, "Fixture MySQL");
+    await selectSource(page, "Warehouse B");
+  } finally {
+    release();
+  }
   await expect(control(page, "panel")).toContainText("目标或草稿已变化");
   await expect(draft).toHaveText(initial);
   await assertUnrun(page, state);
@@ -1055,7 +1058,7 @@ test("copy rechecks the SQL target after authorization during shutdown", async (
   try {
     await copy.click();
     await expect.poll(() => state.checks).toBe(1);
-    await switchMode(page);
+    await selectSource(page, "Warehouse B");
   } finally {
     release();
   }
@@ -1064,22 +1067,36 @@ test("copy rechecks the SQL target after authorization during shutdown", async (
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("unchanged");
   await copy.click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(proposal);
-  expect(state.targetIsCross).toBe(true);
+  expect(state.lastCheck).toEqual({ id: "session-1", target: "second" });
+  expect(state.targetIsCross).toBe(false);
   expect(state.checks).toBe(2);
   await expect(editor(page).locator(".cm-content")).toHaveText(initial);
   await assertUnrun(page, state);
 });
 
-test("closing the SQL draft discards an unsaved execution mode change", async ({ page }) => {
-  await backend(page);
+test("reopening SQL inherits the dataset mode for preview and assistance and saving preserves it", async ({ page }) => {
+  const state = await backend(page);
   await enter(page);
-  await switchMode(page);
-  await expect(editor(page).getByRole("switch")).toHaveAttribute("aria-checked", "true");
+  await expect(editor(page).getByRole("switch")).toHaveCount(0);
   await closeEditor(page);
-  await expect(page.locator(".table-list-top").getByRole("switch")).toHaveAttribute("aria-checked", "false");
+  const header = page.locator(".dataset-db > .table-list .table-list-top");
+  const mode = header.getByRole("switch");
+  await expect(mode).toHaveAttribute("aria-checked", "false");
+  await header.locator(".ed-switch__core").click();
+  await expect(mode).toHaveAttribute("aria-checked", "true");
   await reopen(page);
-  await expect(editor(page).locator(".cm-content")).toHaveText(initial);
-  await expect(editor(page).getByRole("switch")).toHaveAttribute("aria-checked", "false");
+  await expect(editor(page).getByRole("switch")).toHaveCount(0);
+  await editor(page).locator(".cm-content").fill("SELECT 77");
+  await editor(page).getByRole("button", { name: "运行", exact: true }).click();
+  await expect(editor(page).locator(".table-scroll")).toContainText("200");
+  expect(state.previews[0]).toMatchObject({ datasourceId: "source", isCross: true });
+  await expand(page);
+  await ask(page);
+  await expect(control(page, "apply")).toBeVisible();
+  expect(state.opens[0]).toMatchObject({ resourceId: "source", isCross: true, sql: "SELECT 77" });
+  await editor(page).getByRole("button", { name: "保存", exact: true }).click();
+  await closeEditor(page);
+  await expect(mode).toHaveAttribute("aria-checked", "true");
 });
 
 test("a workspace change invalidates a lost opening even with an empty collapsed panel", async ({ page }) => {
