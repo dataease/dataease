@@ -312,8 +312,11 @@ function deepCopyHelper(data, idMap) {
   delete result.mEvents
   delete result.mCommonBackground
   if (result.component === 'VQuery') {
+    if (!Array.isArray(result.propValue)) {
+      result.propValue = []
+    }
     const idMapValues = new Set(Object.values(idMap))
-    result.propValue?.forEach(queryItem => {
+    result.propValue.forEach(queryItem => {
       if (idMap[queryItem.id]) {
         // 命中映射，替换为预生成的新ID
         queryItem.id = idMap[queryItem.id]

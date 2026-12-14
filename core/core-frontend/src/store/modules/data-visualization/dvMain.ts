@@ -1352,8 +1352,8 @@ export const dvMainStore = defineStore('dataVisualization', {
             }
             preActiveComponentIds.push(element.id)
           }
-          if (element.component === 'VQuery') {
-            element.propValue?.forEach(filterItem => {
+          if (element.component === 'VQuery' && Array.isArray(element.propValue)) {
+            element.propValue.forEach(filterItem => {
               if (filterItem.id === targetViewId) {
                 let queryParams = paramValue
                 const isTree = filterItem.displayType === '9'

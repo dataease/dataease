@@ -776,7 +776,7 @@ const getPanelViewList = dvId => {
     }
     // 增加过滤组件匹配
     componentData.value.forEach(componentItem => {
-      if (componentItem.component === 'VQuery') {
+      if (componentItem.component === 'VQuery' && Array.isArray(componentItem.propValue)) {
         componentItem.propValue.forEach(filterItem => {
           state.currentLinkPanelViewArray.push({
             id: filterItem.id,
