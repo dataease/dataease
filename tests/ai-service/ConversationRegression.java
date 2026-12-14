@@ -29,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.atomic.*;
 import java.util.concurrent.*;
+import static io.dataease.ai.ToolConversationRegression.frame;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -80,6 +81,60 @@ public final class ConversationRegression {
     private static String chunk(String text, String finish) {
         return "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"" + text + "\"},\"finish_reason\":"
                 + (finish == null ? "null" : "\"" + finish + "\"") + "}]}\n\n";
+    }
+    private static String part(Object delta) throws Exception {
+        return ToolConversationRegression.frame(delta, "").replace("\"finish_reason\":\"\"", "\"finish_reason\":null");
+    }
+    private static void responseSignals(MockMvc mvc, ObjectMapper json, AtomicReference<String> reply, AtomicBoolean unknownTool,
+                                        AtomicInteger writes, List<com.fasterxml.jackson.databind.JsonNode> sent) throws Exception {
+        var calls = List.of(Map.of("index", 0, "id", "pending", "type", "function",
+                "function", Map.of("name", "controlled_write", "arguments", "{}")));
+        var modern = Map.of("tool_calls", calls);
+        var legacy = Map.of("function_call", Map.of("name", "controlled_write"));
+        var refusal = Map.of("refusal", "private-refusal");
+        record Failure(String code, String frames) {}
+        var failures = List.of(
+                new Failure("model_refusal", frame(refusal, "stop")),
+                new Failure("model_refusal", frame(Map.of("tool_calls", calls, "refusal", "private-refusal"), "tool_calls")),
+                new Failure("model_refusal", part(modern) + frame(refusal, "tool_calls")),
+                new Failure("content_filter", frame(Map.of(), "content_filter")),
+                new Failure("content_filter", frame(modern, "content_filter")),
+                new Failure("content_filter", part(modern) + frame(Map.of(), "content_filter")),
+                new Failure("legacy_function_call", frame(legacy, "stop")),
+                new Failure("legacy_function_call", frame(Map.of("function_call", Map.of("arguments", "{}")), "stop")),
+                new Failure("legacy_function_call", frame(Map.of(), "function_call")),
+                new Failure("mixed_tool_protocols", frame(Map.of("tool_calls", calls, "function_call", legacy.get("function_call")), "tool_calls")),
+                new Failure("mixed_tool_protocols", part(modern) + frame(legacy, "function_call")),
+                new Failure("mixed_tool_protocols", part(legacy) + frame(modern, "tool_calls")));
+        for (boolean tools : List.of(false, true)) {
+            unknownTool.set(tools);
+            var session = open(mvc, json, "signals");
+            try {
+                reply.set(part(Map.of("function_call", Map.of())) + part(Map.of("function_call", List.of()))
+                        + frame(Map.of("content", "I cannot answer.", "refusal", " \t\n",
+                        "function_call", Map.of("name", " ", "arguments", "")), "stop"));
+                var page = ToolConversationRegression.terminal(mvc, ToolConversationRegression.start(mvc, session, "Respond"));
+                if (!"COMPLETED".equals(page.path("status").asText()) || !page.toString().contains("I cannot answer."))
+                    throw new AssertionError("Blank refusal and empty legacy calls must not suppress an ordinary answer: " + page);
+                for (var failure : failures) {
+                    sent.clear();
+                    reply.set(chunk("partial", null) + failure.frames());
+                    var run = ToolConversationRegression.start(mvc, session, "Observe signal");
+                    page = ToolConversationRegression.terminal(mvc, run);
+                    var events = page.path("events");
+                    if (!"FAILED".equals(page.path("status").asText()) || !failure.code().equals(events.path(events.size() - 1).path("error").asText())
+                            || !events.findValuesAsText("text").contains("partial") || page.toString().contains("private-refusal")
+                            || page.hasNonNull("result") || !page.path("suggestions").isEmpty()
+                            || sent.size() != 1 || sent.getFirst().hasNonNull("tools") != tools || writes.get() != 0
+                            || page.at("/recovery/technicalRetries").asInt(-1) != 0 || page.at("/recovery/corrections").asInt(-1) != 0)
+                        throw new AssertionError(failure.code() + " (tools=" + tools + ") must stop before tool execution: " + page);
+                }
+            } finally {
+                mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            }
+        }
+        unknownTool.set(false); sent.clear();
+        System.out.println("PASS refusal, filtering, legacy and mixed calls in text and tool streams, prior text preserved, zero tool executions");
     }
     private static String start(MockMvc mvc, ObjectMapper json, String path, com.fasterxml.jackson.databind.JsonNode session, String text) throws Exception {
         var response = mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON)
@@ -266,6 +321,7 @@ public final class ConversationRegression {
         var protocol = new AtomicReference<String>("1".equals(System.getenv("AI_EDITOR_LANGUAGE_BROWSER")) ? "editor-language" : "normal");
         var temporaryFailures = new AtomicInteger();
         var unknownTool = new AtomicBoolean();
+        var signalReply = new AtomicReference<String>();
         var uncertainWrites = new AtomicInteger();
         var firstChunk = new AtomicReference<CountDownLatch>(new CountDownLatch(1));
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -322,6 +378,7 @@ public final class ConversationRegression {
                     case "eof" -> chunk("partial", null) + "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":0}}\n\n";
                     case "done-only" -> "data: [DONE]\n\n";
                     case "length" -> chunk("partial", "length") + "data: [DONE]\n\n";
+                    case "signals" -> signalReply.get() + "data: [DONE]\n\n";
                     case "filter" -> chunk("partial", "content_filter") + "data: [DONE]\n\n";
                     case "unknown-finish" -> chunk("partial", "unknown") + "data: [DONE]\n\n";
                     case "trailing" -> chunk("partial", "stop").replace("}]}\n", "}]} {}\n") + "data: [DONE]\n\n";
@@ -459,6 +516,9 @@ public final class ConversationRegression {
                 return;
             }
             var mvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(manage)).build();
+            protocol.set("signals");
+            responseSignals(mvc, json, signalReply, unknownTool, uncertainWrites, sent);
+            protocol.set("normal");
             var configMvc = MockMvcBuilders.standaloneSetup(new io.dataease.ai.server.AiConfigurationServer(configuration, null)).build();
             // The same three public sessions cover admission order, duplicate receipts and stopped waiters.
             var fifoSettings = configuration.setting();

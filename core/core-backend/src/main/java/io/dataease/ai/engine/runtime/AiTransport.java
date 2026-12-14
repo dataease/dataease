@@ -337,12 +337,14 @@ public class AiTransport {
         var frames = new SseFrames(bounded, guard);
         var text = new StringBuilder();
         var pending = new TreeMap<Integer, StreamedCall>();
+        var signals = new StreamSignals(true);
         String finish = null;
         long generated = 0;
         while (true) {
             String event = frames.next(); budget.frame(); guard.run();
             if (event.isBlank()) continue;
             if ("[DONE]".equals(event)) {
+                signals.requireCompatible();
                 if ("stop".equals(finish) && pending.isEmpty() && !text.toString().isBlank()) {
                     clock.responseEnded();
                     return new AiToolProtocol.Step(text.toString(), List.of());
@@ -370,9 +372,11 @@ public class AiTransport {
             usage.report(root.get("usage"), allocation);
             var choices = root.path("choices"); if (choices.isEmpty() && root.path("usage").isObject()) continue;
             if (choices.size() != 1 || !choices.get(0).path("index").isInt() || choices.get(0).path("index").asInt() != 0 || finish != null) throw AiErrors.error("response_invalid");
-            var choice = choices.get(0); var chunk = choice.path("delta"); if (!chunk.isObject()) throw AiErrors.error("response_invalid");
+            var choice = choices.get(0); var chunk = choice.path("delta");
+            if (!signals.accept(choice, chunk)) continue;
+            if (!chunk.isObject()) throw AiErrors.error("response_invalid");
             var names = chunk.fieldNames();
-            while (names.hasNext()) { String key = names.next(); if (!java.util.Set.of("role", "content", "reasoning", "reasoning_content", "tool_calls").contains(key) && !chunk.path(key).isNull()) throw AiErrors.error("unsupported"); }
+            while (names.hasNext()) { String key = names.next(); if (!java.util.Set.of("role", "content", "reasoning", "reasoning_content", "tool_calls", "refusal", "function_call").contains(key) && !chunk.path(key).isNull()) throw AiErrors.error("unsupported"); }
             if (chunk.hasNonNull("role") && !"assistant".equals(chunk.path("role").asText())) throw AiErrors.error("response_invalid");
             for (String key : List.of("content", "reasoning", "reasoning_content")) {
                 if (!chunk.hasNonNull(key)) continue;
@@ -407,6 +411,45 @@ public class AiTransport {
                 if ("length".equals(finish)) throw AiErrors.error("response_truncated");
                 if (!java.util.Set.of("stop", "tool_calls").contains(finish)) throw AiErrors.error("response_invalid");
             }
+        }
+    }
+    /** Once a call is incompatible, only inspect later frames for a refusal, filter or second protocol. */
+    private static final class StreamSignals {
+        private final boolean toolsAllowed;
+        private boolean legacy, modern;
+
+        StreamSignals(boolean toolsAllowed) { this.toolsAllowed = toolsAllowed; }
+
+        boolean accept(JsonNode choice, JsonNode delta) {
+            String finish = choice.path("finish_reason").textValue();
+            if ("content_filter".equals(finish)) throw AiErrors.error("content_filter");
+            if (delta.hasNonNull("refusal")) {
+                var refusal = delta.path("refusal");
+                if (!refusal.isTextual()) throw AiErrors.error("response_invalid");
+                if (!refusal.textValue().isBlank()) throw AiErrors.error("model_refusal");
+            }
+            legacy |= "function_call".equals(finish) || hasLegacyCall(delta.path("function_call"));
+            var calls = delta.path("tool_calls");
+            modern |= calls.isArray() && !calls.isEmpty();
+            if (legacy && modern) throw AiErrors.error("mixed_tool_protocols");
+            if (choice.hasNonNull("finish_reason")) requireCompatible();
+            return !legacy && (toolsAllowed || !modern);
+        }
+
+        private static boolean hasLegacyCall(JsonNode call) {
+            if (call.isObject()) return hasValue(call.path("name")) || hasValue(call.path("arguments"));
+            return hasValue(call);
+        }
+
+        private static boolean hasValue(JsonNode value) {
+            if (value.isMissingNode() || value.isNull()) return false;
+            if (value.isArray()) return !value.isEmpty();
+            return !value.isTextual() || !value.textValue().isBlank();
+        }
+
+        void requireCompatible() {
+            if (legacy) throw AiErrors.error("legacy_function_call");
+            if (!toolsAllowed && modern) throw AiErrors.error("unsupported");
         }
     }
     /** Each index has independent fragments even when several calls share the same response frame. */
@@ -515,12 +558,14 @@ public class AiTransport {
             @Override public int read(byte[] bytes, int offset, int length) throws IOException { int count = in.read(bytes, offset, length); if (count > 0) budget.raw(count); return count; }
         };
         var frames = new SseFrames(bounded, guard);
+        var signals = new StreamSignals(false);
         boolean finished = false, text = false;
         long characters = 0;
         while (true) {
             String event = frames.next(); budget.frame(); guard.run();
             if (event.isBlank()) continue;
             if ("[DONE]".equals(event)) {
+                signals.requireCompatible();
                 if (!finished || !text) throw AiErrors.error("response_invalid");
                 clock.responseEnded();
                 return;
@@ -535,11 +580,12 @@ public class AiTransport {
             if (choices.size() != 1 || !choices.get(0).path("index").isInt() || choices.get(0).path("index").asInt() != 0 || finished)
                 throw AiErrors.error("response_invalid");
             var choice = choices.get(0); var chunk = choice.path("delta");
+            if (!signals.accept(choice, chunk)) continue;
             if (!chunk.isObject()) throw AiErrors.error("response_invalid");
             var names = chunk.fieldNames();
             while (names.hasNext()) {
                 String name = names.next();
-                if (!java.util.Set.of("role", "content", "reasoning_content", "reasoning").contains(name) && !chunk.path(name).isNull()) throw AiErrors.error("unsupported");
+                if (!java.util.Set.of("role", "content", "reasoning_content", "reasoning", "refusal", "function_call").contains(name) && !chunk.path(name).isNull()) throw AiErrors.error("unsupported");
             }
             if (chunk.hasNonNull("reasoning_content") && !chunk.path("reasoning_content").isTextual()
                     || chunk.hasNonNull("reasoning") && !chunk.path("reasoning").isTextual()) throw AiErrors.error("response_invalid");

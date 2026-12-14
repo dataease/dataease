@@ -452,7 +452,11 @@ public final class ToolConversationRegression {
                 } else if (sent.size() == 1) {
                     content = frame(Map.of("tool_calls", List.of(Map.of("index", 0, "id", "call-tables", "type", "function", "function", Map.of("name", "list_tables", "arguments", "{}")))), "tool_calls");
                 } else content = frame(Map.of("content", mode.get().equals("framed-tools") ? "多字节工具结果" : "AI_PROBE metadata received"), "stop");
-                if (sent.size() == 1 && mode.get().equals("tables")) content = "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"private-tool-only-sentinel\"}}]}\n\n" + content;
+                if (sent.size() == 1 && mode.get().equals("tables")) {
+                    content = "data: {\"choices\":[{\"index\":0,\"delta\":{\"refusal\":null,\"function_call\":null,\"reasoning\":\"private-tool-only-sentinel\"}}]}\n\n"
+                            + frame(Map.of("refusal", " \t", "function_call", Map.of()), "").replace("\"finish_reason\":\"\"", "\"finish_reason\":null")
+                            + content;
+                }
                 if (mode.get().equals("correction")) {
                     if (sent.size() == 2) Thread.sleep(60);
                     String usage = "data: " + JSON.writeValueAsString(Map.of("choices", List.of(), "usage",
