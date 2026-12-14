@@ -6,6 +6,7 @@ import iconFilter from '@/assets/svg/icon-filter.svg'
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import icon_sync_target_to_datasource from '@/assets/svg/icon_sync_target_to_datasource.svg'
 import icon_deleteTrash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
+import { presentError } from '@/config/axios/errorPresenter'
 import { useI18n } from '@/hooks/web/useI18n'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { convertFilterText, FilterText } from '@/components/filter-text'
@@ -220,6 +221,7 @@ const findSyncPlugin = data => {
 }
 const dsInfo = ref()
 const getDsInfo = async data => {
+  await listSyncPlugin()
   return getByIdApi(data.id).then(async res => {
     const pluginInfo = findSyncPlugin(res.data)
     let { configuration, datasourceRole, desc, id, name, status, statusRemark, type } = res.data
@@ -249,11 +251,7 @@ const getDsInfo = async data => {
 }
 const edit = async row => {
   // 等待插件元数据后再判断表单类型，避免 PostgreSQL 被误判为内置目标数据源。
-  await listSyncPlugin()
-  const loaded = await getDsInfo(row)
-  if (!loaded) {
-    return
-  }
+  if (!(await getDsInfo(row).catch(presentError))) return
   datasourceEditor.value.init(dsInfo, false)
 }
 const delHandler = row => {
@@ -309,9 +307,8 @@ const timestampFormatDate = value => {
 }
 const syncFormDialogRef = ref()
 const showSyncFormDialog = async row => {
+  if (!(await getDsInfo(row).catch(presentError))) return
   syncFormDialogRef.value.syncTargetToDatasourceFormVisible = true
-  await listSyncPlugin()
-  await getDsInfo(row)
   syncFormDialogRef.value.init(dsInfo)
 }
 const canSyncToDatasource = row => {
