@@ -37,12 +37,26 @@ public final class AiErrors {
             case null, default -> new Contract(500, null);
         };
     }
+    // Only protocol constants and JSON types belong in diagnostics. Never retain the offending value.
+    private static final class ProtocolEvidence {
+        String responseType;
+        String fieldPath;
+        String expectedType;
+        String actualType;
+        String reason;
+
+        TaskDiagnostics snapshot(String stage, Integer httpStatus, String providerCode) {
+            return new TaskDiagnostics(stage, httpStatus, providerCode, List.of(), false,
+                    responseType, fieldPath, expectedType, actualType, reason);
+        }
+    }
     public static final class Failure extends DEException {
         private final String safeCode;
         private long retryAfterMillis;
         private Integer httpStatus;
         private String providerCode;
-        private String stage, responseType, fieldPath, expectedType, actualType, reason;
+        private String stage;
+        private final ProtocolEvidence evidence = new ProtocolEvidence();
         private Failure(String code) {
             this(code, contract(code));
         }
@@ -71,22 +85,21 @@ public final class AiErrors {
         var failure = new Failure("response_not_stream");
         failure.httpStatus = status;
         failure.stage = "RESPONSE";
-        failure.responseType = responseType;
+        failure.evidence.responseType = responseType;
         return failure;
     }
-    // Only protocol constants and JSON types belong in diagnostics. Never retain the offending value.
     public static Failure diagnostic(String code, String stage, String fieldPath, String reason) {
         var failure = new Failure(code);
         failure.stage = stage;
-        failure.fieldPath = fieldPath;
-        failure.reason = reason;
+        failure.evidence.fieldPath = fieldPath;
+        failure.evidence.reason = reason;
         return failure;
     }
     public static Failure diagnostic(String code, String stage, String fieldPath, String expectedType, JsonNode actual) {
         var failure = diagnostic(code, stage, fieldPath, null);
-        failure.expectedType = expectedType;
-        if (actual == null || actual.isMissingNode()) failure.reason = "missing";
-        else failure.actualType = actual.isIntegralNumber() ? "integer" : actual.getNodeType().name().toLowerCase(Locale.ROOT);
+        failure.evidence.expectedType = expectedType;
+        if (actual == null || actual.isMissingNode()) failure.evidence.reason = "missing";
+        else failure.evidence.actualType = actual.isIntegralNumber() ? "integer" : actual.getNodeType().name().toLowerCase(Locale.ROOT);
         return failure;
     }
     // Keep transport classification (including retry eligibility) separate from the final author message.
@@ -113,8 +126,7 @@ public final class AiErrors {
             case null, default -> step;
         };
         if (!(failure instanceof Failure known)) return new TaskDiagnostics(stage, null, null, List.of(), false);
-        return new TaskDiagnostics(known.stage == null ? stage : known.stage, known.httpStatus, known.providerCode,
-                List.of(), false, known.responseType, known.fieldPath, known.expectedType, known.actualType, known.reason);
+        return known.evidence.snapshot(known.stage == null ? stage : known.stage, known.httpStatus, known.providerCode);
     }
     public static String code(Exception error) { return error instanceof Failure failure ? failure.safeCode() : "upstream_failed"; }
     public static String taskCode(Throwable error) {
