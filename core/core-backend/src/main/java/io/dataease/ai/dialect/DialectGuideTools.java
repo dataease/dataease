@@ -1,7 +1,6 @@
 package io.dataease.ai.dialect;
 
 import io.dataease.ai.engine.runtime.AiToolProtocol;
-import io.dataease.ai.support.AiErrors;
 import io.dataease.ai.tool.AiTool;
 import io.dataease.extensions.datasource.vo.DatasourceAiTopic;
 
@@ -32,7 +31,7 @@ public final class DialectGuideTools {
                 "status", "NO_DIALECT_REFERENCE", "topics", java.util.List.of()));
         if (!dialect.supported()) return unavailable(dialect, "UNSUPPORTED_DIALECT");
         String query = args.get("query").strip().toLowerCase(Locale.ROOT);
-        if (query.length() > 128 || !args.get("offset").matches("[0-9]{1,9}")) throw AiErrors.error("invalid");
+        if (query.length() > 128 || !args.get("offset").matches("[0-9]{1,9}")) throw AiToolProtocol.invalidArgumentValue();
         int offset = Integer.parseInt(args.get("offset"));
         var topics = dialect.topics().values().stream();
         if (!"*".equals(query)) {

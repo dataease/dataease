@@ -118,7 +118,7 @@ public final class DatasetSqlDialectRegression {
             scene.execute(context, "read_sql_guide", Map.of("topic", "unknown"));
             throw new AssertionError("An unknown topic must be rejected");
         } catch (AiErrors.Failure error) {
-            if (!"invalid".equals(error.safeCode())) throw error;
+            if (!"tool_arguments_invalid".equals(error.safeCode())) throw error;
         }
         connector.set(DatasourceType.pg.getType());
         var pgEditor = scene.resolve("11", "");

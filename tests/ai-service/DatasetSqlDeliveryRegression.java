@@ -434,6 +434,7 @@ final class DatasetSqlDeliveryRegression {
 
     static void verify(MockMvc mvc, AiConversationManage conversations, AtomicReference<String> mode,
                        List<JsonNode> requests) throws Exception {
+        verifyArgumentValues(mvc, mode, requests);
         verifyValidationFailures(mvc, mode, requests);
         var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"scene\":\"dataset-sql\",\"resourceId\":\"11\",\"editorId\":\"sql-delivery\",\"sql\":\"\"}"))
@@ -554,6 +555,30 @@ final class DatasetSqlDeliveryRegression {
         verifyExplanation(mvc, mode);
         requests.clear();
         System.out.println("PASS formal SQL author text and tool privacy, rejected steps, reconnect, historical lookup, verified cards and direct delivery of renamed and expanded projections");
+    }
+
+    private static void verifyArgumentValues(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests) throws Exception {
+        for (var test : Map.of("list_dialect_topics", Map.of("query", "*", "offset", "abc"),
+                "search_physical_tables", Map.of("terms", "a".repeat(513))).entrySet()) {
+            var session = openForAudit(mvc, test.getKey());
+            int before = requests.size();
+            try {
+                mode.set("protocol:" + call("bad-value", test.getKey(), JSON.writeValueAsString(test.getValue())));
+                String run = start(mvc, session, "Find a table");
+                var answer = terminal(mvc, run);
+                var events = answer.path("events");
+                var summary = lookup(mvc, answer.path("executionId").asText()).path(0);
+                if (requests.size() != before + 1 || answer.at("/recovery/corrections").asInt(-1) != 0
+                        || !"tool_arguments_invalid".equals(events.path(events.size() - 1).path("error").asText())
+                        || !"tool_arguments_invalid".equals(summary.path("failureCode").asText())
+                        || !"TOOL_VALIDATION".equals(summary.at("/taskDiagnostics/stage").asText())
+                        || !"value".equals(summary.at("/taskDiagnostics/reason").asText()))
+                    throw new AssertionError("Invalid tool values must not report a configuration error or retry: "
+                            + test.getKey() + " " + summary.path("failureCode") + " " + summary.path("taskDiagnostics"));
+            } finally {
+                mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            }
+        }
     }
 
     private static void verifyValidationFailures(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests) throws Exception {
