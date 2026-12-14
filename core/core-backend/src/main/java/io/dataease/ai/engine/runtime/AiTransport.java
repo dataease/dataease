@@ -216,7 +216,10 @@ public class AiTransport {
             succeeded = true; return result;
         } catch (RuntimeException failure) {
             String expired = clock.expired();
-            if (expired != null) failure = cancellation.timeout(expired);
+            // Idle cancellation can close the socket while we are still checking for a second protocol.
+            boolean rejected = "model_idle_timeout".equals(expired) && failure instanceof AiErrors.Failure known
+                    && Set.of("legacy_function_call", "mixed_tool_protocols", "tool_unavailable", "model_refusal", "content_filter").contains(known.safeCode());
+            if (expired != null && !rejected) failure = cancellation.timeout(expired);
             error = failure instanceof AiErrors.Failure ? AiErrors.taskCode(failure) : connectionFailure(failure); throw failure;
         } finally {
             clock.close();
@@ -389,7 +392,7 @@ public class AiTransport {
         String finish = null;
         long generated = 0;
         while (true) {
-            String event = frames.next(); budget.frame(); guard.run();
+            String event = signals.next(frames); budget.frame(); guard.run();
             if (event.isBlank()) continue;
             if ("[DONE]".equals(event)) {
                 signals.requireCompatible();
@@ -405,7 +408,7 @@ public class AiTransport {
                             throw AiErrors.diagnostic("tool_order_invalid", "TOOL_VALIDATION", "delta.tool_calls[].index", "gap");
                         var call = entry.getValue().complete();
                         if (!ids.add(call.id()))
-                            throw AiErrors.diagnostic("duplicate_tool_call", "TOOL_VALIDATION", "delta.tool_calls[].id", "duplicate");
+                            throw AiToolProtocol.duplicateCallId();
                         calls.add(call);
                     }
                     clock.responseEnded();
@@ -468,12 +471,23 @@ public class AiTransport {
 
         StreamSignals(boolean toolsAllowed) { this.toolsAllowed = toolsAllowed; }
 
+        String next(SseFrames frames) throws IOException {
+            try { return frames.next(); }
+            catch (IOException closed) {
+                requireCompatible();
+                throw closed;
+            } catch (AiErrors.Failure failure) {
+                if ("response_incomplete".equals(failure.safeCode())) requireCompatible();
+                throw failure;
+            }
+        }
+
         boolean accept(JsonNode choice, JsonNode delta) {
             String finish = choice.path("finish_reason").textValue();
             if ("content_filter".equals(finish)) throw AiErrors.error("content_filter");
             if (delta.hasNonNull("refusal")) {
                 var refusal = delta.path("refusal");
-                if (!refusal.isTextual()) throw AiErrors.error("response_invalid");
+                if (!refusal.isTextual()) throw AiErrors.diagnostic("response_invalid", "RESPONSE", "delta.refusal", "string", refusal);
                 if (!refusal.textValue().isBlank()) throw AiErrors.error("model_refusal");
             }
             legacy |= "function_call".equals(finish) || hasLegacyCall(delta.path("function_call"));
@@ -485,7 +499,11 @@ public class AiTransport {
             }
             modern |= calls.isArray() && !calls.isEmpty();
             if (legacy && modern) throw AiErrors.error("mixed_tool_protocols");
-            if (choice.hasNonNull("finish_reason")) requireCompatible();
+            if (choice.hasNonNull("finish_reason")) {
+                requireCompatible();
+                if (finish == null)
+                    throw AiErrors.diagnostic("response_finish_invalid", "RESPONSE", "finish_reason", "string", choice.path("finish_reason"));
+            }
             return !legacy && (toolsAllowed || !modern);
         }
 
@@ -623,7 +641,7 @@ public class AiTransport {
         boolean finished = false, text = false;
         long characters = 0;
         while (true) {
-            String event = frames.next(); budget.frame(); guard.run();
+            String event = signals.next(frames); budget.frame(); guard.run();
             if (event.isBlank()) continue;
             if ("[DONE]".equals(event)) {
                 signals.requireCompatible();

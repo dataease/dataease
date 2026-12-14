@@ -139,12 +139,16 @@ public final class AuditRegression {
             candidate.setTestProof(configuration.testProof(configuration.candidate(candidate, true)));
             var model = configuration.save(candidate, true); var settings = configuration.setting();
             configuration.saveSettings(new SettingsChange(settings.getRowVersion(), true, model.id(), false, 60, 30000, 4096, 5, 2, configuration.impact("SETTINGS", model.id() + ":true").token()));
+            var admissionErrors = List.of("key_unavailable", "configuration_unavailable", "policy_blocked", "input_limit");
             AiConversationScene scene = new AiConversationScene() {
                 public String code() { return "sql"; }
                 public List<Resource> resources() { return List.of(new Resource("11", "Synthetic")); }
                 public Context resolve(String id, String sql) { return new Context(id, "Synthetic", "v1", "trusted-context:" + sql); }
-                public void authorize(Context context) { }
+                public void authorize(Context context) {
+                    if (admissionErrors.contains(mode.get())) throw AiErrors.error(mode.get());
+                }
                 public List<AiToolProtocol.Definition> tools() {
+                    if ("text-only".equals(mode.get())) return List.of();
                     return List.of(new AiToolProtocol.Definition("read_synthetic", "Read a synthetic business result", Map.of()));
                 }
                 public String execute(Context context, String name, Map<String, String> arguments) {
@@ -243,7 +247,24 @@ public final class AuditRegression {
             var retention = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
             retention.put("expectedVersion",retention.path("rowVersion").asLong()); retention.putObject("retention").put("auditDays",45).put("deliveryDays",7);
             if (mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(retention))).andReturn().getResponse().getStatus() != 200) throw new AssertionError("configured audit retention through public settings API");
+            for (String code : admissionErrors) {
+                mode.set(code);
+                for (String contract : List.of("2", "1")) {
+                    var denied = mvc.perform(post("/ai/conversations/capabilities/sql.assist").contentType("application/json")
+                            .header("X-DE-Error-Contract", contract).content(json.writeValueAsBytes(Map.of("scene", "sql",
+                                    "resourceId", "11", "editorId", "admission", "sql", "", "text", "Keep this question"))))
+                            .andReturn().getResponse();
+                    var error = json.readTree(denied.getContentAsByteArray());
+                    if (denied.getStatus() != 500 || error.path("code").asInt() != 500 || sends.get() != 0
+                            || !Objects.equals("2".equals(contract) ? "i18n_ai_" + code : null, error.path("messageKey").textValue()))
+                        throw new AssertionError("Explicit refusal must be recognizable without a receipt lookup: " + code + " " + error);
+                }
+            }
+            mode.set("normal");
             verifyLegacyDiagnostics(mvc, json, jdbc, restriction);
+            mode.set("text-only");
+            verifyStreamDiagnostics(mvc, json, replies);
+            mode.set("normal");
             verifyStreamDiagnostics(mvc, json, replies);
             verifyProviderDiagnostics(mvc, json, replies, sends);
             mode.set("held-audit-write"); holdAuditWrite.set(true);
@@ -601,7 +622,9 @@ public final class AuditRegression {
             verifyExpiryDuringRead(mvc, json, jdbc, checkedScopes, afterScope);
             verifyEvidencePages(mvc, json, jdbc, restriction);
             try {
-                verifyBackgroundDiagnostics(mvc, json, mode, tasks, jdbc,
+                mode.set("text-only");
+                replies.add(new Reply("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":false}}]}\n\n"));
+                verifyBackgroundDiagnostics(mvc, json, tasks, jdbc,
                         new io.dataease.ai.retention.AiRetentionCleanup(em, manager));
             } finally {
                 tasks.destroy();
@@ -738,6 +761,10 @@ public final class AuditRegression {
         for (var invalid : List.of(
                 new Invalid("{\"choices\":[{\"index\":0,\"delta\":{\"content\":{\"private-payload\":true}}}]}",
                         "response_content_invalid", "delta.content", "string", "object"),
+                new Invalid("{\"choices\":[{\"index\":0,\"delta\":{\"refusal\":{\"private-payload\":true}}}]}",
+                        "response_invalid", "delta.refusal", "string", "object"),
+                new Invalid("{\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":[\"private-payload\"]}]}",
+                        "response_finish_invalid", "finish_reason", "string", "array"),
                 new Invalid("[]", "response_invalid", "frame", "object", "array"),
                 new Invalid("{\"choices\":true}", "response_invalid", "choices", "array", "boolean"),
                 new Invalid("{\"choices\":[{\"index\":\"private-payload\"}]}", "response_invalid", "choices[].index", "integer", "string"),
@@ -1013,9 +1040,7 @@ public final class AuditRegression {
     }
 
     private static void verifyBackgroundDiagnostics(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
-            java.util.concurrent.atomic.AtomicReference<String> mode, io.dataease.ai.engine.task.AiTaskManage tasks,
-            JdbcTemplate jdbc, io.dataease.ai.retention.AiRetentionCleanup cleanup) throws Exception {
-        mode.set("partial");
+            io.dataease.ai.engine.task.AiTaskManage tasks, JdbcTemplate jdbc, io.dataease.ai.retention.AiRetentionCleanup cleanup) throws Exception {
         var submitted = mvc.perform(post("/ai/tasks").contentType("application/json")
                 .content(json.writeValueAsBytes(Map.of("capability", "sql.assist", "scene", "sql", "resourceId", "11",
                         "editorId", "background-diagnostics", "submissionKey", "background-diagnostics", "text", "failed first"))))
@@ -1057,7 +1082,12 @@ public final class AuditRegression {
                 || timing.path("durationMillis").asLong() != timing.path("finishedAt").asLong() - timing.path("startedAt").asLong())
             throw new AssertionError("Background audit must include this attempt's queue wait and preserve its claim time");
 
-        mode.set("normal");
+        var details = timing.path("taskDiagnostics");
+        if (!"response_content_invalid".equals(timing.path("failureCode").asText())
+                || !"RESPONSE".equals(details.path("stage").asText()) || details.path("httpStatus").asInt() != 200
+                || !"delta.content".equals(details.path("fieldPath").asText()) || !"string".equals(details.path("expectedType").asText())
+                || !"boolean".equals(details.path("actualType").asText()))
+            throw new AssertionError("Background text streams must retain the final response diagnosis: " + details);
         var retry = mvc.perform(post(path + "/retry").contentType("application/json").content(json.writeValueAsBytes(
                 Map.of("retryKey", "background-diagnostics-retry", "expectedAttemptId", original.path("attemptId").asText()))))
                 .andReturn().getResponse();

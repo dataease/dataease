@@ -270,5 +270,7 @@ const safeFailureCodes = new Set([
   'scope_changed',
   'transaction_active'
 ])
-export const aiFailureKey = (code: string | null) =>
-  code && safeFailureCodes.has(code) ? `failure_${code}` : 'test_failed'
+export const aiFailureKey = (code: string | null, context?: 'modelTest') => {
+  if (context === 'modelTest' && code === 'unsupported') return 'failure_unsupported'
+  return code && safeFailureCodes.has(code) ? `failure_${code}` : 'test_failed'
+}

@@ -85,6 +85,8 @@ export function useAuditLabels() {
     if (background && code === 'forbidden') return t('ai_records.task_permission_denied')
     if (code === 'connection_interrupted') return t('ai_records.failure_connection_interrupted')
     if (code === 'interrupted') return t('ai_records.failure_node_interrupted')
+    if (code === 'invalid_formula' || code === 'formula_execution_failed')
+      return t(`ai_conversation.${code}`)
     if (code === 'invalid' && stage === 'VALIDATE') return t('ai_records.validation_failed')
     if (code === 'outcome_unknown' && stage === 'WRITE') return t('ai_records.write_unconfirmed')
     const key = aiFailureKey(code)

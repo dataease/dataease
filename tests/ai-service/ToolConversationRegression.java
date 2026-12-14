@@ -139,6 +139,12 @@ public final class ToolConversationRegression {
     static String call(String id, String name, String arguments) throws JsonProcessingException {
         return frame(Map.of("tool_calls", List.of(Map.of("index", 0, "id", id, "type", "function", "function", Map.of("name", name, "arguments", arguments)))), "tool_calls");
     }
+    private static JsonNode audit(MockMvc mvc, String run, String resource) throws Exception {
+        String executionId = run.substring(run.lastIndexOf('/') + 1);
+        return JSON.readTree(mvc.perform(get("/ai/audit/" + executionId + "/" + resource))
+                .andReturn().getResponse().getContentAsByteArray());
+    }
+
     private static void verifyToolDiagnosis(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> sent, List<String> reads) throws Exception {
         sent.clear();
         reads.clear();
@@ -149,10 +155,9 @@ public final class ToolConversationRegression {
             var page = terminal(mvc, run);
             var events = page.path("events");
             var last = events.path(events.size() - 1);
-            var audit = "/ai/audit/" + run.substring(run.lastIndexOf('/') + 1);
-            var summary = JSON.readTree(mvc.perform(get(audit + "/summary")).andReturn().getResponse().getContentAsByteArray());
+            var summary = audit(mvc, run, "summary");
             var diagnosis = summary.path("taskDiagnostics");
-            var steps = JSON.readTree(mvc.perform(get(audit + "/entries")).andReturn().getResponse().getContentAsByteArray()).path("items");
+            var steps = audit(mvc, run, "entries").path("items");
             if (!"FAILED".equals(page.path("status").asText()) || !"tool_call_invalid".equals(last.path("error").asText())
                     || sent.size() != 2 || page.at("/recovery/technicalRetries").asInt() != 1 || !reads.isEmpty()
                     || !page.path("suggestions").isEmpty() || !events.toString().contains("The suggestion is ready.")
@@ -205,8 +210,7 @@ public final class ToolConversationRegression {
                 String run = start(mvc, session, "Generate a query");
                 var page = terminal(mvc, run);
                 var events = page.path("events");
-                var audit = "/ai/audit/" + run.substring(run.lastIndexOf('/') + 1);
-                var summary = JSON.readTree(mvc.perform(get(audit + "/summary")).andReturn().getResponse().getContentAsByteArray());
+                var summary = audit(mvc, run, "summary");
                 var diagnosis = summary.path("taskDiagnostics");
                 if (sent.size() != 1 || !reads.isEmpty() || events.findValuesAsText("type").contains("TOOL")
                         || !page.path("suggestions").isEmpty() || page.at("/recovery/corrections").asInt() != 0
@@ -216,7 +220,7 @@ public final class ToolConversationRegression {
                         || !test.reasonOrType().equals(diagnosis.path("reason").asText(diagnosis.path("actualType").asText())))
                     throw new AssertionError("Expected " + test.code() + "/" + test.field() + "/" + test.reasonOrType() + ", got " + diagnosis);
                 if ("tool_unavailable".equals(test.code())) {
-                    var steps = JSON.readTree(mvc.perform(get(audit + "/entries")).andReturn().getResponse().getContentAsByteArray()).path("items");
+                    var steps = audit(mvc, run, "entries").path("items");
                     if (steps.size() != 1 || !"SUCCEEDED".equals(steps.at("/0/status").asText())
                             || diagnosis.toString().contains("private_unknown_name") || page.toString().contains("private_unknown_name"))
                         throw new AssertionError("An undeclared tool must not undo a successful model request or disclose the tool name");
@@ -237,8 +241,7 @@ public final class ToolConversationRegression {
                 var run = start(mvc, session, "Read table fields");
                 var page = terminal(mvc, run);
                 var events = page.path("events");
-                var audit = "/ai/audit/" + run.substring(run.lastIndexOf('/') + 1);
-                var summary = JSON.readTree(mvc.perform(get(audit + "/summary")).andReturn().getResponse().getContentAsByteArray());
+                var summary = audit(mvc, run, "summary");
                 var diagnosis = summary.path("taskDiagnostics");
                 if (sent.size() != 3 || !reads.isEmpty() || page.at("/recovery/corrections").asInt() != 2
                         || !"tool_arguments_invalid".equals(events.path(events.size() - 1).path("error").asText())
@@ -260,9 +263,8 @@ public final class ToolConversationRegression {
             var run = start(mvc, session, "Check tables");
             var page = terminal(mvc, run);
             var events = page.path("events");
-            var audit = "/ai/audit/" + run.substring(run.lastIndexOf('/') + 1);
-            var summary = JSON.readTree(mvc.perform(get(audit + "/summary")).andReturn().getResponse().getContentAsByteArray());
-            var steps = JSON.readTree(mvc.perform(get(audit + "/entries")).andReturn().getResponse().getContentAsByteArray()).path("items");
+            var summary = audit(mvc, run, "summary");
+            var steps = audit(mvc, run, "entries").path("items");
             if (!"tool_execution_failed".equals(events.path(events.size() - 1).path("error").asText())
                     || !"TOOL".equals(summary.at("/taskDiagnostics/stage").asText()) || sent.size() != 1
                     || !"SUCCEEDED".equals(steps.at("/0/status").asText()) || !"connection_failed".equals(steps.at("/1/errorCode").asText())
@@ -270,6 +272,34 @@ public final class ToolConversationRegression {
                 throw new AssertionError("Metadata connection failure must preserve authorized retries and not implicate the model: " + events);
         } finally {
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+        }
+    }
+
+    private static void verifyRevalidationFailure(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> sent,
+                                                   CalcFieldRegression calculated) throws Exception {
+        mode.set("recheck-invalid");
+        for (var test : Map.of("[Missing] + 1", "invalid_formula", "ABS([Price], 2)", "formula_execution_failed").entrySet()) {
+            sent.clear();
+            calculated.previewMode = "calc-db-repair";
+            var opening = (com.fasterxml.jackson.databind.node.ObjectNode) JSON.readTree(CalcFieldRegression.opening());
+            opening.withObject("/calcField").put("currentExpression", test.getKey());
+            var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                    .content(JSON.writeValueAsBytes(opening))).andReturn().getResponse().getContentAsByteArray());
+            try {
+                var run = start(mvc, session, "Check the current formula");
+                var page = terminal(mvc, run);
+                var events = page.path("events");
+                var summary = audit(mvc, run, "summary");
+                if (!"FAILED".equals(page.path("status").asText()) || !test.getValue().equals(events.path(events.size() - 1).path("error").asText())
+                        || !test.getValue().equals(summary.path("failureCode").asText()) || !"VALIDATE".equals(summary.at("/taskDiagnostics/stage").asText())
+                        || sent.size() != 3 || page.at("/recovery/corrections").asInt() != 2
+                        || page.hasNonNull("result") || !page.path("suggestions").isEmpty())
+                    throw new AssertionError("Revalidation must retain " + test.getValue() + " after two corrections: "
+                            + summary.path("taskDiagnostics") + events.path(events.size() - 1));
+            } finally {
+                calculated.previewMode = "";
+                mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            }
         }
     }
 
@@ -284,8 +314,7 @@ public final class ToolConversationRegression {
             var run = start(mvc, session, "Double the price");
             var page = terminal(mvc, run);
             var events = page.path("events");
-            var audit = "/ai/audit/" + run.substring(run.lastIndexOf('/') + 1);
-            var summary = JSON.readTree(mvc.perform(get(audit + "/summary")).andReturn().getResponse().getContentAsByteArray());
+            var summary = audit(mvc, run, "summary");
             if (!"tool_result_invalid".equals(events.path(events.size() - 1).path("error").asText()) || sent.size() != 1
                     || !page.path("suggestions").isEmpty() || !"TOOL_RESULT".equals(summary.at("/taskDiagnostics/stage").asText()))
                 throw new AssertionError("A missing preview verdict cannot authorize a formula: " + summary.path("taskDiagnostics"));
@@ -303,10 +332,9 @@ public final class ToolConversationRegression {
         var session = open(mvc);
         try {
             var run = start(mvc, session, "List tables");
-            var audit = "/ai/audit/" + run.substring(run.lastIndexOf('/') + 1);
             JsonNode summary = null;
             for (int attempt = 0; attempt < 100; attempt++) {
-                summary = JSON.readTree(mvc.perform(get(audit + "/summary")).andReturn().getResponse().getContentAsByteArray());
+                summary = audit(mvc, run, "summary");
                 if ("CANCELLED".equals(summary.path("status").asText())) break;
                 Thread.sleep(30);
             }
@@ -427,6 +455,8 @@ public final class ToolConversationRegression {
                     String input = sent.size() == 1 ? "{}" : sent.size() == 2 ? "{\"table\":null}" :
                             mode.get().endsWith("parse") ? "{private-value" : "{\"table\":3}";
                     content = call("repair-" + sent.size(), "get_table_fields", input);
+                } else if (mode.get().equals("recheck-invalid")) {
+                    content = call("recheck-" + sent.size(), "revalidate_current_formula", "{}");
                 } else if (mode.get().startsWith("protocol:")) {
                     content = mode.get().substring("protocol:".length());
                 } else if ("limit-index".equals(mode.get())) {
@@ -916,6 +946,7 @@ public final class ToolConversationRegression {
                 verifyArguments(probeMvc, mode, sent, reads);
                 verifyToolExecution(probeMvc, mode, sent, reads);
                 verifyMissingVerdict(probeMvc, mode, sent, calculated);
+                verifyRevalidationFailure(probeMvc, mode, sent, calculated);
                 verifyRevokedTool(diagnosticMvc, mode, sent, reads, operationAllowed);
                 System.out.println("PASS tool validation, rate-limit retry, safe diagnostics, argument correction, execution failure, invalid verdict and revoked access");
                 DatasetSqlDiscoveryRegression.verify(probeMvc, mode, discoveryDatabase);

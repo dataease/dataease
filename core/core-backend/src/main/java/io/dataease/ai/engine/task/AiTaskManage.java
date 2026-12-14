@@ -1050,7 +1050,7 @@ public class AiTaskManage implements AiToolConversationFeature {
             if (step.calls().size() != 1) throw AiErrors.error("tool_batch_limit");
             var call = step.calls().get(0); var scene = scene(run.work.input().scene());
             if (run.ids.contains(call.id()))
-                throw AiErrors.diagnostic("duplicate_tool_call", "TOOL_VALIDATION", "delta.tool_calls[].id", "duplicate");
+                throw AiToolProtocol.duplicateCallId();
             var definition = AiToolProtocol.declared(scene.tools(run.work.context()), call);
             Map<String, String> arguments;
             try { arguments = AiToolProtocol.arguments(definition, call); }
@@ -1063,7 +1063,7 @@ public class AiTaskManage implements AiToolConversationFeature {
                 return;
             }
             if (!run.requests.add(call.name() + ":" + new TreeMap<>(arguments)))
-                throw AiErrors.diagnostic("duplicate_tool_call", "TOOL_VALIDATION", "delta.tool_calls", "repeated_request");
+                throw AiToolProtocol.repeatedRequest();
             run.ids.add(call.id());
             java.util.function.Supplier<String> execute = () -> authorized(run.work.owner(), () -> {
                 check(run); stream.verifyStep();
@@ -1111,6 +1111,7 @@ public class AiTaskManage implements AiToolConversationFeature {
         var items = run.failedItems;
         if (known != null && items.isEmpty() && !run.hasBatchProgress) {
             var details = AiErrors.diagnostics(known.safeCode(), known, run.stage);
+            if (run.stream != null && "MODEL".equals(run.stage) && "RESPONSE".equals(details.stage())) return details;
             if ("TOOL_VALIDATION".equals(details.stage()) || "TOOL_RESULT".equals(details.stage())
                     || "TOOL".equals(details.stage()) && details.reason() != null) return details;
         }

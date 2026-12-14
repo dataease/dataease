@@ -77,6 +77,12 @@ public final class AiToolProtocol {
                 .orElseThrow(() -> AiErrors.diagnostic("tool_unavailable", "TOOL_VALIDATION", "delta.tool_calls[].function.name",
                         tools.isEmpty() ? "no_tools" : "undeclared"));
     }
+    public static AiErrors.Failure duplicateCallId() {
+        return AiErrors.diagnostic("duplicate_tool_call", "TOOL_VALIDATION", "delta.tool_calls[].id", "duplicate");
+    }
+    public static AiErrors.Failure repeatedRequest() {
+        return AiErrors.diagnostic("duplicate_tool_call", "TOOL_VALIDATION", "delta.tool_calls", "repeated_request");
+    }
     public record Arguments(Map<String, String> values, boolean followUp) { }
     public static Map<String, String> arguments(Definition definition, Call call) {
         return parseArguments(definition, call).values();

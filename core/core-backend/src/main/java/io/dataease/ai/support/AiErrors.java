@@ -8,9 +8,13 @@ import io.dataease.i18n.Translator;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 public final class AiErrors {
     private AiErrors() { }
+    // These explicit refusals keep their legacy HTTP 500 but settle the editor's submission.
+    private static final Set<String> ADMISSION_REFUSALS = Set.of(
+            "scope_changed", "key_unavailable", "configuration_unavailable", "policy_blocked", "input_limit");
     // Some existing business codes differ from their HTTP category's default code.
     private record Contract(int businessCode, ErrorCategory category, String safeCode) {
         private Contract(int businessCode, ErrorCategory category) { this(businessCode, category, null); }
@@ -46,7 +50,7 @@ public final class AiErrors {
             super(contract.businessCode(), Translator.get("i18n_ai_" + code));
             safeCode = contract.safeCode() == null ? code : contract.safeCode();
             if (contract.category() != null) setCategory(contract.category());
-            if (contract.category() != null || "scope_changed".equals(code)) setMessageKey("i18n_ai_" + code);
+            if (contract.category() != null || code != null && ADMISSION_REFUSALS.contains(code)) setMessageKey("i18n_ai_" + code);
         }
         public String safeCode() { return safeCode; }
         public long retryAfterMillis() { return retryAfterMillis; }
@@ -103,7 +107,7 @@ public final class AiErrors {
                     "legacy_function_call", "mixed_tool_protocols" -> "RESPONSE";
             case "sql_read_query_required", "sql_references_unverified", "sql_unsupported_shape", "sql_validation_failed" -> "VALIDATE";
             case "tool_result_limit", "tool_result_invalid" -> "TOOL_RESULT";
-            case "table_outside_task" -> "VALIDATE";
+            case "table_outside_task", "invalid_formula", "formula_execution_failed" -> "VALIDATE";
             case "tool_datasource_required", "tool_configuration_invalid", "outcome_unknown" -> "TOOL";
             case "tool_batch_limit", "duplicate_tool_call" -> "TOOL_VALIDATION";
             case null, default -> step;
