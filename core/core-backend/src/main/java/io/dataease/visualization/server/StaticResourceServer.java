@@ -2,17 +2,21 @@ package io.dataease.visualization.server;
 
 import com.fasterxml.jackson.core.Base64Variants;
 import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.api.visualization.StaticResourceApi;
 import io.dataease.api.visualization.request.StaticResourceRequest;
 import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
 import io.dataease.i18n.Translator;
+import io.dataease.result.ResultCode;
 import io.dataease.result.ResultMessage;
 import io.dataease.utils.FileUtils;
 import io.dataease.utils.ImageContentGuard;
 import io.dataease.utils.JsonUtil;
 import io.dataease.utils.LogUtil;
 import io.dataease.utils.StaticResourceUtils;
+import io.dataease.visualization.manage.ImageImportValidation;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletResponse;
 import org.apache.commons.collections4.CollectionUtils;
@@ -71,40 +75,88 @@ public class StaticResourceServer implements StaticResourceApi {
         }
     }
 
+    private static final int MAX_IMPORT_WARNINGS = 20;
+
+    public List<String> saveTemplateImages(String staticResource, String snapshotName, String snapshot) {
+        String label = Translator.get("i18n_import_preview");
+        byte[] preview = validateStaticImage(label, snapshotName, snapshot);
+        List<String> warnings = saveAttachments(staticResource);
+        writeImage(label, snapshotName, preview);
+        return warnings;
+    }
+
     public void saveFilesToServe(String staticResource) {
-        if (StringUtils.isNotEmpty(staticResource)) {
-            Map<String, String> resource = JsonUtil.parse(staticResource, Map.class);
-            for (Map.Entry<String, String> entry : resource.entrySet()) {
-                String path = entry.getKey();
-                String fileName = extractFileName(path);
-                saveSingleFileToServe(fileName, entry.getValue(), true);
+        saveAttachments(staticResource);
+    }
+
+    private List<String> saveAttachments(String staticResource) {
+        if (StringUtils.isEmpty(staticResource)) {
+            return List.of();
+        }
+        Map<String, Object> resources = JsonUtil.parseObject(staticResource, new TypeReference<>() { });
+        if (resources == null) {
+            throw ImageImportValidation.staticResourceError("i18n_import_static_manifest");
+        }
+        // Check all references before writing any files. Never show a raw URL or its query string.
+        List<Attachment> attachments = new ArrayList<>();
+        for (var entry : resources.entrySet()) {
+            int index = attachments.size() + 1;
+            String fileName;
+            try {
+                fileName = StaticResourceUtils.getResourceFileName(entry.getKey());
+            } catch (IOException e) {
+                throw ImageImportValidation.staticResourceError("i18n_import_static_reference", index);
             }
+            String label = Translator.get("i18n_import_static_label", index, StringUtils.abbreviateMiddle(fileName, "...", 100));
+            if (entry.getValue() != null && !(entry.getValue() instanceof String)) {
+                throw ImageImportValidation.staticResourceError("i18n_import_image_base64", label);
+            }
+            attachments.add(new Attachment(fileName, label, (String) entry.getValue()));
+        }
+        // Older templates can contain missing or damaged optional images. Keep importing valid ones.
+        List<String> warnings = new ArrayList<>();
+        int skipped = 0;
+        for (Attachment image : attachments) {
+            byte[] content;
+            try {
+                content = validateStaticImage(image.label(), image.fileName(), image.content());
+            } catch (DEException e) {
+                skipped++;
+                if (warnings.size() < MAX_IMPORT_WARNINGS) {
+                    warnings.add(e.getMessage());
+                    LogUtil.warn("Skip invalid template static resource: {}", e.getMessage());
+                }
+                continue;
+            }
+            writeImage(image.label(), image.fileName(), content);
+        }
+        if (skipped > warnings.size()) {
+            warnings.add(Translator.get("i18n_import_more_skipped", skipped - warnings.size()));
+        }
+        return warnings;
+    }
+
+    private record Attachment(String fileName, String label, String content) { }
+
+    public void saveSingleFileToServe(String fileName, String content) {
+        String label = Translator.get("i18n_import_preview");
+        writeImage(label, fileName, validateStaticImage(label, fileName, content));
+    }
+
+    private byte[] validateStaticImage(String label, String fileName, String encoded) {
+        try {
+            byte[] content = ImageImportValidation.decode(label, encoded);
+            ImageImportValidation.validate(label, fileName, content, false);
+            return content;
+        } catch (DEException e) {
+            throw e.setCode(ResultCode.SYSTEM_INNER_ERROR.code());
         }
     }
 
-    public void saveSingleFileToServe(String fileName, String content) {
-        saveSingleFileToServe(fileName, content, false);
-    }
-
-    private void saveSingleFileToServe(String fileName, String content, boolean skipInvalidImage) {
+    private void writeImage(String label, String fileName, byte[] decoded) {
         try {
             FileUtils.validateUploadFilename(fileName);
             if (fileName.startsWith("de-material-")) throw new IOException("Reserved material filename");
-            byte[] decoded;
-            try {
-                if (content == null || content.length() > ImageContentGuard.maxEncodedLength()) {
-                    throw new IOException("Invalid static resource size");
-                }
-                decoded = Base64.getDecoder().decode(content);
-                StaticResourceContentGuard.validate(fileName, decoded);
-            } catch (Exception e) {
-                if (!skipInvalidImage) {
-                    throw e;
-                }
-                LogUtil.warn("Skip invalid template static resource: {}", fileName);
-                LogUtil.warn(e);
-                return;
-            }
             Path basePath = Paths.get(staticDir).toAbsolutePath().normalize();
             FileUtils.createIfAbsent(basePath);
             Path uploadPath = StaticResourceUtils.resolveResourcePath(basePath, fileName);
@@ -113,8 +165,7 @@ public class StaticResourceServer implements StaticResourceApi {
                         LinkOption.NOFOLLOW_LINKS);
             }
         } catch (Exception e) {
-            LogUtil.error("template static resource save error", e);
-            DEException.throwException(invalidResourceMessage());
+            throw DEException.of(ErrorCategory.INTERNAL, "i18n_import_image_write", label).causedBy(e);
         }
     }
 

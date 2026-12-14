@@ -16,6 +16,7 @@ import io.dataease.template.dao.auto.mapper.VisualizationTemplateCategoryReposit
 import io.dataease.template.dao.auto.mapper.VisualizationTemplateRepository;
 import io.dataease.template.manage.TemplateCenterManage;
 import io.dataease.utils.BeanUtils;
+import io.dataease.visualization.manage.ImageImportValidation;
 import io.dataease.visualization.server.StaticResourceServer;
 import jakarta.annotation.Resource;
 import jakarta.persistence.criteria.Predicate;
@@ -80,17 +81,17 @@ public class TemplateManageService implements TemplateManageApi {
     @Transactional
     @Override
     public TemplateManageDTO save(TemplateManageRequest request) {
+        List<String> importWarnings = List.of();
         if (StringUtils.isEmpty(request.getId())) {
             request.setId(UUID.randomUUID().toString());
             request.setCreateTime(System.currentTimeMillis());
             request.setCreateBy(V3UserUtil.getUid().toString());
             if ("template".equals(request.getNodeType()) || "app".equals(request.getNodeType())) {
-                //Store static resource into the server
-                staticResourceServer.saveFilesToServe(request.getStaticResource());
                 SnapshotContent snapshotContent = parseSnapshotContent(request.getSnapshot());
                 String snapshotName = request.getNodeType() + "-" + request.getId() + "."
                         + snapshotContent.suffix();
-                staticResourceServer.saveSingleFileToServe(snapshotName, snapshotContent.content());
+                importWarnings = staticResourceServer.saveTemplateImages(
+                        request.getStaticResource(), snapshotName, snapshotContent.content());
                 request.setSnapshot("/" + UPLOAD_URL_PREFIX + '/' + snapshotName);
             }
             //如果level 是0（第一级）指的是分类目录 设置父级为对应的templateType
@@ -167,6 +168,7 @@ public class TemplateManageService implements TemplateManageApi {
         TemplateManageDTO templateManageDTO = new TemplateManageDTO();
         BeanUtils.copyBean(templateManageDTO, request);
         templateManageDTO.setLabel(request.getName());
+        templateManageDTO.setImportWarnings(importWarnings);
         return templateManageDTO;
     }
 
@@ -174,25 +176,21 @@ public class TemplateManageService implements TemplateManageApi {
         if (StringUtils.isBlank(snapshot)) {
             return new SnapshotContent("jpeg", "");
         }
-        String lowerSnapshot = snapshot.toLowerCase(Locale.ROOT);
-        if (!lowerSnapshot.startsWith(IMAGE_DATA_URL_PREFIX)) {
+        if (!snapshot.regionMatches(true, 0, IMAGE_DATA_URL_PREFIX, 0, IMAGE_DATA_URL_PREFIX.length())) {
             return new SnapshotContent("jpeg", snapshot);
         }
-        int commaIndex = lowerSnapshot.indexOf(',');
+        int commaIndex = snapshot.indexOf(',');
         if (commaIndex < 0) {
-            DEException.throwException("模板缩略图格式错误");
+            throw ImageImportValidation.staticResourceError("i18n_import_preview_header");
         }
         String imageType = StringUtils.substringBefore(
-                lowerSnapshot.substring(IMAGE_DATA_URL_PREFIX.length(), commaIndex),
+                snapshot.substring(IMAGE_DATA_URL_PREFIX.length(), commaIndex),
                 ";"
-        );
+        ).toLowerCase(Locale.ROOT);
         String suffix = switch (imageType) {
             case "jpeg", "jpg" -> "jpeg";
             case "png" -> "png";
-            default -> {
-                DEException.throwException("不支持的模板缩略图格式: " + imageType);
-                yield "jpeg";
-            }
+            default -> throw ImageImportValidation.staticResourceError("i18n_import_preview_format");
         };
         return new SnapshotContent(suffix, snapshot.substring(commaIndex + 1));
     }

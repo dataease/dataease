@@ -3,9 +3,8 @@ package io.dataease.visualization.manage;
 import io.dataease.api.material.vo.MaterialBundle;
 import io.dataease.api.material.vo.MaterialBundleEntry;
 import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
 import io.dataease.i18n.Translator;
-import io.dataease.result.ResultCode;
-import io.dataease.utils.ImageContentGuard;
 import io.dataease.utils.LogUtil;
 import io.dataease.utils.MaterialDocuments;
 import io.dataease.utils.StaticResourceUtils;
@@ -17,7 +16,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,6 +28,7 @@ import java.util.stream.Collectors;
 
 import static io.dataease.constant.StaticResourceConstants.UPLOAD_URL_PREFIX;
 import static io.dataease.constant.StaticResourceConstants.WORK_DIR;
+import static io.dataease.visualization.manage.ImageImportValidation.invalid;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 import static java.nio.file.StandardOpenOption.CREATE_NEW;
 import static java.nio.file.StandardOpenOption.WRITE;
@@ -37,7 +36,7 @@ import static java.nio.file.StandardOpenOption.WRITE;
 @Component
 public class ImportedImageManage {
     private static final int MAX_FILES = 200;
-    private static final long MAX_TOTAL_BYTES = 200L * 1024 * 1024;
+    private static final int MAX_TOTAL_MB = 200;
     private static final String PACKAGE_REFERENCE_PREFIX = "material-file://";
     private static final Pattern PACKAGE_REFERENCE = Pattern.compile(Pattern.quote(PACKAGE_REFERENCE_PREFIX) + "[1-9][0-9]{0,2}");
     private static final Set<String> FORMATS = Set.of("png", "jpg", "jpeg", "gif", "svg");
@@ -52,7 +51,7 @@ public class ImportedImageManage {
         validate(bundle);
         if (!images(style, components).equals(bundle.getFiles().stream()
                 .map(MaterialBundleEntry::getReference).collect(Collectors.toSet()))) {
-            throw invalid();
+            throw invalid("i18n_import_bundle_references");
         }
     }
 
@@ -65,7 +64,7 @@ public class ImportedImageManage {
         try {
             return MaterialDocuments.images(style, components);
         } catch (IllegalArgumentException e) {
-            throw invalid();
+            throw invalid("i18n_import_bundle_references");
         }
     }
 
@@ -86,9 +85,11 @@ public class ImportedImageManage {
         });
 
         Map<String, String> mapping = new LinkedHashMap<>();
+        String label = images.getFirst().label();
         try {
             Files.createDirectories(directory);
             for (ImportedImage image : images) {
+                label = image.label();
                 String name = UUID.randomUUID() + "." + image.format();
                 Path file = StaticResourceUtils.resolveResourcePath(directory, name);
                 try (var output = Files.newOutputStream(file, CREATE_NEW, WRITE, NOFOLLOW_LINKS)) {
@@ -99,52 +100,56 @@ public class ImportedImageManage {
             }
         } catch (IOException e) {
             deleteFiles(written);
-            LogUtil.error("Failed to store imported images", e);
-            throw new DEException(ResultCode.SYSTEM_INNER_ERROR.code(), Translator.get("i18n_imported_image_write_failed"));
+            throw DEException.of(ErrorCategory.INTERNAL, "i18n_import_image_write", label).causedBy(e);
         }
         return mapping;
     }
 
     private List<ImportedImage> decode(MaterialBundle bundle, Set<String> selected) {
-        if (bundle == null || bundle.getVersion() != 1 || bundle.getFiles() == null
-                || bundle.getFiles().size() > MAX_FILES) {
-            throw invalid();
+        if (bundle == null || bundle.getVersion() != 1 || bundle.getFiles() == null) {
+            throw invalid("i18n_import_bundle_invalid");
+        }
+        if (bundle.getFiles().size() > MAX_FILES) {
+            throw invalid("i18n_import_bundle_count", MAX_FILES);
         }
         List<ImportedImage> images = new ArrayList<>();
         Set<String> references = new HashSet<>();
-        long maxEncodedLength = ImageContentGuard.maxEncodedLength();
         long total = 0;
+        int index = 0;
         for (MaterialBundleEntry entry : bundle.getFiles()) {
+            index++;
             if (entry == null || entry.getReference() == null
-                    || !PACKAGE_REFERENCE.matcher(entry.getReference()).matches()
-                    || !references.add(entry.getReference()) || !validName(entry.getName())
-                    || entry.getContent() == null || entry.getContent().length() > maxEncodedLength) {
-                throw invalid();
+                    || !PACKAGE_REFERENCE.matcher(entry.getReference()).matches()) {
+                throw invalid("i18n_import_material_reference", index);
             }
+            if (!references.add(entry.getReference())) {
+                throw invalid("i18n_import_material_duplicate", index);
+            }
+            if (!validName(entry.getName())) {
+                throw invalid("i18n_import_material_name", index);
+            }
+            String label = entry.getName().matches("[\\p{L}\\p{N} ._()-]{1,100}")
+                    ? Translator.get("i18n_import_material_named", index, entry.getName())
+                    : Translator.get("i18n_import_material_label", index);
             String format = entry.getFormat() == null ? "" : entry.getFormat().toLowerCase(Locale.ROOT);
             if (!FORMATS.contains(format)) {
-                throw invalid();
+                throw invalid("i18n_import_image_format", label);
             }
             if ("jpeg".equals(format)) {
                 format = "jpg";
             }
-            byte[] content;
-            try {
-                content = Base64.getDecoder().decode(entry.getContent());
-                total += content.length;
-                if (total > MAX_TOTAL_BYTES) {
-                    throw invalid();
-                }
-                ImageContentGuard.validateMaterial("image." + format, content);
-            } catch (Exception e) {
-                throw invalid();
+            byte[] content = ImageImportValidation.decode(label, entry.getContent());
+            total += content.length;
+            if (total > MAX_TOTAL_MB * 1024L * 1024) {
+                throw invalid("i18n_import_bundle_total", label, MAX_TOTAL_MB);
             }
+            ImageImportValidation.validate(label, "image." + format, content, true);
             if (selected.contains(entry.getReference())) {
-                images.add(new ImportedImage(entry.getReference(), format, content));
+                images.add(new ImportedImage(entry.getReference(), format, content, label));
             }
         }
         if (!references.containsAll(selected)) {
-            throw invalid();
+            throw invalid("i18n_import_bundle_references");
         }
         return images;
     }
@@ -165,9 +170,5 @@ public class ImportedImageManage {
         }
     }
 
-    private DEException invalid() {
-        return new DEException(ResultCode.PARAM_IS_INVALID.code(), Translator.get("i18n_static_resource_invalid", ImageContentGuard.maxFileSizeMb()));
-    }
-
-    private record ImportedImage(String reference, String format, byte[] content) { }
+    private record ImportedImage(String reference, String format, byte[] content, String label) { }
 }

@@ -5114,6 +5114,7 @@ export default {
     edit_success: '修改成功',
     import_success: '导入成功',
     cover_success: '覆盖成功',
+    skipped_images: '已跳过以下附图',
     cover_exists_hint: '当前分类存在相同模板名称，是否覆盖？',
     template_size_hint: '模板大小需小于35MB',
     hint: '提示',
