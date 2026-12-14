@@ -1,6 +1,5 @@
 import {
   BaselineOffset,
-  BorderStyleTypes,
   ColorKit,
   HorizontalAlign,
   TextDecoration,
@@ -8,7 +7,8 @@ import {
   WrapStrategy
 } from '@univerjs/core'
 import type { IColorStyle, IStyleBase, IStyleData } from '@univerjs/core'
-import type { Alignment, BorderStyle, Borders, Color, Font, Style } from 'exceljs'
+import type { Alignment, Borders, Color, Font, Style } from 'exceljs'
+import { borderSides, excelBorderStyles } from '../utils/excel-border'
 
 function excelColor(source?: IColorStyle): Partial<Color> | undefined {
   if (source?.rgb) {
@@ -46,22 +46,6 @@ export function excelFont(source: IStyleBase): Partial<Font> {
   return font
 }
 
-const borderStyles: Partial<Record<BorderStyleTypes, BorderStyle>> = {
-  [BorderStyleTypes.THIN]: 'thin',
-  [BorderStyleTypes.HAIR]: 'hair',
-  [BorderStyleTypes.DOTTED]: 'dotted',
-  [BorderStyleTypes.DASHED]: 'dashed',
-  [BorderStyleTypes.DASH_DOT]: 'dashDot',
-  [BorderStyleTypes.DASH_DOT_DOT]: 'dashDotDot',
-  [BorderStyleTypes.DOUBLE]: 'double',
-  [BorderStyleTypes.MEDIUM]: 'medium',
-  [BorderStyleTypes.MEDIUM_DASHED]: 'mediumDashed',
-  [BorderStyleTypes.MEDIUM_DASH_DOT]: 'mediumDashDot',
-  [BorderStyleTypes.MEDIUM_DASH_DOT_DOT]: 'mediumDashDotDot',
-  [BorderStyleTypes.SLANT_DASH_DOT]: 'slantDashDot',
-  [BorderStyleTypes.THICK]: 'thick'
-}
-
 const horizontal = {
   [HorizontalAlign.LEFT]: 'left',
   [HorizontalAlign.CENTER]: 'center',
@@ -92,12 +76,11 @@ export function excelStyle(source: IStyleData): Partial<Style> {
   if (Object.keys(alignment).length) style.alignment = alignment
   if (source.bd) {
     const border: Partial<Borders> = {}
-    const sides = { t: 'top', r: 'right', b: 'bottom', l: 'left' } as const
-    for (const side of Object.keys(sides) as Array<keyof typeof sides>) {
+    for (const [side, excelSide] of borderSides) {
       const line = source.bd[side]
-      if (line && borderStyles[line.s]) {
-        border[sides[side]] = { style: borderStyles[line.s], color: excelColor(line.cl) }
-      }
+      if (!line) continue
+      const lineStyle = excelBorderStyles.get(line.s)
+      if (lineStyle) border[excelSide] = { style: lineStyle, color: excelColor(line.cl) }
     }
     if (Object.keys(border).length) style.border = border
   }

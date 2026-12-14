@@ -196,12 +196,17 @@ function convertSheet(
     }
     for (let c = 0; c < row.cellCount; c++) {
       const cell = row.findCell(c + 1)
-      if (!cell || isMergeChild(source, r, c)) continue
-      const formula = retained.get(cell)
-      // 可保留的公式由目标工作簿重算，避免残留缓存的文本类型覆盖公式。
-      const data: ICellData = formula ? { f: formula } : toCellData(cell, options.dateSystem)
-      if (keepFormat) {
-        const style = styleOf(cell.style)
+      if (!cell) continue
+      const style = keepFormat ? styleOf(cell.style) : undefined
+      let data: ICellData
+      if (isMergeChild(source, r, c)) {
+        // Univer 逐格读取合并区域的外沿边框，子格只保留边框，不导入值和公式。
+        if (!style?.bd) continue
+        data = { s: { bd: style.bd } }
+      } else {
+        const formula = retained.get(cell)
+        // 可保留的公式由目标工作簿重算，避免残留缓存的文本类型覆盖公式。
+        data = formula ? { f: formula } : toCellData(cell, options.dateSystem)
         if (style) data.s = style
       }
       if (!Object.keys(data).length) continue
