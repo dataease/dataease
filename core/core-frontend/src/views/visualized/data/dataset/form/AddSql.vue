@@ -120,16 +120,7 @@ const state = reactive({
 })
 
 const datasourceTableData = shallowRef([])
-const datasetIsCross = inject<Ref<boolean>>('isCross')
-const confirmExecutionMode = inject<(isCrossMode: boolean) => boolean | Promise<boolean>>(
-  'confirmDatasetExecutionMode'
-)
-const draftIsCross = ref<boolean>()
-const isCross = computed(() => draftIsCross.value ?? datasetIsCross.value)
-const changeExecutionMode = (mode: string | number | boolean) => {
-  draftIsCross.value = Boolean(mode)
-  setFlag()
-}
+const isCross = inject<Ref<boolean>>('isCross')
 const singleValData = inject<Ref>('singleVal')
 const currentDsId = inject<Ref>('currentDsId')
 
@@ -505,7 +496,6 @@ const save = () => {
     return
   }
   sqlNode.value.sql = Base64.encode(sql)
-  if (draftIsCross.value !== undefined) datasetIsCross.value = draftIsCross.value
   emits(
     'save',
     {
@@ -910,15 +900,6 @@ const mousedownDrag = () => {
           :props="treeProps"
           :data="state.dataSourceList"
           :render-after-expand="false"
-        />
-        <el-switch
-          v-if="!singleValData && confirmExecutionMode"
-          :model-value="isCross"
-          :before-change="() => confirmExecutionMode(!isCross)"
-          :aria-label="t('ai_conversation.execution_mode')"
-          :active-text="t('common.cross_source')"
-          :inactive-text="t('common.single_source')"
-          @change="changeExecutionMode"
         />
         <p class="select-ds table-num">
           {{ t('datasource.data_table')
