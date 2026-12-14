@@ -170,14 +170,13 @@ import { imageUploadItem } from '@/utils/resourceImages'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import { beforeUploadCheck, uploadFileResult } from '@/api/staticResource'
 import { useI18n } from '@/hooks/web/useI18n'
-import { ElButton, ElMessage } from 'element-plus-secondary'
+import { ElButton } from 'element-plus-secondary'
 import ImgViewDialog from '@/custom-component/ImgViewDialog.vue'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { storeToRefs } from 'pinia'
 const snapshotStore = snapshotStoreWithOut()
 const { t } = useI18n()
 const files = ref(null)
-const maxImageSize = 15000000
 
 const dvMainStore = dvMainStoreWithOut()
 const { canvasStyleData, dvInfo } = storeToRefs(dvMainStore)
@@ -214,17 +213,9 @@ const goFile = () => {
   files.value.click()
 }
 
-const sizeMessage = () => {
-  ElMessage.error(t('visualization.pic_size_error'))
-}
-
 const reUpload = (event: Event) => {
   const file = (event.target as HTMLInputElement).files?.[0]
-  if (!file) return
-  if (file.size > maxImageSize) {
-    sizeMessage()
-    return
-  }
+  if (!file || !beforeUploadCheck(file)) return
   uploadFileResult(file, (fileUrl, error) => {
     if (!error) applyMaterial(fileUrl)
   })

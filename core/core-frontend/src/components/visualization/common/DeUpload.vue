@@ -40,15 +40,11 @@ import { reactive, ref, toRefs, watch } from 'vue'
 import { imageUploadItem } from '@/utils/resourceImages'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import { beforeUploadCheck, uploadFileResult } from '@/api/staticResource'
-import { ElMessage } from 'element-plus-secondary'
-import { useI18n } from '@/hooks/web/useI18n'
 import ImgViewDialog from '@/custom-component/ImgViewDialog.vue'
 
 const snapshotStore = snapshotStoreWithOut()
 const emits = defineEmits(['onImgChange'])
 const files = ref(null)
-const maxImageSize = 15000000
-const { t } = useI18n()
 
 const props = defineProps({
   imgUrl: {
@@ -80,6 +76,7 @@ const handlePictureCardPreview = file => {
 }
 const upload = file => {
   uploadFileResult(file.file, fileUrl => {
+    if (!fileUrl) return
     snapshotStore.recordSnapshotCache('deUpload')
     emits('onImgChange', fileUrl)
   })
@@ -87,18 +84,12 @@ const upload = file => {
 
 const reUpload = e => {
   const file = e.target.files[0]
-  if (file.size > maxImageSize) {
-    sizeMessage()
-    return
-  }
+  if (!file || !beforeUploadCheck(file)) return
   uploadFileResult(file, fileUrl => {
+    if (!fileUrl) return
     snapshotStore.recordSnapshotCache('uploadFileResult')
     emits('onImgChange', fileUrl)
   })
-}
-
-const sizeMessage = () => {
-  ElMessage.error(t('visualization.pic_size_error'))
 }
 
 watch(

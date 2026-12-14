@@ -22,6 +22,7 @@ import {
   type MaterialContext
 } from '@/api/material'
 import { authenticatedImageUrl } from '@/utils/resourceImages'
+import { imageMaxFileSizeMb } from '@/utils/imageUploadLimit'
 import { useI18n } from '@/hooks/web/useI18n'
 import FileSaver from 'file-saver'
 import MaterialUploadDialog from '@/components/material/MaterialUploadDialog.vue'
@@ -30,6 +31,7 @@ import SettingSplitLayout from '@/views/system/common/SettingSplitLayout.vue'
 withDefaults(defineProps<{ themes?: EditorTheme }>(), { themes: 'light' })
 
 const { t } = useI18n()
+const fileHint = computed(() => t('material.file_hint', [imageMaxFileSizeMb.value]))
 const context: MaterialContext = {}
 const canManage = ref(false)
 const source = ref('custom')
@@ -548,9 +550,7 @@ onBeforeUnmount(() => gridObserver?.disconnect())
               {{ t('user.clear_button') }}
             </el-button>
           </div>
-          <span class="material-hint" :title="t('material.file_hint')">{{
-            t('material.file_hint')
-          }}</span>
+          <span class="material-hint" :title="fileHint">{{ fileHint }}</span>
         </footer>
       </main>
     </SettingSplitLayout>

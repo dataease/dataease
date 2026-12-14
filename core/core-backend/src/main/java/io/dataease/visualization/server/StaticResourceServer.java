@@ -6,8 +6,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.api.visualization.StaticResourceApi;
 import io.dataease.api.visualization.request.StaticResourceRequest;
 import io.dataease.exception.DEException;
+import io.dataease.i18n.Translator;
 import io.dataease.result.ResultMessage;
 import io.dataease.utils.FileUtils;
+import io.dataease.utils.ImageContentGuard;
 import io.dataease.utils.JsonUtil;
 import io.dataease.utils.LogUtil;
 import io.dataease.utils.StaticResourceUtils;
@@ -52,7 +54,7 @@ public class StaticResourceServer implements StaticResourceApi {
             String newFileName = fileId + originName.substring(originName.lastIndexOf('.'));
             byte[] content;
             try (InputStream input = file.getInputStream()) {
-                content = input.readNBytes(StaticResourceContentGuard.MAX_BYTES + 1);
+                content = input.readNBytes(ImageContentGuard.maxBytes() + 1);
             }
             StaticResourceContentGuard.validate(newFileName, content);
             Path basePath = Paths.get(staticDir).toAbsolutePath().normalize();
@@ -63,9 +65,9 @@ public class StaticResourceServer implements StaticResourceApi {
                     LinkOption.NOFOLLOW_LINKS);
         } catch (IOException e) {
             LogUtil.error("文件上传失败", e);
-            DEException.throwException(io.dataease.i18n.Translator.get("i18n_static_resource_invalid"));
+            DEException.throwException(invalidResourceMessage());
         } catch (Exception e) {
-            DEException.throwException(io.dataease.i18n.Translator.get("i18n_static_resource_invalid"));
+            DEException.throwException(invalidResourceMessage());
         }
     }
 
@@ -90,7 +92,7 @@ public class StaticResourceServer implements StaticResourceApi {
             if (fileName.startsWith("de-material-")) throw new IOException("Reserved material filename");
             byte[] decoded;
             try {
-                if (content == null || content.length() > ((StaticResourceContentGuard.MAX_BYTES + 2L) / 3) * 4) {
+                if (content == null || content.length() > ImageContentGuard.maxEncodedLength()) {
                     throw new IOException("Invalid static resource size");
                 }
                 decoded = Base64.getDecoder().decode(content);
@@ -112,7 +114,7 @@ public class StaticResourceServer implements StaticResourceApi {
             }
         } catch (Exception e) {
             LogUtil.error("template static resource save error", e);
-            DEException.throwException(io.dataease.i18n.Translator.get("i18n_static_resource_invalid"));
+            DEException.throwException(invalidResourceMessage());
         }
     }
 
@@ -158,11 +160,15 @@ public class StaticResourceServer implements StaticResourceApi {
         }
     }
 
+    private String invalidResourceMessage() {
+        return Translator.get("i18n_static_resource_invalid", ImageContentGuard.maxFileSizeMb());
+    }
+
     private String extractFileName(String path) {
         try {
             return StaticResourceUtils.getResourceFileName(path);
         } catch (IOException e) {
-            DEException.throwException(io.dataease.i18n.Translator.get("i18n_static_resource_invalid"));
+            DEException.throwException(invalidResourceMessage());
             return null;
         }
     }
