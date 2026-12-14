@@ -1,6 +1,7 @@
 package io.dataease.engine.utils;
 
 import io.dataease.constant.SQLConstants;
+import io.dataease.engine.calc.CalcFieldValidator;
 import io.dataease.engine.constant.ExtFieldConstant;
 import io.dataease.exception.DEException;
 import io.dataease.extensions.datasource.api.PluginManageApi;
@@ -59,7 +60,10 @@ public class Utils {
                 Map.Entry<Long, DatasourceSchemaDTO> next = dsMap.entrySet().iterator().next();
                 datasourceType = getDs(pluginManage, next.getValue().getType());
             }
+            validateCalcFieldExpression(chartField.getOriginName(), originFields, paramMap);
             return buildCalcField(chartField, tableObj, originFields, i, isCross, datasourceType, paramMap, true, chartField.getOriginName());
+        } catch (DEException e) {
+            throw e;
         } catch (Exception e) {
             DEException.throwException(Translator.get("i18n_field_circular_ref"));
         }
@@ -74,7 +78,10 @@ public class Utils {
                 Map.Entry<Long, String> next = dsTypeMap.entrySet().iterator().next();
                 datasourceType = getDs(pluginManage, next.getValue());
             }
+            validateCalcFieldExpression(chartField.getOriginName(), originFields, null);
             return buildCalcField(chartField, tableObj, originFields, i, isCross, datasourceType, null, true, chartField.getOriginName());
+        } catch (DEException e) {
+            throw e;
         } catch (Exception e) {
             DEException.throwException(Translator.get("i18n_field_circular_ref"));
         }
@@ -124,12 +131,15 @@ public class Utils {
                             originField = originField.replaceAll("\\[" + ele.getId() + "]", datasourceType.getPrefix() + tableObj.getTableAlias() + datasourceType.getSuffix() + "." + datasourceType.getPrefix() + ele.getDataeaseName() + datasourceType.getSuffix());
                         }
                     } else {
+                        validateCalcFieldExpression(ele.getOriginName(), originFields, paramMap);
                         originField = originField.replaceAll("\\[" + ele.getId() + "]", "(" + ele.getOriginName() + ")");
                         originField = buildCalcField(chartField, tableObj, originFields, i, isCross, datasourceType, paramMap, false, originField);
                     }
                 }
             }
             return originField;
+        } catch (DEException e) {
+            throw e;
         } catch (Exception e) {
             DEException.throwException(Translator.get("i18n_field_circular_error"));
         }
@@ -530,6 +540,37 @@ public class Utils {
         if (!CALC_PARAM_VALUE.matcher(StringUtils.defaultString(value)).matches()) {
             DEException.throwException("Illegal calc param value");
         }
+    }
+
+    /**
+     * 校验计算字段参数：参数 id 只允许数字（可带 params_ 前缀），值只允许数值或日期字面量。
+     * 用于保存/校验入口在参数进入 SQL 前统一拦截。
+     */
+    public static void validateCalcParams(List<CalParam> params) {
+        if (CollectionUtils.isEmpty(params)) {
+            return;
+        }
+        for (CalParam param : params) {
+            if (param == null || StringUtils.isBlank(param.getId())
+                    || !param.getId().matches("(?:params_)?-?[0-9]{1,20}")) {
+                DEException.throwException("Illegal calc param id");
+            }
+            validateCalcParamValue(param.getValue());
+        }
+    }
+
+    /**
+     * 构建期兜底校验：任何计算字段公式在展开进 SQL 前都必须通过严格白名单校验，
+     * 防止修复前已持久化的恶意 originName 继续被执行。
+     */
+    private static void validateCalcFieldExpression(String expression, List<DatasetTableFieldDTO> originFields, Map<String, String> paramMap) {
+        if (StringUtils.isBlank(expression)) {
+            return;
+        }
+        Set<String> fieldIds = CollectionUtils.isEmpty(originFields) ? Collections.emptySet()
+                : originFields.stream().map(f -> String.valueOf(f.getId())).collect(Collectors.toSet());
+        Set<String> paramIds = (paramMap == null || paramMap.isEmpty()) ? Collections.emptySet() : new HashSet<>(paramMap.keySet());
+        CalcFieldValidator.validate(expression, fieldIds, paramIds);
     }
 
     private static DsTypeDTO getDs(PluginManageApi pluginManage, String type) {

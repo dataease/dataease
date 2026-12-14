@@ -15,12 +15,14 @@ import io.dataease.dataset.manage.DatasetTableFieldManage;
 import io.dataease.dataset.manage.PermissionManage;
 import io.dataease.dataset.utils.DatasetUtils;
 import io.dataease.datasource.utils.DatasourceUtils;
+import io.dataease.engine.calc.CalcFieldValidator;
 import io.dataease.engine.constant.ExtFieldConstant;
 import io.dataease.engine.sql.SQLProvider;
 import io.dataease.engine.trans.*;
 import io.dataease.engine.utils.Utils;
 import io.dataease.exception.DEException;
 import io.dataease.extensions.datasource.api.PluginManageApi;
+import io.dataease.extensions.datasource.dto.CalParam;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.datasource.dto.DatasourceRequest;
 import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
@@ -41,8 +43,6 @@ import io.dataease.system.manage.CorePermissionManage;
 import io.dataease.utils.BeanUtils;
 import io.dataease.utils.IDUtils;
 import jakarta.annotation.Resource;
-import org.apache.calcite.config.Lex;
-import org.apache.calcite.sql.parser.SqlParser;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
@@ -109,7 +109,11 @@ public class ChartDataManage {
         List<DataSetRowPermissionsTreeDTO> rowPermissionsTree = permissionManage.getRowPermissionsTree(dataset.getId(), userId);
 
         // 临时字段不保存，只投影当前公式；其他字段用于解析引用和计算参数。
-        validateCalcFieldExpression(request.getOriginName());
+        Set<String> fieldIds = fields.stream().map(f -> String.valueOf(f.getId())).collect(Collectors.toSet());
+        Set<String> paramIds = CollectionUtils.emptyIfNull(request.getParams()).stream()
+                .map(CalParam::getId).filter(StringUtils::isNotBlank).collect(Collectors.toSet());
+        Utils.validateCalcParams(request.getParams());
+        validateCalcFieldExpression(request.getOriginName(), fieldIds, paramIds);
         ChartViewFieldDTO field = new ChartViewFieldDTO();
         field.setId(IDUtils.snowID());
         field.setOriginName(request.getOriginName());
@@ -157,18 +161,13 @@ public class ChartDataManage {
         provider.fetchResultField(datasourceRequest);
     }
 
-    private void validateCalcFieldExpression(String expression) {
+    private void validateCalcFieldExpression(String expression, Set<String> fieldIds, Set<String> paramIds) {
         if (StringUtils.isBlank(expression)) {
             return;
         }
-        // 将 [字段ID] 占位符替换为合法标识符后再交给 Calcite 表达式解析器校验语法，
-        // 拒绝无法解析或包含非法语法结构的公式，避免原样进入 CALC_FIELD_PLACEHOLDER。
-        String normalized = expression.replaceAll("\\[(\\d+)]", "\"f_$1\"");
-        try {
-            SqlParser.create(normalized, SqlParser.Config.DEFAULT.withLex(Lex.JAVA)).parseExpression();
-        } catch (Exception e) {
-            DEException.throwException(Translator.get("i18n_sql_invalid"));
-        }
+        // 严格白名单校验：只允许字段/参数引用、字面量、算术运算和白名单函数，
+        // 拒绝子查询、SQL 关键字、注释、分号等任意 SQL 结构，避免原样进入 SQL。
+        CalcFieldValidator.validate(expression, fieldIds, paramIds);
     }
 
     public ChartViewDTO calcData(ChartViewDTO view) throws Exception {

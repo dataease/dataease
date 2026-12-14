@@ -9,6 +9,7 @@ import io.dataease.dao.auto.entity.QCoreDatasetTableField;
 import io.dataease.dao.auto.repo.CoreDatasetTableFieldRepository;
 import io.dataease.dataset.utils.DatasetUtils;
 import io.dataease.dataset.utils.TableUtils;
+import io.dataease.engine.calc.CalcFieldValidator;
 import io.dataease.engine.constant.ExtFieldConstant;
 import io.dataease.engine.func.FunctionConstant;
 import io.dataease.engine.utils.Utils;
@@ -87,8 +88,25 @@ public class DatasetTableFieldManage {
         if (ObjectUtils.isNotEmpty(fields)) {
             DEException.throwException(Translator.get("i18n_field_name_duplicated"));
         }
+        if (Objects.equals(datasetTableFieldDTO.getExtField(), ExtFieldConstant.EXT_CALC)) {
+            validateCalcField(datasetTableFieldDTO);
+        }
         datasetTableFieldDTO.setDatasetGroupId(null);
         return save(datasetTableFieldDTO);
+    }
+
+    private void validateCalcField(DatasetTableFieldDTO dto) {
+        Set<String> fieldIds = new HashSet<>();
+        if (dto.getDatasetGroupId() != null) {
+            selectByDatasetGroupId(dto.getDatasetGroupId()).forEach(f -> fieldIds.add(String.valueOf(f.getId())));
+        }
+        if (dto.getChartId() != null) {
+            getChartCalcFields(dto.getChartId()).forEach(f -> fieldIds.add(String.valueOf(f.getId())));
+        }
+        Set<String> paramIds = CollectionUtils.isEmpty(dto.getParams()) ? Collections.emptySet()
+                : dto.getParams().stream().map(CalParam::getId).filter(StringUtils::isNotBlank).collect(Collectors.toSet());
+        Utils.validateCalcParams(dto.getParams());
+        CalcFieldValidator.validate(dto.getOriginName(), fieldIds, paramIds);
     }
 
     /**

@@ -24,36 +24,49 @@ public final class CalcFieldExpression {
     private final String adapter;
     private final String source;
     private final Function<String, String> references;
+    private final Set<String> forbiddenFunctions;
     private int position;
     private int tokens;
     private boolean needsManualValidation;
 
     record Binding(String sql, boolean needsManualValidation) {}
 
-    private CalcFieldExpression(String source, String adapter, Function<String, String> references, boolean sibling) {
+    private CalcFieldExpression(String source, String adapter, Function<String, String> references, boolean sibling,
+                                Set<String> forbiddenFunctions) {
         this.sibling = sibling;
         this.source = source;
         this.adapter = adapter;
         this.references = references;
+        this.forbiddenFunctions = forbiddenFunctions;
     }
 
     public static String bind(String source, String adapter, Function<String, String> references) {
-        var binding = bindCandidate(source, adapter, references);
+        var binding = bind(source, adapter, references, false, null);
         if (binding.needsManualValidation()) throw new IllegalArgumentException("unsupported_formula_function");
         return binding.sql();
     }
 
+    /**
+     * 宽松绑定：保留结构封禁（子查询/关键字/注释/分号/比较运算等），
+     * 但允许任意函数名，仅拒绝 forbiddenFunctions 中的函数。
+     */
+    public static String bindLenient(String source, String adapter, Function<String, String> references,
+                                     Set<String> forbiddenFunctions) {
+        return bind(source, adapter, references, false, forbiddenFunctions).sql();
+    }
+
     static Binding bindCandidate(String source, String adapter, Function<String, String> references) {
-        return bind(source, adapter, references, false);
+        return bind(source, adapter, references, false, null);
     }
 
     static String bindSibling(String source, String adapter, Function<String, String> references) {
-        return bind(source, adapter, references, true).sql();
+        return bind(source, adapter, references, true, null).sql();
     }
 
-    private static Binding bind(String source, String adapter, Function<String, String> references, boolean sibling) {
+    private static Binding bind(String source, String adapter, Function<String, String> references, boolean sibling,
+                                Set<String> forbiddenFunctions) {
         if (source == null || source.isBlank() || source.length() > 2048) throw invalid();
-        var parser = new CalcFieldExpression(source, adapter, references, sibling);
+        var parser = new CalcFieldExpression(source, adapter, references, sibling, forbiddenFunctions);
         String result = parser.expression(0);
         if (parser.peek() != 0 || parser.position != source.length()) throw invalid();
         return new Binding(result, parser.needsManualValidation);
@@ -116,6 +129,7 @@ public final class CalcFieldExpression {
         }
         String spelling = identifier();
         String function = spelling.toUpperCase(Locale.ROOT);
+        if (forbiddenFunctions != null && forbiddenFunctions.contains(function)) throw invalid();
         // Bind the supported expression shapes. The Provider checks compatibility with the actual data source.
         if (function.equals("EXTRACT")) {
             require('(');
