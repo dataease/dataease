@@ -1697,7 +1697,9 @@ public class DatasourceServer implements DatasourceApi {
             editable.setUrlType("h2".equals(type) ? "jdbcUrl" : "hostName");
         }
         if (StringUtils.isBlank(editable.getSshType())) editable.setSshType("password");
-        return JsonUtil.toJSONString(editable).toString();
+        // 存储配置可能带有当前安全策略拒绝的连接参数（例如升级前保存的 allowLoadLocalInfile=true），
+        // 此时格式化输出会失败；退回原始配置，避免读接口因此整体失败。
+        return JsonUtil.toJSONStringOrDefault(editable, configuration);
     }
 
     private Long credentialSourceId(BusiDsRequest request) {

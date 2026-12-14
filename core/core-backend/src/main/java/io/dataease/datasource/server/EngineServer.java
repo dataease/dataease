@@ -116,7 +116,9 @@ public class EngineServer implements EngineApi {
             case "sqlServer" -> JsonUtil.parseObject(configuration, Sqlserver.class);
             default -> null;
         };
-        return editable == null ? configuration : JsonUtil.toJSONString(editable).toString();
+        if (editable == null) return configuration;
+        // 同 DatasourceServer：格式化输出失败时退回原始配置，不让读接口整体失败。
+        return JsonUtil.toJSONStringOrDefault(editable, configuration);
     }
 
     private String restoreConfiguration(DatasourceDTO request) {
