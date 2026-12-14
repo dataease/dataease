@@ -339,7 +339,29 @@ const onComponentClick = () => {
 
 const { emitter } = useEmitt()
 const unMountSelect = shallowRef([])
+// Dynamic defaults are resolved when the query component is actually rendered: a
+// canvas load alone does not trigger the chart first-load path that resolves them.
+const initializeDynamicTimeDefaults = () => {
+  if (view.value?.configError) return
+  const baseline = new Date()
+  ;(element.value.propValue || []).forEach(next => {
+    if (
+      !next.defaultValueCheck ||
+      ![1, 7].includes(+next.displayType) ||
+      next.timeType !== 'dynamic'
+    )
+      return
+    try {
+      const value = evaluateRuntimeDynamicDefault(next, baseline)
+      next.defaultValue = value
+      next.selectValue = Array.isArray(value) ? [...value] : value
+    } catch {
+      // Legacy or invalid rules keep the saved value instead of breaking the canvas.
+    }
+  })
+}
 onBeforeMount(() => {
+  initializeDynamicTimeDefaults()
   unMountSelect.value = list.value.map(ele => ele.id)
   ;(props.element.cascade || []).forEach(ele => {
     ele.forEach(item => {
