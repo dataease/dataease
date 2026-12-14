@@ -174,6 +174,35 @@ for (const longList of [false, true]) {
         return Math.abs(containerBottom - quotaBottom);
       })
       .toBeLessThan(2);
+    const batchAlign = () =>
+      page.evaluate(() => {
+        const rect = (element) => element.getBoundingClientRect();
+        const visible = (selector) =>
+          [...document.querySelectorAll(selector)].find(
+            (element) => rect(element).width > 0
+          );
+        return {
+          typeOffset:
+            rect(visible(".batch-operate .cascader-batch .ed-cascader")).left -
+            rect(visible(".batch-area .ed-table__body .field-type-cell .ed-cascader"))
+              .left,
+          convertOffset:
+            rect(visible(".batch-operate .batch-convert-button")).left -
+            rect(
+              [...document.querySelectorAll(".batch-area .ed-table__header th")].find(
+                (th) =>
+                  ["维度", "指标"].includes(th.textContent.trim()) &&
+                  rect(th).width > 0
+              )
+            ).left
+        };
+      });
+    await expect
+      .poll(async () => Math.abs((await batchAlign()).typeOffset))
+      .toBeLessThan(2);
+    await expect
+      .poll(async () => Math.abs((await batchAlign()).convertOffset))
+      .toBeLessThan(2);
     await page.getByRole("button", { name: "清空", exact: true }).click();
     await expect(container).toBeVisible();
     await quotaHeader.click();

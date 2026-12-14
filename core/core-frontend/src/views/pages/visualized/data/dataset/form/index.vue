@@ -3126,18 +3126,18 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
                 </el-tooltip>
               </div>
               <el-button
+                class="batch-convert-button"
                 @click="dqTransArr('q')"
                 v-if="fieldSelection.every(ele => ele.groupType === 'd')"
                 plain
-                style="margin-left: 200px"
               >
                 {{ t('data_set.convert_to_indicator') }}
               </el-button>
               <el-button
+                class="batch-convert-button"
                 @click="dqTransArr('d')"
                 v-else-if="fieldSelection.every(ele => ele.groupType === 'q')"
                 plain
-                style="margin-left: 200px"
               >
                 {{ t('data_set.convert_to_dimension') }}
               </el-button>
@@ -4146,6 +4146,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
 }
 
 .batch-operate {
+  position: relative;
   width: 100%;
   height: 64px;
   padding: 0 24px;
@@ -4167,11 +4168,26 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
   }
 
   .cascader-batch {
-    position: relative;
-    margin-left: 30%;
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    // 24px 容器内边距 + 前置列宽合计 1024px + 单元格 12px 内边距
+    left: 1060px;
     width: 176px;
     display: flex;
     align-items: center;
+  }
+
+  .batch-convert-button {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    // 对齐「维度/指标」列左边界：24px 容器内边距 + 前置列宽合计 1482px
+    left: 1506px;
+    @media (max-width: 1777px) {
+      // 表格出现横向滚动时，该列固定在右侧
+      left: calc(100% - 272px);
+    }
   }
 
   .tip-icon {
