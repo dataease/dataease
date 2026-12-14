@@ -14,7 +14,8 @@ public final class AiErrors {
             case "response_truncated" -> new Contract(500, ErrorCategory.UPSTREAM);
             case "model_idle_timeout", "execution_timeout", "provider_request_timeout", "provider_gateway_timeout" ->
                     new Contract(60005, ErrorCategory.UPSTREAM_TIMEOUT);
-            case "legacy_limits", "draft_expired", "model_required", "calc_sql_manual", "calc_dialect_manual", "calc_canvas_manual" ->
+            case "legacy_limits", "draft_expired", "model_required", "model_not_configured", "model_disabled", "model_unavailable",
+                    "calc_sql_manual", "calc_dialect_manual", "calc_canvas_manual" ->
                     new Contract(500, ErrorCategory.VALIDATION);
             case "result_expired", "editor_ended" -> new Contract(50001, ErrorCategory.NOT_FOUND);
             case "forbidden", "disabled", "organization_disabled", "session_invalidated" -> new Contract(70001, ErrorCategory.FORBIDDEN);
@@ -33,7 +34,11 @@ public final class AiErrors {
         }
         private Failure(String code, Contract contract) {
             super(contract.businessCode(), Translator.get("i18n_ai_" + code));
-            safeCode = code;
+            // Task cancellation and conversation recovery share the existing model availability reason.
+            safeCode = switch (code) {
+                case "model_not_configured", "model_disabled" -> "model_unavailable";
+                case null, default -> code;
+            };
             if (contract.category() != null) setCategory(contract.category());
             if (contract.category() != null || "scope_changed".equals(code)) setMessageKey("i18n_ai_" + code);
         }

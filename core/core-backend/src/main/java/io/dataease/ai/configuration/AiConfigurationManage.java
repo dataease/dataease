@@ -162,8 +162,10 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
         return model;
     }
     public CoreAiModel available(Long id) {
+        if (id == null) throw AiErrors.error("model_not_configured");
         CoreAiModel m = live(id);
-        if (!Boolean.TRUE.equals(m.getEnabled()) || !Objects.equals(m.getConfigRevision(), m.getValidatedRevision())) throw AiErrors.error("model_unavailable");
+        if (!Boolean.TRUE.equals(m.getEnabled())) throw AiErrors.error("model_disabled");
+        if (!Objects.equals(m.getConfigRevision(), m.getValidatedRevision())) throw AiErrors.error("model_unavailable");
         return m;
     }
     public Page<Model> list(String search, int page, int size) {
