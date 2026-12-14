@@ -45,6 +45,7 @@ import {
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import { deepCopy, nameTrim } from '@/utils/utils'
 import { mergeReportFilterWithLive } from '@/utils/CanvasInfoTransUtils'
+import { normalizeQueryPropValue } from '@/custom-component/v-query/normalize-query-prop-value'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { guid } from '@/views/visualized/data/dataset/form/util'
 import { ShorthandMode } from '@/components/visualization/component-background/Types'
@@ -669,6 +670,7 @@ export function initCanvasDataPrepare(dvId, params, callBack) {
       const canvasDataResult = JSON.parse(canvasInfo.componentData)
       const canvasStyleResult = JSON.parse(canvasInfo.canvasStyleData)
       const canvasViewInfoPreview = canvasInfo.canvasViewInfo
+      normalizeQueryPropValue(canvasDataResult)
       historyAdaptor(canvasStyleResult, canvasDataResult, canvasInfo, attachInfo, canvasVersion)
       const curPreviewGap =
         dvInfo.type === 'dashboard' && canvasStyleResult['dashboard'].gap === 'yes'
@@ -824,8 +826,8 @@ export function initCanvasDataMobile(dvId, params, callBack) {
         ele.style = mStyle || style
         ele.events = mEvents || events
         ele.commonBackground = mCommonBackground || commonBackground
-        if (ele.component === 'VQuery') {
-          ele.propValue?.forEach(queryItem => {
+        if (ele.component === 'VQuery' && Array.isArray(ele.propValue)) {
+          ele.propValue.forEach(queryItem => {
             queryItem.placeholder = queryItem.mPlaceholder || queryItem.placeholder
             queryItem.queryConditionWidth =
               queryItem.mQueryConditionWidth || queryItem.queryConditionWidth
@@ -1451,6 +1453,7 @@ export async function decompressionPre(params, callBack, isCurrent = () => true)
       dvType: deTemplateDataTemp.type
     }
   }
+  normalizeQueryPropValue(deTemplateData.componentData)
   historyAdaptor(
     deTemplateData.canvasStyleData,
     deTemplateData.componentData,
