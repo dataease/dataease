@@ -70,6 +70,7 @@ export default {
     hide_formula: '收起公式',
     preview_reference_hint: '随附上次手动预览时的 SQL 和执行状态，结果行不进入对话。',
     calc_title: '计算字段助手',
+    calc_no_creation_folder: '当前没有可创建数据集的目录。请联系管理员授予数据集目录的管理权限。',
     ambiguous_field: '存在同名引用，请从字段列表选择具体字段或参数。',
     new_formula: '另写公式',
     replace_formula: '用这条建议替换当前公式？',

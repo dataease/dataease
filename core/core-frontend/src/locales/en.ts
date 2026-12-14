@@ -77,6 +77,8 @@ export default {
     preview_reference_hint:
       'Includes the SQL and execution status from the last manual preview. Result rows are excluded.',
     calc_title: 'Calculated field assistant',
+    calc_no_creation_folder:
+      'You cannot create a dataset in any folder. Ask an administrator for Manage permission on a dataset folder.',
     ambiguous_field:
       'Several references have this name. Select a specific field or parameter from the list.',
     new_formula: 'New formula',

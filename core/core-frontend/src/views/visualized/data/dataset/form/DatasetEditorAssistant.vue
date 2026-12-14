@@ -27,6 +27,7 @@ import {
   uncertainResponse
 } from '@/api/aiConversationDelivery'
 import { aiFailureKey } from '@/api/aiService'
+import { getDatasetCreationFolders } from '@/api/dataset'
 import {
   cancelConversationOpening,
   checkSqlApplication,
@@ -1098,6 +1099,17 @@ const send = async (choice?: number) => {
     unsent()
   }
   try {
+    // A new dataset can have no destination yet. Bind only this request to a
+    // writable folder and leave the editor's save destination unchanged.
+    if (calcField && calcField.dataset.id === null && calcField.dataset.pid === '') {
+      const [folder] = await getDatasetCreationFolders()
+      if (!current() || openingInterrupted.value) return
+      if (!folder) {
+        failure.value = tr('calc_no_creation_folder')
+        return unsent()
+      }
+      calcField.dataset.pid = String(folder.id)
+    }
     const sql = basis.prior
       ? suggestionText(
           await checkedSuggestion(basis.prior.turn, basis.prior.result, source, isCross, true)

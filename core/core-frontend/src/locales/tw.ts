@@ -71,6 +71,7 @@ export default {
     hide_formula: '收起公式',
     preview_reference_hint: '隨附上次手動預覽時的 SQL 和執行狀態，結果列不會進入對話。',
     calc_title: '計算欄位助手',
+    calc_no_creation_folder: '目前沒有可建立資料集的目錄。請聯絡管理員授予資料集目錄的管理權限。',
     ambiguous_field: '存在同名引用，請從欄位清單選擇具體欄位或參數。',
     new_formula: '另寫公式',
     replace_formula: '用這項建議取代目前公式？',
