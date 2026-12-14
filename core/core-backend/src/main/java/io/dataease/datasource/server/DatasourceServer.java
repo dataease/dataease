@@ -1809,7 +1809,7 @@ public class DatasourceServer implements DatasourceApi {
     }
 
     private void validateConfigurationIdentifiers(DatasourceDTO datasource) {
-        if (StringUtils.isBlank(datasource.getConfiguration())) {
+        if (isNonJdbcDatasource(datasource.getType()) || StringUtils.isBlank(datasource.getConfiguration())) {
             return;
         }
         try {
@@ -1820,6 +1820,12 @@ public class DatasourceServer implements DatasourceApi {
         } catch (Exception e) {
             LogUtil.warn("Unable to validate datasource identifiers: " + e.getMessage());
         }
+    }
+
+    private boolean isNonJdbcDatasource(String type) {
+        return StringUtils.contains(type, DatasourceConfiguration.DatasourceType.API.name())
+                || StringUtils.contains(type, DatasourceConfiguration.DatasourceType.Excel.name())
+                || StringUtils.equals(type, DatasourceConfiguration.DatasourceType.folder.name());
     }
 
     public void checkDatasourceStatus(DatasourceDTO coreDatasource) {
