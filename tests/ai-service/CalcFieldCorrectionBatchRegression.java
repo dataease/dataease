@@ -1,6 +1,7 @@
 package io.dataease.ai;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -34,11 +35,17 @@ final class CalcFieldCorrectionBatchRegression {
             if (step == 3) return call("candidate", TOOL, arguments("[Price] * 2"));
             return frame(Map.of("content", "The formula is ready."), "stop");
         }
-        if ("dialect-proposal".equals(scenario)) {
-            if (step == 1) return frame(Map.of("tool_calls", List.of(
-                    tool(0, "early", TOOL, arguments("[Price] * 2")),
-                    tool(1, "dates", "read_dialect_guide", "{\"topic\":\"date\"}"))), "tool_calls");
-            return call("early", TOOL, arguments("[Price] * 2"));
+        if (scenario.startsWith("dialect-")) {
+            ObjectNode proposal = JSON.valueToTree(tool(0, "early", TOOL, arguments("[Price] * 2")));
+            boolean extended = "dialect-extended".equals(scenario);
+            if (extended) {
+                proposal.put("providerMetadata", "private-extension").putNull("signature");
+                proposal.withObject("/function").put("annotation", "private-extension").putNull("extra");
+            }
+            var batch = step == 1 ? List.of(proposal, tool(1, "dates", "read_dialect_guide", "{\"topic\":\"date\"}"))
+                    : List.of(proposal);
+            return frame(extended ? Map.of("tool_calls", batch, "reasoning", false, "reasoning_content", List.of("private-extension"))
+                    : Map.of("tool_calls", batch), "tool_calls");
         }
         if (step == 1 && !"initial".equals(scenario)) return call("rejected", TOOL, arguments(REJECTED));
         if (step > 2) return frame(Map.of("content", switch (scenario) {
@@ -90,7 +97,7 @@ final class CalcFieldCorrectionBatchRegression {
         var field = Map.of("id", "102", "datasetTableId", "1", "datasourceId", "11", "name", "Price",
                 "originName", "ID", "deType", 2, "extField", 0, "checked", true);
         var node = Map.of("id", "1", "datasourceId", "11", "type", "db", "tableName", "AI_PROBE", "info", "{\"table\":\"AI_PROBE\"}");
-        for (var scenario : List.of("dialect-proposal", "next", "reused", "invalid", "duplicate-invalid", "initial",
+        for (var scenario : List.of("dialect-proposal", "dialect-extended", "next", "reused", "invalid", "duplicate-invalid", "initial",
                 "clarify", "empty", "outage", "unknown", "mixed", "truncated", "read-topics", "over-budget")) {
             sent.clear();
             int previews = fixture.previews.get();
@@ -115,7 +122,7 @@ final class CalcFieldCorrectionBatchRegression {
                 var checked = new ArrayList<String>();
                 for (var event : page.path("events"))
                     if ("SUCCEEDED".equals(event.at("/tool/status").asText())) checked.add(event.at("/tool/callId").asText());
-                boolean success = List.of("read-topics", "dialect-proposal", "next", "reused", "initial", "empty").contains(scenario);
+                boolean success = List.of("read-topics", "dialect-proposal", "dialect-extended", "next", "reused", "initial", "empty").contains(scenario);
                 if (success) {
                     if ("reused".equals(scenario) && checked.contains("first"))
                         throw new AssertionError("Reusing a rejected candidate must not invoke validation again");
@@ -126,7 +133,11 @@ final class CalcFieldCorrectionBatchRegression {
                     if (!"COMPLETED".equals(page.path("status").asText()) || !verdict.equals(result.path("validation").asText())
                             || !"[Price] * 2".equals(result.path("expression").asText()) || !"[102] * 2".equals(result.path("boundExpression").asText()))
                         throw new AssertionError("Expected a verified formula for " + scenario + ": " + page);
-                    if ("read-topics".equals(scenario) || "dialect-proposal".equals(scenario)) {
+                    if (scenario.startsWith("dialect-") && (sent.size() != 2 || checked.size() != 2
+                            || !checked.containsAll(List.of("early", "dates")) || sent.toString().contains("private-extension")
+                            || page.toString().contains("private-extension")))
+                        throw new AssertionError("Expected one read, one verified proposal and a clean follow-up: " + checked);
+                    if ("read-topics".equals(scenario) || scenario.startsWith("dialect-")) {
                         var results = new HashMap<String, JsonNode>();
                         for (var message : sent.getLast().path("messages")) {
                             if ("tool".equals(message.path("role").asText()))

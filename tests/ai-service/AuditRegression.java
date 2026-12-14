@@ -749,6 +749,10 @@ public final class AuditRegression {
                     || !invalid.expected().equals(details.path("expectedType").asText()) || !invalid.actual().equals(details.path("actualType").asText()))
                 throw new AssertionError("Incorrect safe field/type evidence: " + details);
         }
+        replies.add(new Reply(ToolConversationRegression.frame(Map.of("reasoning", "private-payload"), "stop") + "data: [DONE]\n\n"));
+        var empty = failedSummary(mvc, json, "response_empty", 1).path("taskDiagnostics");
+        if (!"RESPONSE".equals(empty.path("stage").asText()) || empty.path("httpStatus").asInt() != 200)
+            throw new AssertionError("A completed stream with no answer must be diagnosed separately from a broken stream: " + empty);
         record Broken(String body, String code, String reason) { }
         for (var broken : List.of(
                 new Broken("", "response_incomplete", "empty_body"),

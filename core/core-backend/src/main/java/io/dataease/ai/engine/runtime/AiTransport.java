@@ -372,6 +372,10 @@ public class AiTransport {
             throw AiErrors.diagnostic("response_content_invalid", "RESPONSE", "delta.content", "string", delta.path("content"));
         return choice;
     }
+    // streamChoice validates content. Optional reasoning only counts as progress when it is text.
+    private static String streamText(JsonNode value) {
+        return value.isTextual() ? value.textValue() : "";
+    }
     private AiToolProtocol.Step readToolEvents(InputStream input, int allocation, AiToolProtocol.Budget budget, Runnable guard,
                                                java.util.function.Consumer<String> delta, AiModelUsage.Request usage, ExchangeDeadline clock) throws IOException {
         var bounded = new FilterInputStream(input) {
@@ -408,7 +412,7 @@ public class AiTransport {
                 if (finish == null) throw AiErrors.diagnostic("response_incomplete", "RESPONSE", "finish_reason", "missing_finish");
                 if (!pending.isEmpty() || "tool_calls".equals(finish))
                     throw AiErrors.diagnostic("response_finish_invalid", "RESPONSE", "finish_reason", "conflict");
-                throw AiErrors.error("response_invalid");
+                throw AiErrors.error("response_empty");
             }
             com.fasterxml.jackson.databind.JsonNode root;
             try (var parser = json.getFactory().createParser(event)) {
@@ -418,19 +422,16 @@ public class AiTransport {
             var choice = streamChoice(root, usage, allocation, finish != null, signals);
             if (choice == null) continue;
             var chunk = choice.path("delta");
-            var names = chunk.fieldNames();
-            while (names.hasNext()) { String key = names.next(); if (!java.util.Set.of("role", "content", "reasoning", "reasoning_content", "tool_calls", "refusal", "function_call").contains(key) && !chunk.path(key).isNull()) throw AiErrors.error("unsupported"); }
             for (String key : List.of("content", "reasoning", "reasoning_content")) {
-                if (!chunk.hasNonNull(key)) continue;
-                if (!chunk.path(key).isTextual()) throw AiErrors.error("response_invalid");
-                String part = chunk.path(key).asText(); if (!part.isEmpty()) clock.progress();
+                String part = streamText(chunk.path(key));
+                if (part.isEmpty()) continue;
+                clock.progress();
                 generated += part.length(); budget.generated(part.length());
                 if (generated > (allocation > 0 ? Math.min(262144L, allocation * 16L) : 262144L)) throw AiErrors.error("output_limit");
-                if ("content".equals(key) && !part.isEmpty()) { text.append(part); delta.accept(part); }
+                if ("content".equals(key)) { text.append(part); delta.accept(part); }
             }
             var calls = chunk.path("tool_calls");
-            if (chunk.hasNonNull("tool_calls") && !(calls.isArray() && calls.isEmpty())) {
-                if (!calls.isArray()) throw AiErrors.error("unsupported");
+            if (calls.isArray() && !calls.isEmpty()) {
                 if (calls.size() > budget.maxCallsPerReply()) throw AiErrors.error("tool_batch_limit");
                 var frameIndices = new HashSet<Integer>();
                 for (var call : calls) {
@@ -472,6 +473,8 @@ public class AiTransport {
             }
             legacy |= "function_call".equals(finish) || hasLegacyCall(delta.path("function_call"));
             var calls = delta.path("tool_calls");
+            if (delta.hasNonNull("tool_calls") && !calls.isArray())
+                throw AiErrors.diagnostic("tool_call_invalid", "TOOL_VALIDATION", "delta.tool_calls", "array", calls);
             modern |= calls.isArray() && !calls.isEmpty();
             if (legacy && modern) throw AiErrors.error("mixed_tool_protocols");
             if (choice.hasNonNull("finish_reason")) requireCompatible();
@@ -500,7 +503,6 @@ public class AiTransport {
         private String id, type, name;
 
         int append(JsonNode call, AiToolProtocol.Budget budget) {
-            rejectUnknown(call, Set.of("index", "id", "type", "function"));
             if (call.hasNonNull("id")) {
                 id = stable(id, call.path("id"), "[A-Za-z0-9_-]{1,128}");
                 budget.generated(id.length());
@@ -512,7 +514,6 @@ public class AiTransport {
             if (!call.hasNonNull("function")) return 0;
             var fn = call.path("function");
             if (!fn.isObject()) throw AiErrors.error("response_invalid");
-            rejectUnknown(fn, Set.of("name", "arguments"));
             if (fn.hasNonNull("name")) {
                 name = stable(name, fn.path("name"), "[A-Za-z0-9_-]{1,64}");
                 budget.generated(name.length());
@@ -530,9 +531,6 @@ public class AiTransport {
             if (id == null || name == null || !"function".equals(type) || arguments.isEmpty()) throw AiErrors.error("response_invalid");
             return new AiToolProtocol.Call(id, name, arguments.toString());
         }
-    }
-    private static void rejectUnknown(com.fasterxml.jackson.databind.JsonNode node, java.util.Set<String> allowed) {
-        var names = node.fieldNames(); while (names.hasNext()) if (!allowed.contains(names.next())) throw AiErrors.error("unsupported");
     }
     private static String stable(String previous, com.fasterxml.jackson.databind.JsonNode value, String pattern) {
         if (!value.isTextual() || !value.asText().matches(pattern) || previous != null && !previous.equals(value.asText())) throw AiErrors.error("response_invalid");
@@ -610,7 +608,7 @@ public class AiTransport {
             if ("[DONE]".equals(event)) {
                 signals.requireCompatible();
                 if (!finished) throw AiErrors.diagnostic("response_incomplete", "RESPONSE", "finish_reason", "missing_finish");
-                if (!text) throw AiErrors.error("response_invalid");
+                if (!text) throw AiErrors.error("response_empty");
                 clock.responseEnded();
                 return;
             }
@@ -620,14 +618,7 @@ public class AiTransport {
             var choice = streamChoice(root, usage, maxTokens, finished, signals);
             if (choice == null) continue;
             var chunk = choice.path("delta");
-            var names = chunk.fieldNames();
-            while (names.hasNext()) {
-                String name = names.next();
-                if (!java.util.Set.of("role", "content", "reasoning_content", "reasoning", "refusal", "function_call").contains(name) && !chunk.path(name).isNull()) throw AiErrors.error("unsupported");
-            }
-            if (chunk.hasNonNull("reasoning_content") && !chunk.path("reasoning_content").isTextual()
-                    || chunk.hasNonNull("reasoning") && !chunk.path("reasoning").isTextual()) throw AiErrors.error("response_invalid");
-            if (!chunk.path("reasoning").asText("").isEmpty() || !chunk.path("reasoning_content").asText("").isEmpty()) clock.progress();
+            if (!streamText(chunk.path("reasoning")).isEmpty() || !streamText(chunk.path("reasoning_content")).isEmpty()) clock.progress();
             if (chunk.hasNonNull("content")) {
                 String content = chunk.path("content").asText();
                 if (!content.isEmpty()) {
