@@ -14,7 +14,7 @@ import {
   type FormulaMode,
   type ImportAnalysis,
   type ImportOptions,
-  type ImportedSheet,
+  type ImportedWorkbook,
   type ImportRequest,
   type ImportResponse,
   type ImportSheetInfo
@@ -26,8 +26,9 @@ const props = withDefaults(
     mode: 'create' | 'append'
     targetName: string
     existingNames: string[]
+    existingDefinedNames?: string[]
     dateSystem?: DateSystem
-    apply: (sheets: ImportedSheet[], name: string) => void | Promise<void>
+    apply: (workbook: ImportedWorkbook, name: string) => void | Promise<void>
   }>(),
   { dateSystem: DateSystem.Date1900 }
 )
@@ -107,6 +108,7 @@ const nameErrors = computed(() =>
 // 分析使用同一份名称映射，保证预检与最终写入的跨表引用一致。
 const options = computed<ImportOptions>(() => ({
   sheets: mappings.value.map(sheet => ({ id: sheet.id, name: sheet.name.trim() })),
+  existingDefinedNames: [...(props.existingDefinedNames ?? [])],
   dateSystem: props.dateSystem,
   keepFormat: keepFormat.value,
   formulaMode: formulaMode.value,
@@ -374,7 +376,7 @@ async function confirm() {
     })
     if (worker !== active || result.type !== 'converted') return
     applying.value = true
-    await props.apply(result.sheets, bookName.value.trim())
+    await props.apply(result.workbook, bookName.value.trim())
     if (worker === active) emit('update:modelValue', false)
   } catch (cause) {
     if (worker === active) {
@@ -621,7 +623,7 @@ async function confirm() {
                   :class="{ 'field-error': issue.kind === 'error' }"
                 >
                   <b>{{ issue.sheetName }}!{{ issue.address }}</b> ·
-                  {{ tr(issue.reason, { sheet: issue.referencedSheet }) }}
+                  {{ tr(issue.reason, { sheet: issue.referencedSheet, name: issue.definedName }) }}
                   <template v-if="issue.missingCache"> · {{ tr('noCache') }}</template>
                   <template v-if="issue.kind === 'fallback'"> · {{ tr('useCache') }}</template>
                   <template v-else-if="issue.kind === 'warning'">

@@ -1,11 +1,10 @@
 import { userInfo } from '@/api/user'
 import { useCache } from '@/hooks/web/useCache'
 import { useUserStoreWithOut } from '@/store/modules/user'
-import type { ImportedSheet } from './protocol'
+import type { ImportedWorkbook } from './protocol'
 
-export interface ExcelImportDraft {
+export interface ExcelImportDraft extends ImportedWorkbook {
   name: string
-  sheets: ImportedSheet[]
 }
 
 // 嵌入模式直接切换组件，工作表可以在内存中交接。
@@ -212,7 +211,11 @@ export async function takeImportDraft(id: string): Promise<ExcelImportDraft | un
         return
       }
       store.delete(id)
-      setResult({ name: record.name, sheets: record.sheets })
+      setResult({
+        name: record.name,
+        sheets: record.sheets,
+        definedNames: record.definedNames ?? []
+      })
     }
   })
   if (!owner.isCurrent()) return undefined

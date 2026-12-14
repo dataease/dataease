@@ -6747,6 +6747,7 @@ export default {
       unknownFunction: '当前计算引擎未实现公式中的函数',
       dynamicReference: '无法确定动态引用的目标',
       namedReference: '无法安全迁移名称或结构化引用',
+      definedNameConflict: '名称「{name}」在目标工作簿中已被占用',
       external: '引用外部工作簿或资源',
       array: '数组公式或动态数组',
       range: '公式引用超出支持范围',
