@@ -405,6 +405,7 @@ public final class ConversationRegression {
                     case "done-only" -> "data: [DONE]\n\n";
                     case "length" -> chunk("partial", "length") + "data: [DONE]\n\n";
                     case "signals" -> signalReply.get() + "data: [DONE]\n\n";
+                    case "signal-eof", "signal-idle", "signal-mixed" -> signalReply.get();
                     case "filter" -> chunk("partial", "content_filter") + "data: [DONE]\n\n";
                     case "unknown-finish" -> chunk("partial", "unknown") + "data: [DONE]\n\n";
                     case "trailing" -> chunk("partial", "stop").replace("}]}\n", "}]} {}\n") + "data: [DONE]\n\n";
@@ -425,7 +426,21 @@ public final class ConversationRegression {
                     byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
                     if ("framed".equals(kind)) for (byte value : bytes) { exchange.getResponseBody().write(value); exchange.getResponseBody().flush(); }
                     else exchange.getResponseBody().write(bytes);
-                } finally { exchange.close(); }
+                    if ("signal-mixed".equals(kind)) {
+                        exchange.getResponseBody().flush();
+                        Thread.sleep(300);
+                        exchange.getResponseBody().write(frame(Map.of("function_call", Map.of("name", "controlled_write")),
+                                "function_call").getBytes(StandardCharsets.UTF_8));
+                    }
+                    if ("signal-idle".equals(kind)) {
+                        for (int i = 0; i < 6; i++) {
+                            exchange.getResponseBody().write(": keepalive\n\n".getBytes(StandardCharsets.UTF_8));
+                            exchange.getResponseBody().flush();
+                            Thread.sleep(1000);
+                        }
+                    }
+                } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+                finally { exchange.close(); }
                 return;
             }
             if (body.path("stream").asBoolean()) {
@@ -707,6 +722,27 @@ public final class ConversationRegression {
             var idlePolicy = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(configMvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
             idlePolicy.put("expectedVersion", idlePolicy.path("rowVersion").asLong()).put("modelIdleTimeoutSeconds", 5).put("maxModelRequests", 2);
             configMvc.perform(post("/ai/settings").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(idlePolicy)));
+            for (String end : List.of("signal-mixed", "signal-eof", "signal-idle")) {
+                protocol.set(end);
+                for (String code : "signal-mixed".equals(end) ? List.of("mixed_tool_protocols") : List.of("legacy_function_call", "tool_unavailable")) {
+                    unknownTool.set("legacy_function_call".equals(code));
+                    signalReply.set(unknownTool.get() ? part(Map.of("function_call", Map.of("name", "controlled_write")))
+                            : part(Map.of("tool_calls", List.of(Map.of("index", 0, "id", "one", "type", "function",
+                                    "function", Map.of("name", "controlled_write", "arguments", "{}"))))));
+                    sent.clear();
+                    var session = open(mvc, json, end);
+                    try {
+                        var page = ToolConversationRegression.terminal(mvc, ToolConversationRegression.start(mvc, session, "Check protocol"));
+                        var events = page.path("events");
+                        if (!code.equals(events.path(events.size() - 1).path("error").asText())
+                                || sent.size() != 1 || uncertainWrites.get() != 0 || page.at("/recovery/technicalRetries").asInt(-1) != 0)
+                            throw new AssertionError("An incompatible call before " + end + " must remain " + code + ": " + page);
+                    } finally {
+                        mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+                    }
+                }
+            }
+            unknownTool.set(false);
             protocol.set("normal");
             for (boolean beforeContent : List.of(true, false)) {
                 sent.clear(); beforeFirst.set(beforeContent);

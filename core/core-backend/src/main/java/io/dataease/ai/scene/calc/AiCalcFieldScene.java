@@ -269,6 +269,14 @@ public class AiCalcFieldScene implements AiConversationScene {
         } catch (java.io.IOException invalid) { throw AiErrors.error("tool_result_invalid"); }
     }
 
+    @Override public String invalidToolResultCode(String name, String result) {
+        if (!REVALIDATE.equals(name)) return AiConversationScene.super.invalidToolResultCode(name, result);
+        try {
+            String code = CalcFieldCanvas.JSON.readTree(result).path("code").asText();
+            return "formula_execution_failed".equals(code) ? "formula_execution_failed" : "invalid_formula";
+        } catch (java.io.IOException malformed) { throw AiErrors.error("tool_result_invalid"); }
+    }
+
     @Override public boolean retainToolFailure(String name, String result) {
         if (!PROPOSE.equals(name)) return false;
         try {

@@ -56,6 +56,8 @@ const failureSteps: Partial<Record<string, AnswerFailure['step']>> = {
   legacy_function_call: 'model_step',
   mixed_tool_protocols: 'model_step',
   table_outside_task: 'validation_step',
+  invalid_formula: 'validation_step',
+  formula_execution_failed: 'validation_step',
   sql_validation_failed: 'sql_validation_step',
   sql_read_query_required: 'sql_validation_step',
   sql_references_unverified: 'sql_validation_step',
@@ -78,6 +80,8 @@ export function conversationFailureReason(code?: string) {
     case 'forbidden':
     case 'samples_denied':
     case 'scope_changed':
+    case 'invalid_formula':
+    case 'formula_execution_failed':
     case 'input_limit':
     case 'output_limit':
     case 'timeout':

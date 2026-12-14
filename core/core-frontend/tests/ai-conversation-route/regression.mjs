@@ -648,6 +648,34 @@ test('a lost acknowledgement is recovered by HTTP with the same key and no autho
   }
 })
 
+test('an explicit admission refusal settles the submission without a second request', async () => {
+  for (const code of [
+    'key_unavailable',
+    'configuration_unavailable',
+    'policy_blocked',
+    'input_limit'
+  ]) {
+    const failure = new errors.DataEaseError({
+      status: 500,
+      data: { code: 500, messageKey: 'i18n_ai_' + code },
+      headers: {}
+    })
+    const { submit, api, bodies } = page('https://example.invalid/', false, undefined, () => {
+      throw failure
+    })
+    await assert.rejects(
+      submit(
+        { subscription: 'bound' },
+        key => api.startConversationExecution('s', 'v', 'question', 'same', undefined, key),
+        () => true,
+        () => assert.fail('Admission already refused')
+      ),
+      error => error === failure
+    )
+    assert.equal(bodies.length, 1)
+  }
+})
+
 test('a lookup that overtakes admission survives a temporary permission conflict and returns the original retry', async () => {
   const { submit, api, bodies } = page('https://example.invalid/', false, undefined, () => {
     const refusal = [[502], [409, 'i18n_ai_editor_disconnected'], [409, 'i18n_error_conflict']][
@@ -1362,7 +1390,7 @@ test('the editor keeps response details private and separates unknown failures f
         'tool_datasource_required'
       ],
       tool_result_step: ['tool_result_invalid', 'tool_result_limit'],
-      validation_step: ['table_outside_task'],
+      validation_step: ['table_outside_task', 'invalid_formula', 'formula_execution_failed'],
       sql_validation_step: [
         'sql_read_query_required',
         'sql_references_unverified',
@@ -1381,6 +1409,9 @@ test('the editor keeps response details private and separates unknown failures f
         reasons.add(issue.reason)
       }
       assert.equal(reasons.size, codes.length)
+    }
+    for (const error of ['invalid_formula', 'formula_execution_failed']) {
+      assert.equal(terminalFailure({ error }, 'TOOL').reason, messages.ai_conversation[error])
     }
     for (const stage of ['TOOL_VALIDATION', 'AUTHORIZATION', 'TOOL_RESULT']) {
       assert.ok(useAuditLabels().stageLabel(stage))
@@ -1432,6 +1463,9 @@ test('the editor keeps response details private and separates unknown failures f
     assert.equal(service.aiFailureKey(null), 'test_failed')
     assert.equal(service.aiFailureKey('unsupported'), 'test_failed')
     assert.equal(service.aiFailureKey('upstream_failed'), 'test_failed')
+    assert.equal(service.aiFailureKey('unsupported', 'modelTest'), 'failure_unsupported')
+    assert.equal(service.aiFailureKey(null, 'modelTest'), 'test_failed')
+    assert.equal(service.aiFailureKey('upstream_failed', 'modelTest'), 'test_failed')
     assert.ok(messages.ai_service.failure_unsupported)
     for (const key of ['field_path', 'expected_type', 'actual_type', 'diagnostic_reason'])
       assert.ok(messages.ai_records[key])

@@ -1302,7 +1302,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             var call = calls.get(i);
             // Unexecuted corrections and deferrals can reuse an ID. An actual execution owns it for this attempt.
             if (run.toolIds.contains(call.id()))
-                throw AiErrors.diagnostic("duplicate_tool_call", "TOOL_VALIDATION", "delta.tool_calls[].id", "duplicate");
+                throw AiToolProtocol.duplicateCallId();
             var definition = definitions.get(i);
             AiToolProtocol.Arguments parsed;
             try { parsed = AiToolProtocol.parseArguments(definition, call); }
@@ -1327,13 +1327,13 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (feedback == null && !run.retainedFailures.containsKey(canonical)) {
                 if (formulaBatch) {
                     if (run.toolRequests.contains(canonical))
-                        throw AiErrors.diagnostic("duplicate_tool_call", "TOOL_VALIDATION", "delta.tool_calls", "repeated_request");
+                        throw AiToolProtocol.repeatedRequest();
                 } else {
                     boolean newRequest = run.toolRequests.add(canonical);
                     // Repeating these searches reports the current match count without paging.
                     if (!newRequest && !("dataset-sql".equals(scene.code())
                             && Set.of("search_registered_tables", "search_physical_tables").contains(call.name())))
-                        throw AiErrors.diagnostic("duplicate_tool_call", "TOOL_VALIDATION", "delta.tool_calls", "repeated_request");
+                        throw AiToolProtocol.repeatedRequest();
                     run.toolIds.add(call.id());
                 }
             }
