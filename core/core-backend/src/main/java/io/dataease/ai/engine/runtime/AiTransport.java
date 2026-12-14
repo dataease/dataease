@@ -401,9 +401,11 @@ public class AiTransport {
                     var calls = new ArrayList<AiToolProtocol.Call>(pending.size());
                     var ids = new HashSet<String>();
                     for (var entry : pending.entrySet()) {
+                        if (entry.getKey() != calls.size())
+                            throw AiErrors.diagnostic("tool_order_invalid", "TOOL_VALIDATION", "delta.tool_calls[].index", "gap");
                         var call = entry.getValue().complete();
-                        if (entry.getKey() != calls.size()) throw AiErrors.error("response_invalid");
-                        if (!ids.add(call.id())) throw AiErrors.error("duplicate_tool_call");
+                        if (!ids.add(call.id()))
+                            throw AiErrors.diagnostic("duplicate_tool_call", "TOOL_VALIDATION", "delta.tool_calls[].id", "duplicate");
                         calls.add(call);
                     }
                     clock.responseEnded();
@@ -436,12 +438,15 @@ public class AiTransport {
                 var frameIndices = new HashSet<Integer>();
                 for (var call : calls) {
                     var index = call.path("index");
-                    if (!index.isInt() || index.intValue() < 0) throw AiErrors.error("unsupported");
-                    if (index.intValue() >= budget.maxCallsPerReply()) {
-                        if (pending.size() >= budget.maxCallsPerReply()) throw AiErrors.error("tool_batch_limit");
-                        throw AiErrors.error("unsupported");
+                    if (!index.isIntegralNumber())
+                        throw AiErrors.diagnostic("tool_call_invalid", "TOOL_VALIDATION", "delta.tool_calls[].index", "integer", index);
+                    if (!index.isInt() || index.intValue() < 0 || index.intValue() >= budget.maxCallsPerReply()) {
+                        if (index.bigIntegerValue().signum() >= 0 && pending.size() >= budget.maxCallsPerReply())
+                            throw AiErrors.error("tool_batch_limit");
+                        throw AiErrors.diagnostic("tool_call_invalid", "TOOL_VALIDATION", "delta.tool_calls[].index", "out_of_range");
                     }
-                    if (!frameIndices.add(index.intValue())) throw AiErrors.error("response_invalid");
+                    if (!frameIndices.add(index.intValue()))
+                        throw AiErrors.diagnostic("tool_order_invalid", "TOOL_VALIDATION", "delta.tool_calls[].index", "duplicate");
                     var partial = pending.computeIfAbsent(index.intValue(), ignored -> new StreamedCall());
                     int added = partial.append(call, budget);
                     if (added > 0) clock.progress();
@@ -475,6 +480,9 @@ public class AiTransport {
             var calls = delta.path("tool_calls");
             if (delta.hasNonNull("tool_calls") && !calls.isArray())
                 throw AiErrors.diagnostic("tool_call_invalid", "TOOL_VALIDATION", "delta.tool_calls", "array", calls);
+            for (var call : calls) {
+                if (!call.isObject()) throw AiErrors.diagnostic("tool_call_invalid", "TOOL_VALIDATION", "delta.tool_calls[]", "object", call);
+            }
             modern |= calls.isArray() && !calls.isEmpty();
             if (legacy && modern) throw AiErrors.error("mixed_tool_protocols");
             if (choice.hasNonNull("finish_reason")) requireCompatible();
@@ -494,46 +502,58 @@ public class AiTransport {
 
         void requireCompatible() {
             if (legacy) throw AiErrors.error("legacy_function_call");
-            if (!toolsAllowed && modern) throw AiErrors.error("unsupported");
+            if (!toolsAllowed && modern)
+                throw AiErrors.diagnostic("tool_unavailable", "TOOL_VALIDATION", "delta.tool_calls", "no_tools");
         }
     }
     /** Each index has independent fragments even when several calls share the same response frame. */
     private static final class StreamedCall {
         private final StringBuilder arguments = new StringBuilder();
+        private static final String FIELD = "delta.tool_calls[].";
         private String id, type, name;
+        private boolean hasFunction;
 
         int append(JsonNode call, AiToolProtocol.Budget budget) {
             if (call.hasNonNull("id")) {
-                id = stable(id, call.path("id"), "[A-Za-z0-9_-]{1,128}");
+                id = stable(id, FIELD + "id", call.path("id"), "[A-Za-z0-9_-]{1,128}");
                 budget.generated(id.length());
             }
             if (call.hasNonNull("type")) {
-                type = stable(type, call.path("type"), "function");
+                type = stable(type, FIELD + "type", call.path("type"), "function");
                 budget.generated(type.length());
             }
             if (!call.hasNonNull("function")) return 0;
             var fn = call.path("function");
-            if (!fn.isObject()) throw AiErrors.error("response_invalid");
+            if (!fn.isObject()) throw AiErrors.diagnostic("tool_call_invalid", "TOOL_VALIDATION", FIELD + "function", "object", fn);
+            hasFunction = true;
             if (fn.hasNonNull("name")) {
-                name = stable(name, fn.path("name"), "[A-Za-z0-9_-]{1,64}");
+                name = stable(name, FIELD + "function.name", fn.path("name"), "[A-Za-z0-9_-]{1,64}");
                 budget.generated(name.length());
             }
             if (!fn.hasNonNull("arguments")) return 0;
             var part = fn.path("arguments");
-            if (!part.isTextual() || arguments.length() + part.textValue().length() > AiToolProtocol.MAX_ARGUMENTS)
-                throw AiErrors.error("response_invalid");
+            if (!part.isTextual())
+                throw AiErrors.diagnostic("tool_arguments_incomplete", "TOOL_VALIDATION", FIELD + "function.arguments", "string", part);
+            if (arguments.length() + part.textValue().length() > AiToolProtocol.MAX_ARGUMENTS)
+                throw AiErrors.diagnostic("tool_arguments_incomplete", "TOOL_VALIDATION", FIELD + "function.arguments", "length_limit");
             arguments.append(part.textValue());
             budget.generated(part.textValue().length());
             return part.textValue().length();
         }
 
         AiToolProtocol.Call complete() {
-            if (id == null || name == null || !"function".equals(type) || arguments.isEmpty()) throw AiErrors.error("response_invalid");
+            if (id == null) throw AiErrors.diagnostic("tool_call_invalid", "TOOL_VALIDATION", FIELD + "id", "missing");
+            if (type == null) throw AiErrors.diagnostic("tool_call_invalid", "TOOL_VALIDATION", FIELD + "type", "missing");
+            if (!hasFunction) throw AiErrors.diagnostic("tool_call_invalid", "TOOL_VALIDATION", FIELD + "function", "missing");
+            if (name == null) throw AiErrors.diagnostic("tool_call_invalid", "TOOL_VALIDATION", FIELD + "function.name", "missing");
+            if (arguments.isEmpty()) throw AiErrors.diagnostic("tool_arguments_incomplete", "TOOL_VALIDATION", FIELD + "function.arguments", "missing");
             return new AiToolProtocol.Call(id, name, arguments.toString());
         }
     }
-    private static String stable(String previous, com.fasterxml.jackson.databind.JsonNode value, String pattern) {
-        if (!value.isTextual() || !value.asText().matches(pattern) || previous != null && !previous.equals(value.asText())) throw AiErrors.error("response_invalid");
+    private static String stable(String previous, String field, JsonNode value, String pattern) {
+        if (!value.isTextual()) throw AiErrors.diagnostic("tool_call_invalid", "TOOL_VALIDATION", field, "string", value);
+        if (!value.textValue().matches(pattern)) throw AiErrors.diagnostic("tool_call_invalid", "TOOL_VALIDATION", field, "invalid");
+        if (previous != null && !previous.equals(value.textValue())) throw AiErrors.diagnostic("tool_call_invalid", "TOOL_VALIDATION", field, "conflict");
         return value.asText();
     }
     public Stream stream() { return new Stream(false); }

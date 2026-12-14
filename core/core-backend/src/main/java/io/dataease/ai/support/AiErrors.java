@@ -102,7 +102,9 @@ public final class AiErrors {
             case "response_empty", "response_invalid", "model_refusal", "content_filter",
                     "legacy_function_call", "mixed_tool_protocols" -> "RESPONSE";
             case "sql_read_query_required", "sql_references_unverified", "sql_unsupported_shape", "sql_validation_failed" -> "VALIDATE";
-            case "tool_result_limit", "table_outside_task", "outcome_unknown" -> "TOOL";
+            case "tool_result_limit", "tool_result_invalid" -> "TOOL_RESULT";
+            case "table_outside_task" -> "VALIDATE";
+            case "tool_datasource_required", "tool_configuration_invalid", "outcome_unknown" -> "TOOL";
             case "tool_batch_limit", "duplicate_tool_call" -> "TOOL_VALIDATION";
             case null, default -> step;
         };

@@ -1296,16 +1296,19 @@ public class AiConversationManage implements AiToolConversationFeature {
     private List<PreparedCall> prepareCalls(Run run, AiRuntimeManage.ToolStreaming stream, AiConversationScene scene,
                                              List<AiToolProtocol.Call> calls, boolean formulaBatch) {
         var prepared = new ArrayList<PreparedCall>(calls.size());
-        for (var call : calls) {
+        // Reject an undeclared operation before reserving correction rounds for any other item in this batch.
+        var definitions = calls.stream().map(call -> AiToolProtocol.declared(run.task.input.tools(), call)).toList();
+        for (int i = 0; i < calls.size(); i++) {
+            var call = calls.get(i);
             // Unexecuted corrections and deferrals can reuse an ID. An actual execution owns it for this attempt.
-            if (run.toolIds.contains(call.id())) throw AiErrors.error("duplicate_tool_call");
-            var definition = run.task.input.tools().stream().filter(tool -> tool.name().equals(call.name()))
-                    .findFirst().orElseThrow(() -> AiErrors.error("unsupported"));
+            if (run.toolIds.contains(call.id()))
+                throw AiErrors.diagnostic("duplicate_tool_call", "TOOL_VALIDATION", "delta.tool_calls[].id", "duplicate");
+            var definition = definitions.get(i);
             AiToolProtocol.Arguments parsed;
             try { parsed = AiToolProtocol.parseArguments(definition, call); }
             catch (AiErrors.Failure malformed) {
-                if (formulaBatch || !"invalid".equals(malformed.safeCode())) throw malformed;
-                String feedback = AiToolProtocol.correction(call, stream.recovery(), run.invalidRequests);
+                if (formulaBatch || !"tool_arguments_invalid".equals(malformed.safeCode())) throw malformed;
+                String feedback = AiToolProtocol.correction(call, stream.recovery(), run.invalidRequests, malformed);
                 prepared.add(new PreparedCall(call, definition, Map.of(), null, feedback, false));
                 continue;
             }
@@ -1314,7 +1317,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             String canonical = call.name() + ":" + new TreeMap<>(arguments);
             String feedback = null;
             if (formulaBatch && (definition.retrySafety() != AiToolProtocol.RetrySafety.READ_ONLY || scene.proposedContent(call.name(), arguments) == null))
-                throw AiErrors.error("unsupported");
+                throw AiErrors.diagnostic("tool_combination_invalid", "TOOL_VALIDATION", "delta.tool_calls", "invalid_alternatives");
             if (!formulaBatch && calls.size() > 1 && (definition.retrySafety() != AiToolProtocol.RetrySafety.READ_ONLY
                     || scene.proposedContent(call.name(), arguments) != null)) {
                 // A proposal submitted alongside a read cannot have incorporated that read's result.
@@ -1323,13 +1326,14 @@ public class AiConversationManage implements AiToolConversationFeature {
             }
             if (feedback == null && !run.retainedFailures.containsKey(canonical)) {
                 if (formulaBatch) {
-                    if (run.toolRequests.contains(canonical)) throw AiErrors.error("duplicate_tool_call");
+                    if (run.toolRequests.contains(canonical))
+                        throw AiErrors.diagnostic("duplicate_tool_call", "TOOL_VALIDATION", "delta.tool_calls", "repeated_request");
                 } else {
                     boolean newRequest = run.toolRequests.add(canonical);
                     // Repeating these searches reports the current match count without paging.
                     if (!newRequest && !("dataset-sql".equals(scene.code())
                             && Set.of("search_registered_tables", "search_physical_tables").contains(call.name())))
-                        throw AiErrors.error("duplicate_tool_call");
+                        throw AiErrors.diagnostic("duplicate_tool_call", "TOOL_VALIDATION", "delta.tool_calls", "repeated_request");
                     run.toolIds.add(call.id());
                 }
             }
@@ -1389,6 +1393,10 @@ public class AiConversationManage implements AiToolConversationFeature {
             result = stream.recovery().execute("TOOL", stream.deadline(), () -> progress(run),
                     () -> definition.retrySafety() == AiToolProtocol.RetrySafety.UNKNOWN, () -> stream.recovery().tool(call.id(), call.name(), arguments, execute));
             progress(run);
+            if (result == null) throw AiErrors.error("tool_result_invalid");
+            modelResult = scene.modelToolResult(call.name(), result);
+            // A proposal must fit the result budget before it becomes an applicable suggestion.
+            stream.result(modelResult);
             if (scene.editorConversation() && scene.proposedContent(call.name(), arguments) != null) {
                 synchronized (run.state) {
                     progress(run);
@@ -1404,8 +1412,6 @@ public class AiConversationManage implements AiToolConversationFeature {
                     }
                 }
             }
-            modelResult = scene.modelToolResult(call.name(), result);
-            stream.result(modelResult);
             retained = scene.retainToolFailure(call.name(), result);
             // Alternatives already belong to this reply. Testing another one needs no model correction round.
             invalid = !formulaBatch && AiToolProtocol.invalidResult(result);
@@ -1414,9 +1420,21 @@ public class AiConversationManage implements AiToolConversationFeature {
                 finish = true;
             }
         } catch (RuntimeException failure) {
+            // Recovery and the audited tool steps retain the original cause. These errors concern a tool dependency.
+            if (result == null && definition.retrySafety() == AiToolProtocol.RetrySafety.UNKNOWN)
+                failure = AiErrors.error("outcome_unknown");
+            else if (failure instanceof AiErrors.Failure known) {
+                failure = switch (known.safeCode()) {
+                    case "connection_failed", "dns_failed", "tls_failed", "timeout", "model_idle_timeout",
+                            "provider_rate_limit", "provider_unavailable", "provider_rejected", "provider_authentication" ->
+                            AiErrors.diagnostic("tool_execution_failed", "TOOL", null, known.safeCode());
+                    default -> failure;
+                };
+            }
+            if (failure instanceof AiErrors.Failure known && Set.of("tool_result_limit", "tool_result_invalid").contains(known.safeCode()))
+                result = null;
             if (!recorded && (!(failure instanceof AiErrors.Failure known) || !Set.of("forbidden", "scope_changed", "conflict").contains(known.safeCode())))
                 toolEvent(run, call, "FAILED", arguments, result, failure instanceof AiErrors.Failure reason ? reason.safeCode() : "upstream_failed");
-            if (result == null && definition.retrySafety() == AiToolProtocol.RetrySafety.UNKNOWN) throw AiErrors.error("outcome_unknown");
             throw failure;
         }
         synchronized (run.state) {
@@ -1437,7 +1455,8 @@ public class AiConversationManage implements AiToolConversationFeature {
             if ("step_limit".equals(error) && run.stream instanceof AiRuntimeManage.ToolStreaming
                     && !scene(run.state.view.scene()).editorConversation())
                 complete(run, AnswerSource.REQUEST_LIMIT, "");
-            else if (Set.of("forbidden", "scope_changed").contains(error)) invalidate(run.state);
+            else if (Set.of("forbidden", "scope_changed").contains(error))
+                invalidate(run.state, true, "SESSION_INVALIDATED", error);
             else terminate(run, "FAILED", error, null, failure);
         }
     }
@@ -1520,8 +1539,9 @@ public class AiConversationManage implements AiToolConversationFeature {
         }
         run.resultTools.clear(); run.tools = null; run.question = null; run.transcript = new ArrayList<>(); run.toolIds.clear(); run.toolRequests.clear(); run.retainedFailures.clear();
         try {
-            var details = "FAILED".equals(status) ? AiErrors.diagnostics(error, cause, run.stream.recovery().progress().stepKind()) : null;
-            run.stream.finishAudit(status, cancellationReason, "FAILED".equals(status) ? error : null, details);
+            boolean diagnosed = "FAILED".equals(status) || "SESSION_INVALIDATED".equals(cancellationReason) && cause != null;
+            var details = diagnosed ? AiErrors.diagnostics(error, cause, run.stream.recovery().progress().stepKind()) : null;
+            run.stream.finishAudit(status, cancellationReason, diagnosed ? error : null, details);
         }
         finally { run.stream.close(); }
     }
@@ -1532,12 +1552,22 @@ public class AiConversationManage implements AiToolConversationFeature {
         invalidate(state, revoked, "SESSION_INVALIDATED");
     }
     private void invalidate(State state, boolean revoked, String cancellationReason) {
+        invalidate(state, revoked, cancellationReason, null);
+    }
+    private void invalidate(State state, boolean revoked, String cancellationReason, String permissionError) {
         synchronized (state) {
             if (state.closed) return;
             state.endedOffline = !revoked && state.editor != null && state.expired();
             if (state.editor != null) offlineExpiry.put(state.view.sessionId(), state.endedOffline);
             state.closed = true;
-            if (state.active != null) terminate(state.active, "CANCELLED", "scope_changed", cancellationReason);
+            if (state.active != null) {
+                var run = state.active;
+                // Keep cancellation and session invalidation intact. Only record a confirmed check after actual dispatch.
+                if (permissionError != null && run.task.toolConversation && run.stream.recovery().usage().modelRequests() > 0)
+                    terminate(run, "CANCELLED", permissionError, cancellationReason,
+                            AiErrors.diagnostic(permissionError, "AUTHORIZATION", null, "permission_recheck"));
+                else terminate(run, "CANCELLED", "scope_changed", cancellationReason);
+            }
             synchronized (operations) {
                 for (OperationKey key : state.operations) {
                     var binding = lookup(key);
@@ -1636,7 +1666,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                     throw failure;
                 }
                 // A resource check that finishes after the deadline still takes precedence over expiry.
-                invalidate(state, true);
+                String code = AiErrors.code(failure);
+                invalidate(state, true, "SESSION_INVALIDATED", Set.of("forbidden", "scope_changed").contains(code) ? code : null);
                 throw failure instanceof AiErrors.Failure ? failure : AiErrors.error("forbidden");
             }
         }

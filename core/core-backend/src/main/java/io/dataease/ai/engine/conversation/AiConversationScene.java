@@ -102,7 +102,9 @@ public interface AiConversationScene {
         return new AiConversationDtos.Result("EXPLANATION", text, null, context.resourceId(), context.resourceName(), context.revision(), editorId, draftVersion);
     }
     /** Parameters were strictly validated; context is always the server-owned scope. */
-    default String execute(Context context, String name, Map<String, String> arguments) { throw AiErrors.error("unsupported"); }
+    default String execute(Context context, String name, Map<String, String> arguments) {
+        throw AiErrors.diagnostic("tool_configuration_invalid", "TOOL", null, "not_implemented");
+    }
     default String execute(Context context, String name, Map<String, String> arguments, Runnable active, long deadline) {
         active.run();
         return execute(context, name, arguments);

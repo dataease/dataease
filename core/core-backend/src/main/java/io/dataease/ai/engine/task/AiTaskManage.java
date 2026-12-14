@@ -1049,19 +1049,21 @@ public class AiTaskManage implements AiToolConversationFeature {
             }
             if (step.calls().size() != 1) throw AiErrors.error("tool_batch_limit");
             var call = step.calls().get(0); var scene = scene(run.work.input().scene());
-            if (run.ids.contains(call.id())) throw AiErrors.error("duplicate_tool_call");
-            var definition = scene.tools(run.work.context()).stream().filter(tool -> tool.name().equals(call.name())).findFirst().orElseThrow(() -> AiErrors.error("unsupported"));
+            if (run.ids.contains(call.id()))
+                throw AiErrors.diagnostic("duplicate_tool_call", "TOOL_VALIDATION", "delta.tool_calls[].id", "duplicate");
+            var definition = AiToolProtocol.declared(scene.tools(run.work.context()), call);
             Map<String, String> arguments;
             try { arguments = AiToolProtocol.arguments(definition, call); }
             catch (AiErrors.Failure malformed) {
-                if (!"invalid".equals(malformed.safeCode())) throw malformed;
-                String feedback = AiToolProtocol.correction(call, stream.recovery(), run.invalidRequests); stream.result(feedback);
+                if (!"tool_arguments_invalid".equals(malformed.safeCode())) throw malformed;
+                String feedback = AiToolProtocol.correction(call, stream.recovery(), run.invalidRequests, malformed); stream.result(feedback);
                 run.transcript.add(AiToolProtocol.Message.assistant(step)); run.transcript.add(AiToolProtocol.Message.result(call, feedback));
                 run.stage = "MODEL";
                 stream.send(new AiToolProtocol.Input(run.transcript, scene.tools(run.work.context())), () -> progress(run), value -> append(run, value), next -> step(run, next), failure -> fail(run, failure));
                 return;
             }
-            if (!run.requests.add(call.name() + ":" + new TreeMap<>(arguments))) throw AiErrors.error("duplicate_tool_call");
+            if (!run.requests.add(call.name() + ":" + new TreeMap<>(arguments)))
+                throw AiErrors.diagnostic("duplicate_tool_call", "TOOL_VALIDATION", "delta.tool_calls", "repeated_request");
             run.ids.add(call.id());
             java.util.function.Supplier<String> execute = () -> authorized(run.work.owner(), () -> {
                 check(run); stream.verifyStep();
@@ -1107,6 +1109,11 @@ public class AiTaskManage implements AiToolConversationFeature {
     private static TaskDiagnostics diagnostics(Run run, Throwable failure) {
         var known = failure instanceof AiErrors.Failure error ? error : null;
         var items = run.failedItems;
+        if (known != null && items.isEmpty() && !run.hasBatchProgress) {
+            var details = AiErrors.diagnostics(known.safeCode(), known, run.stage);
+            if ("TOOL_VALIDATION".equals(details.stage()) || "TOOL_RESULT".equals(details.stage())
+                    || "TOOL".equals(details.stage()) && details.reason() != null) return details;
+        }
         // Persisting the failed item's summary is a separate write from the operation that failed.
         String stage = failure != null && failure == run.lastItemFailure && !items.isEmpty()
                 ? items.getLast().stage() : run.stage;
