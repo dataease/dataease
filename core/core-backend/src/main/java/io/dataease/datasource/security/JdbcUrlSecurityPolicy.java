@@ -46,7 +46,6 @@ public final class JdbcUrlSecurityPolicy {
             "java.naming.provider.url",
             "java.naming.factory.object",
             "java.naming.factory.state",
-            "autodeserialize",
             "queryinterceptors",
             "socketfactoryclass",
             "socketfactoryconstructorarg",
@@ -149,9 +148,11 @@ public final class JdbcUrlSecurityPolicy {
                 DEException.throwException("Illegal parameter: " + fragment);
             }
         }
-        // allowLoadLocalInfile 允许显式关闭，但禁止开启或赋其他值
+        // allowLoadLocalInfile / autoDeserialize 允许显式关闭，但禁止开启或赋其他值
         validateAllowLoadLocalInfile(normalizedUrl);
         validateAllowLoadLocalInfile(normalizedExtraParams);
+        validateAutoDeserialize(normalizedUrl);
+        validateAutoDeserialize(normalizedExtraParams);
         return jdbcUrl;
     }
 
@@ -275,11 +276,23 @@ public final class JdbcUrlSecurityPolicy {
     }
 
     private static void validateAllowLoadLocalInfile(String value) {
+        // MariaDB Connector/J 只识别 allowLocalInfile；旧拼写 allowLoadLocalInfile 保留校验作为纵深防御。
+        validateDisabledOnly(value, List.of("allowlocalinfile", "allowloadlocalinfile"));
+    }
+
+    /**
+     * MySQL Connector/J 的 autoDeserialize 只影响结果集对象的反序列化，开启后会带来反序列化风险。
+     * 与 allowLoadLocalInfile 一致：只允许显式关闭，拒绝开启、缺省或未取值的写法。
+     */
+    private static void validateAutoDeserialize(String value) {
+        validateDisabledOnly(value, List.of("autodeserialize"));
+    }
+
+    private static void validateDisabledOnly(String value, List<String> keys) {
         if (StringUtils.isEmpty(value)) {
             return;
         }
-        // MariaDB Connector/J 只识别 allowLocalInfile；旧拼写 allowLoadLocalInfile 保留校验作为纵深防御。
-        for (String key : List.of("allowlocalinfile", "allowloadlocalinfile")) {
+        for (String key : keys) {
             int idx = 0;
             while (true) {
                 int start = indexOfIgnoreCase(value, key, idx);

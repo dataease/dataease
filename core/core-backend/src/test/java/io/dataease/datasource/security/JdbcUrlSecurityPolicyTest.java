@@ -166,6 +166,33 @@ public class JdbcUrlSecurityPolicyTest {
     }
 
     @Test
+    public void validateAllowsExplicitlyDisabledAutoDeserialize() {
+        String jdbcUrl = "jdbc:mysql://127.0.0.1:3306/demo?allowLoadLocalInfile=false&autoDeserialize=false";
+
+        assertEquals(jdbcUrl, JdbcUrlSecurityPolicy.validate("mysql", "org.mariadb.jdbc.Driver", jdbcUrl, ""));
+        assertEquals("jdbc:mysql://127.0.0.1:3306/demo?AUTODESERIALIZE=FALSE",
+                JdbcUrlSecurityPolicy.validate("mysql", "org.mariadb.jdbc.Driver",
+                        "jdbc:mysql://127.0.0.1:3306/demo?AUTODESERIALIZE=FALSE", ""));
+        assertEquals("jdbc:mysql://127.0.0.1:3306/demo",
+                JdbcUrlSecurityPolicy.validate("mysql", "org.mariadb.jdbc.Driver",
+                        "jdbc:mysql://127.0.0.1:3306/demo", "autoDeserialize=false"));
+    }
+
+    @Test
+    public void validateRejectsEnabledOrAmbiguousAutoDeserialize() {
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validate("mysql", "org.mariadb.jdbc.Driver",
+                "jdbc:mysql://127.0.0.1:3306/demo?autoDeserialize=true", ""));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validate("mysql", "org.mariadb.jdbc.Driver",
+                "jdbc:mysql://127.0.0.1:3306/demo?autoDeserialize", ""));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validate("mysql", "org.mariadb.jdbc.Driver",
+                "jdbc:mysql://127.0.0.1:3306/demo", "autoDeserialize=true"));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validate("mysql", "org.mariadb.jdbc.Driver",
+                "jdbc:mysql://127.0.0.1:3306/demo?autoDeserialize=false&autoDeserialize=true", ""));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validate("mysql", "org.mariadb.jdbc.Driver",
+                "jdbc:mysql://127.0.0.1:3306/demo?autoDeserialize=FALSE%26autoDeserialize%3Dtrue", ""));
+    }
+
+    @Test
     public void validateAllowsConfigurepathInParameterValue() {
         assertEquals("jdbc:kingbase8://127.0.0.1:1/db?currentSchema=configurepath_demo",
                 JdbcUrlSecurityPolicy.validate("kingbase", "com.kingbase8.Driver",
