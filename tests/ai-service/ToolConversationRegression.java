@@ -145,6 +145,41 @@ public final class ToolConversationRegression {
                 .andReturn().getResponse().getContentAsByteArray());
     }
 
+    private record FailedRun(JsonNode page, JsonNode diagnostics) {}
+
+    private static FailedRun failedRun(MockMvc mvc, String run, String code, String stage) throws Exception {
+        var page = terminal(mvc, run);
+        var events = page.path("events");
+        var last = events.path(events.size() - 1);
+        var summary = audit(mvc, run, "summary");
+        var diagnosis = summary.path("taskDiagnostics");
+        if (!"FAILED".equals(page.path("status").asText()) || !code.equals(last.path("error").asText())
+                || !code.equals(summary.path("failureCode").asText()) || !stage.equals(diagnosis.path("stage").asText()))
+            throw new AssertionError("Expected " + stage + "/" + code + " in the final event and audit, got "
+                    + last + " and " + summary.path("failureCode") + " " + diagnosis);
+        return new FailedRun(page, diagnosis);
+    }
+
+    private static void verifyEventLimit(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> sent, List<String> reads) throws Exception {
+        for (String kind : List.of("TOOL", "TEXT")) {
+            mode.set("event-limit-" + kind);
+            sent.clear();
+            reads.clear();
+            var session = open(mvc);
+            try {
+                var run = start(mvc, session, "List tables");
+                var failure = failedRun(mvc, run, "response_limit", "RESPONSE");
+                var events = failure.page().path("events");
+                if (!"event_count".equals(failure.diagnostics().path("reason").asText())
+                        || !kind.equals(events.at("/19999/type").asText()) || !reads.equals(List.of("tables"))
+                        || sent.size() != ("TOOL".equals(kind) ? 1 : 2))
+                    throw new AssertionError("Expected the " + kind + " event limit, got " + failure.diagnostics());
+            } finally {
+                mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            }
+        }
+    }
+
     private static void verifyToolDiagnosis(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> sent, List<String> reads) throws Exception {
         sent.clear();
         reads.clear();
@@ -152,24 +187,20 @@ public final class ToolConversationRegression {
         var session = open(mvc);
         try {
             var run = start(mvc, session, "List tables");
-            var page = terminal(mvc, run);
-            var events = page.path("events");
-            var last = events.path(events.size() - 1);
-            var summary = audit(mvc, run, "summary");
-            var diagnosis = summary.path("taskDiagnostics");
+            var failure = failedRun(mvc, run, "tool_call_invalid", "TOOL_VALIDATION");
+            var page = failure.page();
+            var diagnosis = failure.diagnostics();
             var steps = audit(mvc, run, "entries").path("items");
-            if (!"FAILED".equals(page.path("status").asText()) || !"tool_call_invalid".equals(last.path("error").asText())
-                    || sent.size() != 2 || page.at("/recovery/technicalRetries").asInt() != 1 || !reads.isEmpty()
-                    || !page.path("suggestions").isEmpty() || !events.toString().contains("The suggestion is ready.")
+            if (sent.size() != 2 || page.at("/recovery/technicalRetries").asInt() != 1 || !reads.isEmpty()
+                    || !page.path("suggestions").isEmpty() || !page.path("events").toString().contains("The suggestion is ready.")
                     || page.toString().contains("private-index") || page.toString().contains("fieldPath")
-                    || !"tool_call_invalid".equals(summary.path("failureCode").asText()) || diagnosis.toString().contains("private-index")
-                    || !"TOOL_VALIDATION".equals(diagnosis.path("stage").asText()) || diagnosis.hasNonNull("providerCode")
+                    || diagnosis.toString().contains("private-index") || diagnosis.hasNonNull("providerCode")
                     || diagnosis.path("httpStatus").asInt() != 200
                     || !"delta.tool_calls[].index".equals(diagnosis.path("fieldPath").asText())
                     || !"integer".equals(diagnosis.path("expectedType").asText()) || !"string".equals(diagnosis.path("actualType").asText())
                     || steps.size() != 2 || !"provider_rate_limit".equals(steps.at("/0/errorCode").asText())
                     || !steps.findValuesAsText("kind").equals(List.of("MODEL", "MODEL")))
-                throw new AssertionError("Expected a terminal index format failure after a rate limit: " + last + diagnosis + steps);
+                throw new AssertionError("Expected a terminal index format failure after a rate limit: " + diagnosis + steps);
         } finally {
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
         }
@@ -208,14 +239,11 @@ public final class ToolConversationRegression {
             reads.clear();
             try {
                 String run = start(mvc, session, "Generate a query");
-                var page = terminal(mvc, run);
-                var events = page.path("events");
-                var summary = audit(mvc, run, "summary");
-                var diagnosis = summary.path("taskDiagnostics");
-                if (sent.size() != 1 || !reads.isEmpty() || events.findValuesAsText("type").contains("TOOL")
+                var failure = failedRun(mvc, run, test.code(), "TOOL_VALIDATION");
+                var page = failure.page();
+                var diagnosis = failure.diagnostics();
+                if (sent.size() != 1 || !reads.isEmpty() || page.path("events").findValuesAsText("type").contains("TOOL")
                         || !page.path("suggestions").isEmpty() || page.at("/recovery/corrections").asInt() != 0
-                        || !test.code().equals(events.path(events.size() - 1).path("error").asText())
-                        || !test.code().equals(summary.path("failureCode").asText()) || !"TOOL_VALIDATION".equals(diagnosis.path("stage").asText())
                         || !("delta.tool_calls" + test.field()).equals(diagnosis.path("fieldPath").asText())
                         || !test.reasonOrType().equals(diagnosis.path("reason").asText(diagnosis.path("actualType").asText())))
                     throw new AssertionError("Expected " + test.code() + "/" + test.field() + "/" + test.reasonOrType() + ", got " + diagnosis);
@@ -239,13 +267,9 @@ public final class ToolConversationRegression {
             var session = open(mvc);
             try {
                 var run = start(mvc, session, "Read table fields");
-                var page = terminal(mvc, run);
-                var events = page.path("events");
-                var summary = audit(mvc, run, "summary");
-                var diagnosis = summary.path("taskDiagnostics");
-                if (sent.size() != 3 || !reads.isEmpty() || page.at("/recovery/corrections").asInt() != 2
-                        || !"tool_arguments_invalid".equals(events.path(events.size() - 1).path("error").asText())
-                        || !"TOOL_VALIDATION".equals(diagnosis.path("stage").asText())
+                var failure = failedRun(mvc, run, "tool_arguments_invalid", "TOOL_VALIDATION");
+                var diagnosis = failure.diagnostics();
+                if (sent.size() != 3 || !reads.isEmpty() || failure.page().at("/recovery/corrections").asInt() != 2
                         || !reason.equals(diagnosis.path("reason").asText()) || diagnosis.toString().contains("private-value"))
                     throw new AssertionError("Expected correction limit with " + reason + " evidence: " + diagnosis);
             } finally {
@@ -261,15 +285,11 @@ public final class ToolConversationRegression {
         var session = open(mvc);
         try {
             var run = start(mvc, session, "Check tables");
-            var page = terminal(mvc, run);
-            var events = page.path("events");
-            var summary = audit(mvc, run, "summary");
+            failedRun(mvc, run, "tool_execution_failed", "TOOL");
             var steps = audit(mvc, run, "entries").path("items");
-            if (!"tool_execution_failed".equals(events.path(events.size() - 1).path("error").asText())
-                    || !"TOOL".equals(summary.at("/taskDiagnostics/stage").asText()) || sent.size() != 1
-                    || !"SUCCEEDED".equals(steps.at("/0/status").asText()) || !"connection_failed".equals(steps.at("/1/errorCode").asText())
+            if (sent.size() != 1 || !"SUCCEEDED".equals(steps.at("/0/status").asText()) || !"connection_failed".equals(steps.at("/1/errorCode").asText())
                     || !"TOOL".equals(steps.at("/1/kind").asText()) || steps.size() != reads.size() + 1 || reads.size() < 2)
-                throw new AssertionError("Metadata connection failure must preserve authorized retries and not implicate the model: " + events);
+                throw new AssertionError("Metadata connection failure must preserve authorized retries and not implicate the model: " + steps);
         } finally {
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
         }
@@ -287,15 +307,10 @@ public final class ToolConversationRegression {
                     .content(JSON.writeValueAsBytes(opening))).andReturn().getResponse().getContentAsByteArray());
             try {
                 var run = start(mvc, session, "Check the current formula");
-                var page = terminal(mvc, run);
-                var events = page.path("events");
-                var summary = audit(mvc, run, "summary");
-                if (!"FAILED".equals(page.path("status").asText()) || !test.getValue().equals(events.path(events.size() - 1).path("error").asText())
-                        || !test.getValue().equals(summary.path("failureCode").asText()) || !"VALIDATE".equals(summary.at("/taskDiagnostics/stage").asText())
-                        || sent.size() != 3 || page.at("/recovery/corrections").asInt() != 2
+                var page = failedRun(mvc, run, test.getValue(), "VALIDATE").page();
+                if (sent.size() != 3 || page.at("/recovery/corrections").asInt() != 2
                         || page.hasNonNull("result") || !page.path("suggestions").isEmpty())
-                    throw new AssertionError("Revalidation must retain " + test.getValue() + " after two corrections: "
-                            + summary.path("taskDiagnostics") + events.path(events.size() - 1));
+                    throw new AssertionError("Revalidation must retain " + test.getValue() + " after two corrections: " + page);
             } finally {
                 calculated.previewMode = "";
                 mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
@@ -312,12 +327,9 @@ public final class ToolConversationRegression {
                 .content(CalcFieldRegression.opening())).andReturn().getResponse().getContentAsByteArray());
         try {
             var run = start(mvc, session, "Double the price");
-            var page = terminal(mvc, run);
-            var events = page.path("events");
-            var summary = audit(mvc, run, "summary");
-            if (!"tool_result_invalid".equals(events.path(events.size() - 1).path("error").asText()) || sent.size() != 1
-                    || !page.path("suggestions").isEmpty() || !"TOOL_RESULT".equals(summary.at("/taskDiagnostics/stage").asText()))
-                throw new AssertionError("A missing preview verdict cannot authorize a formula: " + summary.path("taskDiagnostics"));
+            var page = failedRun(mvc, run, "tool_result_invalid", "TOOL_RESULT").page();
+            if (sent.size() != 1 || !page.path("suggestions").isEmpty())
+                throw new AssertionError("A missing preview verdict cannot authorize a formula: " + page);
         } finally {
             calculated.previewMode = "";
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
@@ -457,6 +469,13 @@ public final class ToolConversationRegression {
                     content = call("repair-" + sent.size(), "get_table_fields", input);
                 } else if (mode.get().equals("recheck-invalid")) {
                     content = call("recheck-" + sent.size(), "revalidate_current_formula", "{}");
+                } else if (mode.get().startsWith("event-limit-")) {
+                    // One tool emits three events. Put it before or after 19,998 text deltas to exceed
+                    // the event budget while the transport is still within its 20,000-frame budget.
+                    String delta = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"x\"}}]}\n\n";
+                    String tool = call("read", "list_tables", "{}");
+                    if ("event-limit-TOOL".equals(mode.get())) content = delta.repeat(19998) + tool;
+                    else content = sent.size() == 1 ? tool : delta.repeat(19997) + frame(Map.of("content", "x"), "stop");
                 } else if (mode.get().startsWith("protocol:")) {
                     content = mode.get().substring("protocol:".length());
                 } else if ("limit-index".equals(mode.get())) {
@@ -806,7 +825,12 @@ public final class ToolConversationRegression {
                     }
                     if (!Objects.equals(request.getDatasourceId(), 11L) || !request.getTableName().matches("AI_PROBE[234]?")) throw new AssertionError("field scope expanded");
                     reads.add("fields");
-                    if ("oversized-fields".equals(mode.get())) yield Collections.nCopies(257, new TableField());
+                    if ("oversized-fields".equals(mode.get())) yield java.util.stream.IntStream.range(0, 257).mapToObj(i -> {
+                        var field = new TableField();
+                        field.setOriginName(i == 0 ? "ID" : "ID" + i);
+                        field.setFieldType("BIGINT");
+                        return field;
+                    }).toList();
                     var text = CalcFieldRegression.textCalculation(mode.get());
                     if (text != null) {
                         var field = new TableField(); field.setOriginName(text.column()); field.setFieldType("VARCHAR");
@@ -933,6 +957,7 @@ public final class ToolConversationRegression {
                 beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), config, policies, keys, transport, JSON, dialogueAccess, audit));
                 var diagnosticMvc = MockMvcBuilders.standaloneSetup(new ConnectedEditor(manage), new io.dataease.ai.server.AiAuditServer(audit))
                         .setControllerAdvice(new GlobalExceptionHandler()).addFilters(new RequestIdFilter(), new AiDiagnosticRequest()).build();
+                CalcFieldRegression.verifyOpeningLimit(diagnosticMvc, mode, sent);
                 // Keep lookup bodies unmodified. ConnectedEditor adds a binding for actual submissions.
                 var lookupMvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(manage))
                         .setControllerAdvice(new GlobalExceptionHandler()).addFilters(new RequestIdFilter(), new AiDiagnosticRequest()).build();
@@ -942,6 +967,7 @@ public final class ToolConversationRegression {
                 DatasetSqlDeliveryRegression.verifyPermissionConflict(probeMvc, manage, mode, sent, permissionConflicts,
                         releaseDeliveryReply, firstResourceAllowed);
                 verifyToolDiagnosis(probeMvc, mode, sent, reads);
+                verifyEventLimit(probeMvc, mode, sent, reads);
                 verifyMalformedCalls(probeMvc, mode, sent, reads);
                 verifyArguments(probeMvc, mode, sent, reads);
                 verifyToolExecution(probeMvc, mode, sent, reads);

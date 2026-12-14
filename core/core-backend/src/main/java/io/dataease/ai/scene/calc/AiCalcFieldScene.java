@@ -66,6 +66,16 @@ public class AiCalcFieldScene implements AiConversationScene {
     @Override public boolean editorConversation() { return true; }
 
     @Override public Context resolve(Open editor) {
+        try {
+            return prepareContext(editor);
+        } catch (AiErrors.Failure failure) {
+            // Metadata and the serialized draft are inputs until the conversation opens.
+            if ("tool_result_limit".equals(failure.safeCode())) throw AiErrors.error("input_limit");
+            throw failure;
+        }
+    }
+
+    private Context prepareContext(Open editor) {
         var input = editor.calcField();
         if (input == null || input.dataset() == null || input.fieldId() == null || editor.preview() != null
                 || editor.systemVariableNames() != null) throw AiErrors.error("invalid");
