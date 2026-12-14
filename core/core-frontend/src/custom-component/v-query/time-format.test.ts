@@ -98,3 +98,26 @@ test('dynamic defaults handle year boundaries and custom date ranges', t => {
     ]
   )
 })
+
+test('unconfigured query components with empty propValue do not abort initialization', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2025, 11, 14) })
+  const configured = config()
+  const components: any[] = [
+    { component: 'VQuery', propValue: '' },
+    { component: 'VQuery', propValue: [] },
+    { component: 'Group', propValue: '' },
+    { component: 'DeTabs', propValue: '' },
+    { component: 'DeTabs', propValue: [{ componentData: '' }] },
+    {
+      component: 'Group',
+      propValue: [
+        { component: 'DeTabs', propValue: [{ componentData: '' }] },
+        { component: 'VQuery', propValue: [configured] }
+      ]
+    }
+  ]
+
+  assert.doesNotThrow(() => initializeDynamicTimeDefaults(components))
+  assert.equal(configured.defaultValue.getMonth(), 10)
+  assert.equal(configured.selectValue.getMonth(), 10)
+})
