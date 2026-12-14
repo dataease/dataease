@@ -7128,6 +7128,7 @@ export default {
       unknownFunction: 'The calculation engine does not implement a function in this formula',
       dynamicReference: 'Cannot determine the target of a dynamic reference',
       namedReference: 'Cannot safely transfer a defined name or structured reference',
+      definedNameConflict: 'The name “{name}” is already in use in the destination workbook',
       external: 'Reference to an external workbook or resource',
       array: 'Array or dynamic array formula',
       range: 'Formula reference outside the supported range',

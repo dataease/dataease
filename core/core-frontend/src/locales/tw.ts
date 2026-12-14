@@ -6731,6 +6731,7 @@ export default {
       unknownFunction: '目前的計算引擎尚未支援公式中的函數',
       dynamicReference: '無法確定動態參照的目標',
       namedReference: '無法安全移轉名稱或結構化參照',
+      definedNameConflict: '名稱「{name}」在目標活頁簿中已被使用',
       external: '參照外部活頁簿或資源',
       array: '陣列公式或動態陣列',
       range: '公式參照超出支援範圍',
