@@ -2,6 +2,8 @@ import request from '@/config/axios'
 import type { AxiosResponse } from 'axios'
 import { guid } from '@/views/visualized/data/dataset/form/util.js'
 import { ElMessage } from 'element-plus-secondary'
+import { useI18n } from '@/hooks/web/useI18n'
+import { imageMaxFileSizeMb, isImageSizeAllowed } from '@/utils/imageUploadLimit'
 
 const staticResourcePath = '/static-resource/'
 export const uploadFile = (fileId: number | string, param) =>
@@ -12,16 +14,18 @@ export const uploadFile = (fileId: number | string, param) =>
     data: param
   })
 
-export function beforeUploadCheck(file) {
-  const isImage = file.type.startsWith('image/')
-  const isSizeValid = file.size / 1024 / 1024 < 15 // 15MB
-
-  if (!isImage) {
-    ElMessage.error('请上传图片')
+export function beforeUploadCheck(file: File) {
+  const { t } = useI18n()
+  if (!file.type.startsWith('image/')) {
+    ElMessage.error(t('visualization.image_add_tips'))
     return false
   }
-  if (!isSizeValid) {
-    ElMessage.error('图片大小不能超过15M')
+  if (!isImageSizeAllowed(file.size)) {
+    ElMessage.error(
+      file.size === 0
+        ? t('visualization.img_can_not_null')
+        : t('visualization.pic_size_error', [imageMaxFileSizeMb.value])
+    )
     return false
   }
   return true

@@ -5,6 +5,7 @@ import io.dataease.api.visualization.request.DataVisualizationBaseRequest;
 import io.dataease.exception.DEException;
 import io.dataease.i18n.Translator;
 import io.dataease.result.ResultCode;
+import io.dataease.utils.ImageContentGuard;
 import io.dataease.utils.MaterialDocuments;
 import io.dataease.utils.MaterialReferences;
 import io.dataease.visualization.manage.ImportedImageManage;
@@ -94,7 +95,7 @@ public class MaterialImportAspect {
         try {
             MaterialReferences.collect(documents);
         } catch (IllegalArgumentException e) {
-            throw new DEException(ResultCode.PARAM_IS_INVALID.code(), Translator.get("i18n_static_resource_invalid"));
+            throw new DEException(ResultCode.PARAM_IS_INVALID.code(), Translator.get("i18n_static_resource_invalid", ImageContentGuard.maxFileSizeMb()));
         }
     }
 }

@@ -1,5 +1,7 @@
 package io.dataease.utils;
 
+import org.apache.commons.lang3.math.NumberUtils;
+import org.springframework.core.env.Environment;
 import org.w3c.dom.*;
 
 import javax.imageio.ImageIO;
@@ -12,7 +14,13 @@ import java.util.Set;
 
 /** Shared allowlist for uploaded images, template resources and snapshots. */
 public final class ImageContentGuard {
-    public static final int MAX_BYTES = 15 * 1024 * 1024;
+    private static final int MIB = 1024 * 1024;
+    private static final int DEFAULT_MAX_FILE_SIZE_MB = 15;
+    /** @deprecated The default only. Use {@link #maxBytes()} for the configured limit. */
+    @Deprecated
+    public static final int MAX_BYTES = DEFAULT_MAX_FILE_SIZE_MB * MIB;
+    private static final long DEFAULT_MAX_PIXELS = 100_000_000L;
+    private static final long MAX_ANIMATED_TOTAL_PIXELS = 80_000_000L;
     private static final String SVG = "http://www.w3.org/2000/svg";
     private static final Set<String> SVG_TAGS = Set.of("svg", "g", "defs", "symbol", "use", "path",
             "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "tspan", "textPath",
@@ -24,6 +32,27 @@ public final class ImageContentGuard {
             "feTile", "feTurbulence");
 
     private ImageContentGuard() { }
+
+    public static int maxFileSizeMb() {
+        long mb = imageLimit("dataease.image.max-file-size-mb", DEFAULT_MAX_FILE_SIZE_MB);
+        // Bounded stream reads need room for one extra byte to detect overflow.
+        return mb <= (Integer.MAX_VALUE - 1) / MIB ? (int) mb : DEFAULT_MAX_FILE_SIZE_MB;
+    }
+
+    public static int maxBytes() {
+        return maxFileSizeMb() * MIB;
+    }
+
+    public static long maxEncodedLength() {
+        return (maxBytes() + 2L) / 3 * 4;
+    }
+
+    private static long imageLimit(String key, long fallback) {
+        Environment environment = CommonBeanFactory.getBean(Environment.class);
+        if (environment == null) return fallback;
+        long limit = NumberUtils.toLong(environment.getProperty(key), fallback);
+        return limit > 0 ? limit : fallback;
+    }
 
     public static boolean allowedExtension(String filename) {
         return filename != null && filename.toLowerCase(Locale.ROOT).matches(".*\\.(png|jpe?g|gif|svg)");
@@ -38,7 +67,7 @@ public final class ImageContentGuard {
     }
 
     private static void validate(String filename, byte[] content, boolean strict) throws Exception {
-        if (!allowedExtension(filename) || content.length == 0 || content.length > MAX_BYTES) {
+        if (!allowedExtension(filename) || content.length == 0 || content.length > maxBytes()) {
             throw new IOException("Invalid static resource type or size");
         }
         String ext = filename.substring(filename.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
@@ -58,11 +87,12 @@ public final class ImageContentGuard {
                 reader.setInput(input, false, true);
                 int frames = ext.equals("gif") ? reader.getNumImages(true) : 1;
                 if (frames < 1 || frames > 200) throw new IOException("Too many image frames");
+                long maxPixels = imageLimit("dataease.image.max-pixels", DEFAULT_MAX_PIXELS);
                 long decodedPixels = 0;
                 for (int frame = 0; frame < frames; frame++) {
                     long pixels = (long) reader.getWidth(frame) * reader.getHeight(frame);
                     decodedPixels += pixels;
-                    if (pixels <= 0 || pixels > 40_000_000 || decodedPixels > 80_000_000
+                    if (pixels <= 0 || pixels > maxPixels || (frames > 1 && decodedPixels > MAX_ANIMATED_TOTAL_PIXELS)
                             || reader.read(frame) == null) throw new IOException("Invalid image dimensions");
                 }
             } finally {

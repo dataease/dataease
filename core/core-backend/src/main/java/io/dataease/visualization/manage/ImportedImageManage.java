@@ -38,7 +38,6 @@ import static java.nio.file.StandardOpenOption.WRITE;
 public class ImportedImageManage {
     private static final int MAX_FILES = 200;
     private static final long MAX_TOTAL_BYTES = 200L * 1024 * 1024;
-    private static final long MAX_ENCODED_BYTES = (ImageContentGuard.MAX_BYTES + 2L) / 3 * 4;
     private static final String PACKAGE_REFERENCE_PREFIX = "material-file://";
     private static final Pattern PACKAGE_REFERENCE = Pattern.compile(Pattern.quote(PACKAGE_REFERENCE_PREFIX) + "[1-9][0-9]{0,2}");
     private static final Set<String> FORMATS = Set.of("png", "jpg", "jpeg", "gif", "svg");
@@ -113,12 +112,13 @@ public class ImportedImageManage {
         }
         List<ImportedImage> images = new ArrayList<>();
         Set<String> references = new HashSet<>();
+        long maxEncodedLength = ImageContentGuard.maxEncodedLength();
         long total = 0;
         for (MaterialBundleEntry entry : bundle.getFiles()) {
             if (entry == null || entry.getReference() == null
                     || !PACKAGE_REFERENCE.matcher(entry.getReference()).matches()
                     || !references.add(entry.getReference()) || !validName(entry.getName())
-                    || entry.getContent() == null || entry.getContent().length() > MAX_ENCODED_BYTES) {
+                    || entry.getContent() == null || entry.getContent().length() > maxEncodedLength) {
                 throw invalid();
             }
             String format = entry.getFormat() == null ? "" : entry.getFormat().toLowerCase(Locale.ROOT);
@@ -166,7 +166,7 @@ public class ImportedImageManage {
     }
 
     private DEException invalid() {
-        return new DEException(ResultCode.PARAM_IS_INVALID.code(), Translator.get("i18n_static_resource_invalid"));
+        return new DEException(ResultCode.PARAM_IS_INVALID.code(), Translator.get("i18n_static_resource_invalid", ImageContentGuard.maxFileSizeMb()));
     }
 
     private record ImportedImage(String reference, String format, byte[] content) { }
