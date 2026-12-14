@@ -314,13 +314,16 @@ const tableTreeProps = {
   isLeaf: data => data.nodeType === 'field'
 }
 
-const syncTableTreeData = () => {
-  tableTreeData.value = datasourceTableData.value.map(table => ({
+const buildTableTreeData = () =>
+  datasourceTableData.value.map(table => ({
     ...table,
     key: table.tableName,
     label: table.tableName,
     nodeType: 'table'
   }))
+
+const syncTableTreeData = () => {
+  tableTreeData.value = buildTableTreeData()
 }
 
 watch(datasourceTableData, syncTableTreeData, { immediate: true })
@@ -328,7 +331,8 @@ watch(datasourceTableData, syncTableTreeData, { immediate: true })
 const loadTableFields = (node, resolve) => {
   const table = node.data
   if (!table?.tableName) {
-    resolve([])
+    // 懒加载树挂载时以根节点调用 load 且不读取 data，搜索无结果后重新挂载需在此返回表列表
+    resolve(node.level === 0 ? buildTableTreeData() : [])
     return
   }
   getTableField({
