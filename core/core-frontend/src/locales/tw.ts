@@ -2580,7 +2580,6 @@ export default {
     clear_filter: '清空條件',
     language: '語言',
     help_center: '幫助中心',
-    assistant: '小助手',
     test_connect: '測試連線',
     consanguinity: '血緣關係',
     collapse_navigation: '收起導航',

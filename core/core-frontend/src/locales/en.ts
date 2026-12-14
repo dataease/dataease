@@ -2657,7 +2657,6 @@ export default {
     clear_filter: 'Clear conditions',
     language: 'Language',
     help_center: 'Help Center',
-    assistant: 'Assistant',
     test_connect: 'Test connection',
     consanguinity: 'Blood relationship',
     collapse_navigation: 'Collapse navigation',
