@@ -6,6 +6,9 @@ import io.dataease.api.system.request.SQLBotConfigCreator;
 import io.dataease.api.system.vo.SQLBotConfigVO;
 import io.dataease.api.system.vo.SettingItemVO;
 import io.dataease.api.system.vo.ShareBaseVO;
+import io.dataease.auth.DeApiPath;
+import io.dataease.auth.DePermit;
+import io.dataease.constant.AuthResourceEnum;
 import io.swagger.v3.oas.annotations.Hidden;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -21,6 +24,7 @@ import java.util.Map;
 
 @Tag(name = "系统设置:系统参数")
 @ApiSupport(order = 799)
+@DeApiPath(value = "/sysParameter", rt = AuthResourceEnum.SYS_PARAM)
 public interface SysParameterApi {
 
     @Operation(summary = "查询单个配置值")
@@ -45,6 +49,7 @@ public interface SysParameterApi {
     List<SettingItemVO> queryBasicSetting();
 
     @Operation(summary = "保存基础设置(非xpack)")
+    @DePermit("m:read")
     @PostMapping("/basic/save")
     void saveBasicSetting(@RequestBody List<SettingItemVO> settingItemVOS);
 
