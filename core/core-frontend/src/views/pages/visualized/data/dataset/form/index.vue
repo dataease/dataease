@@ -145,7 +145,7 @@ const readCalcDraft = (): AiCalcFieldDraft => {
     sqlOutputEvidence: Object.keys(sqlOutputEvidence).length ? sqlOutputEvidence : undefined,
     dataset: {
       id: nodeInfo.id || null,
-      pid: String(pid || '0'),
+      pid: String(pid ?? ''),
       isCross: isCross.value,
       union,
       allFields: [...fields, field]
