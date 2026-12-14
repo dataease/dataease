@@ -1746,6 +1746,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           :assistant="title()"
           :issue="turn.issue"
           :can-retry="turn.retryEligible && !!turn.attemptId"
+          :has-failed-proposal="failedFormula(turn.result) && !!suggestionText(turn.result)"
           :disabled="!available || busy || applying || connecting || disconnected"
           :no-formula="
             !!calcFieldDraft &&

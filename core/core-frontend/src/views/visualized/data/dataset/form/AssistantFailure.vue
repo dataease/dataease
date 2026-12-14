@@ -9,6 +9,7 @@ const props = defineProps<{
   assistant: string
   issue: AnswerFailure
   canRetry?: boolean
+  hasFailedProposal?: boolean
   disabled: boolean
   noFormula: boolean
 }>()
@@ -20,10 +21,7 @@ const title = computed(() =>
     .filter(Boolean)
     .join(' · ')
 )
-const action = computed(() => {
-  if (props.issue.step === 'validation_step') return tr('check_proposal')
-  return ''
-})
+const action = computed(() => (props.hasFailedProposal ? tr('check_proposal') : ''))
 const executionNumber = computed(() =>
   props.issue.executionId
     ? t('ai_conversation.diagnostic_execution', { id: props.issue.executionId })

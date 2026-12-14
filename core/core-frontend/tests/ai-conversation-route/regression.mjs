@@ -1217,18 +1217,25 @@ test('synchronous answers and admin probes allow the server to report its own de
   assert.equal(timeouts[2], undefined)
 })
 
-test('queue and execution failures have distinct public reasons in each supported locale', () => {
+function failureLabels(locale) {
   const service = load('api/aiService', { '@/config/axios': {} })
+  const messages = load('locales/' + locale).default
+  const dependencies = {
+    '@/api/aiService': service,
+    '@/hooks/web/useI18n': {
+      useI18n: () => ({
+        t: key => key.split('.').reduce((value, part) => value?.[part], messages)
+      })
+    }
+  }
+  const editor = load('views/visualized/data/dataset/form/assistantFailure', dependencies)
+  const { useAuditLabels } = load('views/system/ai-records/auditLabels', dependencies)
+  return { service, messages, ...editor, ...useAuditLabels() }
+}
+
+test('queue and execution failures have distinct public reasons in each supported locale', () => {
   for (const locale of ['zh-CN', 'tw', 'en']) {
-    const messages = load('locales/' + locale).default
-    const { terminalFailure } = load('views/visualized/data/dataset/form/assistantFailure', {
-      '@/api/aiService': service,
-      '@/hooks/web/useI18n': {
-        useI18n: () => ({
-          t: key => key.split('.').reduce((value, part) => value?.[part], messages)
-        })
-      }
-    })
+    const { messages, terminalFailure } = failureLabels(locale)
     const reasons = [
       'interactive_queue_full',
       'interactive_queue_timeout',
@@ -1265,7 +1272,6 @@ test('queue and execution failures have distinct public reasons in each supporte
 })
 
 test('a missing stream has an actionable reason in each editor and administrator locale', () => {
-  const service = load('api/aiService', { '@/config/axios': {} })
   for (const [locale, expected] of [
     ['zh-CN', '未收到预期的流式响应，请联系管理员检查模型服务配置。'],
     ['tw', '未收到預期的串流回應，請聯絡管理員檢查模型服務設定。'],
@@ -1274,21 +1280,7 @@ test('a missing stream has an actionable reason in each editor and administrator
       'The expected streaming response was not received. Ask an administrator to check the model service configuration.'
     ]
   ]) {
-    const messages = load('locales/' + locale).default
-    const dependencies = {
-      '@/api/aiService': service,
-      '@/hooks/web/useI18n': {
-        useI18n: () => ({
-          t: key => key.split('.').reduce((value, part) => value?.[part], messages)
-        })
-      }
-    }
-    const { terminalFailure } = load(
-      'views/visualized/data/dataset/form/assistantFailure',
-      dependencies
-    )
-    const { useAuditLabels } = load('views/system/ai-records/auditLabels', dependencies)
-    const { executionReason, stageLabel } = useAuditLabels()
+    const { messages, terminalFailure, executionReason, stageLabel } = failureLabels(locale)
     const failure = terminalFailure({ error: 'response_not_stream' }, 'MODEL')
     assert.equal(failure.step, 'model_step')
     assert.equal(failure.reason, expected)
@@ -1302,23 +1294,15 @@ test('a missing stream has an actionable reason in each editor and administrator
 })
 
 test('the editor keeps response details private and separates unknown failures from configuration and old audits', () => {
-  const service = load('api/aiService', { '@/config/axios': {} })
   for (const locale of ['zh-CN', 'tw', 'en']) {
-    const messages = load('locales/' + locale).default
-    const dependencies = {
-      '@/api/aiService': service,
-      '@/hooks/web/useI18n': {
-        useI18n: () => ({
-          t: key => key.split('.').reduce((value, part) => value?.[part], messages)
-        })
-      }
-    }
-    const { terminalFailure, conversationFailureReason } = load(
-      'views/visualized/data/dataset/form/assistantFailure',
-      dependencies
-    )
-    const { useAuditLabels } = load('views/system/ai-records/auditLabels', dependencies)
-    const { executionReason } = useAuditLabels()
+    const {
+      service,
+      messages,
+      terminalFailure,
+      conversationFailureReason,
+      executionReason,
+      stageLabel
+    } = failureLabels(locale)
     const group = [
       [
         'model_not_configured',
@@ -1414,7 +1398,7 @@ test('the editor keeps response details private and separates unknown failures f
       assert.equal(terminalFailure({ error }, 'TOOL').reason, messages.ai_conversation[error])
     }
     for (const stage of ['TOOL_VALIDATION', 'AUTHORIZATION', 'TOOL_RESULT']) {
-      assert.ok(useAuditLabels().stageLabel(stage))
+      assert.ok(stageLabel(stage))
     }
     assert.equal(
       terminalFailure({ error: 'tool_combination_invalid' }, 'MODEL').reason,
