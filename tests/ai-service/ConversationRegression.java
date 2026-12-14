@@ -94,6 +94,13 @@ public final class ConversationRegression {
         var refusal = Map.of("refusal", "private-refusal");
         record Failure(String code, String frames) {}
         var failures = List.of(
+                new Failure("response_empty", frame(Map.of("reasoning", "private-thought"), "stop")),
+                new Failure("response_empty", ": keepalive\n\n" + frame(Map.of(), "stop")),
+                new Failure("response_empty", frame(Map.of("provider", "private-extension"), "stop")),
+                new Failure("response_empty", frame(Map.of("content", " \t", "tool_calls", List.of()), "stop")),
+                new Failure("response_finish_invalid", frame(Map.of("tool_calls", List.of()), "tool_calls")),
+                new Failure("tool_call_invalid", frame(Map.of("tool_calls", Map.of()), "stop")),
+                new Failure("response_content_invalid", frame(Map.of("reasoning", 42, "content", List.of()), "stop")),
                 new Failure("model_refusal", frame(refusal, "stop")),
                 new Failure("model_refusal", frame(Map.of("tool_calls", calls, "refusal", "private-refusal"), "tool_calls")),
                 new Failure("model_refusal", part(modern) + frame(refusal, "tool_calls")),
@@ -116,14 +123,33 @@ public final class ConversationRegression {
                 var page = ToolConversationRegression.terminal(mvc, ToolConversationRegression.start(mvc, session, "Respond"));
                 if (!"COMPLETED".equals(page.path("status").asText()) || !page.toString().contains("I cannot answer."))
                     throw new AssertionError("Blank refusal and empty legacy calls must not suppress an ordinary answer: " + page);
+                sent.clear();
+                var answer = frame(Map.of("content", "A regular answer"), "stop");
+                var extended = ": keepalive\n\n" + part(Map.of()) + part(Map.of("provider", "private-extension"))
+                        + frame(Map.of("content", "A regular answer", "metadata", Map.of("value", "private-extension"),
+                        "tool_calls", List.of()), "stop")
+                        + "data: {\"choices\":[],\"usage\":{\"completion_tokens\":2}}\n\n";
+                var malformedReasoning = frame(Map.of("reasoning", Map.of("text", "private-extension"),
+                        "reasoning_content", 42, "content", "A regular answer"), "stop");
+                for (String response : List.of(answer, extended, malformedReasoning, answer)) {
+                    reply.set(response);
+                    page = ToolConversationRegression.terminal(mvc, ToolConversationRegression.start(mvc, session, "Explain"));
+                    if (!"COMPLETED".equals(page.path("status").asText()) || !"A regular answer".equals(page.at("/result/text").asText())
+                            || page.toString().contains("private-extension") || writes.get() != 0)
+                        throw new AssertionError("Only the visible answer should be delivered (tools=" + tools + "): " + page);
+                }
+                if (sent.size() != 4 || sent.toString().contains("private-extension")
+                        || Collections.frequency(sent.getLast().path("messages").findValuesAsText("content"), "A regular answer") != 3)
+                    throw new AssertionError("Only visible answers belong in subsequent requests");
                 for (var failure : failures) {
                     sent.clear();
-                    reply.set(chunk("partial", null) + failure.frames());
+                    boolean empty = "response_empty".equals(failure.code());
+                    reply.set((empty ? "" : chunk("partial", null)) + failure.frames());
                     var run = ToolConversationRegression.start(mvc, session, "Observe signal");
                     page = ToolConversationRegression.terminal(mvc, run);
                     var events = page.path("events");
                     if (!"FAILED".equals(page.path("status").asText()) || !failure.code().equals(events.path(events.size() - 1).path("error").asText())
-                            || !events.findValuesAsText("text").contains("partial") || page.toString().contains("private-refusal")
+                            || (!empty && !events.findValuesAsText("text").contains("partial")) || page.toString().contains("private-")
                             || page.hasNonNull("result") || !page.path("suggestions").isEmpty()
                             || sent.size() != 1 || sent.getFirst().hasNonNull("tools") != tools || writes.get() != 0
                             || page.at("/recovery/technicalRetries").asInt(-1) != 0 || page.at("/recovery/corrections").asInt(-1) != 0)
@@ -134,7 +160,7 @@ public final class ConversationRegression {
             }
         }
         unknownTool.set(false); sent.clear();
-        System.out.println("PASS refusal, filtering, legacy and mixed calls in text and tool streams, prior text preserved, zero tool executions");
+        System.out.println("PASS text and tool streams ignore metadata, reject empty answers and incompatible calls, preserve prior text and execute no tools");
     }
     private static String start(MockMvc mvc, ObjectMapper json, String path, com.fasterxml.jackson.databind.JsonNode session, String text) throws Exception {
         var response = mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON)
@@ -370,8 +396,6 @@ public final class ConversationRegression {
                     case "reasoning-alias" -> "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n"
                             + "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"private-alias-thought\"}}]}\n\n"
                             + chunk("可见结果", "stop") + "data: [DONE]\n\n";
-                    case "reasoning-invalid" -> "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":{\"text\":\"private-alias-thought\"}}}]}\n\n"
-                            + chunk("可见结果", "stop") + "data: [DONE]\n\n";
                     case "unknown-write" -> "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"uncertain\",\"type\":\"function\",\"function\":{\"name\":\"controlled_write\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n";
                     case "balance-rate" -> "{\"error\":{\"code\":\"insufficient_quota\"}}";
                     case "json" -> "{\"choices\":[]}";
@@ -418,7 +442,9 @@ public final class ConversationRegression {
                     if (body.toString().contains("Only heartbeat and usage after content")) {
                         // If these frames reset the five-second idle clock, the final answer will incorrectly succeed.
                         for (int i = 0; i < 6 && !release.await(1, TimeUnit.SECONDS); i++) {
-                            exchange.getResponseBody().write(": heartbeat\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":7}}\n\n".getBytes(StandardCharsets.UTF_8));
+                            exchange.getResponseBody().write((": heartbeat\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":7}}\n\n"
+                                    + "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":42,\"metadata\":true}}]}\n\n")
+                                    .getBytes(StandardCharsets.UTF_8));
                             exchange.getResponseBody().flush();
                         }
                     } else release.await(body.toString().contains("hold beyond grace") ? 45 : Boolean.getBoolean("ai.test.conversationSocket") ? 10 : 20, TimeUnit.SECONDS);
@@ -697,7 +723,7 @@ public final class ConversationRegression {
                     var page = await(mvc, json, run + "/events", beforeContent ? "COMPLETED" : "FAILED", beforeContent ? "继续" : "model_idle_timeout");
                     var last = page.path("events").get(page.path("events").size() - 1);
                     if (!beforeContent && page.at("/metering/inputTokens").asInt(-1) != 7)
-                        throw new AssertionError("Usage must be counted without renewing the idle clock");
+                        throw new AssertionError("Usage, metadata and malformed reasoning must not renew the idle clock");
                     if (sent.size() != (beforeContent ? 2 : 1) || last.path("modelRequests").asInt(-1) != sent.size()
                             || page.at("/recovery/technicalRetries").asInt(-1) != (beforeContent ? 1 : 0) || !page.toString().contains("星河"))
                         throw new AssertionError("Observed upstream count, delivered text and actual retries must match final events: " + page);
@@ -1053,10 +1079,6 @@ public final class ConversationRegression {
             var aliasHistory = sent.get(sent.size() - 1).path("messages").toString();
             if (aliasHistory.contains("private-alias-thought") || !aliasHistory.contains("可见结果"))
                 throw new AssertionError("private reasoning alias entered completed model history");
-            protocol.set("reasoning-invalid");
-            String invalidAlias = start(mvc, json, streamingPath, streamingSession, "Reject structured private reasoning alias");
-            var invalidAliasEvents = await(mvc, json, invalidAlias + "/events", "FAILED", "response_invalid");
-            if (invalidAliasEvents.toString().contains("private-alias-thought")) throw new AssertionError("invalid reasoning alias leaked");
             for (String invalid : List.of("json", "eof", "done-only", "length", "filter", "unknown-finish", "malformed", "oversized", "tool", "usage-limit", "output-limit", "auth", "rate", "trailing")) {
                 protocol.set(invalid);
                 String failed = start(mvc, json, streamingPath, streamingSession, "Invalid protocol " + invalid);
