@@ -70,7 +70,14 @@
 }
 
 :global(.metadata-content-tooltip) {
-  max-width: 600px;
+  max-width: min(600px, calc(100vw - 24px));
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+
+  > span {
+    display: block;
+    max-height: min(480px, 60vh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
 }
