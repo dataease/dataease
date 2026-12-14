@@ -467,6 +467,39 @@ for (const [language, newField, label] of [
   });
 }
 
+test("a failed draft recheck never directs the author to a missing suggestion", async ({
+  page,
+  context,
+}) => {
+  await backend(page);
+  await page.route("**/executions/e1/events?*", (route) =>
+    route.fulfill({
+      json: {
+        sessionId: "s1",
+        executionId: "e1",
+        contextVersion: "v1",
+        status: "FAILED",
+        recovery: { stepKind: "TOOL" },
+        cursor: 1,
+        events: [{ sequence: 1, type: "FAILED", error: "invalid_formula" }],
+      },
+    })
+  );
+  const panel = await openAssistant(page, "计算字段助手");
+  await page.locator(".calc-field-drawer .cm-content").fill("[orders_id] +");
+  await ask(panel, "复核当前公式");
+  const failure = panel.getByRole("alert");
+  const action = "请核对建议及校验结果后重试。";
+  await expect(failure).toContainText("请检查字段引用、函数和公式语法。");
+  await expect(failure).not.toContainText(action);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await failure.getByText("诊断详情", { exact: true }).click();
+  await failure.getByRole("button", { name: "复制诊断信息" }).click();
+  const diagnostic = () => page.evaluate(() => navigator.clipboard.readText());
+  await expect.poll(diagnostic).toContain("执行编号（用于查询 AI 执行审计）：e1");
+  expect(await diagnostic()).not.toContain(action);
+});
+
 test("legacy empty preview failure retains its original application status", async ({
   page,
 }) => {
@@ -503,6 +536,9 @@ test("failed formulas support authorized copy and follow-up while manual validat
   await expect(
     drawer.getByText("请检查字段引用、函数和公式语法。")
   ).toBeVisible();
+  await expect(drawer.getByRole("alert")).toContainText(
+    "请核对建议及校验结果后重试。"
+  );
   await expect(drawer.locator("blockquote")).toHaveText("请检查字段名称。");
   await expect(
     drawer
