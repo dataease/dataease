@@ -1421,6 +1421,22 @@ test('metadata outcomes separate writes, table results and relationship counts i
     assert.match(summary(result), /3.*2.*1.*4/)
     assert.match(summary(result), /刷新|重新整理|refresh/i)
     assert.match(details(result)[0], /7.*(字段|欄位|field)/i)
+    const interrupted = {
+      ...result,
+      written: 0,
+      completed: 0,
+      skipped: 0,
+      changed: 0,
+      failed: 0,
+      unprocessedCount: 2,
+      details: [{ index: 8, reason: 'unprocessed' }]
+    }
+    assert.match(summary(interrupted, false), /2.*(未处理|未處理|not processed)/i)
+    assert.match(details(interrupted)[0], /8.*(未处理|未處理|not processed)/i)
+    assert.match(
+      summary({ ...interrupted, failed: 1 }, false),
+      /1.*2.*(未处理|未處理|not processed)/i
+    )
     assert.match(
       summary({ ...result, written: 0, skipped: 0, changed: 0, failed: 0 }),
       /未發現|未发现|no new/i

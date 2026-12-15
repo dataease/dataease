@@ -105,9 +105,17 @@ public class AiDatasourceMetadataScenes {
         }
 
         Summary noWrite(String name, String reason, List<MetadataDetail> issues) {
+            return table(0, issues.isEmpty() ? null : "metadata_invalid", null, tableDetails(name, reason, issues));
+        }
+
+        Summary failure(String name, String code, String trace, List<MetadataDetail> issues) {
+            return table(0, code, trace, tableDetails(name, code, issues));
+        }
+
+        private static List<MetadataDetail> tableDetails(String name, String reason, List<MetadataDetail> issues) {
             var details = new ArrayList<>(issues);
             details.add(new MetadataDetail(null, name, null, null, reason));
-            return table(0, issues.isEmpty() ? null : "metadata_invalid", null, details);
+            return details;
         }
     }
 
@@ -272,7 +280,8 @@ public class AiDatasourceMetadataScenes {
         });
         int invalid = details.size();
         if (!candidates.isEmpty()) {
-            execution.check();
+            // A failed schema recheck or a rolled-back write must keep the validation results.
+            execution.write(() -> pendingRelations(candidates, details, invalid));
             var current = metadata(datasourceId, selectedTables);
             candidates.entrySet().removeIf(entry -> {
                 var relation = entry.getValue();
@@ -284,6 +293,9 @@ public class AiDatasourceMetadataScenes {
             });
         }
         int changed = details.size() - invalid;
+        if (changed > 0 && !candidates.isEmpty()) {
+            execution.write(() -> pendingRelations(candidates, details, invalid));
+        }
         execution.write(() -> {
             var added = candidates.isEmpty() ? Set.<Integer>of() : metadataOperation("metadata_write_failed",
                     () -> relations.addSuggestions(datasourceId, candidates));
@@ -296,6 +308,14 @@ public class AiDatasourceMetadataScenes {
                     List.of(), List.copyOf(details.values()));
             return new Summary(result.written(), result.skipped(), result.failed(), invalid == 0 ? null : "metadata_invalid", null, result);
         });
+    }
+
+    private static Summary pendingRelations(Map<Integer, Relation> candidates, Map<Integer, MetadataDetail> details, int invalid) {
+        var pending = new TreeMap<>(details);
+        candidates.forEach((index, relation) -> pending.put(index,
+                new MetadataDetail(index, relation.leftTable(), relation.rightTable(), null, "unprocessed")));
+        return new Summary(0, 0, invalid, null, null, new MetadataResult(Kind.RELATION,
+                0, 0, 0, 0, details.size() - invalid, invalid, List.of(), List.copyOf(pending.values()), candidates.size()));
     }
 
     private record ParsedRelation(Relation relation, String reason) {
@@ -342,8 +362,8 @@ public class AiDatasourceMetadataScenes {
         for (String name : selectedTables) {
             execution.check();
             Summary previous = summary;
-            execution.onItemTimeout(() -> previous.table(0, "execution_timeout", null,
-                    List.of(new MetadataDetail(null, name, null, null, "execution_timeout"))));
+            List<MetadataDetail> issues = List.of();
+            execution.onItemTimeout(() -> previous.failure(name, "execution_timeout", null, List.of()));
             try {
                 var table = tables.get(name);
                 if (table == null) throw AiErrors.error("metadata_unavailable");
@@ -364,6 +384,10 @@ public class AiDatasourceMetadataScenes {
                     if (!validated.issues().isEmpty()) execution.itemFailed(name, AiErrors.error("metadata_invalid"));
                     return validated;
                 });
+                issues = answer.issues();
+                if (!issues.isEmpty()) {
+                    execution.onItemTimeout(() -> previous.failure(name, "execution_timeout", null, answer.issues()));
+                }
                 execution.check();
                 var current = metadata(datasourceId, List.of(name)).get(name);
                 if (!snapshot.equals(current)) {
@@ -388,8 +412,8 @@ public class AiDatasourceMetadataScenes {
                         + ", errorCode=" + AiErrors.code(failure), failure);
                 execution.check();
                 var code = AiErrors.taskCode(failure);
-                summary = execution.write(() -> previous.table(0, code, io.dataease.ai.support.AiFailureTrace.format(failure),
-                        List.of(new MetadataDetail(null, name, null, null, code))));
+                var failed = previous.failure(name, code, io.dataease.ai.support.AiFailureTrace.format(failure), issues);
+                summary = execution.write(() -> failed);
                 // A model send refused by the attempt's limit or deadline ends the run, including later tables.
                 if (Set.of("step_limit", "model_idle_timeout", "execution_timeout").contains(summary.errorCode())
                         || summary.failed() == selectedTables.size()) throw failure;
@@ -425,9 +449,15 @@ public class AiDatasourceMetadataScenes {
             var businessName = field.get("businessName");
             var meaning = field.get("description");
             var aliases = field.get("aliases");
-            if (unusable(businessName, 255) || unusable(meaning, 4000) || unusable(aliases, 1000)) {
+            boolean invalidName = unusable(businessName, 255);
+            boolean invalidMeaning = unusable(meaning, 4000);
+            boolean invalidAliases = unusable(aliases, 1000);
+            if (invalidName || invalidMeaning || invalidAliases) {
                 issues.add(new MetadataDetail(index, name, null, key, "invalid_content"));
             }
+            // Only a usable candidate can claim the field's first-suggestion slot.
+            if ((businessName == null || invalidName) && (meaning == null || invalidMeaning)
+                    && (aliases == null || invalidAliases)) continue;
             suggestions.add(new FieldSuggestion(key, field.path("businessName").textValue(),
                     field.path("description").textValue(), field.path("aliases").textValue()));
         }

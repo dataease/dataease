@@ -2146,6 +2146,7 @@ export default {
     aiNoTables: '暫無可選資料表',
     aiClose: '關閉',
     aiDiscoverRelations: '探索關聯',
+    aiRelationPending: '還有 {count} 條關聯建議未處理。',
     aiRelationCounts:
       '新增 {written} 筆關聯，重複 {skipped} 筆，結構變更 {changed} 筆，無效 {failed} 筆。',
     aiSemanticCounts:
@@ -2159,6 +2160,7 @@ export default {
     aiReason_unchanged: '說明未變更。',
     aiReason_omitted: '沒有可補充的說明。',
     aiReason_duplicate: '已有關聯或本批建議重複。',
+    aiReason_unprocessed: '未處理。',
     aiReason_invalid_field: '建議中的欄位不在原表中。',
     aiReason_invalid_table: '建議未使用兩張不同的已選表。',
     aiReason_invalid_condition: '關聯條件缺失、重複或格式不正確。',

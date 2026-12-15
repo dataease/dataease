@@ -2158,6 +2158,7 @@ export default {
     aiNoTables: '暂无可选数据表',
     aiClose: '关闭',
     aiDiscoverRelations: '发现关联',
+    aiRelationPending: '还有 {count} 条关联建议未处理。',
     aiRelationCounts:
       '新增 {written} 条关联，重复 {skipped} 条，结构变化 {changed} 条，无效 {failed} 条。',
     aiSemanticCounts:
@@ -2171,6 +2172,7 @@ export default {
     aiReason_unchanged: '说明未改变。',
     aiReason_omitted: '没有可补充的说明。',
     aiReason_duplicate: '已有关联或本批建议重复。',
+    aiReason_unprocessed: '未处理。',
     aiReason_invalid_field: '建议中的字段不在原表中。',
     aiReason_invalid_table: '建议未使用两张不同的已选表。',
     aiReason_invalid_condition: '关联条件缺失、重复或格式不正确。',

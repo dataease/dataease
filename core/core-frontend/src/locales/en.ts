@@ -2367,6 +2367,7 @@ export default {
     aiNoTables: 'No tables available',
     aiClose: 'Close',
     aiDiscoverRelations: 'Discover joins',
+    aiRelationPending: '{count} relationship suggestions were not processed.',
     aiRelationCounts:
       'Relationships added {written}, duplicates {skipped}, schema changes {changed}, invalid {failed}.',
     aiSemanticCounts:
@@ -2380,6 +2381,7 @@ export default {
     aiReason_unchanged: 'Descriptions were unchanged.',
     aiReason_omitted: 'No descriptions to add.',
     aiReason_duplicate: 'The relationship already exists or was suggested twice.',
+    aiReason_unprocessed: 'Not processed.',
     aiReason_invalid_field: 'The suggested field was not in the original table.',
     aiReason_invalid_table: 'The suggestion did not use two distinct selected tables.',
     aiReason_invalid_condition: 'Join conditions were missing, repeated or malformed.',

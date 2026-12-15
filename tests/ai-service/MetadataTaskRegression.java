@@ -50,6 +50,7 @@ public final class MetadataTaskRegression {
     public volatile boolean notesMissing;
     public volatile boolean listUnavailable;
     public volatile boolean removeNotesAfterAnswer;
+    public volatile boolean failRelationWrite;
     private final AtomicReference<String> nextAnswer = new AtomicReference<>();
 
     public void answerOnce(String answer) { nextAnswer.set(answer); }
@@ -98,7 +99,17 @@ public final class MetadataTaskRegression {
         var fieldRepo = repositories.getRepository(CoreDatasourceFieldSemanticRepository.class);
         var relationRepo = repositories.getRepository(CoreDatasourceRelationRepository.class);
         var access = new DatasourceMetadataAccess(sources, relationRepo, fieldRepo, tableRepo);
-        var relations = transactional(new DatasourceRelationManage(access, relationRepo), manager);
+        var relations = transactional(new DatasourceRelationManage(access, relationRepo) {
+            @Override public Set<Integer> addSuggestions(Long datasourceId,
+                    Map<Integer, io.dataease.api.ds.DatasourceRelationApi.Relation> suggestions) {
+                var added = super.addSuggestions(datasourceId, suggestions);
+                if (failRelationWrite) {
+                    em.flush();
+                    throw new IllegalStateException("controlled relation rollback");
+                }
+                return added;
+            }
+        }, manager);
         var semantics = transactional(new DatasourceSemanticManage(access, relations, tableRepo, fieldRepo) {
             @Override public io.dataease.api.ds.DatasourceSemanticApi.Semantics list(Long datasourceId) {
                 if (listUnavailable) throw new IllegalStateException("controlled table listing failure");

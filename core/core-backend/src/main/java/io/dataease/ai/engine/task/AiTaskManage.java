@@ -176,7 +176,8 @@ public class AiTaskManage implements AiToolConversationFeature {
                 if (current != null) return current;
             }
             task = submit(input, owner);
-        } catch (AiErrors.Failure failure) {
+        } catch (AiErrors.Failure rejected) {
+            var failure = AiErrors.usageFailure(rejected);
             if (submissionKey == null && "task_resource_busy".equals(failure.safeCode())) {
                 var occupied = businessStatus(scene, resourceId, null, owner, false);
                 if (occupied != null) return occupied;
@@ -871,7 +872,10 @@ public class AiTaskManage implements AiToolConversationFeature {
         for (var attempt : em.createQuery("select a from CoreAiTaskAttempt a, CoreAiTask t where t.currentAttemptId=a.id and a.status in ('QUEUED','RUNNING')", CoreAiTaskAttempt.class).getResultList()) {
             var task = em.find(CoreAiTask.class, attempt.getTaskId(), LockModeType.PESSIMISTIC_WRITE);
             if (organization != null && !organization.equals(decode(task.getOwnerJson(), AiAccess.Identity.class).organization())) continue;
-            em.lock(attempt, LockModeType.PESSIMISTIC_WRITE);
+            // The worker can commit another table between the initial query and the task lock.
+            em.refresh(attempt, LockModeType.PESSIMISTIC_WRITE);
+            if (!Objects.equals(task.getCurrentAttemptId(), attempt.getId())
+                    || !Set.of("QUEUED", "RUNNING").contains(attempt.getStatus())) continue;
             ended(attempt, "CANCELLED", reason, null); revoked.add(attempt.getId());
         }
         org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() {

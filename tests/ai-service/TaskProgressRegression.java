@@ -55,11 +55,14 @@ import java.sql.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
+import java.util.function.Consumer;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
 /** Public task HTTP timing: real SQL scene/runtime/transport/JPA, bounded controlled provider and JDBC latency. */
 public final class TaskProgressRegression {
     private static final AtomicReference<Runnable> DISPATCH_PERMISSION = new AtomicReference<>();
+    private static final AtomicReference<Long> ACTIVE_ORGANIZATION = new AtomicReference<>();
+    private static final AtomicBoolean USAGE_UNAVAILABLE = new AtomicBoolean();
     private static final AtomicReference<DEException> MANAGE_ERROR = new AtomicReference<>();
     private static final AtomicInteger DELAY = new AtomicInteger();
     private static String delayScope = "all";
@@ -104,7 +107,7 @@ public final class TaskProgressRegression {
             } catch (Exception failure) {
                 Throwable cause = failure instanceof jakarta.servlet.ServletException ? failure.getCause() : failure;
                 int status = cause instanceof AiErrors.Failure known && "task_resource_busy".equals(known.safeCode()) ? 409
-                        : cause instanceof AiErrors.Failure known && "forbidden".equals(known.safeCode()) ? 403 : 500;
+                        : cause instanceof AiErrors.Failure known && known.getCategory() == ErrorCategory.FORBIDDEN ? 403 : 500;
                 byte[] bytes = TaskNode.JSON.writeValueAsBytes(cause instanceof AiErrors.Failure known && known.getErrorData() != null
                         ? Map.of("data", known.getErrorData()) : Map.of());
                 exchange.sendResponseHeaders(status, bytes.length); exchange.getResponseBody().write(bytes);
@@ -183,11 +186,20 @@ public final class TaskProgressRegression {
         var unknown = response(port, semantics + "?submissionKey=unknown-permission", "POST", tables);
         if (unknown.statusCode() == 403 || unknown.body().contains("private-details") || provider.requestCount() != before)
             throw new AssertionError("an explicit internal failure must take precedence over the legacy permission code");
+        USAGE_UNAVAILABLE.set(true);
+        var unavailable = response(port, semantics + "?submissionKey=usage-unavailable", "POST", tables);
+        var receipt = TaskNode.JSON.readTree(unavailable.body()).path("data");
+        if (unavailable.statusCode() != 403 || unavailable.body().contains("private-details") || provider.requestCount() != before
+                || !"permission_unconfirmed".equals(auditResult(port, receipt.path("diagnosticId").asText(), "REJECTED").path("failureCode").asText())
+                || !receipt.equals(TaskNode.JSON.readTree(response(port, semantics + "/status", "POST",
+                        Map.of("submissionKey", "usage-unavailable", "tables", tables)).body()).path("data")))
+            throw new AssertionError("an unavailable usage check must retain a distinct, safe refusal without dispatch");
         System.out.println("PASS disabled submission, duplicate and read share a single safe refusal after re-enablement; table selection and authorization are distinct");
     }
 
     private static void verifyMetadataAudit(int port, MetadataTaskRegression provider, JdbcTemplate jdbc,
-                                            Runnable changeModel, Runnable cleanRetention, AtomicBoolean auditAllowed) throws Exception {
+                                            Runnable changeModel, Runnable cleanRetention, AtomicBoolean auditAllowed,
+                                            Consumer<Runnable> disablePolicy) throws Exception {
         String datasource = "/datasource/metadata/11";
         String semantics = datasource + "/ai/SEMANTIC";
         var tables = List.of("Orders", "Customers");
@@ -350,7 +362,17 @@ public final class TaskProgressRegression {
         verifySemanticSuggestions(port, datasource, provider);
         verifyRelations(port, datasource, provider);
         verifyProviderTimeouts(port, semantics, provider, jdbc);
-        verifyConcurrentRevocation(port, semantics, provider, jdbc);
+        verifyConcurrentRevocation(port, semantics, provider, jdbc, "forbidden", commit -> DISPATCH_PERMISSION.set(() -> {
+            commit.run();
+            throw AiErrors.error("forbidden");
+        }));
+        verifyConcurrentRevocation(port, semantics, provider, jdbc, "disabled", disablePolicy);
+        ACTIVE_ORGANIZATION.set(777L);
+        try {
+            verifyConcurrentRevocation(port, semantics, provider, jdbc, "organization_disabled", disablePolicy);
+        } finally {
+            ACTIVE_ORGANIZATION.set(null);
+        }
         verifyPartialExecutionTimeout(port, semantics, provider, jdbc);
         jdbc.update("update core_ai_setting set max_model_requests=1 where id=1");
         jdbc.update("update core_datasource_table_semantic set business_description=null where datasource_id=11 and table_name='Orders'");
@@ -414,17 +436,39 @@ public final class TaskProgressRegression {
     private static void verifyRelations(int port, String datasource, MetadataTaskRegression provider) throws Exception {
         var path = datasource + "/ai/RELATION";
         var tables = List.of("Orders", "Customers", "Regions", "Notes");
-        int before = provider.requestCount();
         var order = join("Orders", "Customers", "Customer_ID", "Id");
         var reverse = join("Customers", "Orders", "Id", "Customer_ID");
         var badType = new HashMap<>(order);
         badType.put("joinType", "invalid");
         var badConditions = new HashMap<>(order);
         badConditions.put("conditions", List.of());
+        var withNotes = join("Notes", "Orders", "Message", "Customer_ID");
+        for (boolean write : List.of(false, true)) {
+            if (!write) failCustomerRecheck(provider);
+            provider.removeNotesAfterAnswer = provider.failRelationWrite = write;
+            try {
+                var failed = submitAnswer(port, path, tables, provider,
+                        Map.of("relations", List.of(order, badConditions, withNotes)), "FAILED");
+                var stats = failed.path("metadata");
+                var audit = auditResult(port, failed.path("id").asText(), "FAILED");
+                if (!(write ? "metadata_write_failed" : "metadata_read_failed").equals(failed.path("errorCode").asText())
+                        || !(write ? "WRITE" : "PREPARE").equals(audit.at("/taskDiagnostics/stage").asText())
+                        || stats.path("failed").asInt() != 1 || stats.path("skipped").asInt(-1) != 0
+                        || stats.path("changed").asInt(-1) != (write ? 1 : 0)
+                        || stats.path("unprocessedCount").asInt() != (write ? 1 : 2)
+                        || !stats.path("details").findValuesAsText("reason").equals(List.of(
+                                "unprocessed", "invalid_condition", write ? "changed" : "unprocessed"))
+                        || !request(port, datasource + "/relations", "GET", null).isEmpty())
+                    throw new AssertionError("preserve known validation results and pending relationships on failure: " + failed);
+            } finally {
+                provider.notesMissing = provider.removeNotesAfterAnswer = provider.failRelationWrite = false;
+            }
+        }
+        int before = provider.requestCount();
         provider.removeNotesAfterAnswer = true;
         provider.answerOnce(TaskNode.JSON.writeValueAsString(Map.of("relations", List.of(
                 order, join("Customers", "Regions", "Id", "Id"), join("Orders", "Regions", "Customer_ID", "Id"),
-                reverse, order, join("Notes", "Orders", "Message", "Customer_ID"),
+                reverse, order, withNotes,
                 join("private-table", "Orders", "Id", "Customer_ID"), join("Orders", "Customers", "private-key", "Id"),
                 badConditions, badType))));
         var id = request(port, path, "POST", tables).path("id").asText();
@@ -489,7 +533,9 @@ public final class TaskProgressRegression {
         int before = provider.requestCount();
         provider.answerOnce("""
                 {"description":"销售订单明细","fields":[
+                {"fieldName":"Customer_ID","aliases":[]},
                 {"fieldName":"Customer_ID","businessName":"买家编号","aliases":["invalid"]},
+                {"fieldName":"Customer_ID","businessName":"不能替换首条可用建议"},
                 {"fieldName":"secret-fabricated-field","description":"private-model-text"}]}
                 """);
         var id = request(port, path, "POST", List.of("Orders")).path("id").asText();
@@ -499,8 +545,8 @@ public final class TaskProgressRegression {
         if (!"PARTIAL".equals(task.path("status").asText()) || stats.path("written").asInt() != 2
                 || stats.path("partial").asInt() != 1 || stats.path("failed").asInt(-1) != 0
                 || stats.path("completed").asInt(-1) != 0 || stats.path("skipped").asInt(-1) != 0
-                || !detail.findValuesAsText("reason").equals(List.of("invalid_content", "invalid_field"))
-                || !"Customer_ID".equals(detail.path(0).path("field").asText()) || detail.path(1).path("index").asInt() != 2
+                || !detail.findValuesAsText("reason").equals(List.of("invalid_content", "invalid_content", "invalid_field"))
+                || !"Customer_ID".equals(detail.path(0).path("field").asText()) || detail.path(2).path("index").asInt() != 4
                 || task.toString().contains("secret-fabricated-field") || task.toString().contains("private-model-text"))
             throw new AssertionError("valid properties and unusable suggestions must count one partial table: " + task);
         var audit = auditResult(port, id, "PARTIAL");
@@ -533,10 +579,24 @@ public final class TaskProgressRegression {
         if (!"metadata_read_failed".equals(failed.path("errorCode").asText()) || provider.requestCount() != before
                 || failed.toString().contains("private-read-error"))
             throw new AssertionError("a schema read failure must not imply a model failure or a changed schema: " + failed);
+        failCustomerRecheck(provider);
+        var recheck = submitAnswer(port, path, List.of("Customers"), provider,
+                Map.of("description", "unsafe", "fields", List.of(Map.of("fieldName", "Id", "aliases", List.of()))), "FAILED");
+        if (!"metadata_read_failed".equals(recheck.path("errorCode").asText()) || recheck.path("failed").asInt() != 1
+                || !"Id".equals(recheck.at("/metadata/details/0/field").asText())
+                || !recheck.at("/metadata/details").findValuesAsText("reason").equals(List.of("invalid_content", "metadata_read_failed")))
+            throw new AssertionError("a failed schema recheck must retain validation issues without counting a table twice: " + recheck);
         System.out.println("PASS partial table, protected manual description, omitted fields, removed table and failed schema read");
     }
 
-    private static void verifyConcurrentRevocation(int port, String path, MetadataTaskRegression provider, JdbcTemplate jdbc) throws Exception {
+    private static void failCustomerRecheck(MetadataTaskRegression provider) {
+        provider.beforeCustomers(() -> provider.beforeCustomers(() -> {
+            throw new IllegalStateException("controlled schema recheck failure");
+        }));
+    }
+
+    private static void verifyConcurrentRevocation(int port, String path, MetadataTaskRegression provider, JdbcTemplate jdbc,
+                                                   String reason, Consumer<Runnable> revoke) throws Exception {
         jdbc.update("update core_datasource_table_semantic set business_description=null where datasource_id=11 and table_name='Orders'");
         int before = provider.requestCount();
         var first = new CountDownLatch(1);
@@ -550,14 +610,13 @@ public final class TaskProgressRegression {
         try {
             var id = request(port, path, "POST", List.of("Orders", "Customers")).path("id").asText();
             // The recheck starts before Orders commits but returns only when the next table is reached.
-            DISPATCH_PERMISSION.set(() -> {
+            revoke.accept(() -> {
                 first.countDown();
                 committed.orTimeout(5, TimeUnit.SECONDS).join();
-                throw AiErrors.error("forbidden");
             });
             var task = metadataResult(port, path, id);
             var audit = auditResult(port, id, "CANCELLED");
-            if (!"CANCELLED".equals(task.path("status").asText()) || !"forbidden".equals(task.path("errorCode").asText())
+            if (!"CANCELLED".equals(task.path("status").asText()) || !reason.equals(task.path("errorCode").asText())
                     || task.path("written").asInt() < 1 || !"Customers".equals(task.at("/metadata/unprocessed/0").asText())
                     || !task.path("metadata").equals(audit.at("/taskDiagnostics/metadata")) || provider.requestCount() != before + 1)
                 throw new AssertionError("Revocation must preserve the committed first table in both projections: " + task
@@ -569,7 +628,7 @@ public final class TaskProgressRegression {
             provider.holdResponse(null, null);
             provider.beforeCustomers(null);
         }
-        System.out.println("PASS concurrent revocation preserves the last committed table in delivery and audit");
+        System.out.println("PASS concurrent revocation (" + reason + ") preserves the last committed table in delivery and audit");
     }
 
     private static void verifyPartialExecutionTimeout(int port, String semantics, MetadataTaskRegression provider, JdbcTemplate jdbc) throws Exception {
@@ -822,16 +881,23 @@ public final class TaskProgressRegression {
             var auditAllowed = new AtomicBoolean(true);
             var access = new SyntheticAccess(null, null) {
                 public AiDeploymentMode.State mode() { return new AiDeploymentMode.State(AiDeploymentMode.Mode.LICENSED, "progress-identity"); }
-                public Identity capture() { return new Identity(V3UserUtil.getUid(), null, null, mode()); }
+                public Identity capture() { return new Identity(V3UserUtil.getUid(), ACTIVE_ORGANIZATION.get(), null, mode()); }
                 public void audit(Identity identity, Long organization) {
                     verify(identity, false);
-                    if (!metadataAudit || !auditAllowed.get() || organization != null) throw AiErrors.error("forbidden");
+                    if (!metadataAudit || !auditAllowed.get() || !Objects.equals(identity.organization(), organization)) throw AiErrors.error("forbidden");
                 }
                 public Set<Long> auditOrganizations(Identity identity, Set<Long> candidates) {
                     audit(identity, identity.organization());
-                    return candidates.contains(null) ? Collections.singleton(null) : Set.of();
+                    return candidates.contains(identity.organization()) ? Collections.singleton(identity.organization()) : Set.of();
                 }
-                public void verify(Identity identity, boolean configuration) { if (identity == null || !Objects.equals(identity.actor(), 1L) || !identity.deployment().equals(mode())) throw AiErrors.error("forbidden"); }
+                public void verify(Identity identity, boolean configuration) {
+                    if (identity == null || !Objects.equals(identity.actor(), 1L) || !identity.deployment().equals(mode())) throw AiErrors.error("forbidden");
+                    if (USAGE_UNAVAILABLE.getAndSet(false)) {
+                        var denied = AiErrors.error("forbidden");
+                        denied.initCause(new IllegalStateException("private-details"));
+                        throw denied;
+                    }
+                }
             };
             beans.addBean("permission", (InteractiveAuthApi) Proxy.newProxyInstance(TaskProgressRegression.class.getClassLoader(), new Class<?>[]{InteractiveAuthApi.class}, (proxy, method, a) -> {
                 if (method.getName().equals("checkAuth")) {
@@ -906,7 +972,15 @@ public final class TaskProgressRegression {
                                 var setting = em.find(CoreAiSetting.class, 1L);
                                 setting.setDefaultModelId(model.getId());
                                 setting.setRevision(2L);
-                            }), () -> new io.dataease.ai.retention.AiRetentionCleanup(em, manager).clean(), auditAllowed);
+                            }), () -> new io.dataease.ai.retention.AiRetentionCleanup(em, manager).clean(), auditAllowed,
+                            commit -> new TransactionTemplate(manager).executeWithoutResult(status -> {
+                                // Keep the pre-commit attempt in this transaction's persistence context.
+                                em.createQuery("select a from CoreAiTaskAttempt a where a.status in ('QUEUED','RUNNING')",
+                                        CoreAiTaskAttempt.class).getSingleResult();
+                                commit.run();
+                                Long organization = ACTIVE_ORGANIZATION.get();
+                                tasks.policyDisabled(organization, organization == null ? "disabled" : "organization_disabled");
+                            }));
                     else metadataTasks.verify(port);
                     return;
                 }
