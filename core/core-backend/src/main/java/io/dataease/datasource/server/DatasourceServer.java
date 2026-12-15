@@ -65,6 +65,7 @@ import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.dto.*;
 import io.dataease.extensions.datasource.dto.PreviewDataRequest;
 import io.dataease.extensions.datasource.factory.ProviderFactory;
+import io.dataease.extensions.datasource.plugin.PooledDatasourceProvider;
 import io.dataease.extensions.datasource.provider.Provider;
 import io.dataease.extensions.datasource.vo.Configuration;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
@@ -392,6 +393,14 @@ public class DatasourceServer implements DatasourceApi {
             step = "COMMIT";
             datasourceSaveOrchestrator.commitPlannedCreate(dataSourceDTO, execution, destinationOrg);
             receipt.commit();
+            try {
+                Provider provider = ProviderFactory.getProvider(dataSourceDTO.getType());
+                if (provider instanceof PooledDatasourceProvider pooled) {
+                    pooled.rebuildPool(dataSourceDTO);
+                }
+            } catch (Exception e) {
+                LogUtil.warn("Failed to build datasource pool: " + dataSourceDTO.getId(), e);
+            }
         } catch (Exception e) {
             try {
                 var outcome = datasourceSaveOrchestrator.resolveCreateFailure(execution, dataSourceDTO.getId(), step, e.getMessage());
@@ -507,6 +516,14 @@ public class DatasourceServer implements DatasourceApi {
                     LogUtil.error("Datasource schedule cleanup failed", scheduleFailure);
                 }
             }
+        }
+        try {
+            Provider provider = ProviderFactory.getProvider(dataSourceDTO.getType());
+            if (provider instanceof PooledDatasourceProvider pooled) {
+                pooled.rebuildPool(dataSourceDTO);
+            }
+        } catch (Exception e) {
+            LogUtil.warn("Failed to rebuild datasource pool: " + dataSourceDTO.getId(), e);
         }
         return dataSourceDTO;
     }
@@ -862,6 +879,14 @@ public class DatasourceServer implements DatasourceApi {
             }
 
             datasourceTaskServer.deleteByDSId(datasourceId);
+        }
+        try {
+            Provider provider = ProviderFactory.getProvider(coreDatasource.getType());
+            if (provider instanceof PooledDatasourceProvider pooled) {
+                pooled.closePool(datasourceId);
+            }
+        } catch (Exception e) {
+            LogUtil.warn("Failed to close datasource pool: " + datasourceId, e);
         }
         datasourceMetadataAccess.deleteDatasource(datasourceId);
         if (notFullDs.stream().allMatch(e -> !coreDatasource.getType().contains(e))) {
