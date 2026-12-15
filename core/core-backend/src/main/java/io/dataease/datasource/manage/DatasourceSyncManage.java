@@ -75,8 +75,8 @@ public class DatasourceSyncManage {
 
     public List<ExcelAppendNotification> appendNotifications(Long datasourceId) {
         return APPEND_NOTIFICATIONS.values().stream()
-        .filter(n -> datasourceId.equals(n.getDatasourceId()))
-        .collect(Collectors.toList());
+            .filter(n -> datasourceId.equals(n.getDatasourceId()))
+            .collect(Collectors.toList());
     }
 
     private void mergeAppendFailure(Long datasourceId, String tableName, ExcelSheetAppendResult result) {
@@ -99,8 +99,8 @@ public class DatasourceSyncManage {
 
     private void resolveAppendNotifications(Long datasourceId, String tableName) {
         APPEND_NOTIFICATIONS.values().stream()
-        .filter(n -> datasourceId.equals(n.getDatasourceId()) && tableName.equals(n.getTableName()))
-        .forEach(n -> n.setStatus("RESOLVED"));
+            .filter(n -> datasourceId.equals(n.getDatasourceId()) && tableName.equals(n.getTableName()))
+            .forEach(n -> n.setStatus("RESOLVED"));
     }
 
     @Autowired
@@ -170,7 +170,7 @@ public class DatasourceSyncManage {
 
 
     public ExcelAppendBatchResult appendUploadedExcel(CoreDatasource coreDatasource, ExcelFileData fileData,
-    ExcelAppendConfirmRequest request, String triggerType, boolean dryRun) throws Exception {
+                                                      ExcelAppendConfirmRequest request, String triggerType, boolean dryRun) throws Exception {
         if (!dryRun && coreDatasourceRepository.tryMarkUnderExecution(coreDatasource.getId()) != 1) {
             throw new IllegalStateException("datasource is busy");
         }
@@ -203,8 +203,8 @@ public class DatasourceSyncManage {
                 result.setSheetName(confirm.getSheetName());
                 try {
                     ExcelSheetData sourceSheet = fileData.getSheets().stream()
-                    .filter(s -> confirm.getSheetName().equals(s.getExcelLabel()))
-                    .findFirst().orElse(null);
+                        .filter(s -> confirm.getSheetName().equals(s.getExcelLabel()))
+                        .findFirst().orElse(null);
                     DatasetTableDTO target = resolveTargetTable(confirm, sourceSheet, targetTables, fileData.getSheets().size());
                     if (sourceSheet == null || target == null) {
                         result.setStatus("FAILED");
@@ -213,8 +213,8 @@ public class DatasourceSyncManage {
                         continue;
                     }
                     if (!force && coreDatasourceTaskLogRepository
-                    .existsByDsIdAndTableNameAndFileFingerprintAndTaskStatus(coreDatasource.getId(),
-                    target.getTableName(), fileFingerprint, TaskStatus.Completed.name())) {
+                        .existsByDsIdAndTableNameAndFileFingerprintAndTaskStatus(coreDatasource.getId(),
+                            target.getTableName(), fileFingerprint, TaskStatus.Completed.name())) {
                         result.setStatus("DUPLICATE");
                         duplicateSheets++;
                         sheetResults.add(result);
@@ -253,13 +253,13 @@ public class DatasourceSyncManage {
                         }
                     }
                     List<String> primaryKeys = targetFields.stream()
-                    .filter(TableField::isPrimaryKey)
-                    .map(TableField::getName)
-                    .toList();
+                        .filter(TableField::isPrimaryKey)
+                        .map(TableField::getName)
+                        .toList();
                     Set<String> existingKeys = dedupKeys.isEmpty() ? Set.of()
-                    : loadExistingKeys(provider, engineRequest, target.getTableName(), dedupKeys);
+                        : loadExistingKeys(provider, engineRequest, target.getTableName(), dedupKeys);
                     Set<String> existingPrimaryKeys = primaryKeys.isEmpty() ? Set.of()
-                    : loadExistingKeys(provider, engineRequest, target.getTableName(), primaryKeys);
+                        : loadExistingKeys(provider, engineRequest, target.getTableName(), primaryKeys);
                     Set<String> seenKeys = new HashSet<>();
                     List<String[]> rows = new ArrayList<>();
                     List<ExcelAppendError> errors = new ArrayList<>();
@@ -319,7 +319,7 @@ public class DatasourceSyncManage {
                                 }
                                 if (!seenKeys.add(key)) {
                                     throw new IllegalArgumentException(sourceSheet.getExcelLabel() + " row " + (r + 2)
-                                    + " duplicate dedup key: " + String.join(",", dedupKeys));
+                                        + " duplicate dedup key: " + String.join(",", dedupKeys));
                                 }
                             }
                             if (!primaryKeys.isEmpty()) {
@@ -361,7 +361,7 @@ public class DatasourceSyncManage {
                         sheetResults.add(result);
                         mergeAppendFailure(coreDatasource.getId(), result.getSheetName(), result);
                         CoreDatasourceTaskLog log = datasourceTaskServer.initTaskLog(coreDatasource.getId(), null,
-                        result.getSheetName(), triggerType);
+                            result.getSheetName(), triggerType);
                         log.setTaskStatus(TaskStatus.Error.toString());
                         log.setInfo("append uploaded excel failed: " + errors.size() + " rows invalid");
                         log.setFileFingerprint(fileFingerprint);
@@ -374,7 +374,7 @@ public class DatasourceSyncManage {
                     }
                     if (!dryRun) {
                         appendRowsInTransaction(provider, engineProvider, engineRequest, engine,
-                        target.getTableName(), targetFields, rows);
+                            target.getTableName(), targetFields, rows);
                     }
                     if (rows.isEmpty()) {
                         if (skipped > 0) {
@@ -391,10 +391,10 @@ public class DatasourceSyncManage {
                     if (!dryRun) {
                         resolveAppendNotifications(coreDatasource.getId(), result.getSheetName());
                         CoreDatasourceTaskLog log = datasourceTaskServer.initTaskLog(coreDatasource.getId(), null,
-                        target.getTableName(), triggerType);
+                            target.getTableName(), triggerType);
                         log.setTaskStatus(TaskStatus.Completed.toString());
                         log.setInfo("append uploaded excel: read=" + readRows + ", blank=" + blankRows
-                        + ", inserted=" + inserted + ", updated=" + updated + ", skipped=" + skipped);
+                            + ", inserted=" + inserted + ", updated=" + updated + ", skipped=" + skipped);
                         log.setFileFingerprint(fileFingerprint);
                         log.setInsertedRows(inserted);
                         log.setUpdatedRows(updated);
@@ -411,7 +411,7 @@ public class DatasourceSyncManage {
                     result.setErrors(List.of(error));
                     mergeAppendFailure(coreDatasource.getId(), result.getSheetName(), result);
                     CoreDatasourceTaskLog log = datasourceTaskServer.initTaskLog(coreDatasource.getId(), null,
-                    result.getSheetName(), triggerType);
+                        result.getSheetName(), triggerType);
                     log.setTaskStatus(TaskStatus.Error.toString());
                     log.setInfo("append uploaded excel failed: " + e.getMessage());
                     log.setFileFingerprint(fileFingerprint);
@@ -444,15 +444,15 @@ public class DatasourceSyncManage {
         } finally {
             if (!dryRun) {
                 coreDatasourceRepository.updateTaskStatusByIds(List.of(coreDatasource.getId()),
-                TaskStatus.WaitingForExecution.name());
+                    TaskStatus.WaitingForExecution.name());
             }
         }
     }
 
     private void appendRowsInTransaction(Provider provider, EngineProvider engineProvider,
-    DatasourceRequest engineRequest, CoreDeEngine engine,
-    String tableName, List<TableField> targetFields,
-    List<String[]> rows) throws Exception {
+                                         DatasourceRequest engineRequest, CoreDeEngine engine,
+                                         String tableName, List<TableField> targetFields,
+                                         List<String[]> rows) throws Exception {
         DatasourceDTO datasource = engineRequest.getDatasource();
         DatasourceConfiguration configuration = JsonUtil.parseObject(datasource.getConfiguration(), DatasourceConfiguration.class);
         int queryTimeout = configuration.getQueryTimeout();
@@ -481,16 +481,16 @@ public class DatasourceSyncManage {
     }
 
     /**
-    * 同一张表的所有 1,000 行批次必须在同一事务中执行，由调用方负责提交或回滚。
-    */
+     * 同一张表的所有 1,000 行批次必须在同一事务中执行，由调用方负责提交或回滚。
+     */
     static void writeRowsInTransaction(Connection connection, EngineProvider engineProvider,
-    String tableName, List<TableField> targetFields,
-    List<String[]> rows, CoreDeEngine engine,
-    int queryTimeout) throws Exception {
+                                       String tableName, List<TableField> targetFields,
+                                       List<String[]> rows, CoreDeEngine engine,
+                                       int queryTimeout) throws Exception {
         for (int from = 0; from < rows.size(); from += 1000) {
             List<String[]> batchRows = rows.subList(from, Math.min(rows.size(), from + 1000));
             String sql = engineProvider.insertSql(DatasourceConfiguration.DatasourceType.Excel.name(),
-            tableName, DatasourceServer.UpdateType.add_scope, batchRows, 1, batchRows.size(), targetFields, engine);
+                tableName, DatasourceServer.UpdateType.add_scope, batchRows, 1, batchRows.size(), targetFields, engine);
             try (PreparedStatement statement = connection.prepareStatement(sql)) {
                 statement.setQueryTimeout(queryTimeout);
                 statement.execute();
@@ -558,7 +558,7 @@ public class DatasourceSyncManage {
                     int nullable = rs.getInt("NULLABLE");
                     String autoIncrement = rs.getString("IS_AUTOINCREMENT");
                     if (column != null && nullable == java.sql.DatabaseMetaData.columnNoNulls
-                    && !"YES".equalsIgnoreCase(autoIncrement)) {
+                        && !"YES".equalsIgnoreCase(autoIncrement)) {
                         required.add(column);
                     }
                 }
@@ -568,7 +568,7 @@ public class DatasourceSyncManage {
     }
 
     private Set<String> loadExistingKeys(Provider provider, DatasourceRequest engineRequest,
-    String tableName, List<String> keyFields) throws Exception {
+                                         String tableName, List<String> keyFields) throws Exception {
         if (keyFields == null || keyFields.isEmpty()) return Set.of();
         try (Connection connection = engineConnection(provider, engineRequest.getDatasource())) {
             String quote = connection.getMetaData().getIdentifierQuoteString();
@@ -580,7 +580,7 @@ public class DatasourceSyncManage {
             String sql = "select " + columns + " from " + quote + tableName.replace(quote, quote + quote) + quote;
             Set<String> keys = new HashSet<>();
             try (Statement statement = connection.createStatement();
-            java.sql.ResultSet rs = statement.executeQuery(sql)) {
+                 java.sql.ResultSet rs = statement.executeQuery(sql)) {
                 while (rs.next()) {
                     StringJoiner key = new StringJoiner("\u0000");
                     for (int i = 1; i <= keyFields.size(); i++) {
@@ -595,9 +595,9 @@ public class DatasourceSyncManage {
     }
 
     private DatasetTableDTO resolveTargetTable(ExcelSheetAppendConfirm confirm,
-    ExcelSheetData sourceSheet,
-    List<DatasetTableDTO> targetTables,
-    int sourceSheetCount) {
+                                               ExcelSheetData sourceSheet,
+                                               List<DatasetTableDTO> targetTables,
+                                               int sourceSheetCount) {
         if (StringUtils.isNotBlank(confirm.getTargetSheetName())) {
             for (DatasetTableDTO target : targetTables) {
                 if (confirm.getTargetSheetName().equals(excelDataTableName(target.getTableName()))) {
@@ -613,7 +613,7 @@ public class DatasourceSyncManage {
         if (sourceSheet == null) return null;
         for (DatasetTableDTO target : targetTables) {
             boolean singleCsvTable = sourceSheetCount == 1 && targetTables.size() == 1
-            && StringUtils.endsWithIgnoreCase(sourceSheet.getFileName(), ".csv");
+                && StringUtils.endsWithIgnoreCase(sourceSheet.getFileName(), ".csv");
             if (singleCsvTable) return target;
             if (excelDataTableName(target.getTableName()).equals(sourceSheet.getTableName())) return target;
         }
@@ -648,7 +648,7 @@ public class DatasourceSyncManage {
 
         DatasourceServer.UpdateType updateType = DatasourceServer.UpdateType.valueOf(coreDatasourceTask.getUpdateType());
         boolean remoteExcelAppend = coreDatasource.getType().equalsIgnoreCase("ExcelRemote")
-        && DatasourceServer.UpdateType.add_scope.equals(updateType);
+            && DatasourceServer.UpdateType.add_scope.equals(updateType);
         if (remoteExcelAppend) {
             ExcelConfiguration config = JsonUtil.parseObject(coreDatasource.getConfiguration(), ExcelConfiguration.class);
             remoteExcelAppend = config != null && StringUtils.isNotBlank(config.getExcelAppendRule());
@@ -662,7 +662,7 @@ public class DatasourceSyncManage {
             datasourceTaskServer.markUnderExecution(coreDatasourceTask.getId());
             if (context != null) {
                 coreDatasourceRepository.updateQrtzInstanceById(
-                context.getScheduler().getSchedulerInstanceId(), datasourceId);
+                    context.getScheduler().getSchedulerInstanceId(), datasourceId);
             }
             if (remoteExcelAppend) {
                 ExcelConfiguration config = JsonUtil.parseObject(coreDatasource.getConfiguration(), ExcelConfiguration.class);
@@ -685,12 +685,12 @@ public class DatasourceSyncManage {
     }
 
     public void appendRemoteExcelScheduled(Long taskId, CoreDatasource coreDatasource,
-    ExcelConfiguration config, String scheduleType) throws Exception {
+                                           ExcelConfiguration config, String scheduleType) throws Exception {
         appendRemoteExcelScheduled(taskId, coreDatasource, config, scheduleType, false);
     }
 
     public void appendRemoteExcelScheduled(Long taskId, CoreDatasource coreDatasource,
-    ExcelConfiguration config, String scheduleType, boolean force) throws Exception {
+                                           ExcelConfiguration config, String scheduleType, boolean force) throws Exception {
         RemoteExcelRequest remoteExcelRequest = new RemoteExcelRequest();
         remoteExcelRequest.setUrl(config.getUrl());
         remoteExcelRequest.setUserName(config.getUserName());
@@ -856,9 +856,9 @@ public class DatasourceSyncManage {
         int inserted = 0;
         int updated = 0;
         List<String> primaryKeys = tableFields.stream()
-        .filter(TableField::isPrimaryKey)
-        .map(TableField::getName)
-        .toList();
+            .filter(TableField::isPrimaryKey)
+            .map(TableField::getName)
+            .toList();
         if (DatasourceServer.UpdateType.add_scope.equals(extractType) && !primaryKeys.isEmpty()) {
             try {
                 DatasourceDTO engineDs = new DatasourceDTO();
@@ -970,15 +970,15 @@ public class DatasourceSyncManage {
     }
 
     /**
-    * 在同一连接事务内批量换表，尽量让多个表的结构切换原子化。
-    */
+     * 在同一连接事务内批量换表，尽量让多个表的结构切换原子化。
+     */
     public void replaceEngineTables(List<String> tableNames) throws Exception {
         switchTables(tableNames, Collections.emptyList());
     }
 
     /**
-    * 在同一连接事务内批量换表并删除旧表，尽量让结构切换与清理原子化。
-    */
+     * 在同一连接事务内批量换表并删除旧表，尽量让结构切换与清理原子化。
+     */
     public void switchEngineTables(List<String> replacedTables, List<String> dropTables) throws Exception {
         switchTables(replacedTables, dropTables);
     }
@@ -1061,8 +1061,8 @@ public class DatasourceSyncManage {
     }
 
     /**
-    * One fixed engine for every table, import batch and cleanup action in a creation request.
-    */
+     * One fixed engine for every table, import batch and cleanup action in a creation request.
+     */
     public static final class CreationEngine {
         private final CoreDeEngine engine;
         private final DatasourceDTO target;
@@ -1077,7 +1077,7 @@ public class DatasourceSyncManage {
             dialect = ProviderUtil.getEngineProvider(engine.getType());
             provider = ProviderFactory.getProvider(engine.getType());
             pool = provider instanceof CalciteProvider calcite
-            ? Objects.requireNonNull(calcite.captureCreationEngineDataSource(target), "Engine pool unavailable") : null;
+                ? Objects.requireNonNull(calcite.captureCreationEngineDataSource(target), "Engine pool unavailable") : null;
             timeout = JsonUtil.parseObject(engine.getConfiguration(), DatasourceConfiguration.class).getQueryTimeout();
         }
 
@@ -1091,7 +1091,7 @@ public class DatasourceSyncManage {
         public void create(String name, List<TableField> fields, DatasourceCreateReceipt receipt) throws Exception {
             String create = dialect.createTableSql(name, fields, engine);
             if (!create.startsWith("CREATE TABLE "))
-            throw new IllegalStateException("Unsupported engine CREATE TABLE form");
+                throw new IllegalStateException("Unsupported engine CREATE TABLE form");
             if (create.startsWith("CREATE TABLE IF NOT EXISTS ")) {
                 create = "CREATE TABLE " + create.substring("CREATE TABLE IF NOT EXISTS ".length());
             }
@@ -1121,15 +1121,15 @@ public class DatasourceSyncManage {
     }
 
     /**
-    * An owned, empty table can be filled directly. The shared update path keeps its staging/swap logic.
-    */
+     * An owned, empty table can be filled directly. The shared update path keeps its staging/swap logic.
+     */
     public void importCreatedExcelTable(DatasourceRequest request, List<TableField> fields, CreationEngine created) throws Exception {
         CoreDeEngine engine = created.engine;
         EngineProvider dialect = created.dialect;
         boolean starRocks = engine.getType().equalsIgnoreCase("StarRocks");
         int pageSize = engine.getType().equalsIgnoreCase("oracle") ? 1 : 1000;
         CoreDatasourceTaskLog log = datasourceTaskServer.initTaskLog(request.getDatasource().getId(), null,
-        request.getTable(), CRON.toString());
+            request.getTable(), CRON.toString());
         int[] inserted = {0};
         try {
             var indexes = buildSelectedColumnIndexes(fields);
@@ -1150,8 +1150,8 @@ public class DatasourceSyncManage {
                         });
                     } catch (Exception failure) {
                         if ("Excel".equalsIgnoreCase(request.getDatasource().getType())
-                        && fields.stream().anyMatch(field -> field.isChecked() && field.isPrimaryKey())
-                        && isDuplicateImportKey(failure, engine.getType())) {
+                            && fields.stream().anyMatch(field -> field.isChecked() && field.isPrimaryKey())
+                            && isDuplicateImportKey(failure, engine.getType())) {
                             throw DEException.of(ErrorCategory.VALIDATION, "i18n_excel_duplicate_primary_key").causedBy(failure);
                         }
                         throw failure;
@@ -1184,9 +1184,9 @@ public class DatasourceSyncManage {
             if (!visited.add(current)) continue;
             if (current instanceof java.sql.SQLException sql) {
                 if (("h2".equalsIgnoreCase(engineType) || "pg".equalsIgnoreCase(engineType))
-                && "23505".equals(sql.getSQLState())) return true;
+                    && "23505".equals(sql.getSQLState())) return true;
                 if (Set.of("mysql", "mariadb", "TiDB", "doris").contains(engineType)
-                && sql.getErrorCode() == 1062 && "23000".equals(sql.getSQLState())) return true;
+                    && sql.getErrorCode() == 1062 && "23000".equals(sql.getSQLState())) return true;
                 if (sql.getNextException() != null) pending.add(sql.getNextException());
             }
             if (current.getCause() != null) pending.add(current.getCause());
@@ -1233,16 +1233,46 @@ public class DatasourceSyncManage {
     }
 
     public void addScheduleForCreate(CoreDatasourceTask task) {
-        JobKey job = new JobKey(task.getId().toString(), task.getDsId().toString());
-        TriggerKey trigger = new TriggerKey(job.getName(), job.getGroup());
-        var data = scheduleManager.getDefaultJobDataMap(job.getGroup(), task.getCron(), job.getName(), task.getUpdateType());
-        Date start = new Date(task.getStartTime());
-        if (StringUtils.equalsIgnoreCase(task.getSyncRate(), DatasourceTaskServer.ScheduleType.RIGHTNOW.toString())) {
-            scheduleManager.addSingleJob(job, trigger, ExtractDataJob.class, start, data);
-        } else {
-            Date end = task.getEndTime() == null || task.getEndTime() == 0 ? null : new Date(task.getEndTime());
-            if (end != null && end.before(new Date())) return;
-            scheduleManager.addCronJob(job, trigger, ExtractDataJob.class, task.getCron(), start, end, data);
+        datasourceTaskServer.markSchedulePending(task.getId());
+        try {
+            JobKey job = new JobKey(task.getId().toString(), task.getDsId().toString());
+            TriggerKey trigger = new TriggerKey(job.getName(), job.getGroup());
+            var data = scheduleManager.getDefaultJobDataMap(job.getGroup(), task.getCron(), job.getName(), task.getUpdateType());
+            Date start = new Date(task.getStartTime());
+            if (StringUtils.equalsIgnoreCase(task.getSyncRate(), DatasourceTaskServer.ScheduleType.RIGHTNOW.toString())) {
+                scheduleManager.addSingleJob(job, trigger, ExtractDataJob.class, start, data);
+            } else {
+                Date end = task.getEndTime() == null || task.getEndTime() == 0 ? null : new Date(task.getEndTime());
+                if (end != null && end.before(new Date())) {
+                    datasourceTaskServer.markScheduleRegistered(task.getId());
+                    return;
+                }
+                scheduleManager.addCronJob(job, trigger, ExtractDataJob.class, task.getCron(), start, end, data);
+            }
+            datasourceTaskServer.markScheduleRegistered(task.getId());
+        } catch (Exception e) {
+            datasourceTaskServer.markScheduleFailed(task.getId(), e.getMessage());
+            throw e;
+        }
+    }
+
+    public void recoverPendingSchedules() {
+        for (CoreDatasourceTask task : datasourceTaskServer.pendingScheduleTasks()) {
+            try {
+                JobKey job = new JobKey(task.getId().toString(), task.getDsId().toString());
+                TriggerKey trigger = new TriggerKey(job.getName(), job.getGroup());
+                if (scheduleManager.readTrigger(trigger) != null) {
+                    datasourceTaskServer.markScheduleRegistered(task.getId());
+                    continue;
+                }
+                CoreDatasource datasource = coreDatasourceRepository.findById(task.getDsId()).orElse(null);
+                if (datasource == null) {
+                    continue;
+                }
+                addSchedule(task);
+            } catch (Exception e) {
+                LogUtil.error("Failed to recover schedule for task " + task.getId(), e);
+            }
         }
     }
 
@@ -1251,17 +1281,19 @@ public class DatasourceSyncManage {
     }
 
     public void addSchedule(CoreDatasourceTask datasourceTask, DatasourceSaveOrchestrator.EditExecution edit) throws DEException {
+        datasourceTaskServer.markSchedulePending(datasourceTask.getId());
         var job = new JobKey(datasourceTask.getId().toString(), datasourceTask.getDsId().toString());
         var trigger = new TriggerKey(job.getName(), job.getGroup());
         var data = scheduleManager.getDefaultJobDataMap(job.getGroup(), datasourceTask.getCron(), job.getName(),
-        datasourceTask.getUpdateType());
+            datasourceTask.getUpdateType());
         boolean immediate = StringUtils.equalsIgnoreCase(datasourceTask.getSyncRate(),
-        DatasourceTaskServer.ScheduleType.RIGHTNOW.toString());
+            DatasourceTaskServer.ScheduleType.RIGHTNOW.toString());
         Long end = datasourceTask.getEndTime();
         Date endTime = end == null || end == 0 ? null : new Date(end);
         if (!immediate && endTime != null && endTime.before(new Date())) {
             if (edit == null) {
                 deleteSchedule(datasourceTask);
+                datasourceTaskServer.markScheduleRegistered(datasourceTask.getId());
             } else {
                 var previous = scheduleManager.readTrigger(trigger);
                 if (previous != null) edit.afterCommit(() -> scheduleManager.removeUnchangedTrigger(previous));
@@ -1271,9 +1303,18 @@ public class DatasourceSyncManage {
         var start = new Date(datasourceTask.getStartTime());
         var triggerData = new JobDataMap();
         Runnable publish = immediate
-        ? () -> scheduleManager.addOrUpdateSingleJob(job, trigger, ExtractDataJob.class, start, data, triggerData)
-        : () -> scheduleManager.addOrUpdateCronJob(job, trigger, ExtractDataJob.class, datasourceTask.getCron(),
-        start, endTime, data, triggerData);
+            ? () -> scheduleManager.addOrUpdateSingleJob(job, trigger, ExtractDataJob.class, start, data, triggerData)
+            : () -> scheduleManager.addOrUpdateCronJob(job, trigger, ExtractDataJob.class, datasourceTask.getCron(),
+            start, endTime, data, triggerData);
+        Runnable publishWithState = () -> {
+            try {
+                publish.run();
+                datasourceTaskServer.markScheduleRegistered(datasourceTask.getId());
+            } catch (Exception e) {
+                datasourceTaskServer.markScheduleFailed(datasourceTask.getId(), e.getMessage());
+                throw e;
+            }
+        };
         if (edit != null) {
             String marker = edit.id().toString();
             var previous = scheduleManager.readTrigger(trigger);
@@ -1287,13 +1328,13 @@ public class DatasourceSyncManage {
                 var expectedTask = TaskSchedule.of(datasourceTask);
                 edit.afterCommit(() -> {
                     var current = datasourceTaskServer.selectById(expectedTask.id());
-                    if (current != null && expectedTask.equals(TaskSchedule.of(current))) publish.run();
+                    if (current != null && expectedTask.equals(TaskSchedule.of(current))) publishWithState.run();
                 });
                 return;
             }
             edit.afterRollback(() -> scheduleManager.removeUncommittedEditTrigger(trigger, marker));
         }
-        publish.run();
+        publishWithState.run();
     }
 
     public void retireScheduleAfterEdit(CoreDatasourceTask task, DatasourceSaveOrchestrator.EditExecution edit) {
@@ -1303,10 +1344,10 @@ public class DatasourceSyncManage {
     }
 
     private record TaskSchedule(Long id, Long datasourceId, String rate, String expression, Long start, Long end,
-    String updateType) {
+                                String updateType) {
         private static TaskSchedule of(CoreDatasourceTask task) {
             return new TaskSchedule(task.getId(), task.getDsId(), task.getSyncRate(), task.getCron(), task.getStartTime(),
-            task.getEndTime(), task.getUpdateType());
+                task.getEndTime(), task.getUpdateType());
         }
     }
 
