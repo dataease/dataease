@@ -32,6 +32,7 @@ import {
   Ref
 } from 'vue'
 import { debounce } from 'lodash-es'
+import { onBeforeRouteLeave } from 'vue-router_2'
 import { useI18n } from '@/hooks/web/useI18n'
 import { Base64 } from 'js-base64'
 import useClipboard from 'vue-clipboard3'
@@ -285,6 +286,7 @@ const systemVariableNames = computed<string[]>(() =>
     : []
 )
 onMounted(async () => {
+  window.addEventListener('beforeunload', handleBeforeUnload)
   dsChange(sqlNode.value.datasourceId)
   if (!desktop) await handleSearchVariableApi()
   if (!myCm.value) return
@@ -295,6 +297,8 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
+  window.removeEventListener('beforeunload', handleBeforeUnload)
   codeCom.value?.destroy()
 })
 
@@ -473,13 +477,45 @@ const emits = defineEmits(['close', 'save'])
 
 let changeFlag = false
 const changeFlagCode = ref(false)
+const saving = ref(false)
+let disposed = false
+let sql = ''
 const setFlag = () => {
   changeFlag = true
   changeFlagCode.value = true
 }
-let sql = ''
+
+const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+  if (!saving.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+const confirmClose = async (): Promise<boolean> => {
+  try {
+    await ElMessageBox.confirm(t('data_set.saving_close_confirm'), {
+      confirmButtonText: t('dataset.confirm'),
+      cancelButtonText: t('common.cancel'),
+      confirmButtonType: 'primary',
+      type: 'warning',
+      autofocus: false,
+      showClose: false
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
+onBeforeRouteLeave(async () => {
+  if (!saving.value) return true
+  if (!(await confirmClose())) return false
+  close()
+  return true
+})
 
 const save = () => {
+  if (saving.value) return
   if (!sqlNode.value.tableName.trim()) {
     ElMessage.error(t('data_set.cannot_be_empty'))
     return
@@ -489,25 +525,29 @@ const save = () => {
     return
   }
   parseVariable()
-  sql = setNameIdTrans('name', 'id', codeCom.value.state.doc.toString())
+  const executedSql = setNameIdTrans('name', 'id', codeCom.value.state.doc.toString())
   sqlNode.value.changeFlag = true
-  if (!sql.trim()) {
+  if (!executedSql.trim()) {
     ElMessage.error(t('data_set.cannot_be_empty_de'))
     return
   }
-  sqlNode.value.sql = Base64.encode(sql)
+  sqlNode.value.sql = Base64.encode(executedSql)
+  saving.value = true
   emits(
     'save',
     {
       ...sqlNode.value,
-      sql: Base64.encode(sql),
+      sql: Base64.encode(executedSql),
       sqlVariableDetails: JSON.stringify(state.variables)
     },
-    () => {
-      ElMessage.success(t('common.save_success'))
+    (success = true) => {
+      saving.value = false
+      if (!success) return
+      sql = executedSql
+      changeFlag = false
+      if (!disposed) ElMessage.success(t('common.save_success'))
     }
   )
-  changeFlag = false
 }
 
 const close = () => {
@@ -520,6 +560,15 @@ const close = () => {
 }
 
 const handleClose = () => {
+  if (saving.value) {
+    confirmClose().then(confirmed => {
+      if (!confirmed) return
+      close()
+      changeFlag = false
+      changeFlagCode.value = false
+    })
+    return
+  }
   let sqlNew = setNameIdTrans('name', 'id', codeCom.value.state.doc.toString())
 
   if (changeFlag || sql !== sqlNew || !sqlNew.trim()) {
@@ -852,7 +901,12 @@ const mousedownDrag = () => {
         </template>
         {{ t('auth.sysParams') }}
       </el-button>
-      <el-button :disabled="!changeFlagCode" @click="save" type="primary">
+      <el-button
+        :disabled="!changeFlagCode || saving"
+        :loading="saving"
+        @click="save"
+        type="primary"
+      >
         {{ t('data_set.save') }}</el-button
       >
       <el-divider direction="vertical" />
