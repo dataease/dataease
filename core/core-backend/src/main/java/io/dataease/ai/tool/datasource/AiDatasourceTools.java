@@ -381,10 +381,10 @@ public class AiDatasourceTools {
         scope.turnCatalog.fields.remove(table);
         var fields = catalog.fields(table);
         authorize(scope);
-        if (fields == null || fields.stream().anyMatch(Objects::isNull)) throw AiErrors.error("physical_fields_incomplete");
+        requirePhysicalNames(fields);
         scope.turnCatalog.ambiguousFields.put(table, foldedColumnCollisions(fields));
         var selected = fields.stream().filter(field -> names.contains(field.getOriginName())).toList();
-        return projectPhysicalFields(table, selected);
+        return projectFields(table, selected, true);
     }
 
     private Set<String> foldedColumnCollisions(List<TableField> fields) {
@@ -397,10 +397,14 @@ public class AiDatasourceTools {
         return Collections.unmodifiableSet(duplicates);
     }
 
-    private TableFields projectPhysicalFields(String table, List<TableField> fields) {
+    private static void requirePhysicalNames(List<TableField> fields) {
         if (fields == null || fields.stream().anyMatch(field -> field == null
                 || field.getOriginName() == null || field.getOriginName().isBlank()))
             throw AiErrors.error("physical_fields_incomplete");
+    }
+
+    private TableFields projectPhysicalFields(String table, List<TableField> fields) {
+        requirePhysicalNames(fields);
         return projectFields(table, fields, true);
     }
 

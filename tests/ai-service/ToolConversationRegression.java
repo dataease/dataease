@@ -314,12 +314,16 @@ public final class ToolConversationRegression {
         String previous = mode.getAndSet("incomplete-fields");
         sent.clear();
         try {
-            var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                    .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11",
-                            "editorId", "missing-fields", "sql", "", "isCross", false)))).andReturn().getResponse().getContentAsByteArray());
-            var run = start(mvc, session, "Read fields in AI_PROBE");
-            failedRun(mvc, run, "physical_fields_incomplete", "TOOL");
-            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            for (String check : List.of("incomplete-named-fields", "incomplete-fields")) {
+                sent.clear();
+                mode.set(check);
+                var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                        .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11",
+                                "editorId", "missing-fields", "sql", "", "isCross", false)))).andReturn().getResponse().getContentAsByteArray());
+                var run = start(mvc, session, "Read fields in AI_PROBE");
+                failedRun(mvc, run, "physical_fields_incomplete", "TOOL");
+                mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            }
 
             var opening = mvc.perform(post("/ai/conversations").header("X-DE-Error-Contract", "2")
                     .contentType(MediaType.APPLICATION_JSON).content(CalcFieldRegression.opening())).andReturn().getResponse();
@@ -747,6 +751,8 @@ public final class ToolConversationRegression {
                     content = sent.size() == 1
                             ? frame(Map.of("content", "Example: synthetic-"), "").replace("\"finish_reason\":\"\"", "\"finish_reason\":null") + call("tables", "list_tables", "{}")
                             : frame(Map.of("content", "key Values"), "stop");
+                } else if (sent.size() == 1 && "incomplete-named-fields".equals(mode.get())) {
+                    content = call("named", "get_named_table_fields", "{\"table\":\"AI_PROBE\",\"fields\":\"ID\"}");
                 } else if (sent.size() == 1 && Set.of("fields", "input-results", "oversized-fields", "incomplete-fields").contains(mode.get())) {
                     content = frame(Map.of("tool_calls", List.of(Map.of("index", 0, "id", "call-fields", "type", "function", "function", Map.of("name", "get_table_fields", "arguments", "{\"ta")))), "")
                             .replace("\"finish_reason\":\"\"", "\"finish_reason\":null")
@@ -881,6 +887,11 @@ public final class ToolConversationRegression {
                     if (!Objects.equals(request.getDatasourceId(), 11L) || !request.getTableName().matches("AI_PROBE[234]?")) throw new AssertionError("field scope expanded");
                     reads.add("fields");
                     if ("incomplete-fields".equals(mode.get())) yield List.of(new TableField());
+                    if ("incomplete-named-fields".equals(mode.get())) {
+                        var missing = new TableField();
+                        missing.setOriginName(" ");
+                        yield List.of(missing);
+                    }
                     if ("oversized-fields".equals(mode.get())) yield java.util.stream.IntStream.range(0, 257).mapToObj(i -> {
                         var field = new TableField();
                         field.setOriginName(i == 0 ? "ID" : "ID" + i);
