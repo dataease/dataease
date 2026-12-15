@@ -358,8 +358,9 @@ const handleTableTreeNodeClick = data => {
 }
 
 // 复制提示的 reference 只在 hover 时参与布局，鼠标移出节点时主动关闭，
-// 并在关闭动画期间保持图标可见，避免 tooltip 被重新定位到页面左上角
-const copyTipOpenName = ref('')
+// 并在关闭动画期间保持图标可见，避免 tooltip 被重新定位到页面左上角。
+// 滚动时可能同时存在多个正在关闭的提示，需要按节点分别保留图标可见状态。
+const copyTipOpenKeys = ref(new Set<string>())
 const copyTooltipRefs = new Map<string, { hide: () => void }>()
 
 const setCopyTooltipRef = (key: string) => (instance: { hide: () => void } | null) => {
@@ -371,13 +372,11 @@ const setCopyTooltipRef = (key: string) => (instance: { hide: () => void } | nul
 }
 
 const openCopyTip = (key: string) => {
-  copyTipOpenName.value = key
+  copyTipOpenKeys.value.add(key)
 }
 
 const closeCopyTip = (key: string) => {
-  if (copyTipOpenName.value === key) {
-    copyTipOpenName.value = ''
-  }
+  copyTipOpenKeys.value.delete(key)
 }
 
 const hideCopyTooltip = (key: string) => {
@@ -1005,7 +1004,7 @@ const mousedownDrag = () => {
               class="table-tree-node"
               :class="{
                 active: activeName === data.tableName,
-                'copy-tip-open': copyTipOpenName === data.key
+                'copy-tip-open': copyTipOpenKeys.has(data.key)
               }"
               :title="data.tableName"
               @mouseleave="hideCopyTooltip(data.key)"
@@ -1020,7 +1019,7 @@ const mousedownDrag = () => {
                   effect="dark"
                   :content="t('common.copy')"
                   placement="top"
-                  @show="openCopyTip(data.key)"
+                  @before-show="openCopyTip(data.key)"
                   @hide="closeCopyTip(data.key)"
                 >
                   <el-icon class="hover-icon" @click.stop="copyInfo(data.tableName)">
@@ -1032,7 +1031,7 @@ const mousedownDrag = () => {
             <div
               v-else
               class="table-tree-field"
-              :class="{ 'copy-tip-open': copyTipOpenName === data.key }"
+              :class="{ 'copy-tip-open': copyTipOpenKeys.has(data.key) }"
               :title="data.field.description || data.field.originName"
               @mouseleave="hideCopyTooltip(data.key)"
             >
@@ -1052,7 +1051,7 @@ const mousedownDrag = () => {
                   effect="dark"
                   :content="t('common.copy')"
                   placement="top"
-                  @show="openCopyTip(data.key)"
+                  @before-show="openCopyTip(data.key)"
                   @hide="closeCopyTip(data.key)"
                 >
                   <el-icon class="hover-icon" @click.stop="copyInfo(data.field.originName)">
