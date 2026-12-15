@@ -318,6 +318,7 @@ public final class TaskProgressRegression {
         System.out.println("PASS missing terminal callback is recovered, and task lookup survives delivery expiry with evidence until audit expiry or revocation");
 
         verifyMetadataRejection(port, semantics, provider, jdbc);
+        verifyUnstartedTables(port, semantics, provider, jdbc);
         verifyTaskRetryAudit(port, provider);
         verifyHistoricalAudit(port, jdbc, taskId);
 
@@ -374,6 +375,34 @@ public final class TaskProgressRegression {
                 || !"INTERRUPTED".equals(steps.at("/items/1/status").asText()))
             throw new AssertionError("repairing only an open step must mark its completed parent incomplete: " + completed + " " + steps);
     }
+    private static void verifyUnstartedTables(int port, String path, MetadataTaskRegression provider, JdbcTemplate jdbc) throws Exception {
+        int before = provider.requestCount();
+        var tables = List.of("Orders", "private-unverified", "Orders");
+        int capacity = jdbc.queryForObject("select task_max_running from core_ai_setting where id=1", Integer.class);
+        for (String failure : List.of("queue_timeout", "metadata_read_failed")) {
+            boolean queued = failure.equals("queue_timeout");
+            try {
+                if (queued) jdbc.update("update core_ai_setting set task_max_running=0 where id=1");
+                else provider.listUnavailable = true;
+                var id = request(port, path, "POST", tables).path("id").asText();
+                if (queued) jdbc.update("update core_ai_task_attempt set queue_deadline=0 where task_id=?", Long.valueOf(id));
+                var result = metadataResult(port, path, id);
+                var audit = auditResult(port, id, "FAILED");
+                var stats = result.path("metadata");
+                if (!failure.equals(result.path("errorCode").asText()) || stats.path("unprocessedCount").asInt() != 2
+                        || stats.path("failed").asInt(-1) != 0 || !stats.path("unprocessed").isEmpty()
+                        || !stats.equals(audit.at("/taskDiagnostics/metadata")) || audit.toString().contains("private-unverified")
+                        || result.toString().contains("private-unverified") || before != provider.requestCount())
+                    throw new AssertionError("Expected only the known unprocessed table count before processing: " + result
+                            + " versus " + audit + " model requests=" + (provider.requestCount() - before));
+            } finally {
+                provider.listUnavailable = false;
+                jdbc.update("update core_ai_setting set task_max_running=? where id=1", capacity);
+            }
+        }
+        System.out.println("PASS expired queue and unavailable table list retain counts without unauthorised names or sends");
+    }
+
     private static Map<String, Object> join(String left, String right, String leftField, String rightField) {
         return Map.of("name", left + "-" + right, "leftTable", left, "rightTable", right,
                 "conditions", List.of(Map.of("leftField", leftField, "rightField", rightField)),

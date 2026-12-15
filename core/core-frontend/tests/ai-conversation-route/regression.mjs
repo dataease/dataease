@@ -1401,6 +1401,16 @@ test('metadata outcomes separate writes, table results and relationship counts i
       details: [{ table: 'Orders', field: 'Id', reason: 'invalid_content' }]
     }
     assert.match(summary(semantic), /2.*0.*1.*0.*0.*0.*1/)
+    const pending = {
+      ...semantic,
+      written: 0,
+      partial: 0,
+      unprocessed: [],
+      unprocessedCount: 3,
+      details: []
+    }
+    assert.match(summary(pending), /0.*0.*0.*0.*0.*0.*3/)
+    assert.equal(details(pending).length, 0)
     assert.match(details(semantic).join(' '), /Orders.*Id.*Notes/)
     const reason = executionReason({
       status: 'PARTIAL',
@@ -1458,6 +1468,7 @@ test('refusal summaries name the entry, stage, reason and status in each support
       taskDiagnostics: { stage: 'OPEN' }
     }
     assert.match(executionReason(draft), /关联|關聯|join/i)
+    assert.match(executionReason({ ...draft, failureCode: 'request_input_limit' }), /30,000/)
     const stages = ['OPEN', 'START', 'RETRY'].map(stageLabel)
     assert.equal(new Set(stages).size, 3)
     assert.ok(stages.every(Boolean))

@@ -223,8 +223,10 @@ public final class AiTaskAudit {
     }
 
     public static String reference(String scene, AiConversationScene.Context resource) {
-        return scene + ":" + Objects.toString(resource.resourceId(), "") + "@" + resource.revision()
-                + (resource.selectedTables() == null ? "" : ":tables=" + resource.selectedTables());
+        String reference = scene + ":" + Objects.toString(resource.resourceId(), "") + "@" + resource.revision();
+        // The semantic selection is still unverified when the audit row is created.
+        if ("datasource-semantics".equals(scene) || resource.selectedTables() == null) return reference;
+        return reference + ":tables=" + resource.selectedTables();
     }
 
     private <T> T read(String value, Class<T> type) {
