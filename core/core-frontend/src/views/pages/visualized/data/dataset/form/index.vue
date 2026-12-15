@@ -3853,10 +3853,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
             float: right;
             height: 100%;
             width: calc(100% - 260px);
-
-            :deep(.ed-table--fit) {
-              margin-top: 1px;
-            }
+            padding-top: 1px;
 
             :deep(.ed-table__header-wrapper) {
               border-top: none;
@@ -4184,9 +4181,27 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
     transform: translateY(-50%);
     // 对齐「维度/指标」列左边界：24px 容器内边距 + 前置列宽合计 1482px
     left: 1506px;
-    @media (max-width: 1777px) {
-      // 表格出现横向滚动时，该列固定在右侧
-      left: calc(100% - 272px);
+  }
+
+  @media (max-width: 1777px) {
+    // 窄屏表格横向滚动时不再跟随列位置，控件整体停靠右侧，空间不足时换行
+    flex-wrap: wrap;
+    row-gap: 8px;
+    column-gap: 12px;
+    height: auto;
+    min-height: 64px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+
+    .cascader-batch {
+      position: static;
+      transform: none;
+      margin-left: auto;
+    }
+
+    .batch-convert-button {
+      position: static;
+      transform: none;
     }
   }
 
@@ -4198,7 +4213,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
 .batch-area {
   display: flex;
   flex-direction: column;
-  height: calc(100% - 55px);
+  height: calc(100% - 56px);
 }
 
 .dimension-manage-header {
