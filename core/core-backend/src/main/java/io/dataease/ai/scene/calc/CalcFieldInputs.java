@@ -20,20 +20,26 @@ final class CalcFieldInputs {
     final DatasetTableFieldDTO target;
     final List<Map<String,Object>> projection = new ArrayList<>();
 
+    static void checkFieldList(List<DatasetTableFieldDTO> fields) {
+        if (fields == null || fields.isEmpty()) throw AiErrors.error("calc_fields_invalid");
+        if (fields.size() > 256) throw AiErrors.error("calc_field_limit");
+        var ids = new HashSet<Long>();
+        for (var field : fields) {
+            if (field == null || field.getId() == null || !ids.add(field.getId())) throw AiErrors.error("calc_fields_invalid");
+        }
+    }
+
     CalcFieldInputs(DatasetGroupInfoDTO dataset, Long targetId, CalcFieldAccess.Grant grant,
                     Map<Long, CalcFieldAccess.Column> physical, AiQueryDialect.Dialect dialect, CalcFieldSemantics semantics) {
         hidden = grant.hidden();
         this.adapter = dialect.adapter();
         var fields = dataset.getAllFields();
-        if (fields == null || fields.isEmpty() || fields.size() > 256) throw AiErrors.error("input_limit");
-        var seen = new HashSet<Long>();
         DatasetTableFieldDTO editing = null;
         for (var f : fields) {
-            if (f == null || f.getId() == null || !seen.add(f.getId())) throw AiErrors.error("invalid");
             CalcFieldCanvas.clearAliases(f);
             f.setDataeaseName(grant.aliases().get(f.getId()));
             if (f.getId().equals(targetId)) {
-                if (!Objects.equals(f.getExtField(), 2)) throw AiErrors.error("invalid");
+                if (!Objects.equals(f.getExtField(), 2)) throw AiErrors.error("calc_fields_invalid");
                 editing = f;
                 continue;
             }
@@ -42,7 +48,7 @@ final class CalcFieldInputs {
             if (Objects.equals(f.getExtField(), 0)) {
                 if (column == null || !Objects.equals(column.column(), f.getOriginName())
                         || !Objects.equals(column.source(), f.getDatasourceId())
-                        || !Objects.equals(column.node(), f.getDatasetTableId())) throw AiErrors.error("invalid");
+                        || !Objects.equals(column.node(), f.getDatasetTableId())) throw AiErrors.error("calc_fields_invalid");
             } else if (!Objects.equals(f.getExtField(), 2)) continue;
             if (f.getName() == null || f.getName().isBlank() || f.getName().length() > 256 || f.getDeType() == null) continue;
             available.put(f.getId().toString(), f);
@@ -53,7 +59,7 @@ final class CalcFieldInputs {
         // across the dataset, while individual formulas may reference only parameters they own.
         var defaults = new HashMap<String, String>();
         var referenceIds = new HashSet<String>();
-        seen.forEach(id -> referenceIds.add(id.toString()));
+        fields.forEach(field -> referenceIds.add(field.getId().toString()));
         for (var field : fields) {
             if (hidden.contains(field.getId()) || field.getParams() == null || field.getParams().isEmpty()) continue;
             if (!Objects.equals(field.getExtField(), 2) || field.getParams().size() > 256) throw AiErrors.error("invalid");
@@ -224,12 +230,6 @@ final class CalcFieldInputs {
         for (var f : node.getCurrentDsFields()) {
             f.setDataeaseName(grant.aliases().get(f.getId()));
             if (grant.hidden().contains(f.getId())) f.setChecked(false);
-        }
-        var join = node.getUnionToParent();
-        if (join != null && join.getUnionFields() != null) for (var key : join.getUnionFields()) {
-            if (key == null || key.getParentField() == null || key.getCurrentField() == null
-                    || grant.hidden().contains(key.getParentField().getId()) || grant.hidden().contains(key.getCurrentField().getId()))
-                throw AiErrors.error("forbidden");
         }
         for (var child : node.getChildrenDs()) checkNodes(child, grant);
     }

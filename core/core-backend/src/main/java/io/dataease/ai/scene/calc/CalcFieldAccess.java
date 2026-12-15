@@ -127,6 +127,7 @@ public class CalcFieldAccess {
             }
             bindings.forEach((fid, column) -> { if (deniedColumns.contains(physicalKey(column))) hidden.add(fid); });
             if (hidden.contains(target)) throw AiErrors.error("forbidden");
+            for (var root : draft.getUnion()) verifyJoinPermissions(root, hidden, deniedColumns);
             var rowRules = policies.getRowPermissionsTree(id, identity.capture().actor());
             for (var rule : rowRules)
                 verifyRowFields(rule.getTree(), bindings, sourceColumns, draft);
@@ -136,6 +137,24 @@ public class CalcFieldAccess {
     }
 
     private List<Object> physicalKey(Column c) { return List.of(c.source(), c.table(), c.column()); }
+
+    private void verifyJoinPermissions(UnionDTO node, Set<Long> hidden, Set<List<Object>> deniedColumns) {
+        for (var child : node.getChildrenDs()) {
+            for (var pair : child.getUnionToParent().getUnionFields()) {
+                verifyJoinKey(node, pair.getParentField(), hidden, deniedColumns);
+                verifyJoinKey(child, pair.getCurrentField(), hidden, deniedColumns);
+            }
+            verifyJoinPermissions(child, hidden, deniedColumns);
+        }
+    }
+
+    private void verifyJoinKey(UnionDTO node, DatasetTableFieldDTO key, Set<Long> hidden, Set<List<Object>> deniedColumns) {
+        var table = node.getCurrentDs();
+        // A join can still refer to a hidden or masked column after it was deselected.
+        if (key.getId() != null && hidden.contains(key.getId())
+                || deniedColumns.contains(List.of(table.getDatasourceId(), table.getTableName(), key.getOriginName())))
+            throw AiErrors.error("forbidden");
+    }
 
     private boolean contains(List<BusiNodeVO> tree, long id, boolean leaf) {
         if (tree == null) return false;

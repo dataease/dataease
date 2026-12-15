@@ -60,10 +60,11 @@ final class CalcFieldCanvas {
         if (saved != null) saved.getUnion().forEach(this::indexSaved);
         if (draft.getUnion() == null || draft.getUnion().size() != 1) throw AiErrors.error("calc_canvas_manual");
         node(draft.getUnion().getFirst(), null, 0, sqlOutputEvidence == null ? Collections.emptyMap() : sqlOutputEvidence);
+        if (physical.values().stream().noneMatch(DatasetTableFieldDTO::getChecked)) throw AiErrors.error("calc_fields_invalid");
         draft.setSortFields(null);
     }
 
-    private void node(UnionDTO node, Map<Long, DatasetTableFieldDTO> parent, int depth, Map<Long, SqlOutputFields.Evidence> sqlOutputEvidence) {
+    private void node(UnionDTO node, JoinColumns parent, int depth, Map<Long, SqlOutputFields.Evidence> sqlOutputEvidence) {
         if (node == null || depth > 8 || tables.size() >= 16) throw AiErrors.error("input_limit");
         var table = node.getCurrentDs();
         if (table == null || table.getId() == null) throw AiErrors.error("invalid");
@@ -79,9 +80,13 @@ final class CalcFieldCanvas {
         // Preserve that type for the preview compiler's imported-table ownership check.
         boolean imported = (table.getType() == null || db) && importedSources.contains(id);
         if (!sql && !index && !db && !imported) throw AiErrors.error("calc_canvas_manual");
+        var fields = node.getCurrentDsFields();
+        if (fields == null) throw AiErrors.error("calc_fields_invalid");
+        if (fields.size() > 256) throw AiErrors.error("calc_field_limit");
         String name = table.getTableName();
         Set<String> allowed = new HashSet<>();
         Map<Long,String> savedColumns = new HashMap<>();
+        UnionDTO unchangedSql = null;
         Map<String, SqlOutputFields.Column> verifiedOutput = Map.of();
         if (sql) {
             var stored = savedSql.get(table.getId());
@@ -98,6 +103,8 @@ final class CalcFieldCanvas {
                     table.setSqlVariableDetails(original.getSqlVariableDetails());
                     name = original.getTableName();
                     table.setTableName(name);
+                    unchangedSql = stored;
+                    if (stored.getCurrentDsFields() == null) throw AiErrors.error("calc_fields_invalid");
                     for (var field : stored.getCurrentDsFields()) savedColumns.put(field.getId(), field.getOriginName());
                 } else {
                     hasDraftSql = true;
@@ -136,16 +143,14 @@ final class CalcFieldCanvas {
         }
         if (name == null || tables.putIfAbsent(table.getId(), table) != null) throw AiErrors.error("invalid");
         var local = new LinkedHashMap<Long, DatasetTableFieldDTO>();
-        var fields = node.getCurrentDsFields();
-        if (fields == null || fields.isEmpty() || fields.size() > 256) throw AiErrors.error("invalid");
         for (var f : fields) {
             if (f == null || f.getId() == null || !Objects.equals(f.getExtField(), 0)
                     || !nodeIdentifier(f.getOriginName(), index, imported)
                     || !Objects.equals(table.getId(), f.getDatasetTableId())
                     || (f.getDatasourceId() != null && !Objects.equals(table.getDatasourceId(), f.getDatasourceId()))
-                    || f.getChecked() == null || physical.putIfAbsent(f.getId(), f) != null) throw AiErrors.error("invalid");
+                    || f.getChecked() == null || physical.putIfAbsent(f.getId(), f) != null) throw AiErrors.error("calc_fields_invalid");
             if (!allowed.contains(f.getOriginName()) && !Objects.equals(savedColumns.get(f.getId()), f.getOriginName()))
-                throw AiErrors.error(verifiedOutput.isEmpty() ? "invalid" : "calc_sql_manual");
+                throw AiErrors.error(verifiedOutput.isEmpty() ? "calc_fields_invalid" : "calc_sql_manual");
             // Saved output columns may inherit the datasource from their canvas node.
             f.setDatasourceId(table.getDatasourceId());
             columns.put(f.getId(), new CalcFieldAccess.Column(table.getDatasourceId(), name, table.getId(), f.getOriginName()));
@@ -155,22 +160,62 @@ final class CalcFieldCanvas {
             restoreOutputType(f);
             clearAliases(f);
         }
+        // Only the unchanged saved query can reuse its recorded join keys. These
+        // names must never relax the output field ID checks above.
+        if (unchangedSql != null) {
+            allowed.addAll(savedColumns.values());
+            addSavedKeys(allowed, unchangedSql.getUnionToParent(), false);
+            if (unchangedSql.getChildrenDs() != null)
+                for (var child : unchangedSql.getChildrenDs()) addSavedKeys(allowed, child.getUnionToParent(), true);
+        }
+        var current = new JoinColumns(table, local, allowed, imported);
         if (parent != null) {
             var join = node.getUnionToParent();
             if (join == null || join.getUnionType() == null || !Set.of("1:1", "1:N", "N:1", "inner", "left", "right", "full").contains(join.getUnionType())
                     || join.getUnionFields() == null || join.getUnionFields().isEmpty() || join.getUnionFields().size() > 16)
-                throw AiErrors.error("invalid");
+                throw AiErrors.error("calc_join_invalid");
             for (var key : join.getUnionFields()) {
-                if (key == null || key.getParentField() == null || key.getCurrentField() == null) throw AiErrors.error("invalid");
-                var left = parent.get(key.getParentField().getId());
-                var right = local.get(key.getCurrentField().getId());
-                if (left == null || right == null) throw AiErrors.error("invalid");
-                key.setParentField(left);
-                key.setCurrentField(right);
+                if (key == null || key.getParentField() == null || key.getCurrentField() == null) throw AiErrors.error("calc_join_invalid");
+                key.setParentField(parent.resolve(key.getParentField()));
+                key.setCurrentField(current.resolve(key.getCurrentField()));
             }
         }
         if (node.getChildrenDs() == null) node.setChildrenDs(List.of());
-        for (var child : node.getChildrenDs()) node(child, local, depth + 1, sqlOutputEvidence);
+        for (var child : node.getChildrenDs()) node(child, current, depth + 1, sqlOutputEvidence);
+    }
+
+    private static void addSavedKeys(Set<String> names, UnionParamDTO join, boolean parent) {
+        if (join == null || join.getUnionFields() == null) return;
+        for (var pair : join.getUnionFields()) {
+            var field = parent ? pair.getParentField() : pair.getCurrentField();
+            if (field != null && Objects.equals(field.getExtField(), 0)) names.add(field.getOriginName());
+        }
+    }
+
+    private record JoinColumns(DatasetTableDTO table, Map<Long, DatasetTableFieldDTO> outputs,
+                               Set<String> allowed, boolean imported) {
+        DatasetTableFieldDTO resolve(DatasetTableFieldDTO key) {
+            var output = outputs.get(key.getId());
+            String name = key.getOriginName();
+            if ((key.getDatasetTableId() != null && !table.getId().equals(key.getDatasetTableId()))
+                    || (key.getDatasourceId() != null && !table.getDatasourceId().equals(key.getDatasourceId())))
+                throw AiErrors.error("calc_join_invalid");
+            if (output != null) {
+                if (name != null && !name.equals(output.getOriginName())) throw AiErrors.error("calc_join_invalid");
+                return output;
+            }
+            // The editor assigns IDs only to output fields. Rebuild an ON-only key from
+            // this table's metadata without making it available to formulas or the model.
+            if (!Objects.equals(key.getExtField(), 0) || !nodeIdentifier(name, false, imported) || !allowed.contains(name))
+                throw AiErrors.error("calc_join_invalid");
+            var field = new DatasetTableFieldDTO();
+            field.setDatasetTableId(table.getId());
+            field.setDatasourceId(table.getDatasourceId());
+            field.setOriginName(name);
+            field.setExtField(0);
+            field.setChecked(false);
+            return field;
+        }
     }
 
     void restoreOutputType(DatasetTableFieldDTO field) {
