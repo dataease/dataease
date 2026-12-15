@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -45,17 +46,17 @@ public class DatasourceRelationManage {
     }
 
     @Transactional
-    public int addSuggestions(Long datasourceId, List<Relation> suggestions) {
+    public Set<Integer> addSuggestions(Long datasourceId, Map<Integer, Relation> suggestions) {
         access.lock(datasourceId);
         var keys = new java.util.HashSet<RelationKey>();
         repository.findWithConditions(datasourceId).stream().map(this::relationView).forEach(row -> keys.add(key(row)));
-        int added = 0;
-        for (var suggestion : suggestions) {
+        var added = new LinkedHashSet<Integer>();
+        suggestions.forEach((index, suggestion) -> {
             if (keys.add(key(suggestion))) {
                 saveRelation(datasourceId, suggestion, false);
-                added++;
+                added.add(index);
             }
-        }
+        });
         return added;
     }
 

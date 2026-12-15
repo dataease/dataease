@@ -98,6 +98,12 @@ export function useAuditLabels() {
     return key === 'test_failed' ? t('ai_records.failure_unconfirmed') : t(`ai_service.${key}`)
   }
   const executionReason = (row: AiAuditSummary) => {
+    if (
+      row.failureCode === 'invalid' &&
+      !row.taskDiagnostics?.stage &&
+      /^datasource-(semantics|relations):/.test(row.resourceReference ?? '')
+    )
+      return t('ai_records.failure_unconfirmed')
     if (row.status === 'REJECTED') {
       if (row.failureCode === 'forbidden') return t('ai_conversation.operation_forbidden')
       if (row.failureCode === 'session_capacity') return t('ai_conversation.session_capacity')

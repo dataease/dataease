@@ -193,13 +193,17 @@ public class DatasourceSemanticManage {
 
     public record FieldSuggestion(String fieldName, String businessName, String description, String aliases) {}
 
+    public record SuggestionWrite(int written, boolean tableChanged, boolean confirmed) {}
+
     @Transactional
-    public int applySuggestion(Long datasourceId, TableSemantic snapshot, SemanticSuggestion suggestion, java.util.Set<String> physicalFields) {
+    public SuggestionWrite applySuggestion(Long datasourceId, TableSemantic snapshot, SemanticSuggestion suggestion,
+                                           java.util.Set<String> physicalFields) {
         access.lock(datasourceId);
         var table = table(datasourceId, snapshot.tableName());
         if (table == null || !table.isActive() || !table.isAvailable() || !table.getId().equals(snapshot.id())) {
-            return 0;
+            return new SuggestionWrite(0, true, false);
         }
+        boolean confirmed = table.isConfirmed() && suggestion.description() != null;
         int count = 0;
         if (!table.isConfirmed()) {
             String description = fill(table.getDescription(), suggestion.description(), 4000);
@@ -219,7 +223,11 @@ public class DatasourceSemanticManage {
         }
         for (var field : fieldRepository.findByTableSemantic_IdOrderByPosition(table.getId())) {
             var candidate = suggestions.get(field.getFieldName());
-            if (candidate == null || field.isConfirmed()) continue;
+            if (candidate == null) continue;
+            if (field.isConfirmed()) {
+                confirmed = true;
+                continue;
+            }
             String name = fill(field.getBusinessName(), candidate.businessName(), 255);
             String description = fill(field.getDescription(), candidate.description(), 4000);
             String aliases = fill(field.getAliases(), candidate.aliases(), 1000);
@@ -233,7 +241,7 @@ public class DatasourceSemanticManage {
                 count++;
             }
         }
-        return count;
+        return new SuggestionWrite(count, false, confirmed);
     }
 
     private static String fill(String current, String candidate, int limit) {

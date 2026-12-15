@@ -94,6 +94,7 @@ public class AiTaskManage implements AiToolConversationFeature {
         volatile String stage = "PREPARE";
         volatile List<FailedItem> failedItems = List.of();
         volatile boolean hasBatchProgress;
+        volatile java.util.function.Supplier<AiBusinessTaskScene.BatchProgress> itemTimeout;
         Throwable lastItemFailure;
         volatile TaskDiagnostics pendingDiagnostics;
         volatile boolean unsafeToolInFlight;
@@ -1084,8 +1085,12 @@ public class AiTaskManage implements AiToolConversationFeature {
             }
 
             @Override
+            public void onItemTimeout(java.util.function.Supplier<AiBusinessTaskScene.BatchProgress> summary) {
+                run.itemTimeout = summary;
+            }
+
+            @Override
             public void itemFailed(String item, RuntimeException cause) {
-                if ("metadata_invalid".equals(AiErrors.taskCode(cause))) work.businessAudit().validationFailed();
                 var evidence = diagnostics(run, cause);
                 var items = new ArrayList<>(run.failedItems);
                 items.add(new FailedItem(item, AiErrors.taskCode(cause), evidence.stage(), evidence.httpStatus(), evidence.providerCode()));
@@ -1101,7 +1106,9 @@ public class AiTaskManage implements AiToolConversationFeature {
                 String result = calls.send().apply(prompt).getResult().getOutput().getText();
                 try {
                     run.stage = "VALIDATE";
+                    int failures = run.failedItems.size();
                     T validated = validate.apply(result);
+                    if (run.failedItems.size() > failures) attempt.validationFailed();
                     run.stage = "PREPARE";
                     return validated;
                 } catch (RuntimeException invalid) {
@@ -1128,6 +1135,8 @@ public class AiTaskManage implements AiToolConversationFeature {
                         attempt.setAuditDiagnostics(encode(new TaskDiagnostics(null, null, null, run.failedItems,
                                 !run.failedItems.isEmpty() && hasBatchProgress(batch)).withMetadata(batch.metadata())));
                     }
+                    // The terminal writer takes the same attempt lock. Never replace this write with a timeout.
+                    run.itemTimeout = null;
                     return summary;
                 });
                 run.hasBatchProgress = hasBatchProgress(saved);
@@ -1274,6 +1283,12 @@ public class AiTaskManage implements AiToolConversationFeature {
                 if (result != null && "BUSINESS_FAILURE".equals(decode(result, Result.class).type())) {
                     var failure = decode(result, Result.class);
                     String summary = attempt.getResultJson() == null ? null : decode(attempt.getResultJson(), Result.class).text();
+                    var timeout = run.itemTimeout;
+                    if ("execution_timeout".equals(error) && timeout != null && diagnostics != null) {
+                        var stopped = timeout.get();
+                        summary = encode(stopped);
+                        attempt.setAuditDiagnostics(encode(diagnostics.withMetadata(stopped.metadata())));
+                    }
                     savedResult = encode(new Result("BUSINESS_FAILURE", encode(new BusinessFailure(summary, failure.text())),
                             null, run.work.context().resourceId(), run.work.context().resourceName(), run.work.context().revision(), run.work.input().editorId(), null));
                 }

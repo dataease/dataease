@@ -1344,7 +1344,13 @@ test('metadata outcomes separate writes, table results and relationship counts i
         })
       }
     })
-    const { summary, details } = useMetadataAiResult()
+    const { summary, details, failure } = useMetadataAiResult()
+    assert.equal(failure('invalid'), messages.ai_conversation.unknown_failure)
+    assert.equal(
+      failure('metadata_parse_failed'),
+      messages.ai_service.failure_metadata_parse_failed
+    )
+    assert.equal(failure('unrecognized-code'), messages.ai_conversation.unknown_failure)
     const result = {
       kind: 'RELATION',
       written: 3,
@@ -1387,6 +1393,15 @@ test('metadata outcomes separate writes, table results and relationship counts i
       }
     })
     assert.equal(reason, messages.ai_service.failure_metadata_invalid)
+    assert.equal(
+      executionReason({
+        status: 'PARTIAL',
+        feature: 'background-assistance',
+        resourceReference: 'datasource-semantics:11',
+        failureCode: 'invalid'
+      }),
+      messages.ai_records.failure_unconfirmed
+    )
   }
 })
 

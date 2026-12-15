@@ -304,7 +304,10 @@ public final class TaskProgressRegression {
         int beforeMissing = provider.requestCount();
         String missing = request(port, semantics, "POST", List.of("Notes")).path("id").asText();
         var missingResult = metadataResult(port, semantics, missing);
-        var missingAudit = auditResult(port, missing, "CANCELLED");
+        if (!"FAILED".equals(missingResult.path("status").asText())
+                || !"metadata_unavailable".equals(missingResult.at("/metadata/details/0/reason").asText()))
+            throw new AssertionError("a missing table at preparation is not a cancelled task: " + missingResult);
+        var missingAudit = auditResult(port, missing, "FAILED");
         var missingSummary = request(port, "/ai/audit/" + missingAudit.path("executionId").asText() + "/summary", "GET", null);
         var latestFailure = request(port, semantics + "/status", "POST", latest);
         if (!missing.equals(latestFailure.path("id").asText())
@@ -315,23 +318,26 @@ public final class TaskProgressRegression {
         var afterAuditExpiry = request(port, semantics + "/status", "POST", latest);
         if (!missing.equals(afterAuditExpiry.path("id").asText()) || afterAuditExpiry.hasNonNull("diagnosticId"))
             throw new AssertionError("delivery can outlive its evidence, but cannot promise an expired diagnostic");
-        if (!"scope_changed".equals(missingResult.path("errorCode").asText()) || provider.requestCount() != beforeMissing
-                || !"scope_changed".equals(missingSummary.path("failureCode").asText())
+        if (!"metadata_unavailable".equals(missingResult.path("errorCode").asText()) || provider.requestCount() != beforeMissing
+                || !"metadata_unavailable".equals(missingSummary.path("failureCode").asText())
                 || !"Notes".equals(missingSummary.at("/taskDiagnostics/failedItems/0/item").asText())
                 || !"PREPARE".equals(missingSummary.at("/taskDiagnostics/failedItems/0/stage").asText())
                 || missingSummary.path("lastSequence").asInt(-1) != 0 || missingSummary.at("/tokenUsage/modelRequests").asInt(-1) != 0)
             throw new AssertionError("metadata preparation must report the selected missing table with zero sends: " + missingSummary);
         verifySemanticSuggestions(port, datasource, provider);
+        verifyRelations(port, datasource, provider);
         verifyProviderTimeouts(port, semantics, provider, jdbc);
         verifyPartialExecutionTimeout(port, semantics, provider, jdbc);
         jdbc.update("update core_ai_setting set max_model_requests=1 where id=1");
         jdbc.update("update core_datasource_table_semantic set business_description=null where datasource_id=11 and table_name='Orders'");
-        String limited = request(port, semantics, "POST", tables).path("id").asText();
+        String limited = request(port, semantics, "POST", List.of("Orders", "Customers", "Notes")).path("id").asText();
         var stopped = metadataResult(port, semantics, limited);
-        var row = request(port, "/ai/audit/lookup?number=" + limited, "GET", null).path(0);
+        var row = auditResult(port, limited, "PARTIAL");
         var summary = request(port, "/ai/audit/" + row.path("executionId").asText() + "/summary", "GET", null);
         if (!"PARTIAL".equals(stopped.path("status").asText()) || stopped.path("failed").asInt(-1) != 1
                 || !"step_limit".equals(stopped.path("errorCode").asText()) || !"PARTIAL".equals(row.path("status").asText())
+                || !"Notes".equals(stopped.at("/metadata/unprocessed/0").asText())
+                || !stopped.path("metadata").equals(summary.at("/taskDiagnostics/metadata"))
                 || !"step_limit".equals(summary.path("failureCode").asText()) || summary.at("/tokenUsage/modelRequests").asInt(-1) != 1)
             throw new AssertionError("a second table needing a send must end the attempt with the real request limit: " + stopped + " " + row + " " + summary);
         System.out.println("PASS metadata table continuation stops the whole attempt at the shared request limit and retains the real model exchange");
@@ -347,6 +353,85 @@ public final class TaskProgressRegression {
                 || !"INTERRUPTED".equals(steps.at("/items/1/status").asText()))
             throw new AssertionError("repairing only an open step must mark its completed parent incomplete: " + completed + " " + steps);
     }
+    private static Map<String, Object> join(String left, String right, String leftField, String rightField) {
+        return Map.of("name", left + "-" + right, "leftTable", left, "rightTable", right,
+                "conditions", List.of(Map.of("leftField", leftField, "rightField", rightField)),
+                "cardinality", "MANY_TO_ONE", "joinType", "LEFT");
+    }
+
+    private static void verifyRelations(int port, String datasource, MetadataTaskRegression provider) throws Exception {
+        var path = datasource + "/ai/RELATION";
+        var tables = List.of("Orders", "Customers", "Regions", "Notes");
+        int before = provider.requestCount();
+        var order = join("Orders", "Customers", "Customer_ID", "Id");
+        var reverse = join("Customers", "Orders", "Id", "Customer_ID");
+        var badType = new HashMap<>(order);
+        badType.put("joinType", "invalid");
+        var badConditions = new HashMap<>(order);
+        badConditions.put("conditions", List.of());
+        provider.removeNotesAfterAnswer = true;
+        provider.answerOnce(TaskNode.JSON.writeValueAsString(Map.of("relations", List.of(
+                order, join("Customers", "Regions", "Id", "Id"), join("Orders", "Regions", "Customer_ID", "Id"),
+                reverse, order, join("Notes", "Orders", "Message", "Customer_ID"),
+                join("private-table", "Orders", "Id", "Customer_ID"), join("Orders", "Customers", "private-key", "Id"),
+                badConditions, badType))));
+        var id = request(port, path, "POST", tables).path("id").asText();
+        var task = metadataResult(port, path, id);
+        var stats = task.path("metadata");
+        provider.notesMissing = provider.removeNotesAfterAnswer = false;
+        if (!"PARTIAL".equals(task.path("status").asText()) || stats.path("written").asInt() != 3
+                || stats.path("skipped").asInt() != 2 || stats.path("changed").asInt() != 1 || stats.path("failed").asInt() != 4
+                || !stats.path("details").findValuesAsText("reason").equals(List.of("duplicate", "duplicate", "changed",
+                        "invalid_table", "invalid_field", "invalid_condition", "invalid_relation"))
+                || task.toString().contains("private-"))
+            throw new AssertionError("separate duplicate, changed and invalid suggestions from writes: " + task);
+        var audit = auditResult(port, id, "PARTIAL");
+        var stored = request(port, datasource + "/relations", "GET", null);
+        if (!stats.equals(audit.at("/taskDiagnostics/metadata")) || stored.size() != 3 || before + 1 != provider.requestCount()
+                || !"VALIDATE".equals(audit.at("/taskDiagnostics/stage").asText())
+                || !request(port, "/ai/audit/" + audit.path("executionId").asText() + "/entries", "GET", null)
+                        .at("/items/0/validationFailed").asBoolean())
+            throw new AssertionError("three new relationships under a single audited request: " + audit + " " + stored);
+
+        var empty = submitAnswer(port, path, tables, provider, Map.of("relations", List.of()), "SUCCESS");
+        var duplicates = submitAnswer(port, path, tables, provider, Map.of("relations", List.of(order, reverse)), "SUCCESS");
+        var invalid = submitAnswer(port, path, tables, provider, Map.of("relations", List.of(badType, badConditions)), "FAILED");
+        var skipped = submitAnswer(port, path, tables, provider, Map.of("relations", List.of(order, badType)), "FAILED");
+        var broken = submitAnswer(port, path, tables, provider, Map.of("other", List.of()), "FAILED");
+        if (empty.at("/metadata/details").size() != 0 || empty.path("skipped").asInt(-1) != 0
+                || duplicates.path("skipped").asInt() != 2 || invalid.path("failed").asInt() != 2
+                || skipped.path("skipped").asInt() != 1 || skipped.path("failed").asInt() != 1
+                || !"metadata_parse_failed".equals(broken.path("errorCode").asText())
+                || !"metadata_invalid".equals(invalid.path("errorCode").asText())
+                || !stored.equals(request(port, datasource + "/relations", "GET", null)))
+            throw new AssertionError("empty, duplicates, invalid and malformed results must leave stored relationships untouched");
+        provider.notesMissing = true;
+        before = provider.requestCount();
+        var unavailable = metadataResult(port, path, request(port, path, "POST", tables).path("id").asText());
+        provider.notesMissing = false;
+        if (!"FAILED".equals(unavailable.path("status").asText()) || before != provider.requestCount()
+                || !"Notes".equals(unavailable.at("/metadata/details/0/table").asText())
+                || !"metadata_unavailable".equals(unavailable.at("/metadata/details/0/reason").asText())
+                || unavailable.path("failed").asInt(-1) != 0)
+            throw new AssertionError("preparation must identify a missing table without inventing failed relationships: " + unavailable);
+        System.out.println("PASS 3 writes, 2 duplicates, 1 schema change and 4 invalid suggestions; empty, duplicate-only and failed batches");
+    }
+
+    private static JsonNode submitAnswer(int port, String path, List<String> tables, MetadataTaskRegression provider,
+                                         Object answer, String status) throws Exception {
+        int before = provider.requestCount();
+        provider.answerOnce(TaskNode.JSON.writeValueAsString(answer));
+        String id = request(port, path, "POST", tables).path("id").asText();
+        var task = metadataResult(port, path, id);
+        if (!status.equals(task.path("status").asText()) || provider.requestCount() != before + 1)
+            throw new AssertionError("expected one request and " + status + ": " + task);
+        var audit = auditResult(port, id, "SUCCESS".equals(status) ? "COMPLETED" : status);
+        if (audit.at("/tokenUsage/modelRequests").asInt() != 1 || task.path("written").asInt(-1) != 0
+                || task.hasNonNull("metadata") && !task.path("metadata").equals(audit.at("/taskDiagnostics/metadata")))
+            throw new AssertionError("expected one audited model request without writes: " + task + " " + audit);
+        return task;
+    }
+
     private static void verifySemanticSuggestions(int port, String datasource, MetadataTaskRegression provider) throws Exception {
         var path = datasource + "/ai/SEMANTIC";
         int before = provider.requestCount();
@@ -376,6 +461,27 @@ public final class TaskProgressRegression {
                 || !"销售订单明细".equals(orders.path("description").asText()) || !"买家编号".equals(fields.at("/fields/0/businessName").asText())
                 || fields.at("/fields/0/aliases").isTextual())
             throw new AssertionError("preserve usable writes, mark only the one model exchange: " + audit + " " + fields);
+        request(port, datasource + "/tables/add", "POST", List.of("Notes"));
+        var notes = List.of("Notes");
+        provider.removeNotesAfterAnswer = true;
+        var changed = submitAnswer(port, path, notes, provider, Map.of("description", "unsafe", "fields", List.of()), "SUCCESS");
+        provider.notesMissing = provider.removeNotesAfterAnswer = false;
+        if (changed.at("/metadata/changed").asInt() != 1 || changed.path("skipped").asInt(-1) != 0)
+            throw new AssertionError("a removed table during generation must not be counted as unchanged: " + changed);
+        request(port, datasource + "/table", "POST", Map.of("tableName", "Notes", "description", "人工说明"));
+        var omitted = submitAnswer(port, path, notes, provider,
+                Map.of("description", "ignored", "fields", List.of()), "SUCCESS");
+        var preserved = request(port, datasource + "/semantics", "GET", null).at("/tables/2");
+        if (!"人工说明".equals(preserved.path("description").asText()) || !preserved.path("confirmed").asBoolean()
+                || omitted.path("skipped").asInt() != 1 || !"omitted".equals(omitted.at("/metadata/details/0/reason").asText()))
+            throw new AssertionError("legal omission must preserve manually confirmed content: " + omitted);
+        provider.beforeCustomers(() -> { throw new IllegalStateException("private-read-error"); });
+        before = provider.requestCount();
+        var failed = metadataResult(port, path, request(port, path, "POST", List.of("Customers")).path("id").asText());
+        if (!"metadata_read_failed".equals(failed.path("errorCode").asText()) || provider.requestCount() != before
+                || failed.toString().contains("private-read-error"))
+            throw new AssertionError("a schema read failure must not imply a model failure or a changed schema: " + failed);
+        System.out.println("PASS partial table, protected manual description, omitted fields, removed table and failed schema read");
     }
 
     private static void verifyPartialExecutionTimeout(int port, String semantics, MetadataTaskRegression provider, JdbcTemplate jdbc) throws Exception {
@@ -386,7 +492,7 @@ public final class TaskProgressRegression {
         try {
             jdbc.update("update core_ai_setting set background_timeout_seconds=10, model_idle_timeout_seconds=60 where id=1");
             String path = semantics + "?submissionKey=held-request";
-            var tables = List.of("Orders", "Customers");
+            var tables = List.of("Orders", "Customers", "Notes");
             var id = request(port, path, "POST", tables).path("id").asText();
             var lookup = Map.of("submissionKey", "held-request", "tables", tables);
             var progress = request(port, semantics + "/status", "POST", lookup);
@@ -404,6 +510,11 @@ public final class TaskProgressRegression {
             if (task.path("written").asInt() < 1 || !"PARTIAL".equals(task.path("status").asText())
                     || !"execution_timeout".equals(task.path("errorCode").asText()) || !"execution_timeout".equals(audit.path("failureCode").asText())
                     || audit.at("/tokenUsage/modelRequests").asInt(-1) != 2
+                    || task.at("/metadata/failed").asInt(-1) != 1
+                    || !"Customers".equals(task.at("/metadata/details/0/table").asText())
+                    || !"execution_timeout".equals(task.at("/metadata/details/0/reason").asText())
+                    || !"Notes".equals(task.at("/metadata/unprocessed/0").asText())
+                    || !task.path("metadata").equals(audit.at("/taskDiagnostics/metadata"))
                     || elapsed < 10000)
                 throw new AssertionError("the second table must time out after the first committed: " + task + " " + audit);
             System.out.println("PASS semantic task PARTIAL/execution_timeout after " + elapsed + " ms, writes=" + task.path("written")
@@ -475,7 +586,8 @@ public final class TaskProgressRegression {
         jdbc.update("update core_ai_task_attempt set result_json=? where task_id=?", partial, Long.valueOf(taskId));
         cleanRetention.run();
         var repaired = auditResult(port, taskId, "PARTIAL");
-        if (!"invalid".equals(repaired.path("failureCode").asText()) || !repaired.path("taskDiagnostics").isNull())
+        if (!"invalid".equals(repaired.path("failureCode").asText()) || !repaired.path("taskDiagnostics").isNull()
+                || metadataResult(port, semantics, taskId).hasNonNull("metadata"))
             throw new AssertionError("a retained business summary must recover a historical partial failure without inventing details");
 
         // Restore a legacy pre-dispatch cancellation with no execution or retained result.

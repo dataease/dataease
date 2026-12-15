@@ -91,17 +91,20 @@ public class AiDatasourceMetadataScenes {
             var remaining = metadata.unprocessed();
             var all = new ArrayList<>(metadata.details());
             all.addAll(details);
+            boolean changed = error == null && details.stream().anyMatch(d -> "changed".equals(d.reason()));
             var next = new MetadataResult(Kind.SEMANTIC, written + writes,
                     metadata.completed() + (writes > 0 && error == null ? 1 : 0),
                     metadata.partial() + (writes > 0 && error != null ? 1 : 0),
-                    skipped + (writes == 0 && error == null ? 1 : 0), 0,
+                    skipped + (writes == 0 && error == null && !changed ? 1 : 0), metadata.changed() + (changed ? 1 : 0),
                     failed + (writes == 0 && error != null ? 1 : 0), remaining.subList(1, remaining.size()), all);
             return new Summary(next.written(), next.skipped(), next.failed(), error == null ? errorCode : error,
                     trace == null ? stackTrace : trace, next);
         }
 
-        Summary noWrite(String name, String reason) {
-            return table(0, null, null, List.of(new MetadataDetail(null, name, null, null, reason)));
+        Summary noWrite(String name, String reason, List<MetadataDetail> issues) {
+            var details = new ArrayList<>(issues);
+            details.add(new MetadataDetail(null, name, null, null, reason));
+            return table(0, issues.isEmpty() ? null : "metadata_invalid", null, details);
         }
     }
 
@@ -182,18 +185,22 @@ public class AiDatasourceMetadataScenes {
 
     private record Column(String name, String type, String comment) {}
     private record TableMetadata(String name, String comment, List<Column> fields) {}
-    private record RelationSuggestion(String name, String leftTable, String rightTable, List<Condition> conditions,
-                                      Cardinality cardinality, JoinType joinType, String description) {}
-    private record RelationSuggestions(List<RelationSuggestion> relations) {}
     private record FieldTarget(String fieldName, boolean businessName, boolean description, boolean aliases) {}
 
     private record TableTarget(boolean description) {}
 
     private record SemanticInput(TableMetadata metadata, TableTarget table, List<FieldTarget> fields) {}
 
-    private TableMetadata metadata(Long datasourceId, String name) {
-        var source = physical.datasource(datasourceId);
-        return metadata(source, DatasourceMetadataSource.listedTable(physical.tables(datasourceId, source), name));
+    private static <T> T metadataOperation(String code, java.util.function.Supplier<T> operation) {
+        try {
+            return operation.get();
+        } catch (AiErrors.Failure known) {
+            throw known;
+        } catch (RuntimeException failure) {
+            var error = AiErrors.error(code);
+            error.initCause(failure);
+            throw error;
+        }
     }
 
     private TableMetadata metadata(io.dataease.dao.auto.entity.CoreDatasource source,
@@ -204,48 +211,113 @@ public class AiDatasourceMetadataScenes {
                         .toList());
     }
 
-    private Map<String, TableMetadata> relationMetadata(Long datasourceId, List<String> tables) {
-        var source = physical.datasource(datasourceId);
-        var available = physical.tables(datasourceId, source);
+    private Map<String, TableMetadata> metadata(Long datasourceId, List<String> tables) {
+        var source = metadataOperation("metadata_read_failed", () -> physical.datasource(datasourceId));
+        var available = metadataOperation("metadata_read_failed", () -> physical.tables(datasourceId, source));
         Map<String, TableMetadata> result = new LinkedHashMap<>();
         for (String name : tables) {
-            result.put(name, metadata(source, DatasourceMetadataSource.listedTable(available, name)));
+            var table = available.get(name);
+            var value = table == null ? null : metadataOperation("metadata_read_failed", () -> metadata(source, table));
+            if (value != null && !value.fields().isEmpty()) result.put(name, value);
         }
         return result;
     }
 
     private void runRelations(Long datasourceId, List<String> selectedTables, AiBusinessTaskScene.Execution execution) {
-        var snapshot = relationMetadata(datasourceId, selectedTables);
-        var answer = generate(execution, AiDatasourceMetadataPrompts.RELATIONS, snapshot.values(), RelationSuggestions.class, result -> {
-            if (result.relations() == null || result.relations().size() > AiDatasourceMetadataPrompts.MAX_RELATIONS) throw AiErrors.error("invalid");
-            return result;
+        var snapshot = metadata(datasourceId, selectedTables);
+        if (snapshot.size() != selectedTables.size()) {
+            var missing = new ArrayList<MetadataDetail>();
+            for (var name : selectedTables) {
+                if (snapshot.containsKey(name)) continue;
+                missing.add(new MetadataDetail(null, name, null, null, "metadata_unavailable"));
+                execution.itemFailed(name, AiErrors.error("metadata_unavailable"));
+            }
+            // No relationship was generated. A missing input table is not a rejected suggestion.
+            execution.write(() -> new Summary(0, 0, 0, "metadata_unavailable", null,
+                    new MetadataResult(Kind.RELATION, 0, 0, 0, 0, 0, 0, List.of(), missing)));
+            return;
+        }
+        var details = new TreeMap<Integer, MetadataDetail>();
+        var candidates = generate(execution, AiDatasourceMetadataPrompts.RELATIONS, snapshot.values(), result -> {
+            var rows = result.path("relations");
+            if (!rows.isArray() || rows.size() > AiDatasourceMetadataPrompts.MAX_RELATIONS)
+                throw AiErrors.error("metadata_parse_failed");
+            var valid = new LinkedHashMap<Integer, Relation>();
+            for (int i = 0; i < rows.size(); i++) {
+                var row = rows.get(i);
+                int index = i + 1;
+                String left = row.path("leftTable").textValue();
+                String right = row.path("rightTable").textValue();
+                var reason = invalidRelation(row, snapshot.get(left), snapshot.get(right));
+                if (reason != null) {
+                    boolean known = snapshot.containsKey(left) && snapshot.containsKey(right);
+                    details.put(index, new MetadataDetail(index, known ? left : null, known ? right : null, null, reason));
+                    execution.itemFailed(Integer.toString(index), AiErrors.error("metadata_invalid"));
+                    continue;
+                }
+                var conditions = new ArrayList<Condition>();
+                for (var condition : row.path("conditions")) conditions.add(condition(condition));
+                valid.put(index, new Relation(null, row.path("name").textValue().strip(), left, right, conditions,
+                        Cardinality.valueOf(row.path("cardinality").textValue()), JoinType.valueOf(row.path("joinType").textValue()),
+                        row.path("description").textValue(), false, true, List.of()));
+            }
+            return valid;
         });
-        execution.check();
-        var current = relationMetadata(datasourceId, selectedTables);
-        var candidates = answer.relations().stream().filter(candidate -> valid(candidate, snapshot, current))
-                .map(r -> new Relation(null, r.name().strip(), r.leftTable(), r.rightTable(), r.conditions(),
-                        r.cardinality(), r.joinType(), r.description(), false, true, List.of())).toList();
+        int invalid = details.size();
+        if (!candidates.isEmpty()) {
+            execution.check();
+            var current = metadata(datasourceId, selectedTables);
+            candidates.entrySet().removeIf(entry -> {
+                var relation = entry.getValue();
+                String left = relation.leftTable();
+                String right = relation.rightTable();
+                if (snapshot.get(left).equals(current.get(left)) && snapshot.get(right).equals(current.get(right))) return false;
+                details.put(entry.getKey(), new MetadataDetail(entry.getKey(), left, right, null, "changed"));
+                return true;
+            });
+        }
+        int changed = details.size() - invalid;
         execution.write(() -> {
-            int added = relations.addSuggestions(datasourceId, candidates);
-            return new Summary(added, answer.relations().size() - added, 0);
+            var added = candidates.isEmpty() ? Set.<Integer>of() : metadataOperation("metadata_write_failed",
+                    () -> relations.addSuggestions(datasourceId, candidates));
+            candidates.forEach((index, relation) -> {
+                if (!added.contains(index)) details.put(index,
+                        new MetadataDetail(index, relation.leftTable(), relation.rightTable(), null, "duplicate"));
+            });
+            int duplicates = candidates.size() - added.size();
+            var result = new MetadataResult(Kind.RELATION, added.size(), added.size(), 0, duplicates, changed, invalid,
+                    List.of(), List.copyOf(details.values()));
+            return new Summary(result.written(), result.skipped(), result.failed(), invalid == 0 ? null : "metadata_invalid", null, result);
         });
     }
 
-    private static boolean valid(RelationSuggestion r, Map<String, TableMetadata> snapshot,
-                                 Map<String, TableMetadata> current) {
-        if (r == null || r.name() == null || r.name().isBlank() || r.name().strip().length() > 255
-                || r.description() != null && r.description().length() > 4000
-                || r.cardinality() == null || r.joinType() == null || r.conditions() == null
-                || r.conditions().isEmpty() || r.conditions().size() > 100
-                || Objects.equals(r.leftTable(), r.rightTable())) return false;
-        var left = current.get(r.leftTable());
-        var right = current.get(r.rightTable());
-        if (left == null || right == null || !left.equals(snapshot.get(r.leftTable()))
-                || !right.equals(snapshot.get(r.rightTable()))) return false;
+    private static Condition condition(JsonNode value) {
+        return new Condition(value.path("leftField").textValue(), value.path("rightField").textValue());
+    }
+
+    private static String invalidRelation(JsonNode row, TableMetadata left, TableMetadata right) {
+        if (!row.isObject()) return "invalid_relation";
+        if (left == null || right == null || left == right) return "invalid_table";
+        if (!row.has("name") || unusable(row.get("name"), 255)
+                || row.hasNonNull("description") && (!row.get("description").isTextual() || row.get("description").textValue().length() > 4000))
+            return "invalid_relation";
+        try {
+            Cardinality.valueOf(row.path("cardinality").asText());
+            JoinType.valueOf(row.path("joinType").asText());
+        } catch (IllegalArgumentException invalid) {
+            return "invalid_relation";
+        }
+        var conditions = row.path("conditions");
+        if (!conditions.isArray() || conditions.isEmpty() || conditions.size() > 100) return "invalid_condition";
         var leftNames = names(left);
         var rightNames = names(right);
-        return r.conditions().stream().allMatch(c -> c != null && leftNames.contains(c.leftField())
-                && rightNames.contains(c.rightField())) && new HashSet<>(r.conditions()).size() == r.conditions().size();
+        var seen = new HashSet<Condition>();
+        for (var value : conditions) {
+            var pair = condition(value);
+            if (pair.leftField() == null || pair.rightField() == null || !seen.add(pair)) return "invalid_condition";
+            if (!leftNames.contains(pair.leftField()) || !rightNames.contains(pair.rightField())) return "invalid_field";
+        }
+        return null;
     }
 
     private static Set<String> names(TableMetadata table) {
@@ -255,39 +327,49 @@ public class AiDatasourceMetadataScenes {
     private void runSemantics(Long datasourceId, List<String> selectedTables, AiBusinessTaskScene.Execution execution) {
         Summary summary = new Summary(0, 0, 0, null, null,
                 new MetadataResult(Kind.SEMANTIC, 0, 0, 0, 0, 0, 0, selectedTables, List.of()));
-        Map<String, TableSemantic> tables = semantics.list(datasourceId).tables().stream()
+        Map<String, TableSemantic> tables = metadataOperation("metadata_read_failed", () -> semantics.list(datasourceId)).tables().stream()
                 .filter(t -> t.active() && t.available()).collect(Collectors.toMap(TableSemantic::tableName, t -> t));
         for (String name : selectedTables) {
             execution.check();
             Summary previous = summary;
+            execution.onItemTimeout(() -> previous.table(0, "execution_timeout", null,
+                    List.of(new MetadataDetail(null, name, null, null, "execution_timeout"))));
             try {
                 var table = tables.get(name);
-                if (table == null) throw AiErrors.error("scope_changed");
-                var snapshot = metadata(datasourceId, name);
-                var fields = semantics.detail(datasourceId, table.id()).fields().stream()
+                if (table == null) throw AiErrors.error("metadata_unavailable");
+                var snapshot = metadata(datasourceId, List.of(name)).get(name);
+                if (snapshot == null) throw AiErrors.error("metadata_unavailable");
+                var fields = metadataOperation("metadata_read_failed", () -> semantics.detail(datasourceId, table.id()))
+                        .fields().stream()
                         .filter(field -> !field.confirmed())
                         .map(field -> new FieldTarget(field.fieldName(), true, true, true)).toList();
                 boolean description = !table.confirmed();
                 if (!description && fields.isEmpty()) {
-                    summary = execution.write(() -> previous.noWrite(name, "confirmed"));
+                    summary = execution.write(() -> previous.noWrite(name, "confirmed", List.of()));
                     continue;
                 }
                 var input = new SemanticInput(snapshot, new TableTarget(description), fields);
-                var answer = generate(execution, AiDatasourceMetadataPrompts.SEMANTICS, input, JsonNode.class, result -> {
+                var answer = generate(execution, AiDatasourceMetadataPrompts.SEMANTICS, input, result -> {
                     var validated = semanticAnswer(input, result);
                     if (!validated.issues().isEmpty()) execution.itemFailed(name, AiErrors.error("metadata_invalid"));
                     return validated;
                 });
                 execution.check();
-                var current = metadata(datasourceId, name);
+                var current = metadata(datasourceId, List.of(name)).get(name);
                 if (!snapshot.equals(current)) {
-                    summary = execution.write(() -> previous.noWrite(name, "changed"));
+                    summary = execution.write(() -> previous.noWrite(name, "changed", answer.issues()));
                     continue;
                 }
                 summary = execution.write(() -> {
-                    int written = semantics.applySuggestion(datasourceId, table, answer.suggestion(), names(current));
-                    if (written == 0 && answer.issues().isEmpty()) return previous.noWrite(name, "unchanged");
-                    return previous.table(written, answer.issues().isEmpty() ? null : "metadata_invalid", null, answer.issues());
+                    var applied = metadataOperation("metadata_write_failed",
+                            () -> semantics.applySuggestion(datasourceId, table, answer.suggestion(), names(current)));
+                    if (applied.tableChanged()) return previous.noWrite(name, "changed", answer.issues());
+                    if (applied.written() == 0 && answer.issues().isEmpty()) {
+                        boolean omitted = answer.suggestion().description() == null && answer.suggestion().fields().isEmpty();
+                        String reason = applied.confirmed() ? "confirmed" : omitted ? "omitted" : "unchanged";
+                        return previous.noWrite(name, reason, List.of());
+                    }
+                    return previous.table(applied.written(), answer.issues().isEmpty() ? null : "metadata_invalid", null, answer.issues());
                 });
             } catch (RuntimeException failure) {
                 execution.itemFailed(name, failure);
@@ -347,8 +429,8 @@ public class AiDatasourceMetadataScenes {
         return value != null && (!value.isTextual() || value.textValue().isBlank() || value.textValue().strip().length() > limit);
     }
 
-    private <I, T> T generate(AiBusinessTaskScene.Execution execution, String instructions, Object input, Class<I> type,
-                              java.util.function.Function<I, T> validate) {
+    private <T> T generate(AiBusinessTaskScene.Execution execution, String instructions, Object input,
+                           java.util.function.Function<JsonNode, T> validate) {
         String data;
         try {
             data = json.writeValueAsString(input);
@@ -364,7 +446,7 @@ public class AiDatasourceMetadataScenes {
                 output = output.substring(7, output.length() - 3).strip();
             }
             try {
-                I result = json.readerFor(type).with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                JsonNode result = json.readerFor(JsonNode.class).with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                         .readValue(output);
                 if (result == null) throw AiErrors.error("metadata_parse_failed");
                 return validate.apply(result);

@@ -53,11 +53,10 @@ test('English datasource page submits independent background tasks alongside an 
   await drawer.getByRole('checkbox', { name: /Orders/ }).check()
   await drawer.getByRole('checkbox', { name: /Customers/ }).check()
   await drawer.getByRole('button', { name: 'Start task' }).click()
-  await expect(
-    drawer.getByText(
-      'Added AI-generated content to 2 records. 0 tables required no writes and 0 failed.'
-    )
-  ).toBeVisible()
+  const completion = 'Saved 2 descriptions. Tables completed 2, partially completed 0, unchanged 0, schema changes 0, failed 0, not processed 0.'
+  await expect(page.getByText(completion, { exact: false })).toBeVisible()
+  await page.getByRole('button', { name: 'Complete descriptions with AI' }).click()
+  await expect(drawer.getByText(completion)).toBeVisible()
   const tables = (await (await request.get(backend + root + '/semantics')).json()).tables
   const orders = tables.find(table => table.tableName === 'Orders')
   const customers = tables.find(table => table.tableName === 'Customers')
@@ -83,9 +82,10 @@ test('English datasource page submits independent background tasks alongside an 
     await page.getByRole('button', { name: 'Discover with AI' }).click()
     await drawer.getByRole('button', { name: 'Select all' }).click()
     await drawer.getByRole('button', { name: 'Discover joins' }).click()
-    await expect(
-      drawer.getByText(`Added ${written} AI-generated relationships. Skipped ${skipped}.`)
-    ).toBeVisible()
+    const completion = `Relationships added ${written}, duplicates ${skipped}, schema changes 0, invalid 0.`
+    await expect(page.getByText(completion, { exact: false })).toBeVisible()
+    await page.getByRole('button', { name: 'Discover with AI' }).click()
+    await expect(drawer.getByText(completion)).toBeVisible()
   }
   const relations = await (await request.get(backend + root + '/relations')).json()
   expect(relations).toHaveLength(1)

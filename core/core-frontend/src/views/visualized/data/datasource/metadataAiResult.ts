@@ -35,6 +35,14 @@ export function useMetadataAiResult() {
           })
     return changed ? counts + ' ' + t('datasourceMetadata.aiRefresh') : counts
   }
+  const failure = (code?: string | null) => {
+    if (!code) return ''
+    const key = aiFailureKey(code)
+    // Older tasks used "invalid" for several unrelated input and output failures.
+    return code === 'invalid' || key === 'test_failed'
+      ? t('ai_conversation.unknown_failure')
+      : t('ai_service.' + key)
+  }
   const details = (result: MetadataAiResult) => {
     const rows = result.details.map(item => {
       const target = [
@@ -42,17 +50,14 @@ export function useMetadataAiResult() {
         [item.table, item.relatedTable].filter(Boolean).join(' ↔ '),
         item.field
       ].filter(Boolean)
-      const key = aiFailureKey(item.reason)
       const message = reasons.has(item.reason)
         ? t('datasourceMetadata.aiReason_' + item.reason)
-        : key !== 'test_failed'
-        ? t('ai_service.' + key)
-        : t('ai_conversation.unknown_failure')
+        : failure(item.reason)
       return [...target, message].join(' · ')
     })
     for (const table of result.unprocessed)
       rows.push(t('datasourceMetadata.aiNotProcessed', { table }))
     return rows
   }
-  return { summary, details }
+  return { summary, details, failure }
 }

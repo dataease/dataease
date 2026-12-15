@@ -47,6 +47,8 @@ public final class MetadataTaskRegression {
     private final List<JsonNode> requests = new CopyOnWriteArrayList<>();
     private final List<Object> controllers = new ArrayList<>();
     private final AtomicReference<Runnable> beforeCustomers = new AtomicReference<>();
+    public volatile boolean notesMissing;
+    public volatile boolean removeNotesAfterAnswer;
     private final AtomicReference<String> nextAnswer = new AtomicReference<>();
 
     public void answerOnce(String answer) { nextAnswer.set(answer); }
@@ -110,7 +112,8 @@ public final class MetadataTaskRegression {
             @Override public boolean visible(Long id) { return Objects.equals(id, 11L); }
             @Override public Map<String, DatasetTableDTO> tables(Long id, CoreDatasource ds) {
                 var result = new LinkedHashMap<String, DatasetTableDTO>();
-                for (String name : TABLES) {
+                for (String name : List.of("Orders", "Customers", "Regions", "Notes")) {
+                    if (notesMissing && name.equals("Notes")) continue;
                     var table = new DatasetTableDTO();
                     table.setTableName(name);
                     table.setName(switch (name) {
@@ -203,6 +206,7 @@ public final class MetadataTaskRegression {
         var scripted = nextAnswer.getAndSet(null);
         if (scripted != null) {
             answer = scripted;
+            if (removeNotesAfterAnswer) notesMissing = true;
         } else if (data.isObject() && invalidSemanticTables.contains(data.path("metadata").path("name").asText())) {
             answer = "controlled invalid business JSON";
         } else if (data.isObject() && data.path("metadata").path("name").asText().equals("Orders")) {

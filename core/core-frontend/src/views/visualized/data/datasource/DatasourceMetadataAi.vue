@@ -86,18 +86,20 @@ let timer: ReturnType<typeof setTimeout> | undefined
 
 const result = useMetadataAiResult()
 const resultMessage = (data: MetadataAiTask) => {
+  const error = result.failure(data.errorCode)
   if (data.metadata) {
-    const key = aiFailureKey(data.errorCode ?? null)
-    const error = key === 'test_failed' ? data.errorMessage : t('ai_service.' + key)
     return [result.summary(data.metadata, data.status === 'SUCCESS'), error]
       .filter(Boolean)
       .join(' ')
   }
   const counts =
-    data.status === 'SUCCESS' && data.written === 0 && data.skipped === 0
+    props.kind === 'RELATION' &&
+    data.status === 'SUCCESS' &&
+    data.written === 0 &&
+    data.skipped === 0
       ? tr('aiNoResults')
       : tr(props.kind === 'RELATION' ? 'aiRelationResult' : 'aiSemanticResult', { ...data })
-  return [counts, data.errorMessage].filter(Boolean).join(' ')
+  return [counts, error].filter(Boolean).join(' ')
 }
 
 const finish = (data: MetadataAiTask) => {
