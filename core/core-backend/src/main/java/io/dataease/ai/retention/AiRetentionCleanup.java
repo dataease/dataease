@@ -5,6 +5,7 @@ import io.dataease.ai.audit.AiTaskAudit;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import jakarta.persistence.*;
+import java.util.Set;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -16,7 +17,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Component
 public class AiRetentionCleanup {
     private static final String ENDED = "('COMPLETED','FAILED','CANCELLED','INTERRUPTED')";
-    private static final String AUDIT_ENDED = "('COMPLETED','PARTIAL','FAILED','CANCELLED','INTERRUPTED')";
+    private static final Set<String> AUDIT_ENDED = Set.of("COMPLETED", "PARTIAL", "FAILED", "CANCELLED", "INTERRUPTED", "REJECTED");
     private final AiTaskAudit taskAudit;
     private long taskCursor;
     private final EntityManager em;
@@ -56,8 +57,8 @@ public class AiRetentionCleanup {
                     .setParameter("id", task.getId()).executeUpdate();
             em.clear();
         });
-        var audits = em.createQuery("select e.id from CoreAiAuditExecution e where e.finishedAt is not null and e.status in " + AUDIT_ENDED + " and e.retentionExpiresAt<=:now order by e.id", String.class)
-                .setParameter("now", now).setMaxResults(100).getResultList();
+        var audits = em.createQuery("select e.id from CoreAiAuditExecution e where e.finishedAt is not null and e.status in :ended and e.retentionExpiresAt<=:now order by e.id", String.class)
+                .setParameter("ended", AUDIT_ENDED).setParameter("now", now).setMaxResults(100).getResultList();
         if (!audits.isEmpty()) {
             // A historical exact link can outlive a missing attempt.executionId. Bind it before
             // retiring its body, even when the bounded repair page has not reached that attempt.
@@ -68,7 +69,7 @@ public class AiRetentionCleanup {
         }
         for (var id : audits) tx.executeWithoutResult(status -> {
             var row = em.find(CoreAiAuditExecution.class, id, LockModeType.PESSIMISTIC_WRITE);
-            if (row == null || row.getFinishedAt() == null || row.getRetentionExpiresAt() == null || row.getRetentionExpiresAt() > now || !java.util.Set.of("COMPLETED", "PARTIAL", "FAILED", "CANCELLED", "INTERRUPTED").contains(row.getStatus())) return;
+            if (row == null || row.getFinishedAt() == null || row.getRetentionExpiresAt() == null || row.getRetentionExpiresAt() > now || !AUDIT_ENDED.contains(row.getStatus())) return;
             // A linked running/queued attempt is protected even if malformed audit timestamps claim expiry.
             if (row.getAttemptId() != null && !em.createQuery("select a.id from CoreAiTaskAttempt a where str(a.id)=:id and (a.status not in " + ENDED + " or a.finishedAt is null)", Long.class)
                     .setParameter("id", row.getAttemptId()).setMaxResults(1).getResultList().isEmpty()) return;
