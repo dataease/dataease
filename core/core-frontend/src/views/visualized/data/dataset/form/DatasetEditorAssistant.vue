@@ -492,15 +492,15 @@ const fail = (error: unknown, turn?: Turn) => {
   const calcScopeChanged =
     error instanceof Error && !isRequestError(error) && error.message === 'calc_scope_changed'
   const progress = !!turn?.executionId
+  const suggestionDenied = applying.value && messageKey === 'i18n_ai_forbidden'
   if (accessLost(error) || scopeChanged(error) || calcScopeChanged) pauseConversation()
   let message = turn ? tr('unknown_failure') : tr('failed')
   if (scopeChanged(error)) message = t('ai_service.failure_scope_changed')
   if (calcScopeChanged) message = tr('calc_scope_changed')
   if (messageKey === 'i18n_ai_calc_sql_manual') message = tr('calc_sql_manual')
-  const reason =
-    progress && messageKey === 'i18n_ai_forbidden'
-      ? tr('progress_forbidden')
-      : publicFailureReason(error, message)
+  let reason = publicFailureReason(error, message)
+  if (progress && messageKey === 'i18n_ai_forbidden') reason = tr('progress_forbidden')
+  if (suggestionDenied) reason = tr('suggestion_forbidden')
   if (turn) {
     const issue: AnswerFailure = {
       step: progress ? 'progress_step' : 'submission_step',

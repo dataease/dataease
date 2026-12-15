@@ -219,6 +219,7 @@ export default {
     interrupt: '確認中斷',
     keep_running: '繼續產生',
 
+    suggestion_forbidden: '目前權限不足，無法使用這項建議。請檢查資源存取權限後重試。',
     stale_draft: '目標或草稿已變更，請核對目前內容後重試。',
     original_target: '原目標',
     no_resource: '未選取資料來源',
@@ -507,6 +508,22 @@ export default {
       '目前的執行方言暫不支援計算欄位自動驗證。請在計算欄位編輯器中手動驗證。',
     failure_calc_canvas_manual:
       '自動驗證需要一棵由實體資料表或自訂 SQL 節點組成的資料集關聯樹。請檢查資料來源和畫布，或在計算欄位編輯器中手動驗證。',
+    failure_calc_parameter_conflict:
+      '多個計算欄位中的同一參數使用了不同的預設值。請檢查這些欄位並統一參數預設值。',
+    failure_calc_parameter_duplicate:
+      '同一計算欄位中有重複參數。請檢查參數清單，刪除重複項後重試。',
+    failure_calc_parameter_invalid:
+      '計算欄位的參數格式有誤。請檢查參數名稱、識別碼及預設值，預設值應為數字。',
+    failure_sql_preview_invalid:
+      'SQL 預覽資訊與目前的編輯內容不一致。請重新預覽目前的 SQL 後再提問。',
+    failure_physical_fields_incomplete:
+      '讀取到的實體欄位資訊不完整。請重新整理資料來源的資料表結構後重試。',
+    failure_permission_unconfirmed:
+      '暫時無法確認目前的存取權限。請稍後重試，若仍無法確認，請聯絡管理員。',
+    failure_calc_field_selection_mismatch:
+      '欄位的勾選狀態與資料集畫布不一致。請在資料集編輯器中重新勾選欄位後重試。',
+    failure_calc_field_type_mismatch:
+      '欄位類型與資料集畫布不一致。請在資料集編輯器中核對原始欄位和計算欄位後重試。',
     failure_calc_fields_invalid: '資料集欄位清單缺失或無效。請在資料集編輯器中檢查所選欄位後重試。',
     failure_calc_field_limit: '計算欄位助手最多支援 256 個欄位。請減少所選欄位，或手動驗證公式。',
     failure_calc_join_invalid: '助手無法核實資料表關聯。請檢查關聯方式與兩側的關聯欄位後重試。',

@@ -163,7 +163,8 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         if (preview != null) validatePreview(editor, preview);
         ResourceRevision currentEditor = null;
         if (preview != null && preview.currentResourceId() != null) {
-            if (!preview.currentResourceId().matches("[0-9]{1,20}") || preview.currentIsCross() == null) throw AiErrors.error("invalid");
+            if (!preview.currentResourceId().matches("[0-9]{1,20}") || preview.currentIsCross() == null)
+                throw AiErrors.error("sql_preview_invalid");
             var current = metadata.resolve(preview.currentResourceId());
             currentEditor = new ResourceRevision(current.id(), current.revision(), preview.currentIsCross());
         }
@@ -214,7 +215,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
                 || preview.isCross() == null || preview.isCross() != Boolean.TRUE.equals(editor.isCross())
                 || editor.sql() == null || editor.sql().isBlank()
                 || preview.revision() == null || preview.currentRevision() == null
-                || preview.revision() < 0 || preview.currentRevision() < preview.revision()) throw AiErrors.error("invalid");
+                || preview.revision() < 0 || preview.currentRevision() < preview.revision()) throw AiErrors.error("sql_preview_invalid");
     }
 
     @Override protected String unboundInstruction(String sql) {

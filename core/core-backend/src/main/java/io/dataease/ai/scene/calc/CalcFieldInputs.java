@@ -29,8 +29,10 @@ final class CalcFieldInputs {
             var nodeField = physical.get(field.getId());
             // Older allFields entries omit checked. Only an explicit false excludes them from formula inputs.
             boolean selected = !Boolean.FALSE.equals(field.getChecked());
-            if (nodeField != null && (!Objects.equals(field.getExtField(), 0) || nodeField.getChecked() != selected))
-                throw AiErrors.error("calc_fields_invalid");
+            if (nodeField != null && !Objects.equals(field.getExtField(), 0))
+                throw AiErrors.error("calc_field_type_mismatch");
+            if (nodeField != null && nodeField.getChecked() != selected)
+                throw AiErrors.error("calc_field_selection_mismatch");
         }
     }
 
@@ -62,21 +64,27 @@ final class CalcFieldInputs {
         target = editing;
         // Copying a calculation preserves its parameter IDs. The preview merges their defaults
         // across the dataset, while individual formulas may reference only parameters they own.
-        var defaults = new HashMap<String, String>();
+        record Default(String fieldName, String parameterName, java.math.BigDecimal value) {}
+        var defaults = new HashMap<String, Default>();
         var referenceIds = new HashSet<String>();
         fields.forEach(field -> referenceIds.add(field.getId().toString()));
         for (var field : fields) {
             if (hidden.contains(field.getId()) || field.getParams() == null || field.getParams().isEmpty()) continue;
-            if (!Objects.equals(field.getExtField(), 2) || field.getParams().size() > 256) throw AiErrors.error("invalid");
+            if (!Objects.equals(field.getExtField(), 2) || field.getParams().size() > 256)
+                throw AiErrors.located("calc_parameter_invalid", parameterLabel(field.getName(), null));
             for (var param : field.getParams()) {
                 if (param == null || param.getId() == null || !param.getId().matches("(?:params_)?[0-9]{1,19}")
                         || referenceIds.contains(param.getId()) || param.getName() == null || param.getName().isBlank()
                         || param.getName().length() > 128 || param.getValue() == null
-                        || !param.getValue().matches("-?[0-9]{1,32}(?:\\.[0-9]{1,16})?")) throw AiErrors.error("invalid");
-                String previous = defaults.putIfAbsent(param.getId(), param.getValue());
-                if (previous != null && new java.math.BigDecimal(previous).compareTo(new java.math.BigDecimal(param.getValue())) != 0
-                        || !parameterOwners.computeIfAbsent(param.getId(), ignored -> new HashSet<>()).add(field.getId().toString()))
-                    throw AiErrors.error("invalid");
+                        || !param.getValue().matches("-?[0-9]{1,32}(?:\\.[0-9]{1,16})?"))
+                    throw AiErrors.located("calc_parameter_invalid", parameterLabel(field.getName(), param == null ? null : param.getName()));
+                if (!parameterOwners.computeIfAbsent(param.getId(), ignored -> new HashSet<>()).add(field.getId().toString()))
+                    throw AiErrors.located("calc_parameter_duplicate", parameterLabel(field.getName(), param.getName()));
+                var value = new java.math.BigDecimal(param.getValue());
+                var previous = defaults.putIfAbsent(param.getId(), new Default(field.getName(), param.getName(), value));
+                if (previous != null && previous.value().compareTo(value) != 0)
+                    throw AiErrors.located("calc_parameter_conflict", parameterLabel(previous.fieldName(), previous.parameterName()),
+                            parameterLabel(field.getName(), param.getName()));
                 if (field == target) nameCounts.merge(param.getName(), 1, Integer::sum);
             }
         }
@@ -106,6 +114,12 @@ final class CalcFieldInputs {
             if (semantics != null) semantics.describe(f, column, item);
             projection.add(item);
         }
+    }
+
+    private static String parameterLabel(String field, String parameter) {
+        String owner = shortText(field) && !field.isBlank() ? field : "";
+        String name = shortText(parameter) && !parameter.isBlank() ? "[" + parameter + "]" : "";
+        return (owner + " " + name).strip();
     }
 
     private String label(String name, String id) {

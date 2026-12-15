@@ -381,7 +381,7 @@ public class AiDatasourceTools {
         scope.turnCatalog.fields.remove(table);
         var fields = catalog.fields(table);
         authorize(scope);
-        if (fields == null) throw AiErrors.error("upstream_failed");
+        if (fields == null || fields.stream().anyMatch(Objects::isNull)) throw AiErrors.error("physical_fields_incomplete");
         scope.turnCatalog.ambiguousFields.put(table, foldedColumnCollisions(fields));
         var selected = fields.stream().filter(field -> names.contains(field.getOriginName())).toList();
         return projectPhysicalFields(table, selected);
@@ -398,8 +398,9 @@ public class AiDatasourceTools {
     }
 
     private TableFields projectPhysicalFields(String table, List<TableField> fields) {
-        if (fields == null || fields.stream().anyMatch(field -> field.getOriginName() == null || field.getOriginName().isBlank()))
-            throw AiErrors.error("upstream_failed");
+        if (fields == null || fields.stream().anyMatch(field -> field == null
+                || field.getOriginName() == null || field.getOriginName().isBlank()))
+            throw AiErrors.error("physical_fields_incomplete");
         return projectFields(table, fields, true);
     }
 

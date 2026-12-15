@@ -260,6 +260,8 @@ export default {
     interrupt: 'Confirm interruption',
     keep_running: 'Keep generating',
 
+    suggestion_forbidden:
+      'You do not have permission to use this suggestion. Check your access to the resource and try again.',
     stale_draft: 'The target or draft has changed. Review the current draft and try again.',
     original_target: 'Original target',
     no_resource: 'No datasource selected',
@@ -562,6 +564,22 @@ export default {
       'Automatic calculated-field validation is unavailable for this execution dialect. Use manual validation in the calculated-field editor.',
     failure_calc_canvas_manual:
       'Automatic validation requires one dataset join tree containing physical tables or custom SQL nodes. Check the data source and canvas, or use manual validation in the calculated-field editor.',
+    failure_calc_parameter_conflict:
+      'The same parameter has different default values across calculated fields. Check both fields and make the defaults match.',
+    failure_calc_parameter_duplicate:
+      'A parameter appears more than once in this calculated field. Remove the duplicate and try again.',
+    failure_calc_parameter_invalid:
+      'Invalid calculated field parameters. Check the parameter names and identifiers, and enter numeric defaults.',
+    failure_sql_preview_invalid:
+      'The SQL preview no longer matches the editor context. Preview the current SQL again and resubmit your question.',
+    failure_physical_fields_incomplete:
+      'The data source returned incomplete column information. Refresh the table structure and try again.',
+    failure_permission_unconfirmed:
+      'Access permissions could not be verified. Try again later or contact an administrator.',
+    failure_calc_field_selection_mismatch:
+      'The selected fields do not match the dataset canvas. Check the field selections in the dataset editor and try again.',
+    failure_calc_field_type_mismatch:
+      'A field type does not match the dataset canvas. Check the source and calculated fields in the dataset editor and try again.',
     failure_calc_fields_invalid:
       'The dataset field list is missing or invalid. Check the selected fields in the dataset editor and try again.',
     failure_calc_field_limit:

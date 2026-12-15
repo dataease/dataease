@@ -120,6 +120,7 @@ final class CalcFieldRegression {
         };
         var groups = new DatasetGroupManage(null) {
             @Override public List<BusiNodeVO> tree(BusiNodeRequest request) {
+                if ("tree-unavailable".equals(columnPolicy)) throw new IllegalStateException("private-tree");
                 var node = new BusiNodeVO();
                 node.setLeaf(true); node.setId(42L);
                 return List.of(node);
@@ -161,6 +162,7 @@ final class CalcFieldRegression {
             }
             @Override public List<DatasetTableFieldDTO> filterColumnPermissions(List<DatasetTableFieldDTO> fields,
                     Map<String, ColumnPermissionItem> masked, Long dataset, Long actor) {
+                if ("columns-unavailable".equals(columnPolicy)) throw new IllegalStateException("private-columns");
                 if ("hidden".equals(columnPolicy)) return fields.stream().filter(f -> !Objects.equals(f.getId(), 102L)).toList();
                 if ("masked".equals(columnPolicy)) masked.put("saved_price", new ColumnPermissionItem());
                 return fields;
@@ -458,6 +460,71 @@ final class CalcFieldRegression {
                 """;
     }
 
+    void verifyPermissionCheck(MockMvc mvc) throws Exception {
+        var draft = (ObjectNode) JSON.readTree(opening());
+        draft.withObject("/calcField/dataset").put("id", "42");
+        try {
+            for (String check : List.of("tree-unavailable", "columns-unavailable", "denied")) {
+                columnPolicy = check;
+                writable.set(!"denied".equals(check));
+                var response = postCanvas(mvc, draft.put("openKey", "access-" + check));
+                var error = JSON.readTree(response.getContentAsByteArray());
+                String key = "denied".equals(check) ? "i18n_ai_forbidden" : "i18n_ai_permission_unconfirmed";
+                if (response.getStatus() != 403 || !key.equals(error.path("messageKey").asText())
+                        || !"REJECTED".equals(error.at("/data/admission").asText()) || error.toString().contains("private-")
+                        || error.toString().contains("AI_PROBE"))
+                    throw new AssertionError("Expected a safe refusal for " + check + ": " + error);
+            }
+        } finally {
+            columnPolicy = "";
+            writable.set(true);
+        }
+    }
+
+    static void verifyParameterConflict(MockMvc mvc) throws Exception {
+        var draft = (ObjectNode) JSON.readTree(opening());
+        var fields = draft.withArray("/calcField/dataset/allFields");
+        var original = fields.addObject().put("id", "402").put("name", "Commission").put("extField", 2)
+                .put("deType", 3).put("checked", true).put("originName", "[102] * [params_901]");
+        original.putArray("params").addObject().put("id", "params_901").put("name", "Rate").put("value", "0.05");
+        var copy = original.deepCopy().put("id", "403").put("name", "Bonus");
+        copy.withObject("/params/0").put("value", "0.06");
+        fields.add(copy);
+        var response = postCanvas(mvc, draft.put("openKey", "calc-parameter-conflict"));
+        var error = JSON.readTree(response.getContentAsByteArray());
+        String message = error.path("msg").asText();
+        if (response.getStatus() != 400 || !"i18n_ai_calc_parameter_conflict".equals(error.path("messageKey").asText())
+                || !"REJECTED".equals(error.at("/data/admission").asText())
+                || !message.contains("Commission") || !message.contains("Bonus") || !message.contains("Rate")
+                || error.toString().contains("0.06") || error.toString().contains("params_901"))
+            throw new AssertionError("A conflicting default should identify both fields and the parameter: " + error);
+        var audit = JSON.readTree(mvc.perform(get("/ai/audit/lookup").param("number", error.at("/data/diagnosticId").asText()))
+                .andReturn().getResponse().getContentAsByteArray());
+        if (audit.size() != 1 || !"calc_parameter_conflict".equals(audit.at("/0/failureCode").asText())
+                || audit.toString().contains("Bonus") || audit.toString().contains("Rate") || audit.toString().contains("0.06"))
+            throw new AssertionError("Only the safe parameter failure code belongs in the refusal summary");
+
+        copy.withObject("/params/0").put("value", "0.050");
+        var session = openCanvas(mvc, draft.put("openKey", "calc-parameter-equal"));
+        mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+        var params = copy.withArray("/params");
+        params.add(params.get(0).deepCopy());
+        var duplicate = postCanvas(mvc, draft.put("openKey", "calc-parameter-duplicate"));
+        var duplicateError = JSON.readTree(duplicate.getContentAsByteArray());
+        if (duplicate.getStatus() != 400 || !"i18n_ai_calc_parameter_duplicate".equals(duplicateError.path("messageKey").asText())
+                || !duplicateError.path("msg").asText().contains("Bonus") || !duplicateError.path("msg").asText().contains("Rate"))
+            throw new AssertionError("A duplicate within one field is distinct from a copied parameter: " + duplicateError);
+
+        params.remove(1);
+        copy.withObject("/params/0").put("value", "private-input");
+        var malformed = postCanvas(mvc, draft.put("openKey", "calc-parameter-invalid"));
+        var invalidError = JSON.readTree(malformed.getContentAsByteArray());
+        if (malformed.getStatus() != 400 || !"i18n_ai_calc_parameter_invalid".equals(invalidError.path("messageKey").asText())
+                || !invalidError.path("msg").asText().contains("Bonus") || !invalidError.path("msg").asText().contains("Rate")
+                || invalidError.toString().contains("private-input"))
+            throw new AssertionError("An invalid parameter should identify its location without exposing its value: " + invalidError);
+    }
+
     void verifyJoinOnlyTable(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests) throws Exception {
         previewMode = "calc-join-only";
         String previous = mode.getAndSet(previewMode);
@@ -494,16 +561,16 @@ final class CalcFieldRegression {
             expectCanvasError(mvc, stale, "calc_fields_invalid");
             var nodeField = other.deepCopy().put("checked", false);
             stale.withArray("/calcField/dataset/union/0/childrenDs/0/currentDsFields").add(nodeField);
-            expectCanvasError(mvc, stale, "calc_fields_invalid");
+            expectCanvasError(mvc, stale, "calc_field_selection_mismatch");
             other.remove("checked");
-            expectCanvasError(mvc, stale, "calc_fields_invalid");
+            expectCanvasError(mvc, stale, "calc_field_selection_mismatch");
             other.put("extField", 2).put("originName", "[102] * 2");
-            expectCanvasError(mvc, stale, "calc_fields_invalid");
+            expectCanvasError(mvc, stale, "calc_field_type_mismatch");
             nodeField.put("checked", true);
             other.put("checked", true);
-            expectCanvasError(mvc, stale, "calc_fields_invalid");
+            expectCanvasError(mvc, stale, "calc_field_type_mismatch");
             other.put("extField", 0).put("originName", "SECOND_ID").put("checked", false);
-            expectCanvasError(mvc, stale, "calc_fields_invalid");
+            expectCanvasError(mvc, stale, "calc_field_selection_mismatch");
             stale.withArray("/calcField/dataset/allFields").removeAll();
             expectCanvasError(mvc, stale, "calc_fields_invalid");
             var customDate = draft.deepCopy();
