@@ -69,7 +69,7 @@ for (const [scene, probe] of [
       const sql = scene === "dataset-sql";
       const reason = budget
         ? "本轮已向模型请求 2 次，达到上限 2 次，无法继续请求。"
-        : "模型服务拒绝认证，请联系 AI 服务管理员核对该模型的 API Key 和访问权限。";
+        : "模型服务拒绝访问，请联系管理员核对认证信息和访问权限。";
       await expect(alert).toContainText(reason);
       await alert.getByText("诊断详情", { exact: true }).click();
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -122,7 +122,11 @@ for (const [scene, probe] of [
       if (savedCandidate) {
         const cards = panel.locator(".suggestion");
         await expect(cards).toHaveCount(1);
-        await expect(cards).toContainText(sql ? "未运行" : "预览校验通过");
+        if (sql) {
+          await expect(cards.locator(".suggestion-heading small")).toHaveText("建议 SQL");
+        } else {
+          await expect(cards).toContainText("预览校验通过");
+        }
         const original = sql ? "SELECT ID FROM AI_PROBE" : "[Price] * 2";
         await expect(cards.locator("pre")).toHaveText(original);
         const editor = page.locator(

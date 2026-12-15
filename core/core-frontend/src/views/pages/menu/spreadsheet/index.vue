@@ -77,7 +77,7 @@ import {
   startImportDraftCleanup,
   type ExcelImportDraft
 } from '@/views/menu/spreadsheet/excel-import/draft'
-import type { ImportedSheet } from '@/views/menu/spreadsheet/excel-import/protocol'
+import type { ImportedWorkbook } from '@/views/menu/spreadsheet/excel-import/protocol'
 import {
   createDefaultWorkbookData,
   parseSheetData
@@ -500,8 +500,8 @@ const createNewSpreadsheet = async (data?: BusiTreeNode, draft?: ExcelImportDraf
   }
 }
 
-const createFromExcel = (sheets: ImportedSheet[], name: string) =>
-  createNewSpreadsheet(excelImportFolder.value, { name, sheets })
+const createFromExcel = (workbook: ImportedWorkbook, name: string) =>
+  createNewSpreadsheet(excelImportFolder.value, { name, ...workbook })
 
 const handleEdit = (id: string | number, opt: 'edit' | 'copy' = 'edit') => {
   if (isEmbedded.value) {

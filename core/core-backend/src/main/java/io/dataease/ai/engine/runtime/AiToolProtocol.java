@@ -72,35 +72,54 @@ public final class AiToolProtocol {
         return root;
     }
     public static String fingerprint(Input input) { return AiPromptFingerprint.of(new Prompt(payload(input).toString())); }
+    public static Definition declared(List<Definition> tools, Call call) {
+        return tools.stream().filter(tool -> tool.name().equals(call.name())).findFirst()
+                .orElseThrow(() -> AiErrors.diagnostic("tool_unavailable", "TOOL_VALIDATION", "delta.tool_calls[].function.name",
+                        tools.isEmpty() ? "no_tools" : "undeclared"));
+    }
+    public static AiErrors.Failure duplicateCallId() {
+        return AiErrors.diagnostic("duplicate_tool_call", "TOOL_VALIDATION", "delta.tool_calls[].id", "duplicate");
+    }
+    public static AiErrors.Failure repeatedRequest() {
+        return AiErrors.diagnostic("duplicate_tool_call", "TOOL_VALIDATION", "delta.tool_calls", "repeated_request");
+    }
     public record Arguments(Map<String, String> values, boolean followUp) { }
     public static Map<String, String> arguments(Definition definition, Call call) {
         return parseArguments(definition, call).values();
     }
     /** Keep the optional delivery choice out of business arguments and duplicate-call identity. */
     public static Arguments parseArguments(Definition definition, Call call) {
-        if (call.arguments() == null || call.arguments().length() > MAX_ARGUMENTS) throw AiErrors.error("invalid");
+        if (call.arguments() == null || call.arguments().length() > MAX_ARGUMENTS) throw badArguments("schema");
         try {
             JsonNode node = JSON.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(call.arguments());
-            if (!(node instanceof ObjectNode object)) throw AiErrors.error("invalid");
+            if (!(node instanceof ObjectNode object)) throw badArguments("schema");
             var followUp = definition.editorProposal() ? object.remove("followUp") : null;
             if ((followUp != null && !followUp.isBoolean()) || object.size() != definition.parameters().size())
-                throw AiErrors.error("invalid");
+                throw badArguments("schema");
             var result = new LinkedHashMap<String, String>();
             for (String name : definition.parameters().keySet()) {
                 var value = node.get(name);
-                if (value == null || !value.isTextual() || value.asText().isBlank()) throw AiErrors.error("invalid");
+                if (value == null || !value.isTextual() || value.asText().isBlank()) throw badArguments("schema");
                 result.put(name, value.asText());
             }
             return new Arguments(Map.copyOf(result), followUp != null && followUp.booleanValue());
-        } catch (java.io.IOException invalid) { throw AiErrors.error("invalid"); }
+        } catch (java.io.IOException invalid) { throw badArguments("parse"); }
+    }
+    private static AiErrors.Failure badArguments(String reason) {
+        return AiErrors.diagnostic("tool_arguments_invalid", "TOOL_VALIDATION", "delta.tool_calls[].function.arguments", reason);
+    }
+    /** A declared argument passed schema checks but its value was rejected by the tool. */
+    public static AiErrors.Failure invalidArgumentValue() {
+        return badArguments("value");
     }
     /** Only malformed arguments of a known tool can request model correction; never expose the exception. */
-    public static String correction(Call call, AiRecovery recovery, Set<String> invalid) {
+    public static String correction(Call call, AiRecovery recovery, Set<String> invalid, AiErrors.Failure malformed) {
         String canonical = call.name() + ":" + Objects.toString(call.arguments(), "").strip();
         try { canonical = call.name() + ":" + JSON.writer().with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS).writeValueAsString(JSON.convertValue(JSON.readTree(call.arguments()), Object.class)); }
         catch (Exception ignored) { }
-        if (!invalid.add(canonical)) throw AiErrors.error("duplicate_tool_call");
-        if (!recovery.correct(canonical)) throw AiErrors.error("invalid");
+        if (!invalid.add(canonical))
+            throw AiErrors.diagnostic("duplicate_tool_call", "TOOL_VALIDATION", "delta.tool_calls[].function.arguments", "repeated_arguments");
+        if (!recovery.correct(canonical)) throw malformed;
         return result(Map.of("status", "INVALID", "code", "arguments", "message", ARGUMENT_CORRECTION));
     }
     public static boolean invalidResult(String result) {
@@ -112,7 +131,7 @@ public final class AiToolProtocol {
             String result = JSON.writeValueAsString(value);
             if (result.length() > MAX_RESULTS || result.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_RESULTS) throw AiErrors.error("tool_result_limit");
             return result;
-        } catch (java.io.IOException invalid) { throw AiErrors.error("response_invalid"); }
+        } catch (java.io.IOException invalid) { throw AiErrors.diagnostic("tool_result_invalid", "TOOL_RESULT", null, "encoding"); }
     }
     /** Shared across all model steps; independent of provider-reported usage and packet sizes. */
     public static final class Budget {
@@ -127,8 +146,8 @@ public final class AiToolProtocol {
             this.maxCallsPerReply = maxCallsPerReply;
         }
         int maxCallsPerReply() { return maxCallsPerReply; }
-        public synchronized void frame() { if (++frames > 20000) throw AiErrors.error("response_invalid"); }
-        public synchronized void raw(int bytes) { raw += bytes; if (raw > 4 * 1024 * 1024) throw AiErrors.error("response_invalid"); }
+        public synchronized void frame() { if (++frames > 20000) throw AiErrors.diagnostic("response_limit", "RESPONSE", "frame", "frame_count"); }
+        public synchronized void raw(int bytes) { raw += bytes; if (raw > 4 * 1024 * 1024) throw AiErrors.diagnostic("response_limit", "RESPONSE", null, "body_limit"); }
         public synchronized void generated(int chars) { generated += chars; if (generated > 262144L) throw AiErrors.error("output_limit"); }
         public synchronized void result(String result) { results += result.getBytes(java.nio.charset.StandardCharsets.UTF_8).length; if (results > MAX_RESULTS) throw AiErrors.error("tool_result_limit"); }
     }

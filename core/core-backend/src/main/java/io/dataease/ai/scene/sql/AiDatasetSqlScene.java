@@ -120,7 +120,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         String basis = Objects.toString(context.sqlBasis(), "");
         var tables = new DatasetSqlTurnTables(metadata, scope, question, basis, previousReadTables);
         var proposal = new AiTool<AiDatasourceTools.Scope>(PROPOSE, (authorizedScope, arguments, active, deadline) -> {
-            if (context.resourceId().isBlank()) throw AiErrors.error("unsupported");
+            if (context.resourceId().isBlank()) throw AiErrors.error("tool_datasource_required");
             var source = metadata.authorize(authorizedScope);
             var dialect = authorizedDialect(dialects, source, authorizedScope);
             var identifiers = DatasetSqlIdentifiers.forDialect(dialect, scope.isCross(), source.type());

@@ -27,6 +27,7 @@ import {
   uncertainResponse
 } from '@/api/aiConversationDelivery'
 import { aiFailureKey } from '@/api/aiService'
+import { getDatasetCreationFolders } from '@/api/dataset'
 import {
   cancelConversationOpening,
   checkSqlApplication,
@@ -460,6 +461,7 @@ const publicFailureReason = (error: unknown, fallback: string) => {
     error.category !== 'INTERNAL' &&
     code !== 'provider_authentication' &&
     code !== 'upstream_failed' &&
+    code !== 'unsupported' &&
     code !== 'session_invalidated' &&
     body &&
     typeof body === 'object' &&
@@ -865,7 +867,14 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
     if (event.type === 'FAILED') {
       const tool = turn.process.entries.filter(entry => entry.tool).at(-1)?.tool
       turn.issue = {
-        ...terminalFailure(event, turn.recovery?.stepKind, tool),
+        ...terminalFailure(
+          event,
+          turn.recovery?.stepKind,
+          tool,
+          !!turn.answer.trim() ||
+            !!page.suggestions?.length ||
+            turn.process.entries.some(item => item.kind === 'text' && !!item.text.trim())
+        ),
         executionId: turn.executionId
       }
     }
@@ -1098,6 +1107,17 @@ const send = async (choice?: number) => {
     unsent()
   }
   try {
+    // A new dataset can have no destination yet. Bind only this request to a
+    // writable folder and leave the editor's save destination unchanged.
+    if (calcField && calcField.dataset.id === null && calcField.dataset.pid === '') {
+      const [folder] = await getDatasetCreationFolders()
+      if (!current() || openingInterrupted.value) return
+      if (!folder) {
+        failure.value = tr('calc_no_creation_folder')
+        return unsent()
+      }
+      calcField.dataset.pid = String(folder.id)
+    }
     const sql = basis.prior
       ? suggestionText(
           await checkedSuggestion(basis.prior.turn, basis.prior.result, source, isCross, true)
@@ -1696,7 +1716,9 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
             <div class="suggestion-heading">
               <strong class="suggestion-title">{{ suggestionLabel(turn, result) }}</strong>
               <small>{{
-                result.calcField ? validationLabel(result.calcField.validation) : tr('unrun_sql')
+                result.calcField
+                  ? validationLabel(result.calcField.validation)
+                  : tr('suggested_sql')
               }}</small>
               <el-button
                 v-if="!turn.archived"
@@ -1738,6 +1760,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           :assistant="title()"
           :issue="turn.issue"
           :can-retry="turn.retryEligible && !!turn.attemptId"
+          :has-failed-proposal="failedFormula(turn.result) && !!suggestionText(turn.result)"
           :disabled="!available || busy || applying || connecting || disconnected"
           :no-formula="
             !!calcFieldDraft &&

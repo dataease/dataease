@@ -595,7 +595,7 @@ defineExpose({ open })
             <table class="data-table preview-table" :style="previewTableStyle">
               <thead>
                 <tr>
-                  <th v-for="col in currentSheetData.sourceColumns" :key="col">
+                  <th v-for="col in currentSheetData.sourceColumns" :key="col" :title="col">
                     <field_text class="field-icon" />
                     <span>{{ col }}</span>
                   </th>
@@ -780,9 +780,7 @@ defineExpose({ open })
   }
   :deep(.ed-drawer__body) {
     padding: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
+    overflow: auto;
   }
   :deep(.ed-drawer__footer) {
     height: 64px;
@@ -804,8 +802,7 @@ defineExpose({ open })
   max-width: calc(100% - 48px);
   margin: 0 auto;
   padding: 25px 0 88px;
-  height: 100%;
-  overflow: auto;
+  min-height: 100%;
 }
 
 .form-label {
@@ -1063,6 +1060,8 @@ defineExpose({ open })
   font-weight: 400;
   border-bottom: 1px solid #dee0e3;
   padding: 10px 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .preview-table th .field-icon {
@@ -1080,6 +1079,22 @@ defineExpose({ open })
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.preview-table th:last-child,
+.preview-table td:last-child {
+  position: sticky;
+  right: 0;
+  box-shadow: -1px 0 0 #dee0e3;
+}
+
+.preview-table th:last-child {
+  z-index: 2;
+}
+
+.preview-table td:last-child {
+  z-index: 1;
+  background: #fff;
 }
 
 .empty-state {

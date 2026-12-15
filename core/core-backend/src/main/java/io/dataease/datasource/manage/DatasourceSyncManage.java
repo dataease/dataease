@@ -35,6 +35,7 @@ import io.dataease.extensions.datasource.dto.TableField;
 import io.dataease.extensions.datasource.factory.ProviderFactory;
 import io.dataease.extensions.datasource.provider.Provider;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
+import io.dataease.datasource.provider.CalciteProvider;
 import io.dataease.job.schedule.ExtractDataJob;
 import io.dataease.job.schedule.ScheduleManager;
 import io.dataease.license.utils.LicenseUtil;
@@ -538,10 +539,17 @@ public class DatasourceSyncManage {
         }
     }
 
+    private Connection engineConnection(Provider provider, DatasourceDTO datasource) throws Exception {
+        if (provider instanceof CalciteProvider calcite && datasource != null && datasource.getId() != null) {
+            return calcite.getConnectionFromPool(datasource.getId());
+        }
+        // 插件或其他非 Calcite 引擎回退到 Provider 自带的连接实现。
+        return provider.getConnection(datasource).getConnection();
+    }
+
     private Set<String> loadRequiredFields(Provider provider, DatasourceRequest engineRequest, String tableName) throws Exception {
         Set<String> required = new HashSet<>();
-        try (ConnectionObj conn = provider.getConnection(engineRequest.getDatasource());
-             Connection connection = conn.getConnection()) {
+        try (Connection connection = engineConnection(provider, engineRequest.getDatasource())) {
             try (java.sql.ResultSet rs = connection.getMetaData().getColumns(null, null, tableName, null)) {
                 while (rs.next()) {
                     String column = rs.getString("COLUMN_NAME");
@@ -560,8 +568,7 @@ public class DatasourceSyncManage {
     private Set<String> loadExistingKeys(Provider provider, DatasourceRequest engineRequest,
                                          String tableName, List<String> keyFields) throws Exception {
         if (keyFields == null || keyFields.isEmpty()) return Set.of();
-        try (ConnectionObj conn = provider.getConnection(engineRequest.getDatasource());
-             Connection connection = conn.getConnection()) {
+        try (Connection connection = engineConnection(provider, engineRequest.getDatasource())) {
             String quote = connection.getMetaData().getIdentifierQuoteString();
             if (StringUtils.isBlank(quote) || " ".equals(quote)) quote = "\"";
             StringJoiner columns = new StringJoiner(",");
@@ -637,23 +644,29 @@ public class DatasourceSyncManage {
             return;
         }
 
-        if (datasourceTaskServer.existUnderExecutionTask(datasourceId, coreDatasourceTask.getId())) {
+        DatasourceServer.UpdateType updateType = DatasourceServer.UpdateType.valueOf(coreDatasourceTask.getUpdateType());
+        boolean remoteExcelAppend = coreDatasource.getType().equalsIgnoreCase("ExcelRemote")
+                && DatasourceServer.UpdateType.add_scope.equals(updateType);
+        if (remoteExcelAppend) {
+            ExcelConfiguration config = JsonUtil.parseObject(coreDatasource.getConfiguration(), ExcelConfiguration.class);
+            remoteExcelAppend = config != null && StringUtils.isNotBlank(config.getExcelAppendRule());
+        }
+        // appendUploadedExcel 内部会自行抢占 core_datasource 锁，避免这里重复抢占导致 datasource is busy。
+        if (!remoteExcelAppend && coreDatasourceRepository.tryMarkUnderExecution(datasourceId) != 1) {
             LogUtil.info("Skip synchronization task for datasource due to exist others, datasource ID : " + datasourceId);
             return;
         }
         try {
-            DatasourceServer.UpdateType updateType = DatasourceServer.UpdateType.valueOf(coreDatasourceTask.getUpdateType());
+            datasourceTaskServer.markUnderExecution(coreDatasourceTask.getId());
             if (context != null) {
-                coreDatasourceRepository.updateQrtzInstanceById(exportNodeIdentity.currentInstanceId(), datasourceId);
+                coreDatasourceRepository.updateQrtzInstanceById(
+                        context.getScheduler().getSchedulerInstanceId(), datasourceId);
             }
-            if (coreDatasource.getType().equalsIgnoreCase("ExcelRemote")) {
+            if (remoteExcelAppend) {
                 ExcelConfiguration config = JsonUtil.parseObject(coreDatasource.getConfiguration(), ExcelConfiguration.class);
-                if (DatasourceServer.UpdateType.add_scope.equals(updateType)
-                        && config != null && StringUtils.isNotBlank(config.getExcelAppendRule())) {
-                    appendRemoteExcelScheduled(taskId, coreDatasource, config, coreDatasourceTask.getSyncRate(), true);
-                } else {
-                    extractedExcelData(taskId, coreDatasource, updateType, coreDatasourceTask.getSyncRate());
-                }
+                appendRemoteExcelScheduled(taskId, coreDatasource, config, coreDatasourceTask.getSyncRate(), true);
+            } else if (coreDatasource.getType().equalsIgnoreCase("ExcelRemote")) {
+                extractedExcelData(taskId, coreDatasource, updateType, coreDatasourceTask.getSyncRate());
             } else {
                 extractedData(taskId, coreDatasource, updateType, coreDatasourceTask.getSyncRate());
             }
@@ -1002,8 +1015,7 @@ public class DatasourceSyncManage {
         EngineProvider engineProvider = ProviderUtil.getEngineProvider(engine.getType());
         DatasourceDTO coreDatasource = new DatasourceDTO();
         BeanUtils.copyBean(coreDatasource, engine);
-        try (ConnectionObj conObj = provider.getConnection(coreDatasource)) {
-            Connection connection = conObj.getConnection();
+        try (Connection connection = engineConnection(provider, coreDatasource)) {
             boolean autoCommit = connection.getAutoCommit();
             try {
                 connection.setAutoCommit(false);
@@ -1205,7 +1217,7 @@ public class DatasourceSyncManage {
         }
     }
 
-    public void addScheduleForCreate(CoreDatasourceTask task, DatasourceCreateReceipt receipt) {
+    public void addScheduleForCreate(CoreDatasourceTask task) {
         JobKey job = new JobKey(task.getId().toString(), task.getDsId().toString());
         TriggerKey trigger = new TriggerKey(job.getName(), job.getGroup());
         var data = scheduleManager.getDefaultJobDataMap(job.getGroup(), task.getCron(), job.getName(), task.getUpdateType());
@@ -1217,7 +1229,6 @@ public class DatasourceSyncManage {
             if (end != null && end.before(new Date())) return;
             scheduleManager.addCronJob(job, trigger, ExtractDataJob.class, task.getCron(), start, end, data);
         }
-        receipt.record(() -> scheduleManager.removeJob(job, trigger));
     }
 
     public void addSchedule(CoreDatasourceTask datasourceTask) throws DEException {

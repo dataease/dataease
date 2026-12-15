@@ -74,7 +74,7 @@ public final class DatasetSqlTableSearch {
             var clues = Arrays.stream(args.get("terms").split("[,，]")).map(String::strip)
                     .filter(term -> !term.isEmpty()).distinct().toList();
             if (clues.isEmpty() || clues.size() > 12 || clues.stream().mapToInt(String::length).sum() > 512)
-                throw AiErrors.error("invalid");
+                throw AiToolProtocol.invalidArgumentValue();
             var search = new AiDatasourceTools.TableSearch(definition.name(), clues);
             var repeated = scope.repeatedSearch(search);
             if (repeated != null && repeated.current(scope)) {

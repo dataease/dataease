@@ -314,7 +314,7 @@ const test = async (model: AiModel) => {
     const result = await testSavedAiModel(model.id)
     if (result.basic && result.structured)
       ElMessage.success(tr('model_test_passed', { name: model.name }))
-    else ElMessage.error(tr(aiFailureKey(result.errorCode)))
+    else ElMessage.error(tr(aiFailureKey(result.errorCode, 'modelTest')))
     await load()
   } finally {
     testing.value.delete(model.id)

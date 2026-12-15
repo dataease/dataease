@@ -11,6 +11,7 @@ import {
   keymap
 } from '@codemirror/view'
 import { propTypes } from '@/utils/propTypes'
+import { watch } from 'vue'
 
 const props = defineProps({
   domId: propTypes.string.def('editor'),
@@ -23,6 +24,10 @@ const props = defineProps({
   }
 })
 const emits = defineEmits(['change'])
+
+let editorView = null
+let matcher = null
+let pluginSpec = null
 
 const codeComInit = (doc: string, sqlMode?: boolean) => {
   function _optionalChain(ops) {
@@ -49,10 +54,14 @@ const codeComInit = (doc: string, sqlMode?: boolean) => {
 
   const placeholderMatcher = new MatchDecorator({
     regexp: new RegExp(props.regexp),
-    decoration: match =>
-      Decoration.replace({
-        widget: new PlaceholderWidget(match[1])
+    decoration: match => {
+      const { dimensionMap, quotaMap } = props
+      const styled = !!(dimensionMap?.length || quotaMap?.length)
+      const isQuota = styled && quotaMap.includes(match[1])
+      return Decoration.replace({
+        widget: new PlaceholderWidget(match[1], isQuota, styled)
       })
+    }
   })
 
   //!placeholderPlugin
@@ -90,21 +99,24 @@ const codeComInit = (doc: string, sqlMode?: boolean) => {
 
   class PlaceholderWidget extends WidgetType {
     name: string
-    constructor(name: string) {
+    isQuota: boolean
+    styled: boolean
+    constructor(name: string, isQuota: boolean, styled: boolean) {
       super()
       this.name = name
+      this.isQuota = isQuota
+      this.styled = styled
     }
     eq(other) {
-      return this.name == other.name
+      return this.name == other.name && this.isQuota == other.isQuota && this.styled == other.styled
     }
     toDOM() {
       let elt = document.createElement('span')
       elt.textContent = `[${this.name}]`
-      const { dimensionMap, quotaMap } = props
-      if (!dimensionMap?.length && !quotaMap?.length) {
+      if (!this.styled) {
         return elt
       }
-      const isQuota = quotaMap.includes(this.name)
+      const isQuota = this.isQuota
       elt.style.borderRadius = '2px'
       elt.style.margin = '0 4px'
       elt.style.padding = '0 6px'
@@ -122,12 +134,26 @@ const codeComInit = (doc: string, sqlMode?: boolean) => {
   const extensionsAttach = sqlMode
     ? [basicSetup, sql(), placeholders, keymap.of([indentWithTab]), changed]
     : [basicSetup, placeholders, keymap.of([indentWithTab]), changed]
-  return new EditorView({
+  matcher = placeholderMatcher
+  pluginSpec = placeholders
+  editorView = new EditorView({
     doc,
     extensions: extensionsAttach,
     parent: document.querySelector(`#${props.domId}`)
   })
+  return editorView
 }
+
+watch(
+  () => [...props.dimensionMap, '\u0000', ...props.quotaMap].join('\u0001'),
+  () => {
+    if (!editorView || !matcher || !pluginSpec) return
+    const plugin = editorView.plugin(pluginSpec)
+    if (!plugin) return
+    plugin.placeholders = matcher.createDeco(editorView)
+    editorView.dispatch({})
+  }
+)
 
 defineExpose({
   codeComInit

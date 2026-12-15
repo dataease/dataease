@@ -4,6 +4,7 @@ import {
   ERROR_TYPE_SET,
   FUNCTION_NAMES_CUBE,
   type ISequenceNode,
+  isReferenceStringWithEffectiveColumn,
   LexerTreeBuilder,
   quoteSheetName,
   sequenceNodeType,
@@ -11,10 +12,11 @@ import {
   unquoteSheetName
 } from '@univerjs/engine-formula'
 import type { Cell, CellModel } from 'exceljs'
-import { IMPORT_LIMITS, type FormulaMode } from './protocol'
+import { IMPORT_LIMITS, type FormulaMode, type ImportedDefinedName } from './protocol'
+import type { LoadedSheet } from './read-workbook'
 
 const lexer = new LexerTreeBuilder()
-const implementedFunctions: ReadonlySet<string> = ALL_IMPLEMENTED_FUNCTIONS_SET
+const implementedFunctions = ALL_IMPLEMENTED_FUNCTIONS_SET
 const excelErrors: ReadonlySet<string> = ERROR_TYPE_SET
 // IMAGE 会在显示时加载图片，其他外部数据或加载项函数也不能随工作簿启用连接。
 const externalFunctions = new Set<string>([
@@ -33,7 +35,7 @@ interface TargetSheet {
   renamed: boolean
   rows: number
   columns: number
-  hasDefinedName: (upperName: string) => boolean
+  lookupName: LoadedSheet['lookupName']
 }
 type SheetContext = ReadonlyMap<string, TargetSheet>
 type SheetExpansion = { sheet: TargetSheet; rows: number; columns: number }
@@ -47,14 +49,22 @@ type FormulaReason =
   | 'unknownFunction'
   | 'dynamicReference'
   | 'namedReference'
-type RejectedFormula = { reason: FormulaReason; sheet?: string }
+  | 'definedNameConflict'
+type RejectedFormula = { reason: FormulaReason; sheet?: string; definedName?: string }
 type FormulaResult =
-  | { formula: string; expansions: SheetExpansion[]; warning?: 'unknownFunction' }
+  | {
+      formula: string
+      expansions: SheetExpansion[]
+      definedNames: ImportedDefinedName[]
+      warning?: 'unknownFunction'
+    }
   | RejectedFormula
 type ExcelFormulaModel = CellModel & { shareType?: string }
 
 const unsupported = { reason: 'unsupported' } as const
+const namedReference = { reason: 'namedReference' } as const
 const cellAddress = /^\$?[A-Z]{1,3}\$?[1-9]\d*$/i
+const absoluteRange = /^\$[A-Z]{1,3}\$[1-9]\d*(?::\$[A-Z]{1,3}\$[1-9]\d*)?$/i
 const functionName = /^[\p{L}_][\p{L}\p{M}\p{N}_.]*$/u
 const excelFunctionPrefix = /^_(?:XLFN|XLWS|XLETA)\./
 
@@ -69,12 +79,17 @@ function rewriteReference(
   expansions: SheetExpansion[],
   rowOffset: number,
   columnOffset: number,
-  linkTarget = false
+  kind: 'cell' | 'link' | 'definedName' = 'cell'
 ): { formula: string } | RejectedFormula {
   if (/[\[\]]/.test(token)) return { reason: 'external' }
   if (token.endsWith('#') || token.startsWith('@')) return { reason: 'array' }
   const separator = token.lastIndexOf('!')
   const qualifier = token.slice(0, Math.max(0, separator))
+  // 工作簿级名称只允许显式指定工作表的绝对单格或矩形，不能随公式位置平移。
+  if (kind === 'definedName') {
+    const explicitSheet = qualifier.startsWith("'") || /^[\p{L}\p{M}\p{N}_.]+$/u.test(qualifier)
+    if (!explicitSheet || !absoluteRange.test(token.slice(separator + 1))) return namedReference
+  }
   let sheetName = currentSheet
   if (separator !== -1) {
     if (!qualifier || qualifier.includes(':')) return unsupported
@@ -90,7 +105,7 @@ function rewriteReference(
   const sheet = context.get(sheetName.toLowerCase())
   if (!sheet) return { reason: 'missingSheet', sheet: sheetName }
   // Univer 以第一个 ! 分隔最终表名；保留此类引用会指向错误的页。
-  if ((separator !== -1 || linkTarget) && sheet.name.includes('!')) return unsupported
+  if ((separator !== -1 || kind === 'link') && sheet.name.includes('!')) return unsupported
 
   const addresses = token.slice(separator + 1).split(':')
   if (addresses.length > 2 || !addresses.every(address => cellAddress.test(address.trim()))) {
@@ -123,7 +138,9 @@ function rewriteReference(
     if (row >= sheet.rows || column >= sheet.columns) {
       expansions.push({ sheet, rows: row + 1, columns: column + 1 })
     }
-    if (row === point.row && column === point.column) {
+    if (kind === 'definedName') {
+      translated.push(address.toUpperCase())
+    } else if (row === point.row && column === point.column) {
       translated.push(part)
     } else {
       const columnLabel = (columnAbsolute ? '$' : '') + Tools.chatAtABC(column)
@@ -134,16 +151,63 @@ function rewriteReference(
   // 未改名的显式引用保持原样，包括引号和大小写。
   let prefix = token.slice(0, separator + 1)
   // 内部超链接默认取编辑器活动页，且按大小写精确查表，需按实际来源限定目标。
-  const qualifyLink = linkTarget && (separator === -1 || sheet.name !== sheetName)
-  if (qualifyLink || (separator !== -1 && sheet.renamed))
+  const qualifyLink = kind === 'link' && (separator === -1 || sheet.name !== sheetName)
+  if (kind === 'definedName' || qualifyLink || (separator !== -1 && sheet.renamed))
     prefix = `'${quoteSheetName(sheet.name)}'!`
   return { formula: prefix + translated.join(':') }
+}
+
+function resolveDefinedName(
+  token: string,
+  sheet: TargetSheet,
+  context: SheetContext,
+  occupied: ReadonlySet<string>,
+  expansions: SheetExpansion[]
+): ImportedDefinedName | RejectedFormula {
+  const entry = sheet.lookupName(token)
+  if (!entry) return namedReference
+  const { name, formulaOrRefString } = entry
+  // 与 Univer 名称管理器保持一致，排除地址、函数和 Excel 内部名称。
+  const startsWithCJK =
+    /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(name)
+  if (!Tools.isStartValidPosition(name) && !startsWithCJK) return namedReference
+  if (!Tools.isValidParameter(name) || !functionName.test(name)) return namedReference
+  if (isReferenceStringWithEffectiveColumn(name) || implementedFunctions.has(name.toUpperCase())) {
+    return namedReference
+  }
+  if (/^_(?:xlnm|xlfn|xlws|xleta|xlpm)\./i.test(name)) return namedReference
+  if (occupied.has(name.toLowerCase())) return { reason: 'definedNameConflict', definedName: name }
+  const ref = rewriteReference(formulaOrRefString, '', context, expansions, 0, 0, 'definedName')
+  if ('reason' in ref) return ref
+  return { name, formulaOrRefString: ref.formula }
+}
+
+// Worker 没有活动工作簿，显式提供本条公式引用的名称，核对引擎能否实际绑定。
+function canParseFormula(formula: string, names: ImportedDefinedName[]) {
+  if (!names.length) {
+    const tree = lexer.treeBuilder(formula)
+    return tree && typeof tree === 'object'
+  }
+  const byName = new Map(names.map(item => [item.name.toLowerCase(), { ...item, id: item.name }]))
+  const tree = lexer.treeBuilder(formula, true, {
+    unitId: 'import',
+    refOffsetX: 0,
+    refOffsetY: 0,
+    hasFunction: name => implementedFunctions.has(name),
+    getValueByName: (_, name) => byName.get(name.toLowerCase()),
+    getDirtyDefinedNameMap: () => ({}),
+    getSheetName: () => ''
+  })
+  if (!tree || typeof tree !== 'object' || Array.isArray(tree)) return false
+  const bound = tree.getDefinedNames()
+  return bound.length === names.length && names.every((item, i) => bound[i] === item.name)
 }
 
 export function analyzeFormula(
   cell: Cell,
   context: SheetContext,
-  mode: FormulaMode
+  mode: FormulaMode,
+  occupied: ReadonlySet<string>
 ): FormulaResult {
   if (mode === 'values') return { reason: 'resultsOnly' }
   try {
@@ -174,9 +238,12 @@ export function analyzeFormula(
     let source = ''
     let formula = '='
     const expansions: SheetExpansion[] = []
+    const definedNames: ImportedDefinedName[] = []
+    let unsafeNameExpansion = false
     let hasUnknownFunction = false
     let textTarget: { node: ISequenceNode; name: 'SHEET' | 'HYPERLINK' } | undefined
     const currentSheet = context.get(cell.worksheet.name.toLowerCase())
+    if (!currentSheet) return unsupported
     const functionGroups: boolean[] = []
     let followsValue = false
     let followsFunction = false
@@ -238,17 +305,20 @@ export function analyzeFormula(
                 expansions,
                 0,
                 0,
-                true
+                'link'
               )
               if ('reason' in ref) return ref
               target = '#' + ref.formula
             }
             textTarget = undefined
           }
+          // 引擎展开名称后会再次解析整条公式，已解码的双引号可能改变字符串边界。
+          if (target.includes('"')) unsafeNameExpansion = true
           rewritten =
             target === value ? original : node.token.replace(token, () => quoteText(target))
           break
         }
+        case sequenceNodeType.DEFINED_NAME:
         case sequenceNodeType.FUNCTION: {
           // 词法节点可能把一元负号与函数名放在一起，原文仍用完整 token 写回。
           const name = token.replace(/^-/, '').toUpperCase()
@@ -257,15 +327,26 @@ export function analyzeFormula(
           }
           if (/\[[^\]]+\][^!]*!|\|/.test(token)) return { reason: 'external' }
           if (/^[@{]|#$/.test(token)) return { reason: 'array' }
-          if (token.includes('[') || token.includes('!')) return { reason: 'namedReference' }
+          if (token.includes('[') || token.includes('!')) return namedReference
           if (!functionName.test(name)) return unsupported
-          if (!followsFunction) return { reason: 'namedReference' }
+          // Univer 把普通名称也标记为 FUNCTION。只有不带调用括号的标识符才能查名称。
+          if (!followsFunction) {
+            const entry = resolveDefinedName(token, currentSheet, context, occupied, expansions)
+            if ('reason' in entry) return entry
+            definedNames.push(entry)
+            break
+          }
           // Univer 只剥离一层 Excel 函数前缀。额外前缀不能把已知的外部或动态引用伪装成未知函数。
           const engineName = name.replace(excelFunctionPrefix, '')
           const unprefixed = name.replace(/^(?:_(?:XLFN|XLWS|XLETA)\.)+/, '')
-          if (currentSheet?.hasDefinedName(name) || currentSheet?.hasDefinedName(engineName)) {
-            return { reason: 'namedReference' }
+          if (
+            currentSheet.lookupName(name) !== undefined ||
+            (engineName !== name && currentSheet.lookupName(engineName) !== undefined)
+          ) {
+            return namedReference
           }
+          // 局部变量可能遮蔽名称，无法依据工作簿定义直接展开。
+          if (unprefixed === 'LET' || unprefixed === 'LAMBDA') unsafeNameExpansion = true
           if (externalFunctions.has(unprefixed)) return { reason: 'external' }
           if (unprefixed === 'INDIRECT' || unprefixed === 'OFFSET') {
             return { reason: 'dynamicReference' }
@@ -283,8 +364,12 @@ export function analyzeFormula(
             }
             if (argument.nodeType === sequenceNodeType.STRING) {
               textTarget = { node: argument, name: engineName }
-            } else if (engineName !== 'SHEET' || argument.nodeType !== sequenceNodeType.REFERENCE) {
-              return { reason: 'dynamicReference' }
+            } else {
+              if (engineName !== 'SHEET') return { reason: 'dynamicReference' }
+              const isReference = argument.nodeType === sequenceNodeType.REFERENCE
+              if (!isReference && !currentSheet.lookupName(argument.token.trim())) {
+                return { reason: 'dynamicReference' }
+              }
             }
           }
           break
@@ -300,8 +385,7 @@ export function analyzeFormula(
         case sequenceNodeType.ARRAY:
           return { reason: 'array' }
         case sequenceNodeType.TABLE:
-        case sequenceNodeType.DEFINED_NAME:
-          return { reason: 'namedReference' }
+          return namedReference
         default:
           return unsupported
       }
@@ -310,11 +394,16 @@ export function analyzeFormula(
     }
     // 仅在整条原式被识别且重写后的表达式仍能被 Univer 解析时保留。
     if (source !== expression || functionGroups.length) return unsupported
-    const tree = lexer.treeBuilder(formula)
-    if (!tree || typeof tree !== 'object') return unsupported
+    if (definedNames.length && unsafeNameExpansion) return namedReference
+    if (!canParseFormula(formula, definedNames)) return unsupported
     // 未知函数不能提前返回，还要核对其余参数是否依赖未选工作表。
     if (hasUnknownFunction && mode !== 'all') return { reason: 'unknownFunction' }
-    return { formula, expansions, warning: hasUnknownFunction ? 'unknownFunction' : undefined }
+    return {
+      formula,
+      expansions,
+      definedNames,
+      warning: hasUnknownFunction ? 'unknownFunction' : undefined
+    }
   } catch {
     return unsupported
   }

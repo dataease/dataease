@@ -883,7 +883,7 @@ test("a disabled formula retry keeps its source and waits for a manual retry", a
   const retry = button(drawer, "重试");
   await drawer.locator("textarea").fill("保留下一个问题");
   await retry.click();
-  await expect(drawer.getByText(/当前组织已停用 AI 服务/)).toBeVisible();
+  await expect(drawer.getByText(/当前工作空间已停用 AI 服务/)).toBeVisible();
   await expect(retry).toBeDisabled();
   await expect(drawer.getByRole("article")).toHaveCount(1);
   await expect(drawer).not.toContainText("not-accepted");
@@ -910,7 +910,7 @@ test("global shutdown lets an accepted formula finish and allows manual follow-u
   try {
     state.availability = { available: false, reason: "disabled" };
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(drawer.getByText("AI 服务已关闭。 恢复后可继续提问。")).toBeVisible();
+    await expect(drawer.getByText("AI 服务已关闭，请联系管理员。 恢复后可继续提问。")).toBeVisible();
     await expect(button(drawer, "停止生成")).toBeEnabled();
     await drawer.locator("textarea").fill("服务恢复后继续");
   } finally {

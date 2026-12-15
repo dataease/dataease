@@ -23,7 +23,6 @@ import io.dataease.constant.LogOT;
 import io.dataease.constant.LogST;
 import io.dataease.constant.SQLConstants;
 import io.dataease.dao.auto.entity.CoreDatasource;
-import io.dataease.exportCenter.manage.ExportNodeIdentity;
 import io.dataease.dataset.manage.DatasetCacheManage;
 import io.dataease.dataset.manage.DatasetDataManage;
 import io.dataease.dataset.manage.DatasetSQLManage;
@@ -66,6 +65,7 @@ import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.dto.*;
 import io.dataease.extensions.datasource.dto.PreviewDataRequest;
 import io.dataease.extensions.datasource.factory.ProviderFactory;
+import io.dataease.extensions.datasource.plugin.PooledDatasourceProvider;
 import io.dataease.extensions.datasource.provider.Provider;
 import io.dataease.extensions.datasource.vo.Configuration;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
@@ -392,6 +392,15 @@ public class DatasourceServer implements DatasourceApi {
             writeStrategy.executeCreate(dataSourceDTO, coreDatasource, executionId, receipt);
             step = "COMMIT";
             datasourceSaveOrchestrator.commitPlannedCreate(dataSourceDTO, execution, destinationOrg);
+            receipt.commit();
+            try {
+                Provider provider = ProviderFactory.getProvider(dataSourceDTO.getType());
+                if (provider instanceof PooledDatasourceProvider pooled) {
+                    pooled.rebuildPool(dataSourceDTO);
+                }
+            } catch (Exception e) {
+                LogUtil.warn("Failed to build datasource pool: " + dataSourceDTO.getId(), e);
+            }
         } catch (Exception e) {
             try {
                 var outcome = datasourceSaveOrchestrator.resolveCreateFailure(execution, dataSourceDTO.getId(), step, e.getMessage());
@@ -507,6 +516,14 @@ public class DatasourceServer implements DatasourceApi {
                     LogUtil.error("Datasource schedule cleanup failed", scheduleFailure);
                 }
             }
+        }
+        try {
+            Provider provider = ProviderFactory.getProvider(dataSourceDTO.getType());
+            if (provider instanceof PooledDatasourceProvider pooled) {
+                pooled.rebuildPool(dataSourceDTO);
+            }
+        } catch (Exception e) {
+            LogUtil.warn("Failed to rebuild datasource pool: " + dataSourceDTO.getId(), e);
         }
         return dataSourceDTO;
     }
@@ -862,6 +879,14 @@ public class DatasourceServer implements DatasourceApi {
             }
 
             datasourceTaskServer.deleteByDSId(datasourceId);
+        }
+        try {
+            Provider provider = ProviderFactory.getProvider(coreDatasource.getType());
+            if (provider instanceof PooledDatasourceProvider pooled) {
+                pooled.closePool(datasourceId);
+            }
+        } catch (Exception e) {
+            LogUtil.warn("Failed to close datasource pool: " + datasourceId, e);
         }
         datasourceMetadataAccess.deleteDatasource(datasourceId);
         if (notFullDs.stream().allMatch(e -> !coreDatasource.getType().contains(e))) {
@@ -1811,7 +1836,7 @@ public class DatasourceServer implements DatasourceApi {
     }
 
     private void validateConfigurationIdentifiers(DatasourceDTO datasource) {
-        if (StringUtils.isBlank(datasource.getConfiguration())) {
+        if (isNonJdbcDatasource(datasource.getType()) || StringUtils.isBlank(datasource.getConfiguration())) {
             return;
         }
         try {
@@ -1822,6 +1847,12 @@ public class DatasourceServer implements DatasourceApi {
         } catch (Exception e) {
             LogUtil.warn("Unable to validate datasource identifiers: " + e.getMessage());
         }
+    }
+
+    private boolean isNonJdbcDatasource(String type) {
+        return StringUtils.contains(type, DatasourceConfiguration.DatasourceType.API.name())
+                || StringUtils.contains(type, DatasourceConfiguration.DatasourceType.Excel.name())
+                || StringUtils.equals(type, DatasourceConfiguration.DatasourceType.folder.name());
     }
 
     public void checkDatasourceStatus(DatasourceDTO coreDatasource) {
@@ -2025,14 +2056,13 @@ public class DatasourceServer implements DatasourceApi {
     private void doUpdate() {
         List<QrtzSchedulerState> qrtzSchedulerStates = qrtzSchedulerStateRepository.findAll();
         Timestamp currentTimestamp = databaseTimeManage.getCurrentDatabaseTime();
-        List<String> activeQrtzInstances = qrtzSchedulerStates.stream().filter(qrtzSchedulerState -> qrtzSchedulerState.getLastCheckinTime() + qrtzSchedulerState.getCheckinInterval() + 1000 > currentTimestamp.getTime()).map(QrtzSchedulerState::getInstanceName).map(ExportNodeIdentity::normalizeQuartzInstanceName).collect(Collectors.toList());
-
+        List<String> activeQrtzInstances = qrtzSchedulerStates.stream().filter(qrtzSchedulerState -> qrtzSchedulerState.getLastCheckinTime() + qrtzSchedulerState.getCheckinInterval() + 1000 > currentTimestamp.getTime()).map(QrtzSchedulerState::getInstanceName).collect(Collectors.toList());
         List<CoreDatasource> datasources = coreDatasourceRepository.findByTaskStatus(TaskStatus.UnderExecution.name());
 
         List<CoreDatasource> syncCoreDatasources = new ArrayList<>();
         List<CoreDatasource> jobStoppedCoreDatasources = new ArrayList<>();
         datasources.forEach(coreDatasource -> {
-            if (StringUtils.isNotEmpty(coreDatasource.getQrtzInstance()) && !activeQrtzInstances.contains(ExportNodeIdentity.normalizeQuartzInstanceName(coreDatasource.getQrtzInstance()))) {
+            if (StringUtils.isNotEmpty(coreDatasource.getQrtzInstance()) && !activeQrtzInstances.contains(coreDatasource.getQrtzInstance())) {
                 jobStoppedCoreDatasources.add(coreDatasource);
             } else {
                 syncCoreDatasources.add(coreDatasource);
@@ -2045,6 +2075,8 @@ public class DatasourceServer implements DatasourceApi {
         coreDatasourceRepository.updateTaskStatusByIds(jobStoppedCoreDatasources.stream().map(CoreDatasource::getId).collect(Collectors.toList()), TaskStatus.WaitingForExecution.name());
         //Task
         datasourceTaskServer.updateByDsIds(jobStoppedCoreDatasources.stream().map(CoreDatasource::getId).collect(Collectors.toList()));
+        //TaskLog
+        datasourceTaskServer.markInterruptedLogsByDsIds(jobStoppedCoreDatasources.stream().map(CoreDatasource::getId).collect(Collectors.toList()));
     }
 
     public boolean showFinishPage() throws DEException {

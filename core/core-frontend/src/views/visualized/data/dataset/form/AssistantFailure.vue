@@ -9,17 +9,19 @@ const props = defineProps<{
   assistant: string
   issue: AnswerFailure
   canRetry?: boolean
+  hasFailedProposal?: boolean
   disabled: boolean
   noFormula: boolean
 }>()
 defineEmits<{ (event: 'retry'): void }>()
 const { t } = useI18n()
 const tr = (key: string) => t('ai_conversation.' + key)
-const title = computed(() => [tr(props.issue.step), props.issue.tool].filter(Boolean).join(' · '))
-const action = computed(() => {
-  if (props.issue.step === 'validation_step') return tr('check_proposal')
-  return ''
-})
+const title = computed(() =>
+  [tr(props.issue.step), props.issue.tool, props.issue.incomplete && tr('incomplete')]
+    .filter(Boolean)
+    .join(' · ')
+)
+const action = computed(() => (props.hasFailedProposal ? tr('check_proposal') : ''))
 const executionNumber = computed(() =>
   props.issue.executionId
     ? t('ai_conversation.diagnostic_execution', { id: props.issue.executionId })

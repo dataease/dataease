@@ -1,6 +1,7 @@
 package io.dataease.api.template.dto;
 
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.dataease.api.template.vo.VisualizationTemplateVO;
 import lombok.Data;
 
@@ -28,5 +29,7 @@ public class TemplateManageDTO extends VisualizationTemplateVO {
 
     private String categoryId;
 
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private List<String> importWarnings;
 
 }

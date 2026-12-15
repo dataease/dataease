@@ -107,7 +107,13 @@ public final class RuntimeRegression {
             };
             rejects("input_limit", () -> ChatClient.builder(model).defaultAdvisors(advisor).build().prompt("short before advisor").call().content());
             rejects("input_limit", () -> model.call("x".repeat(30001)));
-            rejects("unsupported", () -> model.stream(new Prompt("hello")).blockLast());
+            try {
+                model.stream(new Prompt("hello")).blockLast();
+                throw new AssertionError("A non-streaming SDK entry must reject the stream");
+            } catch (AiErrors.Failure failure) {
+                if (!"unsupported".equals(failure.safeCode()) || !"i18n_ai_operation_unavailable".equals(failure.getMessageKey()))
+                    throw new AssertionError("An entry restriction must not be described as a model rejection");
+            }
             if(calls.get()!=before)throw new AssertionError("rejected capability reached transport");
             allowed.set(false); rejects("forbidden", () -> model.call("hello")); allowed.set(true);
             RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest()));

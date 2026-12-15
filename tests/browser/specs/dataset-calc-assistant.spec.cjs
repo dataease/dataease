@@ -467,6 +467,39 @@ for (const [language, newField, label] of [
   });
 }
 
+test("a failed draft recheck never directs the author to a missing suggestion", async ({
+  page,
+  context,
+}) => {
+  await backend(page);
+  await page.route("**/executions/e1/events?*", (route) =>
+    route.fulfill({
+      json: {
+        sessionId: "s1",
+        executionId: "e1",
+        contextVersion: "v1",
+        status: "FAILED",
+        recovery: { stepKind: "TOOL" },
+        cursor: 1,
+        events: [{ sequence: 1, type: "FAILED", error: "invalid_formula" }],
+      },
+    })
+  );
+  const panel = await openAssistant(page, "计算字段助手");
+  await page.locator(".calc-field-drawer .cm-content").fill("[orders_id] +");
+  await ask(panel, "复核当前公式");
+  const failure = panel.getByRole("alert");
+  const action = "请核对建议及校验结果后重试。";
+  await expect(failure).toContainText("请检查字段引用、函数和公式语法。");
+  await expect(failure).not.toContainText(action);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await failure.getByText("诊断详情", { exact: true }).click();
+  await failure.getByRole("button", { name: "复制诊断信息" }).click();
+  const diagnostic = () => page.evaluate(() => navigator.clipboard.readText());
+  await expect.poll(diagnostic).toContain("执行编号（用于查询 AI 执行审计）：e1");
+  expect(await diagnostic()).not.toContain(action);
+});
+
 test("legacy empty preview failure retains its original application status", async ({
   page,
 }) => {
@@ -503,6 +536,9 @@ test("failed formulas support authorized copy and follow-up while manual validat
   await expect(
     drawer.getByText("请检查字段引用、函数和公式语法。")
   ).toBeVisible();
+  await expect(drawer.getByRole("alert")).toContainText(
+    "请核对建议及校验结果后重试。"
+  );
   await expect(drawer.locator("blockquote")).toHaveText("请检查字段名称。");
   await expect(
     drawer
@@ -654,15 +690,12 @@ test("the assistant can use a saved dataset whose source is absent from the auth
   await expect(drawer.getByText("预览校验通过", { exact: true })).toBeVisible();
   expect(state.opens[0]).toMatchObject({
     resourceId: "source",
-    calcField: { dataset: { id: "dataset" } },
+    calcField: { dataset: { id: "dataset", pid: "0" } },
   });
 });
 
-test("the assistant can use a new dataset before its first save", async ({
-  page,
-}) => {
-  const state = await backend(page);
-  await page.goto("/?create=1");
+async function openNewDatasetAssistant(page, query = "") {
+  await page.goto("/?create=1" + query);
   const source = page
     .locator(".table-list .list-item_primary")
     .filter({ hasText: /^orders$/ });
@@ -676,11 +709,30 @@ test("the assistant can use a new dataset before its first save", async ({
   await page.getByRole("button", { name: "新建计算字段", exact: true }).click();
   const drawer = page.locator(".calc-field-drawer");
   await drawer.getByRole("button", { name: "计算字段助手" }).click();
-  await ask(drawer.getByRole("complementary"), "生成订单公式");
-  await expect(drawer.getByText("预览校验通过", { exact: true })).toBeVisible();
-  expect(state.opens[0].resourceId).toBe("source");
-  expect(state.opens[0].calcField.dataset.id).toBeNull();
-  expect(await page.evaluate(() => window.saved)).toBeUndefined();
+  return drawer.getByRole("complementary");
+}
+
+for (const [query, pid] of [["", "folder"], ["&pid=0", "0"], ["&pid=42", "42"]]) {
+  test(`new dataset assistant submits the correct folder for ${query || "datasource entry"}`, async ({ page }) => {
+    const state = await backend(page);
+    const panel = await openNewDatasetAssistant(page, query);
+    await ask(panel, "生成订单公式");
+    await expect(panel.getByText("预览校验通过", { exact: true })).toBeVisible();
+    expect(state.opens[0]).toMatchObject({
+      resourceId: "source",
+      calcField: { dataset: { id: null, pid } },
+    });
+    expect(await page.evaluate(() => window.saved)).toBeUndefined();
+  });
+}
+
+test("no writable dataset folder keeps the question without starting AI", async ({ page }) => {
+  const state = await backend(page);
+  const panel = await openNewDatasetAssistant(page, "&noCreationFolder=1");
+  await ask(panel, "生成订单公式");
+  await expect(panel.getByText(/请联系管理员授予数据集目录的管理权限/)).toBeVisible();
+  await expect(panel.getByRole("textbox")).toHaveValue("生成订单公式");
+  expect(state.opens).toHaveLength(0);
 });
 
 test("a saved source with revoked read permission is denied when the user asks", async ({
@@ -706,6 +758,43 @@ test("a saved source with revoked read permission is denied when the user asks",
   expect(state.opens).toHaveLength(1);
   await expect(drawer.locator(".cm-content")).toHaveText("");
 });
+
+for (const [subject, messageKey, message] of [
+  [
+    "join",
+    "i18n_ai_calc_join_invalid",
+    "助手无法核实表关联。请检查关联方式和两侧的关联字段后重试。",
+  ],
+  [
+    "custom date format",
+    "i18n_ai_calc_date_format_invalid",
+    "助手不支持当前字段的日期格式，请检查日期格式后重试。",
+  ],
+]) {
+  test(
+    `a rejected ${subject} restores the question without reopening the conversation`,
+    async ({ page }) => {
+      await page.clock.install();
+      const state = await backend(page, {
+        openError: {
+          status: 400,
+          body: {
+            category: "VALIDATION",
+            messageKey,
+            msg: message,
+            retryable: false,
+          },
+        },
+      });
+      const panel = await openAssistant(page, "计算字段助手");
+      await ask(panel, "生成订单差额公式");
+      await expect(panel.getByRole("alert")).toContainText(message);
+      await expect(panel.getByRole("textbox")).toHaveValue("生成订单差额公式");
+      await page.clock.fastForward(3000);
+      expect(state.opens).toHaveLength(1);
+    }
+  );
+}
 
 test("AI availability controls the calculated field entry for an otherwise supported dataset", async ({
   page,

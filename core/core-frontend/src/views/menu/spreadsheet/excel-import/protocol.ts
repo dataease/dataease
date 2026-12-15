@@ -22,11 +22,22 @@ export interface ImportSheetInfo {
 
 export type ImportedSheet = Partial<IWorksheetData> & { id: string; name: string }
 
+export interface ImportedDefinedName {
+  name: string
+  formulaOrRefString: string
+}
+
+export interface ImportedWorkbook {
+  sheets: ImportedSheet[]
+  definedNames: ImportedDefinedName[]
+}
+
 export const FORMULA_MODES = ['compatible', 'all', 'values'] as const
 export type FormulaMode = (typeof FORMULA_MODES)[number]
 
 export interface ImportOptions {
   sheets: { id: number; name: string }[]
+  existingDefinedNames: string[]
   keepFormat: boolean
   formulaMode: FormulaMode
   confirmedFallback: boolean
@@ -38,6 +49,7 @@ export interface FormulaIssue {
   address: string
   reason: string
   referencedSheet?: string
+  definedName?: string
   missingCache?: boolean
 }
 
@@ -58,7 +70,7 @@ export type ImportResponse = { id: number } & (
   | { type: 'loaded'; sheets: ImportSheetInfo[] }
   | { type: 'preview'; sheetId: number; rows: (string | null)[][] }
   | { type: 'analysis'; analysis: ImportAnalysis }
-  | { type: 'converted'; sheets: ImportedSheet[] }
+  | { type: 'converted'; workbook: ImportedWorkbook }
   | { type: 'error'; code: string }
 )
 

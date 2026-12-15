@@ -22,4 +22,4 @@
 
 批量管理把计算字段与其依赖字段一起改为 URL 后应能改回原类型。`dependency=1` 附带计算字段，`calcAbsent=1` 让计算字段不带 `deExtractType`、`calcNull=1` 将其置为 `null`，模拟新建未保存与历史数据两种缺失形态。修复前批量类型选择器在改类型后变为禁用，回归在改回时的可编辑断言失败。
 
-批量管理折叠布局使用 `npm --prefix tests/browser test -- --config=playwright.batch-type.config.cjs` 验证：覆盖维度、指标四种展开状态，少量和大量字段、小视口、表格滚动及批量操作栏显示时的指标贴底。
+批量管理折叠布局使用 `npm --prefix tests/browser test -- --config=playwright.batch-type.config.cjs` 验证：覆盖维度、指标四种展开状态，少量和大量字段、小视口、表格滚动及批量操作栏显示时的指标贴底；宽屏下底部字段类型选择器与转换按钮按表格列对齐，窄屏下停靠底栏右侧且互不遮挡、可分别点击完成维度与指标互转。

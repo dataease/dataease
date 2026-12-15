@@ -34,9 +34,13 @@ public final class TaskClusterRegression {
         return call(port, path, method, body, actor, null);
     }
     private static HttpResponse<String> call(int port, String path, String method, String body, String actor, String proxy) throws Exception {
+        return call(port, path, method, body, actor, proxy, false);
+    }
+    private static HttpResponse<String> call(int port, String path, String method, String body, String actor, String proxy, boolean modern) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).timeout(java.time.Duration.ofSeconds(10))
                 .header("Content-Type", "application/json").header("X-Test-Actor", actor).method(method, HttpRequest.BodyPublishers.ofString(body));
         if (proxy != null) request.header("X-Test-Proxy", proxy);
+        if (modern) request.header("X-DE-Error-Contract", "2");
         return HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
     private static JsonNode call(int port, String path, String method, String body) throws Exception {
@@ -124,12 +128,7 @@ public final class TaskClusterRegression {
             var methods = List.of("POST", "POST", "GET");
             var bodies = List.of(body(reason + "-new"), TaskNode.JSON.writeValueAsString(Map.of("retryKey", reason + "-retry", "expectedAttemptId", task.path("attemptId").asText())), "");
             for (boolean modern : List.of(true, false)) for (int i = 0; i < paths.size(); i++) {
-                var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + paths.get(i)))
-                        .timeout(java.time.Duration.ofSeconds(10)).header("Content-Type", "application/json").header("X-Test-Actor", "1")
-                        .method(methods.get(i), HttpRequest.BodyPublishers.ofString(bodies.get(i)));
-                if (proxy != null) request.header("X-Test-Proxy", proxy);
-                if (modern) request.header("X-DE-Error-Contract", "2");
-                var response = HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString());
+                var response = call(port, paths.get(i), methods.get(i), bodies.get(i), "1", proxy, modern);
                 var error = TaskNode.JSON.readTree(response.body());
                 boolean expected = response.statusCode() == 403 && error.path("code").asInt() == 70001
                         && (modern ? "FORBIDDEN".equals(error.path("category").asText()) && ("i18n_ai_" + reason).equals(error.path("messageKey").asText()) && !error.path("retryable").asBoolean(true)
@@ -153,16 +152,37 @@ public final class TaskClusterRegression {
                     "editorId", "disabled-errors", "sql", "select 1", "previousSessionId", session.path("sessionId").asText())), "1", proxy);
             check(continued.statusCode() == 200, "AI policy changes preserve foreground context after " + reason);
         }
+        var session = call(port, "/ai/conversations", "POST", "{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"model-disabled\",\"sql\":\"select 1\"}");
+        var model = call(port, "/ai/models/42", "GET", "");
+        var impact = call(port, "/ai/models/42/impact?action=DISABLE", "GET", "");
+        call(port, "/ai/models/42/enabled", "POST", TaskNode.JSON.writeValueAsString(Map.of(
+                "expectedVersion", model.path("rowVersion").asLong(), "enabled", false, "impactToken", impact.path("token").asText())));
+        String path = "/ai/conversations/" + session.path("sessionId").asText() + "/executions";
+        var question = TaskNode.JSON.createObjectNode().put("contextVersion", session.path("contextVersion").asText())
+                .put("submissionKey", "disabled-model").put("text", "new question");
+        for (boolean modern : List.of(true, false)) {
+            var response = call(port, path, "POST", question.toString(), "1", null, modern);
+            var error = TaskNode.JSON.readTree(response.body());
+            check(error.path("code").asInt() == 500 && (modern
+                    ? response.statusCode() == 409 && "CONFLICT".equals(error.path("category").asText())
+                    && "i18n_ai_model_disabled".equals(error.path("messageKey").asText()) && !error.path("retryable").asBoolean(true)
+                    : response.statusCode() == 500 && !error.has("category") && !error.has("messageKey")),
+                    "disabled model refusal: HTTP " + response.statusCode() + " " + error.path("messageKey"));
+        }
         check(sends.isEmpty(), "shutdown refusals and context continuation never reach the model transport");
+        var disabled = call(port, "/ai/models/42", "GET", "");
+        call(port, "/ai/models/42/enabled", "POST", TaskNode.JSON.writeValueAsString(Map.of(
+                "expectedVersion", disabled.path("rowVersion").asLong(), "enabled", true)));
+        String newText = "question after re-enable";
+        var accepted = call(port, path, "POST", question.put("text", newText).toString());
+        await(port, path + "/" + accepted.path("executionId").asText() + "/events", "COMPLETED");
+        check(sends.equals(Map.of(newText, 1)), "disabled model refusals leave the submission key free for a different question");
         if (!failures.isEmpty()) throw new AssertionError("shutdown policy error contract failures: " + failures);
-        System.out.println("PASS disabled error contracts " + checks + " assertions (actual MVC advice, contract2/legacy, global/organization)");
+        System.out.println("PASS disabled error contracts " + checks + " assertions (actual MVC advice, contract2/legacy, global/organization/model)");
     }
     private static void conflictResponse(int port, String path, String body, String actor, String reason, List<String> failures) throws Exception {
         for (boolean modern : List.of(true, false)) {
-            var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).timeout(java.time.Duration.ofSeconds(10))
-                    .header("Content-Type", "application/json").header("X-Test-Actor", actor).POST(HttpRequest.BodyPublishers.ofString(body));
-            if (modern) request.header("X-DE-Error-Contract", "2");
-            var response = HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString());
+            var response = call(port, path, "POST", body, actor, null, modern);
             var error = TaskNode.JSON.readTree(response.body());
             boolean expected = response.statusCode() == 409 && error.path("code").asInt() == 50005
                     && (modern ? "CONFLICT".equals(error.path("category").asText()) && ("i18n_ai_" + reason).equals(error.path("messageKey").asText())

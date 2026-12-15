@@ -28,6 +28,8 @@ const task = ref<MetadataAiTask | null>(null)
 const selected = ref<string[]>([])
 const options = ref<{ tableName: string; name?: string | null }[]>([])
 const title = computed(() => tr(props.kind === 'RELATION' ? 'discover' : 'complete'))
+const statusLabel = (status?: MetadataAiTask['status']) =>
+  tr(status === 'FAILED' && props.kind !== 'RELATION' ? 'aiSemanticFailed' : 'aiStatus' + status)
 const tableComment = (table: { tableName: string; name?: string | null }) =>
   table.name?.trim() && table.name !== table.tableName ? table.name : '-'
 const selectionLimit = 30
@@ -64,14 +66,14 @@ const finish = (data: MetadataAiTask | null) => {
   emit('refresh')
   if (!data) return
   const message =
-    tr('aiStatus' + data.status) +
+    statusLabel(data.status) +
     '：' +
     (data.status === 'SUCCESS' && data.written === 0 && data.skipped === 0
       ? tr('aiNoResults')
       : tr(props.kind === 'RELATION' ? 'aiRelationResult' : 'aiSemanticResult', { ...data }))
   ElMessage({
     message: data.errorMessage
-      ? `${message.replace(/[。.]+$/, '')} · ${data.errorMessage} (${data.errorCode})`
+      ? `${message.replace(/[。.]+$/, '')}，${data.errorMessage} (${data.errorCode})`
       : message,
     type:
       data.status === 'FAILED'
@@ -204,7 +206,7 @@ const submit = async () => {
     <div v-loading="busy" class="metadata-ai-content">
       <el-alert
         v-if="task?.errorMessage && !running"
-        :title="tr('aiStatus' + task.status)"
+        :title="statusLabel(task.status)"
         :description="`${task.errorMessage} (${task.errorCode})`"
         type="warning"
         :closable="false"

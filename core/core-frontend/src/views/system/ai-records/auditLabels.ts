@@ -15,7 +15,21 @@ const statusTypes = {
   INTERRUPTED: 'warning'
 } as const
 
-const taskStages = new Set(['QUEUE', 'PREPARE', 'MODEL', 'TOOL', 'VALIDATE', 'WRITE', 'DELIVER'])
+const taskStages = new Set([
+  'QUEUE',
+  'PREPARE',
+  'MODEL',
+  'RESPONSE',
+  'OUTPUT',
+  'EXECUTION',
+  'TOOL_VALIDATION',
+  'AUTHORIZATION',
+  'TOOL_RESULT',
+  'TOOL',
+  'VALIDATE',
+  'WRITE',
+  'DELIVER'
+])
 
 export function useAuditLabels() {
   const { t } = useI18n()
@@ -55,7 +69,7 @@ export function useAuditLabels() {
   const stageLabel = (stage?: string | null) =>
     stage && taskStages.has(stage) ? t(`ai_records.stage_${stage}`) : undefined
   const failureLabel = (feature: string | null, code?: string | null, stage?: string | null) => {
-    if (!code) return t('ai_records.failure_unrecorded')
+    if (!code || code === 'unsupported') return t('ai_records.failure_unrecorded')
     const background = feature === 'background-assistance'
     if (code === 'execution_timeout' && (background || feature === 'development-assistant')) {
       return t('ai_records.task_execution_timeout', {
@@ -66,20 +80,25 @@ export function useAuditLabels() {
         )
       })
     }
+    if (stage === 'AUTHORIZATION' && code === 'forbidden')
+      return t('ai_conversation.operation_forbidden')
     if (background && code === 'forbidden') return t('ai_records.task_permission_denied')
     if (code === 'connection_interrupted') return t('ai_records.failure_connection_interrupted')
     if (code === 'interrupted') return t('ai_records.failure_node_interrupted')
+    if (code === 'invalid_formula' || code === 'formula_execution_failed')
+      return t(`ai_conversation.${code}`)
     if (code === 'invalid' && stage === 'VALIDATE') return t('ai_records.validation_failed')
     if (code === 'outcome_unknown' && stage === 'WRITE') return t('ai_records.write_unconfirmed')
     const key = aiFailureKey(code)
-    return key === 'test_failed' || code === 'upstream_failed'
-      ? t('ai_records.failure_unconfirmed')
-      : t(`ai_service.${key}`)
+    return key === 'test_failed' ? t('ai_records.failure_unconfirmed') : t(`ai_service.${key}`)
   }
   const executionReason = (row: AiAuditSummary) => {
     if (row.status === 'CANCELLED') {
       if (row.cancellationReason === 'USER_CANCELLED') return t('ai_records.cancellation_user')
-      if (row.cancellationReason === 'SESSION_INVALIDATED')
+      if (
+        row.cancellationReason === 'SESSION_INVALIDATED' &&
+        row.taskDiagnostics?.stage !== 'AUTHORIZATION'
+      )
         return t('ai_records.cancellation_session')
       if (row.feature === 'background-assistance' && row.failureCode === 'cancelled')
         return t('ai_records.cancellation_user')
@@ -104,6 +123,13 @@ export function useAuditLabels() {
     } else if (row.status !== 'FAILED' && row.status !== 'INTERRUPTED') {
       return ''
     }
+    if (
+      row.failureCode === 'provider_rejected' &&
+      row.taskDiagnostics?.providerCode === 'unsupported_parameter'
+    )
+      return t('ai_service.failure_provider_unsupported')
+    if (row.failureCode === 'upstream_failed' && (row.taskDiagnostics?.httpStatus ?? 0) >= 300)
+      return t('ai_service.failure_provider_failed')
     return failureLabel(row.feature, row.failureCode, row.taskDiagnostics?.stage)
   }
   const featureName = (feature: string | null) => {

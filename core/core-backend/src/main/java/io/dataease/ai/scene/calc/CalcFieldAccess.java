@@ -13,6 +13,7 @@ import io.dataease.constant.BusiResourceEnum;
 import io.dataease.dataset.manage.DatasetGroupManage;
 import io.dataease.dataset.manage.DatasetTableFieldManage;
 import io.dataease.dataset.manage.PermissionManage;
+import io.dataease.extensions.datasource.dto.DatasetTableDTO;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.view.dto.ColumnPermissionItem;
 import io.dataease.extensions.view.dto.DatasetRowPermissionsTreeObj;
@@ -51,7 +52,11 @@ public class CalcFieldAccess {
         this.policies = policies;
     }
 
-    public record Column(Long source, String table, Long node, String column) {}
+    public record Column(Long source, String table, Long node, String column) {
+        Column(DatasetTableDTO table, DatasetTableFieldDTO field) {
+            this(table.getDatasourceId(), table.getTableName(), table.getId(), field.getOriginName());
+        }
+    }
     public record Grant(Long savedVersion, Set<Long> hidden, Map<Long,String> aliases, boolean rowRestricted) {
         public Grant { hidden = Set.copyOf(hidden); aliases = Map.copyOf(aliases); }
     }
@@ -127,6 +132,7 @@ public class CalcFieldAccess {
             }
             bindings.forEach((fid, column) -> { if (deniedColumns.contains(physicalKey(column))) hidden.add(fid); });
             if (hidden.contains(target)) throw AiErrors.error("forbidden");
+            for (var root : draft.getUnion()) verifyJoinPermissions(root, hidden, deniedColumns);
             var rowRules = policies.getRowPermissionsTree(id, identity.capture().actor());
             for (var rule : rowRules)
                 verifyRowFields(rule.getTree(), bindings, sourceColumns, draft);
@@ -136,6 +142,24 @@ public class CalcFieldAccess {
     }
 
     private List<Object> physicalKey(Column c) { return List.of(c.source(), c.table(), c.column()); }
+
+    private void verifyJoinPermissions(UnionDTO node, Set<Long> hidden, Set<List<Object>> deniedColumns) {
+        for (var child : node.getChildrenDs()) {
+            for (var pair : child.getUnionToParent().getUnionFields()) {
+                verifyJoinKey(node, pair.getParentField(), hidden, deniedColumns);
+                verifyJoinKey(child, pair.getCurrentField(), hidden, deniedColumns);
+            }
+            verifyJoinPermissions(child, hidden, deniedColumns);
+        }
+    }
+
+    private void verifyJoinKey(UnionDTO node, DatasetTableFieldDTO key, Set<Long> hidden, Set<List<Object>> deniedColumns) {
+        var table = node.getCurrentDs();
+        // A join can still refer to a hidden or masked column after it was deselected.
+        if (key.getId() != null && hidden.contains(key.getId())
+                || deniedColumns.contains(physicalKey(new Column(table, key))))
+            throw AiErrors.error("forbidden");
+    }
 
     private boolean contains(List<BusiNodeVO> tree, long id, boolean leaf) {
         if (tree == null) return false;
@@ -151,7 +175,7 @@ public class CalcFieldAccess {
         if (node.getCurrentDsFields() != null)
             for (var field : node.getCurrentDsFields()) {
                 savedFields.put(field.getId(), field);
-                columns.put(field.getId(), new Column(table.getDatasourceId(), table.getTableName(), table.getId(), field.getOriginName()));
+                columns.put(field.getId(), new Column(table, field));
             }
         if (node.getChildrenDs() != null) node.getChildrenDs().forEach(child -> collect(child, columns, savedFields));
     }

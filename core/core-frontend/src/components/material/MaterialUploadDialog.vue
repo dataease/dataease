@@ -12,6 +12,7 @@ import {
 } from '@/api/material'
 import { getErrorMessage } from '@/config/axios/error'
 import { useI18n } from '@/hooks/web/useI18n'
+import { imageMaxFileSizeMb, isImageSizeAllowed } from '@/utils/imageUploadLimit'
 
 const props = withDefaults(
   defineProps<{
@@ -28,6 +29,7 @@ const emit = defineEmits<{
   (event: 'uploaded'): void
 }>()
 const { t } = useI18n()
+const fileHint = computed(() => t('material.file_hint', [imageMaxFileSizeMb.value]))
 interface UploadRow {
   key: number
   file: File
@@ -58,7 +60,7 @@ const bytes = (value: number) =>
     ? (value / 1024).toFixed(1) + ' KB'
     : (value / 1024 / 1024).toFixed(1) + ' MiB'
 const validFile = (file: File) =>
-  /\.(png|jpe?g|gif|svg)$/i.test(file.name) && file.size > 0 && file.size <= 15 * 1024 * 1024
+  /\.(png|jpe?g|gif|svg)$/i.test(file.name) && isImageSizeAllowed(file.size)
 const release = (row: UploadRow) => {
   controllers.get(row.key)?.abort()
   if (row.thumbnail) URL.revokeObjectURL(row.thumbnail)
@@ -98,6 +100,11 @@ const processQueue = async () => {
     let row: UploadRow | undefined
     while ((row = rows.find(item => item.status === 'queued'))) {
       const current = row
+      if (!validFile(current.file)) {
+        current.status = 'failure'
+        current.error = fileHint.value
+        continue
+      }
       const controller = new AbortController()
       controllers.set(current.key, controller)
       current.status = 'uploading'
@@ -146,7 +153,7 @@ const addFiles = (files: File[]) => {
       categoryId: categoryId.value,
       progress: 0,
       status: valid ? 'queued' : 'failure',
-      error: valid ? '' : t('material.file_hint'),
+      error: valid ? '' : fileHint.value,
       thumbnail: ''
     })
   }
@@ -172,7 +179,7 @@ const finish = async () => {
   let failed = false
   try {
     for (const row of rows) {
-      if (row.status === 'success' || !validFile(row.file)) continue
+      if (row.status === 'success') continue
       row.categoryId = categoryId.value
       row.status = 'queued'
       row.progress = 0
@@ -305,7 +312,7 @@ onBeforeUnmount(() => {
         }}<span class="upload-link">{{ t('material.click_upload') }}</span>
       </div>
     </div>
-    <p class="upload-file-hint">{{ t('material.file_hint') }}</p>
+    <p class="upload-file-hint">{{ fileHint }}</p>
     <div v-if="rows.length" class="upload-results" aria-live="polite">
       <div v-for="row in rows" :key="row.key" class="upload-result" :class="'is-' + row.status">
         <div class="upload-thumbnail">

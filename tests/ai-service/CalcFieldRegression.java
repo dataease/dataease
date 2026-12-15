@@ -1,6 +1,7 @@
 package io.dataease.ai;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.scene.calc.AiCalcFieldScene;
 import io.dataease.ai.engine.conversation.AiConversationManage;
@@ -33,6 +34,7 @@ import io.dataease.system.manage.CorePermissionManage;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.dataset.manage.DatasetDataManage;
+import io.dataease.exception.ErrorResponses;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import java.util.*;
@@ -170,6 +172,7 @@ final class CalcFieldRegression {
         var preview = new DatasetDataManage() {
             @Override public String previewCalcField(DatasetGroupInfoDTO draft, long fieldId, long deadline) throws Exception {
                 String value = draft.getAllFields().stream().filter(f -> f.getId() == fieldId).findFirst().orElseThrow().getOriginName();
+                if ("missing-verdict".equals(previewMode)) return null;
                 if ("current-formula".equals(previewMode)) {
                     if (!"[102] + 77".equals(value)) throw new AssertionError("Provider received an earlier expression: " + value);
                     previews.incrementAndGet();
@@ -190,8 +193,8 @@ final class CalcFieldRegression {
                     return "DETAIL_PASS";
                 }
                 if (previewMode.equals("calc-draft-siblings")) {
-                    if (!"[102] * 2".equals(value) || draft.getAllFields().size() != 6)
-                        throw new AssertionError("The provider must preview all six draft fields");
+                    if (!"[405] + [402]".equals(value) || draft.getAllFields().size() != 7)
+                        throw new AssertionError("Preview must bind both unsaved calculations and retain the complete draft");
                     return "DETAIL_PASS";
                 }
                 var text = textCalculation(previewMode);
@@ -237,6 +240,16 @@ final class CalcFieldRegression {
                     previewStarted.countDown();
                     previewRelease.await(5, TimeUnit.SECONDS);
                     throw new java.sql.SQLException("private-driver-value", "22012");
+                }
+                if (previewMode.equals("calc-join-only")) {
+                    var child = draft.getUnion().getFirst().getChildrenDs().getFirst();
+                    var pair = child.getUnionToParent().getUnionFields().getFirst();
+                    if (!"[102] * 2".equals(value) || !child.getCurrentDsFields().isEmpty()
+                            || !"ID".equals(pair.getParentField().getOriginName())
+                            || !"SECOND_ID".equals(pair.getCurrentField().getOriginName())
+                            || !Objects.equals(pair.getCurrentField().getExtField(), 0) || draft.getAllFields().size() != 2)
+                        throw new AssertionError("The preview needs the join but must not project its unselected key");
+                    return "DETAIL_PASS";
                 }
                 if (previewMode.equals("calc-join")) {
                     if (!draft.getIsCross() || !value.equals("[103] + [102]")
@@ -405,6 +418,7 @@ final class CalcFieldRegression {
             case "calc-unit-literal" -> "[Amount #102 #303] * [Rate]";
 
             case "calc-join" -> "[Other] + [Price]";
+            case "calc-draft-siblings" -> "[Net price] + [Commission]";
             case "calc-legacy" -> step == 1 ? "ABS([Order date])" : "EXTRACT(MONTH FROM [Order date])";
             case "calc-mysql" -> step == 1 ? "MONTH([Missing date])" : "MONTH([Order date])";
             case "calc-date-override" -> ("pg".equals(ordersPlugin.getAiSqlBaseDialect()) ? "MONTH([Order date])"
@@ -444,6 +458,182 @@ final class CalcFieldRegression {
                 """;
     }
 
+    void verifyJoinOnlyTable(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests) throws Exception {
+        previewMode = "calc-join-only";
+        String previous = mode.getAndSet(previewMode);
+        requests.clear();
+        try {
+            var draft = (ObjectNode) JSON.readTree(opening());
+            draft.put("isCross", true).withObject("/calcField/dataset").put("isCross", true);
+            var root = draft.withObject("/calcField/dataset/union/0");
+            var child = root.putArray("childrenDs").addObject();
+            child.set("currentDs", root.withObject("/currentDs").deepCopy().put("datasourceId", "12").put("id", "2"));
+            child.putArray("currentDsFields");
+            var key = child.putObject("unionToParent").put("unionType", "left").putArray("unionFields").addObject();
+            key.set("parentField", root.at("/currentDsFields/0"));
+            key.putObject("currentField").put("originName", "SECOND_ID").put("extField", 0).put("checked", false);
+            var session = openCanvas(mvc, draft);
+            var result = terminal(mvc, start(mvc, session, "Double the price"));
+            if (!"DETAIL_PASS".equals(result.at("/result/calcField/validation").asText())
+                    || requests.isEmpty() || requests.toString().contains("SECOND_ID"))
+                throw new AssertionError("Join-only column must stay out of the model request: " + result);
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            verifySavedJoinKeys(mvc, draft.deepCopy());
+            var column = key.withObject("/currentField");
+            var single = draft.deepCopy().put("isCross", false);
+            single.withObject("/calcField/dataset").put("isCross", false);
+            var joined = single.withObject("/calcField/dataset/union/0/childrenDs/0");
+            joined.withObject("/currentDs").put("datasourceId", "11");
+            joined.withObject("/unionToParent/unionFields/0/currentField").put("originName", "ID");
+            var direct = openCanvas(mvc, single);
+            mvc.perform(delete("/ai/conversations/" + direct.path("sessionId").asText()));
+            var stale = draft.deepCopy();
+            var other = column.deepCopy().put("checked", true).put("name", "Other").put("deType", 2)
+                    .put("id", "103").put("datasetTableId", "2").put("datasourceId", "12");
+            stale.withArray("/calcField/dataset/allFields").add(other);
+            expectCanvasError(mvc, stale, "calc_fields_invalid");
+            var nodeField = other.deepCopy().put("checked", false);
+            stale.withArray("/calcField/dataset/union/0/childrenDs/0/currentDsFields").add(nodeField);
+            expectCanvasError(mvc, stale, "calc_fields_invalid");
+            other.remove("checked");
+            expectCanvasError(mvc, stale, "calc_fields_invalid");
+            other.put("extField", 2).put("originName", "[102] * 2");
+            expectCanvasError(mvc, stale, "calc_fields_invalid");
+            nodeField.put("checked", true);
+            other.put("checked", true);
+            expectCanvasError(mvc, stale, "calc_fields_invalid");
+            other.put("extField", 0).put("originName", "SECOND_ID").put("checked", false);
+            expectCanvasError(mvc, stale, "calc_fields_invalid");
+            stale.withArray("/calcField/dataset/allFields").removeAll();
+            expectCanvasError(mvc, stale, "calc_fields_invalid");
+            var customDate = draft.deepCopy();
+            customDate.withObject("/calcField/dataset/allFields/0").put("deType", 1)
+                    .put("dateFormatType", "custom").put("dateFormat", "yyyy年MM月dd日");
+            expectCanvasError(mvc, customDate, "calc_date_format_invalid");
+            column.put("originName", "UNKNOWN");
+            expectCanvasError(mvc, draft, "calc_join_invalid");
+            column.put("originName", "SECOND_ID").put("datasourceId", "11");
+            expectCanvasError(mvc, draft, "calc_join_invalid");
+            column.remove("datasourceId");
+            child.remove("currentDsFields");
+            expectCanvasError(mvc, draft, "calc_fields_invalid");
+            var fields = child.putArray("currentDsFields");
+            for (int i = 0; i < 257; i++) fields.add(column.deepCopy().put("id", 1000 + i).put("datasetTableId", "2"));
+            expectCanvasError(mvc, draft, "calc_field_limit");
+            System.out.println("PASS join-only table, checked formula preview, private join key and definite canvas errors");
+        } finally {
+            previewMode = "";
+            requests.clear();
+            mode.set(previous);
+        }
+    }
+
+    private void verifySavedJoinKeys(MockMvc mvc, ObjectNode draft) throws Exception {
+        var dataset = draft.withObject("/calcField/dataset").put("id", "42");
+        var root = dataset.withObject("/union/0");
+        var child = root.withObject("/childrenDs/0");
+        var pair = child.withObject("/unionToParent/unionFields/0");
+        var sql = Base64.getEncoder().encodeToString("SELECT SECOND_ID, SECOND_ID AS NEW_KEY FROM AI_PROBE"
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        child.withObject("/currentDs").put("type", "sql").put("info", JSON.writeValueAsString(Map.of("sql", sql, "table", "AI_PROBE")));
+        savedDataset = JSON.treeToValue(dataset, DatasetGroupInfoDTO.class);
+        savedDataset.setNodeType("dataset");
+        savedDataset.getAllFields().getFirst().setDataeaseName("saved_price");
+        try {
+            var session = openCanvas(mvc, draft);
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            pair.withObject("/currentField").put("originName", "NEW_KEY");
+            var changed = openCanvas(mvc, draft);
+            mvc.perform(delete("/ai/conversations/" + changed.path("sessionId").asText()));
+            pair.withObject("/currentField").put("originName", "NOT_IN_QUERY");
+            expectCanvasError(mvc, draft, "calc_join_invalid");
+            pair.withObject("/currentField").put("originName", "SECOND_ID");
+            pair.set("parentField", root.at("/currentDsFields/0").deepCopy());
+            pair.withObject("/parentField").remove("id");
+            for (String policy : List.of("hidden", "masked")) {
+                columnPolicy = policy;
+                var denied = postCanvas(mvc, draft);
+                if (denied.getStatus() != 403) throw new AssertionError("Unnumbered " + policy + " join key was permitted");
+            }
+        } finally {
+            columnPolicy = "";
+            savedDataset = null;
+        }
+    }
+
+    private static org.springframework.mock.web.MockHttpServletResponse postCanvas(MockMvc mvc, JsonNode draft) throws Exception {
+        return mvc.perform(post("/ai/conversations").header(ErrorResponses.CONTRACT, "2")
+                .contentType(MediaType.APPLICATION_JSON).content(JSON.writeValueAsBytes(draft))).andReturn().getResponse();
+    }
+
+    private static JsonNode openCanvas(MockMvc mvc, JsonNode draft) throws Exception {
+        var response = postCanvas(mvc, draft);
+        var session = JSON.readTree(response.getContentAsByteArray());
+        if (response.getStatus() != 200 || !session.hasNonNull("sessionId"))
+            throw new AssertionError("Join-only table should open: HTTP " + response.getStatus() + " " + session);
+        return session;
+    }
+
+    private static void expectCanvasError(MockMvc mvc, JsonNode draft, String code) throws Exception {
+        var response = postCanvas(mvc, draft);
+        var error = JSON.readTree(response.getContentAsByteArray());
+        if (response.getStatus() != 400 || !"VALIDATION".equals(error.path("category").asText())
+                || !("i18n_ai_" + code).equals(error.path("messageKey").asText()) || error.path("retryable").asBoolean())
+            throw new AssertionError("Expected a definite canvas refusal " + code + ", got " + response.getStatus() + " " + error);
+    }
+
+    static void verifyOpeningLimit(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests) throws Exception {
+        String previous = mode.get();
+        int before = requests.size();
+        try {
+            for (String scenario : List.of("calc-large-expression", "oversized-fields")) {
+                mode.set(scenario);
+                var draft = (com.fasterxml.jackson.databind.node.ObjectNode) JSON.readTree(opening());
+                if (scenario.equals("calc-large-expression")) draft.put("sql", "字".repeat(11000));
+                var reply = mvc.perform(post("/ai/conversations").header(ErrorResponses.CONTRACT, "2")
+                        .contentType(MediaType.APPLICATION_JSON).content(JSON.writeValueAsBytes(draft))).andReturn().getResponse();
+                var error = JSON.readTree(reply.getContentAsByteArray());
+                if (reply.getStatus() != 500 || !"i18n_ai_input_limit".equals(error.path("messageKey").asText())
+                        || requests.size() != before || reply.getHeader("X-DE-AI-Audit-Request") != null)
+                    throw new AssertionError("Opening must explicitly reject oversized input before dispatch: " + scenario
+                            + " " + reply.getStatus() + " " + error.path("messageKey"));
+            }
+        } finally {
+            mode.set(previous);
+        }
+    }
+
+    private void verifySignedJoinKey(MockMvc mvc, ObjectNode editor, List<JsonNode> requests) throws Exception {
+        var dataset = editor.withObject("/calcField/dataset").put("id", "42");
+        savedDataset = JSON.treeToValue(dataset, DatasetGroupInfoDTO.class);
+        try {
+            savedDataset.setNodeType("dataset");
+            savedDataset.getAllFields().removeLast();
+            var saved = savedDataset.getUnion().getFirst().getCurrentDs();
+            saved.setInfo(" " + saved.getInfo());
+            var child = dataset.withObject("/union/0").putArray("childrenDs").addObject();
+            child.putObject("currentDs").put("type", "db").put("id", "2").put("datasourceId", "11")
+                    .put("tableName", "AI_PROBE").put("info", "{\"table\":\"AI_PROBE\"}");
+            child.putArray("currentDsFields");
+            var key = child.putObject("unionToParent").put("unionType", "left").putArray("unionFields").addObject();
+            key.putObject("parentField").put("originName", "join_code").put("extField", 0);
+            key.putObject("currentField").put("originName", "ID").put("extField", 0);
+            requests.clear();
+            var session = openCanvas(mvc, editor);
+            var candidate = terminal(mvc, start(mvc, session, "Double the order id")).at("/result/calcField");
+            if (!"MANUAL_VALIDATION_REQUIRED".equals(candidate.path("validation").asText())
+                    || requests.isEmpty() || requests.toString().contains("join_code"))
+                throw new AssertionError("Signed ON-only keys must stay private and require manual validation: " + candidate);
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            editor.withObject("/calcField/sqlOutputEvidence/1/columns/1").put("type", "VARCHAR");
+            expectManualValidation(mvc, editor.toString(), "calc_sql_manual");
+            editor.withObject("/calcField").remove("sqlOutputEvidence");
+            expectManualValidation(mvc, editor.toString(), "calc_join_invalid");
+        } finally {
+            savedDataset = null;
+        }
+    }
+
     void verifyDraftOutput(MockMvc mvc, MockMvc fieldsMvc, AtomicReference<String> mode, List<JsonNode> requests,
                            AtomicInteger fieldLookups, AtomicLong sourceRevision, AtomicBoolean allowedSource,
                            AtomicReference<Long> workspace) throws Exception {
@@ -458,7 +648,7 @@ final class CalcFieldRegression {
                 var dataset = editor.withObject("/calcField/dataset");
                 var node = dataset.withObject("/union/0");
                 var table = node.withObject("/currentDs");
-                String encoded = Base64.getEncoder().encodeToString("SELECT id FROM orders".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                String encoded = Base64.getEncoder().encodeToString("SELECT id, join_code FROM orders".getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 table.put("type", "sql").put("tableName", "Draft orders").put("sqlVariableDetails", "[]")
                         .put("info", JSON.writeValueAsString(Map.of("sql", encoded, "table", "Draft orders")));
                 node.withObject("/currentDsFields/0").put("originName", "id").put("name", "id");
@@ -480,6 +670,7 @@ final class CalcFieldRegression {
                         || response.at("/evidence/token").asText().isBlank() || fieldLookups.get() != beforeLookup + 1)
                     throw new AssertionError("Field lookup did not produce trusted output: " + response);
                 evidence.set("1", response.path("evidence"));
+                verifySignedJoinKey(mvc, editor.deepCopy(), requests);
                 requests.clear();
                 var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                         .content(editor.toString())).andReturn().getResponse().getContentAsByteArray());
@@ -521,7 +712,7 @@ final class CalcFieldRegression {
                 dataset.withObject("/allFields/0").put("originName", "unverified");
                 expectManualValidation(mvc, editor.toString(), "calc_sql_manual");
                 node.withObject("/currentDsFields/0").remove("checked");
-                expectDenied(mvc, editor.toString(), "invalid");
+                expectManualValidation(mvc, editor.toString(), "calc_fields_invalid");
                 node.withObject("/currentDsFields/0").put("checked", true);
                 node.withObject("/currentDsFields/0").put("originName", "id");
                 dataset.withObject("/allFields/0").put("originName", "id");
@@ -1191,16 +1382,19 @@ final class CalcFieldRegression {
         group.putArray("groupList").addObject().put("name", "Small").put("min", "0").put("max", "100")
                 .put("minTerm", "le").put("maxTerm", "lt");
         var rate = fields.addObject().put("id", "402").put("name", "Commission").put("extField", 2).put("deType", 3)
-                .put("originName", "[102] * [params_901]");
+                .put("checked", true).put("originName", "[102] * [params_901]");
         rate.putArray("params").addObject().put("id", "params_901").put("name", "Rate").put("value", "0.05");
         fields.add(rate.deepCopy().put("id", "403").put("name", "Commission copy"));
         fields.addObject().put("id", "404").put("name", "First digit").put("extField", 2).put("deType", 0)
                 .put("originName", "SUBSTRING([102], 1, 1)");
+        fields.addObject().put("id", "405").put("name", "Net price").put("extField", 2).put("deType", 3)
+                .put("checked", true).put("originName", "[102] - [402]");
         requests.clear(); mode.set("calc-draft-siblings"); previewMode = mode.get();
         try {
             var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                     .content(tree.toString())).andReturn().getResponse().getContentAsByteArray());
-            if (!"DETAIL_PASS".equals(terminal(mvc, start(mvc, session, "Double Price")).at("/result/calcField/validation").asText())
+            if (!"DETAIL_PASS".equals(terminal(mvc, start(mvc, session, "Add net price and commission")).at("/result/calcField/validation").asText())
+                    || !requests.getFirst().toString().contains("Net price") || !requests.getFirst().toString().contains("Commission")
                     || requests.getFirst().toString().contains("Price band") || requests.getFirst().toString().contains("params_901"))
                 throw new AssertionError("An ordinary group, copied parameter and text calculation must coexist in preview");
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));

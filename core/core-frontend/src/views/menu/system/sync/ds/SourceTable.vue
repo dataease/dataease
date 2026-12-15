@@ -5,6 +5,7 @@ import icon_searchOutline_outlined from '@/assets/svg/icon_search-outline_outlin
 import iconFilter from '@/assets/svg/icon-filter.svg'
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import icon_deleteTrash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
+import { presentError } from '@/config/axios/errorPresenter'
 import { useI18n } from '@/hooks/web/useI18n'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { convertFilterText, FilterText } from '@/components/filter-text'
@@ -218,6 +219,7 @@ const findSyncPlugin = data => {
 }
 const dsInfo = ref()
 const getDsInfo = async data => {
+  await listSyncPlugin()
   return getByIdApi(data.id).then(async res => {
     const pluginInfo = findSyncPlugin(res.data)
     let { configuration, datasourceRole, desc, id, name, status, statusRemark, type } = res.data
@@ -248,11 +250,7 @@ const getDsInfo = async data => {
 const edit = async row => {
   // 插件列表和数据源详情是两个独立请求；必须先拿到插件元数据，
   // 否则快速点击编辑会把 PostgreSQL 误判为内置数据源并打开错误表单。
-  await listSyncPlugin()
-  const loaded = await getDsInfo(row)
-  if (!loaded) {
-    return
-  }
+  if (!(await getDsInfo(row).catch(presentError))) return
   // 当前组件只展示源数据库，编辑器的第二个参数必须保持为 true，
   // 否则编辑器会按目标数据库初始化并使用错误的校验/保存接口。
   datasourceEditor.value.init(dsInfo, true)

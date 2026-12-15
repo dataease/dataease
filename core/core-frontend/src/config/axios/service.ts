@@ -271,7 +271,9 @@ const rejectBusinessResponse = (
   }
 ) => {
   const failure = new DataEaseError(response)
-  const syncOperation = /^\/sync\/(?:task|datasource)(?:\/|$)/.test(response.config?.url || '')
+  const syncOperation = /^\/sync\/(?:task|datasource|summary)(?:\/|$)/.test(
+    response.config?.url || ''
+  )
   const legacySessionFailure = response.data.code === 80001 && !response.data.category
   if (legacySessionFailure && revalidateLink(response.config)) {
     return Promise.reject(failure)
@@ -337,7 +339,7 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
     }
   }
   const normalized = toDataEaseError(error)
-  const syncOperation = /^\/sync\/(?:task|datasource)(?:\/|$)/.test(error.config?.url || '')
+  const syncOperation = /^\/sync\/(?:task|datasource|summary)(?:\/|$)/.test(error.config?.url || '')
   const header = AxiosHeaders.from(error.response?.headers as AxiosHeaders)
   const authorizationConflict =
     normalized.httpStatus === 409 && header.get('X-DE-Error-Reason') === 'CONFLICT'
@@ -423,7 +425,9 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
     return Promise.reject(normalized)
   }
   const forbiddenFailure =
-    header.has('DE-FORBIDDEN-FLAG') || header.get('X-DE-Error-Reason') === 'FORBIDDEN'
+    header.has('DE-FORBIDDEN-FLAG') ||
+    header.get('X-DE-Error-Reason') === 'FORBIDDEN' ||
+    (syncOperation && normalized.code === 70001 && reason === 'FORBIDDEN')
   if (
     !error.config.url.startsWith('/xpackComponent/contentPlugin/') &&
     normalized.code !== 60003 &&

@@ -137,7 +137,7 @@ public class AiAuditManage {
             if (finished) return;
             finished = true;
             lastModel = null;
-            if (session != null) session.end(status, finishedAt, true, null, failureCode);
+            if (session != null) session.end(status, finishedAt, true, null, failureCode, null);
         }
     }
     private record ModelCall(AiRuntimeManage.ModelSnapshot model, Long settingsRevision) { }
@@ -290,15 +290,19 @@ public class AiAuditManage {
             end(status, cancellationReason, null);
         }
         public void end(String status, String cancellationReason, String failureCode) {
-            end(status, System.currentTimeMillis(), false, cancellationReason, failureCode);
+            end(status, cancellationReason, failureCode, null);
+        }
+        public void end(String status, String cancellationReason, String failureCode, TaskDiagnostics details) {
+            end(status, System.currentTimeMillis(), false, cancellationReason, failureCode, details);
         }
         public void end(String status, long finishedAt) {
-            end(status, finishedAt, false, null, null);
+            end(status, finishedAt, false, null, null, null);
         }
         public void end(String status, long finishedAt, String failureCode) {
-            end(status, finishedAt, false, null, failureCode);
+            end(status, finishedAt, false, null, failureCode, null);
         }
-        private void end(String status, long finishedAt, boolean evidenceOnly, String cancellationReason, String failureCode) {
+        private void end(String status, long finishedAt, boolean evidenceOnly, String cancellationReason,
+                         String failureCode, TaskDiagnostics details) {
             lock.lock();
             try {
                 if (row.getFinishedAt() != null) return;
@@ -308,8 +312,14 @@ public class AiAuditManage {
                         && ("USER_CANCELLED".equals(cancellationReason) || "SESSION_INVALIDATED".equals(cancellationReason))) {
                     row.setCancellationReason(cancellationReason);
                 }
-                if ("FAILED".equals(status) && failureCode != null && failureCode.matches("[a-z][a-z0-9_]{0,63}")) {
+                boolean revoked = "CANCELLED".equals(status) && "SESSION_INVALIDATED".equals(cancellationReason)
+                        && details != null && "AUTHORIZATION".equals(details.stage());
+                if (("FAILED".equals(status) || revoked) && failureCode != null && failureCode.matches("[a-z][a-z0-9_]{0,63}")) {
                     row.setFailureCode(failureCode);
+                    if (details != null) {
+                        try { row.setTaskDiagnostics(json.writeValueAsString(details)); }
+                        catch (com.fasterxml.jackson.core.JsonProcessingException ignored) { row.setIncomplete(true); }
+                    }
                 }
                 row.setRetentionExpiresAt(finishedAt + TimeUnit.DAYS.toMillis(row.getRetentionDays()));
                 if (!"COMPLETED".equals(status)) row.setIncomplete(true);

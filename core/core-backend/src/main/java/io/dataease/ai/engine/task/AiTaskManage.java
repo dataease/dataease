@@ -121,7 +121,7 @@ public class AiTaskManage implements AiToolConversationFeature {
         this.scenes = scenes.stream().collect(Collectors.toUnmodifiableMap(AiConversationScene::code, scene -> scene));
     }
     public Task submit(Submit request) {
-        if (request != null && request.scene() != null && scenes.get(request.scene()) instanceof AiBusinessTaskScene) throw AiErrors.error("unsupported");
+        if (request != null && request.scene() != null && scenes.get(request.scene()) instanceof AiBusinessTaskScene) throw AiErrors.unsupported("operation_unavailable");
         return submit(request, identity());
     }
 
@@ -153,7 +153,7 @@ public class AiTaskManage implements AiToolConversationFeature {
 
     private AiBusinessTaskScene businessScene(String code) {
         if (scene(code) instanceof AiBusinessTaskScene business) return business;
-        throw AiErrors.error("unsupported");
+        throw AiErrors.unsupported("operation_unavailable");
     }
 
     private BusinessStatus businessStatus(AiBusinessTaskScene scene, String resourceId, String taskId,
@@ -189,7 +189,7 @@ public class AiTaskManage implements AiToolConversationFeature {
                 || request.sql() != null && request.sql().length() > 30000
                 || request.resourceId() != null && !request.resourceId().matches("[0-9]{1,20}|")) throw AiErrors.error("invalid");
         var scene = scene(request.scene());
-        if (!scene.capability().equals(request.capability())) throw AiErrors.error("unsupported");
+        if (!scene.capability().equals(request.capability())) throw AiErrors.unsupported("operation_unavailable");
         String binding = AiAccess.binding(owner), submission = hash(binding + ":" + request.submissionKey());
         // Keep the exact V1 seven-field normalization for already persisted idempotency fingerprints.
         String legacy = encode(new LegacyInput(null, request.capability(), request.scene(), request.resourceId(), request.editorId(), request.sql(), request.text()));
@@ -246,7 +246,7 @@ public class AiTaskManage implements AiToolConversationFeature {
     public List<String> tables(String resourceId) {
         var owner = identity();
         var scene = scene("structure-mutex");
-        if (!(scene instanceof AiStructureMutexScene structure)) throw AiErrors.error("unsupported");
+        if (!(scene instanceof AiStructureMutexScene structure)) throw AiErrors.unsupported("operation_unavailable");
         return authorized(owner, () -> structure.tables(resourceId));
     }
     private List<String> resourceKeys(AiConversationScene scene, AiConversationScene.Context context) {
@@ -536,7 +536,7 @@ public class AiTaskManage implements AiToolConversationFeature {
     }
     public Task retry(Long id, Retry request) {
         var task = owned(id); var owner = identity();
-        if (scene(input(task).scene()) instanceof AiBusinessTaskScene) throw AiErrors.error("unsupported");
+        if (scene(input(task).scene()) instanceof AiBusinessTaskScene) throw AiErrors.unsupported("retry_unavailable");
         checkedView(task, owner);
         if (request == null || !key(request.retryKey()) || request.expectedAttemptId() == null) throw AiErrors.error("invalid");
         String retry = hash(task.getId() + ":" + request.retryKey());
@@ -631,7 +631,7 @@ public class AiTaskManage implements AiToolConversationFeature {
     private <T> T authorized(AiAccess.Identity owner, java.util.function.Supplier<T> operation) { return new AiIdentityScope(access).call(owner, operation); }
     private Submit input(CoreAiTask task) { return decode(task.getInputJson(), Submit.class); }
     private AiConversationScene.Context context(CoreAiTask task) { return decode(task.getContextJson(), AiConversationScene.Context.class); }
-    private AiConversationScene scene(String code) { var scene = scenes.get(code); if (scene == null) throw AiErrors.error("unsupported"); return scene; }
+    private AiConversationScene scene(String code) { var scene = scenes.get(code); if (scene == null) throw AiErrors.unsupported("operation_unavailable"); return scene; }
     private boolean key(String value) { return value != null && value.matches("[A-Za-z0-9_-]{1,100}"); }
     private String encode(Object value) { try { return json.writeValueAsString(value); } catch (Exception failure) { throw AiErrors.error("invalid"); } }
     private <T> T decode(String value, Class<T> type) { try { return json.readValue(value, type); } catch (Exception failure) { throw AiErrors.error("scope_changed"); } }
@@ -1049,19 +1049,21 @@ public class AiTaskManage implements AiToolConversationFeature {
             }
             if (step.calls().size() != 1) throw AiErrors.error("tool_batch_limit");
             var call = step.calls().get(0); var scene = scene(run.work.input().scene());
-            if (run.ids.contains(call.id())) throw AiErrors.error("duplicate_tool_call");
-            var definition = scene.tools(run.work.context()).stream().filter(tool -> tool.name().equals(call.name())).findFirst().orElseThrow(() -> AiErrors.error("unsupported"));
+            if (run.ids.contains(call.id()))
+                throw AiToolProtocol.duplicateCallId();
+            var definition = AiToolProtocol.declared(scene.tools(run.work.context()), call);
             Map<String, String> arguments;
             try { arguments = AiToolProtocol.arguments(definition, call); }
             catch (AiErrors.Failure malformed) {
-                if (!"invalid".equals(malformed.safeCode())) throw malformed;
-                String feedback = AiToolProtocol.correction(call, stream.recovery(), run.invalidRequests); stream.result(feedback);
+                if (!"tool_arguments_invalid".equals(malformed.safeCode())) throw malformed;
+                String feedback = AiToolProtocol.correction(call, stream.recovery(), run.invalidRequests, malformed); stream.result(feedback);
                 run.transcript.add(AiToolProtocol.Message.assistant(step)); run.transcript.add(AiToolProtocol.Message.result(call, feedback));
                 run.stage = "MODEL";
                 stream.send(new AiToolProtocol.Input(run.transcript, scene.tools(run.work.context())), () -> progress(run), value -> append(run, value), next -> step(run, next), failure -> fail(run, failure));
                 return;
             }
-            if (!run.requests.add(call.name() + ":" + new TreeMap<>(arguments))) throw AiErrors.error("duplicate_tool_call");
+            if (!run.requests.add(call.name() + ":" + new TreeMap<>(arguments)))
+                throw AiToolProtocol.repeatedRequest();
             run.ids.add(call.id());
             java.util.function.Supplier<String> execute = () -> authorized(run.work.owner(), () -> {
                 check(run); stream.verifyStep();
@@ -1107,6 +1109,12 @@ public class AiTaskManage implements AiToolConversationFeature {
     private static TaskDiagnostics diagnostics(Run run, Throwable failure) {
         var known = failure instanceof AiErrors.Failure error ? error : null;
         var items = run.failedItems;
+        if (known != null && items.isEmpty() && !run.hasBatchProgress) {
+            var details = AiErrors.diagnostics(known.safeCode(), known, run.stage);
+            if (run.stream != null && "MODEL".equals(run.stage) && "RESPONSE".equals(details.stage())) return details;
+            if ("TOOL_VALIDATION".equals(details.stage()) || "TOOL_RESULT".equals(details.stage())
+                    || "TOOL".equals(details.stage()) && details.reason() != null) return details;
+        }
         // Persisting the failed item's summary is a separate write from the operation that failed.
         String stage = failure != null && failure == run.lastItemFailure && !items.isEmpty()
                 ? items.getLast().stage() : run.stage;

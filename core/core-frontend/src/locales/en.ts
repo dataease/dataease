@@ -35,16 +35,19 @@ export default {
     progress_forbidden: 'You no longer have permission to view this answer.',
     input_step: 'Input preparation stopped',
     output_step: 'Output processing stopped',
+    operation_forbidden: 'You do not have permission to perform this operation. Check your access.',
     tool_protocol_step: 'Tool call validation failed',
     tool_result_step: 'Tool result processing stopped',
     model_interrupted: 'Model call interrupted',
     provider_authentication:
-      'The model service rejected authentication. Ask your AI service administrator to check the API key and access permissions for this model.',
+      'The model service denied access. Ask an administrator to check authentication and access permissions.',
     input_limit:
       'The input exceeds the length limit. Shorten the question or its reference material and try again.',
     output_limit: 'The output exceeds the length limit. Ask for a shorter answer and try again.',
-    timeout: 'This execution timed out before the answer was complete.',
+    timeout: 'The model service request timed out. Try again later.',
     model_step: 'Model call failed',
+    model_refusal: 'Model refusal',
+    content_filter: 'Content filter',
     tool_step: 'Tool execution failed',
     execution_step: 'Answer failed',
     validation_step: 'Validation failed',
@@ -52,6 +55,22 @@ export default {
     stopped_step: 'Answer stopped',
     submission_step: 'Submission failed',
     retry_submission_step: 'Retry submission failed',
+    dns_failed:
+      'The model service hostname could not be resolved. Ask an administrator to check the service URL.',
+    connection_failed:
+      'Could not connect to the model service. Try again later or ask an administrator to check the network.',
+    tls_failed:
+      'Could not establish a secure connection to the model service. Ask an administrator to check the certificate.',
+    provider_balance:
+      'The model service account or quota is unavailable. Ask an administrator to check it.',
+    max_tokens_unsupported:
+      'The model does not support the current output length setting. Ask an administrator to test the model again.',
+    provider_rejected:
+      'The model service rejected this request. Ask an administrator to check the model and service configuration.',
+    address_invalid: 'The service URL format is invalid. Check the service address.',
+    forbidden: 'You do not have permission to use this AI feature.',
+    samples_denied: 'Sample data has not been authorized. Check the permitted scope.',
+    scope_changed: 'The data or permitted scope has changed. Confirm it again.',
     unknown_failure:
       'The specific cause is unknown. Contact your AI service administrator to investigate.',
     no_formula: 'No formula was generated.',
@@ -77,6 +96,8 @@ export default {
     preview_reference_hint:
       'Includes the SQL and execution status from the last manual preview. Result rows are excluded.',
     calc_title: 'Calculated field assistant',
+    calc_no_creation_folder:
+      'You cannot create a dataset in any folder. Ask an administrator for Manage permission on a dataset folder.',
     ambiguous_field:
       'Several references have this name. Select a specific field or parameter from the list.',
     new_formula: 'New formula',
@@ -131,8 +152,10 @@ export default {
     availability_unavailable: 'The assistant is currently unavailable.',
     availability_continue: 'You can ask another question when the service is back on.',
     availability_resume: 'Start a new conversation when it becomes available again.',
-    model_failure_unconfirmed: 'The model call was interrupted. The cause has not been confirmed.',
-    tool_failure_unconfirmed: 'The tool call was interrupted. The cause has not been confirmed.',
+    model_failure_unconfirmed:
+      'The model call was interrupted for an unknown reason. Try again or give the execution ID to an administrator.',
+    tool_failure_unconfirmed:
+      'Tool execution was interrupted for an unknown reason. Contact an administrator.',
     new_query: 'New query',
     numbered_suggestion: 'Suggestion',
     editor_draft: 'Editor draft',
@@ -153,6 +176,7 @@ export default {
     actual_join: 'Join used in this SQL',
     verified_structure: 'Checked against current structure',
     no_sql_evidence: 'No attributable table metadata for this query.',
+    suggested_sql: 'Suggested SQL',
     unrun_sql: 'Suggested SQL (not run)',
     mutex_accepted:
       'Controlled background task {id} accepted. See background tasks for the result.',
@@ -441,6 +465,17 @@ export default {
     failure_stage: 'Failure stage',
     http_status: 'Upstream HTTP status',
     provider_code: 'Provider error code',
+    response_type: 'Response type',
+    stage_RESPONSE: 'Model response parsing',
+    field_path: 'Field path',
+    expected_type: 'Expected type',
+    actual_type: 'Actual type',
+    diagnostic_reason: 'Diagnostic reason',
+    stage_OUTPUT: 'Output processing',
+    stage_EXECUTION: 'Execution limit',
+    stage_AUTHORIZATION: 'Permission check',
+    stage_TOOL_RESULT: 'Tool result processing',
+    stage_TOOL_VALIDATION: 'Tool call validation',
     stage_QUEUE: 'Queue',
     stage_PREPARE: 'Task preparation',
     stage_MODEL: 'Model request',
@@ -508,9 +543,10 @@ export default {
       'Check the full identifier. If you have the execution ID, try searching with it.'
   },
   ai_service: {
-    failure_provider_request_timeout: 'The model provider reported a request timeout (HTTP 408).',
+    failure_provider_request_timeout:
+      'The model service reported a request timeout. Try again later.',
     failure_provider_gateway_timeout:
-      'The model gateway timed out waiting for an upstream response (HTTP 504).',
+      'The model gateway timed out waiting for a response. Try again later.',
     failure_interactive_queue_full:
       'The assistant is busy. This request did not start. Try submitting it again later.',
     failure_interactive_queue_timeout:
@@ -523,8 +559,7 @@ export default {
       'Your background task queue is full. Try again after a waiting task starts or is cancelled.',
     failure_queue_timeout:
       'The background task exceeded its maximum queue wait and was not started.',
-    failure_provider_unavailable:
-      'The model service is temporarily unavailable after bounded recovery.',
+    failure_provider_unavailable: 'The model service is temporarily unavailable. Try again later.',
     failure_outcome_unknown:
       'The tool outcome is unknown. Verify it before any new action; this task cannot be replayed.',
 
@@ -567,8 +602,10 @@ export default {
       'Session refreshed. Click “{action}” again. Saving without a new test marks the model as untested.',
     failure_proof_invalid:
       'The operation proof is invalid or expired. Reopen the model configuration and try again.',
-    failure_configuration_unavailable: 'AI configuration is unavailable.',
-    failure_model_unavailable: 'The model is not configured, disabled or unavailable.',
+    failure_configuration_unavailable:
+      'The AI service configuration is unavailable. Ask an administrator to check it.',
+    failure_model_unavailable:
+      'The current model is unavailable. Ask an administrator to check the model configuration.',
     failure_address_invalid: 'Invalid base URL. Enter a valid HTTP/HTTPS base URL.',
     failure_dns_failed:
       'Cannot resolve the model service hostname. Check the base URL and server DNS configuration.',
@@ -582,11 +619,72 @@ export default {
     failure_cancelled: 'AI request cancelled.',
     failure_upstream_failed:
       'Model request failed. Check connection, authentication and service status.',
-    failure_response_invalid: 'The model response is empty or invalid.',
+    failure_model_refusal: 'The model declined to answer. Rephrase your question and try again.',
+    failure_content_filter:
+      'A content filter blocked this request. Rephrase your question and try again.',
+    failure_legacy_function_call:
+      'The model returned an incompatible tool call format. Ask an administrator to check the model configuration.',
+    failure_mixed_tool_protocols:
+      'The model returned an incompatible tool call format. Ask an administrator to check the model configuration.',
+    failure_response_not_stream:
+      'The expected streaming response was not received. Ask an administrator to check the model service configuration.',
+    failure_response_empty: 'The model returned no usable answer. Try again.',
+    failure_response_content_invalid: 'The answer from the model was malformed. Try again.',
+    failure_response_incomplete: 'The model response ended early. Try again.',
+    failure_response_finish_invalid:
+      'The model returned an incomplete or malformed answer. Try again.',
+    failure_response_limit: 'The model returned too much data. Narrow the question and try again.',
+    failure_response_service_error:
+      'The model service returned an error. Try again later or contact an administrator.',
+    failure_provider_unsupported:
+      'The model service does not support a requested feature or parameter. Ask an administrator to check the model configuration.',
+    failure_provider_failed:
+      'The model service request failed. Try again later or contact an administrator.',
+    failure_model_unverified:
+      'The current model configuration has not been verified. Ask an administrator to test it again.',
+    failure_model_not_configured:
+      'No AI model is configured for this request. Ask an administrator to configure one.',
+    failure_model_disabled:
+      'The current AI model is disabled. Ask an administrator to enable it or configure another model.',
+    failure_message_unavailable:
+      'This feature cannot process this message. Check your input or start a new conversation.',
+    failure_options_unavailable:
+      'The current request settings are unavailable. Ask an administrator to check the configuration.',
+    failure_operation_unavailable:
+      'This operation is unavailable here. Check the selected feature.',
+    failure_conversation_unavailable:
+      'This conversation cannot continue. Start a new conversation.',
+    failure_retry_unavailable:
+      'This operation cannot be retried. Check the result of the original execution.',
+    failure_scope_mismatch:
+      'The current draft does not match the selected scope. Check the scope and try again.',
+    failure_organization_configuration_unavailable:
+      'This configuration operation is unavailable in the current environment. Check which features are supported.',
+    failure_response_invalid: 'The model returned data in an invalid format. Try again.',
     failure_response_truncated:
       'The model reached its output length limit. The response was truncated and is incomplete. Request a shorter answer or ask an administrator to increase the output limit before retrying.',
-    failure_unsupported: 'This model option or capability is not supported.',
+    failure_unsupported:
+      'The operation did not finish. Check the configuration and whether this feature is supported.',
     failure_output_limit: 'Requested output exceeds the system limit.',
+    failure_tool_call_invalid: 'The model returned a malformed tool call. Please try again.',
+    failure_tool_order_invalid:
+      'The model returned tool calls in an invalid sequence. Please try again.',
+    failure_tool_arguments_incomplete:
+      'The model returned incomplete or malformed operation parameters. Please try again.',
+    failure_tool_unavailable:
+      'The model requested an operation that is currently unavailable. Please try again.',
+    failure_tool_combination_invalid:
+      'The model requested operations that cannot run together. Please try again.',
+    failure_tool_arguments_invalid:
+      'The operation parameters provided by the model do not meet the requirements. Please try again.',
+    failure_tool_execution_failed:
+      'The operation failed. Try again later. If the problem continues, contact an administrator.',
+    failure_tool_result_invalid:
+      'The operation result could not be processed. Contact an administrator.',
+    failure_tool_configuration_invalid:
+      'This operation cannot be performed. Contact an administrator.',
+    failure_tool_datasource_required:
+      'No data source is available. Please select a data source again.',
     failure_tool_batch_limit:
       'The model requested too many tool calls in one reply. Processing stopped.',
     failure_duplicate_tool_call: 'The model repeated a tool call. Processing stopped.',
@@ -597,8 +695,9 @@ export default {
     failure_input_limit: 'Final input exceeds the system limit.',
     failure_needs_test: 'Test the model successfully before enabling it.',
     failure_referenced: 'The referenced model cannot be deleted.',
-    failure_disabled: 'AI service is disabled.',
-    failure_organization_disabled: 'AI service is disabled for this organization.',
+    failure_disabled: 'The AI service is turned off. Contact an administrator.',
+    failure_organization_disabled:
+      'The AI service is disabled in this workspace. Contact an administrator.',
     failure_samples_denied:
       'Samples require current authorization and confirmation and are prohibited in background tasks.',
     failure_scope_changed: 'Input or data scope changed. Recheck permissions and confirmation.',
@@ -940,7 +1039,7 @@ export default {
     batch_delete_failure_detail: '{name}: {reason}',
     batch_delete_unknown_error: 'Deletion failed. Please try again.',
     empty: 'No materials',
-    file_hint: 'PNG, JPG/JPEG, GIF and safe SVG only. Maximum file size: 15 MiB.',
+    file_hint: 'PNG, JPG/JPEG, GIF and safe SVG only. Maximum file size: {0} MiB.',
     confirm: 'Confirm selection',
     upload_hint:
       'Uploaded materials can be selected by users with dashboard or screen editing permission.',
@@ -1283,6 +1382,8 @@ export default {
     cannot_be_empty_time: 'Custom time format cannot be empty',
     custom_sql: 'Custom SQL',
     want_to_exit: 'Current changes have not been saved, are you sure you want to exit?',
+    saving_close_confirm:
+      'Saving in progress. Closing now will discard this save. Are you sure you want to close?',
     saved_successfully: 'Save successfully',
     cannot_be_empty_de_: 'Expression cannot be empty!',
     copy_a_dataset: 'Copy dataset',
@@ -2204,6 +2305,7 @@ export default {
     aiStatusSUCCESS: 'Task completed',
     aiStatusPARTIAL: 'Task partially completed',
     aiStatusFAILED: 'Task failed',
+    aiSemanticFailed: 'AI description task failed',
     aiRelationResult: 'Added {written} AI-generated relationships. Skipped {skipped}.',
     aiSemanticResult:
       'Added AI-generated content to {written} records. {skipped} tables required no writes and {failed} failed.',
@@ -2269,6 +2371,8 @@ export default {
     complete: 'Complete descriptions with AI',
     description: 'Business description',
     noDescription: 'No business description',
+    expandDescription: 'Show full text',
+    collapseDescription: 'Collapse',
     grain: 'Data grain',
     tableSemantics: 'Table descriptions',
     semanticDetails: 'Details',
@@ -4667,7 +4771,7 @@ export default {
     dashboard_configuration: 'Dashboard Configuration',
     batch_style_set: 'Batch Style Setting',
     pic_import_tips: 'Supports JPG, PNG, GIF, SVG, size not exceeding {0}',
-    pic_size_error: 'The image size cannot exceed 15MB',
+    pic_size_error: 'The image size cannot exceed {0} MiB',
     re_upload: 'Re-upload',
     screen_configuration: 'Screen Configuration',
     mobile_ios_tips: 'May not display on IOS',
@@ -4911,7 +5015,7 @@ export default {
     filter_component: 'Query',
     enable_refresh_view: 'Enable Refresh',
     enable_view_loading: 'Chart Loading Prompt',
-    image_size_tips: 'Please ensure images are no larger than 15MB',
+    image_size_tips: 'Please ensure images are no larger than {0} MiB',
     image_add_tips: 'Only images can be inserted',
     watermark: 'Watermark',
     panel_get_data_error:
@@ -5286,6 +5390,7 @@ export default {
     edit_success: 'Modified successfully',
     import_success: 'Imported successfully',
     cover_success: 'Overwrite successfully',
+    skipped_images: 'The following images were skipped',
     cover_exists_hint:
       'The same template name exists in the current category. Do you want to overwrite it?',
     template_size_hint: 'The template size must be less than 35MB',
@@ -7128,6 +7233,7 @@ export default {
       unknownFunction: 'The calculation engine does not implement a function in this formula',
       dynamicReference: 'Cannot determine the target of a dynamic reference',
       namedReference: 'Cannot safely transfer a defined name or structured reference',
+      definedNameConflict: 'The name “{name}” is already in use in the destination workbook',
       external: 'Reference to an external workbook or resource',
       array: 'Array or dynamic array formula',
       range: 'Formula reference outside the supported range',

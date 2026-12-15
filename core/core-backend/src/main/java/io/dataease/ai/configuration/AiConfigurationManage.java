@@ -156,15 +156,30 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
         access.verify(identity, true);
         return draft;
     }
+    private CoreAiModel findLive(Long id) {
+        return id == null ? null : models.findById(id).filter(model -> model.getDeletedAt() == null).orElse(null);
+    }
     public CoreAiModel live(Long id) {
-        CoreAiModel model = id == null ? null : models.findById(id).orElse(null);
-        if (model == null || model.getDeletedAt() != null) throw AiErrors.error("model_unavailable");
+        CoreAiModel model = findLive(id);
+        if (model == null) throw AiErrors.error("model_unavailable");
         return model;
     }
     public CoreAiModel available(Long id) {
-        CoreAiModel m = live(id);
-        if (!Boolean.TRUE.equals(m.getEnabled()) || !Objects.equals(m.getConfigRevision(), m.getValidatedRevision())) throw AiErrors.error("model_unavailable");
-        return m;
+        CoreAiModel model = live(id);
+        if (unavailableReason(model) != null) throw AiErrors.error("model_unavailable");
+        return model;
+    }
+    public CoreAiModel executionModel(Long id) {
+        if (id == null) throw AiErrors.modelConflict("model_not_configured");
+        CoreAiModel model = findLive(id);
+        String reason = unavailableReason(model);
+        if (reason != null) throw AiErrors.modelConflict(reason);
+        return model;
+    }
+    private String unavailableReason(CoreAiModel model) {
+        if (model == null) return "model_unavailable";
+        if (!Boolean.TRUE.equals(model.getEnabled())) return "model_disabled";
+        return Objects.equals(model.getConfigRevision(), model.getValidatedRevision()) ? null : "model_unverified";
     }
     public Page<Model> list(String search, int page, int size) {
         AiAccess.Identity identity = access.configurationIdentity();
@@ -415,7 +430,7 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
     }
     public void batch(OrgBatch batch) {
         access.configuration();
-        if (!access.mode().organizations()) throw AiErrors.error("unsupported");
+        if (!access.mode().organizations()) throw AiErrors.unsupported("organization_configuration_unavailable");
         validate(batch);
 
         if (batch.organizations().stream().map(ExpectedOrg::id).distinct().count() != batch.organizations().size()) throw AiErrors.error("invalid");

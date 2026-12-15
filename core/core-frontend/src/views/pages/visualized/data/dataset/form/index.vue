@@ -145,7 +145,7 @@ const readCalcDraft = (): AiCalcFieldDraft => {
     sqlOutputEvidence: Object.keys(sqlOutputEvidence).length ? sqlOutputEvidence : undefined,
     dataset: {
       id: nodeInfo.id || null,
-      pid: String(pid || '0'),
+      pid: String(pid ?? ''),
       isCross: isCross.value,
       union,
       allFields: [...fields, field]
@@ -3126,18 +3126,18 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
                 </el-tooltip>
               </div>
               <el-button
+                class="batch-convert-button"
                 @click="dqTransArr('q')"
                 v-if="fieldSelection.every(ele => ele.groupType === 'd')"
                 plain
-                style="margin-left: 200px"
               >
                 {{ t('data_set.convert_to_indicator') }}
               </el-button>
               <el-button
+                class="batch-convert-button"
                 @click="dqTransArr('d')"
                 v-else-if="fieldSelection.every(ele => ele.groupType === 'q')"
                 plain
-                style="margin-left: 200px"
               >
                 {{ t('data_set.convert_to_dimension') }}
               </el-button>
@@ -3853,10 +3853,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
             float: right;
             height: 100%;
             width: calc(100% - 260px);
-
-            :deep(.ed-table--fit) {
-              margin-top: 1px;
-            }
+            padding-top: 1px;
 
             :deep(.ed-table__header-wrapper) {
               border-top: none;
@@ -4146,6 +4143,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
 }
 
 .batch-operate {
+  position: relative;
   width: 100%;
   height: 64px;
   padding: 0 24px;
@@ -4167,11 +4165,44 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
   }
 
   .cascader-batch {
-    position: relative;
-    margin-left: 30%;
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    // 24px 容器内边距 + 前置列宽合计 1024px + 单元格 12px 内边距
+    left: 1060px;
     width: 176px;
     display: flex;
     align-items: center;
+  }
+
+  .batch-convert-button {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    // 对齐「维度/指标」列左边界：24px 容器内边距 + 前置列宽合计 1482px
+    left: 1506px;
+  }
+
+  @media (max-width: 1777px) {
+    // 窄屏表格横向滚动时不再跟随列位置，控件整体停靠右侧，空间不足时换行
+    flex-wrap: wrap;
+    row-gap: 8px;
+    column-gap: 12px;
+    height: auto;
+    min-height: 64px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+
+    .cascader-batch {
+      position: static;
+      transform: none;
+      margin-left: auto;
+    }
+
+    .batch-convert-button {
+      position: static;
+      transform: none;
+    }
   }
 
   .tip-icon {
@@ -4182,7 +4213,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
 .batch-area {
   display: flex;
   flex-direction: column;
-  height: calc(100% - 55px);
+  height: calc(100% - 56px);
 }
 
 .dimension-manage-header {

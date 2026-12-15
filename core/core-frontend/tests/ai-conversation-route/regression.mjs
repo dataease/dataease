@@ -648,6 +648,34 @@ test('a lost acknowledgement is recovered by HTTP with the same key and no autho
   }
 })
 
+test('an explicit admission refusal settles the submission without a second request', async () => {
+  for (const code of [
+    'key_unavailable',
+    'configuration_unavailable',
+    'policy_blocked',
+    'input_limit'
+  ]) {
+    const failure = new errors.DataEaseError({
+      status: 500,
+      data: { code: 500, messageKey: 'i18n_ai_' + code },
+      headers: {}
+    })
+    const { submit, api, bodies } = page('https://example.invalid/', false, undefined, () => {
+      throw failure
+    })
+    await assert.rejects(
+      submit(
+        { subscription: 'bound' },
+        key => api.startConversationExecution('s', 'v', 'question', 'same', undefined, key),
+        () => true,
+        () => assert.fail('Admission already refused')
+      ),
+      error => error === failure
+    )
+    assert.equal(bodies.length, 1)
+  }
+})
+
 test('a lookup that overtakes admission survives a temporary permission conflict and returns the original retry', async () => {
   const { submit, api, bodies } = page('https://example.invalid/', false, undefined, () => {
     const refusal = [[502], [409, 'i18n_ai_editor_disconnected'], [409, 'i18n_error_conflict']][
@@ -1189,18 +1217,25 @@ test('synchronous answers and admin probes allow the server to report its own de
   assert.equal(timeouts[2], undefined)
 })
 
-test('queue and execution failures have distinct public reasons in each supported locale', () => {
+function failureLabels(locale) {
   const service = load('api/aiService', { '@/config/axios': {} })
+  const messages = load('locales/' + locale).default
+  const dependencies = {
+    '@/api/aiService': service,
+    '@/hooks/web/useI18n': {
+      useI18n: () => ({
+        t: key => key.split('.').reduce((value, part) => value?.[part], messages)
+      })
+    }
+  }
+  const editor = load('views/visualized/data/dataset/form/assistantFailure', dependencies)
+  const { useAuditLabels } = load('views/system/ai-records/auditLabels', dependencies)
+  return { service, messages, ...editor, ...useAuditLabels() }
+}
+
+test('queue and execution failures have distinct public reasons in each supported locale', () => {
   for (const locale of ['zh-CN', 'tw', 'en']) {
-    const messages = load('locales/' + locale).default
-    const { terminalFailure } = load('views/visualized/data/dataset/form/assistantFailure', {
-      '@/api/aiService': service,
-      '@/hooks/web/useI18n': {
-        useI18n: () => ({
-          t: key => key.split('.').reduce((value, part) => value?.[part], messages)
-        })
-      }
-    })
+    const { messages, terminalFailure } = failureLabels(locale)
     const reasons = [
       'interactive_queue_full',
       'interactive_queue_timeout',
@@ -1211,9 +1246,212 @@ test('queue and execution failures have distinct public reasons in each supporte
     assert.ok(reasons.every(Boolean))
     assert.equal(new Set(reasons).size, reasons.length)
     assert.equal(terminalFailure({ error: 'execution_timeout' }, 'TOOL').step, 'execution_step')
+    const refusal = terminalFailure({ error: 'model_refusal' }, 'MODEL')
+    const filter = terminalFailure({ error: 'content_filter' }, 'MODEL')
+    const legacy = terminalFailure({ error: 'legacy_function_call' }, 'MODEL')
+    const mixed = terminalFailure({ error: 'mixed_tool_protocols' }, 'MODEL')
+    const [refusalTitle, filterTitle, rephrase, contact] = {
+      'zh-CN': ['模型拒答', '内容过滤', /调整提问/, /联系管理员检查模型配置/],
+      tw: ['模型拒答', '內容過濾', /調整提問/, /聯絡管理員檢查模型設定/],
+      en: ['Model refusal', 'Content filter', /rephrase/i, /administrator.+model configuration/i]
+    }[locale]
+    assert.equal(messages.ai_conversation[refusal.step], refusalTitle)
+    assert.equal(messages.ai_conversation[filter.step], filterTitle)
+    assert.notEqual(refusal.reason, filter.reason)
+    assert.match(refusal.reason, rephrase)
+    assert.match(filter.reason, rephrase)
+    assert.equal(legacy.step, 'model_step')
+    assert.equal(mixed.step, 'model_step')
+    assert.match(legacy.reason, contact)
+    assert.equal(mixed.reason, legacy.reason)
     assert.equal(
       terminalFailure({ error: 'private_provider_detail' }).reason,
       messages.ai_conversation.unknown_failure
     )
+  }
+})
+
+test('a missing stream has an actionable reason in each editor and administrator locale', () => {
+  for (const [locale, expected] of [
+    ['zh-CN', '未收到预期的流式响应，请联系管理员检查模型服务配置。'],
+    ['tw', '未收到預期的串流回應，請聯絡管理員檢查模型服務設定。'],
+    [
+      'en',
+      'The expected streaming response was not received. Ask an administrator to check the model service configuration.'
+    ]
+  ]) {
+    const { messages, terminalFailure, executionReason, stageLabel } = failureLabels(locale)
+    const failure = terminalFailure({ error: 'response_not_stream' }, 'MODEL')
+    assert.equal(failure.step, 'model_step')
+    assert.equal(failure.reason, expected)
+    assert.equal(
+      executionReason({ status: 'FAILED', failureCode: 'response_not_stream' }),
+      expected
+    )
+    assert.ok(stageLabel('RESPONSE'))
+    assert.ok(messages.ai_records.response_type)
+  }
+})
+
+test('the editor keeps response details private and separates unknown failures from configuration and old audits', () => {
+  for (const locale of ['zh-CN', 'tw', 'en']) {
+    const {
+      service,
+      messages,
+      terminalFailure,
+      conversationFailureReason,
+      executionReason,
+      stageLabel
+    } = failureLabels(locale)
+    const group = [
+      [
+        'model_not_configured',
+        'model_disabled',
+        'model_unverified',
+        'model_unavailable',
+        'disabled',
+        'organization_disabled'
+      ],
+      [
+        'dns_failed',
+        'connection_failed',
+        'tls_failed',
+        'timeout',
+        'model_idle_timeout',
+        'provider_gateway_timeout',
+        'provider_request_timeout',
+        'execution_timeout'
+      ],
+      [
+        'provider_authentication',
+        'provider_balance',
+        'provider_rate_limit',
+        'provider_unavailable',
+        'provider_rejected',
+        'max_tokens_unsupported',
+        'provider_unsupported',
+        'provider_failed'
+      ],
+      [
+        'response_invalid',
+        'response_empty',
+        'response_content_invalid',
+        'response_not_stream',
+        'response_incomplete',
+        'response_finish_invalid',
+        'response_limit',
+        'response_truncated',
+        'response_service_error'
+      ]
+    ]
+    for (const codes of group) {
+      const reasons = codes.map(code => conversationFailureReason(code))
+      assert.ok(
+        reasons.every(value => value && value !== messages.ai_conversation.unknown_failure),
+        locale + ' ' + codes
+      )
+      assert.equal(new Set(reasons).size, codes.length)
+      assert.doesNotMatch(
+        reasons.join(' '),
+        /HTTP|API Key|max_tokens|delta\.|tool_calls|unsupported_parameter/i
+      )
+    }
+    const tools = {
+      tool_protocol_step: [
+        'tool_call_invalid',
+        'tool_order_invalid',
+        'tool_arguments_incomplete',
+        'tool_unavailable',
+        'tool_combination_invalid',
+        'tool_arguments_invalid',
+        'tool_batch_limit',
+        'duplicate_tool_call'
+      ],
+      tool_step: [
+        'tool_execution_failed',
+        'outcome_unknown',
+        'tool_configuration_invalid',
+        'tool_datasource_required'
+      ],
+      tool_result_step: ['tool_result_invalid', 'tool_result_limit'],
+      validation_step: ['table_outside_task', 'invalid_formula', 'formula_execution_failed'],
+      sql_validation_step: [
+        'sql_read_query_required',
+        'sql_references_unverified',
+        'sql_unsupported_shape',
+        'sql_validation_failed'
+      ]
+    }
+    for (const [step, codes] of Object.entries(tools)) {
+      const reasons = new Set()
+      for (const error of codes) {
+        const issue = terminalFailure({ error }, 'MODEL', undefined, true)
+        assert.equal(issue.step, step, locale + ' ' + error)
+        assert.ok(messages.ai_conversation[step] && issue.incomplete && issue.reason)
+        assert.doesNotMatch(issue.reason, /delta\.|tool_calls|followUp|function\.arguments/i)
+        assert.equal(executionReason({ status: 'FAILED', failureCode: error }), issue.reason)
+        reasons.add(issue.reason)
+      }
+      assert.equal(reasons.size, codes.length)
+    }
+    for (const error of ['invalid_formula', 'formula_execution_failed']) {
+      assert.equal(terminalFailure({ error }, 'TOOL').reason, messages.ai_conversation[error])
+    }
+    for (const stage of ['TOOL_VALIDATION', 'AUTHORIZATION', 'TOOL_RESULT']) {
+      assert.ok(stageLabel(stage))
+    }
+    assert.equal(
+      terminalFailure({ error: 'tool_combination_invalid' }, 'MODEL').reason,
+      {
+        'zh-CN': '模型同时请求了无法一起执行的操作，请重试。',
+        tw: '模型同時要求執行無法一起進行的操作，請重試。',
+        en: 'The model requested operations that cannot run together. Please try again.'
+      }[locale]
+    )
+    assert.equal(
+      executionReason({
+        status: 'CANCELLED',
+        cancellationReason: 'SESSION_INVALIDATED',
+        failureCode: 'forbidden',
+        taskDiagnostics: { stage: 'AUTHORIZATION' }
+      }),
+      messages.ai_conversation.operation_forbidden
+    )
+    const unknown = terminalFailure({ error: 'unsupported' }, 'MODEL')
+    assert.equal(unknown.step, 'model_interrupted')
+    assert.equal(
+      terminalFailure({ error: 'unsupported' }, null, { status: 'FAILED' }).step,
+      'execution_step'
+    )
+    assert.equal(
+      terminalFailure({ error: 'response_content_invalid' }, 'MODEL', undefined, true).incomplete,
+      true
+    )
+    assert.equal(terminalFailure({ error: 'response_content_invalid' }, 'MODEL').incomplete, false)
+    assert.equal(unknown.reason, messages.ai_conversation.model_failure_unconfirmed)
+    assert.equal(
+      terminalFailure({ error: 'unsupported' }, 'TOOL').reason,
+      messages.ai_conversation.tool_failure_unconfirmed
+    )
+    assert.equal(conversationFailureReason('unsupported'), messages.ai_conversation.unknown_failure)
+    assert.equal(
+      executionReason({ status: 'FAILED', failureCode: 'unsupported' }),
+      messages.ai_records.failure_unrecorded
+    )
+    assert.equal(
+      executionReason({ status: 'FAILED', failureCode: 'future_code' }),
+      messages.ai_records.failure_unconfirmed
+    )
+    assert.equal(executionReason({ status: 'FAILED' }), messages.ai_records.failure_unrecorded)
+    assert.equal(executionReason({ status: 'COMPLETED' }), '')
+    assert.equal(service.aiFailureKey(null), 'test_failed')
+    assert.equal(service.aiFailureKey('unsupported'), 'test_failed')
+    assert.equal(service.aiFailureKey('upstream_failed'), 'test_failed')
+    assert.equal(service.aiFailureKey('unsupported', 'modelTest'), 'failure_unsupported')
+    assert.equal(service.aiFailureKey(null, 'modelTest'), 'test_failed')
+    assert.equal(service.aiFailureKey('upstream_failed', 'modelTest'), 'test_failed')
+    assert.ok(messages.ai_service.failure_unsupported)
+    for (const key of ['field_path', 'expected_type', 'actual_type', 'diagnostic_reason'])
+      assert.ok(messages.ai_records[key])
   }
 })

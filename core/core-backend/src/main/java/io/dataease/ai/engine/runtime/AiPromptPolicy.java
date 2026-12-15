@@ -24,14 +24,14 @@ public final class AiPromptPolicy {
         List<Message> messages = new ArrayList<>();
         for (Message message : prompt.getInstructions()) {
             if (message.getMessageType() == MessageType.TOOL || (message instanceof MediaContent media && !media.getMedia().isEmpty())
-                    || (message instanceof AssistantMessage assistant && assistant.hasToolCalls())) throw AiErrors.error("unsupported");
+                    || (message instanceof AssistantMessage assistant && assistant.hasToolCalls())) throw AiErrors.unsupported("message_unavailable");
             String text = message.getText();
-            if (text == null) throw AiErrors.error("unsupported");
+            if (text == null) throw AiErrors.unsupported("message_unavailable");
             messages.add(switch (message.getMessageType()) {
                 case USER -> new UserMessage(text);
                 case SYSTEM -> new SystemMessage(text);
                 case ASSISTANT -> new AssistantMessage(text);
-                default -> throw AiErrors.error("unsupported");
+                default -> throw AiErrors.unsupported("message_unavailable");
             });
         }
         OpenAiChatOptions safe = new OpenAiChatOptions();
@@ -39,26 +39,26 @@ public final class AiPromptPolicy {
         ChatOptions options = prompt.getOptions();
         Integer requested = maximum > 0 ? maximum : null;
         if (options != null) {
-            if (!(options.getClass() == DefaultChatOptions.class || options.getClass() == OpenAiChatOptions.class)) throw AiErrors.error("unsupported");
+            if (!(options.getClass() == DefaultChatOptions.class || options.getClass() == OpenAiChatOptions.class)) throw AiErrors.unsupported("options_unavailable");
             try {
                 for (var property : Introspector.getBeanInfo(options.getClass(), Object.class).getPropertyDescriptors()) {
                     if (property.getReadMethod() == null || ALLOWED.contains(property.getName())) continue;
                     Object value = property.getReadMethod().invoke(options);
                     if ("streamUsage".equals(property.getName()) && Boolean.FALSE.equals(value)) continue;
                     if (value != null && !(value instanceof Collection<?> collection && collection.isEmpty())
-                            && !(value instanceof Map<?, ?> map && map.isEmpty())) throw AiErrors.error("unsupported");
+                            && !(value instanceof Map<?, ?> map && map.isEmpty())) throw AiErrors.unsupported("options_unavailable");
                 }
-            } catch (ReflectiveOperationException | java.beans.IntrospectionException e) { throw AiErrors.error("unsupported"); }
-            if (options.getModel() != null && !model.equals(options.getModel())) throw AiErrors.error("unsupported");
+            } catch (ReflectiveOperationException | java.beans.IntrospectionException e) { throw AiErrors.unsupported("options_unavailable"); }
+            if (options.getModel() != null && !model.equals(options.getModel())) throw AiErrors.unsupported("options_unavailable");
             if (options.getMaxTokens() != null) requested = options.getMaxTokens();
             safe.setTemperature(options.getTemperature()); safe.setTopP(options.getTopP());
             safe.setFrequencyPenalty(options.getFrequencyPenalty()); safe.setPresencePenalty(options.getPresencePenalty());
             safe.setStopSequences(options.getStopSequences() == null ? null : List.copyOf(options.getStopSequences()));
             if (options instanceof OpenAiChatOptions provider) {
-                if (Boolean.TRUE.equals(provider.getInternalToolExecutionEnabled())) throw AiErrors.error("unsupported");
+                if (Boolean.TRUE.equals(provider.getInternalToolExecutionEnabled())) throw AiErrors.unsupported("options_unavailable");
                 if (provider.getMaxCompletionTokens() != null) {
                     if (options.getMaxTokens() != null) throw AiErrors.error("invalid");
-                    if (!"MAX_COMPLETION_TOKENS".equals(parameter)) throw AiErrors.error("unsupported");
+                    if (!"MAX_COMPLETION_TOKENS".equals(parameter)) throw AiErrors.unsupported("options_unavailable");
                     requested = provider.getMaxCompletionTokens();
                 }
                 // 深复制结构参数，防止调用方并发修改。

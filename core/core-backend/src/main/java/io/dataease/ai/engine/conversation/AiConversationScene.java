@@ -50,7 +50,7 @@ public interface AiConversationScene {
         return resolve(java.util.Objects.toString(editor.resourceId(), ""), java.util.Objects.toString(editor.sql(), ""));
     }
     default Context resolveTask(String resourceId, String input, List<String> selectedTables) {
-        if (selectedTables != null && !selectedTables.isEmpty()) throw AiErrors.error("unsupported");
+        if (selectedTables != null && !selectedTables.isEmpty()) throw AiErrors.unsupported("scope_mismatch");
         return resolve(resourceId, input);
     }
     default List<AiToolProtocol.Definition> tools() { return List.of(); }
@@ -102,7 +102,9 @@ public interface AiConversationScene {
         return new AiConversationDtos.Result("EXPLANATION", text, null, context.resourceId(), context.resourceName(), context.revision(), editorId, draftVersion);
     }
     /** Parameters were strictly validated; context is always the server-owned scope. */
-    default String execute(Context context, String name, Map<String, String> arguments) { throw AiErrors.error("unsupported"); }
+    default String execute(Context context, String name, Map<String, String> arguments) {
+        throw AiErrors.diagnostic("tool_configuration_invalid", "TOOL", null, "not_implemented");
+    }
     default String execute(Context context, String name, Map<String, String> arguments, Runnable active, long deadline) {
         active.run();
         return execute(context, name, arguments);

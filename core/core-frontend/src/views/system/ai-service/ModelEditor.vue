@@ -222,7 +222,7 @@ const test = async () => {
       testState.value = 'PASSED'
     } else {
       testState.value = 'FAILED'
-      testError.value = tr(aiFailureKey(result.errorCode))
+      testError.value = tr(aiFailureKey(result.errorCode, 'modelTest'))
     }
   } catch (error) {
     if (current === generation && !editing.value && isAiDraftExpired(error)) {
