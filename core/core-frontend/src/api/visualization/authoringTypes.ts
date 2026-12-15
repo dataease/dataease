@@ -76,7 +76,12 @@ export interface AuthoringMetric {
 }
 
 export interface AuthoringChart {
-  slot?: { row: number; weight: number }
+  slot?: {
+    row: number
+    weight: number
+    focus?: boolean
+    overlay?: { host: string; corner: 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight' }
+  }
   key: string
   title: string
   type: AuthoringChartType

@@ -4,6 +4,7 @@ interface Tile {
   key: string
   type: string
   weight: number
+  focus?: boolean
 }
 
 interface Position {
@@ -57,6 +58,7 @@ export function creationLayout(
   const unitY = grid ? height / (columns / 2) : 1
   const gap = grid ? 0 : 16
   const rows = new Map<number, Tile[]>()
+  const floating = new Map<string, { key: string; corner: string }>()
   const queryRow = plan.queries.find(query => query.row != null)?.row ?? 0
   if (plan.queries.length)
     rows.set(queryRow, [{ key: '__query_container', type: 'query', weight: 1 }])
@@ -92,8 +94,24 @@ export function creationLayout(
       slot.weight < 1
     )
       return
+    if (slot.overlay) {
+      const { host, corner } = slot.overlay
+      const parent = plan.charts.find(c => c.key === host)
+      if (
+        grid ||
+        chart.type !== 'indicator' ||
+        parent?.slot?.row !== slot.row ||
+        parent.type === 'indicator' ||
+        parent.slot.overlay ||
+        floating.has(host) ||
+        !['topLeft', 'topRight', 'bottomLeft', 'bottomRight'].includes(corner)
+      )
+        return
+      floating.set(host, { key: chart.key, corner })
+      continue
+    }
     const tiles = rows.get(slot.row) || []
-    tiles.push({ key: chart.key, type: chart.type, weight: slot.weight })
+    tiles.push({ key: chart.key, type: chart.type, weight: slot.weight, focus: slot.focus })
     rows.set(slot.row, tiles)
   }
   const sections = [...rows.entries()]
@@ -101,7 +119,13 @@ export function creationLayout(
     .map(([, tiles]) => {
       const query = tiles[0].type === 'query'
       const indicators = tiles.every(tile => tile.type === 'indicator')
-      const minHeight = query ? 100 * Math.ceil(plan.queries.length / 4) : indicators ? 145 : 260
+      const minHeight = query
+        ? 100 * Math.ceil(plan.queries.length / 4)
+        : indicators
+        ? 145
+        : tiles.some(t => floating.has(t.key))
+        ? 360
+        : 260
       const widths = rowWidths(
         Math.floor(width / unitX) - gap * (tiles.length + 1),
         tiles.map(tile => Math.ceil((tile.type === 'indicator' ? 240 : 400) / unitX)),
@@ -110,6 +134,8 @@ export function creationLayout(
       const stretch =
         query || indicators
           ? 0
+          : tiles.some(tile => tile.focus)
+          ? 2
           : tiles.length === 1 && ['line', 'table', 'dual'].includes(tiles[0].type)
           ? 1.25
           : 1
@@ -118,6 +144,13 @@ export function creationLayout(
   const required = sections.reduce((sum, row) => sum + row.min, gap * (sections.length + 1))
   const available = Math.floor(height / unitY)
   if (!grid && required > available) return
+  // A metrics-only page still needs a readable composition instead of leaving most of a screen blank.
+  const metricsOnly = !sections.some(row => row.stretch)
+  if (metricsOnly) {
+    for (const row of sections) {
+      if (row.tiles[0].type !== 'query') row.stretch = 1
+    }
+  }
   const extra = Math.max(0, available - required)
   const stretchTotal = sections.reduce((sum, row) => sum + row.stretch, 0)
   let stretchUsed = 0
@@ -128,21 +161,47 @@ export function creationLayout(
     if (!widths) return
     stretchUsed += stretch
     const edge = stretchTotal ? Math.round((extra * stretchUsed) / stretchTotal) : 0
-    const rowHeight = min + edge - extraUsed
+    const rowHeight =
+      grid && metricsOnly
+        ? Math.min(min + edge - extraUsed, Math.max(min, 8))
+        : min + edge - extraUsed
     extraUsed = edge
+    // Pixel-sized equal peers use identical widths. Distribute integer remainders between them.
+    const equal =
+      !grid &&
+      tiles.length > 1 &&
+      tiles.every(tile => tile.weight === tiles[0].weight) &&
+      Math.max(...widths) - Math.min(...widths) <= 1
+    const common = Math.min(...widths)
     let left = gap
     tiles.forEach((tile, i) => {
+      if (equal) left = gap + Math.round(((width - 2 * gap - common) * i) / (tiles.length - 1))
       positions.push({
         key: tile.key,
         left: left * unitX,
         top: top * unitY,
-        width: widths[i] * unitX,
+        width: (equal ? common : widths[i]) * unitX,
         height: rowHeight * unitY,
         ...(grid && { x: left + 1, y: top + 1, sizeX: widths[i], sizeY: rowHeight })
       })
       left += widths[i] + gap
     })
     top += rowHeight + gap
+  }
+  // Native painting follows array order. A foreground card must come after its approved host.
+  for (const [host, { key, corner }] of floating) {
+    const base = positions.find(position => position.key === host)
+    if (!base) return
+    const width = Math.max(240, Math.min(380, Math.round(base.width * 0.25)))
+    const height = 88
+    if (width + 24 > base.width || base.height < 360) return
+    positions.push({
+      key,
+      width,
+      height,
+      left: base.left + (corner.endsWith('Right') ? base.width - width - 12 : 12),
+      top: base.top + (corner.startsWith('bottom') ? base.height - height - 6 : 6)
+    })
   }
   return positions
 }

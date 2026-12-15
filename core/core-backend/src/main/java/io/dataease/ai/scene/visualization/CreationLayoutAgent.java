@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 import io.dataease.ai.support.AiPromptResources;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Chart;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.CreationOverlay;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.CreationSlot;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Plan;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Query;
@@ -48,6 +49,36 @@ final class CreationLayoutAgent {
                 && (plan.queries() == null || plan.queries().stream().allMatch(q -> q.targets() != null && !q.targets().isEmpty()));
     }
 
+    static Map<String, Object> previousSlots(Plan prior) {
+        var slots = new LinkedHashMap<String, Object>();
+        for (var chart : prior.charts()) {
+            if (chart.slot() != null) slots.put(chart.key(), chart.slot());
+        }
+        if (prior.queries() != null && !prior.queries().isEmpty()) slots.put("$query", prior.queries().getFirst().row());
+        return slots;
+    }
+
+    // A rename, filter value or palette change must not reshuffle the entire page.
+    static Plan reusePositions(String target, Plan plan, Plan prior) {
+        if (!eligible(plan) || !eligible(prior) || plan.charts().size() != prior.charts().size()) return plan;
+        var current = new LinkedHashMap<String, Chart>();
+        for (var chart : plan.charts()) if (current.put(chart.key(), chart) != null) return plan;
+        var ordered = new ArrayList<Chart>();
+        for (var old : prior.charts()) {
+            var chart = current.get(old.key());
+            if (chart == null || old.slot() == null || !old.type().equals(chart.type())) return plan;
+            ordered.add(position(chart, old.slot()));
+        }
+        var before = prior.queries() == null ? List.<Query>of() : prior.queries();
+        var after = plan.queries() == null ? List.<Query>of() : plan.queries();
+        if (before.isEmpty() != after.isEmpty()
+                || Math.ceilDiv(before.size(), QUERIES_PER_LINE) != Math.ceilDiv(after.size(), QUERIES_PER_LINE)) return plan;
+        var rows = new TreeMap<Integer, List<Chart>>();
+        for (var chart : ordered) rows.computeIfAbsent(chart.slot().row(), unused -> new ArrayList<>()).add(chart);
+        if (capacityProblem(dashboard(target), rows.values(), after.size()) != null) return plan;
+        return withPositions(plan, ordered, before.isEmpty() ? null : before.getFirst().row());
+    }
+
     static Map<String, Object> context(String canvasType, Plan plan) {
         boolean dashboard = dashboard(canvasType);
         var canvas = new LinkedHashMap<String, Object>();
@@ -67,7 +98,9 @@ final class CreationLayoutAgent {
         directory.put("pageTitle", plan.name());
         directory.put("layoutPreference", plan.layout());
         directory.put("charts", plan.charts().stream()
-                .map(c -> Map.of("key", c.key(), "title", c.title(), "type", c.type())).toList());
+                .map(c -> Map.of("key", c.key(), "title", c.title(), "type", c.type(),
+                        "dimensions", c.dimensions() == null ? 0 : c.dimensions().size(),
+                        "metrics", c.metrics() == null ? 0 : c.metrics().size())).toList());
         directory.put("queryTitles", plan.queries() == null ? List.of() : plan.queries().stream().map(Query::title).toList());
         return directory;
     }
@@ -113,6 +146,10 @@ final class CreationLayoutAgent {
     }
 
     static Plan merge(String canvasType, Plan original, String answer, JsonNode authorRows, String userText) {
+        return merge(canvasType, original, answer, authorRows, userText, null);
+    }
+
+    static Plan merge(String canvasType, Plan original, String answer, JsonNode authorRows, String userText, Plan prior) {
         boolean dashboard = dashboard(canvasType);
         require(eligible(original), "仅能编排已确认绑定的创建方案。");
         JsonNode layout;
@@ -135,20 +172,46 @@ final class CreationLayoutAgent {
         original.charts().forEach(c -> remaining.put(c.key(), c));
         var rows = new TreeMap<Integer, List<Chart>>();
         for (var slot : slots) {
-            require(slot.isObject() && slot.size() == 3 && slot.path("key").isTextual(), "每项只接受 key、row 和 weight。");
+            require(slot.isObject() && slot.path("key").isTextual()
+                            && slot.size() == 3 + (slot.has("focus") ? 1 : 0) + (slot.has("overlay") ? 1 : 0)
+                            && (!slot.has("focus") || slot.get("focus").isBoolean()),
+                    "每项接受 key、row、weight，可选 focus 和大屏叠放 overlay。");
             var chart = remaining.remove(slot.get("key").textValue());
             require(chart != null, "只使用本页的图表 key，每个 key 恰好一次。");
             int row = integer(slot.path("row"), 1, 64);
             int weight = integer(slot.path("weight"), 1, 12);
             require(queryRow == null || queryRow != row, "请为查询栏保留独立的一行。");
-            rows.computeIfAbsent(row, unused -> new ArrayList<>()).add(position(chart, row, weight));
+            CreationOverlay overlay = null;
+            if (slot.has("overlay")) {
+                var layer = slot.path("overlay");
+                String quote = layer.path("quote").textValue();
+                overlay = new CreationOverlay(layer.path("host").textValue(), layer.path("corner").textValue());
+                boolean inherited = prior != null && layer.size() == 2 && !layer.has("quote")
+                        && hasOverlay(prior, chart.key(), overlay);
+                boolean quoted = layer.size() == 3 && quote != null && !quote.isBlank() && quote.length() <= 1000
+                        && userText != null && userText.contains(quote);
+                require(!dashboard && (inherited || quoted), "新建或调整悬浮卡时须逐字引用本轮叠放要求。");
+            }
+            var placement = new CreationSlot(row, weight, slot.path("focus").asBoolean() ? true : null, overlay);
+            rows.computeIfAbsent(row, unused -> new ArrayList<>()).add(position(chart, placement));
         }
+        require(VisualizationPlanValidator.validOverlays(canvasType, rows.values().stream().flatMap(List::stream).toList()),
+                "大屏悬浮指标应指定同一行的分析图为底图，每张底图最多关联一个悬浮指标。");
         // The content stage has priority. Recover only missing evidence, under the same exact-quote checks.
         if (authorRows == null || authorRows.isEmpty()) authorRows = requirements(layout.get("authorRows"), userText, original);
-        if (!authorRows.isEmpty()) return applyAuthorRows(original, dashboard, rows, queryRow, authorRows);
+        if (!authorRows.isEmpty()) {
+            var anchored = applyAuthorRows(original, dashboard, rows, queryRow, authorRows);
+            require(VisualizationPlanValidator.validOverlays(canvasType, anchored.charts()), "叠放的组件必须位于同一指定行。");
+            return anchored;
+        }
         String capacity = capacityProblem(dashboard, rows.values(), queries.size());
         require(capacity == null, capacity);
         return withPositions(original, rows.values().stream().flatMap(List::stream).toList(), queryRow);
+    }
+
+    static boolean hasOverlay(Plan plan, String key, CreationOverlay overlay) {
+        return plan != null && plan.charts() != null && plan.charts().stream().anyMatch(c ->
+                c.key().equals(key) && c.slot() != null && overlay.equals(c.slot().overlay()));
     }
 
     private static Plan applyAuthorRows(Plan plan, boolean dashboard, TreeMap<Integer, List<Chart>> rows, Integer queryRow,
@@ -162,6 +225,23 @@ final class CreationLayoutAgent {
             byKey.put(anchor.get("key").textValue(), at);
             counts.merge(at, 1, Integer::sum);
             if (anchor.path("equalWidth").asBoolean(false)) equalWidths.add(at);
+        }
+        // A foreground card and its host are a single movable unit, including when splitting rows.
+        var layers = new LinkedHashMap<String, Chart>();
+        for (var row : rows.values()) {
+            if (row.isEmpty()) continue;
+            row.removeIf(c -> {
+                if (c.slot() == null || c.slot().overlay() == null) return false;
+                String host = c.slot().overlay().host();
+                layers.put(host, c);
+                Integer pinned = byKey.remove(c.key());
+                if (pinned != null) {
+                    Integer old = byKey.putIfAbsent(host, pinned);
+                    require(old == null || pinned.equals(old), "悬浮指标与底图的指定行冲突。");
+                    if (old != null) counts.merge(pinned, -1, Integer::sum);
+                }
+                return true;
+            });
         }
         var pinned = new HashMap<Integer, List<Chart>>();
         var free = new ArrayList<List<Chart>>();
@@ -209,6 +289,11 @@ final class CreationLayoutAgent {
         var next = free.iterator();
         var ordered = new ArrayList<List<Chart>>(total);
         for (int at = 1; at <= total; at++) ordered.add(pinned.containsKey(at) ? pinned.get(at) : next.next());
+        for (int i = 0; !layers.isEmpty() && i < ordered.size(); i++) {
+            var group = new ArrayList<Chart>(ordered.get(i));
+            for (var host : ordered.get(i)) if (layers.containsKey(host.key())) group.add(layers.get(host.key()));
+            ordered.set(i, group);
+        }
         int queryCount = plan.queries() == null ? 0 : plan.queries().size();
         String capacity = capacityProblem(dashboard, ordered.stream().filter(row -> !row.isEmpty()).toList(), queryCount);
         require(capacity == null, capacity);
@@ -317,8 +402,14 @@ final class CreationLayoutAgent {
     }
 
     private static Chart position(Chart chart, int row, int weight) {
+        var old = chart.slot();
+        return position(chart, old == null ? new CreationSlot(row, weight)
+                : new CreationSlot(row, weight, old.focus(), old.overlay()));
+    }
+
+    private static Chart position(Chart chart, CreationSlot slot) {
         return new Chart(chart.key(), chart.title(), chart.type(), chart.datasetId(), chart.dimensions(), chart.metrics(),
-                chart.filters(), chart.basis(), chart.questions(), new CreationSlot(row, weight));
+                chart.filters(), chart.basis(), chart.questions(), slot);
     }
 
     private static Plan withPositions(Plan original, List<Chart> ordered, Integer queryRow) {
@@ -337,16 +428,22 @@ final class CreationLayoutAgent {
         int rowCount = rows.size() + (queryCount > 0 ? 1 : 0);
         int requiredHeight = (rowCount + 1) * gap + Math.ceilDiv(queryCount, QUERIES_PER_LINE) * QUERY_HEIGHT;
         for (var row : rows) {
-            int requiredWidth = gap * (row.size() + 1);
+            int requiredWidth = gap;
+            boolean hasOverlay = false;
             boolean onlyIndicators = true;
             for (var chart : row) {
+                if (chart.slot() != null && chart.slot().overlay() != null) {
+                    hasOverlay = true;
+                    continue;
+                }
+                requiredWidth += gap;
                 boolean indicator = indicator(chart);
                 onlyIndicators &= indicator;
                 int width = indicator ? INDICATOR_WIDTH : CHART_WIDTH;
                 requiredWidth += dashboard ? Math.ceilDiv(width * COLUMNS, WIDTH) : width;
             }
             if (requiredWidth > (dashboard ? COLUMNS : WIDTH)) return "同行图表超过可读宽度，请调整分行。";
-            requiredHeight += onlyIndicators ? INDICATOR_HEIGHT : CHART_HEIGHT;
+            requiredHeight += onlyIndicators ? INDICATOR_HEIGHT : CHART_HEIGHT + (hasOverlay ? 100 : 0);
         }
         return dashboard || requiredHeight <= HEIGHT ? null : "各行的最小高度与间距已超过一屏，请调整分行。";
     }

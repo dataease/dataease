@@ -64,8 +64,16 @@ final class DashboardAdditionGrid {
 
     static void validate(Open open, List<String> unavailable, List<NativeChange> changes, Set<String> removed) {
         boolean moved = changes.stream().anyMatch(c -> "set".equals(c.op()));
-        if (!moved && changes.stream().noneMatch(DashboardAdditionGrid::exact)) return;
         var grid = open.dashboardGrid();
+        if (!moved && changes.stream().noneMatch(DashboardAdditionGrid::exact)) {
+            // Automatic insertions are positioned against the surviving layer by the
+            // editor. Reject an invalid base here so it can be corrected before delivery.
+            if (grid != null && "dashboard".equals(open.canvasType())) {
+                var survivors = grid.items().stream().filter(item -> !removed.contains(item.id())).toList();
+                verifyRectangles(grid.columns(), survivors, List.of(), Function.identity());
+            }
+            return;
+        }
         if (!"dashboard".equals(open.canvasType()) || grid == null)
             throw invalid("An exact placement requires the current dashboardGrid.");
         if (moved && changes.stream().noneMatch(c -> NativeComponentAdditions.OP.equals(c.op()) || NativeChartBindings.ADD_QUERY.equals(c.op())))

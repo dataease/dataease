@@ -541,6 +541,7 @@ final class NativeVisualEdit {
             info.put("movable", writable(item.id()) && (!grid.containsKey(item.id()) || grid.get(item.id()).movable()));
             if (accessible) {
                 info.put("kind", item.kind());
+                if ("dataV".equals(open.canvasType()) && NativeScreenLayers.decoration(item.kind())) info.put("decoration", true);
                 var display = metricDisplays.get(item.id());
                 if (display != null) info.put("metricDisplay", display.description());
                 var axes = bindings.sourceAxes(component);
@@ -721,7 +722,13 @@ final class NativeVisualEdit {
             case "clarify" -> "question";
             default -> throw new InvalidAnswer("Unknown edit status.");
         };
-        response(node.size() == 4 && node.hasNonNull(payload), "Use only v, revision, status and the corresponding payload.");
+        var layers = NativeScreenLayers.read(node, "dataV".equals(open.canvasType()) && "propose".equals(status)
+                && specialist().isEmpty() && !VisualizationChartRevision.applies(open), alias -> {
+            String id = nativeIds.get(alias);
+            return id == null || denied.contains(id) ? null : id;
+        });
+        response(node.size() == (layers.explicit() ? 5 : 4) && node.hasNonNull(payload),
+                "Use v, revision, status and the corresponding payload. Only explicit screen overlays may add overlayPairs.");
         var body = node.get(payload);
         List<NativeChange> changes = null;
         List<NativeRead> reads = null;
@@ -731,15 +738,26 @@ final class NativeVisualEdit {
             response(body.isArray() && !body.isEmpty() && body.size() <= 384, "Provide a nonempty, bounded changes list.");
             var proposed = new ArrayList<NativeChange>();
             String formattedUnit = null;
+            // An explicit chart/layer name takes priority regardless of operation order.
+            var renamed = new HashSet<String>();
+            for (JsonNode n : body) {
+                if ("set".equals(n.path("op").asText())
+                        && (n.path("values").has("/title") || n.path("values").has("/name")))
+                    renamed.add(n.path("id").asText());
+            }
             for (JsonNode n : body) {
                 if ("formatMetric".equals(n.path("op").asText())) {
-                    response(n.size() == 4 && VIEW.equals(n.path("scope").asText()), "Use formatMetric on a chart with metricDisplay.");
+                    response(n.size() == (n.has("keepTitle") ? 5 : 4) && VIEW.equals(n.path("scope").asText())
+                                    && (!n.has("keepTitle") || n.get("keepTitle").isBoolean()),
+                            "Use formatMetric on a chart with metricDisplay. Optional keepTitle must be boolean.");
                     String id = nativeId(n.path("id").asText());
                     var display = metricDisplays.get(id);
                     response(display != null, "Choose a chart with metricDisplay, or read the chart's native formatter groups.");
                     var format = NativeNumberFormat.read(n.path("values"));
                     formattedUnit = format.displayUnit();
-                    proposed.add(display.change(items.get(id), components.get(id), formatValues(id), format));
+                    var cells = formatValues(id);
+                    if (n.path("keepTitle").asBoolean() || renamed.contains(n.path("id").asText())) cells.remove("/title");
+                    proposed.add(display.change(items.get(id), components.get(id), cells, format));
                     continue;
                 }
                 if (NativeComponentAdditions.OP.equals(n.path("op").asText())) {
@@ -768,7 +786,7 @@ final class NativeVisualEdit {
                 proposed.add(translate(JSON.treeToValue(n, NativeChange.class), false));
             }
             requireInteractionScope(proposed);
-            changes = validateChanges(DashboardAdditionGrid.resolveTop(open, proposed), true);
+            changes = validateChanges(DashboardAdditionGrid.resolveTop(open, proposed), true, layers);
             if (changes.isEmpty() && formattedUnit != null && proposed.size() == 1) {
                 var chart = components.get(proposed.getFirst().id());
                 var message = io.dataease.i18n.Translator.get("i18n_ai_unit_unchanged", chart.title(), formattedUnit);
@@ -812,6 +830,11 @@ final class NativeVisualEdit {
     }
 
     private List<NativeChange> validateChanges(List<NativeChange> proposed, boolean modelOutput) {
+        // Previously delivered plans have already passed geometric validation and are compared to the signed receipt.
+        return validateChanges(proposed, modelOutput, modelOutput ? new NativeScreenLayers() : null);
+    }
+
+    private List<NativeChange> validateChanges(List<NativeChange> proposed, boolean modelOutput, NativeScreenLayers layers) {
         response(proposed.size() <= 384, "Too many changes.");
         for (var change : proposed) {
             response(change != null && change.op() != null, "Missing operation.");
@@ -946,7 +969,7 @@ final class NativeVisualEdit {
         NativeJumpRules.separate(result);
         bindings.validate(result, chartSources, chartTypes, conditionValues, originalFilters);
         NativeMobileLayout.validate(items.values().stream().filter(item -> !removed.contains(item.id())).toList(), result);
-        validateGeometry(writes, removed, result);
+        validateGeometry(writes, removed, result, layers, order);
         // Finish all indexed writes before comparing against the draft and binding the native receipt.
         for (var entry : writes.entrySet()) {
             var cells = catalog.get(entry.getKey());
@@ -998,7 +1021,8 @@ final class NativeVisualEdit {
                 && n.doubleValue() >= Integer.MIN_VALUE && n.doubleValue() <= Integer.MAX_VALUE) return n.intValue();
         return value;
     }
-    private void validateGeometry(Map<Target, Map<String,Object>> writes, Set<String> removed, List<NativeChange> operations) {
+    private void validateGeometry(Map<Target, Map<String,Object>> writes, Set<String> removed, List<NativeChange> operations,
+                                  NativeScreenLayers layers, List<String> order) {
         if (open.dashboardGrid() != null) {
             var affected = new ArrayList<GridItem>();
             var explicit = new LinkedHashSet<String>();
@@ -1012,7 +1036,8 @@ final class NativeVisualEdit {
             }
             if (operations.stream().anyMatch(DashboardAdditionGrid::exact)) {
                 DashboardAdditionGrid.verifyRectangles(open.dashboardGrid().columns(), affected, operations, id -> modelIds.getOrDefault(id, "new component"));
-            } else if (!explicit.isEmpty()) {
+            } else if (!explicit.isEmpty() || !removed.isEmpty() || operations.stream().anyMatch(c ->
+                    NativeComponentAdditions.OP.equals(c.op()) || NativeChartBindings.ADD_QUERY.equals(c.op()))) {
                 var proposal = new DashboardGrid(open.dashboardGrid().columns(), affected);
                 try { DashboardGridLayout.resolve(proposal, "keep", List.of()); }
                 catch (DashboardGridLayout.Conflict conflict) { throw gridDiagnostic(proposal, explicit, conflict); }
@@ -1024,22 +1049,46 @@ final class NativeVisualEdit {
         double width = ((Number)page.getOrDefault("/width",open.nativeEdit().width())).doubleValue();
         double height = ((Number)page.getOrDefault("/height",open.nativeEdit().height())).doubleValue();
         boolean resize = width != open.nativeEdit().width() || height != open.nativeEdit().height();
+        if (!resize && (layers == null || !layers.explicit()) && writes.entrySet().stream()
+                .noneMatch(e -> COMPONENT.equals(e.getKey().scope()) && !Collections.disjoint(e.getValue().keySet(), RECT))) return;
+        var before = new LinkedHashMap<String,VisualizationArrangement.Rect>();
+        var after = new LinkedHashMap<String,VisualizationArrangement.Rect>();
         for (var item : items.values()) {
-            if (removed.contains(item.id())) continue;
-            var target = new Target(COMPONENT,item.id());
-            var change = writes.getOrDefault(target,Map.of());
-            if (!resize && Collections.disjoint(change.keySet(), RECT)) continue;
-            var dims = new HashMap<String,Double>();
-            for (String path : RECT) {
-                var cell = catalog.get(target).get(path);
-                var value = change.getOrDefault(path, cell == null ? null : cell.current());
-                response(value instanceof Number, "Screen item " + modelIds.get(item.id()) + " needs its complete rectangle.");
-                dims.put(path,((Number)value).doubleValue());
+            String id = item.id();
+            if (removed.contains(id)) continue;
+            var target = new Target(COMPONENT, id);
+            var change = writes.getOrDefault(target, Map.of());
+            var original = rectangle(target, Map.of());
+            var next = rectangle(target, change);
+            if (resize || !Collections.disjoint(change.keySet(), RECT)) {
+                response(next != null && next.width() > 0 && next.height() > 0 && next.x() >= 0 && next.y() >= 0
+                                && next.x() + next.width() <= width + 1e-6 && next.y() + next.height() <= height + 1e-6,
+                        "Screen item " + modelIds.get(id) + " is outside the current design area.");
             }
-            double x = dims.get("/style/left"), y = dims.get("/style/top"), w = dims.get("/style/width"), h = dims.get("/style/height");
-            response(w > 0 && h > 0 && x >= 0 && y >= 0 && x + w <= width + 1e-6 && y + h <= height + 1e-6,
-                    "Screen item " + modelIds.get(item.id()) + " is outside the current design area.");
+            if (layers == null || next == null) continue;
+            if (!NativeScreenLayers.decoration(item.kind())) for (var other : after.entrySet()) {
+                String sibling = other.getKey();
+                if (NativeScreenLayers.decoration(items.get(sibling).kind()) || layers.allows(id, sibling)) continue;
+                response(NativeScreenLayers.safe(original, before.get(sibling), next, other.getValue()),
+                        "大屏组件 " + modelIds.get(id) + " 与 " + modelIds.get(sibling)
+                                + " 会新增内容遮挡。请分开摆放，只有作者明确要求叠放时才提供 overlayPairs。");
+            }
+            before.put(id, original);
+            after.put(id, next);
         }
+        if (layers != null) layers.order(order, after, this::writable, Function.identity(), operations);
+    }
+
+    private VisualizationArrangement.Rect rectangle(Target target, Map<String,Object> changes) {
+        var values = new HashMap<String,Double>();
+        for (String path : RECT) {
+            var cell = catalog.get(target).get(path);
+            var value = changes.getOrDefault(path, cell == null ? null : cell.current());
+            if (!(value instanceof Number n) || !Double.isFinite(n.doubleValue())) return null;
+            values.put(path, n.doubleValue());
+        }
+        return new VisualizationArrangement.Rect(values.get("/style/left"), values.get("/style/top"),
+                values.get("/style/width"), values.get("/style/height"));
     }
     private InvalidAnswer gridDiagnostic(DashboardGrid proposal, Set<String> explicit, DashboardGridLayout.Conflict conflict) {
         String targets = conflict.ids().stream().map(modelIds::get).collect(Collectors.joining(", "));

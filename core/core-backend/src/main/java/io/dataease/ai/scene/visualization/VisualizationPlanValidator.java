@@ -10,6 +10,7 @@ import java.util.function.Function;
 final class VisualizationPlanValidator {
     static final Set<String> LAYOUTS = Set.of("keep", "overview", "comparison", "trend");
     static final Set<String> THEMES = Set.of("keep", "business", "teal");
+    static final Set<String> CREATION_THEMES = Set.of("keep", "business", "teal", "dark", "light");
     private static final Set<String> TYPES = Set.of("indicator", "bar", "line", "pie", "table", "dual");
     private static final Set<String> DATES = Set.of("y", "y_Q", "y_M", "y_W", "y_M_d", "H_m_s", "y_M_d_H", "y_M_d_H_m", "y_M_d_H_m_s");
     private static final Set<String> AGGREGATIONS = Set.of("sum", "avg", "min", "max", "count", "count_distinct");
@@ -97,6 +98,21 @@ final class VisualizationPlanValidator {
                 queries, proposed.questions(), warnings, proposed.fontSize()), false);
     }
 
+    static boolean validOverlays(String target, List<Chart> charts) {
+        var hosts = new HashSet<String>();
+        for (var chart : items(charts, 64)) {
+            var layer = chart.slot() == null ? null : chart.slot().overlay();
+            if (layer == null) continue;
+            if (!"dataV".equals(target) || !"indicator".equals(chart.type()) || layer.host() == null
+                    || !hosts.add(layer.host()) || layer.corner() == null
+                    || !Set.of("topLeft", "topRight", "bottomLeft", "bottomRight").contains(layer.corner())) return false;
+            if (charts.stream().noneMatch(host -> layer.host().equals(host.key()) && !"indicator".equals(host.type())
+                    && host.slot() != null && host.slot().row() == chart.slot().row()
+                    && host.slot().overlay() == null)) return false;
+        }
+        return true;
+    }
+
     static boolean validCreationLayout(Plan input) {
         var charts = items(input.charts(), 64);
         var rows = new HashSet<Integer>();
@@ -123,13 +139,16 @@ final class VisualizationPlanValidator {
         check(input != null);
         String name = text(input.name(), 100);
         String layout = choice(input.layout(), LAYOUTS, "keep");
-        String theme = choice(input.theme(), THEMES, "keep");
+        String theme = choice(input.theme(), "create".equals(opening.action()) ? CREATION_THEMES : THEMES, "keep");
         var questions = strings(input.questions(), 32, 1000);
         var advice = strings(input.advice(), 64, 1000);
         Integer font = input.fontSize();
         check(font == null || font >= 10 && font <= 72);
         boolean creating = "create".equals(opening.action());
-        if (creating) check(validCreationLayout(input));
+        if (creating) {
+            check(validCreationLayout(input));
+            check(validOverlays(opening.canvasType(), input.charts()));
+        }
         var keys = new HashSet<String>();
         var charts = new LinkedHashMap<String, Chart>();
         for (var item : items(input.charts(), 64)) {

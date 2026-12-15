@@ -40,7 +40,13 @@ public final class AiVisualizationDtos {
         public Metric(String fieldId, String aggregation, String unit) { this(fieldId, aggregation, unit, null); }
     }
     public record Filter(String fieldId, String operator, List<String> values) { }
-    public record CreationSlot(int row, int weight) { }
+    public record CreationOverlay(String host, String corner) { }
+    public record CreationSlot(int row, int weight, @JsonInclude(JsonInclude.Include.NON_NULL) Boolean focus,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) CreationOverlay overlay) {
+        public CreationSlot(int row, int weight) {
+            this(row, weight, null, null);
+        }
+    }
     public record Chart(String key, String title, String type, String datasetId, List<Dimension> dimensions,
                         List<Metric> metrics, List<Filter> filters, String basis, List<String> questions,
                         @JsonInclude(JsonInclude.Include.NON_NULL) CreationSlot slot) {

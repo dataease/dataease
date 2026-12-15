@@ -52,6 +52,13 @@ export function axisFor(field: AuthoringField, dateStyle?: string, metric?: Auth
       explicitUnitLanguage: true,
       suffix: scaledUnit[2]
     })
+  if (
+    !scaledUnit &&
+    metric?.unit &&
+    metric.unit !== '%' &&
+    ['count', 'count_distinct'].includes(metric.aggregation)
+  )
+    valueFormat.decimalCount = 0
   const points = field.percentPoints ?? metric?.percentPoints
   if (valueFormat.suffix === '%' && points !== true) {
     Object.assign(valueFormat, {

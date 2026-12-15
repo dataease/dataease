@@ -16,6 +16,7 @@ final class VisualizationCheckLayout {
     }
     private final Map<String, Layer> owners = new LinkedHashMap<>();
     private final boolean modelFirst;
+    private final boolean screen;
     private final Map<String, String> sourceIds = new HashMap<>();
     private final Set<String> writable = new HashSet<>();
     private final Set<String> backdrops = new HashSet<>();
@@ -26,6 +27,7 @@ final class VisualizationCheckLayout {
 
     VisualizationCheckLayout(CheckLayout layout, String canvasType, Map<String, String> aliases, Map<String, Component> directory) {
         boolean grid = "dashboard".equals(canvasType);
+        screen = "dataV".equals(canvasType);
         modelFirst = layout != null && Boolean.TRUE.equals(layout.modelFirst());
         if (layout == null) return;
         for (var source : items(layout.layers(), 128)) {
@@ -66,14 +68,30 @@ final class VisualizationCheckLayout {
                 if (planning) {
                     row.put("writable", writable.contains(r.id()));
                     sourceIds.put(aliases.get(r.id()), r.id());
-                    String kind = Objects.toString(directory.get(r.id()).type(), "");
-                    if (!gridLayer && Set.of("Picture", "GroupArea", "CanvasBoard", "CanvasIcon", "RectShape",
-                            "CircleShape", "SvgTriangle", "DynamicBackground", "DeDecoration").contains(kind))
-                        backdrops.add(r.id());
+                }
+                if (screen && NativeScreenLayers.decoration(directory.get(r.id()).type())) {
+                    backdrops.add(r.id());
+                    row.put("decoration", true);
                 }
                 return row;
             }).toList();
             metadata.put("items", projected);
+            if (planning && screen) {
+                // The directory is in native layer order. It is not a left-to-right row.
+                var overlaps = new ArrayList<Map<String, Object>>();
+                var content = rectangles.values().stream().filter(r -> !backdrops.contains(r.id())).toList();
+                for (int i = 0; i < content.size() && overlaps.size() < 64; i++) {
+                    var a = content.get(i);
+                    for (int j = 0; j < i && overlaps.size() < 64; j++) {
+                        var b = content.get(j);
+                        if (overlapArea(a, b) <= 1e-6) continue;
+                        overlaps.add(Map.of("ids", List.of(aliases.get(a.id()), aliases.get(b.id())),
+                                "w", Math.min(a.x() + a.w(), b.x() + b.w()) - Math.max(a.x(), b.x()),
+                                "h", Math.min(a.y() + a.h(), b.y() + b.h()) - Math.max(a.y(), b.y())));
+                    }
+                }
+                if (!overlaps.isEmpty()) metadata.put("existingOverlaps", overlaps);
+            }
             layers.add(metadata);
         }
         var offers = items(layout.candidates(), 48);
@@ -222,14 +240,8 @@ final class VisualizationCheckLayout {
                 Math.max(source.height(), source.viewportRows()) + (double) source.viewportRows() * updates.size()) : source.height();
         for (var rect : updates.values()) {
             require(rect.y() + rect.h() <= maxHeight + 1e-6, "位置超出本次调整的可用高度。");
-            for (var original : layer.items().values()) {
-                var other = updates.getOrDefault(original.id(), original);
-                if (rect.id().equals(other.id())) continue;
-                if (!layer.grid() && backdrops.contains(other.id()) && contains(original, layer.items().get(rect.id()))
-                        && contains(other, rect)) continue;
-                require(overlapArea(rect, other) <= 1e-6, "组件布局存在重叠。");
-            }
         }
+        require(compatible(updates), "组件布局不能新增内容遮挡。");
         var references = row.path("references");
         require(references.isMissingNode() || references.isArray() && references.size() <= 32, "同组参照最多 32 个。");
         var refs = new LinkedHashSet<String>();
@@ -268,10 +280,25 @@ final class VisualizationCheckLayout {
             require(row.isObject() && only(row, Set.of("ids", "x", "y", "w", "h", "gap")), "等宽行需要 ids、x、y、w、h 和 gap。");
             var ids = row.path("ids");
             require(ids.isArray() && ids.size() >= 2 && ids.size() <= 32 - result.size(), "等宽行至少 2 个组件，每组最多 32 个。");
+            var owner = owners.get(sourceIds.get(ids.get(0).asText("")));
             for (var item : ids) {
-                var owner = owners.get(sourceIds.get(item.asText("")));
-                require(owner != null && owner.grid(), "equalWidthRows 只适用于仪表板网格。");
+                require(owner != null && owner == owners.get(sourceIds.get(item.asText(""))), "等宽行必须引用同一区块的组件。");
             }
+            if (screen) {
+                require(List.of("x", "y", "w", "h", "gap").stream().allMatch(k ->
+                        row.path(k).isNumber() && Double.isFinite(row.path(k).asDouble()) && row.path(k).asDouble() >= 0),
+                        "大屏的起点、尺寸和间距应为非负像素。");
+                double gap = row.path("gap").asDouble();
+                double width = (row.path("w").asDouble() - gap * (ids.size() - 1)) / ids.size();
+                double height = row.path("h").asDouble();
+                require(width >= 1 && height >= 1, "大屏等宽组件的宽高至少为 1 像素。");
+                for (int i = 0; i < ids.size(); i++) {
+                    result.add(new CheckRect(ids.get(i).asText(""), row.path("x").asDouble() + i * (width + gap),
+                            row.path("y").asDouble(), width, height));
+                }
+                continue;
+            }
+            require(owner.grid(), "仪表板只允许在网格内引用等宽行。");
             var gap = row.path("gap");
             require(gap.isIntegralNumber() && gap.canConvertToInt() && gap.intValue() >= 0, "gap 需要非负整数列数。");
             long width = cell(row, "w") - (long) gap.intValue() * (ids.size() - 1);
@@ -303,11 +330,9 @@ final class VisualizationCheckLayout {
                 if (target.id().equals(other.id())) continue;
                 var original = current.get(target.id());
                 var next = updates.getOrDefault(other.id(), other);
-                // A large-screen background may already lie underneath several components.
-                if (!owners.get(target.id()).grid()
-                        && (contains(other, original) && contains(next, target) || contains(original, other) && contains(target, next)))
-                    continue;
-                if (overlapArea(target, next) > overlapArea(original, other) + 1e-6) return false;
+                if (backdrops.contains(target.id()) || backdrops.contains(other.id())) continue;
+                double permitted = screen ? overlapArea(original, other) : 0;
+                if (overlapArea(target, next) > permitted + 1e-6) return false;
             }
         }
         return true;

@@ -83,11 +83,44 @@ final class NativeLayoutPreset {
         return new Candidate("arranged", requirement, ids, fitted);
     }
 
-    /** A full-screen batch starts from the existing visual groups, including each new chart once. */
+    private static boolean query(Slot slot) {
+        return "VQuery".equals(slot.kind());
+    }
+
+    // Preserve every other rectangle when an existing query row can host both sets of controls.
+    private Map<String, Rect> shareQueryRow(Map<String, Rect> original, Map<String, Double> widths) {
+        var added = layer.stream().filter(Slot::addedInBatch).toList();
+        if (added.size() != 1 || !query(added.getFirst()) || !added.getFirst().movable()) return null;
+        var next = added.getFirst();
+        for (var slot : layer) {
+            if (!query(slot) || !slot.movable() || slot.addedInBatch()) continue;
+            var row = original.get(slot.alias());
+            double half = Math.floor((row.width() - 16) / 2);
+            if (row.height() < 96 || half < widths.getOrDefault(slot.alias(), row.width())
+                    || half < widths.getOrDefault(next.alias(), row.width())) continue;
+            var result = new LinkedHashMap<>(original);
+            result.put(slot.alias(), new Rect(row.x(), row.y(), half, row.height()));
+            result.put(next.alias(), new Rect(row.x() + row.width() - half, row.y(), half, row.height()));
+            return result;
+        }
+        return null;
+    }
+
     Map<String, Rect> batchCandidate(Map<String, Rect> original) {
-        if (dashboard || charts.size() != layer.size()) return null;
-        var existing = charts.stream().filter(s -> !s.addedInBatch()).toList();
-        var additions = charts.stream().filter(Slot::addedInBatch).toList();
+        return batchCandidate(original, Map.of());
+    }
+
+    /** Keep the existing rows, giving filters a compact band and delegating surplus height to charts. */
+    Map<String, Rect> batchCandidate(Map<String, Rect> original, Map<String, Double> queryWidths) {
+        if (dashboard) return null;
+        var shared = shareQueryRow(original, queryWidths);
+        if (shared != null) return shared;
+        var content = layer.stream().filter(s -> !NativeScreenLayers.decoration(s.kind()))
+                .sorted(Comparator.comparingDouble((Slot s) -> original.get(s.alias()).y())
+                        .thenComparingDouble(s -> original.get(s.alias()).x())).toList();
+        if (content.stream().anyMatch(s -> !charts.contains(s) && !(query(s) && s.movable()))) return null;
+        var existing = content.stream().filter(s -> !s.addedInBatch()).toList();
+        var additions = content.stream().filter(Slot::addedInBatch).toList();
         if (existing.isEmpty() || additions.isEmpty()) return null;
         var rows = new ArrayList<List<Slot>>();
         for (var slot : existing) {
@@ -102,6 +135,13 @@ final class NativeLayoutPreset {
             row.add(slot);
         }
         for (var slot : additions) {
+            if (query(slot)) {
+                int at = 0;
+                for (int i = 0; i < rows.size(); i++)
+                    if (rows.get(i).stream().allMatch(NativeLayoutPreset::query)) at = i + 1;
+                rows.add(at, new ArrayList<>(List.of(slot)));
+                continue;
+            }
             var peers = rows.stream().filter(row -> row.stream().allMatch(s -> Objects.equals(s.type(), slot.type())))
                     .filter(row -> readable(row, row.size() + 1)).min(Comparator.comparingInt(List::size));
             if (peers.isPresent()) peers.get().add(slot);
@@ -113,7 +153,7 @@ final class NativeLayoutPreset {
 
     private boolean readable(List<Slot> row, int count) {
         double gap = Math.min(16, availableWidth / 40);
-        int minimum = row.stream().allMatch(s -> METRICS.contains(s.type()))
+        int minimum = row.stream().allMatch(metrics::contains)
                 ? CreationLayoutAgent.INDICATOR_WIDTH : CreationLayoutAgent.CHART_WIDTH;
         return availableWidth - gap * (count - 1) >= count * minimum;
     }
@@ -159,16 +199,19 @@ final class NativeLayoutPreset {
         double ratio = dashboard ? 1 : Math.min(1, (height - y - gap * (rows.size() - 1))
                 / heights.stream().mapToDouble(Double::doubleValue).sum());
         double extra = fillScreen ? height - y - gap * rows.size() - heights.stream().mapToDouble(Double::doubleValue).sum() : 0;
-        long analysisRows = rows.stream().filter(row -> row.stream().anyMatch(s -> !METRICS.contains(s.type()))).count();
-        var fixed = layer.stream().filter(s -> !charts.contains(s)).toList();
+        long analysisRows = rows.stream().filter(row -> row.stream().anyMatch(analysis::contains)).count();
+        var participants = rows.stream().flatMap(List::stream).collect(java.util.stream.Collectors.toSet());
+        var fixed = layer.stream().filter(s -> !participants.contains(s)).toList();
         var result = new LinkedHashMap<>(original);
         for (int i = 0; i < rows.size(); i++) {
             var row = rows.get(i);
             double h = Math.floor(heights.get(i) * ratio);
             if (fillScreen) {
-                boolean metricRow = row.stream().allMatch(s -> METRICS.contains(s.type()));
-                h = Math.floor(heights.get(i) + (metricRow ? 0 : extra / analysisRows));
-                if (h < (metricRow ? CreationLayoutAgent.INDICATOR_HEIGHT : CreationLayoutAgent.CHART_HEIGHT)) return null;
+                boolean flexible = row.stream().anyMatch(analysis::contains);
+                h = Math.floor(heights.get(i) + (flexible ? extra / analysisRows : 0));
+                double minimum = flexible ? CreationLayoutAgent.CHART_HEIGHT
+                        : row.stream().allMatch(NativeLayoutPreset::query) ? 96 : CreationLayoutAgent.INDICATOR_HEIGHT;
+                if (h < minimum) return null;
             }
             if (h < 1 || !dashboard && h < Math.min(heights.get(i), 48)) return null;
             double content = availableWidth - gap * (row.size() - 1);
@@ -183,7 +226,9 @@ final class NativeLayoutPreset {
                     var item = row.get(col);
                     var r = new Rect(left + start + gap * col, y, end - start, h);
                     for (var obstacle : fixed) {
-                        if (r.overlaps(obstacle.original()) && (dashboard || !item.original().overlaps(obstacle.original())))
+                        if (!dashboard && NativeScreenLayers.decoration(obstacle.kind())) continue;
+                        if (r.overlaps(obstacle.original()) && (dashboard || item.addedInBatch() || obstacle.addedInBatch()
+                                || !NativeScreenLayers.safe(item.original(), obstacle.original(), r, obstacle.original())))
                             nextY = Math.max(nextY, obstacle.original().y() + obstacle.original().height() + gap);
                     }
                     result.put(item.alias(), r);

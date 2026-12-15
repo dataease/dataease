@@ -117,8 +117,22 @@ export function retainedPlan(
     .filter((item): item is CreationItem => !!item)
   // A manual reorder moves a chart into its destination slot. Unchecking an item
   // removes its slot and leaves the other rows available to expand naturally.
-  const slots = plan.charts.filter(chart => included.has(chart.key)).map(chart => chart.slot)
-  const charts = kept.filter(isChart).map((chart, index) => ({ ...chart, slot: slots[index] }))
+  const original = plan.charts.filter(chart => included.has(chart.key))
+  const ordered = kept.filter(isChart)
+  const charts = ordered.map((chart, index) => {
+    const destination = original[index]?.slot
+    if (!destination) return { ...chart, slot: undefined }
+    const { row, weight, focus } = destination
+    const layer = chart.slot?.overlay
+    // Keep layers bound by key across same-row reorders. Never transfer them to a different chart.
+    const host = layer ? ordered.findIndex(c => c.key === layer.host) : -1
+    const keepLayer =
+      chart.type === 'indicator' &&
+      host >= 0 &&
+      ordered[host].type !== 'indicator' &&
+      original[host].slot?.row === row
+    return { ...chart, slot: { row, weight, focus, ...(keepLayer && { overlay: layer }) } }
+  })
   const keys = new Set(charts.map(chart => chart.key))
   return {
     ...plan,

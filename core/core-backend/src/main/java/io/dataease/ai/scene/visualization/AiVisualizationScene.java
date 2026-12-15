@@ -54,10 +54,6 @@ public class AiVisualizationScene implements AiConversationScene {
         return AiPromptResources.read(resource).replace("{{chartBindings}}", CHART_BINDINGS).replace("{{pageQuery}}", PAGE_QUERY);
     }
 
-    private static boolean initialCreation(Open opening) {
-        return "create".equals(opening.action()) && opening.plan() == null;
-    }
-
     public AiVisualizationScene(VisualizationCatalog catalog) { this.catalog = catalog; }
     @Override public String code() { return "visualization-design"; }
     @Override public SharedPrompt sharedPrompt() { return SharedPrompt.VISUALIZATION; }
@@ -156,7 +152,7 @@ public class AiVisualizationScene implements AiConversationScene {
             data.put("candidateScope", "从已授权的候选数据集和字段中选择最符合本次需求的一组，优先考虑画布已有的绑定。");
         data.put("canvasType", initial.canvasType());
         data.put("layout", choice(initial.layout(), LAYOUTS, "keep"));
-        data.put("theme", choice(initial.theme(), THEMES, "keep"));
+        data.put("theme", choice(initial.theme(), "create".equals(action) ? CREATION_THEMES : THEMES, "keep"));
         data.put("selection", Objects.toString(initial.targetId(), ""));
         var safeComponents = new ArrayList<Map<String, Object>>();
         var unresolved = new ArrayList<String>();
@@ -346,7 +342,7 @@ public class AiVisualizationScene implements AiConversationScene {
             case "check" -> "本轮只检查页面，按本轮回答语言给出建议，省略图表和查询组件。";
             default -> "本轮任务是创建新页面。";
         };
-        String instructions = initialCreation(initial) ? CREATE_CONTENT
+        String instructions = "create".equals(action) ? CREATE_CONTENT
                 : dashboardLayout ? DASHBOARD_LAYOUT : INSTRUCTIONS + "\n" + operation;
         instructions += VisualizationDataAgent.instruction(initial);
         return new Context(request.resourceId(), destination.name(), revision, instructions, null, false, null,
@@ -568,14 +564,17 @@ public class AiVisualizationScene implements AiConversationScene {
     public CreationLayout creationLayout(Context context, String question, String contentAnswer, AiConversationDtos.Result original) {
         var open = ((Input) context.sceneState()).draft().opening();
         var plan = original.visualization();
-        if (!initialCreation(open) || !CreationLayoutAgent.eligible(plan)) return null;
+        if (!"create".equals(open.action()) || !CreationLayoutAgent.eligible(plan)) return null;
+        if (plan.charts().stream().allMatch(chart -> chart.slot() != null)) return null;
         var authorRows = CreationLayoutAgent.requirements(answerObject(contentAnswer).path("authorRows"), question, plan);
-        String input = json(Map.of("request", question, "context", CreationLayoutAgent.context(open.canvasType(), plan),
+        var directory = CreationLayoutAgent.context(open.canvasType(), plan);
+        if (open.plan() != null) directory.put("previousSlots", CreationLayoutAgent.previousSlots(open.plan()));
+        String input = json(Map.of("request", question, "context", directory,
                 "authorRows", authorRows));
         java.util.function.Function<Plan, AiConversationDtos.Result> deliver = layout -> layout == plan ? original
                 : response(context, layout, original.editorId(), original.draftVersion());
         return new CreationLayout(CreationLayoutAgent.instruction(authorRows), input,
-                answer -> deliver.apply(CreationLayoutAgent.merge(open.canvasType(), plan, answer, authorRows, question)),
+                answer -> deliver.apply(CreationLayoutAgent.merge(open.canvasType(), plan, answer, authorRows, question, open.plan())),
                 () -> {
                     var fallback = CreationLayoutAgent.fallback(open.canvasType(), plan, authorRows);
                     return new LayoutFallback(fallback.mode(), deliver.apply(fallback.plan()));
@@ -764,17 +763,9 @@ public class AiVisualizationScene implements AiConversationScene {
             JsonNode row = dashboardLayout ? object.remove("indicatorRow") : null;
             decode(object, scope.aliases());
             var validator = new VisualizationPlanValidator(scope.snapshot().datasets(), scope.opening());
-            // Fresh content may include unsolicited positions. The layout agent owns these fields.
-            if (initialCreation(scope.opening())) {
-                object.remove("authorRows");
-                for (var chart : object.path("charts")) {
-                    if (chart instanceof ObjectNode node) node.remove("slot");
-                }
-                for (var query : object.path("queries")) {
-                    if (query instanceof ObjectNode node) node.remove("row");
-                }
-            }
-            var proposed = JSON.treeToValue(object, Plan.class);
+            var proposed = "create".equals(scope.opening().action())
+                    ? CreationPlanRevision.read(JSON, object, scope.opening().canvasType(), scope.opening().plan())
+                    : JSON.treeToValue(object, Plan.class);
             if ("add".equals(scope.opening().action()) && items(proposed.charts(), 64).isEmpty()
                     && items(proposed.queries(), 32).isEmpty() && strings(proposed.questions(), 32, 1000).isEmpty())
                 throw new InvalidAnswer("No executable additions were returned. Return the complete requested batch in changes with authorized chart bindings and native query conditions; descriptions alone cannot be applied.");
@@ -1009,7 +1000,15 @@ public class AiVisualizationScene implements AiConversationScene {
             return delivered;
         }
         check(plan != null && plan.placements() == null && plan.changes() == null && plan.contextReads() == null);
-        return new VisualizationPlanValidator(scope.snapshot().datasets(), scope.opening()).validate(plan, true);
+        var verified = new VisualizationPlanValidator(scope.snapshot().datasets(), scope.opening()).validate(plan, true);
+        if ("create".equals(action)) {
+            for (var chart : verified.charts()) {
+                var layer = chart.slot() == null ? null : chart.slot().overlay();
+                if (layer != null && !CreationLayoutAgent.hasOverlay(delivered, chart.key(), layer))
+                    throw AiErrors.error("scope_changed");
+            }
+        }
+        return verified;
     }
 
     private static void validateStructure(Draft scope, List<NativeChange> changes) {

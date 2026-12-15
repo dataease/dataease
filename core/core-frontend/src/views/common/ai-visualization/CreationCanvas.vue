@@ -233,7 +233,10 @@ function rect(c: PreviewComponent) {
                   '--field-height': queryBar.config.queryConditionHeight + 'px',
                   '--field-font': queryBar.config.placeholderSize + 'px',
                   '--button-font': queryBar.config.fontSizeBtn + 'px',
-                  '--button-color': queryBar.config.btnColor
+                  '--button-color': queryBar.config.btnColor,
+                  '--field-bg': queryBar.config.bgColor,
+                  '--field-color': queryBar.config.color,
+                  '--field-border': queryBar.config.borderColor
                 }"
               >
                 <div
@@ -460,6 +463,10 @@ function rect(c: PreviewComponent) {
 
 .query-input {
   --ed-input-height: var(--field-height);
+  --ed-fill-color-blank: var(--field-bg);
+  --ed-border-color: var(--field-border);
+  --ed-text-color-regular: var(--field-color);
+  --ed-text-color-placeholder: var(--field-color);
 
   max-width: 100%;
   min-width: 0;
@@ -502,7 +509,9 @@ function rect(c: PreviewComponent) {
   width: 50%;
   min-width: 0;
   padding: 7px;
-  border: 1px solid #bbbfc4;
+  color: var(--field-color);
+  background: var(--field-bg);
+  border: 1px solid var(--field-border);
   border-radius: 4px;
   box-sizing: border-box;
 }

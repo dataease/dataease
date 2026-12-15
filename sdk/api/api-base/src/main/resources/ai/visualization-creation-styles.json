@@ -1,0 +1,90 @@
+{
+  "palettes": {
+    "business": {
+      "page": "#EDF2F8",
+      "surface": "#FFFFFF",
+      "ink": "#192D47",
+      "secondary": "#516784",
+      "grid": "#DFE7F1",
+      "metric": "#174EB8",
+      "button": "#225FCB",
+      "colors": ["#2966DE", "#099787", "#E49036", "#8360D5", "#D55876", "#299EC6", "#72974A", "#CC6B3B", "#5865A8"]
+    },
+    "teal": {
+      "page": "#E7F2F3",
+      "surface": "#FFFFFF",
+      "ink": "#113B46",
+      "secondary": "#426872",
+      "grid": "#D6E8EB",
+      "metric": "#00756F",
+      "button": "#00756F",
+      "colors": ["#008C89", "#3675D6", "#E49736", "#765BC3", "#CC5D75", "#1B9FBA", "#77983C", "#D5773A", "#566799"]
+    },
+    "dark": {
+      "page": "#081324",
+      "surface": "#12243C",
+      "ink": "#F0F6FF",
+      "secondary": "#B2C6E2",
+      "grid": "#2C435F",
+      "metric": "#50E5D0",
+      "button": "#2668DB",
+      "colors": ["#55B7FF", "#41D8BD", "#FFBC65", "#AF96FB", "#FF879A", "#52D9F7", "#B2DB73", "#FF9567", "#7794FF"]
+    }
+  },
+  "style": {
+    "canvas": {
+      "backgroundColor": "$page",
+      "color": "$ink",
+      "component": {
+        "chartTitle": { "fontSize": 18, "color": "$ink", "isBolder": true },
+        "chartColor": { "basicStyle": { "colors": "$colors" } },
+        "filterStyle": { "color": "$ink", "text": "$ink", "titleColor": "$ink", "labelColor": "$ink", "bgColor": "$surface", "borderColor": "$grid" },
+        "chartCommonStyle": {
+          "backgroundColorSelect": true,
+          "backgroundColor": "$surface",
+          "borderRadius": { "mode": "uniform", "topLeft": 12 }
+        }
+      }
+    },
+    "insetCard": { "backgroundColor": "$page", "innerPadding": { "top": 4 } },
+    "insetChart": {
+      "customAttr": { "indicator": { "fontSize": 26 } },
+      "customStyle": { "text": { "fontSize": 15 } }
+    },
+    "query": { "btnList": ["sure", "reset"], "btnColor": "$button" },
+    "chart": {
+      "customAttr": {
+        "basicStyle": { "colors": "$colors" },
+        "label": { "color": "$secondary", "fontSize": 13 }
+      },
+      "customStyle": {
+        "text": { "color": "$ink", "fontSize": 18, "isBolder": true },
+        "legend": { "color": "$secondary", "fontSize": 13 }
+      }
+    },
+    "axis": {
+      "color": "$secondary",
+      "fontSize": 13,
+      "axisLabel": { "color": "$secondary", "fontSize": 13, "showTick": false },
+      "axisLine": { "show": false },
+      "splitLine": { "lineStyle": { "color": "$grid", "width": 1 } }
+    },
+    "singleSeries": { "customStyle": { "legend": { "show": false } } },
+    "indicator": {
+      "customAttr": {
+        "indicator": { "color": "$metric", "fontSize": 38, "isBolder": true, "suffixColor": "$metric" },
+        "indicatorName": { "show": false, "color": "$secondary" }
+      },
+      "customStyle": { "text": { "hPosition": "center" } }
+    },
+    "line": { "customAttr": { "basicStyle": { "lineWidth": 3, "lineSymbolSize": 5, "lineSmooth": false } } },
+    "bar": { "customAttr": { "basicStyle": { "radiusColumnBar": "topRoundAngle", "columnBarRightAngleRadius": 5 } } },
+    "table": {
+      "customAttr": {
+        "basicStyle": { "tableBorderColor": "$grid" },
+        "tableCell": { "tableFontColor": "$ink", "tableItemBgColor": "$surface", "tableItemSubBgColor": "$page", "tableItemFontSize": 14 },
+        "tableHeader": { "tableHeaderBgColor": "$grid", "tableHeaderFontColor": "$ink", "tableTitleFontSize": 14 }
+      }
+    }
+  }
+}

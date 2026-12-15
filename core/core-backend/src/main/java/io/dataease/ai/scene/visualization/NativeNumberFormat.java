@@ -25,15 +25,24 @@ record NativeNumberFormat(int divisor, String language, String suffix) {
         int unit = data.path("unit").intValue();
         String lang = data.path("unitLanguage").asText();
         String suffix = data.path("suffix").textValue();
-        var scales = "ch".equals(lang) ? CHINESE : "en".equals(lang) ? ENGLISH : Map.<Integer,String>of();
-        String magnitude = scales.get(unit);
+        String magnitude = scales(lang).get(unit);
         if (magnitude == null || suffix.length() > 64 || suffix.chars().anyMatch(Character::isISOControl)
                 || unit != 1 && suffix.startsWith(magnitude)) throw invalid();
         return new NativeNumberFormat(unit, lang, suffix);
     }
 
     String displayUnit() {
-        return ("ch".equals(language) ? CHINESE : ENGLISH).get(divisor) + suffix;
+        return displayUnit(divisor, language, suffix);
+    }
+
+    private static Map<Integer, String> scales(Object language) {
+        return "ch".equals(language) ? CHINESE : "en".equals(language) ? ENGLISH : Map.of();
+    }
+
+    static String displayUnit(Object divisor, Object language, String suffix) {
+        if (!(divisor instanceof Number n) || n.doubleValue() != n.intValue()) return "";
+        var magnitude = scales(language).get(n.intValue());
+        return magnitude == null ? "" : magnitude + suffix;
     }
 
     void verifyScale(String currentSuffix, Object currentDivisor) {

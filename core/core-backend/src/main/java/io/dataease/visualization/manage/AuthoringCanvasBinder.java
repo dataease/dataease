@@ -41,12 +41,43 @@ public class AuthoringCanvasBinder {
     private final ObjectMapper mapper;
     private final ChartViewQueryManage charts;
     private final ObjectNode defaults;
+    private final Map<String, ObjectNode> appearances = new HashMap<>();
 
     public AuthoringCanvasBinder(ObjectMapper mapper, ChartViewQueryManage charts) throws IOException {
         this.mapper = mapper;
         this.charts = charts;
         try (var input = new ClassPathResource("ai/visualization-native-defaults.json").getInputStream()) {
             defaults = (ObjectNode) mapper.readTree(input);
+        }
+        try (var input = new ClassPathResource("ai/visualization-creation-styles.json").getInputStream()) {
+            var source = mapper.readTree(input);
+            source.path("palettes").fields().forEachRemaining(palette -> {
+                ObjectNode sheet = source.required("style").deepCopy();
+                expandColors(sheet, palette.getValue());
+                appearances.put(palette.getKey(), sheet);
+            });
+        }
+    }
+
+    // Expand the same bundled native fragments used in creationAppearance.ts, never submitted styles.
+    private static void expandColors(ObjectNode part, JsonNode palette) {
+        part.fields().forEachRemaining(entry -> {
+            var value = entry.getValue();
+            if (value instanceof ObjectNode child) expandColors(child, palette);
+            else if (value.isTextual() && value.textValue().startsWith("$")) {
+                entry.setValue(palette.required(value.textValue().substring(1)));
+            }
+        });
+    }
+
+    private static void applyAppearance(ObjectNode visual, ObjectNode sheet, Chart chart) {
+        merge(visual, sheet.path("chart"));
+        merge(visual, sheet.path(chart.type()));
+        for (String axis : List.of("xAxis", "yAxis", "yAxisExt")) {
+            merge(visual.withObject("/customStyle/" + axis), sheet.path("axis"));
+        }
+        if (Set.of("line", "bar").contains(chart.type()) && chart.dimensions().size() == 1 && chart.metrics().size() == 1) {
+            merge(visual, sheet.path("singleSeries"));
         }
     }
 
@@ -75,19 +106,17 @@ public class AuthoringCanvasBinder {
                 && submittedStyle.path("width").asInt() == style.path("width").asInt()
                 && submittedStyle.path("height").asInt() == style.path("height").asInt());
         style.put("dvType", canvas.busiFlag());
-        var theme = NativeAuthoringChart.Theme.of(plan.theme());
-        if (theme != null) {
-            var light = variant("canvases", "dashboard");
-            style.put("themeId", light.path("themeId").asText()).put("color", theme.text()).put("backgroundColor", theme.background());
-            style.withObject("/dashboard").put("themeColor", "light");
-            style.set("component", light.get("component").deepCopy());
-            style.withObject("/component/chartCommonStyle").put("backgroundColor", theme.surface());
-            var filterStyle = style.withObject("/component/filterStyle");
-            for (var key : List.of("color", "text", "labelColor", "titleColor")) filterStyle.put(key, theme.text());
-            filterStyle.put("bgColor", theme.surface());
-        }
-        var templates = variant("components", theme == null ? canvas.busiFlag() : "dashboard");
-        var occupied = new ArrayList<Rect>();
+        boolean dark = "dark".equals(plan.theme()) || "keep".equals(plan.theme()) && "dataV".equals(canvas.busiFlag());
+        var sheet = appearances.get(dark ? "dark" : "teal".equals(plan.theme()) ? "teal" : "business");
+        String variant = dark ? "dataV" : "dashboard";
+        var base = variant("canvases", variant);
+        style.set("themeId", base.get("themeId"));
+        style.withObject("/dashboard").put("themeColor", dark ? "dark" : "light");
+        style.set("component", base.get("component"));
+        merge(style, sheet.path("canvas"));
+        var templates = variant("components", variant);
+        var occupied = new LinkedHashMap<String, Rect>();
+        var backgrounds = new HashMap<String, ObjectNode>();
         int count = plan.charts().size() + (plan.queries().isEmpty() ? 0 : 1);
         check(parsed.isArray() && parsed.size() == count && canvas.canvasViewInfo().size() == count);
         for (JsonNode item : parsed) {
@@ -102,9 +131,24 @@ public class AuthoringCanvasBinder {
             ObjectNode component = ((ObjectNode) templates.path(kind)).deepCopy();
             component.put("id", Long.toString(newId));
             component.put("canvasId", "canvas-main");
+            ObjectNode background = style.at("/component/chartCommonStyle").deepCopy();
+            backgrounds.put(key, background);
+            component.set("commonBackground", background);
             var rect = geometry(canvas.busiFlag(), style, component, item);
-            check(occupied.stream().noneMatch(rect::overlaps));
-            occupied.add(rect);
+            var spec = chartByKey.get(key);
+            var overlay = spec == null || spec.slot() == null ? null : spec.slot().overlay();
+            if (overlay != null) {
+                check("dataV".equals(canvas.busiFlag()) && "indicator".equals(spec.type()));
+                var host = occupied.get(overlay.host());
+                check(host != null && rect.equals(host.inset(overlay.corner())));
+                merge(background, sheet.path("insetCard"));
+                String edge = overlay.corner().startsWith("top") ? "top" : "bottom";
+                backgrounds.get(overlay.host()).putObject("innerPadding").put("mode", "per_edge")
+                        .put("top", 12).put("bottom", 12).put("left", 12).put("right", 12).put(edge, 100);
+            }
+            occupied.forEach((other, prior) -> check(!rect.overlaps(prior)
+                    || overlay != null && overlay.host().equals(other)));
+            occupied.put(key, rect);
             ChartViewDTO view;
             if (query) {
                 check("VQuery".equals(input.getType()) && "VQuery".equals(item.path("innerType").asText())
@@ -122,12 +166,8 @@ public class AuthoringCanvasBinder {
                 var visual = defaults.withObject("/base").deepCopy();
                 var queryStyle = ((ObjectNode) templates.path("queryStyle")).deepCopy();
                 var controls = queryStyle.withObject("/component");
-                controls.putArray("btnList").add("sure").add("reset");
-                if (theme != null) {
-                    for (var color : List.of("color", "text", "labelColor", "titleColor")) controls.put(color, theme.text());
-                    controls.put("bgColor", theme.surface()).put("btnColor", theme.colors().getFirst());
-                    component.withObject("/commonBackground").put("backgroundColor", theme.surface());
-                }
+                merge(controls, sheet.at("/canvas/component/filterStyle"));
+                merge(controls, sheet.path("query"));
                 visual.set("customStyle", queryStyle);
                 applyVisual(view, visual);
             } else {
@@ -138,15 +178,13 @@ public class AuthoringCanvasBinder {
                 component.put("state", "ready").put("innerType", nativeType).put("name", chart.title()).put("label", chart.title())
                         .put("icon", nativeType).put("render", NativeAuthoringChart.render(nativeType)).put("isPlugin", false);
                 component.putObject("propValue").put("textValue", "").putArray("urlList");
-                var background = ((ObjectNode) style.at("/component/chartCommonStyle")).deepCopy();
-                if (theme != null) background.put("backgroundColor", theme.surface());
-                component.set("commonBackground", background);
                 view = NativeAuthoringChart.bind(chart, input, newId, dataset.apply(chart.datasetId()));
                 var visual = defaults.withObject("/base").deepCopy();
-                boolean screen = theme == null && "dataV".equals(canvas.busiFlag());
-                if (screen) merge(visual, defaults.path("screenBase"));
-                merge(visual, defaults.path(screen ? "screenTypes" : "types").path(nativeType));
-                NativeAuthoringChart.style(mapper, view, visual, theme, plan.fontSize());
+                if (dark) merge(visual, defaults.path("screenBase"));
+                merge(visual, defaults.path(dark ? "screenTypes" : "types").path(nativeType));
+                applyAppearance(visual, sheet, chart);
+                if (overlay != null) merge(visual, sheet.path("insetChart"));
+                NativeAuthoringChart.style(mapper, view, visual, plan.fontSize());
                 applyVisual(view, visual);
             }
             components.add(component);
@@ -239,6 +277,15 @@ public class AuthoringCanvasBinder {
     }
 
     private record Rect(double x, double y, double w, double h) {
+        // The foreground tile is drawn after its approved host. No other intersection is authorized.
+        Rect inset(String corner) {
+            double width = Math.max(240, Math.min(380, Math.round(w * 0.25)));
+            double height = 88;
+            check(width + 24 <= w && h >= 360);
+            return new Rect(x + (corner.endsWith("Right") ? w - width - 12 : 12),
+                    y + (corner.startsWith("bottom") ? h - height - 6 : 6), width, height);
+        }
+
         boolean overlaps(Rect b) {
             return x < b.x + b.w && x + w > b.x && y < b.y + b.h && y + h > b.y;
         }

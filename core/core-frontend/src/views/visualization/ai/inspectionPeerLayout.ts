@@ -1,7 +1,9 @@
 import type { AuthoringCanvasType } from '@/api/visualization/authoringTypes'
+import { isScreenDecoration } from './screenLayers'
 import { useI18n } from '@/hooks/web/useI18n'
 import { getComponentRotatedStyle, syncShapeItemStyle } from '@/utils/style'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
+import { dashboardLayerItems, validDashboardGrid } from './dashboardGridValidation'
 import {
   inspectableComponents,
   type InspectionLocation,
@@ -76,19 +78,9 @@ function rectangle(
   return { x, y, w, h }
 }
 
-const decorations = new Set([
-  'GroupArea',
-  'CanvasBoard',
-  'CanvasIcon',
-  'RectShape',
-  'CircleShape',
-  'SvgTriangle',
-  'DynamicBackground',
-  'DeDecoration'
-])
 function role(canvas: NativeCanvasSnapshot, { item }: InspectionLocation) {
   if (
-    decorations.has(item.component) ||
+    (item.component !== 'Picture' && isScreenDecoration(item.component)) ||
     ['Group', 'DeTabs', 'DeScreen'].includes(item.component) ||
     Number(item.style?.rotate)
   )
@@ -106,6 +98,9 @@ const overlapLength = (a: Rect, b: Rect, axis: Axis) =>
 
 const overlaps = (a: Rect, b: Rect) =>
   overlapLength(a, b, 'x') > 0.00001 && overlapLength(a, b, 'y') > 0.00001
+
+const overlapArea = (a: Rect, b: Rect) =>
+  Math.max(0, overlapLength(a, b, 'x')) * Math.max(0, overlapLength(a, b, 'y'))
 
 function comparable(a: Rect, b: Rect, cross: Axis) {
   return (
@@ -256,8 +251,23 @@ function safeMove(
         h: Number.MAX_SAFE_INTEGER - 1
       }
     : { x: 0, y: 0, w: width, h: height }
-  if (!inside(next, bounds) || (grid && !Object.values(next).every(Number.isSafeInteger)))
-    return false
+  if (!inside(next, bounds)) return false
+  if (grid) {
+    // The visible review directory intentionally omits hidden components. Use the
+    // complete native matrix for collisions without exposing them to the model.
+    const { canvasId, tabs } = target.location
+    const tab = tabs.at(-1)
+    const items = tab
+      ? tab.container.propValue.find(page => String(page.name) === tab.name)?.componentData
+      : canvas.componentData
+    if (!Array.isArray(items)) return false
+    const projected = dashboardLayerItems(items, canvasId).map(item => {
+      const id = String(item.id)
+      const rect = id === idOf(target.location) ? next : nextRects?.get(id)
+      return rect ? { id, x: rect.x, y: rect.y, sizeX: rect.w, sizeY: rect.h } : item
+    })
+    return validDashboardGrid(projected, bounds.w)
+  }
   return siblings.every(member => {
     if (
       member.location.canvasId !== target.location.canvasId ||
@@ -266,13 +276,11 @@ function safeMove(
       return true
     const other = nextRects?.get(idOf(member.location)) || member.rect
     if (!overlaps(next, other)) return true
-    // A static background enclosing the chart both before and after is a native dataV layer.
     return (
-      !grid &&
-      (decorations.has(member.location.item.component) ||
-        member.location.item.component === 'Picture') &&
-      inside(target.rect, member.rect) &&
-      inside(next, other)
+      type === 'dataV' &&
+      (isScreenDecoration(member.location.item.component) ||
+        isScreenDecoration(target.location.item.component) ||
+        overlapArea(next, other) <= overlapArea(target.rect, member.rect) + 1e-6)
     )
   })
 }

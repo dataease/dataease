@@ -18,6 +18,7 @@ const emit = defineEmits<{
   'update:pid': [string]
 }>()
 const { t } = useI18n('ai_authoring')
+const { t: translate } = useI18n()
 const examples = [
   { key: 'sales', icon: iconLine },
   { key: 'multi', icon: iconTable },
@@ -60,10 +61,12 @@ const examples = [
           >{{ t('theme')
           }}<el-select :model-value="theme" :disabled="busy" @change="emit('update:theme', $event)"
             ><el-option
-              v-for="v in ['auto', 'business', 'teal']"
+              v-for="v in ['auto', 'light', 'dark', 'business', 'teal']"
               :key="v"
               :value="v"
-              :label="t(v)" /></el-select
+              :label="
+                v === 'dark' || v === 'light' ? translate('chart.' + v + '_theme') : t(v)
+              " /></el-select
         ></label>
       </div>
       <label

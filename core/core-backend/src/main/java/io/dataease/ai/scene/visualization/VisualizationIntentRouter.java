@@ -139,6 +139,8 @@ final class VisualizationIntentRouter {
                         .filter(l -> l.key().equals(result.path("layer").textValue())).findFirst().orElse(null);
                 if (layer == null) throw new InvalidAnswer("Choose a layer in the current directory.");
                 Boolean rearrange = flag(result, "rearrange");
+                // arrange already runs the layout step. A redundant flag must not schedule it twice.
+                if ("arrange".equals(action) && "preview".equals(result.path("delivery").textValue())) rearrange = null;
                 Boolean review = flag(result, "review");
                 var scope = result.get("moveOnly");
                 List<String> moveOnly = null;

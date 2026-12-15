@@ -34,13 +34,27 @@ export async function commitLayoutStylePreview(
   const { emitter } = useEmitt()
   const layer = canvasItems(store.componentData, canvasId)
   const proposed = canvasItems(canvas.componentData, canvasId)
-  if (!layer || !proposed) return false
-  const moves = proposed.flatMap((item, index) =>
-    moved.includes(String(item.id)) ? [{ item, index }] : []
-  )
+  const original = canvasItems(preview.version.componentData, canvasId)
+  if (!layer || !proposed || !original) return false
+  const changedIds = new Set(moved)
+  const changes = (item: (typeof proposed)[number]) => changedIds.has(String(item.id))
+  const moves = proposed.flatMap((item, index) => (changes(item) ? [{ item, index }] : []))
+  const live = new Map(layer.map(item => [item.id, item]))
+  const fixed = layer.filter(item => !changes(item))
+  const reordered = proposed.some((item, index) => layer[index]?.id !== item.id)
   if (
     moves.length !== moved.length ||
-    moves.some(({ item, index }) => layer[index]?.id !== item.id)
+    original.length !== layer.length ||
+    original.some((item, index) => layer[index]?.id !== item.id) ||
+    layer.length !== live.size ||
+    proposed.length !== live.size ||
+    new Set(proposed.map(item => item.id)).size !== live.size ||
+    proposed.some(item => !live.has(item.id)) ||
+    (reordered &&
+      (layerGrid ||
+        proposed
+          .filter(item => !changes(item))
+          .some((item, index) => fixed[index]?.id !== item.id)))
   )
     return false
 
@@ -48,12 +62,24 @@ export async function commitLayoutStylePreview(
   if (history.snapshotIndex < 0) history.recordSnapshot('before-ai-layout-style')
   if (moves.length && layerGrid)
     rememberGridBeforeUndo(history.snapshotData[history.snapshotIndex], canvasId, layerGrid.items)
-  for (const { item, index } of moves) {
-    const component = cloneDeep(item)
-    if (cell) syncShapeItemStyle(component, cell.width, cell.height)
-    layer.splice(index, 1, component)
-    if (store.curComponent?.id === item.id)
-      store.setCurComponent({ component: layer[index], index })
+  const selected = store.curComponent?.id
+  if (reordered) {
+    // Screen layer order is part of the same preview and undo transaction.
+    layer.splice(
+      0,
+      layer.length,
+      ...proposed.map(item => (changes(item) ? cloneDeep(item) : live.get(item.id)!))
+    )
+  } else {
+    for (const { item, index } of moves) {
+      const component = cloneDeep(item)
+      if (cell) syncShapeItemStyle(component, cell.width, cell.height)
+      layer.splice(index, 1, component)
+    }
+  }
+  if (reordered || changedIds.has(String(selected))) {
+    const index = layer.findIndex(item => item.id === selected)
+    if (index >= 0) store.setCurComponent({ component: layer[index], index })
   }
   if (theme && 'palette' in theme) {
     if (canvasId === 'canvas-main') {

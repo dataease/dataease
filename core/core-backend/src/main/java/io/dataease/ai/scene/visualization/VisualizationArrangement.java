@@ -18,6 +18,7 @@ final class VisualizationArrangement {
     private final boolean dashboard;
     private final List<String> keys;
     private final Map<String, Slot> slots = new LinkedHashMap<>();
+    private final Map<String, Double> queryWidths = new HashMap<>();
     private final Map<String, Slot> byId = new HashMap<>();
 
     record Rect(double x, double y, double width, double height) {
@@ -90,6 +91,11 @@ final class VisualizationArrangement {
                     optional(item.chartType() == null ? component.type() : item.chartType(), 64), movable,
                     item.view() != null && Boolean.TRUE.equals(item.view().get("timeDimension")),
                     item.view() != null && Boolean.TRUE.equals(item.view().get("addedInBatch")), rect);
+            if (!dashboard && "VQuery".equals(slot.kind()) && item.view() != null
+                    && item.view().get("queryWidth") instanceof Number width
+                    && Double.isFinite(width.doubleValue()) && width.doubleValue() > 0) {
+                queryWidths.put(alias, width.doubleValue());
+            }
             slots.put(alias, slot);
             byId.put(id, slot);
         }
@@ -106,6 +112,7 @@ final class VisualizationArrangement {
         if (previous != null) {
             // The conversation manager supplies the complete, signed result of the pending turn.
             for (var change : previous.changes()) {
+                if ("reorder".equals(change.op())) continue;
                 var slot = byId.get(change.id());
                 var values = new ArrayList<>(slot.original().numbers());
                 for (int i = 0; i < keys.size(); i++) {
@@ -143,6 +150,7 @@ final class VisualizationArrangement {
             if (slot.kind() != null) row.put("kind", slot.kind());
             if (slot.type() != null) row.put("type", slot.type());
             row.put("movable", slot.movable());
+            if (!dashboard && NativeScreenLayers.decoration(slot.kind())) row.put("decoration", true);
             if (slot.timeDimension()) row.put("timeDimension", true);
             if (slot.addedInBatch()) row.put("addedInBatch", true);
             var values = effective.get(slot.alias()).numbers();
@@ -174,7 +182,7 @@ final class VisualizationArrangement {
     private Map<String, Rect> batchCandidate(Map<String, Rect> original) {
         if (!autoRowWidthsAllowed()) return null;
         var candidate = new NativeLayoutPreset(slots.values(), false, open.nativeEdit().width(), open.nativeEdit().height())
-                .batchCandidate(original);
+                .batchCandidate(original, queryWidths);
         if (candidate == null) return null;
         try {
             validate(candidate);
@@ -211,8 +219,12 @@ final class VisualizationArrangement {
                     && !summary.asText().isBlank() && summary.asText().length() <= 1000, "只能选择本轮提供的整页候选并给出摘要。");
             return plan(name, candidate, List.of(summary.asText().strip()));
         }
-        require(node.isObject() && only(node, Set.of("status", "placements", "constraints", "summary", "autoRowWidths")), "Return only status, placements, constraints, summary and the optional autoRowWidths flag.");
+        require(node.isObject() && only(node, Set.of("status", "placements", "constraints", "summary", "autoRowWidths", "overlayPairs")),
+                "只能返回 status、placements、constraints、summary，以及可选的 autoRowWidths 或 overlayPairs。");
+        var layers = NativeScreenLayers.read(node, !dashboard && "propose".equals(node.path("status").asText()),
+                id -> slots.containsKey(id) ? id : null);
         boolean flow = node.has("autoRowWidths");
+        require(!layers.explicit() || !flow, "指定叠放时请给出实际矩形，不使用自动均分。");
         require(!flow || autoRowWidthsAllowed() && node.path("autoRowWidths").isBoolean() && node.path("autoRowWidths").booleanValue(),
                 "Only return autoRowWidths=true for an unrestricted automatic screen batch.");
         var placements = node.path("placements");
@@ -258,21 +270,26 @@ final class VisualizationArrangement {
                     "A requested preserved component cannot also be moved: " + c.id());
         }
         boolean adjusted = !beforeConstraints.equals(effective);
-        require(unchanged || adjusted || !changedIds.isEmpty() || !constraints.isEmpty(),
+        require(unchanged || adjusted || !changedIds.isEmpty() || !constraints.isEmpty() || layers.explicit(),
                 "Propose must change geometry or express a checkable constraint.");
         try {
-            validate(effective);
+            validate(effective, previous == null ? null : originalProposal, layers);
         } catch (InvalidAnswer invalidGeometry) {
+            if (layers.explicit()) throw invalidGeometry;
             // For a delegated unrestricted reflow only, use the same verified alternative shown to this model.
             var fallback = batchCandidate(originalProposal);
             if (fallback == null) throw invalidGeometry;
             return plan(name, fallback, List.of());
         }
         // The model may describe its approximate coordinates; the preview shows the verified final rectangles.
-        return plan(name, effective, adjusted ? List.of() : List.of(summary.asText().strip()));
+        return plan(name, effective, adjusted ? List.of() : List.of(summary.asText().strip()), layers, previous);
     }
 
     private Plan plan(String name, Map<String, Rect> effective, List<String> advice) {
+        return plan(name, effective, advice, new NativeScreenLayers(), null);
+    }
+
+    private Plan plan(String name, Map<String, Rect> effective, List<String> advice, NativeScreenLayers layers, Plan previous) {
         var changes = new ArrayList<NativeChange>();
         for (var slot : slots.values()) {
             var values = new LinkedHashMap<String, Object>();
@@ -282,6 +299,19 @@ final class VisualizationArrangement {
                 if (!original.get(i).equals(next.get(i))) values.put(path(keys.get(i)), number(next.get(i)));
             }
             if (!values.isEmpty()) changes.add(new NativeChange("set", "componentData", slot.id(), values, null, null));
+        }
+        if (!dashboard) {
+            var order = new ArrayList<>(slots.keySet());
+            if (previous != null) for (var change : previous.changes()) {
+                if (!"reorder".equals(change.op())) continue;
+                var item = byId.get(change.id());
+                var anchor = byId.get(change.relativeTo());
+                if (!item.movable() || layers.allows(item.alias(), anchor.alias())) continue;
+                order.remove(item.alias());
+                order.add(order.indexOf(anchor.alias()) + ("after".equals(change.place()) ? 1 : 0), item.alias());
+                changes.add(change);
+            }
+            layers.order(order, effective, alias -> slots.get(alias).movable(), alias -> slots.get(alias).id(), changes);
         }
         return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(), advice,
                 null, null, List.copyOf(changes), null);
@@ -364,6 +394,10 @@ final class VisualizationArrangement {
     }
 
     private void validate(Map<String, Rect> rects) {
+        validate(rects, null, new NativeScreenLayers());
+    }
+
+    private void validate(Map<String, Rect> rects, Map<String, Rect> pending, NativeScreenLayers layers) {
         if (dashboard) {
             try {
                 DashboardGridLayout.resolve(grid(rects), "keep", List.of());
@@ -382,10 +416,12 @@ final class VisualizationArrangement {
                         "The rectangle for " + slot.alias() + " exceeds the screen bounds.");
             }
             for (var other : checked) {
-                boolean addedDataContent = (slot.addedInBatch() || other.addedInBatch())
-                        && isDataContent(slot) && isDataContent(other);
-                require(!r.overlaps(rects.get(other.alias())) || !addedDataContent && slot.original().overlaps(other.original()),
-                        "New screen overlap between " + slot.alias() + " and " + other.alias() + ". Preserve layered items and separate these rectangles.");
+                if (NativeScreenLayers.decoration(slot.kind()) || NativeScreenLayers.decoration(other.kind())
+                        || layers.allows(slot.alias(), other.alias())) continue;
+                var before = pending == null ? (slot.addedInBatch() ? null : slot.original()) : pending.get(slot.alias());
+                var otherBefore = pending == null ? (other.addedInBatch() ? null : other.original()) : pending.get(other.alias());
+                require(NativeScreenLayers.safe(before, otherBefore, r, rects.get(other.alias())),
+                        "大屏组件 " + slot.alias() + " 与 " + other.alias() + " 会产生新的内容遮挡。请分开摆放，只有作者明确要求叠放时才列入 overlayPairs。");
             }
             checked.add(slot);
         }
@@ -395,10 +431,6 @@ final class VisualizationArrangement {
         var route = open.route();
         return !dashboard && route != null && route.placementIntent() == null && route.moveOnly() == null
                 && slots.values().stream().anyMatch(Slot::addedInBatch);
-    }
-
-    private static boolean isDataContent(Slot slot) {
-        return "UserView".equals(slot.kind()) || "VQuery".equals(slot.kind());
     }
 
     private static boolean only(JsonNode object, Set<String> allowed) {

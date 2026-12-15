@@ -261,6 +261,7 @@ interface Turn {
   input: string
   automatic?: boolean
   route?: AuthoringRoute
+  needsScreenLayout?: boolean
   action: EditorAction
   scope: string
   ctx: VisualizationContext
@@ -1330,11 +1331,21 @@ async function prepareProposal(
     canvasId: turn.canvasId,
     dashboardGrid: structuralGrid,
     nativeEdit: editContext,
+    deferScreenLayout:
+      turn.route && !ctx.chartChoice
+        ? () => {
+            turn.needsScreenLayout = true
+          }
+        : undefined,
     nativeFields,
     refinedQueryId,
     insertions: turn.insertions,
     gridCell: turn.gridCell
   })
+  if (turn.needsScreenLayout && turn.route) {
+    // Keep the signed content request intact. Show only a validated full-page proposal.
+    turn.route = { ...turn.route, rearrange: true, delivery: 'preview' }
+  }
   if (turn.route?.specialist === 'rebind') {
     preserveReboundConfiguration(turn.version, change, plan.changes || [])
   }
@@ -2165,6 +2176,7 @@ async function arrangeBatch(turn: Turn, isCurrent: () => boolean) {
     turn.route?.moveOnly
   )
   if (!layout) {
+    if (turn.needsScreenLayout) throw Error(t('invalid_layout'))
     turn.batchLayoutSummary = t('editor.arrange_empty')
     return
   }
@@ -2349,9 +2361,11 @@ async function apply(turn: Turn, copy = false) {
     history.snapshotCatchToStore()
     if (history.snapshotIndex < 0) history.recordSnapshot('before-ai-authoring')
     const removed = next.removedIds ?? removedIds(turn.plan)
+    const addedId = insertedComponents(turn)[0]?.id
     if (
       turn.previewGrid &&
       (removed.length ||
+        addedId ||
         canvasItems(next.componentData, turn.canvasId)?.some(p => {
           const old = turn.previewGrid!.items.find(i => i.id === String(p.id))
           if (!old) return false
@@ -2370,7 +2384,6 @@ async function apply(turn: Turn, copy = false) {
       rememberGridBeforeUndo(history.snapshotData[history.snapshotIndex], id, layer)
     }
     const wasSelected = selection.value
-    const addedId = insertedComponents(turn)[0]?.id
     const selectionScope =
       addedId || turn.action === 'add'
         ? turn.canvasId

@@ -26,19 +26,6 @@ import static io.dataease.visualization.manage.AuthoringCanvasBinder.invalid;
 final class NativeAuthoringChart {
     private NativeAuthoringChart() { }
 
-    record Theme(String background, String surface, String text, List<String> colors) {
-        static Theme of(String key) {
-            return switch (Objects.toString(key, "keep")) {
-                case "business" -> new Theme("#f5f6f7", "#ffffff", "#1f2329",
-                        List.of("#3370ff", "#36aa9c", "#e99842", "#855bc8", "#df6680"));
-                case "teal" -> new Theme("#eaf5f5", "#faffff", "#133c44",
-                        List.of("#16818a", "#397ec2", "#1b9f84", "#916ab5", "#cb8350"));
-                case "keep" -> null;
-                default -> throw invalid();
-            };
-        }
-    }
-
     static String render(String type) {
         return "indicator".equals(type) ? "custom" : "antv";
     }
@@ -159,6 +146,7 @@ final class NativeAuthoringChart {
                     .setUnitLanguage(Set.of("K", "M", "B").contains(prefix) ? "en" : "ch")
                     .setExplicitUnitLanguage(true);
         }
+        if (Set.of("count", "count_distinct").contains(metric.aggregation())) f.setDecimalCount(0);
         return f.setType("value").setSuffix(unit);
     }
 
@@ -228,29 +216,25 @@ final class NativeAuthoringChart {
         return item;
     }
 
-    static void style(ObjectMapper mapper, ChartViewDTO view, ObjectNode visual, Theme theme, Integer font) {
-        var basic = visual.withObject("/customAttr/basicStyle");
-        if (font != null) check(font >= 10 && font <= 72);
-        if (theme != null && basic.path("seriesColor").isEmpty()
-                && "default".equals(basic.path("colorScheme").asText("default"))
-                && !visual.at("/senior/threshold/enable").asBoolean()) {
-            basic.set("colors", mapper.valueToTree(theme.colors()));
-        }
-        font(visual, "/customStyle/text", "fontSize", 16, "color", theme, font);
-        font(visual, "/customStyle/legend", "fontSize", 12, "color", theme, font);
-        for (var a : List.of("xAxis", "yAxis", "yAxisExt")) {
-            font(visual, "/customStyle/" + a, "fontSize", 12, "color", theme, font);
-            font(visual, "/customStyle/" + a + "/axisLabel", "fontSize", 12, "color", theme, font);
-        }
-        font(visual, "/customAttr/label", "fontSize", 12, "color", theme, font);
-        if ("indicator".equals(view.getType())) {
-            font(visual, "/customAttr/indicator", "fontSize", 20, null, theme, font);
-            font(visual, "/customAttr/indicatorName", "fontSize", 18, "color", theme, font);
-        }
-        if ("table-normal".equals(view.getType())) {
-            font(visual, "/customAttr/tableCell", "tableItemFontSize", 12, "tableFontColor", theme, font);
-            for (var key : List.of("tableTitleFontSize", "tableTitleCornerFontSize", "tableTitleColFontSize"))
-                font(visual, "/customAttr/tableHeader", key, 12, null, theme, font);
+    static void style(ObjectMapper mapper, ChartViewDTO view, ObjectNode visual, Integer font) {
+        if (font != null) {
+            check(font >= 10 && font <= 72);
+            var style = visual.withObject("/customStyle");
+            for (var section : List.of("text", "legend", "xAxis", "yAxis", "yAxisExt")) {
+                var part = style.withObject("/" + section);
+                part.put("fontSize", font);
+                if (part.get("axisLabel") instanceof ObjectNode label) label.put("fontSize", font);
+            }
+            visual.withObject("/customAttr/label").put("fontSize", font);
+            if ("indicator".equals(view.getType())) {
+                visual.withObject("/customAttr/indicator").put("fontSize", font);
+                visual.withObject("/customAttr/indicatorName").put("fontSize", font);
+            }
+            if ("table-normal".equals(view.getType())) {
+                visual.withObject("/customAttr/tableCell").put("tableItemFontSize", font);
+                for (var key : List.of("tableTitleFontSize", "tableTitleCornerFontSize", "tableTitleColFontSize"))
+                    visual.withObject("/customAttr/tableHeader").put(key, font);
+            }
         }
         var metrics = Stream.concat(view.getYAxis().stream(), view.getYAxisExt().stream()).toList();
         if (metrics.stream().noneMatch(f -> !"auto".equals(f.getFormatterCfg().getType()))) return;
@@ -265,11 +249,5 @@ final class NativeAuthoringChart {
             tips.addObject().put("id", metric.getId().toString()).put("show", true)
                     .set("formatterCfg", mapper.valueToTree(metric.getFormatterCfg()));
         }
-    }
-
-    private static void font(ObjectNode visual, String path, String key, int size, String colorKey, Theme theme, Integer font) {
-        if (!(visual.at(path) instanceof ObjectNode node)) return;
-        if (font != null || theme != null) node.put(key, font != null ? font : size);
-        if (theme != null && colorKey != null) node.put(colorKey, theme.text());
     }
 }

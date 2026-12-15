@@ -34,6 +34,7 @@ record NativeMetricDisplay(String id, String fieldName, String fieldId, String s
         format.verifyScale(suffix, divisor);
         var values = new LinkedHashMap<String, Object>();
         addGroup(values, cells, FIELD, format);
+        updateTitleUnit(values, cells, format);
         if (!Boolean.FALSE.equals(cells.get(AXIS + "show")) && !Boolean.FALSE.equals(cells.get(AXIS + "axisLabel/show")))
             addGroup(values, cells, AXIS + "axisLabelFormatter/", format);
         if (Boolean.TRUE.equals(cells.get(TOOLTIP + "show")))
@@ -44,6 +45,18 @@ record NativeMetricDisplay(String id, String fieldName, String fieldId, String s
                     Boolean.TRUE.equals(cells.get(LABEL + "show")) && chart.axes().getOrDefault("/extLabel", List.of()).isEmpty(),
                     fieldId, format);
         return new NativeChange("set", "canvasViewInfo", id, values, null, null);
+    }
+
+    // A final unit annotation is part of the rendered chart title. Leave free-form wording intact.
+    private void updateTitleUnit(Map<String, Object> values, Map<String, Object> cells, NativeNumberFormat format) {
+        if (!(cells.get("/title") instanceof String title)) return;
+        String previous = NativeNumberFormat.displayUnit(divisor, cells.get(FIELD + "unitLanguage"), suffix);
+        String next = format.displayUnit();
+        if (previous.isBlank() || next.isBlank() || previous.equals(next)) return;
+        if (!title.endsWith("（" + previous + "）") && !title.endsWith("(" + previous + ")")) return;
+        int start = title.length() - previous.length() - 1;
+        String renamed = title.substring(0, start) + next + title.charAt(title.length() - 1);
+        if (renamed.length() <= 100) values.put("/title", renamed);
     }
 
     private static void addSeries(Map<String, Object> values, Map<String, Object> cells, NativeItem item, String prefix,

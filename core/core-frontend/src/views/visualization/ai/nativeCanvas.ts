@@ -39,12 +39,19 @@ import {
   insertionDatasetFields,
   type NativeInsertionSources
 } from './nativeInsertions'
+import { creationAppearance } from './creationAppearance'
 import { creationLayout } from './creationLayout'
 import { removeNativeComponents } from './nativeRemoval'
 import { dashboardRemovalRows } from './dashboardRemovalLayout'
+import {
+  dashboardLayerItems,
+  validDashboardGrid,
+  validDashboardRect
+} from './dashboardGridValidation'
 import { includeNewQueryTargets, replaceQueryConditions } from './authoringQueryEdits'
 import type { NativeJumpState } from './nativeJumps'
 import type { NativeTrackInfo } from './nativeLinkages'
+import { isScreenDecoration } from './screenLayers'
 import { applyNativeFields, nativeEditable, type NativeFieldSources } from './nativeEdit'
 
 const fail = (key: string, title?: string): never => {
@@ -141,7 +148,8 @@ function buildChart(
   })
   Object.assign(component, { id, name: spec.title, label: spec.title, state: 'ready' })
   Object.assign(component.commonBackground, cloneDeep(style.component.chartCommonStyle))
-  const view = createUserView(component)
+  // Some native chart factories share preset palette arrays. Theme adaptation mutates its input.
+  const view = cloneDeep(createUserView(component))
   adaptCurTheme(view.customStyle, view.customAttr, style)
   adaptTitleFontFamily(style.fontFamily, view)
   const dims = spec.dimensions.map(d => axisFor(fieldFor(dataset, d.fieldId), d.dateStyle))
@@ -469,24 +477,14 @@ export function materializePage(
       (target === 'dataV' ? DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK : DEFAULT_CANVAS_STYLE_DATA_LIGHT)
   )
   canvasStyleData.dvType = target
-  const theme = themeColors[plan.theme as keyof typeof themeColors]
-  if (theme) {
-    // Both authoring palettes use a light surface, including on a native screen.
-    const light = DEFAULT_CANVAS_STYLE_DATA_LIGHT
-    canvasStyleData.backgroundColor = theme.bg
-    canvasStyleData.themeId = light.themeId
-    canvasStyleData.color = theme.text
-    canvasStyleData.dashboard.themeColor = light.dashboard.themeColor
-    canvasStyleData.component = cloneDeep(light.component)
-    canvasStyleData.component.chartCommonStyle.backgroundColor = theme.surface
-    Object.assign(canvasStyleData.component.filterStyle, {
-      color: theme.text,
-      labelColor: theme.text,
-      titleColor: theme.text,
-      text: theme.text,
-      bgColor: theme.surface
-    })
-  }
+  const appearance = creationAppearance(target, plan.theme)
+  const base = appearance.dark
+    ? DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK
+    : DEFAULT_CANVAS_STYLE_DATA_LIGHT
+  canvasStyleData.themeId = base.themeId
+  canvasStyleData.dashboard.themeColor = base.dashboard.themeColor
+  canvasStyleData.component = cloneDeep(base.component)
+  appearance.canvas(canvasStyleData)
   const componentData: NativeComponent[] = []
   const canvasViewInfo: Record<string, ChartObj> = {}
   const componentIds: Record<string, string> = Object.create(null)
@@ -499,18 +497,18 @@ export function materializePage(
     const dataset =
       catalog.find(ds => ds.id === spec.datasetId) ?? fail('invalid_chart', spec.title)
     const { component, view } = buildChart(spec, dataset, id(spec.key), canvasStyleData)
-    styleChart(view, component, plan.theme, plan.fontSize)
+    appearance.chart(view, spec)
+    if (plan.fontSize) styleChart(view, component, 'keep', plan.fontSize)
     componentData.push(component)
     canvasViewInfo[component.id] = view
   }
   if (plan.queries.length) {
     const c = newQueryComponent(canvasStyleData, id('__query_container'), 'canvas-main')
-    if (theme) c.commonBackground.backgroundColor = theme.surface
+    Object.assign(c.commonBackground, cloneDeep(canvasStyleData.component.chartCommonStyle))
     plan.queries.forEach(q => id(q.key))
     c.propValue = plan.queries.map(q => buildCondition(q, plan, catalog, componentIds))
     const view = createQueryView(c, canvasStyleData.component.filterStyle, c.name)
-    view.customStyle.component.btnList = ['sure', 'reset']
-    if (theme) view.customStyle.component.btnColor = theme.colors[0]
+    appearance.query(view.customStyle.component)
     componentData.unshift(c)
     canvasViewInfo[c.id] = view as unknown as ChartObj
   }
@@ -523,6 +521,15 @@ export function materializePage(
   )
   if (!positions) fail('layout_limit')
   const byId = new Map(componentData.map(c => [c.id, c]))
+  for (const spec of plan.charts) {
+    const layer = spec.slot?.overlay
+    if (!layer) continue
+    appearance.inset(
+      byId.get(componentIds[spec.key])!.commonBackground,
+      byId.get(componentIds[layer.host])!.commonBackground,
+      layer.corner
+    )
+  }
   const ordered = positions.map(({ key, left, top, width, height, ...grid }) => {
     const c = byId.get(componentIds[key])!
     Object.assign(c.style, { left, top, width, height })
@@ -644,8 +651,7 @@ function mergeAxis(previous: Axis[] = [], next: Axis[] = [], dates: Set<string>)
   })
 }
 
-export const dashboardLayerItems = (items: NativeComponent[], canvasId: string) =>
-  canvasId === 'canvas-main' ? items.filter(c => !c.dashboardHidden) : items
+export { dashboardLayerItems }
 
 function canStyleChart(c: NativeComponent, views: NativeCanvasSnapshot['canvasViewInfo']) {
   return (
@@ -671,7 +677,7 @@ export function describeDashboardGrid(
       y: c.y,
       sizeX: c.sizeX,
       sizeY: c.sizeY,
-      movable: native ? nativeEditable(c) : canStyleChart(c, views),
+      movable: c.category !== 'hidden' && (native ? nativeEditable(c) : canStyleChart(c, views)),
       indicator: (views[c.id]?.type || c.innerType) === 'indicator'
     }))
   }
@@ -682,14 +688,8 @@ const sameGridPosition = (a: DashboardPlacement, b: DashboardPlacement) =>
 
 const gridKeys = ['x', 'y', 'sizeX', 'sizeY'] as const
 function checkedGridRect(p: DashboardRectangle, columns: number): Rect {
-  const rect = { x: p.x, y: p.y, w: p.sizeX, h: p.sizeY }
-  if (
-    !Object.values(rect).every(value => Number.isSafeInteger(value) && value >= 1) ||
-    p.x + p.sizeX - 1 > columns ||
-    !Number.isSafeInteger(p.y + p.sizeY)
-  )
-    return fail('invalid_layout')
-  return rect
+  if (!validDashboardRect(p, columns)) return fail('invalid_layout')
+  return { x: p.x, y: p.y, w: p.sizeX, h: p.sizeY }
 }
 
 function applyDashboardPlacements(
@@ -698,25 +698,26 @@ function applyDashboardPlacements(
   placements: DashboardPlacement[] | undefined,
   cell: { width: number; height: number }
 ) {
-  if (!placements || placements.length !== items.length || placements.length !== grid.items.length)
+  if (
+    !placements ||
+    placements.length !== items.length ||
+    placements.length !== grid.items.length ||
+    !validDashboardGrid(placements, grid.columns)
+  )
     return fail('invalid_layout')
   const original = new Map(grid.items.map(item => [item.id, item]))
   const elements = new Map(items.map(item => [String(item.id), item]))
-  const occupied: Rect[] = []
   let moved = false
   for (const p of placements) {
     const before = original.get(p.id)
     const component = elements.get(p.id)
     if (!before || !component) return fail('invalid_layout')
-    const rect = checkedGridRect(p, grid.columns)
-    if (occupied.some(other => overlaps(rect, other))) return fail('invalid_layout')
     if (!sameGridPosition(before, p)) {
       if (!before.movable) return fail('invalid_layout')
       moved = true
       Object.assign(component, { x: p.x, y: p.y, sizeX: p.sizeX, sizeY: p.sizeY })
       syncShapeItemStyle(component, cell.width, cell.height)
     }
-    occupied.push(rect)
     original.delete(p.id)
   }
   return moved
@@ -743,6 +744,7 @@ function freePosition(
   }
 }
 interface InsertionLayout {
+  deferScreenLayout?: () => void
   placed: Set<string>
   pinned: Set<string>
   reserved: Rect[]
@@ -843,34 +845,39 @@ function positionAddedComponent(
   const h = Math.min(component.style.height, bounds.height)
   if (![w, h].every(v => Number.isFinite(v) && v > 0)) return fail('invalid_layout')
   const center = { x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, w, h }
-  const used = layer
-    .filter(c => c.isShow !== false && c.category !== 'hidden')
-    .map(c => rectOf(c, 'dataV'))
-  // A full-screen background can occupy all space. In this case keep the native centered top layer.
+  const content = isScreenDecoration(component.component)
+    ? []
+    : layer.filter(
+        c => c.isShow !== false && c.category !== 'hidden' && !isScreenDecoration(c.component)
+      )
+  const used = content.map(c => rectOf(c, 'dataV'))
+  // A provisional collision may only be passed to the layout specialist, never to the editor.
+  const defer = (at: Rect) => {
+    if (!intent.deferScreenLayout) return fail('invalid_layout')
+    intent.deferScreenLayout()
+    return at
+  }
   if (top) {
-    const reserved = layer.filter(c => top.placed.has(String(c.id))).map(c => rectOf(c, 'dataV'))
-    const y = freePosition(reserved, w, h, 0, bounds.width, bounds.height)?.y
-    if (y === undefined) return fail('invalid_layout')
+    const reserved = content.filter(c => top.placed.has(String(c.id))).map(c => rectOf(c, 'dataV'))
+    const y = freePosition(reserved, w, h, 0, bounds.width, bounds.height)?.y ?? 0
     const xs = [
       ...new Set([center.x, 0, bounds.width - w, ...used.flatMap(r => [r.x + r.w, r.x - w])])
     ]
       .filter(x => x >= 0 && x + w <= bounds.width)
       .sort((a, b) => Math.abs(a - center.x) - Math.abs(b - center.x))
-    // Large screens intentionally permit overlap (for example with a full-canvas background).
     const x =
-      xs.find(x => !used.some(r => overlaps(r, { x, y, w, h }))) ??
-      xs.find(x => !reserved.some(r => overlaps(r, { x, y, w, h })))
-    if (x === undefined) return fail('invalid_layout')
+      xs.find(x => !used.some(r => overlaps(r, { x, y, w, h }))) ?? defer({ ...center, y }).x
     Object.assign(component.style, { left: x, top: y, width: w, height: h })
     return
   }
   const at = used.some(r => overlaps(r, center))
-    ? freePosition(used, w, h, 0, bounds.width, bounds.height) || center
+    ? freePosition(used, w, h, 0, bounds.width, bounds.height) || defer(center)
     : center
   Object.assign(component.style, { left: at.x, top: at.y, width: w, height: h })
 }
 
 export interface EditorChangeTarget {
+  deferScreenLayout?: () => void
   action: 'add' | 'modify' | 'layout'
   selectedId?: string
   chartEditTarget?: string
@@ -1110,8 +1117,13 @@ export function prepareEditorChange(
           sources &&
           copyNativeInsertions(values, sources, result, canvasId, insertionGrid?.columns || 72)
         const layout: InsertionLayout = {
+          deferScreenLayout: options.deferScreenLayout,
           placed: new Set(),
-          pinned: new Set(requestedPositions),
+          pinned: new Set([
+            ...requestedPositions,
+            ...(options.dashboardGrid?.items.filter(item => !item.movable).map(item => item.id) ||
+              [])
+          ]),
           reserved: [],
           removed: removal.removed,
           affected
@@ -1241,6 +1253,7 @@ export function prepareEditorChange(
             affected.add(id)
           }
         }
+        if (!validDashboardGrid(layer, insertionGrid.columns)) return fail('invalid_layout')
         rememberVerifiedGrid(rootStyle, canvasId, layer)
       }
       result.affectedIds = [...affected]
@@ -1318,7 +1331,17 @@ export function prepareEditorChange(
   if (!old) {
     styleChart(view, component, plan.theme, plan.fontSize)
     component.canvasId = canvasId
-    placeHere([component], items, 'keep')
+    const fixed = target === 'dashboard' ? dashboardLayerItems(items, canvasId) : items
+    placeHere([component], fixed, 'keep')
+    if (target === 'dashboard') {
+      const layer = [...fixed, component]
+      const columns =
+        options.dashboardGrid?.columns ?? 18 * (Number(rootStyle.dashboard?.matrixBase) || 4)
+      if (!validDashboardGrid(layer, columns)) return fail('invalid_layout')
+      if (options.gridCell)
+        syncShapeItemStyle(component, options.gridCell.width, options.gridCell.height)
+      rememberVerifiedGrid(rootStyle, canvasId, layer)
+    }
     items.push(component)
     result.canvasViewInfo[id] = view
     result.refresh = 'calcData'

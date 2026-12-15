@@ -23,6 +23,21 @@ export function describeBatchArrangement(
   const items = type === 'dashboard' ? dashboardLayerItems(layer, canvasId) : layer
   const originals = new Map(before.map(item => [String(item.id), item]))
   const added = new Set(items.map(item => String(item.id)).filter(id => !originals.has(id)))
+  const queryWidths = new Map<string, number>()
+  if (type === 'dataV') {
+    for (const item of items) {
+      if (item.component !== 'VQuery' || !Array.isArray(item.propValue)) continue
+      // Reserve both action buttons plus space for the visible labels and native controls.
+      const needed = item.propValue.reduce(
+        (width: number, field: { visible?: boolean; queryConditionWidth?: number }) =>
+          field.visible === false
+            ? width
+            : width + Math.max(227, Number(field.queryConditionWidth) || 0) + 112,
+        208
+      )
+      queryWidths.set(String(item.id), needed)
+    }
+  }
   const layout = describeArrangement(items, draft, type, canvasId, columns)
   if (moveOnly) {
     const allowed = new Set([...moveOnly, ...added])
@@ -46,9 +61,14 @@ export function describeBatchArrangement(
     ...layout,
     nativeEdit: {
       ...layout.nativeEdit,
-      items: layout.nativeEdit.items.map(item =>
-        added.has(item.id) ? { ...item, view: { ...item.view, addedInBatch: true } } : item
-      )
+      items: layout.nativeEdit.items.map(item => ({
+        ...item,
+        view: {
+          ...item.view,
+          ...(added.has(item.id) && { addedInBatch: true }),
+          ...(queryWidths.has(item.id) && { queryWidth: queryWidths.get(item.id) })
+        }
+      }))
     }
   }
 }

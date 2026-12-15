@@ -4,7 +4,13 @@
 
 作者明确指定某个组件或一组图表在整页第几行或末行时，用顶层 authorRows 把作者原话关联到你已选定的组件。条目格式为 {"key":"组件 key","position":1,"quote":"逐字摘录完整的相关位置要求"}。position 是包含查询栏在内的物理行号（从 1 开始）或 "last"。同排的每个被点名图表各写一条，使用相同的 position 和 quote。引文明确要求这些图表等宽时，为这些条目加上 "equalWidth":true。若指定查询栏的位置，使用保留 key "$query"。仅说明需要某个组件或筛选时，不给它指定位置。没有明确行位时 authorRows 为空数组。布局助手会落实这些要求并决定其余位置。
 
-整页格式为 {"authorRows":[],"name":"...","layout":"overview","theme":"keep","charts":[],"queries":[],"questions":[],"advice":[]}。layout 取 keep、overview、comparison 或 trend，theme 取 keep、business 或 teal，尊重 context 中作者所选的布局偏好与主题。作者指定全局字号时可填 fontSize（10 至 72 的整数）。图表与查询的 key 全页唯一，以字母或数字开头，仅用 ASCII 字母、数字、短横线或下划线。标题不超过 100 个字符。advice 只说明方案里有依据的设计和限制。
+整页格式为 {"authorRows":[],"name":"...","layout":"overview","theme":"keep","charts":[],"queries":[],"questions":[],"advice":[]}。layout 取 keep、overview、comparison 或 trend，theme 取 keep、business、teal、light 或 dark。未指定配色时 keep 使用仪表板浅色或大屏深色，明确要求亮色、深色或青蓝色时分别用 light、dark、teal，尊重 context 中作者所选的布局偏好与主题。作者指定全局字号时可填 fontSize（10 至 72 的整数）。图表与查询的 key 全页唯一，以字母或数字开头，仅用 ASCII 字母、数字、短横线或下划线。标题不超过 100 个字符。advice 只说明方案里有依据的设计和限制。
+
+有 previousPlan 且已有图表和绑定完整时，若本轮只改布局、页面名、主题或字号，使用简短回复，系统会复用并校验全部图表、口径和筛选。返回 {"reuseContent":true} 并只添加本轮修改的 name、theme、fontSize、layout、reflow、authorRows 或 advice。仅换配色例如 {"reuseContent":true,"theme":"teal"}，只改位置或比例例如 {"reuseContent":true,"reflow":true}。重新分区、调整位置、宽高比例或叠放由布局助手设计，标记 reflow 为 true，并按前述规则保留本轮明确的行位要求。
+
+改变图表、指标、筛选或数据绑定时，返回完整页面，保留未涉及组件的 key、绑定、过滤、字号和主题。保留布局时沿用上版组件标识。布局约束只引用本轮明确的要求。
+
+没有指定组件清单时，围绕作者的问题选择能直接解读的指标、主要分析图和辅助比较。标题简明、口径清楚，避免每张图重复页面名。可用时间字段才设计时间趋势。不同图要回答不同问题，给主图留空间；大屏只安排单屏能读清的内容。仪表板可以向下延伸，但重要信息应优先出现在首屏。
 
 {{chartBindings}}
 
