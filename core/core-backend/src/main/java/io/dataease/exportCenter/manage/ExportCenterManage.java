@@ -7,6 +7,7 @@ import com.auth0.jwt.interfaces.Verification;
 import io.dataease.api.chart.request.ChartExcelRequest;
 import io.dataease.api.dataset.dto.DataSetExportRequest;
 import io.dataease.api.export.BaseExportApi;
+import io.dataease.api.spreadsheet.SpreadsheetExportService;
 import io.dataease.api.spreadsheet.dto.SpreadsheetExportRequest;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.auth0.jwt.interfaces.DecodedJWT;
@@ -100,6 +101,8 @@ public class ExportCenterManage implements BaseExportApi {
     private boolean isRecoveringOrphanExportTasks = false;
     @Autowired(required = false)
     private DataFillingApi dataFillingApi = null;
+    @Autowired(required = false)
+    private SpreadsheetExportService spreadsheetExportService;
 
     private DataFillingApi getDataFillingApi() {
         return dataFillingApi;
@@ -197,9 +200,9 @@ public class ExportCenterManage implements BaseExportApi {
         pager.getContent().forEach(exportTask -> {
             if (status.equalsIgnoreCase("ALL") || status.equalsIgnoreCase(exportTask.getExportStatus())) {
                 setExportFromAbsName(exportTask);
-            }
-            if (status.equalsIgnoreCase("ALL") || status.equalsIgnoreCase(exportTask.getExportStatus())) {
-                proxy().setOrg(exportTask);
+                if (exportTask.getExportFrom() != null) {
+                    proxy().setOrg(exportTask);
+                }
             }
         });
         return new PageResult<>(pager.getContent(), pager.getTotalElements(), pageable);
@@ -257,6 +260,16 @@ public class ExportCenterManage implements BaseExportApi {
             Collections.reverse(fullName);
             List<String> finalFullName = fullName;
             exportTaskDTO.setExportFromName(String.join("/", finalFullName));
+        }
+        if (SpreadsheetTaskParameters.TYPE.equalsIgnoreCase(exportTaskDTO.getExportFromType())) {
+            if (!LicenseUtil.licenseValid() || spreadsheetExportService == null) {
+                return;
+            }
+            // 仅完整路径覆盖任务保存的原名，资源删除或失去读取权限时仍能识别历史记录。
+            List<String> fullName = spreadsheetExportService.getExportPathNames(exportTaskDTO.getExportFrom());
+            if (!fullName.isEmpty()) {
+                exportTaskDTO.setExportFromName(String.join("/", fullName.reversed()));
+            }
         }
         if (exportTaskDTO.getExportFromType().equalsIgnoreCase("log")) {
             exportTaskDTO.setExportFromName("操作日志");
