@@ -158,7 +158,7 @@ public class AiTaskManage implements AiToolConversationFeature {
                 return null;
             }
             if (!fingerprint.equals(task.getInputHash())) return null;
-            return businessResult(scene, resourceId, task, AiAccess.binding(owner), false);
+            return businessResult(scene, resourceId, task, owner, false);
         });
     }
 
@@ -212,25 +212,24 @@ public class AiTaskManage implements AiToolConversationFeature {
                                           AiAccess.Identity owner, boolean includeLatest) {
         return authorized(owner, () -> {
             scene.authorizeResource(resourceId);
-            String binding = AiAccess.binding(owner);
             if (taskId != null) {
                 try {
-                    return businessResult(scene, resourceId, em.find(CoreAiTask.class, Long.valueOf(taskId)), binding, false);
+                    return businessResult(scene, resourceId, em.find(CoreAiTask.class, Long.valueOf(taskId)), owner, false);
                 } catch (NumberFormatException invalid) { return null; }
             }
             var claim = em.find(CoreAiTaskResource.class, resourceKey(scene.resourceClaim(resourceId)));
             if (claim != null) {
                 var task = em.find(CoreAiTask.class, claim.getTaskId());
                 if (task != null && Objects.equals(task.getCurrentAttemptId(), claim.getAttemptId())) {
-                    var active = businessResult(scene, resourceId, task, binding, true);
+                    var active = businessResult(scene, resourceId, task, owner, true);
                     if (active != null) return active;
                 }
             }
-            return includeLatest ? latestResult(scene, resourceId, binding) : null;
+            return includeLatest ? latestResult(scene, resourceId, owner) : null;
         });
     }
 
-    private BusinessStatus latestResult(AiBusinessTaskScene scene, String resourceId, String binding) {
+    private BusinessStatus latestResult(AiBusinessTaskScene scene, String resourceId, AiAccess.Identity owner) {
         // Scene and source live in the original task payload. Page past unrelated tasks
         // without relying on database-specific JSON functions or notification delivery.
         long now = System.currentTimeMillis();
@@ -240,12 +239,12 @@ public class AiTaskManage implements AiToolConversationFeature {
                 and a.finishedAt is not null and a.deliveryPurgedAt is null
                 and (a.deliveryExpiresAt>:now or (a.deliveryExpiresAt is null and a.finishedAt>:legacy))
                 order by a.finishedAt desc, a.id desc
-                """, CoreAiTask.class).setParameter("owner", binding).setParameter("now", now)
+                """, CoreAiTask.class).setParameter("owner", AiAccess.binding(owner)).setParameter("now", now)
                 .setParameter("legacy", now - DELIVERY_MILLIS).setMaxResults(25);
         for (int offset = 0; ; offset += 25) {
             var tasks = query.setFirstResult(offset).getResultList();
             for (var task : tasks) {
-                var result = businessResult(scene, resourceId, task, binding, false);
+                var result = businessResult(scene, resourceId, task, owner, false);
                 if (result != null) return result;
             }
             if (tasks.size() < 25) return null;
@@ -253,7 +252,8 @@ public class AiTaskManage implements AiToolConversationFeature {
     }
 
     private BusinessStatus businessResult(AiBusinessTaskScene scene, String resourceId, CoreAiTask task,
-                                          String binding, boolean occupancy) {
+                                          AiAccess.Identity owner, boolean occupancy) {
+        String binding = AiAccess.binding(owner);
         if (task == null || !occupancy && !binding.equals(task.getOwnerBinding())
                 || task.getInputJson() == null || task.getContextJson() == null
                 || !scene.code().equals(input(task).scene()) || !resourceId.equals(context(task).resourceId())) return null;
@@ -262,6 +262,7 @@ public class AiTaskManage implements AiToolConversationFeature {
         boolean active = Set.of("QUEUED", "RUNNING").contains(attempt.getStatus());
         if (!active && (occupancy || attempt.getFinishedAt() == null || attempt.getDeliveryPurgedAt() != null
                 || System.currentTimeMillis() >= expires(attempt))) return null;
+        runtime.getObject().verifyUsage(owner);
         var result = attempt.getResultJson() == null || active ? null : decode(attempt.getResultJson(), Result.class);
         boolean failure = result != null && "BUSINESS_FAILURE".equals(result.type());
         var diagnostics = !failure ? null : result.text().startsWith("{")
@@ -269,6 +270,7 @@ public class AiTaskManage implements AiToolConversationFeature {
         var evidence = active ? null : new AiTaskAudit(em, json).diagnostic(task, attempt);
         Long refreshAt = active ? null : expires(attempt);
         if (evidence != null) refreshAt = Math.min(refreshAt, evidence.expiresAt());
+        runtime.getObject().verifyUsage(owner);
         return new BusinessStatus(task.getId().toString(), attempt.getStatus(), failure ? diagnostics.summary() : result == null ? null : result.text(),
                 attempt.getErrorCode(), binding.equals(task.getOwnerBinding()), evidence == null ? null : evidence.id(), refreshAt);
     }
