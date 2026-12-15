@@ -20,6 +20,7 @@ const taskStages = new Set([
   'OPEN',
   'START',
   'RETRY',
+  'SUBMIT',
   'QUEUE',
   'PREPARE',
   'MODEL',

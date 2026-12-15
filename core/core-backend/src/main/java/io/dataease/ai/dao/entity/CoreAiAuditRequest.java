@@ -15,7 +15,7 @@ import org.hibernate.annotations.Comment;
 public class CoreAiAuditRequest {
     @Id
     @Column(name = "id", length = 32)
-    @Comment("Server-issued HTTP diagnostic request ID")
+    @Comment("Server-issued HTTP request ID or internal background refusal lookup hash")
     private String id;
     @Column(name = "execution_id", length = 100)
     @Comment("Accepted foreground execution ID")

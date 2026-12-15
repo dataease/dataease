@@ -57,12 +57,15 @@ public class AiDatasourceMetadataScenes {
         this.json = json;
     }
 
-    public Task submit(Long datasourceId, Kind kind, List<String> tables) {
-        return view(tasks.getObject().submitBusiness(code(kind), datasourceId.toString(), tables));
+    public Task submit(Long datasourceId, Kind kind, List<String> tables, String submissionKey) {
+        return view(tasks.getObject().submitBusiness(code(kind), datasourceId.toString(), tables, submissionKey));
     }
 
-    public Task status(Long datasourceId, Kind kind, String taskId) {
-        return view(tasks.getObject().businessStatus(code(kind), datasourceId.toString(), taskId));
+    public Task status(Long datasourceId, Kind kind, StatusRequest request) {
+        if (request.submissionKey() != null) {
+            return view(tasks.getObject().lookupBusiness(code(kind), datasourceId.toString(), request.submissionKey(), request.tables()));
+        }
+        return view(tasks.getObject().businessStatus(code(kind), datasourceId.toString(), request.taskId(), request.includeLatest()));
     }
 
     @Bean
@@ -101,7 +104,8 @@ public class AiDatasourceMetadataScenes {
         };
         String errorCode = task.errorCode() != null ? task.errorCode() : summary.errorCode();
         return new Task(task.id(), status, summary.written(), summary.skipped(), summary.failed(), errorCode,
-                errorCode == null ? null : AiErrors.error(errorCode).getMessage(), task.stackTrace() != null ? task.stackTrace() : summary.stackTrace());
+                errorCode == null ? null : AiErrors.error(errorCode).getMessage(), null, task.owned(),
+                status == Status.SUCCESS ? null : task.diagnosticId(), task.refreshAt());
     }
 
     private final class MetadataScene implements AiBusinessTaskScene {
@@ -133,10 +137,10 @@ public class AiDatasourceMetadataScenes {
             authorizeResource(resourceId);
             if (tables == null || tables.isEmpty() || tables.size() > MAX_TABLES
                     || tables.stream().anyMatch(t -> t == null || t.isBlank() || t.length() > 512)) {
-                throw AiErrors.error("invalid");
+                throw AiErrors.error("metadata_selection_invalid");
             }
             var selected = tables.stream().distinct().toList();
-            if (kind == Kind.RELATION && selected.size() < 2) throw AiErrors.error("invalid");
+            if (kind == Kind.RELATION && selected.size() < 2) throw AiErrors.error("metadata_selection_invalid");
             var source = physical.datasource(Long.valueOf(resourceId));
             return new Context(resourceId, source.getName(), version(source), "", selected);
         }
@@ -324,7 +328,13 @@ public class AiDatasourceMetadataScenes {
             var auth = authorization.getIfAvailable();
             if (auth == null) throw AiErrors.error("forbidden");
             if (!physical.visible(id)) throw AiErrors.error("forbidden");
-            auth.checkAuth(request);
+            try {
+                auth.checkAuth(request);
+            } catch (io.dataease.exception.DEException denied) {
+                if (denied.getCategory() == io.dataease.exception.ErrorCategory.FORBIDDEN || denied.getCode() == 70001)
+                    throw AiErrors.error("forbidden");
+                throw denied;
+            }
         } else if (!permissions.checkAuth(request)) {
             throw AiErrors.error("forbidden");
         }

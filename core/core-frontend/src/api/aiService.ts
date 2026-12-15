@@ -240,6 +240,8 @@ const safeFailureCodes = new Set([
   'tls_failed',
   'policy_blocked',
   'concurrency',
+  'metadata_selection_invalid',
+  'task_resource_busy',
   'task_queue_full',
   'task_user_queue_full',
   'queue_timeout',
