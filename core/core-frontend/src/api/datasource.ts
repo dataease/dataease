@@ -50,8 +50,11 @@ export const syncApiTable = (data = {}) => request.post({ url: '/datasource/sync
 
 export const syncApiDs = (data = {}) => request.post({ url: '/datasource/syncApiDs', data })
 
-export const listDatasourceTables = async (data = {}): Promise<IResponse> => {
-  return request.post({ url: '/datasource/getTables', data }).then(res => {
+export const listDatasourceTables = async (
+  data = {},
+  handleErrorLocally = false
+): Promise<IResponse> => {
+  return request.post({ url: '/datasource/getTables', data, handleErrorLocally }).then(res => {
     return res
   })
 }

@@ -33,6 +33,8 @@ const user = useUserStoreWithOut()
 const open = ref(false)
 const checking = ref(false)
 const submissionError = ref<{ reason: string; rejected: boolean; diagnosticId?: string }>()
+// Keep a refused selection only until the same scope can reopen and validate it.
+let pendingSelection: string[] | undefined
 const copyNumber = async (id: string) => {
   try {
     await toClipboard(id)
@@ -195,8 +197,10 @@ const scopeChanged = () => {
   submitting.value = false
   checking.value = false
   submissionError.value = undefined
+  pendingSelection = undefined
   selected.value = []
   options.value = []
+  search.value = ''
   void loadTask()
 }
 watch(scope, scopeChanged, { flush: 'sync' })
@@ -215,18 +219,26 @@ watch([open, refreshKey], async ([visible], _, onCleanup) => {
     tablesLoading.value = false
   })
   if (!visible || submitting.value) return
-  submissionError.value = undefined
-  void loadTask()
+  if (owner !== scope()) return scopeChanged()
+  if (!pendingSelection) submissionError.value = undefined
+  const status = loadTask()
   selected.value = []
   search.value = ''
   options.value = []
   tablesLoading.value = true
-  failed.value = false
   try {
-    if (props.kind === 'RELATION') {
-      const { data } = await listDatasourceTables({ datasourceId: props.datasourceId })
-      if (!cancelled) options.value = data
-    } else options.value = props.semanticTables ?? []
+    const tables =
+      props.kind === 'RELATION'
+        ? (await listDatasourceTables({ datasourceId: props.datasourceId }, true)).data
+        : props.semanticTables ?? []
+    await status
+    if (cancelled || failed.value || owner !== scope()) return
+    options.value = tables
+    if (pendingSelection) {
+      const available = new Set(options.value.map(table => table.tableName))
+      selected.value = pendingSelection.filter(name => available.has(name))
+      pendingSelection = undefined
+    }
   } catch {
     if (!cancelled) failed.value = true
   } finally {
@@ -272,9 +284,17 @@ const submit = async () => {
         ? error.messageKey?.replace(/^i18n_ai_/, '')
         : undefined
     const reason = aiFailureKey(code ?? null)
+    const unconfirmed = code === 'permission_unconfirmed'
     const denied =
-      isRequestError(error) && [401, 403].includes(error.response?.status ?? 0) && !receipt
-    if (denied || code === 'forbidden') {
+      code === 'forbidden' ||
+      (!unconfirmed &&
+        !receipt &&
+        isRequestError(error) &&
+        [401, 403].includes(error.response?.status ?? 0))
+    if (unconfirmed || (receipt && !open.value)) {
+      pendingSelection = denied ? [] : selected.value
+    }
+    if (denied || unconfirmed) {
       selected.value = []
       options.value = []
       task.value = null
@@ -282,14 +302,13 @@ const submit = async () => {
     }
     submissionError.value = {
       rejected: !!receipt,
-      reason:
-        denied || code === 'forbidden'
-          ? t('ai_conversation.operation_forbidden')
-          : reason !== 'test_failed'
-          ? t('ai_service.' + reason)
-          : receipt
-          ? t('ai_conversation.unknown_failure')
-          : tr('aiUnconfirmed'),
+      reason: denied
+        ? t('ai_conversation.operation_forbidden')
+        : reason !== 'test_failed'
+        ? t('ai_service.' + reason)
+        : receipt
+        ? t('ai_conversation.unknown_failure')
+        : tr('aiUnconfirmed'),
       diagnosticId: receipt?.diagnosticId
     }
     if (!open.value) ElMessage.error(submissionError.value.reason)
@@ -342,7 +361,7 @@ const submit = async () => {
           }}</el-button>
         </template>
       </div>
-      <div v-else-if="task" class="metadata-ai-result">
+      <div v-else-if="task && !failed" class="metadata-ai-result">
         <strong>{{
           running ? statusLabel(task.status) : tr('aiLatest') + ' · ' + statusLabel(task.status)
         }}</strong>

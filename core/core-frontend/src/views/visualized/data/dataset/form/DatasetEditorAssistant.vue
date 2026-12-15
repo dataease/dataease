@@ -1123,7 +1123,7 @@ const send = async (choice?: number) => {
     // A new dataset can have no destination yet. Bind only this request to a
     // writable folder and leave the editor's save destination unchanged.
     if (calcField && calcField.dataset.id === null && calcField.dataset.pid === '') {
-      const [folder] = await getDatasetCreationFolders()
+      const [folder] = await getDatasetCreationFolders(true)
       if (!current() || openingInterrupted.value) return
       if (!folder) {
         failure.value = tr('calc_no_creation_folder')

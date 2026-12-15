@@ -25,6 +25,38 @@ function load(file, dependencies = {}, globals = {}) {
 
 const errors = load('config/axios/error', { '@/hooks/web/useI18n': {} })
 
+test('only opt-in assistant lookups present folder and table errors locally', async () => {
+  const calls = []
+  const failure = new Error('lookup failed')
+  const dependencies = {
+    '@/config/axios': {
+      post: async config => {
+        calls.push(config)
+        throw failure
+      }
+    },
+    '@/utils/utils': {},
+    '@/utils/CalculateFields': {},
+    'lodash-es': {}
+  }
+  const { getDatasetCreationFolders } = load('api/dataset', dependencies)
+  const { listDatasourceTables } = load('api/datasource', dependencies)
+  const data = { datasourceId: '11' }
+  await assert.rejects(getDatasetCreationFolders(), failure)
+  await assert.rejects(getDatasetCreationFolders(true), failure)
+  await assert.rejects(listDatasourceTables(data), failure)
+  await assert.rejects(listDatasourceTables(data, true), failure)
+  assert.deepEqual(
+    calls.map(({ url, handleErrorLocally }) => [url, handleErrorLocally]),
+    [
+      ['/datasetTree/tree', false],
+      ['/datasetTree/tree', true],
+      ['/datasource/getTables', false],
+      ['/datasource/getTables', true]
+    ]
+  )
+})
+
 test('metadata recovery reads the exact ordered submission until settled and never reposts it', async () => {
   const calls = []
   const request = {
