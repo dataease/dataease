@@ -3,12 +3,18 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import axios from 'axios'
 import { transformSync } from 'esbuild'
+import * as vue from 'vue'
 
 const require = createRequire(import.meta.url)
 function load(file, dependencies = {}, globals = {}) {
   const source = readFileSync(new URL('../../src/' + file + '.ts', import.meta.url), 'utf8')
+  return evaluate(source, dependencies, globals)
+}
+
+function evaluate(source, dependencies, globals) {
   const { code } = transformSync(source, {
     loader: 'ts',
     format: 'cjs',
@@ -144,6 +150,223 @@ test('metadata recovery reads the exact ordered submission until settled and nev
     /unconfirmed/
   )
   assert.equal(checking, 2)
+})
+
+const datasource = 'views/visualized/data/datasource/'
+const filename = datasource + 'DatasourceMetadataAi.vue'
+const { descriptor } = parse(
+  readFileSync(new URL('../../src/' + filename, import.meta.url), 'utf8')
+)
+const script = compileScript(descriptor, { id: 'metadata' })
+const template = compileTemplate({
+  filename,
+  id: 'metadata',
+  source: descriptor.template.content,
+  compilerOptions: { bindingMetadata: script.bindings }
+})
+const settle = () => new Promise(resolve => setImmediate(resolve))
+const noop = () => undefined
+
+async function metadataDrawer(context, status, tables, submit) {
+  const events = []
+  const messages = []
+  const timers = new Set()
+  const i18n = { useI18n: () => ({ t: key => key }) }
+  const service = load('api/aiService', { '@/config/axios': {}, '@/config/axios/error': errors })
+  const api = load('api/datasourceMetadataAi', {
+    '@/config/axios': {},
+    '@/config/axios/error': errors,
+    './aiService': service
+  })
+  const component = evaluate(
+    script.content + '\n' + template.code,
+    {
+      vue: {
+        ...vue,
+        onBeforeUnmount: fn => context.after(fn),
+        resolveComponent: name => ({ name }),
+        resolveDirective: noop,
+        withDirectives: vnode => vnode
+      },
+      'vue-uuid': { uuid: { v4: () => 'key' } },
+      'vue-clipboard3': () => ({}),
+      '@/hooks/web/useCache': { useCache: () => ({ wsCache: new Map() }) },
+      '@/store/modules/user': { useUserStoreWithOut: () => ({ uid: '1' }) },
+      '@/config/axios/error': errors,
+      '@/api/aiService': service,
+      '@/api/datasource': { listDatasourceTables: tables },
+      '@/api/datasourceMetadataAi': {
+        ...api,
+        getMetadataAiTask: status,
+        submitMetadataAiTask: submit
+      },
+      'element-plus-secondary': { ElMessage: message => messages.push(message) },
+      '@/hooks/web/useI18n': i18n,
+      './metadataAiResult': load(datasource + 'metadataAiResult', {
+        '@/api/aiService': service,
+        '@/hooks/web/useI18n': i18n
+      })
+    },
+    {
+      window: { addEventListener: noop, removeEventListener: noop },
+      setTimeout: fn => timers.add(fn) && fn,
+      clearTimeout: fn => timers.delete(fn)
+    }
+  )
+  const props = { datasourceId: '11', datasourceName: 'demo', kind: 'RELATION' }
+  const scope = vue.effectScope()
+  context.after(() => scope.stop())
+  const state = scope.run(() =>
+    vue.proxyRefs(
+      component.default.setup(props, { emit: event => events.push(event), expose: noop })
+    )
+  )
+  await settle()
+  const render = () => component.render({}, [], props, state).children
+  return {
+    state,
+    events,
+    messages,
+    async open() {
+      const trigger = render()[0].children.default()[0].children[0].props
+      assert.equal(trigger.disabled, false)
+      trigger.onClick()
+      await settle()
+    },
+    submitButton: () => render()[1].children.footer()[1].props,
+    result: () => render()[1].children.default()[0].children[0],
+    async poll() {
+      assert.equal(timers.size, 1)
+      const [fn] = timers
+      timers.delete(fn)
+      await fn()
+      await settle()
+    }
+  }
+}
+
+const latest = { id: 'old', status: 'FAILED', owned: true, diagnosticId: '19' }
+const available = async () => ({ data: [{ tableName: 'A' }, { tableName: 'B' }] })
+const denied = code =>
+  new errors.DataEaseError({ status: 403, headers: {}, data: { messageKey: 'i18n_ai_' + code } })
+
+test('a shared metadata task ending refreshes the list without announcing another result', async context => {
+  for (const history of [null, latest]) {
+    const statuses = [{ id: 'shared', status: 'RUNNING', owned: false }, history]
+    const drawer = await metadataDrawer(
+      context,
+      async () => ({ data: statuses.shift() }),
+      available
+    )
+    await drawer.open()
+    assert.equal(statuses.length, 1)
+    await drawer.poll()
+    assert.deepEqual(drawer.events, ['refresh'])
+    assert.deepEqual(drawer.messages, [])
+    assert.equal(drawer.state.task?.id, history?.id)
+    assert.equal(drawer.state.options.length, 2)
+  }
+})
+
+test('a running metadata task can be reopened without restarting the poll or submitting again', async context => {
+  let submissions = 0
+  const ids = []
+  const drawer = await metadataDrawer(
+    context,
+    async (_, __, id) => {
+      ids.push(id)
+      return { data: id ? { ...latest, id } : null }
+    },
+    available,
+    async () => {
+      submissions++
+      return { id: 'new', status: 'QUEUED', owned: true }
+    }
+  )
+  await drawer.open()
+  drawer.state.toggleAll()
+  await drawer.submitButton().onClick()
+  await drawer.open()
+  assert.equal(drawer.submitButton(), null)
+  await drawer.state.submit()
+  assert.equal(submissions, 1)
+  await drawer.poll()
+  assert.deepEqual(ids, [undefined, undefined, 'new'])
+  assert.deepEqual(drawer.events, ['refresh'])
+  assert.equal(drawer.messages.length, 1)
+  assert.equal(drawer.submitButton().disabled, true)
+  drawer.state.toggleAll()
+  assert.equal(drawer.submitButton().disabled, false)
+})
+
+test('a temporary table failure preserves the latest metadata result until permission is denied', async context => {
+  let failure = new Error('temporary')
+  const drawer = await metadataDrawer(
+    context,
+    async () => ({ data: latest }),
+    async () => {
+      throw failure
+    }
+  )
+  await drawer.open()
+  assert.equal(drawer.state.task.diagnosticId, '19')
+  assert.equal(drawer.result().props.class, 'metadata-ai-result')
+  assert.equal(drawer.state.loadError, 'loadFailed')
+  assert.equal(drawer.submitButton(), null)
+  failure = denied('forbidden')
+  drawer.state.refreshKey++
+  await settle()
+  assert.equal(drawer.state.task, null)
+  assert.equal(drawer.result().type, vue.Comment)
+  assert.equal(drawer.state.loadError, 'ai_conversation.operation_forbidden')
+  assert.equal(drawer.submitButton(), null)
+})
+
+test('a late table response cannot restore access after reopening the drawer', async context => {
+  let respond
+  let allowed = true
+  const drawer = await metadataDrawer(
+    context,
+    async () => {
+      if (!allowed) throw denied('organization_disabled')
+      return { data: latest }
+    },
+    () =>
+      new Promise(resolve => {
+        respond = resolve
+      })
+  )
+  await drawer.open()
+  drawer.state.open = false
+  await settle()
+  allowed = false
+  await drawer.open()
+  respond(await available())
+  await settle()
+  assert.equal(drawer.state.loadError, 'ai_service.failure_organization_disabled')
+  assert.equal(drawer.state.task, null)
+  assert.equal(drawer.state.options.length, 0)
+})
+
+test('metadata reads and submissions distinguish service policy and permission errors', async context => {
+  for (const code of ['disabled', 'organization_disabled', 'permission_unconfirmed', 'forbidden']) {
+    const reason =
+      code === 'forbidden' ? 'ai_conversation.operation_forbidden' : 'ai_service.failure_' + code
+    const reject = async () => {
+      throw denied(code)
+    }
+    const drawer = await metadataDrawer(context, async () => ({ data: latest }), available, reject)
+    await drawer.open()
+    drawer.state.toggleAll()
+    await drawer.state.submit()
+    assert.equal(drawer.state.submissionError.reason, reason)
+    assert.equal(drawer.state.task, null)
+    assert.equal(drawer.state.options.length, 0)
+    const blocked = await metadataDrawer(context, reject, () => assert.fail('cannot list tables'))
+    await blocked.open()
+    assert.equal(blocked.state.loadError, reason)
+    assert.equal(blocked.submitButton(), null)
+  }
 })
 
 function page(

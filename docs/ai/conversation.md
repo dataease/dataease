@@ -382,9 +382,11 @@ SDK 的 `AiOwnerContext` 统一位于 `sdk/common/src/main/java/io/dataease/ai/s
 
 表和各字段分别记录人工保存状态。用户手动保存后，即使清空内容，AI 也会在写入时跳过该记录。人工保存不影响其他表或字段继续补全。
 
-两个场景由 `AiDatasourceMetadataScenes` 注册为 `AiBusinessTaskScene`，场景码分别为 `datasource-relations` 和 `datasource-semantics`。前端共用 `DatasourceMetadataAi.vue` 抽屉。业务接口为 `/datasource/metadata/{datasourceId}/ai/{kind}`，`kind` 取 `RELATION` 或 `SEMANTIC`。用 POST 提交表名数组，用 GET 查询状态。两种操作都校验数据源管理权限。
+两个场景由 `AiDatasourceMetadataScenes` 注册为 `AiBusinessTaskScene`，场景码分别为 `datasource-relations` 和 `datasource-semantics`。前端共用 `DatasourceMetadataAi.vue` 抽屉。业务接口为 `/datasource/metadata/{datasourceId}/ai/{kind}`，`kind` 取 `RELATION` 或 `SEMANTIC`。提交和查询均校验数据源管理权限。
 
-任务按数据源和生成类型互斥。同一类型已有任务排队或运行时，即使改选了表，再次提交也会返回现有任务。两种类型可分别受理，共享后台调度容量。关闭抽屉后任务继续执行。再次打开时，不带 `taskId` 的 GET 可找回当前活动任务。有管理权限的其他用户也能查看其状态。抽屉拿到 ID 后按 ID 轮询至终态并刷新业务列表。
+抽屉用 POST 提交表名数组，查询参数 `submissionKey` 标识本次操作。任务按数据源和生成类型互斥。已有任务排队或运行时，同一类型的新操作会收到资源占用提示。两种类型可分别受理，共享后台调度容量。未收到明确回执时，抽屉只向原接口的 `/status` 发送 POST，携带原 `submissionKey` 和原顺序的 `tables`。查不到结果时继续核对，不自动重发。
+
+关闭抽屉后任务继续执行。重新进入页面时，`POST /status` 携带 `includeLatest: true`，先查活动任务，再查本人在当前工作空间内同一数据源和任务类型的最近一次有效结果。本人发起的任务按 `taskId` 轮询，运行期间可重开抽屉查看。其他管理者只能查看共享占用状态。占用结束后刷新业务列表，完成提示仅发给发起人。
 
 模型调用通过任务引擎的 `Execution.call` 发起，`Execution.write` 在同一事务内写入业务元数据和累计摘要。关联发现按批写入，摘要按新增和跳过的关联条数统计。语义补全按表提交，`written` 统计有更新的表记录和字段记录，`skipped`、`failed` 按表计数。部分表失败时，已提交的建议仍可在「表与字段说明」页核对。抽屉终态为 `SUCCESS`、`PARTIAL` 或 `FAILED`。
 
