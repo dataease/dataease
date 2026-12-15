@@ -309,6 +309,7 @@ const safeFailureCodes = new Set([
   'tool_batch_limit',
   'duplicate_tool_call',
   'tool_result_limit',
+  'request_input_limit',
   'input_limit',
   'needs_test',
   'referenced',

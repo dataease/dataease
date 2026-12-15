@@ -31,6 +31,7 @@ public final class AiErrors {
                     new Contract(500, ErrorCategory.UPSTREAM);
             case "model_idle_timeout", "execution_timeout", "provider_request_timeout", "provider_gateway_timeout" ->
                     new Contract(60005, ErrorCategory.UPSTREAM_TIMEOUT);
+            case "request_input_limit" -> new Contract(10001, ErrorCategory.VALIDATION);
             case "metadata_selection_invalid", "legacy_limits", "draft_expired", "model_required",
                     "calc_sql_manual", "calc_dialect_manual", "calc_canvas_manual",
                     "sql_preview_invalid", "calc_parameter_invalid", "calc_parameter_conflict", "calc_parameter_duplicate",

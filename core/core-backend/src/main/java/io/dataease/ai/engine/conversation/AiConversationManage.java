@@ -349,13 +349,13 @@ public class AiConversationManage implements AiToolConversationFeature {
         if (Boolean.TRUE.equals(request.isCross())) opening = fingerprint("cross", opening);
         if (request.systemVariableNames() != null)
             opening = fingerprint("variables", opening, io.dataease.utils.JsonUtil.toJSONString(request.systemVariableNames()));
-        boolean oversized = request.sql() != null && request.sql().length() > 30000;
+        boolean oversizedDraft = false;
         String draftVersion = AiPromptFingerprint.of(new Prompt(Objects.toString(request.sql(), "")));
         if (request.calcField() != null) {
             if (!"dataset-calc-field".equals(request.scene())) throw AiErrors.error("invalid");
             String draft = (String) io.dataease.utils.JsonUtil.toJSONString(request.calcField());
             if (draft == null) throw AiErrors.error("invalid");
-            oversized |= draft.length() > 512_000;
+            oversizedDraft = draft.length() > 512_000;
             draftVersion = fingerprint(draftVersion, draft);
             opening = fingerprint(opening, draftVersion);
         }
@@ -373,7 +373,8 @@ public class AiConversationManage implements AiToolConversationFeature {
         if (Boolean.TRUE.equals(request.lookupOnly())) throw AiErrors.error("editor_disconnected");
         var scene = scene(request.scene());
         try {
-            if (oversized) throw AiErrors.error("input_limit");
+            if (request.sql() != null && request.sql().length() > 30000) throw AiErrors.error("request_input_limit");
+            if (oversizedDraft) throw AiErrors.error("input_limit");
             return createSession(request, single, owner, opening, draftVersion, scene);
         } catch (AiErrors.Failure failure) {
             if (!single && scene.editorConversation())
@@ -607,8 +608,9 @@ public class AiConversationManage implements AiToolConversationFeature {
     public Answer turn(String id, Turn request) {
         State state = owned(id);
         if (state.single) throw AiErrors.unsupported("conversation_unavailable");
-        if (request == null || request.text() == null || request.text().isBlank() || request.text().length() > 30000
+        if (request == null || request.text() == null || request.text().isBlank()
                 || !Objects.equals(request.contextVersion(), state.view.contextVersion())) throw AiErrors.error("scope_changed");
+        if (request.text().length() > 30000) throw AiErrors.error("request_input_limit");
         Run lookup = null;
         synchronized (sessions) {
             synchronized (state) {
@@ -713,7 +715,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                 }
                 if (state.retired || state.single && !state.runs.isEmpty()) throw AiErrors.unsupported("conversation_unavailable");
                 requireConnection(state, request.subscription());
-                if (request.text().length() > 30000 || state.turns >= MAX_TURNS || state.tasks.size() >= 50) throw AiErrors.error("input_limit");
+                if (request.text().length() > 30000) throw AiErrors.error("request_input_limit");
+                if (state.turns >= MAX_TURNS || state.tasks.size() >= 50) throw AiErrors.error("input_limit");
                 task = prepareTask(state, request, availableTools(state), false);
                 var binding = bind(state, "task", request.submissionKey(), accepted, task);
                 if (binding != null && binding.task != task) throw AiErrors.error("conflict");
