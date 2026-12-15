@@ -969,7 +969,9 @@ test("older suggestions can be copied to another source after a combined edit wa
   expect(state.lastCheck).toEqual({ id: "session-1", target: "second" });
   expect(state.checks).toBe(1);
   await assertUnrun(page, state);
-  await expect(control(page, "panel").getByText("建议 SQL（未运行）").first()).toBeVisible();
+  await expect(
+    control(page, "panel").locator(".suggestion-heading").getByText("建议 SQL", { exact: true }).first()
+  ).toBeVisible();
   await editor(page).getByRole("button", { name: "运行", exact: true }).click();
   await expect(editor(page).locator(".table-scroll")).toContainText("200");
   expect(state.previews).toHaveLength(1);
@@ -1324,7 +1326,7 @@ test("each suggestion expands its own table and field evidence", async ({
     await expect(cards.nth(index).locator("summary, strong, small, pre")).toContainText([
       "用表与字段依据",
       `建议 #${index + 1} · 按已确认支付口径汇总实付金额`,
-      "建议 SQL（未运行）",
+      /^建议 SQL$/,
       sql,
     ]);
   }
@@ -2253,6 +2255,7 @@ test("a checked card appears during explanation and stop catches up the same ans
   await ask(page, "解释并优化这段 SQL");
   const article = control(page, "panel").getByRole("article");
   await expect(article.locator(".suggestion-code")).toContainText(proposal);
+  await expect(article.locator(".tool-step > summary")).toContainText("建议 SQL（未运行）");
   await expect(control(page, "apply")).toBeDisabled();
   await control(page, "stop").click();
   await expect(article.locator(".assistant-answer")).toHaveText(["仅汇总已支付订单。", "金额按订单计算"]);

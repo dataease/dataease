@@ -122,7 +122,11 @@ for (const [scene, probe] of [
       if (savedCandidate) {
         const cards = panel.locator(".suggestion");
         await expect(cards).toHaveCount(1);
-        await expect(cards).toContainText(sql ? "未运行" : "预览校验通过");
+        if (sql) {
+          await expect(cards.locator(".suggestion-heading small")).toHaveText("建议 SQL");
+        } else {
+          await expect(cards).toContainText("预览校验通过");
+        }
         const original = sql ? "SELECT ID FROM AI_PROBE" : "[Price] * 2";
         await expect(cards.locator("pre")).toHaveText(original);
         const editor = page.locator(

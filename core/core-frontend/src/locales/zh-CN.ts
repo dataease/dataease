@@ -144,6 +144,7 @@ export default {
     actual_join: '建议 SQL 使用的连接',
     verified_structure: '已核对本轮物理结构',
     no_sql_evidence: '本条建议没有可归属的表结构依据。',
+    suggested_sql: '建议 SQL',
     unrun_sql: '建议 SQL（未运行）',
     mutex_accepted: '受控后台任务 {id} 已受理，请在后台任务列表查看结果。',
     mutex_execute: '受控后台结构说明',

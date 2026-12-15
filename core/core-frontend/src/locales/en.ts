@@ -176,6 +176,7 @@ export default {
     actual_join: 'Join used in this SQL',
     verified_structure: 'Checked against current structure',
     no_sql_evidence: 'No attributable table metadata for this query.',
+    suggested_sql: 'Suggested SQL',
     unrun_sql: 'Suggested SQL (not run)',
     mutex_accepted:
       'Controlled background task {id} accepted. See background tasks for the result.',

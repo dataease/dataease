@@ -145,6 +145,7 @@ export default {
     actual_join: '建議 SQL 使用的連接',
     verified_structure: '已核對本輪實體結構',
     no_sql_evidence: '本條建議沒有可歸屬的表結構依據。',
+    suggested_sql: '建議 SQL',
     unrun_sql: '建議 SQL（尚未執行）',
     mutex_accepted: '受控背景任務 {id} 已受理，請在背景任務清單查看結果。',
     mutex_execute: '受控背景結構說明',

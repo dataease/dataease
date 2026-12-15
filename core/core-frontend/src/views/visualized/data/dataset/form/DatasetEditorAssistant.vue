@@ -1716,7 +1716,9 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
             <div class="suggestion-heading">
               <strong class="suggestion-title">{{ suggestionLabel(turn, result) }}</strong>
               <small>{{
-                result.calcField ? validationLabel(result.calcField.validation) : tr('unrun_sql')
+                result.calcField
+                  ? validationLabel(result.calcField.validation)
+                  : tr('suggested_sql')
               }}</small>
               <el-button
                 v-if="!turn.archived"
