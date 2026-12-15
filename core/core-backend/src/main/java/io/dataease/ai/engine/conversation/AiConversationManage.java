@@ -694,17 +694,21 @@ public class AiConversationManage implements AiToolConversationFeature {
                 toolInput(state, messages.getFirst().getText(), question, definitions), state.historyVersion,
                 synchronousHistory, facts.history(), previousReadTables);
     }
+    private String turnFingerprint(String id, Turn request, Invoke source) {
+        String value = source == null ? fingerprint("chat", id, request.contextVersion(), request.text())
+                : invocation(new Invoke(source.scene(), source.resourceId(), source.editorId(), source.sql(), request.text(), request.submissionKey()));
+        if (request.generationBasis() != null) value = fingerprint(value, request.generationBasis());
+        return request.choice() == null ? value : fingerprint(value, request.choice());
+    }
     public Execution start(String id, Turn request) {
-        State state = owned(id);
+        State state = owned(id, request == null ? null : new RefusalLookup("task", request.submissionKey(),
+                () -> turnFingerprint(id, request, null)));
         if (request == null || request.text() == null || request.text().isBlank()
                 || !Objects.equals(request.contextVersion(), state.view.contextVersion())) throw AiErrors.error("scope_changed");
         key(request.submissionKey());
         synchronized (sessions) {
         synchronized (state) {
-            String accepted = state.invocation == null ? fingerprint("chat", id, request.contextVersion(), request.text())
-                    : invocation(new Invoke(state.invocation.scene(), state.invocation.resourceId(), state.invocation.editorId(), state.invocation.sql(), request.text(), request.submissionKey()));
-            if (request.generationBasis() != null) accepted = fingerprint(accepted, request.generationBasis());
-            if (request.choice() != null) accepted = fingerprint(accepted, request.choice());
+            String accepted = turnFingerprint(id, request, state.invocation);
             var prior = operation(state.owner, "task", request.submissionKey(), accepted);
             Task task = null;
             try {
@@ -716,7 +720,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                 if (state.retired || state.single && !state.runs.isEmpty()) throw AiErrors.unsupported("conversation_unavailable");
                 requireConnection(state, request.subscription());
                 if (request.text().length() > 30000) throw AiErrors.error("request_input_limit");
-                if (state.turns >= MAX_TURNS || state.tasks.size() >= 50) throw AiErrors.error("input_limit");
+                if (state.turns >= MAX_TURNS || state.tasks.size() >= MAX_TURNS)
+                    throw AiErrors.error(state.editor == null ? "input_limit" : "conversation_turn_limit");
                 task = prepareTask(state, request, availableTools(state), false);
                 var binding = bind(state, "task", request.submissionKey(), accepted, task);
                 if (binding != null && binding.task != task) throw AiErrors.error("conflict");
@@ -742,14 +747,18 @@ public class AiConversationManage implements AiToolConversationFeature {
         }
     }
     public Execution retry(String id, String executionId, Retry request) {
-        State state = owned(id);
+        // Invalidation clears the task ID. The source execution remains part of the original request.
+        var lookup = request == null ? null : new RefusalLookup("invalidated-retry:" + executionId, request.retryKey(),
+                () -> fingerprint(id, executionId, request.expectedAttemptId()));
+        State state = owned(id, lookup);
         synchronized (sessions) {
         synchronized (state) {
             if (request == null || request.retryKey() == null || request.expectedAttemptId() == null) throw AiErrors.error("invalid");
             key(request.retryKey());
+            if (state.closed && !state.endedOffline) replayRefusal(state.owner, lookup);
             Run source = run(state, executionId); Task task = source.task;
             String kind = "retry:" + task.id;
-            String fingerprint = fingerprint(id, executionId, request.expectedAttemptId());
+            String fingerprint = lookup.fingerprint().get();
             operation(state.owner, kind, request.retryKey(), fingerprint);
             try {
                 authorized(state, () -> { check(state); return null; });
@@ -765,7 +774,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 return launch(state, task, request.retryKey());
             } catch (AiErrors.Failure failure) {
                 if (state.editor != null && request.subscription() != null && !task.retries.containsKey(request.retryKey()))
-                    reject(state.owner, state.view.scene(), "RETRY", kind, request.retryKey(), fingerprint, failure);
+                    reject(state.owner, state.view.scene(), "RETRY", state.closed ? lookup.kind() : kind, request.retryKey(), fingerprint, failure);
                 throw failure;
             }
         }
@@ -779,7 +788,8 @@ public class AiConversationManage implements AiToolConversationFeature {
     /** Caller holds sessions then state: releasing and reacquiring an activity slot cannot race Open. */
     private Execution launch(State state, Task task, String retryKey) {
         if (state.singleFinished || state.retired) requireCapacity(state, false);
-        if (state.runs.size() >= 50 || state.stepHistory.size() >= MAX_TURNS) throw AiErrors.error("input_limit");
+        if (state.runs.size() >= MAX_TURNS || state.stepHistory.size() >= MAX_TURNS)
+            throw AiErrors.error(state.editor == null ? "input_limit" : "conversation_turn_limit");
         if (!state.executing.compareAndSet(false, true)) throw AiErrors.error("concurrency");
         try {
             authorized(state, () -> { check(state); return null; });
@@ -1578,6 +1588,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
     private void terminate(Run run, String status, String error, String cancellationReason, Throwable cause) {
         if (!run.active()) return;
+        boolean queued = "QUEUED".equals(run.status);
         waiting.remove(run); run.begin = null;
         var usage = run.stream.recovery().usage();
         run.metering = usage.finish(Math.max(0, System.currentTimeMillis() - run.ticket.acceptedAt()));
@@ -1606,7 +1617,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         run.resultTools.clear(); run.tools = null; run.question = null; run.transcript = new ArrayList<>(); run.toolIds.clear(); run.toolRequests.clear(); run.retainedFailures.clear();
         try {
             boolean diagnosed = "FAILED".equals(status) || "SESSION_INVALIDATED".equals(cancellationReason) && cause != null;
-            var details = diagnosed ? AiErrors.diagnostics(error, cause, run.stream.recovery().progress().stepKind()) : null;
+            var details = diagnosed ? AiErrors.diagnostics(error, cause, queued ? "QUEUE" : run.stream.recovery().progress().stepKind()) : null;
             run.stream.finishAudit(status, cancellationReason, diagnosed ? error : null, details);
         }
         finally { run.stream.close(); }
@@ -1754,10 +1765,26 @@ public class AiConversationManage implements AiToolConversationFeature {
     private <T> T authorized(State state, Supplier<T> operation) {
         return access.withAcceptedUsage(state.usage, () -> authorized(state.owner, operation));
     }
+    private record RefusalLookup(String kind, String key, Supplier<String> fingerprint) { }
+    private void replayRefusal(AiAccess.Identity owner, RefusalLookup lookup) {
+        if (lookup == null || lookup.key() == null) return;
+        // Permission checks can remove the session before reject() records the refusal.
+        synchronized (sessions) {
+            var binding = refusals.get(new OperationKey(owner, lookup.kind(), lookup.key()));
+            if (binding != null && !binding.expired(System.currentTimeMillis()) && binding.fingerprint.equals(lookup.fingerprint().get()))
+                throw binding.refusal.replay();
+        }
+    }
     private State owned(String id) {
-        return owned(id, null, null, null);
+        return owned(id, null);
+    }
+    private State owned(String id, RefusalLookup lookup) {
+        return owned(id, null, null, null, lookup);
     }
     private State owned(String id, String editor, Long socketActor, String progressExecution) {
+        return owned(id, editor, socketActor, progressExecution, null);
+    }
+    private State owned(String id, String editor, Long socketActor, String progressExecution, RefusalLookup lookup) {
         State state = sessions.get(id);
         AiAccess.Identity owner;
         try { owner = identity(); }
@@ -1771,6 +1798,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         if (state == null) {
             Boolean expired = offlineExpiry.get(id);
             if (editorRoute.restarted(id, owner, editor) || Boolean.TRUE.equals(expired)) throw ended(owner);
+            if (Boolean.FALSE.equals(expired)) replayRefusal(owner, lookup);
             // A retained execution can still confirm invalidation after the local marker was evicted.
             if (progressExecution != null) {
                 var engine = runtime.getIfAvailable();

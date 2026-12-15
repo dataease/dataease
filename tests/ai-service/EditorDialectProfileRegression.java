@@ -309,13 +309,13 @@ public final class EditorDialectProfileRegression {
         node = request.calcField().dataset().getUnion().getFirst();
         node.getCurrentDs().setTableName("A".repeat(65));
         node.getCurrentDs().setInfo(JSON.writeValueAsString(Map.of("table", "A".repeat(65))));
-        expectOpenFailure(scene, request, "invalid");
+        expectOpenFailure(scene, request, "calc_table_invalid");
 
         request = source.request(scene, false);
         request.calcField().dataset().getUnion().getFirst().getCurrentDs().setType("db");
         source.connector = DatasourceType.mysql;
         try {
-            expectOpenFailure(scene, request, "invalid");
+            expectOpenFailure(scene, request, "calc_table_invalid");
         } finally {
             source.connector = DatasourceType.Excel;
         }

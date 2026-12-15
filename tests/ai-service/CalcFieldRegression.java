@@ -653,10 +653,19 @@ final class CalcFieldRegression {
         String previous = mode.get();
         int before = requests.size();
         try {
-            for (String scenario : List.of("calc-large-expression", "oversized-fields")) {
+            for (String scenario : List.of("calc-large-expression", "oversized-fields", "invalid-name", "mismatched-info", "missing-info", "invalid-info")) {
                 mode.set(scenario);
                 var draft = (com.fasterxml.jackson.databind.node.ObjectNode) JSON.readTree(opening());
-                if (scenario.equals("calc-large-expression")) draft.put("sql", "字".repeat(11000));
+                var table = draft.withObject("/calcField/dataset/union/0/currentDs");
+                switch (scenario) {
+                    case "calc-large-expression" -> draft.put("sql", "字".repeat(11000));
+                    case "invalid-name" -> table.put("tableName", "private.context").put("info", "{\"table\":\"private.context\"}");
+                    case "mismatched-info" -> table.put("info", "{\"table\":\"private-context-value\"}");
+                    case "missing-info" -> table.remove("info");
+                    case "invalid-info" -> table.put("info", "{");
+                }
+                boolean limit = scenario.equals("calc-large-expression") || scenario.equals("oversized-fields");
+                String reason = limit ? "input_limit" : "calc_table_invalid";
                 draft.put("openKey", "limit-" + scenario);
                 var open = post("/ai/conversations").header(ErrorResponses.CONTRACT, "2").contentType(MediaType.APPLICATION_JSON);
                 var miss = mvc.perform(open.content(JSON.writeValueAsBytes(draft.deepCopy().put("lookupOnly", true)))).andReturn().getResponse();
@@ -674,13 +683,14 @@ final class CalcFieldRegression {
                 }
                 var result = JSON.readTree(mvc.perform(get("/ai/audit/lookup").param("number", id)).andReturn().getResponse().getContentAsByteArray());
                 if (result.size() != 1 || !"REJECTED".equals(result.at("/0/status").asText())
+                        || !reason.equals(result.at("/0/failureCode").asText())
                         || !"OPEN".equals(result.at("/0/taskDiagnostics/stage").asText())
                         || !"dataset-calc-field".equals(result.at("/0/feature").asText())
-                        || result.toString().contains("private-context-value") || result.toString().contains("AI_PROBE"))
+                        || result.toString().contains("private-context-value") || result.toString().contains("private.context") || result.toString().contains("AI_PROBE"))
                     throw new AssertionError("Expected a single safe calculation opening refusal");
-                if (reply.getStatus() != 500 || !"i18n_ai_input_limit".equals(error.path("messageKey").asText())
+                if (reply.getStatus() != (limit ? 500 : 400) || !("i18n_ai_" + reason).equals(error.path("messageKey").asText())
                         || requests.size() != before || reply.getHeader("X-DE-AI-Audit-Request") != null)
-                    throw new AssertionError("Opening must explicitly reject oversized input before dispatch: " + scenario
+                    throw new AssertionError("Opening must explicitly reject invalid input before dispatch: " + scenario
                             + " " + reply.getStatus() + " " + error.path("messageKey"));
             }
         } finally {

@@ -2,14 +2,20 @@ package io.dataease.ai;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import io.dataease.ai.engine.conversation.AiConversationManage;
+import io.dataease.ai.engine.runtime.AiAdmission;
+import io.dataease.ai.support.AiErrors;
 import io.dataease.exception.DEException;
 import io.dataease.exception.ErrorCategory;
 import io.dataease.exception.ErrorResponses;
+import io.dataease.permission.util.V3UserUtil;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -150,7 +156,7 @@ final class DatasetSqlDeliveryRegression {
     }
 
     static void verifyCancellationAudit(MockMvc mvc, MockMvc lookupMvc, AiConversationManage conversations, AtomicReference<String> mode, List<JsonNode> requests,
-                                        AtomicReference<BeforeModel> beforeModel, AtomicBoolean resourceAllowed) throws Exception {
+                                        AtomicReference<BeforeModel> beforeModel, AtomicBoolean resourceAllowed, AiAdmission admission) throws Exception {
         mode.set("sql-delivery-text");
         int before = requests.size();
         String stoppedSessionPath = null;
@@ -219,17 +225,10 @@ final class DatasetSqlDeliveryRegression {
                     mvc.perform(delete(sessionPath));
                 }
             }
-            var refusedSession = openForAudit(mvc, "denied");
-            String sessionPath = "/ai/conversations/" + refusedSession.path("sessionId").asText();
-            try {
-                resourceAllowed.set(false);
-                var deniedStart = submitForAudit(mvc, sessionPath, refusedSession);
-                assertRefused(mvc, deniedStart, "forbidden", "START");
-                if (requests.size() != before) throw new AssertionError("A refused SQL submission reached the model");
-            } finally {
-                resourceAllowed.set(true);
-                mvc.perform(delete(sessionPath));
-            }
+            verifyInvalidatedRefusals(mvc, lookupMvc, conversations, mode);
+            verifyQueueFailure(mvc, admission);
+            verifyEditorTurnLimit(mvc, lookupMvc);
+            if (requests.size() != before) throw new AssertionError("A refused or pre-dispatch SQL operation reached the model");
             verifyAcceptedStartupFailure(mvc, lookupMvc, requests);
             verifyCompletedProgressAudit(mvc, resourceAllowed);
         } finally {
@@ -237,6 +236,145 @@ final class DatasetSqlDeliveryRegression {
             requests.clear();
         }
         System.out.println("PASS SQL audit retains accepted executions and actual outcomes after denied submissions and progress reads");
+    }
+
+    private static MockHttpServletRequestBuilder submission(String path, Map<String, String> body) throws Exception {
+        return post(path).header(ErrorResponses.CONTRACT, "2").contentType(MediaType.APPLICATION_JSON)
+                .content(JSON.writeValueAsBytes(body));
+    }
+
+    private static void verifyInvalidatedRefusals(MockMvc mvc, MockMvc lookupMvc, AiConversationManage conversations,
+                                                  AtomicReference<String> mode) throws Exception {
+        String previous = mode.get();
+        for (String check : List.of("read-denied", "editor-access-unavailable")) {
+            for (boolean retry : List.of(false, true)) {
+                String stage = retry ? "RETRY" : "START";
+                String key = check + "-" + stage;
+                var session = openForAudit(mvc, key);
+                String path = "/ai/conversations/" + session.path("sessionId").asText();
+                String executions = path + "/executions";
+                String context = session.path("contextVersion").asText();
+                try {
+                    var source = retry ? assertStartupFailure(mvc, lookupMvc, executions, "", Map.of(
+                            "contextVersion", context, "submissionKey", key + "-source", "text", "问".repeat(30000))) : null;
+                    String endpoint = retry ? executions + "/" + source.path("executionId").asText() + "/retry" : executions;
+                    var body = retry ? Map.of("retryKey", key, "expectedAttemptId", source.path("attemptId").asText())
+                            : Map.of("submissionKey", key, "contextVersion", context, "text", "查询");
+                    var request = submission(endpoint, body);
+                    mode.set(check);
+                    var original = mvc.perform(request).andReturn().getResponse();
+                    mode.set(previous);
+                    String code = "read-denied".equals(check) ? "forbidden" : "permission_unconfirmed";
+                    String number = assertRefused(mvc, original, code, stage);
+                    for (var client : List.of(lookupMvc, mvc)) {
+                        var replay = client.perform(request).andReturn().getResponse();
+                        if (!number.equals(assertRefused(mvc, replay, code, stage)) || replay.getContentAsString().contains("private-")
+                                || !lookup(mvc, replay.getHeader(ErrorResponses.REQUEST_ID)).isEmpty())
+                            throw new AssertionError("A lost permission refusal must recover only its original safe receipt");
+                    }
+                    var changed = new java.util.HashMap<>(body);
+                    changed.put(retry ? "expectedAttemptId" : "text", "changed");
+                    var differentKey = new java.util.HashMap<>(body);
+                    differentKey.put(retry ? "retryKey" : "submissionKey", key + "-other");
+                    for (var mismatch : List.of(changed, differentKey))
+                        assertUnauditedForbidden(mvc, lookupMvc.perform(submission(endpoint, mismatch)).andReturn().getResponse(), "i18n_ai_forbidden");
+                    if (retry) {
+                        var events = get(executions + "/" + source.path("executionId").asText() + "/events").header(ErrorResponses.CONTRACT, "2");
+                        assertUnauditedForbidden(mvc, mvc.perform(events).andReturn().getResponse(), "i18n_ai_forbidden");
+                    }
+                    MockHttpServletResponse other;
+                    Long actor = V3UserUtil.getUid();
+                    try {
+                        V3UserUtil.clear(); V3UserUtil.setUid(2L);
+                        other = lookupMvc.perform(request).andReturn().getResponse();
+                    } finally {
+                        V3UserUtil.clear(); V3UserUtil.setUid(actor);
+                    }
+                    assertUnauditedForbidden(mvc, other, "i18n_ai_forbidden");
+                    // Expire the original receipt without waiting for the 30-minute cleanup pass.
+                    var refusals = (Map<?, ?>) ReflectionTestUtils.getField(conversations, "refusals");
+                    for (var binding : refusals.values())
+                        if (ReflectionTestUtils.getField(binding, "refusal") instanceof AiErrors.Refusal refusal && number.equals(refusal.diagnosticId()))
+                            ReflectionTestUtils.setField(binding, "expiresAt", 0L);
+                    assertUnauditedForbidden(mvc, lookupMvc.perform(request).andReturn().getResponse(), "i18n_ai_forbidden");
+                } finally {
+                    mode.set(previous);
+                    mvc.perform(delete(path));
+                }
+            }
+        }
+    }
+
+    private static void verifyQueueFailure(MockMvc mvc, AiAdmission admission) throws Exception {
+        var session = openForAudit(mvc, "queue-failure");
+        String path = "/ai/conversations/" + session.path("sessionId").asText();
+        var polled = new CountDownLatch(1);
+        var coordinator = new StringRedisTemplate() {
+            @Override public <T> T execute(RedisScript<T> script, List<String> keys, Object... args) {
+                return script.getResultType().cast(switch (args[0].toString()) {
+                    case "state" -> "ACTIVE:" + args[1];
+                    case "enter" -> "WAIT:epoch:" + System.currentTimeMillis();
+                    case "poll" -> { polled.countDown(); throw new IllegalStateException("coordinator unavailable"); }
+                    case "release" -> "OK";
+                    default -> throw new AssertionError("Unexpected queue operation " + args[0]);
+                });
+            }
+        };
+        var local = ReflectionTestUtils.getField(admission, "redis");
+        var cluster = ReflectionTestUtils.getField(admission, "cluster");
+        try {
+            ReflectionTestUtils.setField(admission, "redis", coordinator);
+            ReflectionTestUtils.setField(admission, "cluster", true);
+            var accepted = submitForAudit(mvc, path, session);
+            String execution = acceptedExecution(accepted);
+            if (!polled.await(5, TimeUnit.SECONDS)) throw new AssertionError("The queued execution did not poll its coordinator");
+            var events = terminal(mvc, path + "/executions/" + execution);
+            var rows = lookup(mvc, execution);
+            if (!"FAILED".equals(events.path("status").asText()) || !execution.equals(events.path("diagnosticId").asText())
+                    || rows.size() != 1 || !"FAILED".equals(rows.at("/0/status").asText())
+                    || !"policy_blocked".equals(rows.at("/0/failureCode").asText()) || !"QUEUE".equals(rows.at("/0/taskDiagnostics/stage").asText())
+                    || rows.path(0).hasNonNull("runStartedAt") || rows.at("/0/tokenUsage/modelRequests").asInt(-1) != 0
+                    || !rows.equals(lookup(mvc, accepted.getHeader(ErrorResponses.REQUEST_ID))))
+                throw new AssertionError("A failed promotion must retain the accepted execution and queue stage: " + rows);
+        } finally {
+            ReflectionTestUtils.setField(admission, "cluster", cluster);
+            ReflectionTestUtils.setField(admission, "redis", local);
+            mvc.perform(delete(path));
+        }
+    }
+
+    private static void verifyEditorTurnLimit(MockMvc mvc, MockMvc lookupMvc) throws Exception {
+        var session = openForAudit(mvc, "turn-limit");
+        String path = "/ai/conversations/" + session.path("sessionId").asText();
+        String executions = path + "/executions";
+        String context = session.path("contextVersion").asText();
+        try {
+            JsonNode last = null;
+            for (int i = 1; i <= 50; i++) {
+                var turn = submission(executions, Map.of("contextVersion", context, "submissionKey", "limit-" + i, "text", "问".repeat(30000)));
+                var execution = acceptedExecution(mvc.perform(turn).andReturn().getResponse());
+                last = terminal(mvc, executions + "/" + execution);
+                if (!"FAILED".equals(last.path("status").asText()) || !"input_limit".equals(last.at("/events/0/error").asText()))
+                    throw new AssertionError("Expected a pre-dispatch input failure on turn " + i);
+            }
+            String source = last.path("executionId").asText();
+            var before = lookup(mvc, source);
+            var next = submission(executions, Map.of("contextVersion", context, "submissionKey", "limit-51", "text", "查询"));
+            var retry = submission(executions + "/" + source + "/retry", Map.of(
+                    "retryKey", "limit-retry", "expectedAttemptId", last.path("attemptId").asText()));
+            for (var request : List.of(next, retry)) {
+                String stage = request == next ? "START" : "RETRY";
+                var refused = mvc.perform(request).andReturn().getResponse();
+                var replay = lookupMvc.perform(request).andReturn().getResponse();
+                String number = assertRefused(mvc, refused, "conversation_turn_limit", stage);
+                if (refused.getStatus() != 409 || JSON.readTree(refused.getContentAsByteArray()).path("code").asInt() != 50005
+                        || !number.equals(assertRefused(mvc, replay, "conversation_turn_limit", stage)))
+                    throw new AssertionError("The editor limit must replay as a session conflict");
+            }
+            if (!before.equals(lookup(mvc, source))) throw new AssertionError("A turn-limit refusal changed the original execution");
+        } finally {
+            mvc.perform(delete(path));
+        }
     }
 
     private static void verifyAcceptedStartupFailure(MockMvc mvc, MockMvc lookupMvc, List<JsonNode> requests) throws Exception {
@@ -302,8 +440,7 @@ final class DatasetSqlDeliveryRegression {
     }
 
     private static JsonNode assertStartupFailure(MockMvc mvc, MockMvc lookupMvc, String executions, String suffix, Map<String, String> body) throws Exception {
-        var request = post(executions + suffix).header(ErrorResponses.CONTRACT, "2").contentType(MediaType.APPLICATION_JSON)
-                .content(JSON.writeValueAsBytes(body));
+        var request = submission(executions + suffix, body);
         var miss = lookupMvc.perform(request).andReturn().getResponse();
         String missedId = miss.getHeader(ErrorResponses.REQUEST_ID);
         if (miss.getStatus() != 409 || !miss.getContentAsString().contains("i18n_ai_editor_disconnected")
@@ -419,7 +556,8 @@ final class DatasetSqlDeliveryRegression {
                 || !requestId.matches("[0-9a-f]{32}") || !requestId.equals(reply.getHeader(ErrorResponses.REQUEST_ID)))
             throw new AssertionError("Expected a real 403 with one matching request identifier: " + error);
         var refused = lookup(mvc, requestId);
-        if (reply.getHeader("X-DE-AI-Audit-Request") != null || !refused.isArray() || !refused.isEmpty()
+        if (error.at("/data/diagnosticId").isTextual() || error.at("/data/admission").isTextual()
+                || reply.getHeader("X-DE-AI-Audit-Request") != null || !refused.isArray() || !refused.isEmpty()
                 || mvc.perform(get("/ai/audit/" + requestId + "/summary")).andReturn().getResponse().getStatus() != 403)
             throw new AssertionError("A 403 request identifier must have no execution association or summary: " + refused);
     }

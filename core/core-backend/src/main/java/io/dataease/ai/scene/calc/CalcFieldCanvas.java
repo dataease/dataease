@@ -69,7 +69,7 @@ final class CalcFieldCanvas {
     private void node(UnionDTO node, JoinColumns parent, int depth, Map<Long, SqlOutputFields.Evidence> sqlOutputEvidence) {
         if (node == null || depth > 8 || tables.size() >= 16) throw AiErrors.error("input_limit");
         var table = node.getCurrentDs();
-        if (table == null || table.getId() == null) throw AiErrors.error("invalid");
+        if (table == null || table.getId() == null) throw AiErrors.error("calc_table_invalid");
         boolean sql = "sql".equalsIgnoreCase(table.getType());
         boolean db = "db".equalsIgnoreCase(table.getType());
         // EsProvider lists physical indices as "es". Native ES SQL supports a single index pattern.
@@ -131,19 +131,19 @@ final class CalcFieldCanvas {
                 }
             } catch (java.io.IOException | IllegalArgumentException invalid) { throw AiErrors.error("calc_sql_manual"); }
         } else {
-            if (!nodeIdentifier(name, index, imported)) throw AiErrors.error("invalid");
+            if (!nodeIdentifier(name, index, imported) || table.getInfo() == null) throw AiErrors.error("calc_table_invalid");
             try {
                 var info = JSON.readTree(table.getInfo());
                 if (info == null || !name.equals(info.path("table").asText())
-                        || imported && !info.path("sql").asText("").isEmpty()) throw AiErrors.error("invalid");
+                        || imported && !info.path("sql").asText("").isEmpty()) throw AiErrors.error("calc_table_invalid");
                 table.setInfo(JSON.writeValueAsString(Map.of("table", name)));
-            } catch (java.io.IOException failure) { throw AiErrors.error("invalid"); }
+            } catch (java.io.IOException failure) { throw AiErrors.error("calc_table_invalid"); }
             table.setSqlVariableDetails(null);
             var structure = metadata.fields(source, name, true);
             physicalTables.put(table.getId(), structure);
             for (var field : structure.fields()) allowed.add(field.name());
         }
-        if (name == null || tables.putIfAbsent(table.getId(), table) != null) throw AiErrors.error("invalid");
+        if (name == null || tables.putIfAbsent(table.getId(), table) != null) throw AiErrors.error("calc_table_invalid");
         var local = new LinkedHashMap<Long, DatasetTableFieldDTO>();
         for (var f : fields) {
             if (f == null || f.getId() == null || !Objects.equals(f.getExtField(), 0)

@@ -747,6 +747,10 @@ export default {
       'Tool results exceeded the size limit. Narrow the scope of the request and try again.',
     failure_step_limit:
       'This run reached its model request limit and cannot request another response.',
+    failure_calc_table_invalid:
+      'The table name or table details on the canvas are invalid. Check the name and select the table again.',
+    failure_conversation_turn_limit:
+      'This conversation has reached the limit of 50 answers. Start a new conversation to continue.',
     failure_request_input_limit:
       'The SQL draft and question each have a 30,000-character limit. Shorten the text and try again.',
     failure_input_limit: 'Final input exceeds the system limit.',

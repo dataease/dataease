@@ -1534,6 +1534,11 @@ test('editor and audit messages distinguish draft, permission and metadata failu
     assert.match(reason('calc_field_type_mismatch'), /类型|類型|type/i)
     assert.match(reason('sql_preview_invalid', 'dataset-sql'), /预览|預覽|preview/i)
     assert.match(reason('permission_unconfirmed'), /暂时无法|暫時無法|could not be verified/i)
+    assert.match(reason('calc_table_invalid'), /重新选择|重新選擇|select the table again/i)
+    assert.match(
+      reason('conversation_turn_limit', 'dataset-sql'),
+      /50.*(新对话|新對話|new conversation)/i
+    )
     const fields = terminalFailure({ error: 'physical_fields_incomplete' }, 'TOOL')
     assert.equal(fields.step, 'tool_step')
     assert.match(fields.reason, /字段|欄位|column/i)

@@ -630,6 +630,9 @@ export default {
     failure_duplicate_tool_call: '模型重复请求了相同的工具调用，本轮已停止。',
     failure_tool_result_limit: '工具返回的数据超过大小限制，请缩小查询范围后重试。',
     failure_step_limit: '本次执行已达到模型请求次数上限，无法继续请求模型。',
+    failure_calc_table_invalid:
+      '无法识别画布中的表名或表信息。请检查表名，并在画布中重新选择数据表。',
+    failure_conversation_turn_limit: '本次对话已达到 50 次回答上限，请开启新对话后继续。',
     failure_request_input_limit: 'SQL 草稿和问题各限 30,000 个字符，请缩短后重试。',
     failure_input_limit: '最终输入长度超过系统限制。',
     failure_needs_test: '请先测试模型，通过后再启用。',
