@@ -14,6 +14,7 @@ import io.dataease.api.permissions.auth.api.InteractiveAuthApi;
 import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
 import io.dataease.constant.AuthEnum;
 import io.dataease.constant.BusiResourceEnum;
+import io.dataease.dao.auto.entity.CoreDatasource;
 import io.dataease.datasource.manage.DatasourceRelationManage;
 import io.dataease.datasource.manage.DatasourceSemanticManage;
 import io.dataease.datasource.manage.DatasourceSemanticManage.SemanticSuggestion;
@@ -155,9 +156,22 @@ public class AiDatasourceMetadataScenes {
 
         @Override
         public void authorizeResource(String resourceId) {
+            authorizedDatasource(resourceId, true);
+        }
+
+        private CoreDatasource authorizedDatasource(String resourceId, boolean statusRead) {
             Long id = Long.valueOf(resourceId);
-            checkPermission(access.capture(), id);
-            physical.datasource(id);
+            var owner = access.capture();
+            try {
+                checkPermission(owner, id);
+            } catch (RuntimeException failure) {
+                var safe = AiErrors.editorPermissionFailure(failure);
+                // A failed permission read cannot settle the original submission or expose provider details.
+                if (statusRead && safe instanceof AiErrors.Failure known && "permission_unconfirmed".equals(known.safeCode()))
+                    throw DEException.of(ErrorCategory.INTERNAL, "i18n_error_internal").causedBy(failure);
+                throw safe;
+            }
+            return physical.datasource(id);
         }
 
         @Override
@@ -167,21 +181,20 @@ public class AiDatasourceMetadataScenes {
 
         @Override
         public Context resolveTask(String resourceId, String ignored, List<String> tables) {
-            authorizeResource(resourceId);
+            var source = authorizedDatasource(resourceId, false);
             if (tables == null || tables.isEmpty() || tables.size() > MAX_TABLES
                     || tables.stream().anyMatch(t -> t == null || t.isBlank() || t.length() > 512)) {
                 throw AiErrors.error("metadata_selection_invalid");
             }
             var selected = tables.stream().distinct().toList();
             if (kind == Kind.RELATION && selected.size() < 2) throw AiErrors.error("metadata_selection_invalid");
-            var source = physical.datasource(Long.valueOf(resourceId));
             return new Context(resourceId, source.getName(), version(source), "", selected);
         }
 
         @Override
         public void authorize(Context context) {
-            authorizeResource(context.resourceId());
-            if (!context.revision().equals(version(physical.datasource(Long.valueOf(context.resourceId()))))) {
+            var source = authorizedDatasource(context.resourceId(), false);
+            if (!context.revision().equals(version(source))) {
                 throw AiErrors.error("scope_changed");
             }
         }
@@ -496,7 +509,7 @@ public class AiDatasourceMetadataScenes {
         });
     }
 
-    private String version(io.dataease.dao.auto.entity.CoreDatasource source) {
+    private String version(CoreDatasource source) {
         return source.getType() + ":" + source.getUpdateTime();
     }
 
@@ -510,8 +523,9 @@ public class AiDatasourceMetadataScenes {
             try {
                 auth.checkAuth(request);
             } catch (DEException denied) {
-                if (ErrorResponses.category(denied) == ErrorCategory.FORBIDDEN)
-                    throw AiErrors.error("forbidden");
+                var category = ErrorResponses.category(denied);
+                if (category == null && denied.getCause() instanceof DEException cause) category = ErrorResponses.category(cause);
+                if (category == ErrorCategory.FORBIDDEN) throw AiErrors.error("forbidden");
                 throw denied;
             }
         } else if (!permissions.checkAuth(request)) {
