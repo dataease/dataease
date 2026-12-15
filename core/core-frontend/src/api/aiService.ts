@@ -204,6 +204,11 @@ export const saveAiOrgPolicies = (organizations: AiOrg[], mode: string, modelId:
     }
   })
 
+export const admissionReasonKey = (code?: string | null) => {
+  if (code === 'forbidden') return 'operation_forbidden'
+  if (code === 'session_capacity' || code === 'input_limit') return code
+}
+
 const safeFailureCodes = new Set([
   'max_tokens_unsupported',
   'provider_authentication',

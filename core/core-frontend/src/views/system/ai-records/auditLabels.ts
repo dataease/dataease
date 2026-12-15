@@ -1,6 +1,6 @@
 import dayjs from 'dayjs'
 import type { AiAuditEntry, AiAuditSummary, AiAuditTokenUsage } from '@/api/aiAudit'
-import { aiFailureKey } from '@/api/aiService'
+import { admissionReasonKey, aiFailureKey } from '@/api/aiService'
 import { useI18n } from '@/hooks/web/useI18n'
 
 const statusTypes = {
@@ -105,9 +105,8 @@ export function useAuditLabels() {
     )
       return t('ai_records.failure_unconfirmed')
     if (row.status === 'REJECTED') {
-      if (row.failureCode === 'forbidden') return t('ai_conversation.operation_forbidden')
-      if (row.failureCode === 'session_capacity') return t('ai_conversation.session_capacity')
-      if (row.failureCode === 'input_limit') return t('ai_conversation.input_limit')
+      const label = admissionReasonKey(row.failureCode)
+      if (label) return t(`ai_conversation.${label}`)
       return failureLabel(row.feature, row.failureCode, row.taskDiagnostics?.stage)
     }
     if (row.status === 'CANCELLED') {

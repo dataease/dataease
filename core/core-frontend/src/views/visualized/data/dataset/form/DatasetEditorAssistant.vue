@@ -26,7 +26,7 @@ import {
   temporaryReadConflict,
   uncertainResponse
 } from '@/api/aiConversationDelivery'
-import { aiFailureKey, rejectedAdmission } from '@/api/aiService'
+import { admissionReasonKey, aiFailureKey, rejectedAdmission } from '@/api/aiService'
 import { getDatasetCreationFolders } from '@/api/dataset'
 import {
   cancelConversationOpening,
@@ -476,10 +476,8 @@ const showRefusal = (error: unknown, receipt: { diagnosticId?: string }, retry =
   const key = isRequestError(error) && 'messageKey' in error ? error.messageKey : undefined
   const disabled = submissionDisabled(error)
   if (!disabled && accessLost(error)) pauseConversation()
-  let reason = publicFailureReason(error, tr('unknown_failure'))
-  if (key === 'i18n_ai_forbidden') reason = tr('operation_forbidden')
-  if (key === 'i18n_ai_session_capacity') reason = tr('session_capacity')
-  if (key === 'i18n_ai_input_limit') reason = tr('input_limit')
+  const label = admissionReasonKey(key?.replace(/^i18n_ai_/, ''))
+  const reason = label ? tr(label) : publicFailureReason(error, tr('unknown_failure'))
   boundaryIssue.value = {
     step: retry ? 'retry_submission_step' : 'submission_step',
     reason: disabled ? unavailableNotice.value : reason,

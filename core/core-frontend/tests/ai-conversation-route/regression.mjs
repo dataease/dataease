@@ -69,25 +69,44 @@ test('metadata recovery reads the exact ordered submission until settled and nev
   }
   assert.ok(calls.every(config => config.handleErrorLocally))
 
-  const refused = new errors.DataEaseError({
-    status: 409,
-    headers: {},
-    data: { messageKey: 'i18n_ai_task_resource_busy', data: { admission: 'REJECTED' } }
-  })
-  request.post = async () => {
-    throw refused
+  for (const data of [
+    { messageKey: 'i18n_ai_task_resource_busy', data: { admission: 'REJECTED' } },
+    { messageKey: 'i18n_ai_task_queue_full' },
+    { messageKey: 'i18n_ai_task_user_queue_full' }
+  ]) {
+    const refused = new errors.DataEaseError({ status: 409, headers: {}, data })
+    request.post = async () => {
+      throw refused
+    }
+    await assert.rejects(
+      api.submitMetadataAiTask(
+        '11',
+        'RELATION',
+        tables,
+        'another',
+        () => true,
+        () => assert.fail('must not poll a refusal')
+      ),
+      error => error === refused && !service.rejectedAdmission(error)?.diagnosticId
+    )
+  }
+  request.post = async config => {
+    if (!config.url.endsWith('/status'))
+      throw new errors.DataEaseError({ status: 409, headers: {}, data: {} })
+    return { data: { id: 'unrelated', status: 'RUNNING' } }
   }
   await assert.rejects(
     api.submitMetadataAiTask(
       '11',
       'RELATION',
       tables,
-      'another',
+      'legacy',
       () => true,
-      () => assert.fail('must not poll a refusal')
+      () => checking++
     ),
-    error => error === refused
+    /unconfirmed/
   )
+  assert.equal(checking, 2)
 })
 
 function page(
