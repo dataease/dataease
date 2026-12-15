@@ -47,6 +47,10 @@ public final class MetadataTaskRegression {
     private final List<JsonNode> requests = new CopyOnWriteArrayList<>();
     private final List<Object> controllers = new ArrayList<>();
     private final AtomicReference<Runnable> beforeCustomers = new AtomicReference<>();
+    private final AtomicReference<String> nextAnswer = new AtomicReference<>();
+
+    public void answerOnce(String answer) { nextAnswer.set(answer); }
+
     private volatile Set<String> invalidSemanticTables = Set.of();
     private volatile Map<String, Integer> tableHttpErrors = Map.of();
     private CountDownLatch timeoutBodies = new CountDownLatch(0);
@@ -196,7 +200,10 @@ public final class MetadataTaskRegression {
             }
             return;
         }
-        if (data.isObject() && invalidSemanticTables.contains(data.path("metadata").path("name").asText())) {
+        var scripted = nextAnswer.getAndSet(null);
+        if (scripted != null) {
+            answer = scripted;
+        } else if (data.isObject() && invalidSemanticTables.contains(data.path("metadata").path("name").asText())) {
             answer = "controlled invalid business JSON";
         } else if (data.isObject() && data.path("metadata").path("name").asText().equals("Orders")) {
             answer = """

@@ -4,7 +4,26 @@ import { rejectedAdmission } from './aiService'
 
 export type MetadataAiKind = 'RELATION' | 'SEMANTIC'
 
+export interface MetadataAiResult {
+  kind: MetadataAiKind
+  written: number
+  completed: number
+  partial: number
+  skipped: number
+  changed: number
+  failed: number
+  unprocessed: string[]
+  details: {
+    index?: number
+    table?: string
+    relatedTable?: string
+    field?: string
+    reason: string
+  }[]
+}
+
 export interface MetadataAiTask {
+  metadata?: MetadataAiResult | null
   id: string
   status: 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'PARTIAL' | 'FAILED' | 'CANCELLED'
   written: number

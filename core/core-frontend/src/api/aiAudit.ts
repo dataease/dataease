@@ -1,4 +1,5 @@
 import request from '@/config/axios'
+import type { MetadataAiResult } from './datasourceMetadataAi'
 
 export interface AiAuditFilterValues {
   actorName?: string
@@ -65,6 +66,7 @@ export interface AiAuditSummary {
   failureCode?: string | null
   taskDiagnostics?:
     | (AiAuditFailureDetails & {
+        metadata?: MetadataAiResult | null
         failedItems?: (AiAuditFailureDetails & { item: string; errorCode: string })[] | null
       })
     | null

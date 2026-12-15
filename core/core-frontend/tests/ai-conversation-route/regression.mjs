@@ -1329,6 +1329,67 @@ function failureLabels(locale) {
   return { service, messages, ...editor, ...useAuditLabels() }
 }
 
+test('metadata outcomes separate writes, table results and relationship counts in each locale', () => {
+  for (const locale of ['zh-CN', 'tw', 'en']) {
+    const { service, messages, executionReason } = failureLabels(locale)
+    const { useMetadataAiResult } = load('views/visualized/data/datasource/metadataAiResult', {
+      '@/api/aiService': service,
+      '@/hooks/web/useI18n': {
+        useI18n: () => ({
+          t: (key, args = {}) =>
+            key
+              .split('.')
+              .reduce((value, part) => value[part], messages)
+              .replace(/\{(\w+)\}/g, (_, name) => args[name])
+        })
+      }
+    })
+    const { summary, details } = useMetadataAiResult()
+    const result = {
+      kind: 'RELATION',
+      written: 3,
+      completed: 3,
+      partial: 0,
+      skipped: 2,
+      changed: 1,
+      failed: 4,
+      unprocessed: [],
+      details: [{ index: 7, reason: 'invalid_field' }]
+    }
+    assert.match(summary(result), /3.*2.*1.*4/)
+    assert.match(summary(result), /刷新|重新整理|refresh/i)
+    assert.match(details(result)[0], /7.*(字段|欄位|field)/i)
+    assert.match(
+      summary({ ...result, written: 0, skipped: 0, changed: 0, failed: 0 }),
+      /未發現|未发现|no new/i
+    )
+    const semantic = {
+      ...result,
+      kind: 'SEMANTIC',
+      written: 2,
+      completed: 0,
+      partial: 1,
+      failed: 0,
+      skipped: 0,
+      changed: 0,
+      unprocessed: ['Notes'],
+      details: [{ table: 'Orders', field: 'Id', reason: 'invalid_content' }]
+    }
+    assert.match(summary(semantic), /2.*0.*1.*0.*0.*0.*1/)
+    assert.match(details(semantic).join(' '), /Orders.*Id.*Notes/)
+    const reason = executionReason({
+      status: 'PARTIAL',
+      feature: 'background-assistance',
+      failureCode: 'metadata_invalid',
+      taskDiagnostics: {
+        metadata: semantic,
+        failedItems: [{ item: 'Orders', errorCode: 'metadata_invalid' }]
+      }
+    })
+    assert.equal(reason, messages.ai_service.failure_metadata_invalid)
+  }
+})
+
 test('diagnostic numbers require explicit retained evidence, even on legacy errors', () => {
   const { service, messages } = failureLabels('zh-CN')
   const id = 'a'.repeat(32)

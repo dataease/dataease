@@ -464,6 +464,7 @@ export default {
     status_PARTIAL: 'Partially completed',
     task_permission_denied: 'The permission check failed for this operation.',
     task_execution_timeout: 'The task reached the time limit set by “{setting}”.',
+    metadata_diagnostics: 'Item diagnostics',
     failed_table_count: 'Tables that failed: {count}',
     partial_table_reason: 'Tables that failed: {count}. First failure ({item}): {reason}',
     failure_stage: 'Failure stage',
@@ -595,6 +596,16 @@ export default {
     failure_execution_timeout:
       'The run reached its time limit and stopped. Try narrowing the question.',
     failure_model_idle_timeout: 'The model did not return new content in time. Try again later.',
+    failure_metadata_invalid:
+      'Some suggestions were invalid. Review the details and check the tables and fields.',
+    failure_metadata_parse_failed:
+      'The generated result could not be parsed. Check that the model can return the required format.',
+    failure_metadata_unavailable:
+      'Table or field information was unavailable during preparation. Refresh and select the tables again.',
+    failure_metadata_read_failed:
+      'Could not read the table schema. Check the data source connection and permissions.',
+    failure_metadata_write_failed:
+      'The suggestions could not be saved. Check the current data before selecting tables again.',
     failure_metadata_selection_invalid: 'Check the number and names of the selected tables.',
     failure_task_resource_busy:
       'A task of this type is already using this data source. Submit again when it finishes.',
@@ -2350,6 +2361,24 @@ export default {
     aiNoTables: 'No tables available',
     aiClose: 'Close',
     aiDiscoverRelations: 'Discover joins',
+    aiRelationCounts:
+      'Relationships added {written}, duplicates {skipped}, schema changes {changed}, invalid {failed}.',
+    aiSemanticCounts:
+      'Saved {written} descriptions. Tables completed {completed}, partially completed {partial}, unchanged {skipped}, schema changes {changed}, failed {failed}, not processed {pending}.',
+    aiRefresh: 'Refresh the schema and select the tables again.',
+    aiNoneFound: 'No new relationships found.',
+    aiSuggestion: 'Suggestion {index}',
+    aiNotProcessed: '{table} · Not processed',
+    aiReason_changed: 'The schema changed during processing. No changes saved.',
+    aiReason_confirmed: 'Manually confirmed content was preserved.',
+    aiReason_unchanged: 'Descriptions were unchanged.',
+    aiReason_omitted: 'No descriptions to add.',
+    aiReason_duplicate: 'The relationship already exists or was suggested twice.',
+    aiReason_invalid_field: 'The suggested field was not in the original table.',
+    aiReason_invalid_table: 'The suggestion did not use two distinct selected tables.',
+    aiReason_invalid_condition: 'Join conditions were missing, repeated or malformed.',
+    aiReason_invalid_relation: 'The name, join type, cardinality or description was invalid.',
+    aiReason_invalid_content: 'A description property was empty, too long or malformed.',
     aiNoResults: 'No joins to suggest.',
     aiStatusQUEUED: 'Task queued',
     aiStatusRUNNING: 'Task running',

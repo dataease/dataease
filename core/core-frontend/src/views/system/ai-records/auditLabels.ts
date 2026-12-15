@@ -116,6 +116,8 @@ export function useAuditLabels() {
       if (!row.failureCode || row.failureCode === 'cancelled')
         return t('ai_records.cancellation_unrecorded')
     } else if (row.status === 'PARTIAL') {
+      if (row.taskDiagnostics?.metadata)
+        return failureLabel(row.feature, row.failureCode, row.taskDiagnostics.stage)
       const items = row.taskDiagnostics?.failedItems
       if (items?.length) {
         const first = items[0]

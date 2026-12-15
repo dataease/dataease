@@ -529,18 +529,23 @@ public class AiTaskManage implements AiToolConversationFeature {
         if ("COMPLETED".equals(state) && run != null && !run.failedItems.isEmpty()) {
             var last = run.failedItems.getLast();
             code = last.errorCode();
-            diagnostics = new TaskDiagnostics(last.stage(), last.httpStatus(), last.providerCode(), run.failedItems, true);
+            if (!run.hasBatchProgress) state = "FAILED";
+            diagnostics = new TaskDiagnostics(last.stage(), last.httpStatus(), last.providerCode(), run.failedItems, run.hasBatchProgress);
         } else if (diagnostics == null && code != null) {
             if (run != null) diagnostics = diagnostics(run, null);
             else if (attempt.getStartedAt() == null) diagnostics = new TaskDiagnostics("QUEUE", null, null, List.of(), false);
-            else if (attempt.getAuditDiagnostics() != null) {
-                // Another node can confirm committed item failures, but cannot observe the owner's terminal stage.
-                try {
-                    var progress = json.readValue(attempt.getAuditDiagnostics(), TaskDiagnostics.class);
-                    if (progress != null) diagnostics = new TaskDiagnostics(null, null, null, progress.failedItems(), progress.partialResult());
-                } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
-                    // A damaged progress snapshot must not block cancellation or worker-loss recovery.
+        }
+        if (code != null && attempt.getAuditDiagnostics() != null) {
+            // Use the committed snapshot even if another node ended the task.
+            try {
+                var progress = json.readValue(attempt.getAuditDiagnostics(), TaskDiagnostics.class);
+                if (progress != null) {
+                    if (diagnostics == null) diagnostics = new TaskDiagnostics(null, null, null, progress.failedItems(),
+                            progress.metadata() == null ? progress.partialResult() : progress.metadata().written() > 0);
+                    diagnostics = diagnostics.withMetadata(progress.metadata());
                 }
+            } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+                // A damaged progress snapshot must not block cancellation or worker-loss recovery.
                 attempt.setAuditDiagnostics(null);
             }
         }
@@ -1080,6 +1085,7 @@ public class AiTaskManage implements AiToolConversationFeature {
 
             @Override
             public void itemFailed(String item, RuntimeException cause) {
+                if ("metadata_invalid".equals(AiErrors.taskCode(cause))) work.businessAudit().validationFailed();
                 var evidence = diagnostics(run, cause);
                 var items = new ArrayList<>(run.failedItems);
                 items.add(new FailedItem(item, AiErrors.taskCode(cause), evidence.stage(), evidence.httpStatus(), evidence.providerCode()));
@@ -1118,8 +1124,9 @@ public class AiTaskManage implements AiToolConversationFeature {
                     attempt.setResultJson(encode(new Result("BUSINESS_SUMMARY", encode(summary), null,
                             work.context().resourceId(), work.context().resourceName(), work.context().revision(),
                             work.input().editorId(), null)));
-                    if (!run.failedItems.isEmpty()) {
-                        attempt.setAuditDiagnostics(encode(new TaskDiagnostics(null, null, null, run.failedItems, hasBatchProgress(summary))));
+                    if (summary instanceof AiBusinessTaskScene.BatchProgress batch) {
+                        attempt.setAuditDiagnostics(encode(new TaskDiagnostics(null, null, null, run.failedItems,
+                                !run.failedItems.isEmpty() && hasBatchProgress(batch)).withMetadata(batch.metadata())));
                     }
                     return summary;
                 });
@@ -1200,7 +1207,7 @@ public class AiTaskManage implements AiToolConversationFeature {
         } catch (RuntimeException failure) { fail(run, failure); }
     }
     private static boolean hasBatchProgress(Object summary) {
-        return summary instanceof AiBusinessTaskScene.BatchProgress progress && (progress.written() > 0 || progress.skipped() > 0);
+        return summary instanceof AiBusinessTaskScene.BatchProgress progress && progress.written() > 0;
     }
     private static TaskDiagnostics diagnostics(Run run, Throwable failure) {
         var known = failure instanceof AiErrors.Failure error ? error : null;
