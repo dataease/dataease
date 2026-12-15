@@ -759,29 +759,42 @@ test("a saved source with revoked read permission is denied when the user asks",
   await expect(drawer.locator(".cm-content")).toHaveText("");
 });
 
-test("a rejected join restores the question without reopening the conversation", async ({
-  page,
-}) => {
-  await page.clock.install();
-  const message = "助手无法核实表关联。请检查关联方式和两侧的关联字段后重试。";
-  const state = await backend(page, {
-    openError: {
-      status: 400,
-      body: {
-        category: "VALIDATION",
-        messageKey: "i18n_ai_calc_join_invalid",
-        msg: message,
-        retryable: false,
-      },
-    },
-  });
-  const panel = await openAssistant(page, "计算字段助手");
-  await ask(panel, "生成订单差额公式");
-  await expect(panel.getByRole("alert")).toContainText(message);
-  await expect(panel.getByRole("textbox")).toHaveValue("生成订单差额公式");
-  await page.clock.fastForward(3000);
-  expect(state.opens).toHaveLength(1);
-});
+for (const [subject, messageKey, message] of [
+  [
+    "join",
+    "i18n_ai_calc_join_invalid",
+    "助手无法核实表关联。请检查关联方式和两侧的关联字段后重试。",
+  ],
+  [
+    "custom date format",
+    "i18n_ai_calc_date_format_invalid",
+    "助手不支持当前字段的日期格式，请检查日期格式后重试。",
+  ],
+]) {
+  test(
+    `a rejected ${subject} restores the question without reopening the conversation`,
+    async ({ page }) => {
+      await page.clock.install();
+      const state = await backend(page, {
+        openError: {
+          status: 400,
+          body: {
+            category: "VALIDATION",
+            messageKey,
+            msg: message,
+            retryable: false,
+          },
+        },
+      });
+      const panel = await openAssistant(page, "计算字段助手");
+      await ask(panel, "生成订单差额公式");
+      await expect(panel.getByRole("alert")).toContainText(message);
+      await expect(panel.getByRole("textbox")).toHaveValue("生成订单差额公式");
+      await page.clock.fastForward(3000);
+      expect(state.opens).toHaveLength(1);
+    }
+  );
+}
 
 test("AI availability controls the calculated field entry for an otherwise supported dataset", async ({
   page,

@@ -997,7 +997,12 @@ public final class ToolConversationRegression {
                     field.setName("id");
                     field.setType("BIGINT");
                     field.setDeExtractType(2);
-                    return List.of(field);
+                    var join = new io.dataease.extensions.datasource.dto.DatasetTableFieldDTO();
+                    join.setOriginName("join_code");
+                    join.setName("join_code");
+                    join.setType("BIGINT");
+                    join.setDeExtractType(2);
+                    return List.of(field, join);
                 }
             };
             var fieldServer = new io.dataease.dataset.server.DatasetDataServer();

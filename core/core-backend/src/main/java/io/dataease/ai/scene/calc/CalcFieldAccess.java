@@ -13,6 +13,7 @@ import io.dataease.constant.BusiResourceEnum;
 import io.dataease.dataset.manage.DatasetGroupManage;
 import io.dataease.dataset.manage.DatasetTableFieldManage;
 import io.dataease.dataset.manage.PermissionManage;
+import io.dataease.extensions.datasource.dto.DatasetTableDTO;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.view.dto.ColumnPermissionItem;
 import io.dataease.extensions.view.dto.DatasetRowPermissionsTreeObj;
@@ -51,7 +52,11 @@ public class CalcFieldAccess {
         this.policies = policies;
     }
 
-    public record Column(Long source, String table, Long node, String column) {}
+    public record Column(Long source, String table, Long node, String column) {
+        Column(DatasetTableDTO table, DatasetTableFieldDTO field) {
+            this(table.getDatasourceId(), table.getTableName(), table.getId(), field.getOriginName());
+        }
+    }
     public record Grant(Long savedVersion, Set<Long> hidden, Map<Long,String> aliases, boolean rowRestricted) {
         public Grant { hidden = Set.copyOf(hidden); aliases = Map.copyOf(aliases); }
     }
@@ -152,7 +157,7 @@ public class CalcFieldAccess {
         var table = node.getCurrentDs();
         // A join can still refer to a hidden or masked column after it was deselected.
         if (key.getId() != null && hidden.contains(key.getId())
-                || deniedColumns.contains(List.of(table.getDatasourceId(), table.getTableName(), key.getOriginName())))
+                || deniedColumns.contains(physicalKey(new Column(table, key))))
             throw AiErrors.error("forbidden");
     }
 
@@ -170,7 +175,7 @@ public class CalcFieldAccess {
         if (node.getCurrentDsFields() != null)
             for (var field : node.getCurrentDsFields()) {
                 savedFields.put(field.getId(), field);
-                columns.put(field.getId(), new Column(table.getDatasourceId(), table.getTableName(), table.getId(), field.getOriginName()));
+                columns.put(field.getId(), new Column(table, field));
             }
         if (node.getChildrenDs() != null) node.getChildrenDs().forEach(child -> collect(child, columns, savedFields));
     }

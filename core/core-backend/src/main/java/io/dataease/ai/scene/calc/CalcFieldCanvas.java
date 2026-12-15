@@ -13,6 +13,8 @@ import io.dataease.api.dataset.dto.SqlOutputFields;
 import io.dataease.api.dataset.union.*;
 import io.dataease.extensions.datasource.dto.*;
 import java.util.*;
+import java.util.function.Predicate;
+import org.springframework.util.function.SingletonSupplier;
 
 /** Rebuild executable table/column/join nodes from authorized physical metadata. */
 final class CalcFieldCanvas {
@@ -85,6 +87,7 @@ final class CalcFieldCanvas {
         if (fields.size() > 256) throw AiErrors.error("calc_field_limit");
         String name = table.getTableName();
         Set<String> allowed = new HashSet<>();
+        Predicate<String> joinable = allowed::contains;
         Map<Long,String> savedColumns = new HashMap<>();
         UnionDTO unchangedSql = null;
         Map<String, SqlOutputFields.Column> verifiedOutput = Map.of();
@@ -99,27 +102,26 @@ final class CalcFieldCanvas {
                 if (original != null && !Objects.equals(original.getDatasourceId(), table.getDatasourceId())) throw AiErrors.error("scope_changed");
                 if (original != null && info.equals(JSON.readTree(original.getInfo()))
                         && Objects.equals(table.getSqlVariableDetails(), original.getSqlVariableDetails())) {
-                    table.setInfo(original.getInfo());
-                    table.setSqlVariableDetails(original.getSqlVariableDetails());
                     name = original.getTableName();
                     table.setTableName(name);
                     unchangedSql = stored;
                     if (stored.getCurrentDsFields() == null) throw AiErrors.error("calc_fields_invalid");
                     for (var field : stored.getCurrentDsFields()) savedColumns.put(field.getId(), field.getOriginName());
+                    // Only a newly selected ON column needs fresh evidence. Never add it to the formula outputs.
+                    var extraKeys = SingletonSupplier.of(() -> {
+                        var projection = projection(query, table, source);
+                        if (projection != null) return projection.outputs();
+                        var evidence = sqlOutputEvidence.get(table.getId());
+                        if (evidence == null) throw AiErrors.error("calc_join_invalid");
+                        return verifyOutput(table, source, evidence).keySet();
+                    });
+                    joinable = joinable.or(column -> extraKeys.obtain().contains(column));
                 } else {
                     hasDraftSql = true;
-                    var params = table.getSqlVariableDetails();
-                    boolean hasParams = params != null && !params.isBlank() && !"[]".equals(params.trim());
-                    var projection = hasParams ? null : sqlValidator.columnProjection(query, dialect,
-                            physicalTable -> metadata.hasPhysicalTable(source, physicalTable)
-                                    ? metadata.fields(source, physicalTable, true).fields().stream()
-                                            .map(AiDatasourceTools.Field::name).toList()
-                                    : null, System.currentTimeMillis() + 10_000);
+                    var projection = projection(query, table, source);
                     if (projection == null) {
-                        verifiedOutput = sqlOutputProof.verify(table, scope.isCross(), metadata.authorize(source),
-                                sqlOutputEvidence.get(table.getId()));
+                        verifiedOutput = verifyOutput(table, source, sqlOutputEvidence.get(table.getId()));
                         allowed.addAll(verifiedOutput.keySet());
-                        requiresManualValidation = true;
                     } else {
                         allowed.addAll(projection.outputs());
                         table.setSqlVariableDetails(null);
@@ -153,7 +155,7 @@ final class CalcFieldCanvas {
                 throw AiErrors.error(verifiedOutput.isEmpty() ? "calc_fields_invalid" : "calc_sql_manual");
             // Saved output columns may inherit the datasource from their canvas node.
             f.setDatasourceId(table.getDatasourceId());
-            columns.put(f.getId(), new CalcFieldAccess.Column(table.getDatasourceId(), name, table.getId(), f.getOriginName()));
+            columns.put(f.getId(), new CalcFieldAccess.Column(table, f));
             local.put(f.getId(), f);
             var output = verifiedOutput.get(f.getOriginName());
             if (output != null) sqlOutputColumns.put(f.getId(), output);
@@ -168,7 +170,7 @@ final class CalcFieldCanvas {
             if (unchangedSql.getChildrenDs() != null)
                 for (var child : unchangedSql.getChildrenDs()) addSavedKeys(allowed, child.getUnionToParent(), true);
         }
-        var current = new JoinColumns(table, local, allowed, imported);
+        var current = new JoinColumns(table, local, joinable, imported);
         if (parent != null) {
             var join = node.getUnionToParent();
             if (join == null || join.getUnionType() == null || !Set.of("1:1", "1:N", "N:1", "inner", "left", "right", "full").contains(join.getUnionType())
@@ -182,6 +184,24 @@ final class CalcFieldCanvas {
         }
         if (node.getChildrenDs() == null) node.setChildrenDs(List.of());
         for (var child : node.getChildrenDs()) node(child, current, depth + 1, sqlOutputEvidence);
+        // Proofs bind the editor's exact info string. Restore the saved representation after checking both sides.
+        if (unchangedSql != null) table.setInfo(unchangedSql.getCurrentDs().getInfo());
+    }
+
+    private AiSqlStaticValidator.ColumnProjection projection(String query, DatasetTableDTO table, AiDatasourceTools.Scope source) {
+        var params = table.getSqlVariableDetails();
+        if (params != null && !params.isBlank() && !"[]".equals(params.trim())) return null;
+        return sqlValidator.columnProjection(query, dialect,
+                physicalTable -> metadata.hasPhysicalTable(source, physicalTable)
+                        ? metadata.fields(source, physicalTable, true).fields().stream().map(AiDatasourceTools.Field::name).toList()
+                        : null, System.currentTimeMillis() + 10_000);
+    }
+
+    private Map<String, SqlOutputFields.Column> verifyOutput(DatasetTableDTO table, AiDatasourceTools.Scope source,
+                                                            SqlOutputFields.Evidence evidence) {
+        var columns = sqlOutputProof.verify(table, scope.isCross(), metadata.authorize(source), evidence);
+        requiresManualValidation = true;
+        return columns;
     }
 
     private static void addSavedKeys(Set<String> names, UnionParamDTO join, boolean parent) {
@@ -193,7 +213,7 @@ final class CalcFieldCanvas {
     }
 
     private record JoinColumns(DatasetTableDTO table, Map<Long, DatasetTableFieldDTO> outputs,
-                               Set<String> allowed, boolean imported) {
+                               Predicate<String> joinable, boolean imported) {
         DatasetTableFieldDTO resolve(DatasetTableFieldDTO key) {
             var output = outputs.get(key.getId());
             String name = key.getOriginName();
@@ -206,7 +226,7 @@ final class CalcFieldCanvas {
             }
             // The editor assigns IDs only to output fields. Rebuild an ON-only key from
             // this table's metadata without making it available to formulas or the model.
-            if (!Objects.equals(key.getExtField(), 0) || !nodeIdentifier(name, false, imported) || !allowed.contains(name))
+            if (!Objects.equals(key.getExtField(), 0) || !nodeIdentifier(name, false, imported) || !joinable.test(name))
                 throw AiErrors.error("calc_join_invalid");
             var field = new DatasetTableFieldDTO();
             field.setDatasetTableId(table.getId());
@@ -230,7 +250,8 @@ final class CalcFieldCanvas {
         f.setDataeaseName(null);
         f.setFieldShortName(null);
         f.setDbFieldName(null);
-        if (f.getDateFormat() != null && !f.getDateFormat().matches("[a-zA-Z0-9 :/._%-]{0,64}")) throw AiErrors.error("invalid");
+        if (f.getDateFormat() != null && !f.getDateFormat().matches("[a-zA-Z0-9 :/._%-]{0,64}"))
+            throw AiErrors.error("calc_date_format_invalid");
     }
 
     static boolean identifier(String value) {

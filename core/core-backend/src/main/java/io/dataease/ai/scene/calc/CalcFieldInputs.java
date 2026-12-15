@@ -20,12 +20,17 @@ final class CalcFieldInputs {
     final DatasetTableFieldDTO target;
     final List<Map<String,Object>> projection = new ArrayList<>();
 
-    static void checkFieldList(List<DatasetTableFieldDTO> fields) {
+    static void checkFieldList(List<DatasetTableFieldDTO> fields, Map<Long, DatasetTableFieldDTO> physical) {
         if (fields == null || fields.isEmpty()) throw AiErrors.error("calc_fields_invalid");
         if (fields.size() > 256) throw AiErrors.error("calc_field_limit");
         var ids = new HashSet<Long>();
         for (var field : fields) {
             if (field == null || field.getId() == null || !ids.add(field.getId())) throw AiErrors.error("calc_fields_invalid");
+            var nodeField = physical.get(field.getId());
+            // Older allFields entries omit checked. Only an explicit false excludes them from formula inputs.
+            boolean selected = !Boolean.FALSE.equals(field.getChecked());
+            if (nodeField != null && (!Objects.equals(field.getExtField(), 0) || nodeField.getChecked() != selected))
+                throw AiErrors.error("calc_fields_invalid");
         }
     }
 
