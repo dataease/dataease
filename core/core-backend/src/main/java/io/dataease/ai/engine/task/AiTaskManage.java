@@ -1241,8 +1241,8 @@ public class AiTaskManage implements AiToolConversationFeature {
     private static TaskDiagnostics diagnostics(Run run, Throwable failure) {
         var known = failure instanceof AiErrors.Failure error ? error : null;
         var items = run.failedItems;
-        if (known != null && items.isEmpty() && !run.hasBatchProgress) {
-            var details = AiErrors.diagnostics(known.safeCode(), known, run.stage);
+        var details = known == null ? null : AiErrors.diagnostics(known.safeCode(), known, run.stage);
+        if (details != null && items.isEmpty() && !run.hasBatchProgress) {
             if (run.stream != null && "MODEL".equals(run.stage) && "RESPONSE".equals(details.stage())) return details;
             if ("TOOL_VALIDATION".equals(details.stage()) || "TOOL_RESULT".equals(details.stage())
                     || "TOOL".equals(details.stage()) && details.reason() != null) return details;
@@ -1250,6 +1250,7 @@ public class AiTaskManage implements AiToolConversationFeature {
         // Persisting the failed item's summary is a separate write from the operation that failed.
         String stage = failure != null && failure == run.lastItemFailure && !items.isEmpty()
                 ? items.getLast().stage() : run.stage;
+        if (details != null && "MODEL".equals(run.stage) && "PREPARE".equals(details.stage())) stage = details.stage();
         return new TaskDiagnostics(stage, known == null ? null : known.httpStatus(), known == null ? null : known.providerCode(),
                 items, run.hasBatchProgress);
     }

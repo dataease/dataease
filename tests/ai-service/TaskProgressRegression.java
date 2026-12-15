@@ -106,7 +106,7 @@ public final class TaskProgressRegression {
                 exchange.sendResponseHeaders(response.getStatus(), bytes.length); exchange.getResponseBody().write(bytes);
             } catch (Exception failure) {
                 Throwable cause = failure instanceof jakarta.servlet.ServletException ? failure.getCause() : failure;
-                int status = cause instanceof AiErrors.Failure known && "task_resource_busy".equals(known.safeCode()) ? 409
+                int status = cause instanceof DEException conflict && conflict.getCategory() == ErrorCategory.CONFLICT ? 409
                         : cause instanceof AiErrors.Failure known && known.getCategory() == ErrorCategory.FORBIDDEN ? 403 : 500;
                 byte[] bytes = TaskNode.JSON.writeValueAsBytes(cause instanceof AiErrors.Failure known && known.getErrorData() != null
                         ? Map.of("data", known.getErrorData()) : Map.of());
@@ -182,10 +182,33 @@ public final class TaskProgressRegression {
         if (!account.at("/data/diagnosticId").isTextual() || !"forbidden".equals(auditResult(port,
                 account.at("/data/diagnosticId").asText(), "REJECTED").path("failureCode").asText()))
             throw new AssertionError("a legacy account rejection must create one safe denial");
-        MANAGE_ERROR.set(new DEException(70001, "private-details").setCategory(ErrorCategory.INTERNAL));
+        MANAGE_ERROR.set(new DEException(40001, "private-details").causedBy(DEException.of(ErrorCategory.FORBIDDEN, "i18n_ai_forbidden")));
+        var wrapped = TaskNode.JSON.readTree(response(port, semantics + "?submissionKey=wrapped-denial", "POST", tables).body());
+        if (!wrapped.at("/data/diagnosticId").isTextual() || !"forbidden".equals(auditResult(port,
+                wrapped.at("/data/diagnosticId").asText(), "REJECTED").path("failureCode").asText()))
+            throw new AssertionError("a confirmed denial wrapped by the resource provider must keep its reason");
+        var permissionLookup = Map.of("submissionKey", "unknown-permission", "tables", tables);
+        int refusals = request(port, "/ai/audit?status=REJECTED", "GET", null).path("total").asInt();
+        var internal = new DEException(70001, "private-details").setCategory(ErrorCategory.INTERNAL);
+        MANAGE_ERROR.set(internal);
+        var interrupted = response(port, semantics + "/status", "POST", permissionLookup);
+        if (interrupted.statusCode() != 500 || interrupted.body().contains("admission")
+                || interrupted.body().contains("private-details")
+                || !"i18n_error_internal".equals(TaskNode.JSON.readTree(interrupted.body()).path("messageKey").asText()))
+            throw new AssertionError("an interrupted permission read must not settle an unconfirmed submission");
+        MANAGE_ERROR.set(DEException.of(ErrorCategory.CONFLICT, "i18n_error_conflict"));
+        var conflict = response(port, semantics + "?submissionKey=permission-conflict", "POST", tables);
+        if (conflict.statusCode() != 409 || conflict.body().contains("admission")
+                || request(port, "/ai/audit?status=REJECTED", "GET", null).path("total").asInt() != refusals)
+            throw new AssertionError("a concurrent permission read must retain its conflict response");
+        MANAGE_ERROR.set(internal);
         var unknown = response(port, semantics + "?submissionKey=unknown-permission", "POST", tables);
-        if (unknown.statusCode() == 403 || unknown.body().contains("private-details") || provider.requestCount() != before)
-            throw new AssertionError("an explicit internal failure must take precedence over the legacy permission code");
+        var permissionReceipt = TaskNode.JSON.readTree(unknown.body()).path("data");
+        if (unknown.statusCode() != 403 || unknown.body().contains("private-details") || provider.requestCount() != before
+                || !"REJECTED".equals(permissionReceipt.path("admission").asText())
+                || !"permission_unconfirmed".equals(auditResult(port, permissionReceipt.path("diagnosticId").asText(), "REJECTED").path("failureCode").asText())
+                || !permissionReceipt.equals(TaskNode.JSON.readTree(response(port, semantics + "/status", "POST", permissionLookup).body()).path("data")))
+            throw new AssertionError("an unavailable resource permission check must leave a safe, recoverable refusal");
         USAGE_UNAVAILABLE.set(true);
         var unavailable = response(port, semantics + "?submissionKey=usage-unavailable", "POST", tables);
         var receipt = TaskNode.JSON.readTree(unavailable.body()).path("data");
@@ -194,7 +217,7 @@ public final class TaskProgressRegression {
                 || !receipt.equals(TaskNode.JSON.readTree(response(port, semantics + "/status", "POST",
                         Map.of("submissionKey", "usage-unavailable", "tables", tables)).body()).path("data")))
             throw new AssertionError("an unavailable usage check must retain a distinct, safe refusal without dispatch");
-        System.out.println("PASS disabled submission, duplicate and read share a single safe refusal after re-enablement; table selection and authorization are distinct");
+        System.out.println("PASS submission refusals replay safely, distinguish unavailable permissions from denials and exclude interrupted reads and conflicts");
     }
 
     private static void verifyMetadataAudit(int port, MetadataTaskRegression provider, JdbcTemplate jdbc,
@@ -330,6 +353,7 @@ public final class TaskProgressRegression {
             throw new AssertionError("audit expiry must deny both lookups and clear the attempt's diagnostic copy");
         System.out.println("PASS missing terminal callback is recovered, and task lookup survives delivery expiry with evidence until audit expiry or revocation");
 
+        verifyMetadataInputLimit(port, datasource, provider, jdbc);
         verifyMetadataRejection(port, semantics, provider, jdbc);
         verifyUnstartedTables(port, semantics, provider, jdbc);
         verifyTaskRetryAudit(port, provider);
@@ -399,6 +423,29 @@ public final class TaskProgressRegression {
                 || !"INTERRUPTED".equals(steps.at("/items/1/status").asText()))
             throw new AssertionError("repairing only an open step must mark its completed parent incomplete: " + completed + " " + steps);
     }
+    private static void verifyMetadataInputLimit(int port, String datasource, MetadataTaskRegression provider, JdbcTemplate jdbc) throws Exception {
+        int before = provider.requestCount();
+        int limit = jdbc.queryForObject("select max_input_chars from core_ai_setting where id=1", Integer.class);
+        try {
+            jdbc.update("update core_ai_setting set max_input_chars=1 where id=1");
+            for (String kind : List.of("SEMANTIC", "RELATION")) {
+                var path = datasource + "/ai/" + kind;
+                var id = request(port, path, "POST", List.of("Orders", "Customers")).path("id").asText();
+                var task = metadataResult(port, path, id);
+                var audit = auditResult(port, id, "FAILED");
+                var diagnostics = audit.path("taskDiagnostics");
+                if (!"input_limit".equals(task.path("errorCode").asText()) || !audit.path("executionId").equals(task.path("diagnosticId"))
+                        || !"PREPARE".equals(diagnostics.path("stage").asText()) || audit.at("/tokenUsage/modelRequests").asInt(-1) != 0
+                        || "SEMANTIC".equals(kind) && !diagnostics.path("failedItems").findValuesAsText("stage").equals(List.of("PREPARE", "PREPARE"))
+                        || before != provider.requestCount())
+                    throw new AssertionError("oversized metadata input must fail in preparation before dispatch: " + diagnostics);
+            }
+        } finally {
+            jdbc.update("update core_ai_setting set max_input_chars=? where id=1", limit);
+        }
+        System.out.println("PASS metadata input limits identify preparation with no model dispatch");
+    }
+
     private static void verifyUnstartedTables(int port, String path, MetadataTaskRegression provider, JdbcTemplate jdbc) throws Exception {
         int before = provider.requestCount();
         var tables = List.of("Orders", "private-unverified", "Orders");
@@ -949,8 +996,10 @@ public final class TaskProgressRegression {
             }
             if (metadataAudit) controllers.add(new io.dataease.ai.server.AiAuditServer(audit));
             var mvc = MockMvcBuilders.standaloneSetup(controllers.toArray())
-                    .addFilters(new io.dataease.filter.RequestIdFilter(), new io.dataease.ai.audit.AiDiagnosticRequest()).build();
-            var api = api(mvc); int port = api.getAddress().getPort();
+                    .addFilters(new io.dataease.filter.RequestIdFilter(), new io.dataease.ai.audit.AiDiagnosticRequest());
+            if (metadataAudit) mvc.setControllerAdvice(new io.dataease.exception.GlobalExceptionHandler())
+                    .defaultRequest(post("/").header("X-DE-Error-Contract", "2"));
+            var api = api(mvc.build()); int port = api.getAddress().getPort();
             List<String> failures = new ArrayList<>();
             try {
                 if (metadataTasks != null) {
