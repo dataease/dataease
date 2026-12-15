@@ -60,6 +60,7 @@ docs/*
 docs/adr/*
 !docs/adr/0001-assistant-intent-and-validation.md
 !docs/adr/0002-assistant-response-compatibility.md
+!docs/adr/0003-assistant-failure-recovery.md
 !docs/development/
 docs/development/*
 !docs/development/backend.md
