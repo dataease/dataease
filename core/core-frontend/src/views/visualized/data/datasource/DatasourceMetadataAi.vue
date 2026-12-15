@@ -1,9 +1,16 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { uuid } from 'vue-uuid'
+import useClipboard from 'vue-clipboard3'
+import { useCache } from '@/hooks/web/useCache'
+import { useUserStoreWithOut } from '@/store/modules/user'
+import { isRequestError } from '@/config/axios/error'
+import { aiFailureKey, rejectedAdmission } from '@/api/aiService'
 import { ElMessage } from 'element-plus-secondary'
 import { listDatasourceTables } from '@/api/datasource'
 import {
   getMetadataAiTask,
+  metadataReadInterrupted,
   submitMetadataAiTask,
   type MetadataAiKind,
   type MetadataAiTask
@@ -18,7 +25,21 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ refresh: [] }>()
 const { t: tr } = useI18n('datasourceMetadata')
+const { t } = useI18n()
+const { toClipboard } = useClipboard()
+const { wsCache } = useCache()
+const user = useUserStoreWithOut()
 const open = ref(false)
+const checking = ref(false)
+const submissionError = ref<{ reason: string; rejected: boolean; diagnosticId?: string }>()
+const copyNumber = async (id: string) => {
+  try {
+    await toClipboard(id)
+    ElMessage.success(t('data_set.copied_successfully'))
+  } catch {
+    ElMessage.warning(t('ai_conversation.copy_failed'))
+  }
+}
 const taskLoading = ref(false)
 const tablesLoading = ref(false)
 const submitting = ref(false)
@@ -62,19 +83,18 @@ const refreshKey = ref(0)
 let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 
-const finish = (data: MetadataAiTask | null) => {
-  emit('refresh')
-  if (!data) return
-  const message =
-    statusLabel(data.status) +
-    '：' +
-    (data.status === 'SUCCESS' && data.written === 0 && data.skipped === 0
+const resultMessage = (data: MetadataAiTask) => {
+  const counts =
+    data.status === 'SUCCESS' && data.written === 0 && data.skipped === 0
       ? tr('aiNoResults')
-      : tr(props.kind === 'RELATION' ? 'aiRelationResult' : 'aiSemanticResult', { ...data }))
+      : tr(props.kind === 'RELATION' ? 'aiRelationResult' : 'aiSemanticResult', { ...data })
+  return [counts, data.errorMessage].filter(Boolean).join(' ')
+}
+
+const finish = (data: MetadataAiTask) => {
+  emit('refresh')
   ElMessage({
-    message: data.errorMessage
-      ? `${message.replace(/[。.]+$/, '')}，${data.errorMessage} (${data.errorCode})`
-      : message,
+    message: [statusLabel(data.status), resultMessage(data)].join(' · '),
     type:
       data.status === 'FAILED'
         ? 'error'
@@ -85,46 +105,97 @@ const finish = (data: MetadataAiTask | null) => {
     duration: 6000
   })
 }
-const poll = (key: number) => {
+
+// Changing the authenticated scope in another tab can precede the store update.
+const scope = () => {
+  const proxy = wsCache.get('user.proxyInfo')
+  return JSON.stringify([
+    props.datasourceId,
+    props.kind,
+    user.uid,
+    user.oid,
+    user.proxyInfo?.proxy,
+    user.proxyInfo?.proxyOid,
+    wsCache.get('user.uid'),
+    wsCache.get('user.oid'),
+    proxy?.proxy,
+    proxy?.proxyOid
+  ])
+}
+let owner = scope()
+const current = (key: number) => key === generation && owner === scope()
+
+const display = (data: MetadataAiTask | null, key: number, notify = false) => {
   clearTimeout(timer)
-  timer = setTimeout(async () => {
-    try {
-      const { data } = await getMetadataAiTask(props.datasourceId, props.kind, task.value?.id)
-      if (key !== generation) return
-      task.value = data
-      if (running.value) poll(key)
-      else finish(data)
-    } catch {
-      if (key === generation) poll(key)
+  task.value = data
+  if (!data) return
+  if (running.value) {
+    timer = setTimeout(async () => {
+      if (!current(key)) return
+      try {
+        const response = await getMetadataAiTask(
+          props.datasourceId,
+          props.kind,
+          data.owned ? data.id : undefined
+        )
+        if (!current(key)) return
+        // Managers share occupancy, but only the initiator receives completion details.
+        display(response.data, key, data.owned && response.data?.id === data.id)
+      } catch (error) {
+        if (!current(key)) return
+        if (metadataReadInterrupted(error)) display(data, key)
+        else {
+          task.value = null
+          failed.value = true
+        }
+      }
+    }, 1800)
+  } else {
+    if (notify) finish(data)
+    if (data.refreshAt) {
+      const delay = Math.min(2147483647, Math.max(1000, data.refreshAt - Date.now()))
+      timer = setTimeout(() => {
+        if (current(key)) void loadTask()
+      }, delay)
     }
-  }, 1800)
+  }
 }
 
-watch(
-  [() => props.datasourceId, () => props.kind, refreshKey],
-  async (_, __, onCleanup) => {
-    const key = ++generation
-    onCleanup(() => {
-      ++generation
-      clearTimeout(timer)
-    })
-    submitting.value = false
-    taskLoading.value = true
-    failed.value = false
-    task.value = null
-    try {
-      const { data } = await getMetadataAiTask(props.datasourceId, props.kind)
-      if (key !== generation) return
-      task.value = data
-      if (running.value) poll(key)
-    } catch {
-      if (key === generation) failed.value = true
-    } finally {
-      if (key === generation) taskLoading.value = false
-    }
-  },
-  { immediate: true }
-)
+const loadTask = async () => {
+  const key = ++generation
+  clearTimeout(timer)
+  taskLoading.value = true
+  task.value = null
+  failed.value = false
+  try {
+    const { data } = await getMetadataAiTask(props.datasourceId, props.kind)
+    if (current(key)) display(data, key)
+  } catch {
+    if (current(key)) failed.value = true
+  } finally {
+    if (current(key)) taskLoading.value = false
+  }
+}
+
+const scopeChanged = () => {
+  if (owner === scope()) return
+  owner = scope()
+  open.value = false
+  submitting.value = false
+  checking.value = false
+  submissionError.value = undefined
+  selected.value = []
+  options.value = []
+  void loadTask()
+}
+watch(scope, scopeChanged, { flush: 'sync' })
+window.addEventListener('storage', scopeChanged)
+onBeforeUnmount(() => {
+  ++generation
+  clearTimeout(timer)
+  window.removeEventListener('storage', scopeChanged)
+})
+void loadTask()
 
 watch([open, refreshKey], async ([visible], _, onCleanup) => {
   let cancelled = false
@@ -132,7 +203,9 @@ watch([open, refreshKey], async ([visible], _, onCleanup) => {
     cancelled = true
     tablesLoading.value = false
   })
-  if (!visible) return
+  if (!visible || submitting.value) return
+  submissionError.value = undefined
+  void loadTask()
   selected.value = []
   search.value = ''
   options.value = []
@@ -158,19 +231,62 @@ const submit = async () => {
     selected.value.length > selectionLimit
   )
     return
-  const key = generation
+  if (scope() !== owner) {
+    scopeChanged()
+    return
+  }
+  const key = ++generation
+  clearTimeout(timer)
   submitting.value = true
+  submissionError.value = undefined
   try {
-    const { data } = await submitMetadataAiTask(props.datasourceId, props.kind, selected.value)
-    if (key !== generation) return
-    task.value = data
+    const data = await submitMetadataAiTask(
+      props.datasourceId,
+      props.kind,
+      selected.value,
+      uuid.v4(),
+      () => current(key),
+      () => {
+        checking.value = true
+      }
+    )
+    if (!current(key) || !data) return
     open.value = false
-    if (running.value) poll(key)
-    else finish(data)
-  } catch {
-    // The shared interceptor displays request errors.
+    display(data, key, true)
+  } catch (error) {
+    if (!current(key)) return
+    const receipt = rejectedAdmission(error)
+    const code =
+      isRequestError(error) && 'messageKey' in error
+        ? error.messageKey?.replace(/^i18n_ai_/, '')
+        : undefined
+    const reason = aiFailureKey(code ?? null)
+    const denied =
+      isRequestError(error) && [401, 403].includes(error.response?.status ?? 0) && !receipt
+    if (denied || code === 'forbidden') {
+      selected.value = []
+      options.value = []
+      task.value = null
+      failed.value = true
+    }
+    submissionError.value = {
+      rejected: !!receipt,
+      reason:
+        denied || code === 'forbidden'
+          ? t('ai_conversation.operation_forbidden')
+          : reason !== 'test_failed'
+          ? t('ai_service.' + reason)
+          : receipt
+          ? t('ai_conversation.unknown_failure')
+          : tr('aiUnconfirmed'),
+      diagnosticId: receipt?.diagnosticId
+    }
+    if (!open.value) ElMessage.error(submissionError.value.reason)
   } finally {
-    if (key === generation) submitting.value = false
+    if (current(key)) {
+      submitting.value = false
+      checking.value = false
+    }
   }
 }
 </script>
@@ -183,7 +299,7 @@ const submit = async () => {
     :disabled="!running"
   >
     <span class="metadata-ai-trigger"
-      ><el-button type="primary" :disabled="busy || running" @click="open = true">{{
+      ><el-button type="primary" :disabled="(busy && !checking) || running" @click="open = true">{{
         title
       }}</el-button></span
     >
@@ -203,24 +319,35 @@ const submit = async () => {
         <div v-if="datasourceName" class="metadata-ai-subtitle">{{ datasourceName }}</div>
       </div>
     </template>
-    <div v-loading="busy" class="metadata-ai-content">
-      <el-alert
-        v-if="task?.errorMessage && !running"
-        :title="statusLabel(task.status)"
-        :description="`${task.errorMessage} (${task.errorCode})`"
-        type="warning"
-        :closable="false"
-        show-icon
-      />
-      <details v-if="task?.stackTrace && !running" class="metadata-ai-error-trace">
-        <summary>{{ tr('aiStackTrace') }}</summary>
-        <pre>{{ task.stackTrace }}</pre>
-      </details>
+    <div v-loading="busy && !checking" class="metadata-ai-content">
+      <el-alert v-if="checking" :title="tr('aiChecking')" type="info" :closable="false" show-icon />
+      <div v-else-if="submissionError" role="alert" class="metadata-ai-result">
+        <strong v-if="submissionError.rejected">{{ tr('aiRejected') }}</strong>
+        <p>{{ submissionError.reason }}</p>
+        <template v-if="submissionError.diagnosticId">
+          <span>{{ tr('aiDiagnosticRequest') }} {{ submissionError.diagnosticId }}</span>
+          <el-button text @click="copyNumber(submissionError.diagnosticId)">{{
+            t('ai_conversation.copy_number')
+          }}</el-button>
+        </template>
+      </div>
+      <div v-else-if="task" class="metadata-ai-result">
+        <strong>{{
+          running ? statusLabel(task.status) : tr('aiLatest') + ' · ' + statusLabel(task.status)
+        }}</strong>
+        <p v-if="!running">{{ resultMessage(task) }}</p>
+        <template v-if="task.diagnosticId">
+          <span>{{ tr('aiDiagnosticExecution') }} {{ task.diagnosticId }}</span>
+          <el-button text @click="copyNumber(task.diagnosticId)">{{
+            t('ai_conversation.copy_number')
+          }}</el-button>
+        </template>
+      </div>
       <template v-if="failed">
-        <p>{{ tr('loadFailed') }}</p>
+        <p v-if="!submissionError">{{ tr('loadFailed') }}</p>
         <el-button @click="refreshKey++">{{ tr('retry') }}</el-button>
       </template>
-      <section v-else-if="!busy" class="metadata-ai-selection">
+      <section v-else-if="!busy && !running" class="metadata-ai-selection">
         <h3 class="metadata-ai-heading">{{ tr('aiSelectTables') }}</h3>
         <div class="metadata-ai-selection-bar">
           <p>
@@ -288,7 +415,7 @@ const submit = async () => {
     <template #footer>
       <el-button @click="open = false">{{ tr('aiClose') }}</el-button>
       <el-button
-        v-if="!failed"
+        v-if="!failed && !running"
         type="primary"
         :loading="busy"
         :disabled="selected.length < min"
@@ -306,30 +433,30 @@ const submit = async () => {
   margin-bottom: 12px;
 }
 
-.metadata-ai-error-trace {
+.metadata-ai-result {
   flex-shrink: 0;
-  margin: 12px 0;
-}
-
-.metadata-ai-error-trace pre {
-  max-height: 240px;
-  overflow: auto;
-  white-space: pre-wrap;
+  margin-bottom: 12px;
   overflow-wrap: anywhere;
+
+  p {
+    margin: 6px 0;
+  }
 }
 
 .metadata-ai-trigger {
   display: inline-flex;
 }
 
-.metadata-ai-content,
-.metadata-ai-selection {
+.metadata-ai-content {
+  display: flex;
+  flex-direction: column;
   height: 100%;
 }
 
 .metadata-ai-selection {
   display: flex;
   flex-direction: column;
+  min-height: 0;
 }
 
 .metadata-ai-heading,

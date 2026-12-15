@@ -244,8 +244,19 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
     }
 
     public AiErrors.Refusal reject(AiAccess.Identity owner, String feature, String stage, String reason) {
-        String id = audit == null ? null : audit.recordRejection(owner, feature, stage, reason);
-        return new AiErrors.Refusal(reason, id);
+        var refusal = reject(owner, feature, stage, reason, null, null);
+        return refusal != null ? refusal : new AiErrors.Refusal(reason, null);
+    }
+
+    public AiErrors.Refusal reject(AiAccess.Identity owner, String feature, String stage, String reason,
+                                   String submission, String receiptKey) {
+        return audit == null ? new AiErrors.Refusal(reason, null)
+                : audit.recordRejection(owner, feature, stage, reason, submission, receiptKey);
+    }
+
+    public void checkSubmissionRefusal(String receiptKey) {
+        var refusal = audit == null ? null : audit.submissionRefusal(receiptKey);
+        if (refusal != null) throw refusal.replay();
     }
 
     public boolean wasConversationInvalidated(String sessionId, String executionId) {

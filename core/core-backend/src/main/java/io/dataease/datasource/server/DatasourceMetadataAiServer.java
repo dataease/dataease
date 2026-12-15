@@ -17,12 +17,12 @@ public class DatasourceMetadataAiServer implements DatasourceMetadataAiApi {
     }
 
     @Override
-    public Task submit(Long datasourceId, Kind kind, List<String> tables) {
-        return scenes.submit(datasourceId, kind, tables);
+    public Task submit(Long datasourceId, Kind kind, List<String> tables, String submissionKey) {
+        return scenes.submit(datasourceId, kind, tables, submissionKey);
     }
 
     @Override
     public Task status(Long datasourceId, Kind kind, StatusRequest request) {
-        return scenes.status(datasourceId, kind, request.taskId());
+        return scenes.status(datasourceId, kind, request);
     }
 }

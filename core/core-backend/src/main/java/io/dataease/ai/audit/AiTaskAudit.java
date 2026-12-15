@@ -168,6 +168,23 @@ public final class AiTaskAudit {
                 .setParameter("finished", finished).setParameter("execution", executionId).executeUpdate();
     }
 
+    public record Diagnostic(String id, long expiresAt) { }
+
+    /** An execution ID assigned at acceptance alone does not attest to retained evidence. */
+    public Diagnostic diagnostic(CoreAiTask task, CoreAiTaskAttempt attempt) {
+        if (attempt.getExecutionId() == null) return null;
+        try {
+            var owner = owner(task);
+            var row = em.find(CoreAiAuditExecution.class, attempt.getExecutionId());
+            if (row == null || owner == null || !matches(row, attempt, owner)
+                    || !attempt.getExecutionId().equals(row.getId()) || row.getRetentionExpiresAt() == null
+                    || row.getRetentionExpiresAt() <= System.currentTimeMillis()) return null;
+            return new Diagnostic(row.getId(), row.getRetentionExpiresAt());
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+    }
+
     private boolean matches(CoreAiAuditExecution row, CoreAiTaskAttempt attempt, AiAccess.Identity owner) {
         return attempt.getTaskId().toString().equals(row.getTaskId()) && attempt.getId().toString().equals(row.getAttemptId())
                 && Objects.equals(owner.actor(), row.getActorId()) && Objects.equals(owner.organization(), row.getOrganizationId())

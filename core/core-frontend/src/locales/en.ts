@@ -481,6 +481,7 @@ export default {
     status_REJECTED: 'Request not accepted',
     stage_OPEN: 'Opening the conversation',
     stage_START: 'Submitting the question',
+    stage_SUBMIT: 'Submitting a background task',
     stage_RETRY: 'Requesting another answer',
     request_id: 'Request ID',
     no_execution: 'No model calls',
@@ -576,6 +577,9 @@ export default {
     failure_execution_timeout:
       'The run reached its time limit and stopped. Try narrowing the question.',
     failure_model_idle_timeout: 'The model did not return new content in time. Try again later.',
+    failure_metadata_selection_invalid: 'Check the number and names of the selected tables.',
+    failure_task_resource_busy:
+      'A task of this type is already using this data source. Submit again when it finishes.',
     failure_task_queue_full: 'The background task queue is full. Try again later.',
     failure_task_user_queue_full:
       'Your background task queue is full. Try again after a waiting task starts or is cancelled.',
@@ -2305,7 +2309,14 @@ export default {
     inner_role_tips: 'System built-in role, permissions cannot be edited'
   },
   datasourceMetadata: {
-    aiStackTrace: 'Exception stack trace',
+    aiRejected: 'Request not accepted',
+    aiChecking:
+      'Checking the original submission. The outcome is unknown. Please do not submit again.',
+    aiUnconfirmed:
+      'The submission could not be confirmed. Reopen this panel to check the task status.',
+    aiLatest: 'Latest task result',
+    aiDiagnosticExecution: 'Diagnostic ID (execution)',
+    aiDiagnosticRequest: 'Diagnostic ID (request)',
     aiStatusCANCELLED: 'Task cancelled',
     aiTaskRunning: '{name} task is running',
     updateTime: 'Updated at',

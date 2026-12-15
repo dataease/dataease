@@ -29,7 +29,7 @@ public final class AiErrors {
                     new Contract(500, ErrorCategory.UPSTREAM);
             case "model_idle_timeout", "execution_timeout", "provider_request_timeout", "provider_gateway_timeout" ->
                     new Contract(60005, ErrorCategory.UPSTREAM_TIMEOUT);
-            case "legacy_limits", "draft_expired", "model_required", "calc_sql_manual", "calc_dialect_manual", "calc_canvas_manual",
+            case "metadata_selection_invalid", "legacy_limits", "draft_expired", "model_required", "calc_sql_manual", "calc_dialect_manual", "calc_canvas_manual",
                     "calc_fields_invalid", "calc_field_limit", "calc_join_invalid", "calc_date_format_invalid" ->
                     new Contract(500, ErrorCategory.VALIDATION);
             case "result_expired", "editor_ended" -> new Contract(50001, ErrorCategory.NOT_FOUND);
@@ -77,6 +77,7 @@ public final class AiErrors {
             if (getCategory() == ErrorCategory.VALIDATION || ADMISSION_REFUSALS.contains(reason)) return reason;
             return switch (reason) {
                 case "forbidden", "disabled", "organization_disabled", "session_capacity", "interactive_queue_full",
+                        "task_queue_full", "task_user_queue_full", "task_resource_busy",
                         "model_disabled", "model_not_configured", "model_unverified", "model_unavailable",
                         "conversation_unavailable", "retry_unavailable", "concurrency", "conflict" -> reason;
                 default -> null;

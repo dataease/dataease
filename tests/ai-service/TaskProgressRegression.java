@@ -129,6 +129,48 @@ public final class TaskProgressRegression {
         } while (System.nanoTime() < deadline);
         throw new AssertionError("audit lookup did not find the expected terminal execution: " + execution);
     }
+    private static void verifyMetadataRejection(int port, String semantics, MetadataTaskRegression provider, JdbcTemplate jdbc) throws Exception {
+        int before = provider.requestCount();
+        String path = semantics + "?submissionKey=disabled-orders";
+        var tables = List.of("Orders");
+        var lookup = Map.of("submissionKey", "disabled-orders", "tables", tables);
+        jdbc.update("update core_ai_setting set enabled=false where id=1");
+        var refused = TaskNode.JSON.readTree(response(port, path, "POST", tables).body()).path("data");
+        jdbc.update("update core_ai_setting set enabled=true where id=1");
+        String number = refused.path("diagnosticId").asText();
+        if (!"REJECTED".equals(refused.path("admission").asText()) || !number.matches("[0-9a-f]{32}")
+                || !refused.equals(TaskNode.JSON.readTree(response(port, path, "POST", tables).body()).path("data"))
+                || !refused.equals(TaskNode.JSON.readTree(response(port, semantics + "/status", "POST", lookup).body()).path("data"))
+                || request(port, semantics + "/status", "POST", Map.of("submissionKey", "disabled-orders", "tables", List.of("Customers"))) != null)
+            throw new AssertionError("replayed metadata submission or status must recover the original refusal without new work");
+        var refusal = auditResult(port, number, "REJECTED");
+        if (!"SUBMIT".equals(refusal.at("/taskDiagnostics/stage").asText()) || !"disabled".equals(refusal.path("failureCode").asText())
+                || !"datasource-semantics".equals(refusal.path("feature").asText())
+                || !refusal.path("taskId").isNull() || refusal.path("lastSequence").asInt(-1) != 0 || refusal.toString().contains("Orders")
+                || request(port, "/ai/audit?status=REJECTED", "GET", null).path("total").asInt() != 1 || before != provider.requestCount())
+            throw new AssertionError("one safe, queryable refusal and no execution expected: " + refusal);
+        var invalid = TaskNode.JSON.readTree(response(port, "/datasource/metadata/11/ai/RELATION?submissionKey=invalid-selection", "POST", tables).body());
+        if (!"REJECTED".equals(invalid.at("/data/admission").asText()))
+            throw new AssertionError("invalid selection must report a submission refusal instead of invalid AI configuration");
+        var rejected = auditResult(port, invalid.at("/data/diagnosticId").asText(), "REJECTED");
+        if (!"metadata_selection_invalid".equals(rejected.path("failureCode").asText()))
+            throw new AssertionError("the administrator must see that the table selection was invalid");
+        String denied = "/datasource/metadata/22/ai/SEMANTIC";
+        var forbidden = TaskNode.JSON.readTree(response(port, denied + "?submissionKey=denied", "POST", tables).body());
+        var denial = auditResult(port, forbidden.at("/data/diagnosticId").asText(), "REJECTED");
+        if (!"forbidden".equals(denial.path("failureCode").asText())
+                || denial.toString().contains("Orders") || denial.hasNonNull("resourceReference")
+                || response(port, denied + "/status", "POST", lookup).statusCode() != 403
+                || request(port, "/ai/audit?status=REJECTED", "GET", null).path("total").asInt() != 3
+                || before != provider.requestCount())
+            throw new AssertionError("permission denial must not identify the resource or audit a read");
+        jdbc.update("update core_ai_audit_execution set retention_expires_at=? where id=?", System.currentTimeMillis() - 1L, number);
+        if (request(port, semantics + "/status", "POST", lookup) != null
+                || !request(port, "/ai/audit/lookup?number=" + number, "GET", null).isEmpty())
+            throw new AssertionError("an expired refusal cannot be delivered or used for diagnosis");
+        System.out.println("PASS disabled submission, duplicate and read share a single safe refusal after re-enablement; table selection and authorization are distinct");
+    }
+
     private static void verifyMetadataAudit(int port, MetadataTaskRegression provider, JdbcTemplate jdbc,
                                             Runnable changeModel, Runnable cleanRetention, AtomicBoolean auditAllowed) throws Exception {
         String datasource = "/datasource/metadata/11";
@@ -136,9 +178,24 @@ public final class TaskProgressRegression {
         var tables = List.of("Orders", "Customers");
         request(port, datasource + "/tables/add", "POST", tables);
         provider.beforeCustomers(changeModel);
-        String taskId = request(port, semantics, "POST", tables).path("id").asText();
+        String keyed = semantics + "?submissionKey=orders-original";
+        var lookup = Map.of("submissionKey", "orders-original", "tables", tables);
+        if (request(port, semantics + "/status", "POST", lookup) != null)
+            throw new AssertionError("early lookup must not create a task");
+        String taskId = request(port, keyed, "POST", tables).path("id").asText();
         var result = metadataResult(port, semantics, taskId);
+        if (!result.equals(request(port, semantics + "/status", "POST", lookup))
+                || !result.equals(request(port, keyed, "POST", tables))
+                || request(port, semantics + "/status", "POST", Map.of("submissionKey", "orders-original", "tables", tables.reversed())) != null
+                || request(port, datasource + "/ai/RELATION/status", "POST", lookup) != null
+                || provider.requestCount() != 2)
+            throw new AssertionError("missing receipt must recover only the exact submission without re-executing");
         if (!"SUCCESS".equals(result.path("status").asText())) throw new AssertionError("metadata task did not complete: " + result);
+        var latest = Map.of("includeLatest", true);
+        if (!result.equals(request(port, semantics + "/status", "POST", latest))
+                || request(port, datasource + "/ai/RELATION/status", "POST", latest) != null
+                || request(port, semantics + "/status", "POST", Map.of()) != null)
+            throw new AssertionError("new drawers recover the latest matching result; legacy active reads remain empty");
         var success = auditResult(port, taskId, "COMPLETED");
         var list = request(port, "/ai/audit", "GET", null);
         if (list.path("total").asInt() != 1 || !success.equals(list.path("items").path(0)) || !taskId.equals(success.path("taskId").asText()))
@@ -178,6 +235,8 @@ public final class TaskProgressRegression {
         jdbc.update("update core_ai_audit_execution set status='COMPLETED',failure_code=null,task_diagnostics=null,"
                         + "finished_at=?,retention_expires_at=? where id=?", historicalFinish, historicalExpiry, partialAudit.path("executionId").asText());
         cleanRetention.run();
+        if (!result.equals(request(port, semantics + "/status", "POST", latest)))
+            throw new AssertionError("latest is ordered by actual finish time, independent of submission order");
         var historicalPartial = auditResult(port, partialTask, "PARTIAL");
         if (!partialAudit.path("executionId").equals(historicalPartial.path("executionId"))
                 || !partial.path("errorCode").equals(historicalPartial.path("failureCode"))
@@ -204,6 +263,8 @@ public final class TaskProgressRegression {
         cleanRetention.run();
         if (request(port, semantics + "/status", "POST", Map.of("taskId", secondTask)) != null)
             throw new AssertionError("expired metadata delivery must be unavailable");
+        if (!result.equals(request(port, semantics + "/status", "POST", latest)))
+            throw new AssertionError("expired delivery cannot replace an available result");
         var recovered = auditResult(port, secondTask, "FAILED");
         if (!failedExecution.equals(recovered.path("executionId").asText()) || recovered.path("finishedAt").asLong() != finished)
             throw new AssertionError("retention recovery must preserve the audit ID and use the durable attempt end time: " + recovered);
@@ -227,6 +288,7 @@ public final class TaskProgressRegression {
             throw new AssertionError("audit expiry must deny both lookups and clear the attempt's diagnostic copy");
         System.out.println("PASS missing terminal callback is recovered, and task lookup survives delivery expiry with evidence until audit expiry or revocation");
 
+        verifyMetadataRejection(port, semantics, provider, jdbc);
         verifyTaskRetryAudit(port, provider);
         verifyHistoricalAudit(port, jdbc, taskId);
 
@@ -236,6 +298,15 @@ public final class TaskProgressRegression {
         var missingResult = metadataResult(port, semantics, missing);
         var missingAudit = auditResult(port, missing, "CANCELLED");
         var missingSummary = request(port, "/ai/audit/" + missingAudit.path("executionId").asText() + "/summary", "GET", null);
+        var latestFailure = request(port, semantics + "/status", "POST", latest);
+        if (!missing.equals(latestFailure.path("id").asText())
+                || !missingAudit.path("executionId").equals(latestFailure.path("diagnosticId"))
+                || latestFailure.hasNonNull("stackTrace"))
+            throw new AssertionError("the failed business result must show its retained execution number without technical details");
+        jdbc.update("update core_ai_audit_execution set retention_expires_at=? where id=?", finished, missingAudit.path("executionId").asText());
+        var afterAuditExpiry = request(port, semantics + "/status", "POST", latest);
+        if (!missing.equals(afterAuditExpiry.path("id").asText()) || afterAuditExpiry.hasNonNull("diagnosticId"))
+            throw new AssertionError("delivery can outlive its evidence, but cannot promise an expired diagnostic");
         if (!"scope_changed".equals(missingResult.path("errorCode").asText()) || provider.requestCount() != beforeMissing
                 || !"scope_changed".equals(missingSummary.path("failureCode").asText())
                 || !"Notes".equals(missingSummary.at("/taskDiagnostics/failedItems/0/item").asText())
@@ -273,7 +344,19 @@ public final class TaskProgressRegression {
         provider.holdCustomerResponse(release);
         try {
             jdbc.update("update core_ai_setting set background_timeout_seconds=10, model_idle_timeout_seconds=60 where id=1");
-            var id = request(port, semantics, "POST", List.of("Orders", "Customers")).path("id").asText();
+            String path = semantics + "?submissionKey=held-request";
+            var tables = List.of("Orders", "Customers");
+            var id = request(port, path, "POST", tables).path("id").asText();
+            var lookup = Map.of("submissionKey", "held-request", "tables", tables);
+            var progress = request(port, semantics + "/status", "POST", lookup);
+            var occupied = TaskNode.JSON.readTree(response(port, semantics + "?submissionKey=busy", "POST", tables).body());
+            if (!Set.of("QUEUED", "RUNNING").contains(progress.path("status").asText())
+                    || !id.equals(progress.path("id").asText()) || !id.equals(request(port, path, "POST", tables).path("id").asText())
+                    || !id.equals(request(port, semantics + "/status", "POST", Map.of("includeLatest", true)).path("id").asText())
+                    || request(port, semantics + "/status", "POST", Map.of("submissionKey", "unknown", "tables", tables)) != null
+                    || !"REJECTED".equals(occupied.at("/data/admission").asText()) || occupied.at("/data").hasNonNull("taskId")
+                    || !"task_resource_busy".equals(auditResult(port, occupied.at("/data/diagnosticId").asText(), "REJECTED").path("failureCode").asText()))
+                throw new AssertionError("only the original submission must recover the active task; an occupied resource rejects a different submission");
             var task = metadataResult(port, semantics, id);
             var audit = auditResult(port, id, "PARTIAL");
             long elapsed = audit.path("finishedAt").asLong() - audit.path("runStartedAt").asLong();
@@ -550,7 +633,8 @@ public final class TaskProgressRegression {
                 controllers.addAll(metadataTasks.controllers());
             }
             if (metadataAudit) controllers.add(new io.dataease.ai.server.AiAuditServer(audit));
-            var mvc = MockMvcBuilders.standaloneSetup(controllers.toArray()).build();
+            var mvc = MockMvcBuilders.standaloneSetup(controllers.toArray())
+                    .addFilters(new io.dataease.filter.RequestIdFilter(), new io.dataease.ai.audit.AiDiagnosticRequest()).build();
             var api = api(mvc); int port = api.getAddress().getPort();
             List<String> failures = new ArrayList<>();
             try {

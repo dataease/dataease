@@ -24,6 +24,72 @@ function load(file, dependencies = {}, globals = {}) {
 }
 
 const errors = load('config/axios/error', { '@/hooks/web/useI18n': {} })
+
+test('metadata recovery reads the exact ordered submission until settled and never reposts it', async () => {
+  const calls = []
+  const request = {
+    post: async config => {
+      calls.push(config)
+      if (calls.length === 1) throw new errors.DataEaseError({ status: 504, headers: {}, data: {} })
+      if (calls.length === 2) return { data: null }
+      return { data: { id: '777', status: 'SUCCESS', owned: true } }
+    }
+  }
+  const service = load('api/aiService', {
+    '@/config/axios': request,
+    '@/config/axios/error': errors
+  })
+  const api = load(
+    'api/datasourceMetadataAi',
+    {
+      '@/config/axios': request,
+      '@/config/axios/error': errors,
+      './aiService': service
+    },
+    { window: { setTimeout: callback => callback() } }
+  )
+  const tables = ['Orders', 'Customers']
+  let checking = 0
+  const accepted = await api.submitMetadataAiTask(
+    '11',
+    'SEMANTIC',
+    tables,
+    'operation',
+    () => true,
+    () => checking++
+  )
+  assert.equal(checking, 1)
+  assert.equal(accepted.id, '777')
+  assert.equal(calls[0].params.submissionKey, 'operation')
+  assert.equal(calls.length, 3)
+  for (const read of calls.slice(1)) {
+    assert.equal(read.url, '/datasource/metadata/11/ai/SEMANTIC/status')
+    assert.equal(read.data.submissionKey, 'operation')
+    assert.deepEqual([...read.data.tables], tables)
+  }
+  assert.ok(calls.every(config => config.handleErrorLocally))
+
+  const refused = new errors.DataEaseError({
+    status: 409,
+    headers: {},
+    data: { messageKey: 'i18n_ai_task_resource_busy', data: { admission: 'REJECTED' } }
+  })
+  request.post = async () => {
+    throw refused
+  }
+  await assert.rejects(
+    api.submitMetadataAiTask(
+      '11',
+      'RELATION',
+      tables,
+      'another',
+      () => true,
+      () => assert.fail('must not poll a refusal')
+    ),
+    error => error === refused
+  )
+})
+
 function page(
   baseUrl,
   desktop = false,

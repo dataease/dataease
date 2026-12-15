@@ -713,12 +713,23 @@ public class AiAuditManage {
     }
 
     /** A refusal shares the audit scope and expiry, but has no execution, task, steps or resource. */
-    public String recordRejection(AiAccess.Identity owner, String feature, String stage, String code) {
+    public AiErrors.Refusal recordRejection(AiAccess.Identity owner, String feature, String stage, String code,
+                                            String submission, String receiptKey) {
         String requestId = AiDiagnosticRequest.currentId();
         if (requestId == null || owner == null || owner.actor() == null) return null;
         try {
             if (!owner.equals(access.capture())) return null;
             return tx.execute(status -> {
+                if (submission != null) {
+                    // Serialize the refusal with the existing acceptance transaction, including
+                    // a duplicate arriving on another node or a failed read after acceptance.
+                    em.find(CoreAiTaskSchedule.class, 1L, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+                    if (!em.createQuery("select t.id from CoreAiTask t where t.submissionHash=:hash", Long.class)
+                            .setParameter("hash", submission).setMaxResults(1).getResultList().isEmpty()) return null;
+                    var previous = submissionRefusal(receiptKey);
+                    if (previous != null) return previous;
+                    persistRequest(receiptKey, requestId, null, null);
+                }
                 var settings = em.find(CoreAiSetting.class, 1L);
                 int days = settings == null || settings.getAuditRetentionDays() == null ? 30 : settings.getAuditRetentionDays();
                 long now = System.currentTimeMillis();
@@ -740,12 +751,20 @@ public class AiAuditManage {
                 row.setGapCount(0L);
                 row.setLastSequence(0);
                 em.persist(row);
-                return requestId;
+                return new AiErrors.Refusal(code, requestId);
             });
         } catch (RuntimeException unavailable) {
             LOG.warn("AI request refusal audit unavailable");
-            return null;
+            return new AiErrors.Refusal(code, null);
         }
+    }
+
+    public AiErrors.Refusal submissionRefusal(String receiptKey) {
+        var link = em.find(CoreAiAuditRequest.class, receiptKey);
+        if (link == null || link.getExecutionId() == null) return null;
+        var row = em.find(CoreAiAuditExecution.class, link.getExecutionId());
+        if (row == null || expired(row) || !"REJECTED".equals(row.getStatus())) return null;
+        return new AiErrors.Refusal(row.getFailureCode(), row.getId());
     }
 
     /** Uses the retained execution to distinguish a known invalidation from a generic progress denial. */
