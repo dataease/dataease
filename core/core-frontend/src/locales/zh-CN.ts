@@ -2175,6 +2175,8 @@ export default {
     complete: 'AI 补全说明',
     description: '业务说明',
     noDescription: '尚未填写业务说明',
+    expandDescription: '展开全文',
+    collapseDescription: '收起',
     grain: '数据粒度',
     tableSemantics: '表说明',
     semanticDetails: '详情',
