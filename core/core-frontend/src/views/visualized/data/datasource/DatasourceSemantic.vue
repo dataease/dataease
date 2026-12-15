@@ -587,6 +587,8 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
               }}
             </el-tag>
           </div>
+        </div>
+        <div class="metadata-field-header">
           <div class="metadata-heading metadata-field-heading">
             <strong class="metadata-label"
               >{{ tr('fieldSemantics') }} {{ detail ? fields.length : '' }}</strong
@@ -1043,6 +1045,10 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
   flex-shrink: 0;
   max-height: 65%;
   overflow: auto;
+}
+
+.metadata-field-header {
+  flex-shrink: 0;
 }
 
 .metadata-virtual-list {
