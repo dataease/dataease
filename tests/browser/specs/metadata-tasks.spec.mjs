@@ -101,3 +101,72 @@ test('English datasource page submits independent background tasks alongside an 
     description: '订单标注所属客户，客户表标注唯一编号，类型均为 BIGINT。尚无外键约束证据。'
   })
 })
+
+for (const code of ['task_queue_full', 'permission_unconfirmed', 'forbidden']) {
+  test('a refusal received after closing the metadata drawer remains available: ' + code, async ({ page }) => {
+    let release
+    const pending = new Promise(resolve => { release = resolve })
+    const diagnosticId = 'a'.repeat(32)
+    let submissions = 0
+    const failure = {
+      status: code === 'task_queue_full' ? 409 : 403,
+      json: { messageKey: 'i18n_ai_' + code, data: { admission: 'REJECTED', diagnosticId } }
+    }
+    await page.route('**/fixture-api/**', async route => {
+      const path = new URL(route.request().url()).pathname.slice('/fixture-api'.length)
+      if (path === '/datasource/getTables') {
+        const tables = ['Orders', 'Customers', submissions ? 'New' : 'Notes']
+        return route.fulfill({ json: tables.map(tableName => ({ tableName })) })
+      }
+      if (path === root + '/relations') return route.fulfill({ json: [] })
+      if (path === root + '/ai/RELATION/status') {
+        if (submissions && code === 'forbidden') {
+          return route.fulfill({ status: 403, json: { messageKey: 'i18n_ai_forbidden' } })
+        }
+        return route.fulfill({ body: 'null' })
+      }
+      expect(path).toBe(root + '/ai/RELATION')
+      submissions++
+      await pending
+      return route.fulfill(failure)
+    })
+    await page.goto('/?view=relations&language=en')
+    const open = page.getByRole('button', { name: 'Discover with AI' })
+    const drawer = page.getByRole('dialog')
+    await open.click()
+    await drawer.getByRole('button', { name: 'Select all' }).click()
+    await drawer.getByRole('button', { name: 'Discover joins' }).click()
+    await drawer.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(drawer).toBeHidden()
+    release()
+    await open.click()
+    await expect(drawer.getByText('Request not accepted')).toBeVisible()
+    await expect(drawer.getByText('Diagnostic ID (request) ' + diagnosticId)).toBeVisible()
+    if (code === 'forbidden') {
+      await expect(drawer.getByRole('button', { name: 'Retry' })).toBeVisible()
+      await expect(drawer.getByRole('checkbox')).toHaveCount(0)
+    } else {
+      await expect(drawer.getByText('Selected 2 / 3')).toBeVisible()
+      await expect(drawer.getByRole('checkbox', { name: /New/ })).not.toBeChecked()
+      if (code === 'permission_unconfirmed') {
+        await expect(drawer.getByText(/Access permissions could not be verified/)).toBeVisible()
+      }
+    }
+    await page.evaluate(() => {
+      document.execCommand = command => {
+        if (command !== 'copy') return false
+        window.copiedNumber = document.activeElement.value
+        return true
+      }
+    })
+    await drawer.getByRole('button', { name: 'Copy diagnostic ID' }).click()
+    expect(await page.evaluate(() => window.copiedNumber)).toBe(diagnosticId)
+    await page.evaluate(() => window.aiSwitchUser('workspace'))
+    await expect(drawer).toBeHidden()
+    await open.click()
+    await expect(drawer.getByText('Request not accepted')).toHaveCount(0)
+    await expect(drawer.getByText(diagnosticId, { exact: false })).toHaveCount(0)
+    if (code !== 'forbidden') await expect(drawer.getByText('Selected 0 / 3')).toBeVisible()
+    expect(submissions).toBe(1)
+  })
+}
