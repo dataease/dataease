@@ -46,14 +46,20 @@ export const getMetadataAiTask = (id: string, kind: MetadataAiKind, taskId?: str
     handleErrorLocally: true
   })
 
+// Older servers return these specific submission conflicts without issuing a receipt.
+const legacyRefusals = new Set([
+  'i18n_ai_task_queue_full',
+  'i18n_ai_task_user_queue_full',
+  'i18n_ai_task_resource_busy',
+  'i18n_ai_model_disabled',
+  'i18n_ai_model_unavailable',
+  'i18n_ai_model_unverified',
+  'i18n_ai_model_not_configured'
+])
+
 export const metadataReadInterrupted = (error: unknown) => {
   if (!isRequestError(error) || rejectedAdmission(error)) return false
   const status = error.response?.status
-  // Older servers reject full queues before admission without issuing a receipt.
-  if (status === 409) {
-    const key = errorBody(error.response?.data).messageKey
-    if (key === 'i18n_ai_task_queue_full' || key === 'i18n_ai_task_user_queue_full') return false
-  }
   return !status || [408, 409, 429].includes(status) || status >= 500
 }
 
@@ -79,6 +85,12 @@ export async function submitMetadataAiTask(
     if (data) return data
   } catch (error) {
     if (!metadataReadInterrupted(error)) throw error
+    if (
+      isRequestError(error) &&
+      error.response?.status === 409 &&
+      legacyRefusals.has(errorBody(error.response.data).messageKey ?? '')
+    )
+      throw error
   }
   if (!current()) return
   checking()

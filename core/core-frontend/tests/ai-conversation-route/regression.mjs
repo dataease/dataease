@@ -72,7 +72,12 @@ test('metadata recovery reads the exact ordered submission until settled and nev
   for (const data of [
     { messageKey: 'i18n_ai_task_resource_busy', data: { admission: 'REJECTED' } },
     { messageKey: 'i18n_ai_task_queue_full' },
-    { messageKey: 'i18n_ai_task_user_queue_full' }
+    { messageKey: 'i18n_ai_task_user_queue_full' },
+    { messageKey: 'i18n_ai_task_resource_busy' },
+    { messageKey: 'i18n_ai_model_disabled' },
+    { messageKey: 'i18n_ai_model_unavailable' },
+    { messageKey: 'i18n_ai_model_unverified' },
+    { messageKey: 'i18n_ai_model_not_configured' }
   ]) {
     const refused = new errors.DataEaseError({ status: 409, headers: {}, data })
     request.post = async () => {
