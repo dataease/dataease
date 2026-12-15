@@ -1560,7 +1560,7 @@ export default {
     append_validation_failed_detail:
       'Full file validation failed: {detail}. No data has been written.',
     append_validate_full_success: 'Latest file structure and full data validation passed',
-    append_rule_saved: 'Saved successfully. Rule v{version} generated',
+    append_rule_saved: 'Rule v{version} generated after saving',
     append_download_errors: 'Download error details',
     append_no_data: 'No data to append',
     append_sheet_missing:
