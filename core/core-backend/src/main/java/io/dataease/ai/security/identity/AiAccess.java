@@ -36,6 +36,11 @@ public class AiAccess {
             // A new question must recheck even when invoked inside an older accepted operation.
             verify(owner, false);
             return new AcceptedUsage(owner);
+        } catch (AiErrors.Failure denied) {
+            // An unavailable permission provider cannot confirm revocation for a new question.
+            if ("forbidden".equals(denied.safeCode()) && denied.getCause() instanceof RuntimeException cause)
+                throw AiErrors.editorPermissionFailure(cause);
+            throw denied;
         } finally {
             if (previous == null) verifiedUsage.remove(); else verifiedUsage.set(previous);
         }

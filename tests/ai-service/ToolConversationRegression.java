@@ -278,6 +278,38 @@ public final class ToolConversationRegression {
         }
     }
 
+    private static void verifyOpeningPermission(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> sent) throws Exception {
+        String previous = mode.get();
+        int before = sent.size();
+        try {
+            for (var draft : List.of(JSON.createObjectNode().put("scene", "dataset-sql").put("resourceId", "11")
+                    .put("editorId", "sql-access").put("sql", ""), (com.fasterxml.jackson.databind.node.ObjectNode) JSON.readTree(CalcFieldRegression.opening()))) {
+                for (String check : List.of("usage-unavailable", "read-denied", "editor-access-unavailable")) {
+                    String expected = "read-denied".equals(check) ? "forbidden" : "permission_unconfirmed";
+                    mode.set(check);
+                    String key = draft.path("scene").asText() + "-" + check;
+                    var reply = mvc.perform(post("/ai/conversations").header("X-DE-Error-Contract", "2")
+                            .contentType(MediaType.APPLICATION_JSON).content(JSON.writeValueAsBytes(draft.put("openKey", key))))
+                            .andReturn().getResponse();
+                    mode.set(previous);
+                    var error = JSON.readTree(reply.getContentAsByteArray());
+                    var number = error.at("/data/diagnosticId").asText();
+                    if (reply.getStatus() != 403 || !("i18n_ai_" + expected).equals(error.path("messageKey").asText())
+                            || !"REJECTED".equals(error.at("/data/admission").asText()) || !number.matches("[0-9a-f]{32}")
+                            || error.toString().contains("private-") || sent.size() != before)
+                        throw new AssertionError("Expected safe " + key + " rejection: " + error);
+                    var rows = JSON.readTree(mvc.perform(get("/ai/audit/lookup").param("number", number))
+                            .andReturn().getResponse().getContentAsByteArray());
+                    if (rows.size() != 1 || !"REJECTED".equals(rows.at("/0/status").asText())
+                            || !expected.equals(rows.at("/0/failureCode").asText()) || rows.toString().contains("private-"))
+                        throw new AssertionError("Missing safe opening diagnostics: " + rows);
+                }
+            }
+        } finally {
+            mode.set(previous);
+        }
+    }
+
     private static void verifyIncompleteFields(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> sent) throws Exception {
         String previous = mode.getAndSet("incomplete-fields");
         sent.clear();
@@ -897,6 +929,7 @@ public final class ToolConversationRegression {
             var beans = new StaticListableBeanFactory();
             beans.addBean("permission", (InteractiveAuthApi) Proxy.newProxyInstance(ToolConversationRegression.class.getClassLoader(), new Class<?>[]{InteractiveAuthApi.class}, (proxy, method, args) -> {
                 if (Set.of("checkAiAllowed", "checkAiCommunityAllowed").contains(method.getName())) {
+                    if ("usage-unavailable".equals(mode.get())) throw new IllegalStateException("private-usage-error");
                     usageChecks.incrementAndGet(); return userEnabled.get() && (Objects.equals(args[0], 1L) || "calc-open-concurrency".equals(mode.get()) && Objects.equals(args[0], 2L));
                 }
                 if (method.getName().equals("checkAiAuditAccess")) return Objects.equals(args[0], 1L);
@@ -905,6 +938,7 @@ public final class ToolConversationRegression {
                 if (method.getName().equals("checkAuth")) {
                     var request = (BusiPerCheckDTO) args[0];
                     if ("sql-field-history".equals(mode.get())) fieldHistory.authorizationChecks.incrementAndGet();
+                    if ("read-denied".equals(mode.get())) throw new DEException(70001, "private-read-denial");
                     if ("editor-access-unavailable".equals(mode.get())) throw new IllegalStateException("private-read-error");
                     if (!operationAllowed.get() || !Set.of(11L, 12L).contains(request.getId()) || Objects.equals(request.getId(), 11L) && !firstResourceAllowed.get() || Objects.equals(request.getId(), 12L) && !secondResourceAllowed.get() || request.getBusiEnum() != BusiResourceEnum.DATASOURCE || request.getAuthEnum() != AuthEnum.READ) throw AiErrors.error("forbidden");
                     var gate = holdBeforeModel.get();
@@ -985,6 +1019,7 @@ public final class ToolConversationRegression {
                 var diagnosticMvc = MockMvcBuilders.standaloneSetup(new ConnectedEditor(manage), new io.dataease.ai.server.AiAuditServer(audit),
                         new io.dataease.ai.server.AiConfigurationServer(config, null))
                         .setControllerAdvice(new GlobalExceptionHandler()).addFilters(new RequestIdFilter(), new AiDiagnosticRequest()).build();
+                verifyOpeningPermission(diagnosticMvc, mode, sent);
                 calculated.verifyPermissionCheck(diagnosticMvc);
                 verifyIncompleteFields(diagnosticMvc, mode, sent);
                 DatasetSqlPreviewRegression.verifyInconsistentRevision(diagnosticMvc, previewMvc);

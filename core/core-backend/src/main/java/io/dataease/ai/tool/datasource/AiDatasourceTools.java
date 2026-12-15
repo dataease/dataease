@@ -459,8 +459,12 @@ public class AiDatasourceTools {
         var identity = access.capture();
         access.verify(identity, false);
         // tree 沿原业务路径取得当前工作空间范围；可见不代替对应操作授权。
-        if (resources().stream().noneMatch(resource -> resource.id().equals(resourceId))) throw AiErrors.error("forbidden");
-        requireRead(identity, id);
+        try {
+            if (resources().stream().noneMatch(resource -> resource.id().equals(resourceId))) throw AiErrors.error("forbidden");
+            requireRead(identity, id);
+        } catch (RuntimeException failure) {
+            throw AiErrors.editorPermissionFailure(failure);
+        }
         access.verify(identity, false);
         // 操作授权必须显式执行：内部 Java 调用不触发 HTTP DePermit 拦截。
         var resource = datasources.getSimpleDs(id);
@@ -473,7 +477,7 @@ public class AiDatasourceTools {
         if (identity.deployment().organizations()) {
             // 许可模式仍要求真实权限提供者；缺失或拒绝不能落入社区默认实现。
             var auth = authorization.getIfAvailable();
-            if (auth == null) throw AiErrors.error("forbidden");
+            if (auth == null) throw AiErrors.error("permission_unconfirmed");
             auth.checkAuth(request);
         } else if (!permissions.checkAuth(request)) {
             // 已验证的社区身份沿用 SQL 业务的模式感知授权入口；不调用仅许可模式可用的端点。
