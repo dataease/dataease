@@ -5342,6 +5342,12 @@ export default {
     map_resource_load_error: '地图资源加载失败，请检查 Style 中的资源地址和跨域设置'
   },
   setting_basic: {
+    localLoginScope: '本地密码登录范围',
+    localLoginAll: '允许所有本地用户',
+    localLoginAdmin: '仅允许内置 admin',
+    localLoginScopeTip:
+      '普通用户下次登录须使用已绑定且已启用的认证方式。请先确认用户已完成绑定，避免无法登录。',
+
     default_open_tips: '涉及仪表板、数据大屏等资源的新建与编辑界面',
     third_platform_settings: '第三方平台设置',
     autoCreateUser: '第三方自动创建用户',
@@ -6648,8 +6654,42 @@ export default {
     download: '下载'
   },
   userCenter: {
+    binding_password_placeholder: '请输入当前 DE 登录密码',
+    binding_unbind_failed: '解绑失败，请稍后重试。',
+    binding_unbind_confirm: '确认解绑',
+    binding_user: 'DE 用户',
+    binding_session_missing: '原 DE 登录会话已失效，请返回后重新登录并发起绑定。',
+    binding_back: '返回个人信息',
+    binding_enterprise: '企业认证',
+    binding_office: '办公平台',
+    binding_disabled: '已停用',
+    binding_provider_hint: '使用 {0} 账号登录',
+    binding_none: '管理员尚未启用此类登录方式',
+    binding_de_identity: '验证 DE 身份',
+    binding_de_password: '验证 DE 密码',
+    binding_directory: '验证目录账号',
+    binding_platform: '验证平台账号',
+    binding_confirm: '确认绑定',
+    binding_current: '当前 DE 账号为 {0}（{1}）。',
+    binding_directory_account: '目录账号',
+    binding_directory_password: '目录密码',
+    binding_redirect_hint: '将跳转至 {0} 认证页面，认证完成后返回确认绑定。',
+    binding_scan: '请使用 {0} 扫码验证身份',
+    binding_conflict:
+      '此外部账号已绑定其他 DE 用户，或当前用户已绑定该来源的其他账号。请取消本次绑定。',
+    binding_verified: '平台身份已验证。请确认要关联的账号。',
+    binding_de_user: '当前 DE 用户',
+    binding_source: '认证来源',
+    binding_external_account: '外部账号',
+    binding_keep_permissions: '绑定后可通过 {0} 登录当前用户，沿用现有组织、角色和资源权限。',
+    binding_next: '下一步',
+    binding_verify_directory: '验证目录账号',
+    binding_go_sso: '前往认证',
+    binding_expired: '绑定请求无效或已过期，请重新发起绑定。',
+    binding_unbind_hint: '解绑后，此外部账号将无法通过 {0} 登录当前 DE 用户。',
+
     bind_confirm: '确认将 {0} 账号绑定到当前账户。请验证身份后继续扫码。',
-    bind_password: '输入当前密码',
+    bind_password: '当前 DE 登录密码',
     bind_mfa: '输入已绑定的 MFA 六位验证码',
     bind_reauth_unavailable:
       '当前账户没有符合安全策略的身份验证方式，请先完成 MFA 配置或联系管理员。',

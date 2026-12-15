@@ -1,4 +1,5 @@
 <template>
+  <BindingCallback v-if="bindingCallback" login-page @failed="bindingFailed" />
   <div v-if="loginCategory.qrcode" :class="{ 'de-qr-hidden': !qrStatus }">
     <QrTab
       v-if="qrStatus"
@@ -32,12 +33,8 @@
 </template>
 
 <script lang="ts" setup>
-import {
-  isBindingCallback,
-  pendingBinding,
-  bindingReturnPath,
-  bindingCallbackPath
-} from '@/utils/platformBinding'
+import { bindingCallbackState } from '@/utils/platformBinding'
+import BindingCallback from './BindingCallback.vue'
 import { exchangeOauth2Token, oauth2CodeKey } from '@/utils/oauth2Login'
 import { ref, onMounted, reactive, nextTick } from 'vue'
 import QrcodeLdap from './QrcodeLdap.vue'
@@ -330,19 +327,14 @@ const auto2Platform = async () => {
   emits('autoCallback', resultParam)
 }
 
+const bindingCallback = bindingCallbackState()
+const bindingFailed = () => emits('autoCallback', { preheat: false, activeName: 'simple' })
 onMounted(() => {
+  if (bindingCallback) return
   wsCache.delete('de-platform-client')
   init(async () => {
     const state = callBackType()
-    if (isBindingCallback(state)) {
-      const pending = pendingBinding(state)
-      if (pending && pending.returnPath !== bindingReturnPath()) {
-        window.location.replace(
-          bindingCallbackPath(pending) + window.location.search + window.location.hash
-        )
-      }
-      return
-    } else if (window.location.pathname.includes('/casbi/')) {
+    if (window.location.pathname.includes('/casbi/')) {
       platformLogin(3)
     } else if (window.location.pathname.includes('/oidcbi/')) {
       platformLogin(2)

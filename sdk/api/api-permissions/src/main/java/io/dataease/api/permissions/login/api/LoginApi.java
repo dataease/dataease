@@ -46,6 +46,11 @@ public interface LoginApi {
     @PostMapping("/login/platformLogin/{origin}")
     TokenVO platformLogin(@PathVariable("origin") Integer origin);
 
+    @PostMapping("/login/platformBinding/{origin}")
+    io.dataease.api.permissions.user.api.PlatformBindApi.Identity platformBinding(
+            @PathVariable("origin") Integer origin,
+            @RequestBody io.dataease.api.permissions.user.api.PlatformBindApi.State request);
+
     @Operation(summary = "登出")
     @ApiOperationSupport(order = 4)
     @GetMapping("/logout")

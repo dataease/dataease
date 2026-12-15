@@ -5325,6 +5325,12 @@ export default {
     map_resource_load_error: '地圖資源載入失敗，請檢查 Style 中的資源地址和跨域設定'
   },
   setting_basic: {
+    localLoginScope: '本地密碼登入範圍',
+    localLoginAll: '允許所有本地使用者',
+    localLoginAdmin: '僅允許內建 admin',
+    localLoginScopeTip:
+      '一般使用者下次登入須使用已綁定且已啟用的認證方式。請先確認使用者已完成綁定，避免無法登入。',
+
     default_open_tips: '涉及儀表板、數據大屏等資源的新建與編輯界面',
     third_platform_settings: '第三方平台設定',
     autoCreateUser: '第三方自動建立使用者',
@@ -6632,8 +6638,42 @@ export default {
     download: '下載'
   },
   userCenter: {
+    binding_password_placeholder: '請輸入目前 DE 登入密碼',
+    binding_unbind_failed: '解除綁定失敗，請稍後重試。',
+    binding_unbind_confirm: '確認解除綁定',
+    binding_user: 'DE 使用者',
+    binding_session_missing: '原 DE 登入工作階段已失效，請返回後重新登入並發起綁定。',
+    binding_back: '返回個人資訊',
+    binding_enterprise: '企業認證',
+    binding_office: '辦公平台',
+    binding_disabled: '已停用',
+    binding_provider_hint: '使用 {0} 帳號登入',
+    binding_none: '管理員尚未啟用此類登入方式',
+    binding_de_identity: '驗證 DE 身分',
+    binding_de_password: '驗證 DE 密碼',
+    binding_directory: '驗證目錄帳號',
+    binding_platform: '驗證平台帳號',
+    binding_confirm: '確認綁定',
+    binding_current: '目前 DE 帳號為 {0}（{1}）。',
+    binding_directory_account: '目錄帳號',
+    binding_directory_password: '目錄密碼',
+    binding_redirect_hint: '將跳轉至 {0} 認證頁面，認證完成後返回確認綁定。',
+    binding_scan: '請使用 {0} 掃碼驗證身分',
+    binding_conflict:
+      '此外部帳號已綁定其他 DE 使用者，或目前使用者已綁定該來源的其他帳號。請取消本次綁定。',
+    binding_verified: '平台身分已驗證。請確認要關聯的帳號。',
+    binding_de_user: '目前 DE 使用者',
+    binding_source: '認證來源',
+    binding_external_account: '外部帳號',
+    binding_keep_permissions: '綁定後可透過 {0} 登入目前使用者，沿用現有組織、角色和資源權限。',
+    binding_next: '下一步',
+    binding_verify_directory: '驗證目錄帳號',
+    binding_go_sso: '前往認證',
+    binding_expired: '綁定請求無效或已過期，請重新發起綁定。',
+    binding_unbind_hint: '解除綁定後，此外部帳號將無法透過 {0} 登入目前 DE 使用者。',
+
     bind_confirm: '確認將 {0} 帳號綁定至目前帳戶。請驗證身分後繼續掃碼。',
-    bind_password: '輸入目前密碼',
+    bind_password: '目前 DE 登入密碼',
     bind_mfa: '輸入已綁定的 MFA 六位驗證碼',
     bind_reauth_unavailable:
       '目前帳戶沒有符合安全原則的身分驗證方式，請先完成 MFA 設定或聯絡管理員。',
