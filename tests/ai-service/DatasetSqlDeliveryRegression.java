@@ -244,8 +244,19 @@ final class DatasetSqlDeliveryRegression {
         String path = "/ai/conversations/" + session.path("sessionId").asText();
         int before = requests.size();
         try {
-            // The question fits admission, but the complete model payload exceeds the configured input limit.
             String executions = path + "/executions";
+            String oversized = "问".repeat(30001);
+            var draft = post("/ai/conversations").header(ErrorResponses.CONTRACT, "2").contentType(MediaType.APPLICATION_JSON)
+                    .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "editorId", "oversize", "resourceId", "11",
+                            "openKey", "oversize-draft", "sql", oversized)));
+            assertRefused(mvc, mvc.perform(draft).andReturn().getResponse(), "input_limit", "OPEN");
+            var question = post(executions).header(ErrorResponses.CONTRACT, "2").contentType(MediaType.APPLICATION_JSON)
+                    .content(JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
+                            "submissionKey", "oversize-question", "text", oversized)));
+            var refused = assertRefused(mvc, mvc.perform(question).andReturn().getResponse(), "input_limit", "START");
+            if (!refused.equals(assertRefused(mvc, lookupMvc.perform(question).andReturn().getResponse(), "input_limit", "START")))
+                throw new AssertionError("An oversized question must replay the original refusal");
+            // The question fits admission, but the complete model payload exceeds the configured input limit.
             var first = assertStartupFailure(mvc, lookupMvc, executions, "", Map.of(
                     "contextVersion", session.path("contextVersion").asText(), "submissionKey", "startup", "text", "问".repeat(30000)));
             String original = first.path("executionId").asText();

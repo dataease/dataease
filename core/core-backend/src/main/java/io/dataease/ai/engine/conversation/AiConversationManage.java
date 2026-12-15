@@ -343,20 +343,19 @@ public class AiConversationManage implements AiToolConversationFeature {
     private Session open(Open request, boolean single) {
         AiAccess.Identity owner = identity();
         if (request == null || request.editorId() == null || request.editorId().isBlank() || request.editorId().length() > 100
-                || request.resourceId() != null && !request.resourceId().matches("[0-9]{1,20}|")
-                || request.sql() != null && request.sql().length() > 30000) throw AiErrors.error("invalid");
+                || request.resourceId() != null && !request.resourceId().matches("[0-9]{1,20}|")) throw AiErrors.error("invalid");
         key(request.openKey());
         String opening = fingerprint("open", single, request.scene(), request.resourceId(), request.editorId(), request.sql());
         if (Boolean.TRUE.equals(request.isCross())) opening = fingerprint("cross", opening);
         if (request.systemVariableNames() != null)
             opening = fingerprint("variables", opening, io.dataease.utils.JsonUtil.toJSONString(request.systemVariableNames()));
-        boolean oversized = false;
+        boolean oversized = request.sql() != null && request.sql().length() > 30000;
         String draftVersion = AiPromptFingerprint.of(new Prompt(Objects.toString(request.sql(), "")));
         if (request.calcField() != null) {
             if (!"dataset-calc-field".equals(request.scene())) throw AiErrors.error("invalid");
             String draft = (String) io.dataease.utils.JsonUtil.toJSONString(request.calcField());
             if (draft == null) throw AiErrors.error("invalid");
-            oversized = draft.length() > 512_000;
+            oversized |= draft.length() > 512_000;
             draftVersion = fingerprint(draftVersion, draft);
             opening = fingerprint(opening, draftVersion);
         }
@@ -695,7 +694,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
     public Execution start(String id, Turn request) {
         State state = owned(id);
-        if (request == null || request.text() == null || request.text().isBlank() || request.text().length() > 30000
+        if (request == null || request.text() == null || request.text().isBlank()
                 || !Objects.equals(request.contextVersion(), state.view.contextVersion())) throw AiErrors.error("scope_changed");
         key(request.submissionKey());
         synchronized (sessions) {
@@ -714,7 +713,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 }
                 if (state.retired || state.single && !state.runs.isEmpty()) throw AiErrors.unsupported("conversation_unavailable");
                 requireConnection(state, request.subscription());
-                if (state.turns >= MAX_TURNS || state.tasks.size() >= 50) throw AiErrors.error("input_limit");
+                if (request.text().length() > 30000 || state.turns >= MAX_TURNS || state.tasks.size() >= 50) throw AiErrors.error("input_limit");
                 task = prepareTask(state, request, availableTools(state), false);
                 var binding = bind(state, "task", request.submissionKey(), accepted, task);
                 if (binding != null && binding.task != task) throw AiErrors.error("conflict");

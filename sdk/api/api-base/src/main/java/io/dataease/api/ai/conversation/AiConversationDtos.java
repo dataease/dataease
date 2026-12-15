@@ -39,7 +39,8 @@ public final class AiConversationDtos {
     public record Open(@NotBlank @Pattern(regexp = "sql|dataset-sql|dataset-calc-field") String scene,
                        @Pattern(regexp = "[0-9]{1,20}|") String resourceId,
                        @NotBlank @Size(max = 100) String editorId,
-                       @Size(max = 30000) String sql, @Size(max = 100) String openKey,
+                       // Admission checks the 30,000-character limit so lookups can replay the same refusal.
+                       String sql, @Size(max = 100) String openKey,
                        @Size(max = 100) String previousSessionId, Boolean isCross,
                        @Size(max = 64) java.util.List<@NotBlank @Size(max = 256) String> systemVariableNames, @Valid SqlPreview preview, CalcFieldDraft calcField,
                        @Size(max = 100) String previousExecutionId, @Valid SuggestionReference suggestionReference,
@@ -96,7 +97,8 @@ public final class AiConversationDtos {
     /** A shortcut reported by the editor. Its label and number are conversational input only. */
     public record ReplyChoice(int answerNumber, int optionNumber, @NotBlank @Size(max = 30000) String text) {}
     public record Turn(@NotBlank @Size(max = 100) String contextVersion,
-                       @NotBlank @Size(max = 30000) String text, @Size(max = 100) String submissionKey, GenerationBasis generationBasis,
+                       // Both turn paths enforce the same 30,000-character limit in the conversation service.
+                       @NotBlank String text, @Size(max = 100) String submissionKey, GenerationBasis generationBasis,
                        @Size(max = 64) String subscription, @Valid @JsonInclude(JsonInclude.Include.NON_NULL) ReplyChoice choice) {
         public Turn(String contextVersion, String text, String submissionKey, GenerationBasis generationBasis, String subscription) {
             this(contextVersion, text, submissionKey, generationBasis, subscription, null);
