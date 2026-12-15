@@ -91,7 +91,7 @@ public class AiCalcFieldScene implements AiConversationScene {
         var canvas = new CalcFieldCanvas(metadata, resource, isCross, sqlValidator, baseDialect.adapter(), sqlOutputProof);
         var saved = access.authorizedDataset(draft);
         canvas.rebuild(draft, saved, input.sqlOutputEvidence());
-        CalcFieldInputs.checkFieldList(draft.getAllFields());
+        CalcFieldInputs.checkFieldList(draft.getAllFields(), canvas.physical);
         var grant = access.grant(draft, canvas.columns, input.fieldId(), saved);
         if (canvas.hasDraftSql && (!grant.hidden().isEmpty() || grant.rowRestricted())) throw AiErrors.error("calc_sql_manual");
         CalcFieldInputs.checkNodes(draft.getUnion().getFirst(), grant);
