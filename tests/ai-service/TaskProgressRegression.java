@@ -136,6 +136,8 @@ public final class TaskProgressRegression {
         var lookup = Map.of("submissionKey", "disabled-orders", "tables", tables);
         jdbc.update("update core_ai_setting set enabled=false where id=1");
         var refused = TaskNode.JSON.readTree(response(port, path, "POST", tables).body()).path("data");
+        if (!refused.equals(TaskNode.JSON.readTree(response(port, semantics + "/status", "POST", lookup).body()).path("data")))
+            throw new AssertionError("an original refusal must remain verifiable while AI is disabled");
         jdbc.update("update core_ai_setting set enabled=true where id=1");
         String number = refused.path("diagnosticId").asText();
         if (!"REJECTED".equals(refused.path("admission").asText()) || !number.matches("[0-9a-f]{32}")
@@ -196,7 +198,14 @@ public final class TaskProgressRegression {
                 || request(port, datasource + "/ai/RELATION/status", "POST", latest) != null
                 || request(port, semantics + "/status", "POST", Map.of()) != null)
             throw new AssertionError("new drawers recover the latest matching result; legacy active reads remain empty");
+        jdbc.update("update core_ai_setting set enabled=false where id=1");
+        for (var query : List.of(lookup, latest, Map.of("taskId", taskId))) {
+            var blocked = response(port, semantics + "/status", "POST", query);
+            if (blocked.statusCode() == 200 || blocked.body().contains("Orders") || blocked.body().contains("admission"))
+                throw new AssertionError("disabled AI must prevent business delivery without auditing the read: " + query);
+        }
         var success = auditResult(port, taskId, "COMPLETED");
+        jdbc.update("update core_ai_setting set enabled=true where id=1");
         if (result.at("/metadata/completed").asInt() != 2 || result.path("written").asInt() != 4
                 || !result.path("metadata").equals(success.at("/taskDiagnostics/metadata")))
             throw new AssertionError("two tables and four description writes must agree in delivery and audit: " + result);
