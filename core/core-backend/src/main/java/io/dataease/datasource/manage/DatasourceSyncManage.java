@@ -49,7 +49,10 @@ import org.apache.commons.lang3.StringUtils;
 import org.quartz.JobExecutionContext;
 import org.quartz.JobDataMap;
 import org.quartz.JobKey;
+import org.quartz.Trigger;
 import org.quartz.TriggerKey;
+import org.quartz.CronTrigger;
+import org.quartz.SimpleTrigger;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -1238,7 +1241,7 @@ public class DatasourceSyncManage {
             JobKey job = new JobKey(task.getId().toString(), task.getDsId().toString());
             TriggerKey trigger = new TriggerKey(job.getName(), job.getGroup());
             var data = scheduleManager.getDefaultJobDataMap(job.getGroup(), task.getCron(), job.getName(), task.getUpdateType());
-            Date start = new Date(task.getStartTime());
+            Date start = task.getStartTime() == null ? new Date() : new Date(task.getStartTime());
             if (StringUtils.equalsIgnoreCase(task.getSyncRate(), DatasourceTaskServer.ScheduleType.RIGHTNOW.toString())) {
                 scheduleManager.addSingleJob(job, trigger, ExtractDataJob.class, start, data);
             } else {
@@ -1261,7 +1264,8 @@ public class DatasourceSyncManage {
             try {
                 JobKey job = new JobKey(task.getId().toString(), task.getDsId().toString());
                 TriggerKey trigger = new TriggerKey(job.getName(), job.getGroup());
-                if (scheduleManager.readTrigger(trigger) != null) {
+                Trigger existing = scheduleManager.readTrigger(trigger);
+                if (existing != null && scheduleMatches(task, existing)) {
                     datasourceTaskServer.markScheduleRegistered(task.getId());
                     continue;
                 }
@@ -1274,6 +1278,26 @@ public class DatasourceSyncManage {
                 LogUtil.error("Failed to recover schedule for task " + task.getId(), e);
             }
         }
+    }
+
+    private boolean scheduleMatches(CoreDatasourceTask task, Trigger trigger) {
+        boolean immediate = StringUtils.equalsIgnoreCase(task.getSyncRate(),
+                DatasourceTaskServer.ScheduleType.RIGHTNOW.toString());
+        if (immediate) {
+            return trigger instanceof SimpleTrigger;
+        }
+        if (!(trigger instanceof CronTrigger cron)) {
+            return false;
+        }
+        if (!StringUtils.equals(task.getCron(), cron.getCronExpression())) {
+            return false;
+        }
+        Date start = task.getStartTime() == null ? null : new Date(task.getStartTime());
+        if (!Objects.equals(cron.getStartTime(), start)) {
+            return false;
+        }
+        Date end = task.getEndTime() == null || task.getEndTime() == 0 ? null : new Date(task.getEndTime());
+        return Objects.equals(cron.getEndTime(), end);
     }
 
     public void addSchedule(CoreDatasourceTask datasourceTask) throws DEException {
@@ -1300,7 +1324,7 @@ public class DatasourceSyncManage {
             }
             return;
         }
-        var start = new Date(datasourceTask.getStartTime());
+        var start = new Date(datasourceTask.getStartTime() == null ? System.currentTimeMillis() : datasourceTask.getStartTime());
         var triggerData = new JobDataMap();
         Runnable publish = immediate
             ? () -> scheduleManager.addOrUpdateSingleJob(job, trigger, ExtractDataJob.class, start, data, triggerData)
