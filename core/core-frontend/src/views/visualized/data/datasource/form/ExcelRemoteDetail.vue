@@ -408,6 +408,12 @@ const validateRemoteExcel = () => {
     appendValidateSuccess.value = ok
     return Promise.resolve(ok)
   }
+  if (!appendRule.loaded || !appendRule.fileKey) {
+    return loadData().then(loaded => {
+      if (!loaded) return false
+      return validateAppendRuleData()
+    })
+  }
   return validateAppendRuleData()
 }
 
@@ -580,11 +586,11 @@ const loadData = () => {
       request.persist = true
       loading.value = true
       loadRemoteFile(request)
-        .then(res => {
+        .then(async res => {
           loading.value = false
           uploadSuccess(res)
           if (isEdit.value) {
-            loadAppendPreview(res)
+            await loadAppendPreview(res)
           }
           loading.value = false
           resolve(true)
@@ -674,7 +680,7 @@ const loadAppendPreview = async response => {
       // 读取已有规则失败时，按无确认映射处理
     }
   }
-  previewAppend({
+  return previewAppend({
     datasourceId: form.value.id || 0,
     fileKey: response.data.path,
     confirmedMappings
