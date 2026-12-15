@@ -2111,6 +2111,7 @@ export default {
     aiStatusSUCCESS: '任务已完成',
     aiStatusPARTIAL: '任务部分完成',
     aiStatusFAILED: '任务失败',
+    aiSemanticFailed: 'AI补充说明任务失败',
     aiRelationResult: '新增 {written} 条 AI 生成关联，跳过 {skipped} 条。',
     aiSemanticResult:
       '补全 {written} 条 AI 生成记录，{skipped} 张表无需写入，{failed} 张表处理失败。',

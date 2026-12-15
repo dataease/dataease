@@ -2098,6 +2098,7 @@ export default {
     aiStatusSUCCESS: '任務已完成',
     aiStatusPARTIAL: '任務部分完成',
     aiStatusFAILED: '任務失敗',
+    aiSemanticFailed: 'AI補充說明任務失敗',
     aiRelationResult: '新增 {written} 筆AI 生成關聯，略過 {skipped} 筆。',
     aiSemanticResult:
       '補全 {written} 筆AI 生成記錄，{skipped} 張表無需寫入，{failed} 張表處理失敗。',
