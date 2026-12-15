@@ -101,6 +101,19 @@ final class DatasetSqlPreviewRegression {
                 "runId", runId, "evidence", proof));
     }
 
+    static void verifyInconsistentRevision(MockMvc mvc, MockMvc previews) throws Exception {
+        var stale = run(previews, FIXED, 4, true);
+        stale.put("currentRevision", 3);
+        var response = mvc.perform(post("/ai/conversations").header("X-DE-Error-Contract", "2")
+                .contentType(MediaType.APPLICATION_JSON).content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql",
+                        "resourceId", "11", "isCross", false, "editorId", "preview-diagnostics", "sql", FIXED,
+                        "preview", stale, "openKey", "stale-sql-preview")))).andReturn().getResponse();
+        var error = JSON.readTree(response.getContentAsByteArray());
+        if (response.getStatus() != 400 || !"i18n_ai_sql_preview_invalid".equals(error.path("messageKey").asText())
+                || !"REJECTED".equals(error.at("/data/admission").asText()) || error.toString().contains(FIXED))
+            throw new AssertionError("Inconsistent SQL preview revisions must prompt a new preview: " + error);
+    }
+
     static void verify(MockMvc mvc, MockMvc previews, AiSecrets keys, CalcFieldRegression calculated,
                        AtomicReference<String> mode, List<JsonNode> sent, AtomicLong sourceRevision,
                        AtomicBoolean firstResourceAllowed) throws Exception {

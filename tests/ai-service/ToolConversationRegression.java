@@ -278,6 +278,29 @@ public final class ToolConversationRegression {
         }
     }
 
+    private static void verifyIncompleteFields(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> sent) throws Exception {
+        String previous = mode.getAndSet("incomplete-fields");
+        sent.clear();
+        try {
+            var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                    .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11",
+                            "editorId", "missing-fields", "sql", "", "isCross", false)))).andReturn().getResponse().getContentAsByteArray());
+            var run = start(mvc, session, "Read fields in AI_PROBE");
+            failedRun(mvc, run, "physical_fields_incomplete", "TOOL");
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+
+            var opening = mvc.perform(post("/ai/conversations").header("X-DE-Error-Contract", "2")
+                    .contentType(MediaType.APPLICATION_JSON).content(CalcFieldRegression.opening())).andReturn().getResponse();
+            var error = JSON.readTree(opening.getContentAsByteArray());
+            if (opening.getStatus() != 502 || !"i18n_ai_physical_fields_incomplete".equals(error.path("messageKey").asText())
+                    || !"REJECTED".equals(error.at("/data/admission").asText()) || sent.size() != 1)
+                throw new AssertionError("Incomplete physical fields must block the calculation before generation: " + error);
+        } finally {
+            mode.set(previous);
+            sent.clear();
+        }
+    }
+
     private static void verifyToolExecution(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> sent, List<String> reads) throws Exception {
         mode.set("tool-outage");
         sent.clear();
@@ -692,7 +715,7 @@ public final class ToolConversationRegression {
                     content = sent.size() == 1
                             ? frame(Map.of("content", "Example: synthetic-"), "").replace("\"finish_reason\":\"\"", "\"finish_reason\":null") + call("tables", "list_tables", "{}")
                             : frame(Map.of("content", "key Values"), "stop");
-                } else if (sent.size() == 1 && Set.of("fields", "input-results", "oversized-fields").contains(mode.get())) {
+                } else if (sent.size() == 1 && Set.of("fields", "input-results", "oversized-fields", "incomplete-fields").contains(mode.get())) {
                     content = frame(Map.of("tool_calls", List.of(Map.of("index", 0, "id", "call-fields", "type", "function", "function", Map.of("name", "get_table_fields", "arguments", "{\"ta")))), "")
                             .replace("\"finish_reason\":\"\"", "\"finish_reason\":null")
                             + frame(Map.of("tool_calls", List.of(Map.of("index", 0, "function", Map.of("arguments", "ble\":\"AI_PROBE\"}")))), "tool_calls");
@@ -825,6 +848,7 @@ public final class ToolConversationRegression {
                     }
                     if (!Objects.equals(request.getDatasourceId(), 11L) || !request.getTableName().matches("AI_PROBE[234]?")) throw new AssertionError("field scope expanded");
                     reads.add("fields");
+                    if ("incomplete-fields".equals(mode.get())) yield List.of(new TableField());
                     if ("oversized-fields".equals(mode.get())) yield java.util.stream.IntStream.range(0, 257).mapToObj(i -> {
                         var field = new TableField();
                         field.setOriginName(i == 0 ? "ID" : "ID" + i);
@@ -876,6 +900,8 @@ public final class ToolConversationRegression {
                     usageChecks.incrementAndGet(); return userEnabled.get() && (Objects.equals(args[0], 1L) || "calc-open-concurrency".equals(mode.get()) && Objects.equals(args[0], 2L));
                 }
                 if (method.getName().equals("checkAiAuditAccess")) return Objects.equals(args[0], 1L);
+                if (method.getName().equals("aiAuditOrganizations"))
+                    return Objects.equals(args[0], 1L) ? Collections.singleton(args[1]) : Collections.emptySet();
                 if (method.getName().equals("checkAuth")) {
                     var request = (BusiPerCheckDTO) args[0];
                     if ("sql-field-history".equals(mode.get())) fieldHistory.authorizationChecks.incrementAndGet();
@@ -955,8 +981,13 @@ public final class ToolConversationRegression {
             var audit = audits.apply(dialogueAccess);
             try {
                 beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), config, policies, keys, transport, JSON, dialogueAccess, audit));
-                var diagnosticMvc = MockMvcBuilders.standaloneSetup(new ConnectedEditor(manage), new io.dataease.ai.server.AiAuditServer(audit))
+                var diagnosticMvc = MockMvcBuilders.standaloneSetup(new ConnectedEditor(manage), new io.dataease.ai.server.AiAuditServer(audit),
+                        new io.dataease.ai.server.AiConfigurationServer(config, null))
                         .setControllerAdvice(new GlobalExceptionHandler()).addFilters(new RequestIdFilter(), new AiDiagnosticRequest()).build();
+                calculated.verifyPermissionCheck(diagnosticMvc);
+                verifyIncompleteFields(diagnosticMvc, mode, sent);
+                DatasetSqlPreviewRegression.verifyInconsistentRevision(diagnosticMvc, previewMvc);
+                CalcFieldRegression.verifyParameterConflict(diagnosticMvc);
                 CalcFieldRegression.verifyOpeningLimit(diagnosticMvc, mode, sent);
                 calculated.verifyJoinOnlyTable(diagnosticMvc, mode, sent);
                 // Keep lookup bodies unmodified. ConnectedEditor adds a binding for actual submissions.
@@ -981,7 +1012,7 @@ public final class ToolConversationRegression {
                 DatasetSqlPreviewRegression.verify(probeMvc, previewMvc, keys, calculated, mode, sent, sourceRevision, firstResourceAllowed);
                 if (Boolean.getBoolean("ai.test.datasetSqlDeliveryOnly")) return;
                 mode.set("editor-budget-audit");
-                EditorBudgetAuditRegression.verify(probeMvc, manage, sent, calculated, firstResourceAllowed, config);
+                EditorBudgetAuditRegression.verify(diagnosticMvc, manage, sent, calculated, firstResourceAllowed, config);
             } finally {
                 audit.close();
                 mode.set("general"); sent.clear(); reads.clear(); readTargets.clear(); authorizations.clear();
@@ -1391,7 +1422,7 @@ public final class ToolConversationRegression {
                     if (mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(JSON.writeValueAsBytes(rebound)))
                             .andReturn().getResponse().getStatus() < 400) throw new AssertionError("preview accepted against wrong source or mode");
                 } catch (jakarta.servlet.ServletException denied) {
-                    if (!(denied.getCause() instanceof AiErrors.Failure failure) || !"invalid".equals(failure.safeCode())) throw denied;
+                    if (!(denied.getCause() instanceof AiErrors.Failure failure) || !"sql_preview_invalid".equals(failure.safeCode())) throw denied;
                 }
                 rebound.clear();
                 rebound.putAll(repairOpen);

@@ -1379,6 +1379,25 @@ test('refusal summaries name the entry, stage, reason and status in each support
   }
 })
 
+test('editor and audit messages distinguish draft, permission and metadata failures in all locales', () => {
+  for (const locale of ['zh-CN', 'tw', 'en']) {
+    const { executionReason, terminalFailure } = failureLabels(locale)
+    const reason = (failureCode, feature = 'dataset-calc-field') =>
+      executionReason({ status: 'REJECTED', feature, failureCode })
+    assert.match(reason('calc_parameter_conflict'), /默认值|預設值|default/i)
+    assert.match(reason('calc_parameter_duplicate'), /重复|重複|duplicate/i)
+    assert.match(reason('calc_parameter_invalid'), /数字|數字|numeric/i)
+    assert.match(reason('calc_field_selection_mismatch'), /勾选|勾選|select/i)
+    assert.match(reason('calc_field_type_mismatch'), /类型|類型|type/i)
+    assert.match(reason('sql_preview_invalid', 'dataset-sql'), /预览|預覽|preview/i)
+    assert.match(reason('permission_unconfirmed'), /暂时无法|暫時無法|could not be verified/i)
+    const fields = terminalFailure({ error: 'physical_fields_incomplete' }, 'TOOL')
+    assert.equal(fields.step, 'tool_step')
+    assert.match(fields.reason, /字段|欄位|column/i)
+    assert.equal(fields.reason, reason('physical_fields_incomplete'))
+  }
+})
+
 test('queue and execution failures have distinct public reasons in each supported locale', () => {
   for (const locale of ['zh-CN', 'tw', 'en']) {
     const { messages, terminalFailure } = failureLabels(locale)

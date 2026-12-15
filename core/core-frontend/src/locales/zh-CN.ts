@@ -218,6 +218,7 @@ export default {
     interrupt: '确认中断',
     keep_running: '继续生成',
 
+    suggestion_forbidden: '当前权限不足，无法使用这条建议。请检查资源访问权限后重试。',
     stale_draft: '目标或草稿已变化，请核对当前内容后重试。',
     original_target: '原目标',
     no_resource: '未选择数据源',
@@ -507,6 +508,20 @@ export default {
       '当前执行方言暂不支持计算字段自动校验。请在计算字段编辑器中手动校验。',
     failure_calc_canvas_manual:
       '自动校验需要一棵由物理表或自定义 SQL 节点组成的数据集关联树。请检查数据源和画布，或在计算字段编辑器中手动校验。',
+    failure_calc_parameter_conflict:
+      '多个计算字段中的同一参数使用了不同的默认值。请检查这些字段并统一参数默认值。',
+    failure_calc_parameter_duplicate:
+      '同一计算字段中有重复参数。请检查参数列表，删除重复项后重试。',
+    failure_calc_parameter_invalid:
+      '计算字段的参数格式有误。请检查参数名称、标识及默认值，默认值应为数字。',
+    failure_sql_preview_invalid: 'SQL 预览信息与当前编辑内容不一致。请重新预览当前 SQL 后再提问。',
+    failure_physical_fields_incomplete: '读取到的物理字段信息不完整。请刷新数据源表结构后重试。',
+    failure_permission_unconfirmed:
+      '暂时无法确认当前访问权限。请稍后重试，若仍无法确认，请联系管理员。',
+    failure_calc_field_selection_mismatch:
+      '字段的勾选状态与数据集画布不一致。请在数据集编辑器中重新勾选字段后重试。',
+    failure_calc_field_type_mismatch:
+      '字段类型与数据集画布不一致。请在数据集编辑器中核对原始字段和计算字段后重试。',
     failure_calc_fields_invalid: '数据集字段列表缺失或无效。请在数据集编辑器中检查所选字段后重试。',
     failure_calc_field_limit: '计算字段助手最多支持 256 个字段。请减少所选字段，或手动校验公式。',
     failure_calc_join_invalid: '助手无法核实表关联。请检查关联方式和两侧的关联字段后重试。',
