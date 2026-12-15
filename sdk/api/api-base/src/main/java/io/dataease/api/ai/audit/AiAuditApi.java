@@ -8,7 +8,7 @@ import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import java.math.BigInteger;
 import java.util.List;
 
-/** Administrator-only execution audit. Task/result APIs expose their own owner-safe projections. */
+/** Execution audit for authorized AI Records viewers. Task/result APIs retain their own owner checks. */
 @RequestMapping("/ai/audit")
 public interface AiAuditApi {
     /** One-based page and exclusive upper timestamp bound, in epoch milliseconds. */
