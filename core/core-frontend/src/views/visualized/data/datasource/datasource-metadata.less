@@ -45,7 +45,6 @@
   }
 
   :deep(.ed-table__body .cell) {
-    max-height: 40px;
     line-height: 20px;
     white-space: nowrap;
   }
@@ -54,14 +53,12 @@
 .metadata-fixed-cell {
   width: 100%;
   min-width: 0;
-  max-height: 40px;
-  overflow: hidden;
   line-height: 20px;
   white-space: nowrap;
   text-overflow: ellipsis;
 
-  >div,
-  >strong {
+  > div,
+  > strong {
     display: block;
     overflow: hidden;
     white-space: nowrap;
