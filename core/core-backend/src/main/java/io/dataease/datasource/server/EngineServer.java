@@ -9,6 +9,7 @@ import io.dataease.datasource.dao.auto.entity.CoreDeEngine;
 import io.dataease.datasource.dao.auto.repository.CoreDeEngineRepository;
 import io.dataease.datasource.manage.EngineManage;
 import io.dataease.datasource.provider.CalciteProvider;
+import io.dataease.datasource.security.JdbcConfigurationSupport;
 import io.dataease.datasource.type.*;
 import io.dataease.extensions.datasource.dto.DatasourceDTO;
 import io.dataease.extensions.datasource.vo.Configuration;
@@ -49,12 +50,15 @@ public class EngineServer implements EngineApi {
 
     @Override
     public void save(DatasourceDTO datasourceDTO) {
-        if (StringUtils.isNotEmpty(datasourceDTO.getConfiguration())) {
-            datasourceDTO.setConfiguration(restoreConfiguration(datasourceDTO));
-        }
+        String restored = StringUtils.isNotEmpty(datasourceDTO.getConfiguration())
+                ? restoreConfiguration(datasourceDTO)
+                : datasourceDTO.getConfiguration();
         CoreDeEngine coreDeEngine = new CoreDeEngine();
         BeanUtils.copyBean(coreDeEngine, datasourceDTO);
+        coreDeEngine.setConfiguration(restored);
         engineManage.validateH2JdbcConfig(coreDeEngine);
+        JdbcConfigurationSupport.validateJdbcConfiguration(coreDeEngine.getType(), coreDeEngine.getConfiguration());
+        datasourceDTO.setConfiguration(restored);
         if (coreDeEngine.getId() == null) {
             coreDeEngine.setId(IDUtils.snowID());
             datasourceDTO.setId(coreDeEngine.getId());
@@ -107,18 +111,51 @@ public class EngineServer implements EngineApi {
 
     /** Use the form representation on both sides of credential-preservation checks. */
     private String configurationForEdit(String type, String configuration) {
-        Configuration editable = switch (type) {
-            case "mysql" -> JsonUtil.parseObject(configuration, Mysql.class);
-            case "StarRocks" -> JsonUtil.parseObject(configuration, StarRocks.class);
-            case "h2" -> JsonUtil.parseObject(configuration, H2.class);
-            case "oracle" -> JsonUtil.parseObject(configuration, Oracle.class);
-            case "pg", "kingbase", "gaussdb" -> JsonUtil.parseObject(configuration, Pg.class);
-            case "sqlServer" -> JsonUtil.parseObject(configuration, Sqlserver.class);
-            default -> null;
+        if (type == null || StringUtils.isBlank(configuration)) {
+            return configuration;
+        }
+        if ("dm".equals(type)) {
+            return serializeDmConfiguration(configuration);
+        }
+        boolean knownJdbcType = switch (type) {
+            case "mysql", "StarRocks", "h2", "oracle", "pg", "kingbase", "gaussdb", "sqlServer" -> true;
+            default -> false;
         };
-        if (editable == null) return configuration;
-        // 同 DatasourceServer：格式化输出失败时退回原始配置，不让读接口整体失败。
-        return JsonUtil.toJSONStringOrDefault(editable, configuration);
+        if (!knownJdbcType) {
+            return configuration;
+        }
+        Configuration editable;
+        try {
+            editable = switch (type) {
+                case "mysql" -> JsonUtil.parseObject(configuration, Mysql.class);
+                case "StarRocks" -> JsonUtil.parseObject(configuration, StarRocks.class);
+                case "h2" -> JsonUtil.parseObject(configuration, H2.class);
+                case "oracle" -> JsonUtil.parseObject(configuration, Oracle.class);
+                case "pg" -> JsonUtil.parseObject(configuration, Pg.class);
+                case "kingbase" -> JsonUtil.parseObject(configuration, Kingbase.class);
+                case "gaussdb" -> JsonUtil.parseObject(configuration, GaussDB.class);
+                case "sqlServer" -> JsonUtil.parseObject(configuration, Sqlserver.class);
+                default -> null;
+            };
+        } catch (RuntimeException ignored) {
+            throw DEException.getException("Failed to parse engine configuration");
+        }
+        if (editable == null) {
+            throw DEException.getException("Failed to parse engine configuration");
+        }
+        return JdbcConfigurationSupport.serializeOrThrow(editable);
+    }
+
+    private String serializeDmConfiguration(String configuration) {
+        try {
+            com.fasterxml.jackson.databind.JsonNode node = new com.fasterxml.jackson.databind.ObjectMapper().readTree(configuration);
+            if (node == null || !node.isObject()) {
+                throw DEException.getException("Failed to parse engine configuration");
+            }
+            return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(node);
+        } catch (Exception ignored) {
+            throw DEException.getException("Failed to parse engine configuration");
+        }
     }
 
     private String restoreConfiguration(DatasourceDTO request) {

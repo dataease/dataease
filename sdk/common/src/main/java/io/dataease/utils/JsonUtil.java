@@ -79,16 +79,4 @@ public class JsonUtil {
         }
     }
 
-    /**
-     * 格式化输出，失败时返回调用方给定的原文。
-     * <p>
-     * 读取接口会把存储配置反序列化成类型化 Bean 再序列化回表单表示，序列化会触达 Bean 上的计算型 getter。
-     * 存储里可能残留当前安全策略拒绝的连接参数（例如升级前保存的 allowLoadLocalInfile=true），此时序列化会失败；
-     * 退回原文可以让读取接口继续工作，而不是把整个请求变成 500。
-     */
-    public static String toJSONStringOrDefault(Object o, String fallback) {
-        Object serialized = toJSONString(o);
-        return serialized == null ? fallback : serialized.toString();
-    }
-
 }
