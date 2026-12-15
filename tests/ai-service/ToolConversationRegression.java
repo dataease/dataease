@@ -818,7 +818,7 @@ public final class ToolConversationRegression {
                             field.setType("JDBC"); field.setFieldType(entry.getValue()); return field;
                         }).toList();
                     }
-                    if (mode.get().equals("calc-join") && Objects.equals(request.getDatasourceId(), 12L)
+                    if (mode.get().startsWith("calc-join") && Objects.equals(request.getDatasourceId(), 12L)
                             && "AI_PROBE".equals(request.getTableName())) {
                         var field = new TableField(); field.setOriginName("SECOND_ID"); field.setType("BIGINT");
                         yield List.of(field);
@@ -958,6 +958,7 @@ public final class ToolConversationRegression {
                 var diagnosticMvc = MockMvcBuilders.standaloneSetup(new ConnectedEditor(manage), new io.dataease.ai.server.AiAuditServer(audit))
                         .setControllerAdvice(new GlobalExceptionHandler()).addFilters(new RequestIdFilter(), new AiDiagnosticRequest()).build();
                 CalcFieldRegression.verifyOpeningLimit(diagnosticMvc, mode, sent);
+                calculated.verifyJoinOnlyTable(diagnosticMvc, mode, sent);
                 // Keep lookup bodies unmodified. ConnectedEditor adds a binding for actual submissions.
                 var lookupMvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(manage))
                         .setControllerAdvice(new GlobalExceptionHandler()).addFilters(new RequestIdFilter(), new AiDiagnosticRequest()).build();

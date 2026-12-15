@@ -303,7 +303,7 @@ public final class EditorDialectProfileRegression {
         request = source.request(scene, false);
         node = request.calcField().dataset().getUnion().getFirst();
         node.getCurrentDsFields().getFirst().setOriginName("Cost (%)");
-        expectOpenFailure(scene, request, "invalid");
+        expectOpenFailure(scene, request, "calc_fields_invalid");
 
         request = source.request(scene, false);
         node = request.calcField().dataset().getUnion().getFirst();
