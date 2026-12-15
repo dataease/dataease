@@ -1381,7 +1381,7 @@ export default {
     append_validation_failed: '完整文件校验失败，尚未写入数据。',
     append_validation_failed_detail: '完整文件校验失败：{detail}，尚未写入数据。',
     append_validate_full_success: '最新文件结构与完整数据校验通过',
-    append_rule_saved: '保存成功，生成规则 v{version}',
+    append_rule_saved: '保存后生成规则 v{version}',
     append_download_errors: '下载错误明细',
     append_no_data: '没有可追加的数据',
     append_sheet_missing: '{sheet}缺少已选字段“{field}”，该表本次不可提交。',

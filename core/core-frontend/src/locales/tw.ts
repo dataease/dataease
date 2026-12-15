@@ -1384,7 +1384,7 @@ export default {
     append_validation_failed: '完整檔案校驗失敗，尚未寫入資料。',
     append_validation_failed_detail: '完整檔案校驗失敗：{detail}，尚未寫入資料。',
     append_validate_full_success: '最新檔案結構與完整資料校驗通過',
-    append_rule_saved: '儲存成功，生成規則 v{version}',
+    append_rule_saved: '儲存後生成規則 v{version}',
     append_download_errors: '下載錯誤明細',
     append_no_data: '沒有可追加的資料',
     append_sheet_missing: '{sheet}缺少已選欄位「{field}」，該表本次不可提交。',
