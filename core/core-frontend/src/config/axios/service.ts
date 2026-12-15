@@ -195,9 +195,10 @@ service.interceptors.response.use(
     } else if (response.config.url.startsWith('/xpackComponent/pluginStaticInfo/extensions-')) {
       return response
     } else {
+      const syncDenied = response.data.code === 60003 && /^\/?sync\//.test(response.config.url)
       if (
-        !response?.config?.url.startsWith('/xpackComponent/content') &&
-        response?.data?.code !== 60003
+        !response.config.url.startsWith('/xpackComponent/content') &&
+        (response.data.code !== 60003 || syncDenied)
       ) {
         let errMsg = response.data.msg
         if (errMsg?.includes('rsa info has been changed')) {
@@ -207,6 +208,7 @@ service.interceptors.response.use(
         ElMessage({
           type: 'error',
           message: errMsg,
+          grouping: syncDenied,
           showClose: true
         })
         if (response.data.code === 80001) {
@@ -242,12 +244,17 @@ service.interceptors.response.use(
       return Promise.reject(error)
     }
 
+    const syncRequest = /^\/?sync\//.test(error.config?.url || '')
     if (error?.response.status === 413) {
       ElMessage({
         type: 'error',
         message: useI18n().t('common.file_size_exceed_tips'),
         showClose: true
       })
+      if (syncRequest) {
+        error.config.loading && tryHideLoading(permissionStore.getCurrentPath)
+        return Promise.reject(error)
+      }
       return
     }
     const header = error.response?.headers as AxiosHeaders
@@ -294,7 +301,7 @@ service.interceptors.response.use(
         showMsg(useI18n().t('common.permission_denied_tips'), '-changed-')
       }
     }
-    if (error?.response.status === 400) {
+    if (syncRequest || error?.response.status === 400) {
       return Promise.reject(error)
     }
 
