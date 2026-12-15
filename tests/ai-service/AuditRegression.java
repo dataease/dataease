@@ -27,7 +27,7 @@ import io.dataease.api.ai.runtime.AiFeature;
 import io.dataease.api.ds.DatasourceApi;
 import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
 import io.dataease.api.permissions.org.api.OrgApi;
-import io.dataease.api.permissions.org.vo.MountedVO;
+import io.dataease.api.permissions.org.vo.OrgPageVO;
 import io.dataease.api.permissions.user.api.UserApi;
 import io.dataease.exception.DEException;
 import io.dataease.exception.ErrorCategory;
@@ -222,6 +222,7 @@ public final class AuditRegression {
                     return switch (mode.get()) {
                         case "community-admin", "community-user" -> new Identity("community-admin".equals(mode.get()) ? 1L : 2L,
                                 null, null, new AiDeploymentMode.State(AiDeploymentMode.Mode.COMMUNITY, "test-community"));
+                        case "records-reader" -> new Identity(101L, 29L, null, current.deployment());
                         default -> current;
                     };
                 }
@@ -638,7 +639,7 @@ public final class AuditRegression {
             if (!invalidAudit.toString().contains("invalid-private-payload") || invalidAudit.toString().contains("synthetic-audit-secret")) throw new AssertionError("invalid upstream protocol body is preserved safely as incomplete evidence");
 
             verifySynchronousDiagnostic(mvc, json);
-            verifyAuditPage(mvc, json, jdbc, decision, restriction, readRevoked);
+            verifyAuditPage(mvc, json, jdbc, mode, decision, restriction, readRevoked);
             verifyLargeNameFilters(mvc, json, jdbc, restriction);
             verifyBulkAuditScope(mvc, json, jdbc, restriction, checkedScopes, afterScope);
             verifyExpiryDuringRead(mvc, json, jdbc, checkedScopes, afterScope);
@@ -899,6 +900,7 @@ public final class AuditRegression {
         System.out.println("PASS real model, retry and tool evidence; 106 paged steps, exact lazy bodies, aggregate usage, expiration and revocation through HTTP");
     }
     private static void verifyAuditPage(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json, JdbcTemplate jdbc,
+            java.util.concurrent.atomic.AtomicReference<String> mode,
             java.util.concurrent.atomic.AtomicReference<Boolean> decision,
             java.util.concurrent.atomic.AtomicReference<Set<Long>> restriction,
             java.util.concurrent.atomic.AtomicBoolean readRevoked) throws Exception {
@@ -912,6 +914,23 @@ public final class AuditRegression {
         jdbc.update("update core_ai_audit_execution set actor_id=101, finished_at=finished_at+1, feature='development-assistant', resource_reference='sql:11@v1', model_id=9007199254740993, model_identifier='historical-model' where id='audit-page-a'");
         jdbc.update("update core_ai_audit_execution set actor_id=102, feature='development-assistant', resource_reference='sql:110@v1', model_id=9007199254740993, model_identifier='historical-model' where id='audit-page-b'");
         jdbc.update("update core_ai_audit_execution set actor_id=103, feature='development-assistant', resource_reference='sql:12@v1', model_id=9007199254740994, model_identifier='out-of-scope-model' where id in ('audit-page-other','audit-page-expired')");
+        var previousMode = mode.getAndSet("records-reader");
+        var all = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(old))
+                .param("startedBefore", String.valueOf(old + 1))).andReturn().getResponse().getContentAsString());
+        if (all.path("total").asLong(-1) != 3
+                || !all.path("items").findValuesAsText("actorId").containsAll(List.of("101", "102", "103"))
+                || !all.at("/options/organizations").findValuesAsText("label").equals(List.of("Operations workspace", "Other workspace")))
+            throw new AssertionError("All organizations must include the retained calls from all three users: " + all);
+        var other = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(old))
+                .param("startedBefore", String.valueOf(old + 1)).param("organizationId", "30"))
+                .andReturn().getResponse().getContentAsString());
+        var summary = json.readTree(mvc.perform(get("/ai/audit/audit-page-other/summary")).andReturn().getResponse().getContentAsString());
+        if (other.path("total").asLong(-1) != 1 || !"audit-page-other".equals(summary.path("executionId").asText())
+                || summary.path("actorId").asLong() != 103 || !"Other workspace".equals(summary.path("organizationName").asText())
+                || !summary.equals(other.at("/items/0")))
+            throw new AssertionError("A global audit reader can filter and inspect another workspace's records: " + other);
+        assertDiagnosticMatch(mvc, json, "audit-page-other", "audit-page-other");
+        mode.set(previousMode);
         restriction.set(Set.of(29L));
         var filtered = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(old))
                 .param("startedBefore", String.valueOf(old + 1)).param("organizationId", "29")
@@ -919,6 +938,7 @@ public final class AuditRegression {
                 .param("resourceId", "11")).andReturn().getResponse().getContentAsString());
         if (filtered.path("total").asLong(-1) != 1 || !"audit-page-a".equals(filtered.at("/items/0/executionId").asText())
                 || !"11".equals(filtered.at("/items/0/resourceId").asText())
+                || !filtered.at("/options/organizations").findValuesAsText("id").equals(List.of("29"))
                 || !filtered.at("/options/models").findValuesAsText("id").equals(List.of("9007199254740993")))
             throw new AssertionError("Combined audit filters must match exact selected resource ID and expose only in-scope, retained models: " + filtered);
         var named = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(old))
@@ -980,7 +1000,7 @@ public final class AuditRegression {
         denied(mvc, "/ai/audit");
         decision.set(true);
         restriction.set(null);
-        System.out.println("PASS AI audit dates, stable pagination, scope, revocation and retention through HTTP");
+        System.out.println("PASS AI audit all organizations, explicit workspace filter, cross-user lookup, pagination, revocation and retention through HTTP");
     }
 
     private static void verifyExpiryDuringRead(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
@@ -1264,14 +1284,18 @@ public final class AuditRegression {
                 });
         var organizations = (OrgApi) java.lang.reflect.Proxy.newProxyInstance(AuditRegression.class.getClassLoader(),
                 new Class<?>[]{OrgApi.class}, (proxy, method, args) -> {
-                    if (!method.getName().equals("mounted")) return null;
-                    var visible = new MountedVO();
-                    visible.setId(29L);
-                    visible.setName("Operations workspace");
-                    var hidden = new MountedVO();
-                    hidden.setId(30L);
-                    hidden.setName("Other workspace");
-                    return List.of(visible, hidden);
+                    if (!method.getName().equals("pageTree")) return null;
+                    var parent = new OrgPageVO();
+                    parent.setId(28L);
+                    parent.setName("Workspace without records");
+                    var operations = new OrgPageVO();
+                    operations.setId(29L);
+                    operations.setName("Operations workspace");
+                    var other = new OrgPageVO();
+                    other.setId(30L);
+                    other.setName("Other workspace");
+                    parent.setChildren(List.of(operations, other));
+                    return List.of(parent);
                 });
         var datasources = (DatasourceApi) java.lang.reflect.Proxy.newProxyInstance(AuditRegression.class.getClassLoader(),
                 new Class<?>[]{DatasourceApi.class}, (proxy, method, args) -> {
