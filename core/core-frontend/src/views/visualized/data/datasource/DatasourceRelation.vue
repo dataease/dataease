@@ -307,7 +307,7 @@ const fieldLabel = (field: PhysicalField) =>
               </div></template
             >
           </el-table-column>
-          <el-table-column :label="tr('relationSource')" min-width="100">
+          <el-table-column :label="tr('relationSource')" min-width="140">
             <template #default="{ row }"
               ><div class="metadata-fixed-cell">
                 <el-tag :type="row.confirmed ? 'success' : 'warning'">
@@ -318,7 +318,7 @@ const fieldLabel = (field: PhysicalField) =>
                   <div
                     v-for="missing in row.missingReferences"
                     :key="JSON.stringify(missing)"
-                    class="metadata-secondary"
+                    class="metadata-secondary metadata-description"
                   >
                     {{
                       tr(missing.fieldName ? 'missingField' : 'missingTable', {
