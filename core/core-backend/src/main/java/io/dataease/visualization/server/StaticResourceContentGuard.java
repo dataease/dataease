@@ -4,6 +4,8 @@ import io.dataease.utils.ImageContentGuard;
 
 /** Compatibility facade for existing static-resource callers. */
 public final class StaticResourceContentGuard {
+    /** @deprecated Use {@link ImageContentGuard#maxBytes()} for the configured limit. */
+    @Deprecated
     public static final int MAX_BYTES = ImageContentGuard.MAX_BYTES;
 
     private StaticResourceContentGuard() { }

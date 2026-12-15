@@ -190,12 +190,11 @@ const checkTemplate = () => {
 }
 
 const fileDownload = (downloadType, attachParams) => {
-  downloadStatus.value = true
+  // 模板预览只需首屏，展开完整画布会重置仪表板的滚动位置。
   nextTick(() => {
-    const vueDom = previewCanvasContainer.value.querySelector('.canvas-container')
-    download2AppTemplate(downloadType, vueDom, state.dvInfo.name, attachParams, () => {
-      downloadStatus.value = false
-    })
+    const vueDom = previewCanvasContainer.value?.querySelector('.canvas-container')
+    if (!vueDom) return
+    download2AppTemplate(downloadType, vueDom, state.dvInfo.name, attachParams)
   })
 }
 

@@ -404,7 +404,6 @@ const {
 
 const state = reactive({
   systemOS: 'Mac',
-  maxImageSize: 15000000,
   boardSetVisible: false,
   linkJumpSetVisible: false,
   linkJumpSetViewId: null,

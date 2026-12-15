@@ -1038,7 +1038,7 @@ export default {
     batch_delete_failure_detail: '{name}: {reason}',
     batch_delete_unknown_error: 'Deletion failed. Please try again.',
     empty: 'No materials',
-    file_hint: 'PNG, JPG/JPEG, GIF and safe SVG only. Maximum file size: 15 MiB.',
+    file_hint: 'PNG, JPG/JPEG, GIF and safe SVG only. Maximum file size: {0} MiB.',
     confirm: 'Confirm selection',
     upload_hint:
       'Uploaded materials can be selected by users with dashboard or screen editing permission.',
@@ -2302,6 +2302,7 @@ export default {
     aiStatusSUCCESS: 'Task completed',
     aiStatusPARTIAL: 'Task partially completed',
     aiStatusFAILED: 'Task failed',
+    aiSemanticFailed: 'AI description task failed',
     aiRelationResult: 'Added {written} AI-generated relationships. Skipped {skipped}.',
     aiSemanticResult:
       'Added AI-generated content to {written} records. {skipped} tables required no writes and {failed} failed.',
@@ -4765,7 +4766,7 @@ export default {
     dashboard_configuration: 'Dashboard Configuration',
     batch_style_set: 'Batch Style Setting',
     pic_import_tips: 'Supports JPG, PNG, GIF, SVG, size not exceeding {0}',
-    pic_size_error: 'The image size cannot exceed 15MB',
+    pic_size_error: 'The image size cannot exceed {0} MiB',
     re_upload: 'Re-upload',
     screen_configuration: 'Screen Configuration',
     mobile_ios_tips: 'May not display on IOS',
@@ -5009,7 +5010,7 @@ export default {
     filter_component: 'Query',
     enable_refresh_view: 'Enable Refresh',
     enable_view_loading: 'Chart Loading Prompt',
-    image_size_tips: 'Please ensure images are no larger than 15MB',
+    image_size_tips: 'Please ensure images are no larger than {0} MiB',
     image_add_tips: 'Only images can be inserted',
     watermark: 'Watermark',
     panel_get_data_error:
@@ -5384,6 +5385,7 @@ export default {
     edit_success: 'Modified successfully',
     import_success: 'Imported successfully',
     cover_success: 'Overwrite successfully',
+    skipped_images: 'The following images were skipped',
     cover_exists_hint:
       'The same template name exists in the current category. Do you want to overwrite it?',
     template_size_hint: 'The template size must be less than 35MB',
