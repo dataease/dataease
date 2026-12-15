@@ -13,6 +13,7 @@ export interface MetadataAiResult {
   changed: number
   failed: number
   unprocessed: string[]
+  unprocessedCount?: number
   details: {
     index?: number
     table?: string

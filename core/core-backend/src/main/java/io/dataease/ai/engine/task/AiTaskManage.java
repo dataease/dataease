@@ -319,7 +319,11 @@ public class AiTaskManage implements AiToolConversationFeature {
                 task.setContextJson(encode(context)); task.setCreatedAt(System.currentTimeMillis());
                 var attempt = attempt(task, 1, hash(task.getId() + ":initial"));
                 // Business summaries are delivered through the resource's own status endpoint.
-                if (scene instanceof AiBusinessTaskScene) attempt.setNoticeAckAt(attempt.getCreatedAt());
+                if (scene instanceof AiBusinessTaskScene business) {
+                    attempt.setNoticeAckAt(attempt.getCreatedAt());
+                    var initial = business.initialProgress(context);
+                    if (initial != null) saveBusinessProgress(attempt, context, request.editorId(), initial, List.of());
+                }
                 task.setCurrentAttemptId(attempt.getId()); em.persist(task); em.persist(attempt); claimResources(claims, task.getId(), attempt.getId()); em.flush(); wakeAfterCommit(); return view(task);
             });
             recordSubmissionRequest(accepted);
@@ -1130,13 +1134,7 @@ public class AiTaskManage implements AiToolConversationFeature {
                     active(run);
                     T summary = operation.get();
                     progress(run);
-                    attempt.setResultJson(encode(new Result("BUSINESS_SUMMARY", encode(summary), null,
-                            work.context().resourceId(), work.context().resourceName(), work.context().revision(),
-                            work.input().editorId(), null)));
-                    if (summary instanceof AiBusinessTaskScene.BatchProgress batch) {
-                        attempt.setAuditDiagnostics(encode(new TaskDiagnostics(null, null, null, run.failedItems,
-                                !run.failedItems.isEmpty() && hasBatchProgress(batch)).withMetadata(batch.metadata())));
-                    }
+                    saveBusinessProgress(attempt, work.context(), work.input().editorId(), summary, run.failedItems);
                     // The terminal writer takes the same attempt lock. Never replace this write with a timeout.
                     run.itemTimeout = null;
                     return summary;
@@ -1147,6 +1145,16 @@ public class AiTaskManage implements AiToolConversationFeature {
             }
         });
         check(run);
+    }
+
+    private void saveBusinessProgress(CoreAiTaskAttempt attempt, AiConversationScene.Context context, String editorId,
+                                      Object summary, List<FailedItem> failures) {
+        attempt.setResultJson(encode(new Result("BUSINESS_SUMMARY", encode(summary), null,
+                context.resourceId(), context.resourceName(), context.revision(), editorId, null)));
+        if (summary instanceof AiBusinessTaskScene.BatchProgress batch) {
+            attempt.setAuditDiagnostics(encode(new TaskDiagnostics(null, null, null, failures,
+                    !failures.isEmpty() && hasBatchProgress(batch)).withMetadata(batch.metadata())));
+        }
     }
 
     private void append(Run run, String value) {

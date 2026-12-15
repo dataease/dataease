@@ -179,6 +179,14 @@ public class AiDatasourceMetadataScenes {
         }
 
         @Override
+        public BatchProgress initialProgress(Context context) {
+            // Only the distinct count is known until the submitted names have been checked.
+            if (kind != Kind.SEMANTIC) return null;
+            return new Summary(0, 0, 0, null, null,
+                    new MetadataResult(kind, 0, 0, 0, 0, 0, 0, List.of(), List.of(), context.selectedTables().size()));
+        }
+
+        @Override
         public void execute(Context context, Execution execution) {
             Long id = Long.valueOf(context.resourceId());
             if (kind == Kind.RELATION) runRelations(id, context.selectedTables(), execution);

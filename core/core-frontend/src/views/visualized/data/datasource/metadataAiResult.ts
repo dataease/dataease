@@ -31,7 +31,7 @@ export function useMetadataAiResult() {
             skipped,
             changed,
             failed,
-            pending: unprocessed.length
+            pending: result.unprocessedCount ?? unprocessed.length
           })
     return changed ? counts + ' ' + t('datasourceMetadata.aiRefresh') : counts
   }

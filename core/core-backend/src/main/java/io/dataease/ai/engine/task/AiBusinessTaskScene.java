@@ -29,6 +29,9 @@ public interface AiBusinessTaskScene extends AiConversationScene {
         return List.of(resourceClaim(context.resourceId()));
     }
 
+    /** Facts known at acceptance before metadata I/O or the first item write. */
+    default BatchProgress initialProgress(Context context) { return null; }
+
     void execute(Context context, Execution execution);
 
     interface BatchProgress {

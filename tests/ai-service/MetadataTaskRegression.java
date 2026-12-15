@@ -48,6 +48,7 @@ public final class MetadataTaskRegression {
     private final List<Object> controllers = new ArrayList<>();
     private final AtomicReference<Runnable> beforeCustomers = new AtomicReference<>();
     public volatile boolean notesMissing;
+    public volatile boolean listUnavailable;
     public volatile boolean removeNotesAfterAnswer;
     private final AtomicReference<String> nextAnswer = new AtomicReference<>();
 
@@ -97,7 +98,12 @@ public final class MetadataTaskRegression {
         var relationRepo = repositories.getRepository(CoreDatasourceRelationRepository.class);
         var access = new DatasourceMetadataAccess(sources, relationRepo, fieldRepo, tableRepo);
         var relations = transactional(new DatasourceRelationManage(access, relationRepo), manager);
-        var semantics = transactional(new DatasourceSemanticManage(access, relations, tableRepo, fieldRepo), manager);
+        var semantics = transactional(new DatasourceSemanticManage(access, relations, tableRepo, fieldRepo) {
+            @Override public io.dataease.api.ds.DatasourceSemanticApi.Semantics list(Long datasourceId) {
+                if (listUnavailable) throw new IllegalStateException("controlled table listing failure");
+                return super.list(datasourceId);
+            }
+        }, manager);
         var source = new CoreDatasource();
         source.setId(11L);
         source.setName("Controlled customer orders");
