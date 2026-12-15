@@ -4,7 +4,7 @@ import { uuid } from 'vue-uuid'
 import useClipboard from 'vue-clipboard3'
 import { useCache } from '@/hooks/web/useCache'
 import { useUserStoreWithOut } from '@/store/modules/user'
-import { isRequestError } from '@/config/axios/error'
+import { errorBody, isRequestError } from '@/config/axios/error'
 import { aiFailureKey, rejectedAdmission } from '@/api/aiService'
 import { ElMessage } from 'element-plus-secondary'
 import { listDatasourceTables } from '@/api/datasource'
@@ -47,7 +47,7 @@ const taskLoading = ref(false)
 const tablesLoading = ref(false)
 const submitting = ref(false)
 const busy = computed(() => taskLoading.value || tablesLoading.value || submitting.value)
-const failed = ref(false)
+const loadError = ref('')
 const task = ref<MetadataAiTask | null>(null)
 const selected = ref<string[]>([])
 const options = ref<{ tableName: string; name?: string | null }[]>([])
@@ -138,6 +138,47 @@ const scope = () => {
 let owner = scope()
 const current = (key: number) => key === generation && owner === scope()
 
+const explainFailure = (error: unknown) => {
+  const response = isRequestError(error) ? error.response : undefined
+  const { messageKey } = errorBody(response?.data)
+  const code =
+    typeof messageKey === 'string' && messageKey.startsWith('i18n_ai_')
+      ? messageKey.slice('i18n_ai_'.length)
+      : ''
+  const restricted =
+    response?.status === 401 ||
+    response?.status === 403 ||
+    ['forbidden', 'permission_unconfirmed', 'disabled', 'organization_disabled'].includes(code)
+  const key = aiFailureKey(code)
+  const reason =
+    code === 'forbidden'
+      ? t('ai_conversation.operation_forbidden')
+      : key !== 'test_failed'
+      ? t('ai_service.' + key)
+      : restricted
+      ? t('ai_conversation.access_denied')
+      : ''
+  return { code, restricted, reason }
+}
+
+const clearProtected = () => {
+  clearTimeout(timer)
+  selected.value = []
+  options.value = []
+  search.value = ''
+  task.value = null
+}
+
+const readFailed = (error: unknown) => {
+  const { code, restricted, reason } = explainFailure(error)
+  if (restricted) {
+    clearProtected()
+    if (code !== 'permission_unconfirmed') pendingSelection = undefined
+    submissionError.value = undefined
+  }
+  loadError.value = reason || tr('loadFailed')
+}
+
 const display = (data: MetadataAiTask | null, key: number, notify = false) => {
   clearTimeout(timer)
   task.value = data
@@ -154,21 +195,25 @@ const display = (data: MetadataAiTask | null, key: number, notify = false) => {
         if (!current(key)) return
         // Managers share occupancy, but only the initiator receives completion details.
         display(response.data, key, data.owned && response.data?.id === data.id)
+        if (!data.owned && !running.value) emit('refresh')
       } catch (error) {
         if (!current(key)) return
         if (metadataReadInterrupted(error)) display(data, key)
         else {
           task.value = null
-          failed.value = true
+          readFailed(error)
         }
       }
     }, 1800)
   } else {
-    if (notify) finish(data)
+    if (notify && data.owned) finish(data)
     if (data.refreshAt) {
       const delay = Math.min(2147483647, Math.max(1000, data.refreshAt - Date.now()))
       timer = setTimeout(() => {
-        if (current(key)) void loadTask()
+        if (!current(key)) return
+        // Expiry must not race a table permission check or reset its failure.
+        if (tablesLoading.value || loadError.value) task.value = null
+        else void loadTask()
       }, delay)
     }
   }
@@ -179,12 +224,12 @@ const loadTask = async () => {
   clearTimeout(timer)
   taskLoading.value = true
   task.value = null
-  failed.value = false
+  loadError.value = ''
   try {
     const { data } = await getMetadataAiTask(props.datasourceId, props.kind)
     if (current(key)) display(data, key)
-  } catch {
-    if (current(key)) failed.value = true
+  } catch (error) {
+    if (current(key)) readFailed(error)
   } finally {
     if (current(key)) taskLoading.value = false
   }
@@ -198,9 +243,7 @@ const scopeChanged = () => {
   checking.value = false
   submissionError.value = undefined
   pendingSelection = undefined
-  selected.value = []
-  options.value = []
-  search.value = ''
+  clearProtected()
   void loadTask()
 }
 watch(scope, scopeChanged, { flush: 'sync' })
@@ -212,35 +255,36 @@ onBeforeUnmount(() => {
 })
 void loadTask()
 
-watch([open, refreshKey], async ([visible], _, onCleanup) => {
+watch([open, refreshKey, running], async ([visible, , active], [, , wasActive], onCleanup) => {
   let cancelled = false
   onCleanup(() => {
     cancelled = true
     tablesLoading.value = false
   })
-  if (!visible || submitting.value) return
+  if (!visible || submitting.value || active) return
   if (owner !== scope()) return scopeChanged()
   if (!pendingSelection) submissionError.value = undefined
-  const status = loadTask()
   selected.value = []
   search.value = ''
   options.value = []
+  // Opening during a run keeps its poll alive. Once it ends the poll already supplied the status.
+  if (!wasActive) await loadTask()
+  if (cancelled || running.value || loadError.value || owner !== scope()) return
   tablesLoading.value = true
   try {
     const tables =
       props.kind === 'RELATION'
         ? (await listDatasourceTables({ datasourceId: props.datasourceId }, true)).data
         : props.semanticTables ?? []
-    await status
-    if (cancelled || failed.value || owner !== scope()) return
+    if (cancelled || loadError.value || owner !== scope()) return
     options.value = tables
     if (pendingSelection) {
       const available = new Set(options.value.map(table => table.tableName))
       selected.value = pendingSelection.filter(name => available.has(name))
       pendingSelection = undefined
     }
-  } catch {
-    if (!cancelled) failed.value = true
+  } catch (error) {
+    if (!cancelled && !loadError.value && owner === scope()) readFailed(error)
   } finally {
     if (!cancelled) tablesLoading.value = false
   }
@@ -249,6 +293,7 @@ watch([open, refreshKey], async ([visible], _, onCleanup) => {
 const submit = async () => {
   if (
     busy.value ||
+    loadError.value ||
     running.value ||
     selected.value.length < min.value ||
     selected.value.length > selectionLimit
@@ -279,36 +324,17 @@ const submit = async () => {
   } catch (error) {
     if (!current(key)) return
     const receipt = rejectedAdmission(error)
-    const code =
-      isRequestError(error) && 'messageKey' in error
-        ? error.messageKey?.replace(/^i18n_ai_/, '')
-        : undefined
-    const reason = aiFailureKey(code ?? null)
-    const unconfirmed = code === 'permission_unconfirmed'
-    const denied =
-      code === 'forbidden' ||
-      (!unconfirmed &&
-        !receipt &&
-        isRequestError(error) &&
-        [401, 403].includes(error.response?.status ?? 0))
-    if (unconfirmed || (receipt && !open.value)) {
-      pendingSelection = denied ? [] : selected.value
+    const { code, restricted, reason } = explainFailure(error)
+    if (code === 'permission_unconfirmed' || (receipt && !open.value)) {
+      pendingSelection = code === 'forbidden' ? [] : selected.value
     }
-    if (denied || unconfirmed) {
-      selected.value = []
-      options.value = []
-      task.value = null
-      failed.value = true
+    if (restricted) {
+      clearProtected()
+      loadError.value = reason
     }
     submissionError.value = {
       rejected: !!receipt,
-      reason: denied
-        ? t('ai_conversation.operation_forbidden')
-        : reason !== 'test_failed'
-        ? t('ai_service.' + reason)
-        : receipt
-        ? t('ai_conversation.unknown_failure')
-        : tr('aiUnconfirmed'),
+      reason: reason || (receipt ? t('ai_conversation.unknown_failure') : tr('aiUnconfirmed')),
       diagnosticId: receipt?.diagnosticId
     }
     if (!open.value) ElMessage.error(submissionError.value.reason)
@@ -329,7 +355,7 @@ const submit = async () => {
     :disabled="!running"
   >
     <span class="metadata-ai-trigger"
-      ><el-button type="primary" :disabled="(busy && !checking) || running" @click="open = true">{{
+      ><el-button type="primary" :disabled="busy && !checking" @click="open = true">{{
         title
       }}</el-button></span
     >
@@ -361,7 +387,7 @@ const submit = async () => {
           }}</el-button>
         </template>
       </div>
-      <div v-else-if="task && !failed" class="metadata-ai-result">
+      <div v-else-if="task" class="metadata-ai-result">
         <strong>{{
           running ? statusLabel(task.status) : tr('aiLatest') + ' · ' + statusLabel(task.status)
         }}</strong>
@@ -378,8 +404,8 @@ const submit = async () => {
           }}</el-button>
         </template>
       </div>
-      <template v-if="failed">
-        <p v-if="!submissionError">{{ tr('loadFailed') }}</p>
+      <template v-if="loadError">
+        <p v-if="submissionError?.reason !== loadError">{{ loadError }}</p>
         <el-button @click="refreshKey++">{{ tr('retry') }}</el-button>
       </template>
       <section v-else-if="!busy && !running" class="metadata-ai-selection">
@@ -450,7 +476,7 @@ const submit = async () => {
     <template #footer>
       <el-button @click="open = false">{{ tr('aiClose') }}</el-button>
       <el-button
-        v-if="!failed && !running"
+        v-if="!loadError && !running"
         type="primary"
         :loading="busy"
         :disabled="selected.length < min"
