@@ -1040,7 +1040,7 @@ public final class ToolConversationRegression {
                 // Keep lookup bodies unmodified. ConnectedEditor adds a binding for actual submissions.
                 var lookupMvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(manage))
                         .setControllerAdvice(new GlobalExceptionHandler()).addFilters(new RequestIdFilter(), new AiDiagnosticRequest()).build();
-                DatasetSqlDeliveryRegression.verifyCancellationAudit(diagnosticMvc, lookupMvc, manage, mode, sent, holdBeforeModel, firstResourceAllowed);
+                DatasetSqlDeliveryRegression.verifyCancellationAudit(diagnosticMvc, lookupMvc, manage, mode, sent, holdBeforeModel, firstResourceAllowed, admission);
                 var probeMvc = MockMvcBuilders.standaloneSetup(new ConnectedEditor(manage), new io.dataease.ai.server.AiAuditServer(audit),
                         new io.dataease.ai.server.AiConfigurationServer(config, null)).build();
                 DatasetSqlDeliveryRegression.verifyPermissionConflict(probeMvc, manage, mode, sent, permissionConflicts,

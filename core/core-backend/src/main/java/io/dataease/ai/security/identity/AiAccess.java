@@ -37,10 +37,7 @@ public class AiAccess {
             verify(owner, false);
             return new AcceptedUsage(owner);
         } catch (AiErrors.Failure denied) {
-            // An unavailable permission provider cannot confirm revocation for a new question.
-            if ("forbidden".equals(denied.safeCode()) && denied.getCause() instanceof RuntimeException cause)
-                throw AiErrors.editorPermissionFailure(cause);
-            throw denied;
+            throw AiErrors.usageFailure(denied);
         } finally {
             if (previous == null) verifiedUsage.remove(); else verifiedUsage.set(previous);
         }

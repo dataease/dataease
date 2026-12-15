@@ -36,12 +36,12 @@ public final class AiErrors {
                     "calc_sql_manual", "calc_dialect_manual", "calc_canvas_manual",
                     "sql_preview_invalid", "calc_parameter_invalid", "calc_parameter_conflict", "calc_parameter_duplicate",
                     "calc_field_type_mismatch", "calc_field_selection_mismatch",
-                    "calc_fields_invalid", "calc_field_limit", "calc_join_invalid", "calc_date_format_invalid" ->
+                    "calc_table_invalid", "calc_fields_invalid", "calc_field_limit", "calc_join_invalid", "calc_date_format_invalid" ->
                     new Contract(500, ErrorCategory.VALIDATION);
             case "result_expired", "editor_ended" -> new Contract(50001, ErrorCategory.NOT_FOUND);
             case "forbidden", "permission_unconfirmed", "disabled", "organization_disabled", "session_invalidated" ->
                     new Contract(70001, ErrorCategory.FORBIDDEN);
-            case "editor_disconnected", "session_capacity", "conflict", "concurrency", "task_resource_busy",
+            case "editor_disconnected", "session_capacity", "conversation_turn_limit", "conflict", "concurrency", "task_resource_busy",
                     "interactive_queue_full", "interactive_queue_timeout", "task_queue_full", "task_user_queue_full" -> new Contract(50005, ErrorCategory.CONFLICT);
             case null, default -> new Contract(500, null);
         };
@@ -87,7 +87,7 @@ public final class AiErrors {
             if (getCategory() == ErrorCategory.VALIDATION || ADMISSION_REFUSALS.contains(reason)) return reason;
             return switch (reason) {
                 case "physical_fields_incomplete", "permission_unconfirmed",
-                        "forbidden", "disabled", "organization_disabled", "session_capacity", "interactive_queue_full",
+                        "forbidden", "disabled", "organization_disabled", "session_capacity", "conversation_turn_limit", "interactive_queue_full",
                         "task_queue_full", "task_user_queue_full", "task_resource_busy",
                         "model_disabled", "model_not_configured", "model_unverified", "model_unavailable",
                         "conversation_unavailable", "retry_unavailable", "concurrency", "conflict" -> reason;
@@ -194,6 +194,14 @@ public final class AiErrors {
             attach(failure);
             return failure;
         }
+    }
+
+    // A failed provider check cannot confirm revocation for a new question or task.
+    public static Failure usageFailure(Failure denied) {
+        if (!"forbidden".equals(denied.safeCode()) || !(denied.getCause() instanceof RuntimeException cause)) return denied;
+        var failure = editorPermissionFailure(cause);
+        if (failure instanceof Failure known) return known;
+        throw failure;
     }
 
     public static RuntimeException editorPermissionFailure(Exception failure) {
