@@ -219,7 +219,11 @@ onBeforeUnmount(() => {
       <el-skeleton :rows="5" animated />
     </div>
     <template v-else>
-      <section class="ai-audit-overview" :aria-label="tr('summary')">
+      <section
+        class="ai-audit-overview"
+        :class="{ 'ai-audit-metadata': metadata }"
+        :aria-label="tr('summary')"
+      >
         <div class="ai-audit-overview-facts">
           <div class="ai-audit-overview-row">
             <strong>{{ featureLabel(summary) }}</strong>
@@ -468,10 +472,13 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 6px 16px;
-  max-height: 55vh;
   padding: 16px 24px;
-  overflow-y: auto;
   border-bottom: 1px solid var(--ed-border-color-lighter);
+}
+
+.ai-audit-metadata {
+  max-height: 55vh;
+  overflow-y: auto;
 }
 
 .ai-audit-overview-facts {
