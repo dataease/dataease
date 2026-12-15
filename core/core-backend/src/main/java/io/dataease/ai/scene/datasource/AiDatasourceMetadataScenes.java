@@ -19,6 +19,9 @@ import io.dataease.datasource.manage.DatasourceSemanticManage;
 import io.dataease.datasource.manage.DatasourceSemanticManage.SemanticSuggestion;
 import io.dataease.datasource.manage.DatasourceSemanticManage.FieldSuggestion;
 import io.dataease.datasource.server.DatasourceMetadataSource;
+import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
+import io.dataease.exception.ErrorResponses;
 import io.dataease.system.manage.CorePermissionManage;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.api.ResponseFormat;
@@ -248,18 +251,14 @@ public class AiDatasourceMetadataScenes {
                 int index = i + 1;
                 String left = row.path("leftTable").textValue();
                 String right = row.path("rightTable").textValue();
-                var reason = invalidRelation(row, snapshot.get(left), snapshot.get(right));
-                if (reason != null) {
+                var parsed = parseRelation(row, snapshot.get(left), snapshot.get(right));
+                if (parsed.reason() != null) {
                     boolean known = snapshot.containsKey(left) && snapshot.containsKey(right);
-                    details.put(index, new MetadataDetail(index, known ? left : null, known ? right : null, null, reason));
+                    details.put(index, new MetadataDetail(index, known ? left : null, known ? right : null, null, parsed.reason()));
                     execution.itemFailed(Integer.toString(index), AiErrors.error("metadata_invalid"));
                     continue;
                 }
-                var conditions = new ArrayList<Condition>();
-                for (var condition : row.path("conditions")) conditions.add(condition(condition));
-                valid.put(index, new Relation(null, row.path("name").textValue().strip(), left, right, conditions,
-                        Cardinality.valueOf(row.path("cardinality").textValue()), JoinType.valueOf(row.path("joinType").textValue()),
-                        row.path("description").textValue(), false, true, List.of()));
+                valid.put(index, parsed.relation());
             }
             return valid;
         });
@@ -291,33 +290,36 @@ public class AiDatasourceMetadataScenes {
         });
     }
 
-    private static Condition condition(JsonNode value) {
-        return new Condition(value.path("leftField").textValue(), value.path("rightField").textValue());
+    private record ParsedRelation(Relation relation, String reason) {
+        ParsedRelation(String reason) { this(null, reason); }
     }
 
-    private static String invalidRelation(JsonNode row, TableMetadata left, TableMetadata right) {
-        if (!row.isObject()) return "invalid_relation";
-        if (left == null || right == null || left == right) return "invalid_table";
+    private static ParsedRelation parseRelation(JsonNode row, TableMetadata left, TableMetadata right) {
+        if (!row.isObject()) return new ParsedRelation("invalid_relation");
+        if (left == null || right == null || left == right) return new ParsedRelation("invalid_table");
         if (!row.has("name") || unusable(row.get("name"), 255)
                 || row.hasNonNull("description") && (!row.get("description").isTextual() || row.get("description").textValue().length() > 4000))
-            return "invalid_relation";
+            return new ParsedRelation("invalid_relation");
+        Cardinality cardinality;
+        JoinType joinType;
         try {
-            Cardinality.valueOf(row.path("cardinality").asText());
-            JoinType.valueOf(row.path("joinType").asText());
+            cardinality = Cardinality.valueOf(row.path("cardinality").asText());
+            joinType = JoinType.valueOf(row.path("joinType").asText());
         } catch (IllegalArgumentException invalid) {
-            return "invalid_relation";
+            return new ParsedRelation("invalid_relation");
         }
         var conditions = row.path("conditions");
-        if (!conditions.isArray() || conditions.isEmpty() || conditions.size() > 100) return "invalid_condition";
+        if (!conditions.isArray() || conditions.isEmpty() || conditions.size() > 100) return new ParsedRelation("invalid_condition");
         var leftNames = names(left);
         var rightNames = names(right);
-        var seen = new HashSet<Condition>();
+        var pairs = new LinkedHashSet<Condition>();
         for (var value : conditions) {
-            var pair = condition(value);
-            if (pair.leftField() == null || pair.rightField() == null || !seen.add(pair)) return "invalid_condition";
-            if (!leftNames.contains(pair.leftField()) || !rightNames.contains(pair.rightField())) return "invalid_field";
+            var pair = new Condition(value.path("leftField").textValue(), value.path("rightField").textValue());
+            if (pair.leftField() == null || pair.rightField() == null || !pairs.add(pair)) return new ParsedRelation("invalid_condition");
+            if (!leftNames.contains(pair.leftField()) || !rightNames.contains(pair.rightField())) return new ParsedRelation("invalid_field");
         }
-        return null;
+        return new ParsedRelation(new Relation(null, row.path("name").textValue().strip(), left.name(), right.name(),
+                List.copyOf(pairs), cardinality, joinType, row.path("description").textValue(), false, true, List.of()), null);
     }
 
     private static Set<String> names(TableMetadata table) {
@@ -469,8 +471,8 @@ public class AiDatasourceMetadataScenes {
             if (!physical.visible(id)) throw AiErrors.error("forbidden");
             try {
                 auth.checkAuth(request);
-            } catch (io.dataease.exception.DEException denied) {
-                if (denied.getCategory() == io.dataease.exception.ErrorCategory.FORBIDDEN || denied.getCode() == 70001)
+            } catch (DEException denied) {
+                if (ErrorResponses.category(denied) == ErrorCategory.FORBIDDEN)
                     throw AiErrors.error("forbidden");
                 throw denied;
             }
