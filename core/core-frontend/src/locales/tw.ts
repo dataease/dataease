@@ -1230,6 +1230,7 @@ export default {
     cannot_be_empty_time: '自訂時間格式不能為空',
     custom_sql: '自訂SQL',
     want_to_exit: '目前的變更尚未儲存,確定退出嗎?',
+    saving_close_confirm: '正在儲存中，關閉後將放棄本次儲存，確定關閉嗎？',
     saved_successfully: '儲存成功',
     cannot_be_empty_de_: '表達式不能為空!',
     copy_a_dataset: '複製資料集',

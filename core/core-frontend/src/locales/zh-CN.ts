@@ -1228,6 +1228,7 @@ export default {
     cannot_be_empty_time: '自定义时间格式不能为空',
     custom_sql: '自定义SQL',
     want_to_exit: '当前的更改尚未保存,确定退出吗?',
+    saving_close_confirm: '正在保存中，关闭后将放弃本次保存，确定关闭吗？',
     saved_successfully: '保存成功',
     cannot_be_empty_de_: '表达式不能为空!',
     copy_a_dataset: '复制数据集',

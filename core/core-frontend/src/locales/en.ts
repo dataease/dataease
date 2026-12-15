@@ -1381,6 +1381,8 @@ export default {
     cannot_be_empty_time: 'Custom time format cannot be empty',
     custom_sql: 'Custom SQL',
     want_to_exit: 'Current changes have not been saved, are you sure you want to exit?',
+    saving_close_confirm:
+      'Saving in progress. Closing now will discard this save. Are you sure you want to close?',
     saved_successfully: 'Save successfully',
     cannot_be_empty_de_: 'Expression cannot be empty!',
     copy_a_dataset: 'Copy dataset',
