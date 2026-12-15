@@ -8,6 +8,7 @@ import io.dataease.i18n.Translator;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 public final class AiErrors {
@@ -68,6 +69,19 @@ public final class AiErrors {
             if (contract.category() != null || code != null && ADMISSION_REFUSALS.contains(code)) setMessageKey("i18n_ai_" + code);
         }
         public String safeCode() { return safeCode; }
+        // The retry policy can group several model conflicts under one code. Retain the
+        // specific public reason for a refusal without storing a localized message or args.
+        public String admissionCode() {
+            if (getMessageKey() == null || !getMessageKey().startsWith("i18n_ai_")) return null;
+            String reason = getMessageKey().substring("i18n_ai_".length());
+            if (getCategory() == ErrorCategory.VALIDATION || ADMISSION_REFUSALS.contains(reason)) return reason;
+            return switch (reason) {
+                case "forbidden", "disabled", "organization_disabled", "session_capacity", "interactive_queue_full",
+                        "model_disabled", "model_not_configured", "model_unverified", "model_unavailable",
+                        "conversation_unavailable", "retry_unavailable", "concurrency", "conflict" -> reason;
+                default -> null;
+            };
+        }
         public long retryAfterMillis() { return retryAfterMillis; }
         public Integer httpStatus() { return httpStatus; }
         public String providerCode() { return providerCode; }
@@ -153,6 +167,23 @@ public final class AiErrors {
         failure.setMessageKey("i18n_ai_" + reason);
         return failure;
     }
+    public record Refusal(String code, String diagnosticId) {
+        public void attach(Failure failure) {
+            failure.setErrorData(diagnosticId == null ? Map.of("admission", "REJECTED")
+                    : Map.of("admission", "REJECTED", "diagnosticId", diagnosticId));
+        }
+        public Failure replay() {
+            Failure failure = switch (code) {
+                case "model_disabled", "model_not_configured", "model_unverified", "model_unavailable" ->
+                        new Failure(code, new Contract(500, ErrorCategory.CONFLICT, "model_unavailable"));
+                case "conversation_unavailable", "retry_unavailable" -> unsupported(code);
+                default -> new Failure(code);
+            };
+            attach(failure);
+            return failure;
+        }
+    }
+
     public static RuntimeException error(String code) {
         return new Failure(code);
     }

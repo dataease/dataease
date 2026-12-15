@@ -4,6 +4,7 @@ import { aiFailureKey } from '@/api/aiService'
 import { useI18n } from '@/hooks/web/useI18n'
 
 const statusTypes = {
+  REJECTED: 'warning',
   QUEUED: 'warning',
   RUNNING: 'primary',
   COMPLETED: 'success',
@@ -16,6 +17,9 @@ const statusTypes = {
 } as const
 
 const taskStages = new Set([
+  'OPEN',
+  'START',
+  'RETRY',
   'QUEUE',
   'PREPARE',
   'MODEL',
@@ -93,6 +97,12 @@ export function useAuditLabels() {
     return key === 'test_failed' ? t('ai_records.failure_unconfirmed') : t(`ai_service.${key}`)
   }
   const executionReason = (row: AiAuditSummary) => {
+    if (row.status === 'REJECTED') {
+      if (row.failureCode === 'forbidden') return t('ai_conversation.operation_forbidden')
+      if (row.failureCode === 'session_capacity') return t('ai_conversation.session_capacity')
+      if (row.failureCode === 'input_limit') return t('ai_conversation.input_limit')
+      return failureLabel(row.feature, row.failureCode, row.taskDiagnostics?.stage)
+    }
     if (row.status === 'CANCELLED') {
       if (row.cancellationReason === 'USER_CANCELLED') return t('ai_records.cancellation_user')
       if (

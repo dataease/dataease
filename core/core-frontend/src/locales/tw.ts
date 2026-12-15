@@ -20,6 +20,8 @@ export default {
   },
   ai_conversation: {
     model_request_limit: '本輪已向模型請求 {used} 次，達到上限 {limit} 次，無法繼續請求。',
+    diagnostic_request: '排查編號（請求）：{id}',
+    copy_number: '複製排查編號',
     diagnostic_execution: '執行編號（用於查詢 AI 執行稽核）：{id}',
     retry_submission: '重試提交：{reason}',
     diagnostic_details: '診斷詳情',
@@ -426,6 +428,12 @@ export default {
     stage_AUTHORIZATION: '權限複查',
     stage_TOOL_RESULT: '工具結果處理',
     stage_TOOL_VALIDATION: '工具呼叫驗證',
+    status_REJECTED: '請求未受理',
+    stage_OPEN: '建立對話',
+    stage_START: '提交問題',
+    stage_RETRY: '提交重答',
+    request_id: '請求編號',
+    no_execution: '未呼叫模型',
     stage_QUEUE: '排隊',
     stage_PREPARE: '準備任務',
     stage_MODEL: '模型呼叫',
@@ -493,6 +501,15 @@ export default {
   ai_service: {
     failure_provider_request_timeout: '模型服務回報請求逾時，請稍後重試。',
     failure_provider_gateway_timeout: '模型閘道等候服務回應逾時，請稍後重試。',
+    failure_calc_sql_manual: '請重新取得自訂 SQL 節點的輸出欄位或先儲存節點，再使用計算欄位助手。',
+    failure_calc_dialect_manual:
+      '目前的執行方言暫不支援計算欄位自動驗證。請在計算欄位編輯器中手動驗證。',
+    failure_calc_canvas_manual:
+      '自動驗證需要一棵由實體資料表或自訂 SQL 節點組成的資料集關聯樹。請檢查資料來源和畫布，或在計算欄位編輯器中手動驗證。',
+    failure_calc_fields_invalid: '資料集欄位清單缺失或無效。請在資料集編輯器中檢查所選欄位後重試。',
+    failure_calc_field_limit: '計算欄位助手最多支援 256 個欄位。請減少所選欄位，或手動驗證公式。',
+    failure_calc_join_invalid: '助手無法核實資料表關聯。請檢查關聯方式與兩側的關聯欄位後重試。',
+    failure_calc_date_format_invalid: '助手不支援目前欄位的日期格式，請檢查日期格式後重試。',
     failure_interactive_queue_full: '助手忙碌，本次請求未開始，請稍後重新提交。',
     failure_interactive_queue_timeout: '助手忙碌，排隊逾時。本次請求未開始，請稍後重新提交。',
     failure_execution_timeout: '本次執行已達時間上限，已停止。可縮小問題範圍後重試。',

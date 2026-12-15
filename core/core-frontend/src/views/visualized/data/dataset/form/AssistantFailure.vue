@@ -22,31 +22,38 @@ const title = computed(() =>
     .join(' · ')
 )
 const action = computed(() => (props.hasFailedProposal ? tr('check_proposal') : ''))
-const executionNumber = computed(() =>
-  props.issue.executionId
-    ? t('ai_conversation.diagnostic_execution', { id: props.issue.executionId })
-    : ''
-)
+const diagnosticId = computed(() => props.issue.requestId ?? props.issue.executionId)
+const diagnosticNumber = computed(() => {
+  if (!diagnosticId.value) return ''
+  return t(
+    props.issue.requestId
+      ? 'ai_conversation.diagnostic_request'
+      : 'ai_conversation.diagnostic_execution',
+    { id: diagnosticId.value }
+  )
+})
 const retryReason = computed(() =>
   props.issue.retryMessage
     ? t('ai_conversation.retry_submission', { reason: props.issue.retryMessage })
     : ''
 )
 const { toClipboard } = useClipboard()
-const copy = async () => {
+const copy = async (numberOnly = false) => {
   try {
     await toClipboard(
-      [
-        props.assistant,
-        title.value,
-        props.issue.reason,
-        props.noFormula && tr('no_formula'),
-        action.value,
-        retryReason.value,
-        executionNumber.value
-      ]
-        .filter(Boolean)
-        .join('\n')
+      numberOnly && diagnosticId.value
+        ? diagnosticId.value
+        : [
+            props.assistant,
+            title.value,
+            props.issue.reason,
+            props.noFormula && tr('no_formula'),
+            action.value,
+            retryReason.value,
+            diagnosticNumber.value
+          ]
+            .filter(Boolean)
+            .join('\n')
     )
     ElMessage.success(t('data_set.copied_successfully'))
   } catch {
@@ -62,10 +69,11 @@ const copy = async () => {
     <p v-if="noFormula">{{ tr('no_formula') }}</p>
     <p v-if="action">{{ action }}</p>
     <p v-if="retryReason">{{ retryReason }}</p>
-    <details v-if="executionNumber">
+    <details v-if="diagnosticNumber">
       <summary>{{ tr('diagnostic_details') }}</summary>
-      <small>{{ executionNumber }}</small>
-      <el-button text @click="copy">{{ tr('copy_diagnostic') }}</el-button>
+      <small>{{ diagnosticNumber }}</small>
+      <el-button text @click="copy(true)">{{ tr('copy_number') }}</el-button>
+      <el-button text @click="copy()">{{ tr('copy_diagnostic') }}</el-button>
     </details>
     <el-button v-if="canRetry" :disabled="disabled" @click="$emit('retry')">{{
       tr(issue.step === 'progress_step' ? 'answer_again' : 'retry_answer')

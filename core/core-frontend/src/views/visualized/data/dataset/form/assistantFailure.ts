@@ -23,6 +23,7 @@ export interface AnswerFailure {
     | 'stopped_step'
   reason: string
   executionId?: string
+  requestId?: string
   tool?: string
   retryMessage?: string
   incomplete?: boolean

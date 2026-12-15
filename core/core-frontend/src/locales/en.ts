@@ -23,6 +23,8 @@ export default {
   ai_conversation: {
     model_request_limit:
       'This answer used {used} model requests and reached its limit of {limit}. No further request can be sent.',
+    diagnostic_request: 'Diagnostic ID (request): {id}',
+    copy_number: 'Copy diagnostic ID',
     diagnostic_execution: 'Execution ID (for the AI execution audit): {id}',
     retry_submission: 'Retry submission: {reason}',
     diagnostic_details: 'Diagnostic details',
@@ -476,6 +478,12 @@ export default {
     stage_AUTHORIZATION: 'Permission check',
     stage_TOOL_RESULT: 'Tool result processing',
     stage_TOOL_VALIDATION: 'Tool call validation',
+    status_REJECTED: 'Request not accepted',
+    stage_OPEN: 'Opening the conversation',
+    stage_START: 'Submitting the question',
+    stage_RETRY: 'Requesting another answer',
+    request_id: 'Request ID',
+    no_execution: 'No model calls',
     stage_QUEUE: 'Queue',
     stage_PREPARE: 'Task preparation',
     stage_MODEL: 'Model request',
@@ -547,6 +555,20 @@ export default {
       'The model service reported a request timeout. Try again later.',
     failure_provider_gateway_timeout:
       'The model gateway timed out waiting for a response. Try again later.',
+    failure_calc_sql_manual:
+      'Retrieve the custom SQL output fields again or save the node before using the calculated-field assistant.',
+    failure_calc_dialect_manual:
+      'Automatic calculated-field validation is unavailable for this execution dialect. Use manual validation in the calculated-field editor.',
+    failure_calc_canvas_manual:
+      'Automatic validation requires one dataset join tree containing physical tables or custom SQL nodes. Check the data source and canvas, or use manual validation in the calculated-field editor.',
+    failure_calc_fields_invalid:
+      'The dataset field list is missing or invalid. Check the selected fields in the dataset editor and try again.',
+    failure_calc_field_limit:
+      'The calculated-field assistant supports up to 256 fields. Reduce the number of selected fields or validate the formula manually.',
+    failure_calc_join_invalid:
+      'The assistant could not verify the join. Check the join type and the fields on both sides, then try again.',
+    failure_calc_date_format_invalid:
+      'The assistant does not support the date format of this field. Check the date format and try again.',
     failure_interactive_queue_full:
       'The assistant is busy. This request did not start. Try submitting it again later.',
     failure_interactive_queue_timeout:

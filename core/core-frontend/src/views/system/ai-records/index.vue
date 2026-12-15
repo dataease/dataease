@@ -327,10 +327,11 @@ onBeforeUnmount(() => request?.abort())
             <el-table-column prop="modelIdentifier" :label="tr('model')" min-width="142">
               <template #default="{ row }">
                 <div class="ai-records-item">
-                  <span :title="modelLabel(row)">
+                  <span v-if="row.status === 'REJECTED'">{{ tr('no_execution') }}</span>
+                  <span v-else :title="modelLabel(row)">
                     {{ modelLabel(row) }}
                   </span>
-                  <span class="ai-records-secondary">
+                  <span v-if="row.status !== 'REJECTED'" class="ai-records-secondary">
                     {{ t('ai_records.list_tokens', { value: formatTokenUsage(row.tokenUsage) }) }}
                   </span>
                 </div>
@@ -363,7 +364,10 @@ onBeforeUnmount(() => request?.abort())
                     </template>
                     {{ executionReason(row) }}
                   </span>
-                  <span v-if="row.durationMillis != null" class="ai-records-secondary">
+                  <span
+                    v-if="row.status !== 'REJECTED' && row.durationMillis != null"
+                    class="ai-records-secondary"
+                  >
                     {{ formatDuration(row) }}
                   </span>
                 </div>

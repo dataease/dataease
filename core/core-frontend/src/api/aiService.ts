@@ -1,4 +1,26 @@
 import request from '@/config/axios'
+import { isRequestError } from '@/config/axios/error'
+
+// Only the admission receipt can attest that the original request was refused.
+// A transport request ID, even alongside legacy response headers, is not audit evidence.
+export function rejectedAdmission(error: unknown) {
+  if (!isRequestError(error)) return
+  const body = error.response?.data
+  if (
+    !body ||
+    typeof body !== 'object' ||
+    !('messageKey' in body) ||
+    typeof body.messageKey !== 'string' ||
+    !body.messageKey.startsWith('i18n_ai_') ||
+    !('data' in body)
+  )
+    return
+  const data = body.data
+  if (!data || typeof data !== 'object' || !('admission' in data) || data.admission !== 'REJECTED')
+    return
+  const id = 'diagnosticId' in data ? data.diagnosticId : undefined
+  return { diagnosticId: typeof id === 'string' && /^[0-9a-f]{32}$/.test(id) ? id : undefined }
+}
 
 export interface AiTaskScheduling {
   maxRunning: number
@@ -196,6 +218,13 @@ const safeFailureCodes = new Set([
   'session_invalidated',
   'conflict',
   'invalid',
+  'calc_sql_manual',
+  'calc_dialect_manual',
+  'calc_canvas_manual',
+  'calc_fields_invalid',
+  'calc_field_limit',
+  'calc_join_invalid',
+  'calc_date_format_invalid',
   'table_outside_task',
   'sql_validation_failed',
   'sql_read_query_required',

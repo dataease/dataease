@@ -477,6 +477,7 @@ test("a failed draft recheck never directs the author to a missing suggestion", 
       json: {
         sessionId: "s1",
         executionId: "e1",
+        diagnosticId: "e1",
         contextVersion: "v1",
         status: "FAILED",
         recovery: { stepKind: "TOOL" },

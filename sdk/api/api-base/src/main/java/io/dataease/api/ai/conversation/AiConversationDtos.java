@@ -42,7 +42,14 @@ public final class AiConversationDtos {
                        @Size(max = 30000) String sql, @Size(max = 100) String openKey,
                        @Size(max = 100) String previousSessionId, Boolean isCross,
                        @Size(max = 64) java.util.List<@NotBlank @Size(max = 256) String> systemVariableNames, @Valid SqlPreview preview, CalcFieldDraft calcField,
-                       @Size(max = 100) String previousExecutionId, @Valid SuggestionReference suggestionReference) {
+                       @Size(max = 100) String previousExecutionId, @Valid SuggestionReference suggestionReference,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) Boolean lookupOnly) {
+        public Open(String scene, String resourceId, String editorId, String sql, String openKey, String previousSessionId, Boolean isCross,
+                    java.util.List<String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField, String previousExecutionId,
+                    SuggestionReference suggestionReference) {
+            this(scene, resourceId, editorId, sql, openKey, previousSessionId, isCross, systemVariableNames, preview, calcField,
+                    previousExecutionId, suggestionReference, null);
+        }
         public Open(String scene, String resourceId, String editorId, String sql, String openKey, String previousSessionId, Boolean isCross,
                     java.util.List<String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField, String previousExecutionId) {
             this(scene, resourceId, editorId, sql, openKey, previousSessionId, isCross, systemVariableNames, preview, calcField, previousExecutionId, null);
@@ -203,7 +210,14 @@ public final class AiConversationDtos {
     public record Metering(long elapsedMillis, Long inputTokens, Long outputTokens, String usageStatus) { }
     public record Events(String sessionId, String executionId, String contextVersion, String status, long cursor, java.util.List<Event> events, Result result,
                          String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery, Metering metering,
-                         @JsonInclude(JsonInclude.Include.NON_EMPTY) java.util.List<Result> suggestions, Long acceptedAt, Long queueDeadline, Long startedAt, Long deadline, String question) {
+                         @JsonInclude(JsonInclude.Include.NON_EMPTY) java.util.List<Result> suggestions, Long acceptedAt, Long queueDeadline, Long startedAt, Long deadline,
+                         String question, @JsonInclude(JsonInclude.Include.NON_NULL) String diagnosticId) {
+        public Events(String sessionId, String executionId, String contextVersion, String status, long cursor, java.util.List<Event> events, Result result,
+                      String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery, Metering metering,
+                      java.util.List<Result> suggestions, Long acceptedAt, Long queueDeadline, Long startedAt, Long deadline, String question) {
+            this(sessionId, executionId, contextVersion, status, cursor, events, result, taskId, attemptId, attemptNumber, sourceAttemptId, retryEligible,
+                    recovery, metering, suggestions, acceptedAt, queueDeadline, startedAt, deadline, question, null);
+        }
         public Events(String sessionId, String executionId, String contextVersion, String status, long cursor, java.util.List<Event> events, Result result,
                       String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery, Metering metering,
                       java.util.List<Result> suggestions) {

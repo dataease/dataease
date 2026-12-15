@@ -243,6 +243,11 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         if (audit != null) audit.recordRequest(executionId, null, null);
     }
 
+    public AiErrors.Refusal reject(AiAccess.Identity owner, String feature, String stage, String reason) {
+        String id = audit == null ? null : audit.recordRejection(owner, feature, stage, reason);
+        return new AiErrors.Refusal(reason, id);
+    }
+
     public boolean wasConversationInvalidated(String sessionId, String executionId) {
         return audit != null && audit.wasConversationInvalidated(sessionId, executionId);
     }

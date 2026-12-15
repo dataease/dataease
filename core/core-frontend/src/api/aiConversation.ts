@@ -99,6 +99,7 @@ export const openConversation = (
       currentIsCross?: boolean
     }
     openKey?: string
+    lookupOnly?: boolean
     previousSessionId?: string
     previousExecutionId?: string
     suggestionReference?: AiSuggestionReference
@@ -227,6 +228,7 @@ export interface AiAnswerMetering {
   usageStatus: 'COMPLETE' | 'PARTIAL' | 'MISSING'
 }
 export interface AiConversationEvents extends AiConversationTiming {
+  diagnosticId?: string
   metering?: AiAnswerMetering | null
   sessionId: string
   executionId: string
