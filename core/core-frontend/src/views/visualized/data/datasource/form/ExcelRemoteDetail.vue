@@ -29,7 +29,6 @@ import {
   update,
   previewAppend,
   validateAppend,
-  saveAppendRule,
   getAppendRule
 } from '@/api/datasource'
 import FieldMappingTable from './FieldMappingTable.vue'
@@ -969,27 +968,13 @@ const buildExistingRuleSheets = () => {
   }
 }
 
-const saveAppendRuleData = async (datasourceId: string | number) => {
-  if (!appendRule.dedupChecked && !appendRule.incrementalConfirmed) {
-    ElMessage.warning(t('data_source.append_incremental_confirm'))
-    return null
-  }
-  if (isEdit.value && datasourceId) {
-    try {
-      const existingRes = await getAppendRule(datasourceId)
-      if (existingRes?.code === 0 && existingRes.data) {
-        form.value.configuration.excelAppendRule = JSON.stringify(existingRes.data)
-      }
-    } catch (e) {
-      // 读取失败时继续使用当前配置中的版本
-    }
-  }
+const buildAppendRulePayload = (datasourceId: string | number | null) => {
   const sheets = appendRule.loaded
     ? buildAppendRuleSheets()
     : isEdit.value
     ? buildExistingRuleSheets()
     : buildInitialRuleSheets()
-  return saveAppendRule({
+  return {
     datasourceId,
     cron: form.value.syncSetting.cron,
     dedupRule:
@@ -998,7 +983,23 @@ const saveAppendRuleData = async (datasourceId: string | number) => {
         : null,
     sheets,
     version: currentAppendRuleVersion.value
-  })
+  }
+}
+
+const readAppendRuleVersion = (savedDs: any) => {
+  try {
+    const config =
+      typeof savedDs?.configuration === 'string'
+        ? JSON.parse(savedDs.configuration)
+        : savedDs?.configuration
+    const rule =
+      typeof config?.excelAppendRule === 'string'
+        ? JSON.parse(config.excelAppendRule)
+        : config?.excelAppendRule
+    return rule?.version || 1
+  } catch (e) {
+    return 1
+  }
 }
 
 const validateAppendRuleData = () => {
@@ -1063,6 +1064,15 @@ const saveExcelData = (sheetFileMd5, table, params, successCb, finallyCb) => {
     table.configuration.sheets[i].data = []
     table.configuration.sheets[i].jsonArray = []
   }
+  if (form.value.syncSetting.updateType === 'add_scope') {
+    if (!appendRule.dedupChecked && !appendRule.incrementalConfirmed) {
+      ElMessage.warning(t('data_source.append_incremental_confirm'))
+      return
+    }
+    const appendRuleJson = JSON.stringify(buildAppendRulePayload(table.id || form.value.id || null))
+    table.configuration.excelAppendRule = appendRuleJson
+    form.value.configuration.excelAppendRule = appendRuleJson
+  }
   table.configuration = Base64.encode(JSON.stringify(table.configuration))
   table.syncSetting.startTime = new Date(table.syncSetting.startTime).getTime()
   table.syncSetting.endTime = new Date(table.syncSetting.endTime).getTime()
@@ -1080,14 +1090,10 @@ const saveExcelData = (sheetFileMd5, table, params, successCb, finallyCb) => {
       emitter.emit('showFinishPage', res)
       const afterSave = () => successCb?.()
       if (form.value.syncSetting.updateType === 'add_scope') {
-        saveAppendRuleData(res.id || table.id || form.value.id).then(ruleRes => {
-          const version = ruleRes?.data?.version || 1
-          if (ruleRes?.data) {
-            form.value.configuration.excelAppendRule = JSON.stringify(ruleRes.data)
-          }
-          ElMessage.success(t('data_source.append_rule_saved', { version }))
-          afterSave()
-        })
+        ElMessage.success(
+          t('data_source.append_rule_saved', { version: readAppendRuleVersion(res) })
+        )
+        afterSave()
       } else {
         ElMessage({
           message: t('commons.save_success'),

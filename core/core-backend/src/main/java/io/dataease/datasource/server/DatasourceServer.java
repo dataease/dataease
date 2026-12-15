@@ -11,6 +11,7 @@ import io.dataease.utils.LogUtil;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.api.dataset.dto.PreviewSqlDTO;
 import io.dataease.api.ds.DatasourceApi;
 import io.dataease.api.ds.vo.*;
@@ -364,6 +365,7 @@ public class DatasourceServer implements DatasourceApi {
         dataSourceDTO.setId(IDUtils.snowID());
         dataSourceDTO.setCreateTime(System.currentTimeMillis());
         dataSourceDTO.setUpdateTime(System.currentTimeMillis());
+        normalizeExcelAppendRule(dataSourceDTO, null);
         checkDatasourceStatus(dataSourceDTO);
         dataSourceDTO.setTaskStatus(TaskStatus.WaitingForExecution.name());
         dataSourceDTO.setCreateBy(V3UserUtil.getUid().toString());
@@ -431,6 +433,7 @@ public class DatasourceServer implements DatasourceApi {
         dataSourceDTO.setConfiguration(restoreConfiguration(dataSourceDTO.getConfiguration(),
                 credentialSourceId(busiDsRequest), busiDsRequest.getType()));
         dataSourceDTO.setPid(sourceData.getPid());
+        normalizeExcelAppendRule(dataSourceDTO, sourceData.getConfiguration());
         validateExcelFiles(dataSourceDTO, sourceData);
         preCheckDs(dataSourceDTO);
 
@@ -1843,6 +1846,48 @@ public class DatasourceServer implements DatasourceApi {
         return StringUtils.contains(type, DatasourceConfiguration.DatasourceType.API.name())
                 || StringUtils.contains(type, DatasourceConfiguration.DatasourceType.Excel.name())
                 || StringUtils.equals(type, DatasourceConfiguration.DatasourceType.folder.name());
+    }
+
+    /**
+     * 远程 Excel 的追加规则随数据源配置一起保存：服务端负责版本自增与乐观并发校验，
+     * 替代原先独立的 saveAppendRule 接口。
+     */
+    private void normalizeExcelAppendRule(DatasourceDTO dto, String storedConfiguration) {
+        if (!DatasourceConfiguration.DatasourceType.ExcelRemote.name().equals(dto.getType())
+                || StringUtils.isBlank(dto.getConfiguration())) {
+            return;
+        }
+        try {
+            JsonNode root = JsonUtil.parseObject(dto.getConfiguration(), JsonNode.class);
+            JsonNode ruleNode = root.get("excelAppendRule");
+            if (ruleNode == null || ruleNode.isNull() || !ruleNode.isTextual()
+                    || StringUtils.isBlank(ruleNode.asText())) {
+                return;
+            }
+            ExcelAppendRuleSaveRequest incoming = JsonUtil.parseObject(ruleNode.asText(), ExcelAppendRuleSaveRequest.class);
+            ExcelAppendRuleSaveRequest existing = null;
+            if (StringUtils.isNotBlank(storedConfiguration)) {
+                JsonNode storedRoot = JsonUtil.parseObject(storedConfiguration, JsonNode.class);
+                JsonNode storedRule = storedRoot.get("excelAppendRule");
+                if (storedRule != null && storedRule.isTextual() && StringUtils.isNotBlank(storedRule.asText())) {
+                    existing = JsonUtil.parseObject(storedRule.asText(), ExcelAppendRuleSaveRequest.class);
+                }
+            }
+            int existingVersion = existing == null || existing.getVersion() == null ? 0 : existing.getVersion();
+            int requestVersion = incoming.getVersion() == null ? 0 : incoming.getVersion();
+            if (existing != null && requestVersion < existingVersion) {
+                throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT, "i18n_error_append_rule_version_conflict");
+            }
+            incoming.setVersion(existingVersion + 1);
+            incoming.setSavedAt(System.currentTimeMillis());
+            incoming.setDatasourceId(dto.getId());
+            ((ObjectNode) root).put("excelAppendRule", JsonUtil.toJSONString(incoming).toString());
+            dto.setConfiguration(root.toString());
+        } catch (DEException e) {
+            throw e;
+        } catch (Exception e) {
+            LogUtil.warn("Unable to normalize excel append rule: " + e.getMessage());
+        }
     }
 
     public void checkDatasourceStatus(DatasourceDTO coreDatasource) {
