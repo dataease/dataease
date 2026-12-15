@@ -1,5 +1,5 @@
 import request from '@/config/axios'
-import { isRequestError } from '@/config/axios/error'
+import { errorBody, isRequestError } from '@/config/axios/error'
 import { rejectedAdmission } from './aiService'
 
 export type MetadataAiKind = 'RELATION' | 'SEMANTIC'
@@ -48,6 +48,11 @@ export const getMetadataAiTask = (id: string, kind: MetadataAiKind, taskId?: str
 export const metadataReadInterrupted = (error: unknown) => {
   if (!isRequestError(error) || rejectedAdmission(error)) return false
   const status = error.response?.status
+  // Older servers reject full queues before admission without issuing a receipt.
+  if (status === 409) {
+    const key = errorBody(error.response?.data).messageKey
+    if (key === 'i18n_ai_task_queue_full' || key === 'i18n_ai_task_user_queue_full') return false
+  }
   return !status || [408, 409, 429].includes(status) || status >= 500
 }
 
