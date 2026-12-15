@@ -954,6 +954,9 @@ test('调用记录多步骤在左侧切换并仅加载选中步骤的证据', as
   await expect(readable).toContainText(auditToolResponse)
   await drawer.getByRole('radiogroup', { name: '正文视图' }).getByText('JSON', { exact: true }).click()
   await expect(drawer.locator('pre.ai-audit-body')).toHaveJSProperty('textContent', auditToolResponse)
+  await drawer.getByRole('tab', { name: '技术详情', exact: true }).click()
+  await expect(drawer.getByText(auditToolEntry.id, { exact: true })).toBeVisible()
+  await expect(drawer.getByText('未知', { exact: true })).toHaveCount(0)
   expect(entryRequests()).toEqual([
     `${auditExecutionPath}/entries/${auditEntry.id}`,
     `${auditExecutionPath}/entries/${auditToolEntry.id}`

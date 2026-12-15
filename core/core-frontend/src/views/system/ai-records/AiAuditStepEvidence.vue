@@ -141,8 +141,8 @@ onBeforeUnmount(() => request?.abort())
         />
       </div>
       <pre v-else-if="rawBody" class="ai-audit-body" tabindex="0">{{ jsonBody }}</pre>
-      <p v-else class="ai-audit-empty-body">
-        {{ tr(activeTab === 'technical' ? 'usage_unknown' : 'evidence_empty') }}
+      <p v-else-if="activeTab !== 'technical'" class="ai-audit-empty-body">
+        {{ tr('evidence_empty') }}
       </p>
     </div>
   </div>
