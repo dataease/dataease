@@ -195,7 +195,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         private Runnable verify;
         private final Runnable delivery;
         private AiTransport.Stream stream;
-        private boolean delegated, closed;
+        private boolean dataReviewed, delegated, closed;
         private final ModelSnapshot model;
         private final AiRecovery recovery;
         private Streaming(Context context, Prompt prompt, AiConfigurationManage.Connection connection, CoreAiSetting settings, Runnable verify, Runnable delivery, ModelSnapshot model) {
@@ -215,11 +215,25 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             try { stream.start(connection, settings, prompt, context.deadline(), verify, progress, delta, completed, failed, recovery); }
             finally { connection = null; prompt = null; verify = null; }
         }
+        /** A bounded read-only review may precede the existing layout stage of a multi-source draft. */
+        public synchronized void reviewData(Prompt input, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
+                                            Runnable completed, java.util.function.Consumer<Throwable> failed) {
+            if (dataReviewed || delegated || !"development-assistant".equals(context.feature())) throw AiErrors.error("cancelled");
+            dataReviewed = true;
+            startDelegate(input, deadline, progress, delta, completed, failed);
+        }
+
         /** Run one server-authored follow-up under the accepted model, identity, audit and request budget. */
         public synchronized void delegate(Prompt input, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
                                           Runnable completed, java.util.function.Consumer<Throwable> failed) {
-            if (closed || delegated || context.background() || context.snapshot() == null) throw AiErrors.error("cancelled");
+            if (delegated) throw AiErrors.error("cancelled");
             delegated = true;
+            startDelegate(input, deadline, progress, delta, completed, failed);
+        }
+
+        private void startDelegate(Prompt input, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
+                                   Runnable completed, java.util.function.Consumer<Throwable> failed) {
+            if (closed || context.background() || context.snapshot() == null) throw AiErrors.error("cancelled");
             progress.run();
             recovery.usage().requireRemaining();
             var accepted = resolve(context, settings);

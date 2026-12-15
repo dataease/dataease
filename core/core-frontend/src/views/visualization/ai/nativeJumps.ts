@@ -5,11 +5,14 @@ import type { AuthoringPlan, AuthoringProof } from '@/api/visualization/authorin
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import chartViewManager from '@/views/chart/components/js/panel'
-import { isEqual } from 'lodash-es'
+import { cloneDeep, isEqual } from 'lodash-es'
+import { useEmitt } from '@/hooks/web/useEmitt'
+import { hasNativeLinkages, installNativeLinkages, type NativeTrackInfo } from './nativeLinkages'
 
 export interface JumpPreview {
   contentId: string | null
   digest: string
+  linkages?: { contentId: string; trackInfo: NativeTrackInfo }
   before: Record<string, string[]>
   after: Record<string, string[]>
   switches: Record<string, boolean>
@@ -54,6 +57,12 @@ export const hasNativeJumps = (plan?: AuthoringPlan) =>
       ('/jumps' in c.values || '/jumpActive' in c.values)
   )
 
+export const requiresInteractionPreview = (plan: AuthoringPlan, specialist?: string) =>
+  hasNativeJumps(plan) ||
+  (hasNativeLinkages(plan) &&
+    (specialist === 'interactions' ||
+      plan.changes?.some(change => change.op === 'set' && '/drillFields' in change.values)))
+
 export async function nativeJumps(
   proof: AuthoringProof,
   scope: VisualizationScope,
@@ -93,7 +102,8 @@ export async function applyJumpPreview(
   scope: VisualizationScope,
   plan: AuthoringPlan,
   expected: string | null | undefined,
-  preview: JumpPreview
+  preview: JumpPreview,
+  views: Record<string, ChartObj>
 ) {
   const store = dvMainStoreWithOut()
   const canvas = store.dvInfo
@@ -104,8 +114,19 @@ export async function applyJumpPreview(
   for (const [id, active] of Object.entries(result.switches)) {
     if (store.canvasViewInfo[id]) store.canvasViewInfo[id].jumpActive = active
   }
-  const data = result.jumpInfo ?? (await queryVisualizationJumpInfo(canvas.id)).data
-  if (current() && canvas.contentId === result.contentId) store.setNowPanelJumpInfo(data)
+  if (result.linkages) installNativeLinkages(plan, result.linkages.trackInfo)
+  if (hasNativeJumps(plan)) {
+    const data = result.jumpInfo ?? (await queryVisualizationJumpInfo(canvas.id)).data
+    if (!current() || canvas.contentId !== result.contentId) return false
+    store.setNowPanelJumpInfo(data)
+  }
+  for (const change of plan.changes || []) {
+    if (!change.id || change.op !== 'set' || !('/drillFields' in change.values)) continue
+    const chart = store.canvasViewInfo[change.id]
+    if (!chart || !views[change.id]) continue
+    chart.drillFields = cloneDeep(views[change.id].drillFields)
+    useEmitt().emitter.emit('calcData-' + change.id, chart)
+  }
   return true
 }
 

@@ -9,6 +9,7 @@ export interface AuthoringRoute {
   rearrange?: boolean
   review?: boolean
   moveOnly?: string[]
+  specialist?: 'style' | 'data' | 'derive' | 'filters' | 'interactions' | 'mobile' | 'rebind'
 }
 export interface AuthoringRouteContext {
   activeLayer: string
@@ -199,7 +200,13 @@ export type NativeEditChange =
       }
     }
   | { op: 'delete'; scope: 'componentData'; id: string; values?: never }
-  | { op: 'set'; scope: NativeEditScope; id?: string; values: NativeValues }
+  | {
+      op: 'set'
+      scope: NativeEditScope
+      id?: string
+      values: NativeValues
+      bindingMap?: Record<string, string>
+    }
   | {
       op: 'reorder'
       scope: 'componentData'
@@ -221,6 +228,9 @@ export interface AuthoringFilterChoice extends AuthoringFilterField {
 export interface AuthoringFilterCondition extends AuthoringFilterField {
   name: string
   displayType: string
+  multiple?: boolean
+  defaults?: string[]
+  relativeRange?: string
   targets: Record<string, string>
 }
 
@@ -301,7 +311,14 @@ export interface AuthoringStylePeerGroup {
   reason: string
 }
 
+export interface AuthoringDataPreparation {
+  kind: 'calculation' | 'sql'
+  datasetId?: string
+  purpose: string
+}
+
 export interface AuthoringPlan {
+  dataPreparation?: AuthoringDataPreparation
   stylePeerGroups?: AuthoringStylePeerGroup[]
   verifiedLayoutComponentIds?: string[]
   verifiedGridCandidateIds?: string[]

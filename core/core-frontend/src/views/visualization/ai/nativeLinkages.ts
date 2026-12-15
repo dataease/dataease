@@ -106,10 +106,21 @@ export async function saveNativeLinkages(
   })
   if (!current()) return false
   canvas.contentId = response.data.contentId
+  installNativeLinkages(plan, response.data.trackInfo)
+  return true
+}
+
+export function installNativeLinkages(plan: AuthoringPlan, trackInfo: NativeTrackInfo) {
+  const store = dvMainStoreWithOut()
   const emitter = useEmitt().emitter
   const explicitSwitches = new Map<string, boolean>()
   for (const change of plan.changes || []) {
-    if (!change.id || change.op !== 'set') continue
+    if (
+      !change.id ||
+      change.op !== 'set' ||
+      !('/linkageActive' in change.values || '/linkages' in change.values)
+    )
+      continue
     store.clearViewLinkage(change.id)
     emitter.emit('clearPanelLinkage', { viewId: change.id })
     const view = store.canvasViewInfo[change.id]
@@ -122,6 +133,5 @@ export async function saveNativeLinkages(
   explicitSwitches.forEach((active, id) => {
     store.canvasViewInfo[id].linkageActive = active
   })
-  store.setNowPanelTrackInfo(response.data.trackInfo)
-  return true
+  store.setNowPanelTrackInfo(trackInfo)
 }

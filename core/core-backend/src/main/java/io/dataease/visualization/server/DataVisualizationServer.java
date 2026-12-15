@@ -1077,12 +1077,23 @@ public class DataVisualizationServer implements DataVisualizationApi {
                 .from(coreChartView)
                 .where(coreChartView.copyId.eq(copyId))
                 .fetch();
+        // The assistant copies an editor draft. Unpublished charts only exist in the
+        // snapshot table, so their IDs must be resolved before the copy editor mounts.
+        if (CommonConstants.RESOURCE_TABLE.SNAPSHOT.equals(request.getResourceTable())) {
+            QSnapshotCoreChartView snapshot = QSnapshotCoreChartView.snapshotCoreChartView;
+            var draftViews = queryFactory.select(snapshot.id, snapshot.copyFrom).from(snapshot)
+                    .where(snapshot.copyId.eq(copyId), snapshot.sceneId.eq(newDvId)).fetch();
+            if (!draftViews.isEmpty()) {
+                var seen = viewList.stream().map(row -> row.get(coreChartView.copyFrom)).collect(java.util.stream.Collectors.toSet());
+                viewList = new java.util.ArrayList<>(viewList);
+                for (var row : draftViews) if (seen.add(row.get(snapshot.copyFrom))) viewList.add(row);
+            }
+        }
         if (!CollectionUtils.isEmpty(viewList)) {
             String componentData = newDv.getComponentData();
-            // componentData viewId 数据  并保存
-            for (Tuple viewInfo : viewList) {
-                Long sourceViewId = viewInfo.get(coreChartView.copyFrom);
-                Long targetViewId = viewInfo.get(coreChartView.id);
+            for (Tuple row : viewList) {
+                Long sourceViewId = row.get(1, Long.class);
+                Long targetViewId = row.get(0, Long.class);
                 componentData = componentData.replace(String.valueOf(sourceViewId), String.valueOf(targetViewId));
             }
             newDv.setComponentData(componentData);

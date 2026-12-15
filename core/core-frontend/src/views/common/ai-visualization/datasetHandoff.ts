@@ -1,63 +1,66 @@
+import type { AuthoringDataset } from '@/api/visualization/authoringTypes'
 import { onBeforeUnmount, onMounted, provide, ref, type InjectionKey, type Ref } from 'vue'
 
-import { uuid } from 'vue-uuid'
-import router from '@/router'
-
 export const authoringSqlQuestion: InjectionKey<Ref<string>> = Symbol('authoringSqlQuestion')
-export const datasetHandoffChannel = (key: string) => 'de-ai-authoring-' + key
+export const authoringCalcQuestion: InjectionKey<Ref<string>> = Symbol('authoringCalcQuestion')
 
-// Only the originating same-origin tab knows this one-time channel. The URL contains no prompt or dataset contents.
-export function useAuthoringDatasetHandoff(key: unknown) {
+// A page opened directly or by a different origin never receives or executes a preparation task.
+export function useAuthoringDatasetHandoff(key: unknown, datasetId: unknown) {
   const enabled =
+    window.parent !== window &&
     typeof key === 'string' &&
-    /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(key) &&
-    typeof BroadcastChannel !== 'undefined'
+    /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(key)
+  const calculation =
+    enabled && typeof datasetId === 'string' && /^[1-9][0-9]{0,18}$/.test(datasetId)
   const purpose = ref('')
   const saved = ref(false)
-  let channel: BroadcastChannel | undefined
-  if (enabled) provide(authoringSqlQuestion, purpose)
+  let accepted = false
+  if (enabled) provide(calculation ? authoringCalcQuestion : authoringSqlQuestion, purpose)
+  const post = (event: string, id?: string) =>
+    window.parent.postMessage({ key, event, id }, window.location.origin)
+  function receive({ source, origin, data }: MessageEvent) {
+    if (
+      accepted ||
+      source !== window.parent ||
+      origin !== window.location.origin ||
+      data?.key !== key ||
+      data?.event !== 'purpose' ||
+      typeof data.text !== 'string' ||
+      data.kind !== (calculation ? 'calculation' : 'sql') ||
+      (calculation && data.datasetId !== datasetId)
+    )
+      return
+    accepted = true
+    purpose.value = data.text.slice(0, 1000)
+  }
   onMounted(() => {
     if (!enabled) return
-    channel = new BroadcastChannel(datasetHandoffChannel(key as string))
-    channel.onmessage = ({ data }) => {
-      if (data?.event === 'purpose' && typeof data.text === 'string')
-        purpose.value = data.text.slice(0, 1000)
-    }
-    channel.postMessage({ event: 'ready' })
+    window.addEventListener('message', receive)
+    post('ready')
   })
-  onBeforeUnmount(() => channel?.close())
+  onBeforeUnmount(() => window.removeEventListener('message', receive))
   function finish(id: string | number) {
-    if (!channel || !id) return
+    if (!accepted || !id || saved.value || (calculation && String(id) !== datasetId)) return
     saved.value = true
-    channel.postMessage({ event: 'saved', id: String(id) })
+    post('saved', String(id))
   }
   function returnToWizard() {
-    if (enabled && saved.value) window.close()
+    if (saved.value) post('close')
   }
-  return { enabled, saved, finish, returnToWizard }
+  return { enabled, calculation, purpose, saved, finish, returnToWizard }
 }
 
-export function useDatasetPreparation(purpose: () => string, onSaved: (id: string) => void) {
-  const key = uuid.v4()
-  let channel: BroadcastChannel | undefined
-  let tab: Window | null
-  onBeforeUnmount(() => channel?.close())
-  return () => {
-    if (tab && !tab.closed) {
-      tab.focus()
-      return
-    }
-    if (!channel && typeof BroadcastChannel !== 'undefined') {
-      channel = new BroadcastChannel(datasetHandoffChannel(key))
-      channel.onmessage = ({ data }) => {
-        if (data?.event === 'ready') channel?.postMessage({ event: 'purpose', text: purpose() })
-        if (data?.event === 'saved' && /^\d+$/.test(String(data.id))) onSaved(String(data.id))
-      }
-    }
-    tab = window.open(
-      router.resolve({ path: '/dataset-form', query: { aiAuthoring: key } }).href,
-      '_blank'
-    )
-    if (tab) tab.opener = null
-  }
+// Never trust fields, formulas or SQL from the child window. Only use the saved ID after
+// re-reading the authorized dataset and seeing a new field in that catalog.
+export function preparedDatasetAvailable(
+  before: AuthoringDataset[],
+  after: AuthoringDataset[],
+  id: string
+) {
+  const existing = new Set(before.find(dataset => dataset.id === id)?.fields.map(field => field.id))
+  return (
+    after
+      .find(dataset => dataset.id === id)
+      ?.fields.some(field => field.id !== '-1' && !existing.has(field.id)) ?? false
+  )
 }

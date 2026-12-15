@@ -3,6 +3,9 @@ package io.dataease.ai.scene.visualization;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.ai.support.AiErrors;
+import io.dataease.chart.manage.ChartViewQueryManage;
+import io.dataease.extensions.view.dto.ChartViewDTO;
+import jakarta.annotation.Resource;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
 import io.dataease.api.visualization.dto.VisualizationLinkJumpDTO;
 import io.dataease.api.visualization.dto.VisualizationLinkJumpInfoDTO;
@@ -32,6 +35,10 @@ public class VisualizationJumpEdits {
     private final SnapshotDataVisualizationInfoRepository canvases;
     private final VisualizationDraftManage drafts;
     private final ObjectMapper json;
+    @Resource
+    private VisualizationLinkageEdits linkages;
+    @Resource
+    private ChartViewQueryManage chartQuery;
 
     public VisualizationJumpEdits(VisualizationCatalog catalog, VisualizationJumpTargets targets, VisualizationLinkJumpService service,
                                   SnapshotCoreChartViewRepository charts, SnapshotDataVisualizationInfoRepository canvases,
@@ -45,7 +52,8 @@ public class VisualizationJumpEdits {
         this.json = json;
     }
 
-    private record Axis(Set<Long> clicks, Set<Long> references, Map<Long,String> names, Map<Long,String> filters) {
+    private record Axis(Set<Long> clicks, Set<Long> references, Map<Long,String> names, Map<Long,String> filters,
+                        Map<Long,Integer> types) {
         long find(String name, Set<Long> allowed) {
             return VisualizationJumpTargets.one(allowed, id -> name.equals(names.get(id)));
         }
@@ -76,18 +84,43 @@ public class VisualizationJumpEdits {
                 "sourceFilters",axes.filters().values(),"rules",rules);
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.READ_COMMITTED)
+    public Map<String,Object> destinations(NativeCanvasTargets pages, String purpose) {
+        Map<String,Object> result = new LinkedHashMap<>();
+        String text = Objects.toString(purpose, "");
+        for (var entry : pages.directory(text)) {
+            if (!VisualizationCandidates.mentions(text, entry.get("name")) && !VisualizationCandidates.mentions(text, entry.get("path"))) continue;
+            var alias = entry.get("id");
+            result.put(alias, targets.directory(VisualizationCatalog.id(pages.convert(alias, false))));
+            if (result.size() == 3) break;
+        }
+        return result;
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public JumpResult execute(JumpApplication request, Plan verified, boolean commit) {
         var application = request.application();
         long canvas = VisualizationCatalog.id(application.resourceId());
         catalog.destination(application.action(), application.canvasType(), application.resourceId());
         var changes = verified.changes();
-        if (!NativeJumpRules.contains(changes)) throw AiErrors.error("invalid");
-        NativeJumpRules.separate(changes);
+        NativeJumpRules.requireInteractions(changes);
+        if (!NativeJumpRules.contains(changes) && changes.stream().allMatch(c -> Collections.disjoint(c.values().keySet(), NativeJumpRules.LINKS)))
+            throw AiErrors.error("invalid");
         var draft = canvases.findById(canvas).orElseThrow(() -> AiErrors.error("scope_changed"));
         if (!Objects.equals(draft.getContentId(), request.expectedContentId())) throw AiErrors.error("scope_changed");
         var patches = new LinkedHashMap<Long,Map<String,Object>>();
-        changes.forEach(c -> patches.computeIfAbsent(VisualizationCatalog.id(c.id()), ignored -> new LinkedHashMap<>()).putAll(c.values()));
+        List<NativeChange> edges = new ArrayList<>();
+        Map<Long,String> drills = new LinkedHashMap<>();
+        for (var change : changes) {
+            var links = new LinkedHashMap<String,Object>();
+            long source = VisualizationCatalog.id(change.id());
+            change.values().forEach((key, value) -> {
+                if (NativeJumpRules.LINKS.contains(key)) links.put(key, value);
+                else if ("/drillFields".equals(key)) drills.put(source, drillFields(canvas, source, value));
+                else patches.computeIfAbsent(source, ignored -> new LinkedHashMap<>()).put(key, value);
+            });
+            if (!links.isEmpty()) edges.add(new NativeChange("set", "canvasViewInfo", change.id(), links, null, null));
+        }
         List<Resolved> resolved = new ArrayList<>();
         Map<String,List<String>> before = new LinkedHashMap<>();
         Map<String,List<String>> after = new LinkedHashMap<>();
@@ -125,7 +158,7 @@ public class VisualizationJumpEdits {
         String checksum;
         try {
             // Existing native row identities and the resolved destination mappings participate in the receipt.
-            checksum = DigestUtils.sha256Hex(json.writeValueAsBytes(resolved));
+            checksum = DigestUtils.sha256Hex(json.writeValueAsBytes(List.of(resolved, edges, drills)));
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) { throw AiErrors.error("invalid"); }
         String revision = request.expectedContentId();
         if (commit) {
@@ -138,19 +171,56 @@ public class VisualizationJumpEdits {
                     if (result.rules().getLinkJumpInfoArray().isEmpty()) service.removeJumpSet(result.rules());
                     else service.updateJumpSet(result.rules());
                 } else drafts.lockForAssociation(canvas,cas);
-                if (result.active() != null) charts.updateJumpActiveById(result.chart(),result.active());
+                if (result.active() != null) {
+                    charts.updateJumpActiveById(result.chart(), result.active());
+                    // Keep the managed entity in sync if the same chart also changes linkages or drill levels.
+                    charts.findById(result.chart()).orElseThrow(() -> AiErrors.error("scope_changed")).setJumpActive(result.active());
+                }
                 revision = next;
             }
         }
-        return new JumpResult(revision,checksum,before,after,switches,
-                commit ? service.queryVisualizationJumpInfo(canvas,"snapshot") : null);
+        AppliedLinkages applied = edges.isEmpty() ? null : linkages.execute(application, edges, revision, commit);
+        if (applied != null) revision = applied.contentId();
+        if (commit) drills.forEach((id, fields) ->
+                charts.findById(id).orElseThrow(() -> AiErrors.error("scope_changed")).setDrillFields(fields));
+        return new JumpResult(revision, checksum, before, after, switches,
+                commit && !resolved.isEmpty() ? service.queryVisualizationJumpInfo(canvas,"snapshot") : null, applied);
+    }
+
+    // Resolve the same native dimension objects as getFieldByDQ. Never persist model-supplied field metadata.
+    private String drillFields(long canvas, long id, Object requested) {
+        var chart = charts.findById(id).orElseThrow(() -> AiErrors.error("scope_changed"));
+        if (!Objects.equals(chart.getSceneId(), canvas) || chart.getTableId() == null || !(requested instanceof List<?> order)
+                || new HashSet<>(order).size() != order.size()) throw AiErrors.error("scope_changed");
+        String table = chart.getTableId().toString();
+        var dataset = VisualizationJumpTargets.one(catalog.read(List.of(table)).datasets(), ds -> ds.id().equals(table));
+        var query = new ChartViewDTO();
+        query.setType(chart.getType());
+        var available = chartQuery.listByDQ(chart.getTableId(), id, query).get("dimensionList");
+        var existing = new HashMap<String,JsonNode>();
+        for (var old : targets.parse(chart.getDrillFields())) existing.put(old.path("id").asText(), old);
+        List<Object> fields = new ArrayList<>();
+        for (var ref : order) {
+            VisualizationJumpTargets.one(dataset.fields(), f -> f.id().equals(ref) && "d".equals(f.groupType()) && !f.agg());
+            var field = VisualizationJumpTargets.one(available, f -> Objects.toString(f.getId()).equals(ref));
+            fields.add(existing.containsKey(ref) ? existing.get(ref) : field);
+        }
+        try {
+            return json.writeValueAsString(fields);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            throw AiErrors.error("invalid");
+        }
     }
 
     private Axis axes(SnapshotCoreChartView chart,String components) {
         var data = catalog.read(List.of(chart.getTableId().toString())).datasets();
         var ds = VisualizationJumpTargets.one(data,d -> d.id().equals(chart.getTableId().toString()));
         Map<Long,String> names = new LinkedHashMap<>();
-        ds.fields().forEach(f -> names.put(Long.valueOf(f.id()),f.name()));
+        Map<Long,Integer> types = new HashMap<>();
+        ds.fields().forEach(f -> {
+            names.put(Long.valueOf(f.id()), f.name());
+            types.put(Long.valueOf(f.id()), f.deType());
+        });
         Set<Long> references = new LinkedHashSet<>(), clicks = new LinkedHashSet<>();
         ids(references,chart.getXAxis(),chart.getXAxisExt(),chart.getDrillFields());
         clicks.addAll(references);
@@ -175,7 +245,7 @@ public class VisualizationJumpEdits {
         clicks.retainAll(names.keySet());
         var filters = new HashMap<Long,String>();
         filters(targets.parse(components),chart.getId().toString(),filters);
-        return new Axis(clicks,references,names,filters);
+        return new Axis(clicks, references, names, filters, types);
     }
 
     private void ids(Set<Long> out, String... axes) {
@@ -255,7 +325,7 @@ public class VisualizationJumpEdits {
                     !axes.references().contains(field) && !(sheet && axes.clicks().contains(field))) throw AiErrors.error("scope_changed");
         }
         if (sheet) targets.verifySheet(id,info.getTargetViewInfoList());
-        else targets.verifyCanvasMappings(id,info.getTargetViewInfoList());
+        else targets.verifyCanvasMappings(id, info.getTargetViewInfoList(), axes.types());
     }
 
     private String url(String raw, Axis axes, boolean nativeIds) {

@@ -244,7 +244,7 @@ final class NativeComponentAdditions {
                 || chart.dimensions() == null || chart.dimensions().size() != 1
                 || chart.metrics() == null || chart.metrics().size() != 1) throw NativeChartSpec.invalid();
         Chart verified;
-        try { verified = validator.nativeFields(chart); }
+        try { verified = validator.nativeFields(chart, true); }
         catch (io.dataease.ai.support.AiErrors.Failure invalid) { throw NativeChartSpec.invalid(); }
         var result = NativeChartSpec.fromChart(verified);
         validateReceipt(result);

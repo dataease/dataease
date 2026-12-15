@@ -196,14 +196,18 @@ final class VisualizationPlanValidator {
     }
 
     Chart nativeFields(Chart chart) {
-        return chart(chart, false, true);
+        return nativeFields(chart, false);
+    }
+
+    Chart nativeFields(Chart chart, boolean modelResponse) {
+        return chart(chart, false, true, modelResponse);
     }
 
     private Chart chart(Chart c, boolean application) {
-        return chart(c, application, false);
+        return chart(c, application, false, !application);
     }
 
-    private Chart chart(Chart c, boolean application, boolean nativeType) {
+    private Chart chart(Chart c, boolean application, boolean nativeType, boolean modelResponse) {
         String key = key(c.key());
         String title = text(c.title(), 100);
         String type = nativeType ? key(c.type()) : choice(c.type(), TYPES, null);
@@ -225,12 +229,16 @@ final class VisualizationPlanValidator {
         for (var m : items(c.metrics(), 16)) {
             Field f = field(ds, m.fieldId());
             String agg = Objects.toString(m.aggregation(), "").toLowerCase(Locale.ROOT);
+            // A saved aggregate has exactly one legal binding. Canonicalize model drafts
+            // only; never accept a changed aggregation in an application receipt.
+            if (modelResponse && f.agg()) agg = "none";
             if (f.agg()) check("none".equals(agg));
             else if ("-1".equals(f.id())) check("count".equals(agg));
             else if (f.deType() != 2 && f.deType() != 3) check("count".equals(agg) || "count_distinct".equals(agg));
             else check(AGGREGATIONS.contains(agg));
             String unit = optional(m.unit(), 32);
             Boolean scale = m.percentPoints();
+            if (modelResponse && !"%".equals(unit) && Boolean.FALSE.equals(scale)) scale = null;
             if (scale != null) check("%".equals(unit) && (f.percentPoints() == null || scale.equals(f.percentPoints())));
             metrics.add(new Metric(f.id(), agg, unit, scale));
         }

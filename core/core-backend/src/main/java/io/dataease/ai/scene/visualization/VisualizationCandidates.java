@@ -62,16 +62,35 @@ final class VisualizationCandidates {
         return List.copyOf(included);
     }
 
+    // Match catalog labels only. Field semantics and request intent remain decisions for the model.
+    static int relevance(String search, String name, String confirmed) {
+        if (mentions(search, name)) return 2;
+        if (confirmed != null && !confirmed.isBlank()) {
+            for (var label : confirmed.split("[\\s,，、;；|\"\\[\\]]+")) {
+                if (label.length() >= 2 && mentions(search, label)) return 1;
+            }
+        }
+        return 0;
+    }
+
+    private static int relevance(String text, Dataset ds) {
+        return ds.fields().stream().mapToInt(f -> relevance(text, f.name(), f.semantic())).sum();
+    }
+
     static VisualizationCatalog.Snapshot choose(VisualizationCatalog.Snapshot all, Open request, Collection<Long> required) {
         String text = Objects.toString(request.purpose(), "");
         var included = new HashSet<String>();
         required.stream().map(String::valueOf).forEach(included::add);
         for (var ds : all.datasets()) if (mentions(text, ds.name())) included.add(ds.id());
-        // Prioritize exact field-name hits among the fetched, permission-filtered metadata.
-        // The model still sees their roles and decides which dataset/fields match the request.
-        var ordered = all.datasets().stream().sorted(Comparator.comparing((Dataset ds) ->
-                ds.fields().stream().noneMatch(f -> mentions(text, f.name())))).toList();
-        for (var ds : ordered) {
+        // Keep ID order for equal scores and the final revision vector. Never let a large
+        // existing canvas prevent discovery of a newly requested dataset.
+        var scores = new HashMap<String, Integer>();
+        for (var ds : all.datasets()) scores.put(ds.id(), relevance(text, ds));
+        all.datasets().stream().filter(ds -> !included.contains(ds.id()) && scores.get(ds.id()) > 0)
+                .sorted(Comparator.comparingInt((Dataset ds) -> scores.get(ds.id())).reversed())
+                .limit(Math.min(LIMIT, Math.max(0, 128 - included.size())))
+                .forEach(ds -> included.add(ds.id()));
+        for (var ds : all.datasets()) {
             if (included.size() >= LIMIT) break;
             included.add(ds.id());
         }

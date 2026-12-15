@@ -9,6 +9,7 @@ import { createAuthoringDraft } from '@/api/visualization/authoringDraft'
 import type {
   AuthoringCanvasType,
   AuthoringDataset,
+  AuthoringDataPreparation,
   AuthoringPlan,
   AuthoringProof
 } from '@/api/visualization/authoringTypes'
@@ -18,7 +19,8 @@ import { filterFreeFolder } from '@/utils/utils'
 import { getErrorMessage } from '@/config/axios/error'
 import { materializePage, hydrateAuthoringCatalog } from '@/views/visualization/ai/nativeCanvas'
 import AiThinkingIndicator from '@/views/common/ai-visualization/AiThinkingIndicator.vue'
-import { useDatasetPreparation } from './datasetHandoff'
+import { preparedDatasetAvailable } from './datasetHandoff'
+import DatasetPreparationDialog from './DatasetPreparationDialog.vue'
 import CreationPurpose from './CreationPurpose.vue'
 import CreationCanvas from './CreationCanvas.vue'
 import CreationList from './CreationList.vue'
@@ -86,12 +88,47 @@ type SavedSuggestion = {
 }
 const undo = shallowRef<SavedSuggestion>()
 let submission: { source: string; payload: Parameters<typeof createAuthoringDraft>[0] } | undefined
-const prepareDataset = useDatasetPreparation(
-  () => purpose.value,
-  () => {
-    void refreshCatalog(true).catch(() => undefined)
+const preparation = shallowRef<{
+  task: AuthoringDataPreparation
+  ticket: number
+  question: string
+}>()
+function prepareDataset() {
+  if (saving.value || busy.value) return
+  const task = step.value === 2 && suggestion.value?.dataPreparation
+  preparation.value = {
+    task: task || { kind: 'sql', purpose: purpose.value.trim() },
+    ticket: generation,
+    question: task
+      ? messages.value.filter(message => message.user).at(-1)?.text || purpose.value
+      : purpose.value
   }
-)
+}
+async function resumeDataset(id: string) {
+  const job = preparation.value
+  preparation.value = undefined
+  if (!job || job.ticket !== generation) return
+  const previous = catalog.value
+  try {
+    await refreshCatalog()
+  } catch {
+    return
+  }
+  if (!active.value || generation !== job.ticket) return
+  if (!preparedDatasetAvailable(previous, catalog.value, id)) {
+    error.value = t('editor.data_missing')
+    return
+  }
+  conversation.close()
+  if (!job.question.trim()) return
+  const question =
+    job.question.trim() === purpose.value.trim()
+      ? job.question
+      : [purpose.value.trim(), job.question.trim()].filter(Boolean).join('\n')
+  purpose.value = question
+  step.value = 1
+  await generate(id)
+}
 
 async function initialize() {
   initPending.value = true
@@ -173,7 +210,7 @@ function snapshot(): SavedSuggestion | undefined {
     included: [...included.value]
   }
 }
-async function generate() {
+async function generate(preparedId?: string) {
   if (busy.value || saving.value || !pid.value) return
   const initial = step.value === 1
   const question = (initial ? purpose.value : input.value).trim()
@@ -184,7 +221,9 @@ async function generate() {
   const current = () => active.value && ticket === generation
   preparing.value = true
   try {
-    const result = await conversation.generate(context(), question)
+    const ctx = context()
+    if (preparedId) ctx.datasetIds = [preparedId]
+    const result = await conversation.generate(ctx, question)
     if (!current()) return
     await refreshCatalog()
     if (!current()) return
@@ -547,8 +586,20 @@ onBeforeUnmount(() => {
                   v-if="suggestion.questions.length || invalid.length || !suggestion.charts.length"
                   class="modeling"
                 >
-                  <el-button secondary @click="prepareDataset">{{ t('open_dataset') }}</el-button
-                  ><el-button link @click="refreshCatalog(true).catch(() => undefined)">{{
+                  <el-button
+                    v-if="suggestion.dataPreparation || !catalog.length"
+                    secondary
+                    @click="prepareDataset"
+                  >
+                    {{
+                      t(
+                        suggestion.dataPreparation?.kind === 'calculation'
+                          ? 'editor.data_calculate'
+                          : 'open_dataset'
+                      )
+                    }}
+                  </el-button>
+                  <el-button link @click="refreshCatalog(true).catch(() => undefined)">{{
                     t('reload_catalog')
                   }}</el-button>
                 </div>
@@ -561,13 +612,13 @@ onBeforeUnmount(() => {
                   maxlength="2000"
                   :disabled="busy || saving"
                   :placeholder="t('ask')"
-                  @keydown.ctrl.enter.prevent="generate"
+                  @keydown.ctrl.enter.prevent="generate()"
                 /><el-button v-if="busy" @click="stopGeneration">{{ t('stop') }}</el-button
                 ><el-button
                   v-else
                   type="primary"
                   :disabled="!input.trim() || saving"
-                  @click="generate"
+                  @click="generate()"
                   >{{ t('send') }}</el-button
                 >
               </div>
@@ -605,7 +656,7 @@ onBeforeUnmount(() => {
             v-else
             type="primary"
             :disabled="!purpose.trim() || !pid || initPending"
-            @click="generate"
+            @click="generate()"
             >{{ t('generate') }}</el-button
           ></template
         >
@@ -620,6 +671,12 @@ onBeforeUnmount(() => {
       </footer>
     </div>
   </el-dialog>
+  <DatasetPreparationDialog
+    v-if="preparation"
+    :task="preparation.task"
+    @close="preparation = undefined"
+    @saved="resumeDataset"
+  />
 </template>
 <style>
 .ed-dialog.ai-create-dialog {

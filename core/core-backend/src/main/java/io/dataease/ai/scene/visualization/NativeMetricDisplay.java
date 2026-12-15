@@ -12,9 +12,10 @@ record NativeMetricDisplay(String id, String fieldName, String fieldId, String s
     private static final String LABEL = "/customAttr/label/";
 
     static NativeMetricDisplay from(NativeItem item, Component chart, List<Dataset> sources, Map<String, Object> cells) {
-        if (!Set.of("bar", "line").contains(Objects.toString(item.chartType(), "")) || chart.axes() == null) return null;
+        if (chart.axes() == null || item.chartType() == null || item.chartType().startsWith("table-")) return null;
         var main = chart.axes().getOrDefault("/yAxis", List.of());
         if (main.size() != 1 || !chart.axes().getOrDefault("/yAxisExt", List.of()).isEmpty()
+                || Objects.toString(main.getFirst().aggregation(), "").toLowerCase(Locale.ROOT).contains("count")
                 || !(cells.get(FIELD + "suffix") instanceof String suffix)
                 || !(cells.get(FIELD + "unit") instanceof Number divisor)
                 || "percent".equals(cells.get(FIELD + "type"))) return null;

@@ -243,7 +243,8 @@ final class NativeFilterSuggestions {
                     rows = List.of(condition(scoped.getFirst(), null));
                     changes.set(i, withRows(change, rows));
                 }
-                offered = choicesForRows(scoped, rows);
+                // Re-selecting same-dataset candidates would discard explicit cross-dataset targets and defaults.
+                if (opening.route() == null || !"filters".equals(opening.route().specialist())) offered = choicesForRows(scoped, rows);
                 includeNewTargets(changes, i, selection, available);
                 continue;
             }

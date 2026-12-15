@@ -14,7 +14,8 @@ const { t } = useI18n('ai_authoring')
 const anchor = ref<HTMLElement>()
 const available = ref(false)
 const opened = ref(false)
-const selected = ref<string[]>([])
+const selectionLimit = 16
+const manualSelection = ref<string[]>()
 const question = ref('')
 const result = ref('')
 const feedback = ref('')
@@ -28,6 +29,12 @@ const charts = computed(() =>
       )
     : []
 )
+const selected = computed({
+  get: () => manualSelection.value ?? charts.value.slice(0, selectionLimit).map(c => c.viewId),
+  set: (ids: string[]) => {
+    manualSelection.value = ids
+  }
+})
 const chosen = computed(() => charts.value.filter(c => selected.value.includes(c.viewId)))
 const version = computed(() => JSON.stringify(chosen.value.map(c => [c.viewId, c.version])))
 function stop() {
@@ -65,7 +72,7 @@ watch(opened, open => {
   stop()
   result.value = feedback.value = ''
   if (open) {
-    selected.value = charts.value.slice(0, 4).map(c => c.viewId)
+    manualSelection.value = undefined
     question.value = t('reading.example')
   }
 })
@@ -104,11 +111,13 @@ async function interpret() {
       destroy-on-close
     >
       <div class="reading-body">
-        <p>{{ t('reading.select') }}</p>
+        <p>{{ t('reading.select', { count: selectionLimit }) }}</p>
         <el-select
           v-model="selected"
           multiple
-          :multiple-limit="4"
+          :multiple-limit="selectionLimit"
+          collapse-tags
+          collapse-tags-tooltip
           :aria-label="t('reading.charts')"
           :placeholder="t('reading.charts')"
         >

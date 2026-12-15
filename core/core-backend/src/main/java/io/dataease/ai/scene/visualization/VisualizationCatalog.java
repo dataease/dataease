@@ -18,6 +18,7 @@ import io.dataease.constant.BusiResourceEnum;
 import io.dataease.dataset.manage.DatasetGroupManage;
 import com.querydsl.jpa.impl.JPAQueryFactory;
 import io.dataease.dao.auto.entity.QCoreDatasetGroup;
+import io.dataease.dao.auto.entity.QCoreDatasetTableField;
 import io.dataease.extensions.view.dto.ChartViewFieldDTO;
 import io.dataease.model.BusiNodeRequest;
 import io.dataease.model.BusiNodeVO;
@@ -279,15 +280,44 @@ public class VisualizationCatalog {
                 }
             }
             if (ids.size() > 128) throw AiErrors.error("input_limit");
-            if (!VisualizationCandidates.readsCreationBindings(request))
+            if (!VisualizationCandidates.readsCreationBindings(request)
+                    && (request.route() == null || !"rebind".equals(request.route().specialist())))
                 return fields(visible, List.copyOf(ids));
-            var candidates = VisualizationCandidates.shortlist(visible, List.copyOf(ids), request.purpose());
-            return VisualizationCandidates.choose(fields(visible, candidates), request, ids);
+            return discover(visible, request, List.copyOf(ids));
         }
         var current = selected(visible, List.copyOf(required), true);
         if (!Set.of("create", "add").contains(request.action())) return fields(visible, current);
-        var candidates = VisualizationCandidates.shortlist(visible, current, request.purpose());
-        return VisualizationCandidates.choose(fields(visible, candidates), request, current);
+        return discover(visible, request, current);
+    }
+
+    private Snapshot discover(Map<Long,String> visible, Open request, List<Long> current) {
+        var selected = new TreeSet<>(VisualizationCandidates.shortlist(visible, current, request.purpose()));
+        if (selected.size() < visible.size() && selected.size() < 128 && request.purpose() != null && !request.purpose().isBlank()) {
+            // Only preselect IDs from the caller's tree. Never use raw labels for the prompt or
+            // final ranking. fields() checks dataset and column permissions and masks before both.
+            var rest = visible.keySet().stream().filter(id -> !selected.contains(id)).toList();
+            var scores = new TreeMap<Long,Integer>();
+            var f = QCoreDatasetTableField.coreDatasetTableField;
+            for (int i = 0; i < rest.size(); i += 500) {
+                var ids = rest.subList(i, Math.min(rest.size(), i + 500));
+                for (var row : metadata.select(f.datasetGroupId, f.name, f.semanticConfirmed,
+                        f.semanticBusinessName, f.semanticAliases).from(f)
+                        .where(f.datasetGroupId.in(ids), f.checked.isTrue(), f.chartId.isNull(), f.deType.ne(6)).fetch()) {
+                    String meaning = Boolean.TRUE.equals(row.get(f.semanticConfirmed))
+                            ? safe(row.get(f.semanticBusinessName)) + " " + safe(row.get(f.semanticAliases)) : "";
+                    int score = VisualizationCandidates.relevance(request.purpose(), row.get(f.name), meaning);
+                    if (score > 0) scores.merge(row.get(f.datasetGroupId), score, Integer::sum);
+                }
+            }
+            scores.entrySet().stream().sorted(Map.Entry.<Long,Integer>comparingByValue().reversed())
+                    .limit(Math.min(16, 128 - selected.size())).map(Map.Entry::getKey).forEach(selected::add);
+        }
+        return VisualizationCandidates.choose(fields(visible, List.copyOf(selected)), request, current);
+    }
+
+    Snapshot readableJumpSources(List<String> ids) {
+        var visible = sources();
+        return fields(visible, selected(visible, ids, true));
     }
 
     Snapshot read(List<String> ids) {
@@ -347,7 +377,7 @@ public class VisualizationCatalog {
 
     private Field project(ChartViewFieldDTO f) {
         String semantic = Boolean.TRUE.equals(f.getSemanticConfirmed())
-                ? clip(String.join(" ", safe(f.getSemanticBusinessName()), safe(f.getSemanticDescription()), safe(f.getSemanticAliases()))) : "";
+                ? clip(String.join(" ", safe(f.getSemanticBusinessName()), safe(f.getSemanticAliases()), safe(f.getSemanticDescription()))) : "";
         return new Field(f.getId().toString(), f.getName(), f.getDeType(), f.getGroupType(), f.getDataeaseName(),
                 f.getType(), f.getExtField(), f.getDeExtractType(), f.getPrecision(), f.getScale(), f.getDateFormat(),
                 clip(f.getDescription()), semantic, f.isAgg(), PercentScale.isPercentagePoints(f),

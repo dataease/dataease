@@ -11,8 +11,18 @@ export async function embeddedTargetNames(changes: NativeEditChange[], type: Aut
       ? Object.entries(c.values).filter(([path]) => isEmbeddedTarget(path))
       : []
   )
-  if (!requested.length) return
-  const rows = await queryTreeApi({ busiFlag: type, resourceTable: 'core' })
+  const jumpPages = changes.flatMap(c => {
+    if (c.op !== 'set' || !Array.isArray(c.values['/jumps'])) return []
+    return c.values['/jumps'].flatMap(row =>
+      typeof row.targetCanvas === 'string' ? [row.targetCanvas] : []
+    )
+  })
+  if (!requested.length && !jumpPages.length) return
+  const rows = await Promise.all(
+    (jumpPages.length ? ['dashboard', 'dataV'] : [type]).map(busiFlag =>
+      queryTreeApi({ busiFlag, resourceTable: 'core' })
+    )
+  )
   const names = new Map<string, string>()
   const visit = (nodes: BusiTreeNode[]) => {
     for (const node of nodes) {
@@ -20,8 +30,13 @@ export async function embeddedTargetNames(changes: NativeEditChange[], type: Aut
       else if (node.children) visit(node.children)
     }
   }
-  if (Array.isArray(rows)) visit(rows)
-  if (requested.some(([, id]) => id !== '' && (typeof id !== 'string' || !names.has(id))))
+  rows.forEach(tree => {
+    if (Array.isArray(tree)) visit(tree)
+  })
+  if (
+    jumpPages.some(id => !names.has(id)) ||
+    requested.some(([, id]) => id !== '' && (typeof id !== 'string' || !names.has(id)))
+  )
     throw Error(useI18n('ai_authoring').t('outdated'))
   return names
 }

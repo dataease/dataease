@@ -3,6 +3,7 @@ package io.dataease.ai.scene.visualization;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.ai.engine.conversation.AiConversationScene;
+import io.dataease.ai.scene.visualization.CrossChartAnalysis.Source;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.ai.support.AiPromptResources;
 import io.dataease.api.ai.conversation.AiConversationDtos;
@@ -14,16 +15,20 @@ import io.dataease.dao.auto.entity.DataVisualizationInfo;
 import io.dataease.dataset.manage.DatasetGroupManage;
 import io.dataease.dataset.manage.PermissionManage;
 import io.dataease.extensions.view.dto.*;
+import io.dataease.i18n.Translator;
 import io.dataease.permission.util.V3UserUtil;
 import io.dataease.visualization.server.DataVisualizationServer;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.*;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.*;
@@ -32,6 +37,7 @@ import static io.dataease.ai.scene.visualization.VisualizationReadQuery.list;
 @Component
 public class AiVisualizationReadScene implements AiConversationScene {
     private static final String INSTRUCTIONS = AiPromptResources.read("visualization-read.md");
+    private static final String SELECTION = AiPromptResources.read("visualization-read-selection.md");
     private final ObjectProvider<DataVisualizationServer> canvases;
     private final VisualizationCatalog catalog;
     private final ChartViewManege views;
@@ -54,7 +60,9 @@ public class AiVisualizationReadScene implements AiConversationScene {
     }
 
     private record Scope(VisualizationCatalog.Snapshot columns, String rowPolicy) { }
-    private record State(String type, String resourceVersion, Map<String, Scope> scopes, String evidence, int skipped) implements SceneState { }
+    private record State(String type, String resourceVersion, Map<String, Scope> scopes, List<Source> candidates,
+                         String evidence, int skipped, Locale locale) implements SceneState { }
+    public record Analysis(String instruction, String input, Function<String, AiConversationDtos.Result> finish) { }
     @Override public String code() { return "visualization-read"; }
     @Override public SharedPrompt sharedPrompt() { return SharedPrompt.VISUALIZATION; }
     @Override public List<Resource> resources() { return List.of(); }
@@ -71,13 +79,13 @@ public class AiVisualizationReadScene implements AiConversationScene {
         var read = request.interpretation();
         check(read != null && request.visualization() == null && request.calcField() == null && request.preview() == null
                 && request.systemVariableNames() == null && request.isCross() == null && Objects.toString(request.sql(), "").isBlank());
-        var selected = items(read.charts(), 4);
+        var selected = items(read.charts(), CrossChartAnalysis.MAX_CANDIDATES);
         unique(selected, ReadChart::viewId);
         var page = published(request.resourceId(), read.canvasType());
         var visible = new HashSet<String>();
         collectVisible(io.dataease.utils.JsonUtil.parseObject(page.getComponentData(), JsonNode.class), visible);
         var scopes = new LinkedHashMap<String, Scope>();
-        var evidence = new ArrayList<Map<String, Object>>();
+        var candidates = new ArrayList<Source>();
         for (var item : selected) {
             if (!visible.contains(item.viewId())) continue;
             var view = views.getDetails(VisualizationCatalog.id(item.viewId()), "core");
@@ -88,22 +96,113 @@ public class AiVisualizationReadScene implements AiConversationScene {
                 var scope = scopes.containsKey(dataset) ? scopes.get(dataset) : scope(dataset);
                 if (!list(datasets.getSqlParams(List.of(view.getTableId()))).isEmpty() || !list(view.getCalParams()).isEmpty()) continue;
                 var fields = scope.columns().datasets().getFirst().fields().stream()
-                        .collect(Collectors.toMap(Field::id, java.util.function.Function.identity()));
+                        .collect(Collectors.toMap(Field::id, Function.identity()));
                 view.setChartExtRequest(VisualizationReadQuery.apply(view, item.chartExtRequest(), fields));
-                var result = evidence(view, queries.calcData(view));
-                if (result != null) {
-                    evidence.add(result);
-                    scopes.put(dataset, scope);
-                }
+                candidates.add(new Source("c" + (candidates.size() + 1), view));
+                scopes.put(dataset, scope);
             } catch (Exception unavailable) {
                 // Each chart is independent. A denied binding, unsafe mode or failed native query supplies no evidence.
             }
         }
-        if (evidence.isEmpty()) throw AiErrors.error("visualization_no_results");
+        if (candidates.isEmpty()) throw AiErrors.error("visualization_no_results");
+        boolean planning = candidates.size() > CrossChartAnalysis.MAX_QUERIES
+                || candidates.stream().anyMatch(time -> candidates.stream().anyMatch(time::comparesWith));
+        int skipped = selected.size() - candidates.size();
+        String envelope;
+        if (planning) {
+            envelope = serialize(Map.of("today", LocalDate.now().toString(),
+                    "charts", candidates.stream().map(c -> c.entry(candidates)).toList()));
+        } else {
+            var results = new ArrayList<Map<String, Object>>();
+            for (var candidate : candidates) {
+                var view = candidate.view();
+                var result = evidence(view, calculate(view));
+                if (result != null) results.add(result);
+            }
+            if (results.isEmpty()) throw AiErrors.error("visualization_no_results");
+            skipped = selected.size() - results.size();
+            envelope = serialize(Map.of("charts", results, "skipped", skipped));
+        }
         String revision = version(page);
-        String envelope = serialize(Map.of("charts", evidence, "skipped", selected.size() - evidence.size()));
-        var state = new State(read.canvasType(), revision, Map.copyOf(scopes), envelope, selected.size() - evidence.size());
-        return new Context(request.resourceId(), page.getName(), hash(revision + serialize(scopes)), INSTRUCTIONS, null, false, null, state);
+        var state = new State(read.canvasType(), revision, Map.copyOf(scopes), planning ? List.copyOf(candidates) : List.of(),
+                envelope, skipped, LocaleContextHolder.getLocale());
+        return new Context(request.resourceId(), page.getName(), hash(revision + serialize(scopes)),
+                planning ? SELECTION : INSTRUCTIONS, null, false, null, state);
+    }
+
+    private ChartViewDTO calculate(ChartViewDTO view) {
+        try {
+            return queries.calcData(view);
+        } catch (Exception unavailable) {
+            // A denied, stale or unavailable chart cannot supply aggregate evidence.
+            return null;
+        }
+    }
+
+    public boolean plansAnalysis(Context context) {
+        return context.sceneState() instanceof State state && !state.candidates().isEmpty();
+    }
+
+    public Analysis analyze(Context context, String selection, String question, String editorId, String draftVersion,
+                            Locale locale, Runnable active) {
+        var state = (State) context.sceneState();
+        var plan = CrossChartAnalysis.select(state.candidates(), parse(selection));
+        if (!pendingQueries.tryAcquire()) throw AiErrors.error("concurrency");
+        try {
+            var results = new ArrayList<Map<String, Object>>();
+            var contributions = new ArrayList<CrossChartAnalysis.Contribution>();
+            var unverified = new ArrayList<String>();
+            CrossChartAnalysis.Interval bounds = null;
+            var timeline = plan.sources().getFirst();
+            for (var source : plan.sources()) {
+                active.run();
+                // Native handlers enrich axes and filters in place. Replays must leave the authorized snapshot intact.
+                var view = json.convertValue(source.view(), ChartViewDTO.class);
+                if (plan.comparing() && source != timeline) {
+                    CrossChartAnalysis.Contribution grouped = null;
+                    if (bounds != null) {
+                        var period = json.convertValue(timeline.dimension(), ChartViewFieldDTO.class);
+                        view.setXAxis(new ArrayList<>(List.of(period, view.getXAxis().getFirst())));
+                        var points = points(calculate(view));
+                        grouped = CrossChartAnalysis.breakdown(timeline, source, bounds, points, locale);
+                    }
+                    if (grouped == null) unverified.add(clip(source.dimension().getName()));
+                    else contributions.add(grouped);
+                } else {
+                    var data = calculate(view);
+                    var result = evidence(view, data);
+                    if (result != null) results.add(result);
+                    if (plan.comparing()) bounds = CrossChartAnalysis.interval(timeline, points(data), plan.periods());
+                }
+            }
+            active.run();
+            if (results.isEmpty()) throw AiErrors.error("visualization_no_results");
+            int skipped = state.skipped() + plan.sources().size() - results.size() - contributions.size() - unverified.size();
+            var facts = new LinkedHashMap<String, Object>();
+            facts.put("charts", results);
+            facts.put("skipped", skipped);
+            if (plan.comparing()) {
+                facts.put("requestedPeriods", plan.periods());
+                facts.put("comparablePeriods", bounds != null);
+                facts.put("verifiedBreakdowns", contributions.stream().map(CrossChartAnalysis.Contribution::evidence).toList());
+                facts.put("unverifiedDimensions", unverified);
+            }
+            String input = serialize(Map.of("verifiedNativeResults", facts, "request", question));
+            String instructions = INSTRUCTIONS + "\n" + AiPromptResources.section("conversation.md", "editorLocale").formatted(locale.toLanguageTag());
+            return new Analysis(instructions, input, answer -> {
+                StringBuilder details = new StringBuilder(summary(answer));
+                for (var contribution : contributions) details.append("\n\n").append(contribution.details());
+                if (!unverified.isEmpty()) details.append("\n").append(Translator.getForLocale(locale,
+                        "i18n_ai_visualization_unverified_groups", String.join(" / ", unverified)));
+                return explanation(context, details.toString(), skipped, editorId, draftVersion, locale);
+            });
+        } finally {
+            pendingQueries.release();
+        }
+    }
+
+    private JsonNode points(ChartViewDTO chart) {
+        return json.valueToTree(chart == null || chart.getData() == null ? null : chart.getData().get("data"));
     }
 
     private DataVisualizationInfo published(String id, String type) {
@@ -156,7 +255,8 @@ public class AiVisualizationReadScene implements AiConversationScene {
         for (var entry : state.scopes().entrySet()) if (!entry.getValue().equals(scope(entry.getKey()))) throw AiErrors.error("scope_changed");
     }
     @Override public String question(Context context, String text) {
-        return "{\"verifiedNativeResults\":" + ((State) context.sceneState()).evidence() + ",\"request\":" + serialize(text) + "}";
+        String key = plansAnalysis(context) ? "availableCharts" : "verifiedNativeResults";
+        return "{\"" + key + "\":" + ((State) context.sceneState()).evidence() + ",\"request\":" + serialize(text) + "}";
     }
 
     /** Project only numeric aggregate measures. Native rows, member identifiers, SQL and filter literals never leave DataEase. */
@@ -244,7 +344,11 @@ public class AiVisualizationReadScene implements AiConversationScene {
         if (axis == null || !Objects.equals(axis.getDeType(), 1) || dimensions.size() != 1
                 || !String.valueOf(axis.getId()).equals(dimensions.path(0).path("id").asText())) return null;
         String label = dimensions.path(0).path("value").asText("");
-        if (label.length() > 16) return null;
+        return validPeriod(axis, label) ? label : null;
+    }
+
+    static boolean validPeriod(ChartViewFieldDTO axis, String label) {
+        if (label.length() > 16) return false;
         String pattern = switch (Objects.toString(axis.getDateStyle(), "")) {
             case "y" -> "[0-9]{4}";
             case "y_M" -> "[0-9]{4}-(0[1-9]|1[0-2])";
@@ -252,10 +356,10 @@ public class AiVisualizationReadScene implements AiConversationScene {
             case "y_W" -> "[0-9]{4}-?W(0[1-9]|[1-4][0-9]|5[0-3])";
             default -> null;
         };
-        return pattern != null && label.matches(pattern) ? label : null;
+        return pattern != null && label.matches(pattern);
     }
 
-    private static Map<String, Object> metric(ChartViewFieldDTO axis) {
+    static Map<String, Object> metric(ChartViewFieldDTO axis) {
         var metric = new LinkedHashMap<String, Object>();
         metric.put("metric", clip(axis.getName()));
         metric.put("aggregation", clip(axis.getSummary()));
@@ -270,7 +374,7 @@ public class AiVisualizationReadScene implements AiConversationScene {
         return metric;
     }
 
-    private static BigDecimal displayNumber(ChartViewFieldDTO axis, BigDecimal raw) {
+    static BigDecimal displayNumber(ChartViewFieldDTO axis, BigDecimal raw) {
         var format = axis.getFormatterCfg();
         if (format == null) return raw;
         if ("percent".equals(format.getType())) return raw.movePointRight(2);
@@ -278,19 +382,34 @@ public class AiVisualizationReadScene implements AiConversationScene {
                 : raw.divide(BigDecimal.valueOf(format.getUnit()), java.math.MathContext.DECIMAL64);
     }
 
-    private static String clip(String label) {
+    static String clip(String label) {
         String value = Objects.toString(label, "");
         return value.substring(0, Math.min(value.length(), 100));
     }
+    private JsonNode parse(String answer) {
+        try {
+            return json.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(answer);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+            throw AiErrors.error("response_invalid");
+        }
+    }
+
+    private String summary(String answer) {
+        var body = parse(answer);
+        if (body == null || !body.isObject() || body.size() != 1 || !body.path("summary").isTextual())
+            throw AiErrors.error("response_invalid");
+        return text(body.path("summary").textValue(), 5000);
+    }
+
+    private AiConversationDtos.Result explanation(Context context, String summary, int skipped, String editorId,
+                                                  String draftVersion, Locale locale) {
+        if (skipped > 0) summary += "\n" + Translator.getForLocale(locale, "i18n_ai_visualization_read_skipped", skipped);
+        return AiConversationScene.super.result(context, summary, List.of(), editorId, draftVersion);
+    }
+
     @Override public AiConversationDtos.Result result(Context context, String answer, List<AiConversationDtos.Tool> tools,
                                                       String editorId, String draftVersion) {
-        try {
-            var body = json.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(answer);
-            if (body == null || !body.isObject() || body.size() != 1 || !body.path("summary").isTextual()) throw AiErrors.error("response_invalid");
-            String summary = text(body.path("summary").textValue(), 5000);
-            int skipped = ((State) context.sceneState()).skipped();
-            if (skipped > 0) summary += "\n" + io.dataease.i18n.Translator.get("i18n_ai_visualization_read_skipped", skipped);
-            return AiConversationScene.super.result(context, summary, List.of(), editorId, draftVersion);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) { throw AiErrors.error("response_invalid"); }
+        var state = (State) context.sceneState();
+        return explanation(context, summary(answer), state.skipped(), editorId, draftVersion, state.locale());
     }
 }

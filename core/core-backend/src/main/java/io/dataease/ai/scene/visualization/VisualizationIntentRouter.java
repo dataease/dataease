@@ -19,6 +19,9 @@ final class VisualizationIntentRouter {
     static final String INSTRUCTION = AiPromptResources.read("visualization-route.md");
     private static final Set<String> ACTIONS = Set.of("create", "add", "modify", "layout", "check", "arrange");
     private static final Set<String> DELIVERIES = Set.of("preview", "apply", "chooseFields");
+    private static final Map<String, String> SPECIALISTS = Map.of(
+            "style", "layout", "filters", "layout", "interactions", "layout",
+            "mobile", "layout", "rebind", "layout", "data", "add", "derive", "add");
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
@@ -86,12 +89,17 @@ final class VisualizationIntentRouter {
         Route r = open.route();
         if (r == null) return Map.of();
         check(valid(r));
+        if (r.specialist() != null) {
+            check(r.action().equals(open.action()));
+            check(!"mobile".equals(r.specialist()) || "dashboard".equals(open.canvasType()));
+        }
         // The editor provides the selected display name after resolving the model's layer alias.
         // It is descriptive context only. Access remains scoped to the actual canvas and its bindings.
         String layerName = optional(r.layerName(), 256);
         var hint = new LinkedHashMap<String, Object>();
         hint.put("action", r.action());
         hint.put("delivery", r.delivery());
+        if (r.specialist() != null) hint.put("specialist", r.specialist());
         if (layerName != null) hint.put("layerName", layerName);
         if (r.placementIntent() != null) hint.put("placementIntent", r.placementIntent());
         if (Boolean.TRUE.equals(r.rearrange())) hint.put("rearrange", true);
@@ -119,6 +127,12 @@ final class VisualizationIntentRouter {
                 if (positioned && !"specified".equals(result.path("placementIntent").textValue()))
                     throw new InvalidAnswer("Use placementIntent=specified only for an explicit positioning request; otherwise omit it.");
                 String modelAction = result.path("action").textValue();
+                String specialist = result.has("specialist") ? result.path("specialist").asText("") : null;
+                if (specialist != null && !SPECIALISTS.containsKey(specialist))
+                    throw new InvalidAnswer("只能选择当前任务支持的专项。普通编辑省略 specialist。");
+                if ("mobile".equals(specialist) && !"dashboard".equals(open.canvasType()))
+                    return new Plan(name, "keep", "keep", List.of(), List.of(),
+                            List.of(io.dataease.i18n.Translator.get("i18n_ai_mobile_dashboard_only")), List.of(), null);
                 // Keep the native and historical action contract while using distinct names in the router prompt.
                 String action = "editProperties".equals(modelAction) ? "layout" : modelAction;
                 var layer = open.routeContext().layers().stream()
@@ -146,11 +160,12 @@ final class VisualizationIntentRouter {
                 // A composite operation always goes through the preview, even if the primary edit is an addition.
                 String delivery = result.path("delivery").textValue();
                 if (DELIVERIES.contains(Objects.toString(delivery, "")) &&
-                        (rearrange != null || review != null || "arrange".equals(action))) delivery = "preview";
+                        (specialist != null || rearrange != null || review != null || "arrange".equals(action))) delivery = "preview";
                 Route route = new Route(action, layer.key(), delivery, null, positioned ? "specified" : null,
-                        rearrange, review, moveOnly);
+                        rearrange, review, moveOnly, specialist);
                 if (result.size() == 3 + (positioned ? 1 : 0) + (result.has("review") ? 1 : 0)
-                        + (result.has("rearrange") ? 1 : 0) + (scope == null ? 0 : 1) && valid(route)) {
+                        + (result.has("rearrange") ? 1 : 0) + (scope == null ? 0 : 1)
+                        + (specialist == null ? 0 : 1) && valid(route)) {
                     return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(), List.of(), null,
                             null, null, null, null, null, route);
                 }
@@ -175,6 +190,8 @@ final class VisualizationIntentRouter {
     private static boolean valid(Route r) {
         return r.action() != null && ACTIONS.contains(r.action()) && layerKey(r.layer())
                 && r.delivery() != null && DELIVERIES.contains(r.delivery())
+                && (r.specialist() == null || "preview".equals(r.delivery())
+                    && r.action().equals(SPECIALISTS.get(r.specialist())))
                 && (!Boolean.TRUE.equals(r.rearrange()) || Set.of("add", "layout", "modify").contains(r.action()))
                 && (!Boolean.TRUE.equals(r.review()) || !"check".equals(r.action()))
                 && ("preview".equals(r.delivery()) || !Boolean.TRUE.equals(r.rearrange()) && !Boolean.TRUE.equals(r.review()) && !"arrange".equals(r.action()))

@@ -121,7 +121,8 @@ const fieldSemanticLabel = (field: {
 
 const route = useRoute()
 const handoff = useAuthoringDatasetHandoff(
-  !appStore.getIsDataEaseBi && !route.query.id ? route.query.aiAuthoring : undefined
+  !appStore.getIsDataEaseBi ? route.query.aiAuthoring : undefined,
+  route.query.id
 )
 const { push } = useRouter() || {
   push: val => {
@@ -142,6 +143,28 @@ const readCalcDraft = (): AiCalcFieldDraft => {
   const sqlOutputEvidence: Record<string, SqlOutputEvidence> = {}
   dfsNodeList(union, canvasNodes.value, sqlOutputEvidence)
   const fields = allfields.value.filter(item => item.id !== field.id)
+  if (handoff.calculation) {
+    // Persisted physical fields may omit datasourceId. Only recover it from their
+    // own table and exact field in this native draft, never from an AI suggestion.
+    const collect = (nodes: typeof union) => {
+      for (const node of nodes) {
+        for (const column of node.currentDsFields || []) {
+          const index = fields.findIndex(
+            item =>
+              item.extField === 0 &&
+              !item.datasourceId &&
+              item.datasetTableId === node.currentDs.id &&
+              item.id === column.id &&
+              item.originName === column.originName
+          )
+          if (index !== -1)
+            fields[index] = { ...fields[index], datasourceId: node.currentDs.datasourceId }
+        }
+        if (node.childrenDs?.length) collect(node.childrenDs)
+      }
+    }
+    collect(union)
+  }
   const pid = appStore.getIsDataEaseBi ? embeddedStore.datasetPid : route.query.pid || nodeInfo.pid
   return cloneDeep({
     fieldId: String(field.id),
@@ -581,6 +604,7 @@ const editeSave = (returnAfterSave: boolean) => {
   })
     .then(() => {
       isUpdate = false
+      if (handoff.calculation) handoff.finish(nodeInfo.id)
       ElMessage.success(t('data_set.saved_successfully'))
       if (returnAfterSave) {
         pushDataset()
@@ -920,7 +944,8 @@ const dsChange = (val: string) => {
 
 const selectDatasetSource = async (id: string) => {
   await dsChange(id)
-  if (handoff.enabled && dataSource.value === id) datasetDrag.value?.openNewSql(sqlNode)
+  if (handoff.enabled && !handoff.calculation && dataSource.value === id)
+    datasetDrag.value?.openNewSql(sqlNode)
 }
 const getTableName = async (datasourceId, tableName) => {
   await dsChange(datasourceId)
@@ -1683,6 +1708,24 @@ const handleResize = debounce(() => {
 }, 60)
 let p = null
 const XpackLoaded = () => p(true)
+if (handoff.calculation) {
+  const stopPreparation = watch(
+    [
+      handoff.purpose,
+      currentDsId,
+      isEdit,
+      () => allfields.value.length,
+      () => state.dataSourceList.length
+    ],
+    ([question, source, editing, fields, sources]) => {
+      if (!question || !source || !editing || !fields || !sources || editCalcField.value) return
+      stopPreparation()
+      addCalcField('q')
+    },
+    { flush: 'post' }
+  )
+}
+
 onMounted(async () => {
   isEdit.value = false
   if (appStore.getXpackValid) {

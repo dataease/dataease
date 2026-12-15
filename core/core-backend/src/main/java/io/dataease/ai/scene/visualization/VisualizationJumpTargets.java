@@ -3,6 +3,8 @@ package io.dataease.ai.scene.visualization;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.ai.support.AiErrors;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.Dataset;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.Field;
 import io.dataease.chart.dao.auto.mapper.CoreChartViewRepository;
 import io.dataease.api.spreadsheet.SpreadsheetApi;
 import io.dataease.api.spreadsheet.SpreadsheetLinkJumpService;
@@ -77,9 +79,35 @@ final class VisualizationJumpTargets {
         service.validateTargets(id,mapping);
     }
 
+    Map<String,Object> directory(long id) {
+        var choices = canvasOptions(id);
+        var sources = choices.stream().map(o -> o.fields().get("dataset")).filter(Objects::nonNull)
+                .distinct().limit(12).toList();
+        Map<String,Object> datasets = new LinkedHashMap<>();
+        Map<String,String> aliases = new HashMap<>();
+        if (!sources.isEmpty()) for (var ds : catalog.readableJumpSources(sources).datasets()) {
+            String alias = "t" + (aliases.size() + 1);
+            aliases.put(ds.id(), alias);
+            datasets.put(alias, ds.fields().stream().limit(64)
+                    .map(f -> Map.of("name", f.name(), "type", f.deType())).toList());
+        }
+        List<Map<String,String>> receivers = new ArrayList<>();
+        for (var option : choices) {
+            if (option.name() == null || option.name().isBlank()) continue;
+            String dataset = option.fields().get("dataset");
+            if (dataset == null) receivers.add(Map.of("target", option.name(), "kind", option.outer() ? "parameter" : "filter"));
+            else if (aliases.containsKey(dataset)) receivers.add(Map.of("target", option.name(), "kind", "chart", "fields", aliases.get(dataset)));
+            if (receivers.size() == 64) break;
+        }
+        return Map.of("receivers", receivers, "fields", datasets);
+    }
+
+    private Dataset readableSource(String datasetId) {
+        return one(catalog.read(List.of(datasetId)).datasets(), d -> d.id().equals(datasetId));
+    }
+
     private Map<String,String> readableFields(String datasetId) {
-        var data = catalog.read(List.of(datasetId)).datasets();
-        var source = one(data, d -> d.id().equals(datasetId));
+        var source = readableSource(datasetId);
         Map<String,String> fields = new LinkedHashMap<>();
         source.fields().forEach(f -> fields.put(f.id(),f.name()));
         return fields;
@@ -147,7 +175,8 @@ final class VisualizationJumpTargets {
             var row = (Map<?,?>) item;
             boolean fromFilter = row.containsKey("sourceFilter");
             if (fromFilter && sheet) throw AiErrors.error("scope_changed");
-            var option = one(choices, o -> o.name().equals(row.get("target")) && (!fromFilter || o.outer()));
+            var option = one(choices, o -> Objects.equals(o.name(), row.get("target")) && (!fromFilter || o.outer())
+                    && row.containsKey("field") == o.fields().containsKey(sheet ? "sheetDataset" : "dataset"));
             var target = new VisualizationLinkJumpTargetViewInfoVO();
             target.setTargetType(fromFilter ? "outerParams" : "view");
             target.setSourceFieldActiveId(fromFilter ? filter.apply((String) row.get("sourceFilter")) : source.apply((String) row.get("source")));
@@ -168,17 +197,21 @@ final class VisualizationJumpTargets {
         return result;
     }
 
-    void verifyCanvasMappings(long id, List<VisualizationLinkJumpTargetViewInfoVO> mapping) {
+    void verifyCanvasMappings(long id, List<VisualizationLinkJumpTargetViewInfoVO> mapping, Map<Long,Integer> sourceTypes) {
         if (mapping.isEmpty()) return;
         var options = canvasOptions(id);
-        Map<String,Map<String,String>> readable = new HashMap<>();
+        Map<String,Dataset> readable = new HashMap<>();
         for (var link : mapping) {
             var option = one(options,o -> o.id().equals(link.getTargetViewId()));
             if (!Set.of("view","outerParams").contains(link.getTargetType())
                     || "outerParams".equals(link.getTargetType()) && !option.outer()) throw AiErrors.error("scope_changed");
             String dataset = option.fields().get("dataset");
-            if (dataset == null ? !"1000001".equals(link.getTargetFieldId()) : !readable.computeIfAbsent(dataset,this::readableFields).containsKey(link.getTargetFieldId()))
-                throw AiErrors.error("scope_changed");
+            if (dataset == null) {
+                if (!"1000001".equals(link.getTargetFieldId())) throw AiErrors.error("scope_changed");
+            } else {
+                Field target = one(readable.computeIfAbsent(dataset, this::readableSource).fields(), f -> f.id().equals(link.getTargetFieldId()));
+                if (!NativeChartBindings.compatible(sourceTypes.get(link.getSourceFieldActiveId()), target.deType())) throw AiErrors.error("scope_changed");
+            }
         }
     }
 

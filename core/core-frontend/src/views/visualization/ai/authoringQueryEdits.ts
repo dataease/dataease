@@ -14,6 +14,7 @@ import {
 import { forEachCanvasComponent } from '@/utils/canvasComponentTree'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
 import { infoFormat } from '@/custom-component/v-query/options'
+import { getCustomRange } from '@/custom-component/v-query/time-format-dayjs'
 
 type Item = NativeCanvasSnapshot['componentData'][number]
 type NativeCondition = ReturnType<typeof infoFormat>
@@ -94,6 +95,112 @@ const dataCondition = (value: unknown): value is AuthoringFilterCondition =>
   typeof value['targets'] === 'object' &&
   !Array.isArray(value['targets'])
 
+const relativeRanges = [
+  'today',
+  'yesterday',
+  'thisMonth',
+  'lastMonth',
+  'thisQuarter',
+  'lastQuarter',
+  'thisYear',
+  'lastYear',
+  'LastThreeDays',
+  'LastThreeMonths',
+  'LastSixMonths',
+  'LastTwelveMonths',
+  'YearToThisMonth',
+  'YearToLastMonthEnd',
+  'monthToYesterday',
+  'LastMonthFull',
+  'monthBeginning',
+  'yearBeginning'
+]
+
+// Match the native control's editable defaults and current selection, including the reset path.
+export function queryDefaults(row: AuthoringFilterCondition, invalid: () => never) {
+  const type = row.displayType
+  const multiple = type === '7' || row.multiple === true
+  if (row.multiple != null && (!['0', '2'].includes(type) || typeof row.multiple !== 'boolean'))
+    return invalid()
+  const enabled = row.defaults != null || row.relativeRange != null
+  const settings = { multiple, defaultValueCheck: enabled }
+  const defaults = row.defaults || []
+  if (
+    row.defaults != null &&
+    (!Array.isArray(row.defaults) ||
+      !defaults.length ||
+      defaults.length > 64 ||
+      defaults.some(v => typeof v !== 'string' || !v.trim() || v.length > 256))
+  )
+    return invalid()
+  if (
+    row.relativeRange != null &&
+    (type !== '7' || row.defaults != null || !relativeRanges.includes(row.relativeRange))
+  )
+    return invalid()
+  if (
+    enabled &&
+    row.relativeRange == null &&
+    (['7', '22'].includes(type) ? defaults.length !== 2 : !multiple && defaults.length !== 1)
+  )
+    return invalid()
+  if (type === '22' && enabled) {
+    const [start, end] = defaults.map(Number)
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start > end) return invalid()
+    return {
+      ...settings,
+      numValueStart: start,
+      numValueEnd: end,
+      defaultNumValueStart: start,
+      defaultNumValueEnd: end
+    }
+  }
+  if (type === '8' && enabled)
+    return { ...settings, conditionValueF: defaults[0], defaultConditionValueF: defaults[0] }
+  if (['1', '7'].includes(type)) {
+    const dates = row.relativeRange
+      ? getCustomRange(row.relativeRange)
+      : defaults.map((v, index) => {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return invalid()
+          const date = new Date(v + 'T00:00:00')
+          const [year, month, day] = v.split('-').map(Number)
+          if (
+            date.getFullYear() !== year ||
+            date.getMonth() !== month - 1 ||
+            date.getDate() !== day
+          )
+            return invalid()
+          if (index === 1) date.setHours(23, 59, 59, 0)
+          return date
+        })
+    if (dates.length === 2 && dates[0] > dates[1]) return invalid()
+    const value = multiple ? dates : dates[0]
+    const granularity = ['thisYear', 'lastYear'].includes(row.relativeRange)
+      ? 'yearrange'
+      : [
+          'thisMonth',
+          'lastMonth',
+          'LastThreeMonths',
+          'LastSixMonths',
+          'LastTwelveMonths',
+          'YearToThisMonth'
+        ].includes(row.relativeRange)
+      ? 'monthrange'
+      : 'daterange'
+    return {
+      ...settings,
+      timeGranularityMultiple: granularity,
+      timeType: row.relativeRange ? 'dynamic' : 'fixed',
+      relativeToCurrentRange: row.relativeRange || 'custom',
+      defaultValue: value,
+      selectValue: cloneDeep(value)
+    }
+  }
+  if (['2', '5'].includes(type) && defaults.some(v => !Number.isFinite(Number(v)))) return invalid()
+  const value = multiple ? defaults : defaults[0]
+  return { ...settings, defaultValue: cloneDeep(value), selectValue: cloneDeep(value) }
+}
+
 export function replaceQueryConditions(
   item: Item,
   value: unknown,
@@ -155,8 +262,7 @@ export function replaceQueryConditions(
       displayType: row.displayType,
       // The selected source field supplies the available values, as in the native field picker.
       optionValueSource: 1,
-      multiple: row.displayType === '7',
-      selectValue: row.displayType === '7' ? [] : undefined,
+      ...queryDefaults(row, invalid),
       showError: false,
       checkedFields: Object.keys(row.targets),
       checkedFieldsMap: { ...row.targets }

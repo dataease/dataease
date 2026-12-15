@@ -74,7 +74,12 @@ public final class AiVisualizationDtos {
         }
     }
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record NativeChange(String op, String scope, String id, Map<String, Object> values, String relativeTo, String place) { }
+    public record NativeChange(String op, String scope, String id, Map<String, Object> values, String relativeTo, String place,
+                               Map<String, String> bindingMap) {
+        public NativeChange(String op, String scope, String id, Map<String, Object> values, String relativeTo, String place) {
+            this(op, scope, id, values, relativeTo, place, null);
+        }
+    }
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record NativeRead(String scope, String id, String section) { }
 
@@ -107,7 +112,12 @@ public final class AiVisualizationDtos {
                         @JsonInclude(JsonInclude.Include.NON_NULL) String placementIntent,
                         @JsonInclude(JsonInclude.Include.NON_NULL) Boolean rearrange,
                         @JsonInclude(JsonInclude.Include.NON_NULL) Boolean review,
-                        @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 128) List<String> moveOnly) {
+                        @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 128) List<String> moveOnly,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 20) String specialist) {
+        public Route(String action, String layer, String delivery, String layerName, String placementIntent,
+                     Boolean rearrange, Boolean review, List<String> moveOnly) {
+            this(action, layer, delivery, layerName, placementIntent, rearrange, review, moveOnly, null);
+        }
         public Route(String action, String layer, String delivery, String layerName, String placementIntent) {
             this(action, layer, delivery, layerName, placementIntent, null, null, null);
         }
@@ -172,6 +182,8 @@ public final class AiVisualizationDtos {
 
     public record StylePeerGroup(List<String> members, String reason) { }
 
+    public record DataPreparation(String kind, @JsonInclude(JsonInclude.Include.NON_NULL) String datasetId, String purpose) { }
+
     public record Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
                        List<String> questions, List<String> advice, Integer fontSize,
                        @JsonInclude(JsonInclude.Include.NON_NULL) List<DashboardPlacement> placements,
@@ -185,7 +197,19 @@ public final class AiVisualizationDtos {
                        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<LayoutSuggestion> layoutSuggestions,
                        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> verifiedGridCandidateIds,
                        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> verifiedLayoutComponentIds,
-                       @JsonInclude(JsonInclude.Include.NON_EMPTY) List<StylePeerGroup> stylePeerGroups) {
+                       @JsonInclude(JsonInclude.Include.NON_EMPTY) List<StylePeerGroup> stylePeerGroups,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) DataPreparation dataPreparation) {
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
+                    List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,
+                    List<String> deletionMovableIds, Route route, List<ReadingSuggestion> readingSuggestions, String checkFocus,
+                    List<LayoutSuggestion> layoutSuggestions, List<String> verifiedGridCandidateIds, List<String> verifiedLayoutComponentIds,
+                    List<StylePeerGroup> stylePeerGroups) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes, contextReads, filterChoices,
+                    deletionMovableIds, route, readingSuggestions, checkFocus, layoutSuggestions, verifiedGridCandidateIds,
+                    verifiedLayoutComponentIds, stylePeerGroups, null);
+        }
+
         public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
                     List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
                     List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,
@@ -394,5 +418,11 @@ public final class AiVisualizationDtos {
 
     public record JumpApplication(@Valid @NotNull Application application, String expectedContentId, String previewDigest, boolean commit) { }
     public record JumpResult(String contentId, String digest, Map<String,List<String>> before, Map<String,List<String>> after,
-                             Map<String,Boolean> switches, io.dataease.api.visualization.response.VisualizationLinkJumpBaseResponse jumpInfo) { }
+                             Map<String,Boolean> switches, io.dataease.api.visualization.response.VisualizationLinkJumpBaseResponse jumpInfo,
+                             @JsonInclude(JsonInclude.Include.NON_NULL) AppliedLinkages linkages) {
+        public JumpResult(String contentId, String digest, Map<String,List<String>> before, Map<String,List<String>> after,
+                          Map<String,Boolean> switches, io.dataease.api.visualization.response.VisualizationLinkJumpBaseResponse jumpInfo) {
+            this(contentId, digest, before, after, switches, jumpInfo, null);
+        }
+    }
 }

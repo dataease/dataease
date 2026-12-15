@@ -71,6 +71,26 @@ export function useEditorAuthoring() {
     },
     { immediate: true }
   )
+  // Receive a one-time, verified proposal only in a freshly created native copy.
+  watch(
+    () => [store.dataPrepareState, store.dvInfo?.optType, resourceId.value],
+    async () => {
+      const { query, path } = router.currentRoute.value
+      if (
+        !store.dataPrepareState ||
+        store.dvInfo?.optType !== 'copy' ||
+        query.opt !== 'copy' ||
+        typeof query.aiReuse !== 'string' ||
+        !window.opener ||
+        (path !== '/dashboard' && path !== '/dvCanvas')
+      )
+        return
+      const id = resourceId.value
+      const { receiveReboundCopy } = await import('./reboundCopy')
+      void receiveReboundCopy(path === '/dashboard' ? 'dashboard' : 'dataV', id, query.aiReuse)
+    },
+    { immediate: true, flush: 'post' }
+  )
   function toggle() {
     if (!ready.value) return
     mounted.value = true

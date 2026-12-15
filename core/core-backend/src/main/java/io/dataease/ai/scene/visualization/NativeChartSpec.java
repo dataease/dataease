@@ -131,7 +131,7 @@ final class NativeChartSpec {
         try {
             var checked = validator.nativeFields(new Chart("native","native",type,(String)binding.get("datasetId"),
                     rows(binding,"dimensions",Dimension.class), rows(binding,"metrics",Metric.class),
-                    rows(binding,"filters",Filter.class), null,List.of()));
+                    rows(binding,"filters",Filter.class), null,List.of()), modelResponse);
             if (binding.containsKey("dimensions")) binding.put("dimensions",maps(checked.dimensions()));
             if (binding.containsKey("metrics")) binding.put("metrics",maps(checked.metrics()));
             if (binding.containsKey("filters")) binding.put("filters",maps(checked.filters()));

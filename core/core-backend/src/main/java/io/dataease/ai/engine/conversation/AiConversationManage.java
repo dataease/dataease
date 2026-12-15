@@ -10,6 +10,7 @@ import io.dataease.ai.support.AiPromptResources;
 
 import io.dataease.api.ai.conversation.AiConversationDtos.*;
 import io.dataease.api.ai.conversation.AiVisualizationDtos;
+import io.dataease.ai.scene.visualization.AiVisualizationReadScene;
 import io.dataease.ai.scene.visualization.AiVisualizationScene;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.api.ResponseFormat;
@@ -816,6 +817,32 @@ public class AiConversationManage implements AiToolConversationFeature {
             return execution(run, state.single);
         } catch (RuntimeException failure) { state.executing.set(false); throw failure; }
     }
+    private void delegateDataReview(Run run, AiRuntimeManage.Streaming stream, AiVisualizationScene scene,
+                                    AiVisualizationScene.DataReview review, String content) {
+        var options = new OpenAiChatOptions();
+        options.setResponseFormat(ResponseFormat.builder().type(ResponseFormat.Type.JSON_OBJECT).build());
+        var prompt = new Prompt(List.of(new SystemMessage(review.instruction()), new UserMessage(review.input())), options);
+        var buffer = new StringBuilder();
+        stream.reviewData(prompt, stream.deadline() - 2000, () -> progress(run), delta -> {
+            if (buffer.length() + delta.length() > 65536) throw AiErrors.error("response_invalid");
+            buffer.append(delta);
+        }, () -> {
+            synchronized (run.state) {
+                if (!"RUNNING".equals(run.status)) return;
+                try {
+                    authorized(run.state, () -> { run.stream.verifyDelivery(); return null; });
+                    progress(run);
+                    Result reviewed = review.merge().apply(buffer.toString());
+                    var layout = scene.creationLayout(run.state.context, run.task.request.text(), content, reviewed);
+                    if (layout == null) complete(run, AnswerSource.MODEL_TEXT, null, reviewed);
+                    else delegateLayout(run, stream, layout);
+                } catch (RuntimeException failure) {
+                    fail(run, failure);
+                }
+            }
+        }, failure -> fail(run, failure));
+    }
+
     private void delegateLayout(Run run, AiRuntimeManage.Streaming stream, AiVisualizationScene.CreationLayout layout) {
         var options = new OpenAiChatOptions();
         options.setResponseFormat(ResponseFormat.builder().type(ResponseFormat.Type.JSON_OBJECT).build());
@@ -1115,7 +1142,51 @@ public class AiConversationManage implements AiToolConversationFeature {
         }
     }
     private enum AnswerSource { MODEL_TEXT, TOOL_RESULT, REQUEST_LIMIT, DRAFT_SELECTION }
-    private void complete(Run run) { complete(run, AnswerSource.MODEL_TEXT, null); }
+    private void complete(Run run) {
+        if (scene(run.state.view.scene()) instanceof AiVisualizationReadScene reading
+                && reading.plansAnalysis(run.state.context) && run.stream instanceof AiRuntimeManage.Streaming stream) {
+            delegateAnalysis(run, stream, reading);
+            return;
+        }
+        complete(run, AnswerSource.MODEL_TEXT, null);
+    }
+
+    private void delegateAnalysis(Run run, AiRuntimeManage.Streaming stream, AiVisualizationReadScene reading) {
+        try {
+            String selection;
+            synchronized (run.state) {
+                progress(run);
+                selection = run.text.toString();
+            }
+            // Keep native aggregation outside the session monitor so cancelling a read stays responsive.
+            var analysis = authorized(run.state, () -> {
+                stream.verifyDelivery();
+                var view = run.state.view;
+                var task = reading.analyze(run.state.context, selection, run.task.request.text(), view.editorId(),
+                        view.draftVersion(), run.task.editorLocale, () -> progress(run));
+                stream.verifyDelivery();
+                return task;
+            });
+            var options = new OpenAiChatOptions();
+            options.setResponseFormat(ResponseFormat.builder().type(ResponseFormat.Type.JSON_OBJECT).build());
+            var prompt = new Prompt(List.of(new SystemMessage(analysis.instruction()), new UserMessage(analysis.input())), options);
+            var body = new StringBuilder();
+            stream.delegate(prompt, stream.deadline(), () -> progress(run), delta -> {
+                if (body.length() + delta.length() > 65536) throw AiErrors.error("response_invalid");
+                body.append(delta);
+            }, () -> {
+                try {
+                    var result = analysis.finish().apply(body.toString());
+                    complete(run, AnswerSource.MODEL_TEXT, null, result);
+                } catch (RuntimeException failure) {
+                    fail(run, failure);
+                }
+            }, failure -> fail(run, failure));
+        } catch (RuntimeException failure) {
+            fail(run, failure);
+        }
+    }
+
     private void complete(Run run, AnswerSource source, String finalText) {
         complete(run, source, finalText, null);
     }
@@ -1139,6 +1210,11 @@ public class AiConversationManage implements AiToolConversationFeature {
                     result = scene instanceof AiVisualizationScene ? authorized(run.state, decode) : decode.get();
                     if (source == AnswerSource.MODEL_TEXT && scene instanceof AiVisualizationScene visual
                             && run.stream instanceof AiRuntimeManage.Streaming streaming) {
+                        var review = visual.dataReview(run.state.context, run.task.request.text(), result);
+                        if (review != null) {
+                            delegateDataReview(run, streaming, visual, review, modelAnswer);
+                            return;
+                        }
                         var layout = visual.creationLayout(run.state.context, run.task.request.text(), modelAnswer, result);
                         if (layout != null) {
                             delegateLayout(run, streaming, layout);

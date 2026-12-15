@@ -5,6 +5,9 @@ import { cloneDeep, isEqual, isEqualWith, omit, pick } from 'lodash-es'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useEmitt } from '@/hooks/web/useEmitt'
 import eventBus from '@/utils/eventBus'
+import { normalizeCanvasStyle } from '@/utils/normalizeCanvasStyle'
+import { preserveReboundConfiguration } from './nativeRebinding'
+import { createReboundCopy } from './reboundCopy'
 import { rememberGridBeforeUndo, rememberVerifiedGrid } from '@/utils/dashboardGridPosition'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
@@ -14,6 +17,7 @@ import type {
   AuthoringChart,
   AuthoringChartType,
   AuthoringDataset,
+  AuthoringDataPreparation,
   AuthoringFilterChoice,
   AuthoringFilterField,
   AuthoringPlan,
@@ -59,15 +63,18 @@ import {
   type EditorAction,
   type Issue
 } from './editorAuthoring'
-import { useDatasetPreparation } from '@/views/common/ai-visualization/datasetHandoff'
+import { preparedDatasetAvailable } from '@/views/common/ai-visualization/datasetHandoff'
+import DatasetPreparationDialog from '@/views/common/ai-visualization/DatasetPreparationDialog.vue'
 import {
-  hasNativeJumps,
+  requiresInteractionPreview,
   nativeJumps,
   applyJumpPreview,
   jumpDifferences,
   type JumpPreview
 } from './nativeJumps'
 import { hasNativeLinkages, saveNativeLinkages } from './nativeLinkages'
+import AiInteractionSummary from './AiInteractionSummary.vue'
+import { interactionSummary, type InteractionRow } from './interactionSummary'
 import {
   hasOuterParams,
   outerParameters,
@@ -285,6 +292,7 @@ interface Turn {
   chartDatasetSelection?: string
   chartError?: string
   queryBindings?: ReturnType<typeof changedQueryBindings>
+  interactionRows?: InteractionRow[]
   draftReview?: NonNullable<Awaited<ReturnType<typeof reviewDraft>>> & {
     ctx: VisualizationContext
     base: Change
@@ -299,6 +307,7 @@ interface Turn {
   selectedFixes?: Issue[]
   error?: string
   applied?: boolean
+  copied?: boolean
   appliedQuery?: { id: string; version: NativeCanvasSnapshot; epoch: number }
   resultDetails?: ReturnType<typeof describeCreatedComponents>
   filterQuestion?: Turn
@@ -698,6 +707,7 @@ function insertedComponents(turn: Turn) {
   )
 }
 function proposalLabel(turn: Turn) {
+  if (turn.route?.specialist) return t('editor.specialist_' + turn.route.specialist)
   if (turn.ctx.presetOnly && turn.ctx.layout) return t(turn.ctx.layout)
   if (turn.ctx.filterChoice?.componentId) return t('editor.refined_filter')
   if (removedIds(turn.plan).length) return t('editor.edit_components')
@@ -771,31 +781,71 @@ function dashboardCell(id: string, style = store.canvasStyleData) {
       : (viewport?.clientHeight || style.height) / store.pcMatrixCount.y
   return { width, height }
 }
-async function loadCatalog(ctx: VisualizationContext) {
-  const items = await getVisualizationCatalog(ctx)
-  catalog.value = items
-  catalogReady.value = true
-  loadError.value = false
-  return items
-}
-void loadCatalog(scope('add')).catch(() => {
-  loadError.value = true
-})
-const prepareDataset = useDatasetPreparation(
-  () => input.value.trim() || latest.value?.input || '',
-  id => {
-    const at = run
-    void loadCatalog(scope('add'))
-      .then(items => {
-        if (at !== run || !items.some(d => d.id === id)) return
-        dataset.value = id
-        if (!input.value && latest.value?.action === 'add') input.value = latest.value.input
-      })
-      .catch(() => {
-        loadError.value = true
-      })
+let catalogRequest = 0
+async function loadCatalog(ctx: VisualizationContext, valid: () => boolean = () => true) {
+  const ticket = ++catalogRequest
+  const current = () => active && ticket === catalogRequest && valid()
+  try {
+    const items = await getVisualizationCatalog(ctx)
+    if (current()) {
+      catalog.value = items
+      catalogReady.value = true
+      loadError.value = false
+    }
+    return items
+  } catch (error) {
+    if (current()) loadError.value = true
+    throw error
   }
-)
+}
+void loadCatalog(scope('add')).catch(() => undefined)
+const preparation = shallowRef<{
+  task: AuthoringDataPreparation
+  ticket: number
+  question: string
+  turn?: Turn
+}>()
+const preparationError = ref('')
+function prepareDataset(turn?: Turn) {
+  if (busy.value || applying.value || (turn && !fresh(turn))) return
+  const question = turn?.input || input.value.trim()
+  preparationError.value = ''
+  preparation.value = {
+    task: turn?.plan?.dataPreparation || { kind: 'sql', purpose: question },
+    ticket: run,
+    question,
+    turn
+  }
+}
+async function resumeDataset(id: string) {
+  const job = preparation.value
+  preparation.value = undefined
+  if (!job) return
+  const current = () => active && run === job.ticket && (!job.turn || fresh(job.turn))
+  if (!current()) return
+  const previous = catalog.value
+  try {
+    const items = await loadCatalog(scope('add'), current)
+    if (!current()) return
+    if (!preparedDatasetAvailable(previous, items, id)) {
+      preparationError.value = t('editor.data_missing')
+      return
+    }
+    // Receipts for the previous dataset revision cannot be replayed as dialogue.
+    if (job.task.kind === 'calculation') {
+      conversation.close()
+      for (const turn of turns.value) turn.proof = undefined
+      update()
+    }
+    dataset.value = id
+    if (job.question) {
+      if (input.value.trim() === job.question) input.value = ''
+      await generate(job.question)
+    }
+  } catch {
+    if (current()) loadError.value = true
+  }
+}
 function selectTask(value: EditorAction) {
   if (applying.value) return
   if (busy.value && value !== action.value) stop()
@@ -826,6 +876,7 @@ async function generate(
   automatic = false,
   answer?: { question: Turn; fields: AuthoringFilterField[] }
 ) {
+  preparationError.value = ''
   const text = preset || input.value.trim()
   if (!text || busy.value || applying.value) return
   let arrange = arranging.value && automatic && !answer
@@ -994,7 +1045,7 @@ async function generate(
     update()
     const [insertMenu, datasets] = await Promise.all([
       arrange ? undefined : loadNativeInsertionCatalog(props.canvasType),
-      ctx.nativeEdit && !target ? undefined : loadCatalog(ctx)
+      ctx.nativeEdit && !target ? undefined : loadCatalog(ctx, isCurrent)
     ])
     if (insertMenu) ctx.addableComponents = insertMenu.entries
     if (datasets) turn.catalog = datasets
@@ -1249,7 +1300,7 @@ async function prepareProposal(
       ? await hydrateNativeEditFields(turn.version, plan.changes || [])
       : undefined
   if (!isCurrent()) return
-  if (hasNativeJumps(plan)) {
+  if (requiresInteractionPreview(plan, turn.route?.specialist)) {
     turn.jumps = await nativeJumps(proof, ctx, plan, turn.contentId)
     if (!isCurrent()) return
   }
@@ -1284,6 +1335,28 @@ async function prepareProposal(
     insertions: turn.insertions,
     gridCell: turn.gridCell
   })
+  if (turn.route?.specialist === 'rebind') {
+    preserveReboundConfiguration(turn.version, change, plan.changes || [])
+  }
+  if (turn.route?.specialist === 'style') {
+    // Native canvas normalization merges arrays by index. Fill the palette before merging
+    // so trailing defaults cannot put unrelated colors back into a shorter model palette.
+    const colors = change.canvasStyleData.component.chartColor.basicStyle.colors
+    const normalized = normalizeCanvasStyle(cloneDeep(change.canvasStyleData), props.canvasType)
+    if (
+      colors?.length &&
+      plan.changes?.some(
+        c =>
+          c.op === 'set' &&
+          c.scope === 'canvasStyleData' &&
+          '/component/chartColor/basicStyle/colors' in c.values
+      )
+    ) {
+      normalized.component.chartColor.basicStyle.colors =
+        normalized.component.chartColor.basicStyle.colors.map((_, i) => colors[i % colors.length])
+    }
+    change.canvasStyleData = normalized
+  }
   if (ctx.dashboardGrid && hasMobileEdit(plan.changes)) {
     turn.mobilePreview = mobilePreviewSnapshot(
       change,
@@ -1297,6 +1370,7 @@ async function prepareProposal(
     ctx.action !== 'modify' &&
     ctx.action !== 'arrange' &&
     !nativeInsertionPreview(turn) &&
+    !requiresPagePreview(turn) &&
     (!turn.mobilePreview || turn.previewDesktop)
   ) {
     turn.previewContents = await captureGridContents(
@@ -1307,6 +1381,15 @@ async function prepareProposal(
       canvasItems(turn.version.componentData, turn.canvasId) || []
     )
     if (!isCurrent()) return
+  }
+  if (nativeFields && ['filters', 'interactions'].includes(turn.route?.specialist || '')) {
+    turn.interactionRows = interactionSummary(
+      plan.changes || [],
+      ctx,
+      change,
+      nativeFields,
+      turn.targetNames
+    )
   }
   turn.change = change
   turn.queryBindings = changedQueryBindings(
@@ -2054,9 +2137,13 @@ function confirmFilterFields(turn: Turn) {
   const names = fields.map(field => field.label).join(t('editor.list_separator'))
   void generate(t('editor.use_filter_field', { name: names }), false, { question: turn, fields })
 }
+function requiresPagePreview(turn: Turn) {
+  return !!turn.route?.rearrange || ['style', 'rebind'].includes(turn.route?.specialist ?? '')
+}
+
 function batchPreviewState(turn: Turn, canvas: NativeCanvasSnapshot, rendered: boolean) {
   if (
-    !turn.route?.rearrange ||
+    !requiresPagePreview(turn) ||
     turn.change !== canvas ||
     (turn.batchRendered === canvas) === rendered
   )
@@ -2127,10 +2214,21 @@ async function arrangeBatch(turn: Turn, isCurrent: () => boolean) {
 
 function pendingPreviewReady(turn: Turn) {
   if (turn.route?.review) return !!turn.draftReview && turn.draftReview.rendered === turn.change
-  return !turn.route?.rearrange || turn.batchRendered === turn.change
+  return !requiresPagePreview(turn) || turn.batchRendered === turn.change
 }
 
-async function apply(turn: Turn) {
+function canCopy(turn: Turn) {
+  return (
+    turn.route?.specialist === 'rebind' &&
+    turn.version.savedResource &&
+    turn.canvasId === 'canvas-main' &&
+    store.dvInfo.optType !== 'copy' &&
+    !turn.route.rearrange &&
+    !turn.route.review
+  )
+}
+
+async function apply(turn: Turn, copy = false) {
   if (
     !fresh(turn) ||
     turn.error ||
@@ -2145,6 +2243,12 @@ async function apply(turn: Turn) {
     filterFieldsPending(turn)
   )
     return
+  if (copy && !canCopy(turn)) return
+  const tab = copy ? window.open('about:blank', '_blank') : null
+  if (copy && !tab) {
+    turn.error = t('editor.copy_blocked')
+    return
+  }
   applying.value = true
   const seq = run
   try {
@@ -2189,8 +2293,28 @@ async function apply(turn: Turn) {
     if (seq !== run || !fresh(turn) || !sameConfig(snapshot(), turn.version, turn.ctx))
       throw Error(t('outdated'))
     if (!pendingPreviewReady(turn)) return
-    if (turn.jumps && hasNativeJumps(turn.plan)) {
-      if (!(await applyJumpPreview(turn.proof, turn.ctx, turn.plan, turn.contentId, turn.jumps)))
+    if (tab) {
+      await createReboundCopy(
+        tab,
+        props.canvasType,
+        turn.version,
+        validated.changes || [],
+        (store.dvInfo.name || '').slice(0, 80) + t('editor.copy_suffix')
+      )
+      turn.copied = turn.applied = true
+      return
+    }
+    if (turn.jumps && requiresInteractionPreview(turn.plan, turn.route?.specialist)) {
+      if (
+        !(await applyJumpPreview(
+          turn.proof,
+          turn.ctx,
+          turn.plan,
+          turn.contentId,
+          turn.jumps,
+          turn.change.canvasViewInfo
+        ))
+      )
         return
       turn.applied = true
       turn.previewContents = undefined
@@ -2291,9 +2415,11 @@ async function apply(turn: Turn) {
     for (const id of next.affectedIds) {
       const old = turn.version.canvasViewInfo[id]
       if (old && next.canvasViewInfo[id] && old.tableId !== next.canvasViewInfo[id].tableId) {
-        store.invalidateChartLinkage(id)
+        if (turn.route?.specialist !== 'rebind') store.invalidateChartLinkage(id)
       }
     }
+    if (turn.route?.specialist === 'rebind' && next.linkage)
+      store.setNowPanelTrackInfo(next.linkage)
     const id = addedId ?? (turn.action === 'add' ? next.affectedIds[0] : wasSelected)
     const list = canvasItems(store.componentData, selectionScope) || []
     const index = list.findIndex(c => String(c.id) === id)
@@ -2336,16 +2462,16 @@ async function apply(turn: Turn) {
   } catch (error) {
     turn.error = error instanceof Error ? error.message : t('outdated')
   } finally {
+    if (tab && !tab.closed && tab.location.href === 'about:blank') tab.close()
     applying.value = false
     update()
   }
 }
 function nativeDiff(turn: Turn) {
   if (!turn.change || !turn.plan?.changes) return []
-  if (turn.jumps) return jumpDifferences(turn.jumps, turn.version.canvasViewInfo)
   if (turn.outerParameters)
     return outerParamDifferences(turn.outerParameters, id => labelFor(turn, id))
-  return nativeDifferences(
+  const differences = nativeDifferences(
     [...turn.plan.changes, ...(turn.batchArrangement?.plan.changes || [])],
     turn.version,
     turn.change,
@@ -2354,6 +2480,11 @@ function nativeDiff(turn: Turn) {
     turn.subjectTemplate,
     turn.targetNames
   )
+  if (!turn.jumps) return differences
+  return [
+    ...differences.filter(d => d.path !== '/jumps' && d.path !== '/jumpActive'),
+    ...jumpDifferences(turn.jumps, turn.version.canvasViewInfo)
+  ]
 }
 function displayValue(value: unknown): string {
   if (value == null) return '—'
@@ -2527,7 +2658,17 @@ function chartDiff(turn: Turn, id: string) {
                 }}
               </p>
             </div>
-            <p v-else-if="turn.applied">{{ t('editor.done') }}</p>
+            <p v-else-if="turn.applied">
+              {{
+                t(
+                  turn.copied
+                    ? 'editor.copy_done'
+                    : turn.jumps || hasNativeLinkages(turn.plan)
+                    ? 'editor.interaction_saved'
+                    : 'editor.done'
+                )
+              }}
+            </p>
             <p v-else-if="turn.change && !turn.error && turn.ctx.action !== 'arrange'">
               {{ t('editor.proposal_ready') }}
             </p>
@@ -2549,6 +2690,20 @@ function chartDiff(turn: Turn, id: string) {
                 ><p v-for="advice in turn.plan.advice" :key="advice">{{ advice }}</p>
                 <p v-if="turn.batchLayoutSummary">{{ turn.batchLayoutSummary }}</p></template
               >
+              <button
+                v-if="turn.plan.dataPreparation && fresh(turn)"
+                class="btn"
+                :disabled="busy || applying"
+                @click="prepareDataset(turn)"
+              >
+                {{
+                  t(
+                    turn.plan.dataPreparation.kind === 'calculation'
+                      ? 'editor.data_calculate'
+                      : 'open_dataset'
+                  )
+                }}
+              </button>
               <div
                 v-if="turn.plan.filterChoices?.length"
                 class="filter-choices"
@@ -2770,7 +2925,15 @@ function chartDiff(turn: Turn, id: string) {
               <p v-for="id in removedIds(turn.plan)" :key="id" class="proposal-scope">
                 {{ t('editor.remove_named', { name: labelFor(turn, id) }) }}
               </p>
-              <div v-for="query in turn.queryBindings" :key="query.id" class="query-bindings">
+              <AiInteractionSummary
+                v-if="turn.interactionRows?.length"
+                :rows="turn.interactionRows"
+              />
+              <div
+                v-for="query in turn.interactionRows?.length ? [] : turn.queryBindings"
+                :key="query.id"
+                class="query-bindings"
+              >
                 <strong>{{ t('editor.filter_bindings') }}</strong>
                 <p v-if="!query.conditions.length">{{ t('editor.empty_filter') }}</p>
                 <div v-for="(row, rowIndex) in query.conditions" :key="rowIndex">
@@ -2790,11 +2953,11 @@ function chartDiff(turn: Turn, id: string) {
               <AiNativeInsertionPreview
                 v-if="
                   fresh(turn) &&
-                  (nativeInsertionPreview(turn) || turn.route?.rearrange) &&
+                  (nativeInsertionPreview(turn) || requiresPagePreview(turn)) &&
                   !turn.error
                 "
-                :full-page="!!turn.route?.rearrange || !!turn.route?.review"
-                :require-rendered="!!turn.route?.rearrange"
+                :full-page="requiresPagePreview(turn) || !!turn.route?.review"
+                :require-rendered="requiresPagePreview(turn)"
                 @rendered="canvas => batchPreviewState(turn, canvas, true)"
                 @unavailable="canvas => batchPreviewState(turn, canvas, false)"
                 :canvas="turn.change"
@@ -2803,7 +2966,7 @@ function chartDiff(turn: Turn, id: string) {
                 :grid="turn.previewGrid"
                 :cell="turn.gridCell"
                 :focus-id="
-                  turn.route?.rearrange || turn.route?.review
+                  requiresPagePreview(turn) || turn.route?.review
                     ? undefined
                     : String(insertedComponents(turn)[0]?.id ?? turn.change.affectedIds[0] ?? '')
                 "
@@ -2956,7 +3119,9 @@ function chartDiff(turn: Turn, id: string) {
                   <span>{{
                     t(
                       turn.jumps
-                        ? 'editor.jump_save_note'
+                        ? turn.interactionRows?.length
+                          ? 'editor.interaction_save_note'
+                          : 'editor.jump_save_note'
                         : turn.outerParameters
                         ? 'editor.outer_param_save_note'
                         : hasNativeLinkages(turn.plan)
@@ -2965,27 +3130,38 @@ function chartDiff(turn: Turn, id: string) {
                     )
                   }}</span>
                   <button
+                    v-if="canCopy(turn)"
+                    type="button"
+                    class="btn"
+                    :disabled="applying || !pendingPreviewReady(turn)"
+                    @click="apply(turn)"
+                  >
+                    {{ t('editor.apply_existing') }}
+                  </button>
+                  <button
                     type="button"
                     class="btn primary"
                     :disabled="
                       applying ||
                       filterFieldsPending(turn) ||
-                      (turn.route?.rearrange &&
+                      (requiresPagePreview(turn) &&
                         !turn.route?.review &&
                         turn.batchRendered !== turn.change)
                     "
-                    @click="apply(turn)"
+                    @click="apply(turn, !!canCopy(turn))"
                   >
                     {{
-                      t(
-                        'editor.' +
-                          (turn.action === 'modify' && !turn.ctx.nativeEdit
-                            ? 'modify_apply'
-                            : !removedIds(turn.plan).length &&
-                              (turn.action === 'add' || addsNative(turn.plan))
-                            ? 'add_apply'
-                            : 'apply')
-                      )
+                      canCopy(turn)
+                        ? t('editor.copy_draft')
+                        : t(
+                            'editor.' +
+                              (turn.action === 'modify' && !turn.ctx.nativeEdit
+                                ? 'modify_apply'
+                                : !removedIds(turn.plan).length &&
+                                  (turn.action === 'add' || addsNative(turn.plan))
+                                ? 'add_apply'
+                                : 'apply')
+                          )
                     }}
                   </button>
                 </template>
@@ -3254,18 +3430,20 @@ function chartDiff(turn: Turn, id: string) {
         >
       </section>
       <div
-        v-if="
-          action === 'add' &&
-          catalogReady &&
-          (!catalog.length ||
-            (latest?.action === 'add' && latest.plan && !latest.plan.charts.length))
-        "
+        v-if="action === 'add' && catalogReady && !catalog.length && !latest?.plan?.dataPreparation"
         class="help-row"
       >
-        <button class="btn" @click="prepareDataset">{{ t('open_dataset') }}</button>
+        <button class="btn" @click="prepareDataset()">{{ t('open_dataset') }}</button>
       </div>
       <p v-if="loadError" class="help-row error" role="status">{{ t('editor.retry_access') }}</p>
     </section>
+    <p v-if="preparationError" class="help-row error" role="status">{{ preparationError }}</p>
+    <DatasetPreparationDialog
+      v-if="preparation"
+      :task="preparation.task"
+      @close="preparation = undefined"
+      @saved="resumeDataset"
+    />
     <form v-if="!checkExampleOpen" class="composer" @submit.prevent="generate()">
       <textarea
         ref="composer"

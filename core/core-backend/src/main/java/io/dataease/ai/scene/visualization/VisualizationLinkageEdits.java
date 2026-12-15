@@ -51,13 +51,18 @@ public class VisualizationLinkageEdits {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public AppliedLinkages apply(Application application, Plan verified, String expectedContentId) {
+        return execute(application, verified.changes(), expectedContentId, true);
+    }
+
+    // Invoked within the jump transaction for a combined, server-verified interaction plan.
+    AppliedLinkages execute(Application application, List<NativeChange> changes, String expectedContentId, boolean commit) {
         long canvas = VisualizationCatalog.id(application.resourceId());
         catalog.destination(application.action(), application.canvasType(), application.resourceId());
         List<Edge> edges = new ArrayList<>();
         Map<Long, Boolean> sourceSwitches = new HashMap<>();
         Set<List<Long>> touched = new HashSet<>();
         Set<Long> ids = new HashSet<>();
-        for (var change : verified.changes() == null ? List.<NativeChange>of() : verified.changes()) {
+        for (var change : changes == null ? List.<NativeChange>of() : changes) {
             if (!"set".equals(change.op()) || !"canvasViewInfo".equals(change.scope()) ||
                     !Set.of("/linkages", "/linkageActive").containsAll(change.values().keySet()) || change.values().isEmpty())
                 throw AiErrors.error("invalid");
@@ -79,13 +84,13 @@ public class VisualizationLinkageEdits {
         }
         if (ids.isEmpty()) throw AiErrors.error("invalid");
         String revision = UUID.randomUUID().toString();
-        drafts.lockForAssociation(canvas, new VisualizationDraftRevision(true, expectedContentId, revision));
+        if (commit) drafts.lockForAssociation(canvas, new VisualizationDraftRevision(true, expectedContentId, revision));
         var views = charts.findAllById(ids).stream().collect(Collectors.toMap(SnapshotCoreChartView::getId, Function.identity()));
         if (!views.keySet().equals(ids) || views.values().stream().anyMatch(v -> !Objects.equals(v.getSceneId(),canvas)
                 || "VQuery".equals(v.getType()) || v.getTableId() == null)) throw AiErrors.error("scope_changed");
         var datasets = catalog.read(views.values().stream().map(v -> v.getTableId().toString()).distinct().toList()).datasets();
         var available = datasets.stream().collect(Collectors.toMap(Dataset::id, d ->
-                d.fields().stream().map(Field::id).collect(Collectors.toSet())));
+                d.fields().stream().collect(Collectors.toMap(Field::id, Field::deType))));
         if (views.values().stream().anyMatch(v -> !available.containsKey(v.getTableId().toString()))) throw AiErrors.error("scope_changed");
         for (var edge : edges) {
             var source = views.get(edge.sourceId());
@@ -93,12 +98,13 @@ public class VisualizationLinkageEdits {
             var bound = boundSourceFields(source);
             for (var pair : edge.target().fields()) {
                 if (!bound.contains(String.valueOf(pair.sourceField())) ||
-                        !available.get(source.getTableId().toString()).contains(String.valueOf(pair.sourceField())) ||
-                        !available.get(target.getTableId().toString()).contains(String.valueOf(pair.targetField())))
+                        !NativeChartBindings.compatible(available.get(source.getTableId().toString()).get(String.valueOf(pair.sourceField())),
+                                available.get(target.getTableId().toString()).get(String.valueOf(pair.targetField()))))
                     throw AiErrors.error("scope_changed");
             }
-            saveEdge(canvas, source, edge.target());
         }
+        if (!commit) return null;
+        for (var edge : edges) saveEdge(canvas, views.get(edge.sourceId()), edge.target());
         sourceSwitches.forEach((source, active) -> views.get(source).setLinkageActive(active));
         var trackInfo = linkage.getPanelAllLinkageInfoSnapshot(canvas).stream().collect(
                 Collectors.toMap(LinkageInfoDTO::getSourceInfo, LinkageInfoDTO::getTargetInfoList));

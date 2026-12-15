@@ -29,6 +29,12 @@ public class AiVisualizationScene implements AiConversationScene {
     private static final String ARRANGEMENT_PRESET = AiPromptResources.read("canvas-arrangement-preset.md");
     private static final String ARRANGEMENT = AiPromptResources.read("canvas-arrangement.md");
     private static final String NATIVE_EDIT = AiPromptResources.read("native-visual-edit.md");
+    private static final Map<String, String> EDIT_INSTRUCTIONS = Map.of(
+            "mobile", AiPromptResources.read("visualization-mobile.md"),
+            "style", AiPromptResources.read("visualization-style.md"),
+            "filters", AiPromptResources.read("visualization-filters.md"),
+            "interactions", AiPromptResources.read("visualization-interactions.md"),
+            "rebind", AiPromptResources.read("visualization-rebind.md"));
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
@@ -61,7 +67,7 @@ public class AiVisualizationScene implements AiConversationScene {
     @Override public Context resolve(String resourceId, String input) { throw AiErrors.error("invalid"); }
     @Override public boolean applicable(AiConversationDtos.Result result) {
         var plan = result.visualization();
-        return plan != null && plan.route() == null && plan.questions().isEmpty() && plan.contextReads() == null
+        return plan != null && plan.route() == null && plan.dataPreparation() == null && plan.questions().isEmpty() && plan.contextReads() == null
                 && (plan.charts() == null || plan.charts().stream().allMatch(c -> c.questions() == null || c.questions().isEmpty()))
                 && (plan.changes() == null || !plan.changes().isEmpty());
     }
@@ -218,13 +224,16 @@ public class AiVisualizationScene implements AiConversationScene {
             var edit = new NativeVisualEdit(initial, unresolved, seriesNames, snapshot.datasets(), templates,
                     NativeCanvasTargets.requested(initial) ? catalog.canvasTargets() : new NativeCanvasTargets(List.of()), request.resourceId(), external, additions);
             edit.materialSelector = NativeMaterialSelection.inEditorLocale(name -> catalog.namedMaterial(request.resourceId(), initial.canvasType(), name));
+            edit.describeJumpSource = id -> jumps.describe(VisualizationCatalog.id(request.resourceId()), id);
             if (initial.nativeReads() != null) for (var read : initial.nativeReads()) {
                 if (NativeCanvasTargets.GROUP.equals(read.section()) && "canvasViewInfo".equals(read.scope())
                         && read.id() != null && seriesNames.containsKey(read.id()) && !edit.jumpSources.containsKey(read.id())) {
-                    edit.jumpSources.put(read.id(),jumps.describe(VisualizationCatalog.id(request.resourceId()),read.id()));
+                    edit.jumpSources.put(read.id(), edit.describeJumpSource.apply(read.id()));
                 }
             }
             var metadata = new LinkedHashMap<>(edit.context());
+            if (edit.interactionSpecialist() && !edit.jumpSources.isEmpty())
+                metadata.put("jumpDestinations", jumps.destinations(edit.targets, initial.purpose()));
             if (!routeHint.isEmpty()) metadata.put("routeIntent", routeHint);
             String input = json(metadata);
             if (input.length() > 160_000) throw AiErrors.error("input_limit");
@@ -232,7 +241,8 @@ public class AiVisualizationScene implements AiConversationScene {
             String revision = AiPromptFingerprint.of(new Prompt(json(List.of(destination, snapshot))));
             String instructions = VisualizationChartRevision.applies(initial) ? NATIVE_EDIT +
                     "\n本轮只修改选中的现有图表。保留数据集和组件 ID，用原生 set 操作表达修改。" +
-                    "如果历史中已有 reviseChart，表示作者手动确认过图表配置。服务端会保留这项选择，本轮只返回新增的 set 操作。" : NATIVE_EDIT;
+                    "如果历史中已有 reviseChart，表示作者手动确认过图表配置。服务端会保留这项选择，本轮只返回新增的 set 操作。"
+                    : EDIT_INSTRUCTIONS.getOrDefault(edit.specialist(), NATIVE_EDIT);
             return new Context(request.resourceId(), destination.name(), revision, instructions, null, false, null,
                     new Input(state, input, edit, additions));
         }
@@ -338,6 +348,7 @@ public class AiVisualizationScene implements AiConversationScene {
         };
         String instructions = initialCreation(initial) ? CREATE_CONTENT
                 : dashboardLayout ? DASHBOARD_LAYOUT : INSTRUCTIONS + "\n" + operation;
+        instructions += VisualizationDataAgent.instruction(initial);
         return new Context(request.resourceId(), destination.name(), revision, instructions, null, false, null,
                 new Input(state, input, null, additions));
     }
@@ -536,6 +547,19 @@ public class AiVisualizationScene implements AiConversationScene {
         return new NativeFilterSuggestions(draft.opening(),draft.snapshot().datasets(),draft.unresolved());
     }
 
+    public record DataReview(String instruction, String input, java.util.function.Function<String, AiConversationDtos.Result> merge) { }
+
+    public DataReview dataReview(Context context, String question, AiConversationDtos.Result original) {
+        var draft = ((Input) context.sceneState()).draft();
+        var plan = original.visualization();
+        var bindings = VisualizationDataAgent.bindings(draft.opening(), plan, draft.snapshot().datasets());
+        if (bindings.isEmpty()) return null;
+        String input = json(Map.of("request", question, "bindings", bindings));
+        return new DataReview(VisualizationDataAgent.REVIEW, input,
+                answer -> response(context, VisualizationDataAgent.merge(plan, answerObject(answer), bindings.size()),
+                        original.editorId(), original.draftVersion()));
+    }
+
     public record LayoutFallback(String mode, AiConversationDtos.Result result) { }
     public record CreationLayout(String instruction, String input, java.util.function.Function<String, AiConversationDtos.Result> merge,
                                  java.util.function.Supplier<LayoutFallback> fallback) { }
@@ -660,6 +684,11 @@ public class AiVisualizationScene implements AiConversationScene {
                 var proposal = new VisualizationArrangement(scope.opening()).answer(object, context.resourceName(), pending);
                 return response(context, proposal, editorId, draftVersion);
             }
+            if (object.has("dataPreparation")) {
+                var preparation = VisualizationDataAgent.preparation(object, context.resourceName(), scope.opening(),
+                        scope.aliases(), scope.snapshot().datasets());
+                return response(context, preparation, editorId, draftVersion);
+            }
             if (object.has("route")) throw new InvalidAnswer("Only a routing turn may return a route decision.");
             if (object.has("filterChoices")) throw new InvalidAnswer("Field choices are generated by the editor.");
             if (object.has("deletionMovableIds")) throw new InvalidAnswer("Deletion layout permissions are assigned by the editor.");
@@ -752,8 +781,26 @@ public class AiVisualizationScene implements AiConversationScene {
             if ("create".equals(scope.opening().action()) && !VisualizationPlanValidator.validCreationLayout(proposed)) {
                 throw new InvalidAnswer("请返回完整图表和查询方案。每张图的 slot 要有行号 row（1 至 64）和相对宽度 weight（1 至 12）；查询条件共用一个独立行，queries 中的 row（0 至 65）须一致，且不能与图表同行。");
             }
-            var requested = validator.forRequestedAction(proposed, context.resourceName());
             var additions = ((Input)context.sceneState()).additions();
+            // A multi-source response may use the creation schema. Preserve every independent
+            // chart as an authorized native addition instead of reducing it to a single-chart turn.
+            if ("add".equals(scope.opening().action()) && items(proposed.charts(), 64).size() > 1
+                    && items(proposed.queries(), 32).isEmpty() && items(proposed.questions(), 32).isEmpty()
+                    && proposed.charts().stream().map(Chart::datasetId).distinct().count() > 1
+                    && proposed.charts().stream().allMatch(c -> items(c.questions(), 12).isEmpty() && additions.hasChart(c.type())
+                        && items(scope.opening().components(), 128).stream().noneMatch(existing -> existing.id().equals(c.key())))) {
+                if (items(scope.opening().components(), 128).size() + proposed.charts().size() > 128)
+                    throw new InvalidAnswer("Current editor layer is full.");
+                var batch = proposed.charts().stream().map(additions::normalize).toList();
+                var arranged = DashboardChartSlots.resolveAuto(scope.opening(), batch, scope.unresolved());
+                arranged = DashboardAdditionGrid.resolveTop(scope.opening(), arranged);
+                validateStructure(scope, arranged);
+                String title = proposed.name() == null || proposed.name().isBlank() ? context.resourceName() : text(proposed.name(), 100);
+                var nativePlan = new Plan(title, "keep", "keep", List.of(), List.of(), List.of(), List.of(),
+                        null, null, List.copyOf(arranged), null);
+                return response(context, requirements.verify(nativePlan), editorId, draftVersion);
+            }
+            var requested = validator.forRequestedAction(proposed, context.resourceName());
             if ("add".equals(scope.opening().action()) && requested.charts().size() == 1) {
                 var chart = requested.charts().getFirst();
                 if (!VisualizationPlanValidator.standardChart(chart.type()) && additions.hasChart(chart.type())) {
@@ -903,7 +950,7 @@ public class AiVisualizationScene implements AiConversationScene {
 
     public Plan validateApplication(Context context, String action, String canvasType, String resourceId, Plan plan, Plan delivered) {
         Draft scope = ((Input) context.sceneState()).draft();
-        if ("route".equals(scope.opening().action()) || plan != null && plan.route() != null)
+        if ("route".equals(scope.opening().action()) || plan != null && (plan.route() != null || plan.dataPreparation() != null))
             throw AiErrors.error("scope_changed");
         if (!Objects.equals(plan == null ? null : plan.deletionMovableIds(), delivered == null ? null : delivered.deletionMovableIds()))
             throw AiErrors.error("scope_changed");

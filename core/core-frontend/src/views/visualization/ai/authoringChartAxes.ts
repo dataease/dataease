@@ -28,13 +28,14 @@ export function editableAuthoringAxes(
   })
 }
 
-// Fetch full native metadata only for charts whose dataset or axis membership actually changes.
+// Load metadata for changed bindings and for the two sides of each linkage shown in the preview.
 // The chart-specific endpoint enforces column permissions and includes its local calculated fields.
 export async function hydrateAuthoringChartAxes(
   views: Record<string, ChartObj>,
   changes: NativeEditChange[]
 ): Promise<AuthoringChartFields> {
   const byId = new Map<string, Record<string, unknown>>()
+  const linked = new Set<string>()
   for (const change of changes) {
     if (!change.id || change.scope !== 'canvasViewInfo') continue
     if (change.op === 'reviseChart') {
@@ -47,6 +48,15 @@ export async function hydrateAuthoringChartAxes(
       continue
     }
     if (change.op !== 'set') continue
+    const targets = change.values['/linkages']
+    if (Array.isArray(targets)) {
+      linked.add(change.id)
+      for (const target of targets) {
+        if (typeof target?.targetId !== 'string') continue
+        linked.add(target.targetId)
+        if (!byId.has(target.targetId)) byId.set(target.targetId, {})
+      }
+    }
     const values = byId.get(change.id) || {}
     Object.assign(values, change.values)
     byId.set(change.id, values)
@@ -55,6 +65,7 @@ export async function hydrateAuthoringChartAxes(
   await Promise.all(
     Array.from(byId, async ([id, values]) => {
       if (
+        !linked.has(id) &&
         !('/tableId' in values) &&
         !('/pivotFormulas' in values) &&
         !Object.keys(values).some(isAuthoringAxisPath)

@@ -2,6 +2,7 @@
 import { computed, nextTick, provide, ref, shallowRef, watch } from 'vue'
 import { cloneDeep } from 'lodash-es'
 import { getData } from '@/api/chart'
+import { ACTION_SELECTION } from '@/custom-component/component-list'
 import { useI18n } from '@/hooks/web/useI18n'
 import { isolateChartRuntime } from '@/hooks/web/useChartRuntimeCache'
 import { chartDataLoaderKey } from '@/hooks/web/useChartDataLoader'
@@ -35,6 +36,7 @@ const chart = ref<{ calcData: (view: ChartObj, done?: () => void) => Promise<unk
 const element = computed(() => ({
   id: props.view.id,
   canvasId: 'canvas-main',
+  actionSelection: { ...ACTION_SELECTION },
   style: {},
   propValue: {}
 }))

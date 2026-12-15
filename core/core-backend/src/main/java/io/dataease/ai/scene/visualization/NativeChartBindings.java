@@ -188,13 +188,17 @@ final class NativeChartBindings {
             if (item.keySet().equals(Set.of("index")) && item.get("index") instanceof Integer) {
                 result.add(item);
             } else {
-                if (!item.keySet().equals(Set.of("name", "displayType", "datasetId", "fieldId", "targets"))
+                if (!Set.of("name", "displayType", "datasetId", "fieldId", "targets", "multiple", "defaults", "relativeRange").containsAll(item.keySet())
                         || !(item.get("name") instanceof String name) || name.isBlank() || name.length() > 128
                         || !(item.get("displayType") instanceof String type) || type.length() > 3) throw invalid();
-                result.add(Map.of("name", name, "displayType", type,
-                        "datasetId", required(dataset.apply(item.get("datasetId"))),
-                        "fieldId", required(field.apply(item.get("fieldId"))),
-                        "targets", references(item.get("targets"), chart, field)));
+                var row = new LinkedHashMap<String,Object>();
+                row.put("name", name);
+                row.put("displayType", type);
+                row.put("datasetId", required(dataset.apply(item.get("datasetId"))));
+                row.put("fieldId", required(field.apply(item.get("fieldId"))));
+                row.put("targets", references(item.get("targets"), chart, field));
+                NativeQueryDefaults.copy(item, type, row);
+                result.add(row);
             }
         }
         return result;
@@ -301,10 +305,7 @@ final class NativeChartBindings {
                         throw invalid();
                     }
                 } else if ("linkages".equals(kind) || "linkageActive".equals(kind)) {
-                    if (changes.stream().anyMatch(other -> !"canvasViewInfo".equals(other.scope()) || other.values() == null
-                            || !Set.of("/linkages","/linkageActive").containsAll(other.values().keySet()))) {
-                        throw new InvalidAnswer("Return same-canvas linkages as a separate proposal so the native editor can save them atomically.");
-                    }
+                    NativeJumpRules.requireInteractions(changes);
                     if ("linkageActive".equals(kind)) continue;
                     for (var row : linkages(value, id -> id instanceof String s && chartSources.containsKey(s) ? s : null,
                             id -> id instanceof String s && fields.containsKey(s) ? s : null)) {
@@ -313,6 +314,8 @@ final class NativeChartBindings {
                             Map<?,?> mapping = (Map<?,?>) pair;
                             verifyField(chartSources.get(change.id()), mapping.get("sourceField"));
                             verifyField(chartSources.get(row.get("targetId")), mapping.get("targetField"));
+                            if (!compatible(fieldTypes.get(mapping.get("sourceField")), fieldTypes.get(mapping.get("targetField"))))
+                                throw new InvalidAnswer("联动的来源字段和目标字段类型不兼容，请核对数据集与字段类型。");
                         }
                     }
                 } else if ("filterTree".equals(kind)) {
@@ -335,7 +338,7 @@ final class NativeChartBindings {
                             verifyField(item.get("datasetId"), item.get("fieldId"));
                             if (!(item.get("targets") instanceof Map<?,?> targets)) throw invalid();
                             targets.forEach((chart,field) -> verifyField(targetSources.get(chart), field));
-                            if (added) verifyNewCondition(item, targets, Boolean.TRUE.equals(change.values().get(INCLUDE_NEW))
+                            verifyNewCondition(item, targets, added && Boolean.TRUE.equals(change.values().get(INCLUDE_NEW))
                                     && newTargetSources.contains(item.get("datasetId")));
                         }
                     }
@@ -374,8 +377,13 @@ final class NativeChartBindings {
         if (targets.isEmpty() && !hasFutureTarget || !controls.contains(condition.get("displayType"))) throw invalid();
         for (Object field : targets.values()) {
             int targetType = fieldTypes.get(field);
-            if (targetType != type && !(numeric.contains(type) && numeric.contains(targetType))) throw invalid();
+            if (!compatible(type, targetType)) throw invalid();
         }
+    }
+
+    static boolean compatible(Integer source, Integer target) {
+        var numeric = Set.of(2, 3, 4);
+        return source != null && target != null && (source.equals(target) || numeric.contains(source) && numeric.contains(target));
     }
 
     private void verifyField(Object dataset, Object field) {

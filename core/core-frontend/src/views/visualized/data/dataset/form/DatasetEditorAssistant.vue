@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { uuid } from 'vue-uuid'
-import { authoringSqlQuestion } from '@/views/common/ai-visualization/datasetHandoff'
+import {
+  authoringCalcQuestion,
+  authoringSqlQuestion
+} from '@/views/common/ai-visualization/datasetHandoff'
 import AssistantConversationPanel from '@/components/assistant/AssistantConversationPanel.vue'
 import AssistantReference from '@/components/assistant/AssistantReference.vue'
 import AssistantProcess from './AssistantProcess.vue'
@@ -130,8 +133,11 @@ const available = ref(false)
 const availabilityReason = ref<AiAvailabilityReason>()
 const expanded = ref(false)
 const input = ref('')
-const handoffQuestion = inject(authoringSqlQuestion, undefined)
-if (handoffQuestion && !props.calcFieldDraft) {
+const handoffQuestion = inject(
+  props.calcFieldDraft ? authoringCalcQuestion : authoringSqlQuestion,
+  undefined
+)
+if (handoffQuestion) {
   watch(
     [available, handoffQuestion],
     ([ready, question]) => {
@@ -139,6 +145,11 @@ if (handoffQuestion && !props.calcFieldDraft) {
         expanded.value = true
         input.value = question
         handoffQuestion.value = ''
+        // The author explicitly launched the linked assistant. Suggestions still require
+        // the normal receipt, field validation, confirmation and native dataset save.
+        void nextTick(() => {
+          if (expanded.value && input.value === question) void send()
+        })
       }
     },
     { immediate: true }

@@ -12,9 +12,16 @@ final class NativeJumpRules {
     static boolean contains(List<NativeChange> changes) {
         return changes != null && changes.stream().anyMatch(c -> c.values() != null && c.values().keySet().stream().anyMatch(p -> RULES.equals(p) || ACTIVE.equals(p)));
     }
+    static final Set<String> LINKS = Set.of("/linkages", "/linkageActive");
+    static final Set<String> INTERACTIONS = Set.of(RULES, ACTIVE, "/linkages", "/linkageActive", "/drillFields");
+
     static void separate(List<NativeChange> changes) {
-        if (contains(changes) && changes.stream().anyMatch(c -> !"set".equals(c.op()) || !"canvasViewInfo".equals(c.scope())
-                || c.values() == null || !Set.of(RULES, ACTIVE).containsAll(c.values().keySet()))) throw invalid();
+        if (contains(changes)) requireInteractions(changes);
+    }
+    static void requireInteractions(List<NativeChange> changes) {
+        if (changes == null || changes.isEmpty() || changes.stream().anyMatch(c -> !"set".equals(c.op()) || !"canvasViewInfo".equals(c.scope())
+                || c.values() == null || c.values().isEmpty() || !INTERACTIONS.containsAll(c.values().keySet())))
+            throw new InvalidAnswer("交互配置仅可组合联动、下钻和跳转。其他编辑请单独提交。");
     }
     static List<Map<String,Object>> convert(Object value, NativeCanvasTargets targets, boolean encode) {
         if (!(value instanceof List<?> rows) || rows.size() > 64) throw invalid();
@@ -52,6 +59,6 @@ final class NativeJumpRules {
         return v instanceof String s && !s.isBlank() && s.length() <= 256 && s.chars().noneMatch(Character::isISOControl);
     }
     private static InvalidAnswer invalid() {
-        return new InvalidAnswer("Use a separate chart jump proposal. Use one partial rule per exact clicked field name and only the documented jump properties.");
+        return new InvalidAnswer("每个可点击字段只能对应一条跳转规则，请使用原始字段名称与已声明的跳转属性。");
     }
 }
