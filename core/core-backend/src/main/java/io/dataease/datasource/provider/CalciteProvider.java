@@ -2492,7 +2492,7 @@ public class CalciteProvider extends Provider {
         }
     }
 
-    private Connection getConnectionFromPool(Long dsId) {
+    public Connection getConnectionFromPool(Long dsId) {
         String alias = String.format(SQLConstants.SCHEMA, dsId);
         try (var access = new SchemaAccess()) {
             access.acquire(sourceLock(alias).asReadLock());
