@@ -1071,8 +1071,8 @@ public final class ToolConversationRegression {
                 @Override public List<io.dataease.extensions.datasource.dto.DatasetTableFieldDTO> getTableFields(DatasetTableDTO table) {
                     fieldLookups.incrementAndGet();
                     var field = new io.dataease.extensions.datasource.dto.DatasetTableFieldDTO();
-                    field.setOriginName("id");
-                    field.setName("id");
+                    field.setOriginName("单价(元)");
+                    field.setName("单价(元)");
                     field.setType("BIGINT");
                     field.setDeExtractType(2);
                     var join = new io.dataease.extensions.datasource.dto.DatasetTableFieldDTO();

@@ -147,7 +147,7 @@ final class CalcFieldCanvas {
         var local = new LinkedHashMap<Long, DatasetTableFieldDTO>();
         for (var f : fields) {
             if (f == null || f.getId() == null || !Objects.equals(f.getExtField(), 0)
-                    || !nodeIdentifier(f.getOriginName(), index, imported)
+                    || !(sql ? sqlOutputName(f.getOriginName()) : nodeIdentifier(f.getOriginName(), index, imported))
                     || !Objects.equals(table.getId(), f.getDatasetTableId())
                     || (f.getDatasourceId() != null && !Objects.equals(table.getDatasourceId(), f.getDatasourceId()))
                     || f.getChecked() == null || physical.putIfAbsent(f.getId(), f) != null) throw AiErrors.error("calc_fields_invalid");
@@ -256,6 +256,11 @@ final class CalcFieldCanvas {
 
     static boolean identifier(String value) {
         return value != null && value.matches("[\\p{L}\\p{N}_ $-]{1,128}");
+    }
+
+    // SQL output labels can include units. They must still match the verified or saved output exactly.
+    private static boolean sqlOutputName(String value) {
+        return value != null && value.matches("[\\p{L}\\p{N}_ $()（）-]{1,128}");
     }
 
     private static boolean nodeIdentifier(String value, boolean esIndex, boolean imported) {
