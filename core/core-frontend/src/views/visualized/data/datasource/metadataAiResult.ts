@@ -5,6 +5,7 @@ import { useI18n } from '@/hooks/web/useI18n'
 const reasons = new Set([
   'confirmed',
   'unchanged',
+  'unprocessed',
   'omitted',
   'duplicate',
   'changed',
@@ -19,9 +20,10 @@ export function useMetadataAiResult() {
   const { t } = useI18n()
   const summary = (result: MetadataAiResult, success = true) => {
     const { kind, written, completed, partial, skipped, changed, failed, unprocessed } = result
-    if (kind === 'RELATION' && !written && !skipped && !changed && !failed)
+    const pending = result.unprocessedCount ?? unprocessed.length
+    if (kind === 'RELATION' && !written && !skipped && !changed && !failed && !pending)
       return success ? t('datasourceMetadata.aiNoneFound') : ''
-    const counts =
+    let counts =
       kind === 'RELATION'
         ? t('datasourceMetadata.aiRelationCounts', { written, skipped, changed, failed })
         : t('datasourceMetadata.aiSemanticCounts', {
@@ -31,8 +33,10 @@ export function useMetadataAiResult() {
             skipped,
             changed,
             failed,
-            pending: result.unprocessedCount ?? unprocessed.length
+            pending
           })
+    if (kind === 'RELATION' && pending)
+      counts += ' ' + t('datasourceMetadata.aiRelationPending', { count: pending })
     return changed ? counts + ' ' + t('datasourceMetadata.aiRefresh') : counts
   }
   const failure = (code?: string | null) => {
