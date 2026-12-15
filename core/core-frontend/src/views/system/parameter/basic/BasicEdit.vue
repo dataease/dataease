@@ -449,6 +449,18 @@ defineExpose({
             type="number"
           />
         </div>
+        <div v-else-if="item.pkey === 'localLoginScope'">
+          <el-radio-group v-model="state.form[item.pkey]">
+            <el-radio label="all">{{ t('setting_basic.localLoginAll') }}</el-radio>
+            <el-radio label="admin">{{ t('setting_basic.localLoginAdmin') }}</el-radio>
+          </el-radio-group>
+          <el-alert
+            v-if="state.form[item.pkey] === 'admin'"
+            :closable="false"
+            type="warning"
+            :title="t('setting_basic.localLoginScopeTip')"
+          />
+        </div>
         <div v-else-if="item.pkey === 'defaultLogin'">
           <el-radio-group v-model="state.form[item.pkey]">
             <el-radio v-for="item in state.loginOptions" :key="item.value" :label="item.value">

@@ -5568,6 +5568,12 @@ export default {
       'Failed to load a map resource. Check the resource URLs in the Style and CORS settings'
   },
   setting_basic: {
+    localLoginScope: 'Local password login scope',
+    localLoginAll: 'Allow all local users',
+    localLoginAdmin: 'Built-in admin only',
+    localLoginScopeTip:
+      'Other users must use an enabled, bound authentication method at their next login. Ensure users have bound their accounts before saving.',
+
     default_open_tips: 'Interface for creating and editing resources like dashboards and screen',
     third_platform_settings: 'Third-party platform settings',
     autoCreateUser: 'Third party automatically creates users',
@@ -6971,9 +6977,46 @@ export default {
     download: 'Download'
   },
   userCenter: {
+    binding_password_placeholder: 'Enter your current DE login password',
+    binding_unbind_failed: 'Unbinding failed. Try again later.',
+    binding_unbind_confirm: 'Confirm unbinding',
+    binding_user: 'DE user',
+    binding_session_missing:
+      'The original DE session is unavailable. Sign in again and restart binding.',
+    binding_back: 'Back to personal information',
+    binding_enterprise: 'Enterprise authentication',
+    binding_office: 'Office platforms',
+    binding_disabled: 'Disabled',
+    binding_provider_hint: 'Sign in with {0}',
+    binding_none: 'No authentication methods are enabled',
+    binding_de_identity: 'Verify DE identity',
+    binding_de_password: 'Verify DE password',
+    binding_directory: 'Verify directory account',
+    binding_platform: 'Verify platform account',
+    binding_confirm: 'Confirm binding',
+    binding_current: 'The current DE account is {0} ({1}).',
+    binding_directory_account: 'Directory account',
+    binding_directory_password: 'Directory password',
+    binding_redirect_hint: 'Continue to {0} authentication, then return to confirm binding.',
+    binding_scan: 'Scan with {0} to verify your identity',
+    binding_conflict:
+      'This identity belongs to another DE user, or this user already has another binding for this source. Cancel this binding.',
+    binding_verified: 'Platform identity verified. Confirm the accounts to associate.',
+    binding_de_user: 'Current DE user',
+    binding_source: 'Authentication source',
+    binding_external_account: 'External account',
+    binding_keep_permissions:
+      'After binding, sign in through {0} with the existing organizations, roles and resource permissions.',
+    binding_next: 'Next',
+    binding_verify_directory: 'Verify directory account',
+    binding_go_sso: 'Continue to authentication',
+    binding_expired: 'The binding request is invalid or expired. Please start again.',
+    binding_unbind_hint:
+      'After unbinding, this external account can no longer sign in to the current DE user through {0}.',
+
     bind_confirm:
       'Confirm linking a {0} account to your current account. Verify your identity before scanning.',
-    bind_password: 'Enter your current password',
+    bind_password: 'Current DE login password',
     bind_mfa: 'Enter the six-digit code from your bound MFA authenticator',
     bind_reauth_unavailable:
       'No identity verification method meets the security policy for this account. Complete MFA setup or contact your administrator.',

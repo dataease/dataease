@@ -193,11 +193,15 @@ public interface UserApi {
 
     @Operation(summary = "解除绑定")
     @PostMapping("/unBind/{origin}")
-    void unBind(@PathVariable("origin") Integer origin);
+    void unBind(@PathVariable("origin") Integer origin, @RequestBody(required = false) PlatformBindApi.Account expected);
 
     @Operation(summary = "绑定状态")
     @GetMapping("/bindStatus")
     List<Integer> bindStatus();
+
+    @Operation(summary = "当前用户的绑定账号详情")
+    @GetMapping(value = "/bindStatus", params = "detail=true")
+    List<PlatformBindApi.Account> bindStatusDetails();
 
     @Hidden
     @GetMapping("/getRecipient")
