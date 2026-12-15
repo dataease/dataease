@@ -71,6 +71,9 @@
 
 :global(.metadata-content-tooltip) {
   max-width: min(600px, calc(100vw - 24px));
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 20px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 
@@ -80,4 +83,28 @@
     overflow-y: auto;
     overscroll-behavior: contain;
   }
+}
+
+:global(.metadata-content-tooltip .metadata-tooltip-scroll) {
+  max-height: min(240px, calc(100vh - 160px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: rgb(255 255 255 / 35%) transparent;
+  scrollbar-width: thin;
+}
+
+:global(.metadata-content-tooltip .metadata-tooltip-scroll::-webkit-scrollbar) {
+  width: 6px;
+}
+
+:global(.metadata-content-tooltip .metadata-tooltip-scroll::-webkit-scrollbar-thumb) {
+  background: rgb(255 255 255 / 35%);
+  border-radius: 3px;
+}
+
+.metadata-list-description {
+  overflow: hidden;
+  line-height: 20px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }

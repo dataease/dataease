@@ -445,12 +445,20 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
               ></template
             >
           </el-table-column>
-          <el-table-column
-            prop="description"
-            :label="tr('description')"
-            min-width="240"
-            show-overflow-tooltip
-          />
+          <el-table-column prop="description" :label="tr('description')" min-width="240">
+            <template #default="{ row }"
+              ><el-tooltip
+                effect="dark"
+                placement="top"
+                popper-class="metadata-content-tooltip"
+                :disabled="!row.description?.trim()"
+                ><template #content
+                  ><div class="metadata-tooltip-scroll">{{ row.description }}</div></template
+                >
+                <div class="metadata-list-description">{{ row.description }}</div></el-tooltip
+              ></template
+            >
+          </el-table-column>
           <el-table-column :label="tr('semanticSource')" min-width="110"
             ><template #default="{ row }"
               ><el-tag
@@ -627,8 +635,12 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
                     effect="dark"
                     placement="top"
                     popper-class="metadata-content-tooltip"
-                    :content="row.businessName || tr('incomplete')"
-                    ><div class="metadata-description">
+                    ><template #content
+                      ><div class="metadata-tooltip-scroll">
+                        {{ row.businessName || tr('incomplete') }}
+                      </div></template
+                    >
+                    <div class="metadata-description">
                       <div v-if="row.businessName?.trim()">{{ row.businessName }}</div>
                       <div v-else class="metadata-physical-comment">{{ tr('incomplete') }}</div>
                     </div></el-tooltip
@@ -638,12 +650,16 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
                     effect="dark"
                     placement="top"
                     popper-class="metadata-content-tooltip"
-                    :content="
-                      [row.description, row.aliases ? tr('aliases') + ' · ' + row.aliases : '']
-                        .filter(Boolean)
-                        .join('\n')
-                    "
-                    ><div class="metadata-description">
+                    ><template #content
+                      ><div class="metadata-tooltip-scroll">
+                        {{
+                          [row.description, row.aliases ? tr('aliases') + ' · ' + row.aliases : '']
+                            .filter(Boolean)
+                            .join('\n')
+                        }}
+                      </div></template
+                    >
+                    <div class="metadata-description">
                       <div v-if="row.description?.trim()">{{ row.description }}</div>
                       <div v-if="row.aliases" class="metadata-secondary">
                         {{ tr('aliases') }} · {{ row.aliases }}
@@ -655,14 +671,18 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
                     effect="dark"
                     placement="top"
                     popper-class="metadata-content-tooltip"
-                    :content="
-                      (row.valueReferences ?? [])
-                        .map(item =>
-                          item.meaning ? `${item.value} → ${item.meaning}` : item.value
-                        )
-                        .join('、') || '-'
-                    "
-                    ><div
+                    ><template #content
+                      ><div class="metadata-tooltip-scroll">
+                        {{
+                          (row.valueReferences ?? [])
+                            .map(item =>
+                              item.meaning ? `${item.value} → ${item.meaning}` : item.value
+                            )
+                            .join('、') || '-'
+                        }}
+                      </div></template
+                    >
+                    <div
                       class="metadata-description"
                       :class="{ 'metadata-empty-reference': !row.valueReferences?.length }"
                     >
