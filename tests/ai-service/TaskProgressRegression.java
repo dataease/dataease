@@ -27,6 +27,8 @@ import io.dataease.api.ai.runtime.AiFeature;
 import io.dataease.api.ds.DatasourceApi;
 import io.dataease.api.permissions.auth.api.InteractiveAuthApi;
 import io.dataease.extensions.datasource.dto.*;
+import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
 import io.dataease.i18n.Translator;
 import io.dataease.listener.sql.*;
 import io.dataease.datasource.server.MetadataTaskRegression;
@@ -57,6 +59,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 /** Public task HTTP timing: real SQL scene/runtime/transport/JPA, bounded controlled provider and JDBC latency. */
 public final class TaskProgressRegression {
+    private static final AtomicReference<DEException> MANAGE_ERROR = new AtomicReference<>();
     private static final AtomicInteger DELAY = new AtomicInteger();
     private static String delayScope = "all";
     private static Object invoke(Object target, Method method, Object[] args) throws Throwable {
@@ -170,6 +173,15 @@ public final class TaskProgressRegression {
         if (request(port, semantics + "/status", "POST", lookup) != null
                 || !request(port, "/ai/audit/lookup?number=" + number, "GET", null).isEmpty())
             throw new AssertionError("an expired refusal cannot be delivered or used for diagnosis");
+        MANAGE_ERROR.set(new DEException(20003, "private-details"));
+        var account = TaskNode.JSON.readTree(response(port, semantics + "?submissionKey=account", "POST", tables).body());
+        if (!account.at("/data/diagnosticId").isTextual() || !"forbidden".equals(auditResult(port,
+                account.at("/data/diagnosticId").asText(), "REJECTED").path("failureCode").asText()))
+            throw new AssertionError("a legacy account rejection must create one safe denial");
+        MANAGE_ERROR.set(new DEException(70001, "private-details").setCategory(ErrorCategory.INTERNAL));
+        var unknown = response(port, semantics + "?submissionKey=unknown-permission", "POST", tables);
+        if (unknown.statusCode() == 403 || unknown.body().contains("private-details") || provider.requestCount() != before)
+            throw new AssertionError("an explicit internal failure must take precedence over the legacy permission code");
         System.out.println("PASS disabled submission, duplicate and read share a single safe refusal after re-enablement; table selection and authorization are distinct");
     }
 
@@ -757,6 +769,10 @@ public final class TaskProgressRegression {
             beans.addBean("permission", (InteractiveAuthApi) Proxy.newProxyInstance(TaskProgressRegression.class.getClassLoader(), new Class<?>[]{InteractiveAuthApi.class}, (proxy, method, a) -> {
                 if (method.getName().equals("checkAuth")) {
                     var check = (io.dataease.api.permissions.auth.dto.BusiPerCheckDTO) a[0];
+                    if (check.getAuthEnum() == io.dataease.constant.AuthEnum.MANAGE) {
+                        var error = MANAGE_ERROR.getAndSet(null);
+                        if (error != null) throw error;
+                    }
                     if (!Objects.equals(check.getId(), 11L) || (check.getAuthEnum() != io.dataease.constant.AuthEnum.READ && !(metadataTasks != null && check.getAuthEnum() == io.dataease.constant.AuthEnum.MANAGE))
                             || check.getBusiEnum() != io.dataease.constant.BusiResourceEnum.DATASOURCE) throw new AssertionError("SQL authority expanded resource scope");
                     return null;
