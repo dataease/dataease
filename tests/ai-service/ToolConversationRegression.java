@@ -905,6 +905,7 @@ public final class ToolConversationRegression {
                 if (method.getName().equals("checkAuth")) {
                     var request = (BusiPerCheckDTO) args[0];
                     if ("sql-field-history".equals(mode.get())) fieldHistory.authorizationChecks.incrementAndGet();
+                    if ("editor-access-unavailable".equals(mode.get())) throw new IllegalStateException("private-read-error");
                     if (!operationAllowed.get() || !Set.of(11L, 12L).contains(request.getId()) || Objects.equals(request.getId(), 11L) && !firstResourceAllowed.get() || Objects.equals(request.getId(), 12L) && !secondResourceAllowed.get() || request.getBusiEnum() != BusiResourceEnum.DATASOURCE || request.getAuthEnum() != AuthEnum.READ) throw AiErrors.error("forbidden");
                     var gate = holdBeforeModel.get();
                     if (gate != null && gate.deniesCaller()) throw AiErrors.error("forbidden");

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import io.dataease.api.ai.audit.AiAuditApi.TaskDiagnostics;
 import io.dataease.exception.DEException;
 import io.dataease.exception.ErrorCategory;
+import io.dataease.exception.ErrorResponses;
 import io.dataease.i18n.Translator;
 
 import java.util.List;
@@ -192,6 +193,17 @@ public final class AiErrors {
             attach(failure);
             return failure;
         }
+    }
+
+    public static RuntimeException editorPermissionFailure(Exception failure) {
+        if (failure instanceof Failure known) return known;
+        if (failure instanceof DEException denied) {
+            if (ErrorResponses.category(denied) == ErrorCategory.FORBIDDEN) return error("forbidden");
+            // Keep the existing recheck for permission reads concurrent with a resource update.
+            if (denied.getCategory() == ErrorCategory.CONFLICT && "i18n_error_conflict".equals(denied.getMessageKey()))
+                return denied;
+        }
+        return error("permission_unconfirmed");
     }
 
     // Only display names already authorized for this request. Replays and audit summaries keep the code alone.

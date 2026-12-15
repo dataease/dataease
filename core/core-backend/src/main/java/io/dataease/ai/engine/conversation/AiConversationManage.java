@@ -1729,8 +1729,10 @@ public class AiConversationManage implements AiToolConversationFeature {
                     throw failure;
                 }
                 // A resource check that finishes after the deadline still takes precedence over expiry.
+                if (state.editor != null) failure = AiErrors.editorPermissionFailure(failure);
                 String code = AiErrors.code(failure);
-                invalidate(state, true, "SESSION_INVALIDATED", Set.of("forbidden", "scope_changed").contains(code) ? code : null);
+                invalidate(state, true, "SESSION_INVALIDATED",
+                        Set.of("forbidden", "permission_unconfirmed", "scope_changed").contains(code) ? code : null);
                 throw failure instanceof AiErrors.Failure ? failure : AiErrors.error("forbidden");
             }
         }

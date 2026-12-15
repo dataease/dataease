@@ -13,9 +13,6 @@ import io.dataease.constant.BusiResourceEnum;
 import io.dataease.dataset.manage.DatasetGroupManage;
 import io.dataease.dataset.manage.DatasetTableFieldManage;
 import io.dataease.dataset.manage.PermissionManage;
-import io.dataease.exception.DEException;
-import io.dataease.exception.ErrorCategory;
-import io.dataease.exception.ErrorResponses;
 import io.dataease.extensions.datasource.dto.DatasetTableDTO;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.view.dto.ColumnPermissionItem;
@@ -64,16 +61,6 @@ public class CalcFieldAccess {
         public Grant { hidden = Set.copyOf(hidden); aliases = Map.copyOf(aliases); }
     }
 
-    private static RuntimeException accessFailure(Exception failure) {
-        if (failure instanceof DEException error) {
-            if (ErrorResponses.category(error) == ErrorCategory.FORBIDDEN) return AiErrors.error("forbidden");
-            // The conversation already handles concurrent permission reads separately from refusals.
-            if (error.getCategory() == ErrorCategory.CONFLICT && "i18n_error_conflict".equals(error.getMessageKey()))
-                return error;
-        }
-        return AiErrors.error("permission_unconfirmed");
-    }
-
     DatasetGroupInfoDTO authorizedDataset(DatasetGroupInfoDTO draft) {
         try {
             boolean saved = draft.getId() != null;
@@ -100,8 +87,7 @@ public class CalcFieldAccess {
             var original = groups.getForCount(id);
             if (original == null || !"dataset".equals(original.getNodeType())) throw AiErrors.error("forbidden");
             return original;
-        } catch (AiErrors.Failure known) { throw known; }
-        catch (Exception unavailable) { throw accessFailure(unavailable); }
+        } catch (Exception failure) { throw AiErrors.editorPermissionFailure(failure); }
     }
 
     public Grant grant(DatasetGroupInfoDTO draft, Map<Long, Column> bindings, long target) {
@@ -150,8 +136,7 @@ public class CalcFieldAccess {
             for (var rule : rowRules)
                 verifyRowFields(rule.getTree(), bindings, sourceColumns, draft);
             return new Grant(original.getLastUpdateTime(), hidden, aliases, !rowRules.isEmpty());
-        } catch (AiErrors.Failure known) { throw known; }
-        catch (Exception unavailable) { throw accessFailure(unavailable); }
+        } catch (Exception failure) { throw AiErrors.editorPermissionFailure(failure); }
     }
 
     private List<Object> physicalKey(Column c) { return List.of(c.source(), c.table(), c.column()); }

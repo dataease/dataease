@@ -572,10 +572,11 @@ final class DatasetSqlDeliveryRegression {
                 throw new AssertionError("Keep the explanation and example even when they match the card: " + accepted);
             var candidate = accepted.path("suggestions").get(0);
             String acceptedId = accepted.path("executionId").asText();
-            var application = mvc.perform(post("/ai/conversations/" + sessionId + "/executions/" + acceptedId + "/check-application")
+            var apply = post("/ai/conversations/" + sessionId + "/executions/" + acceptedId + "/check-application")
                     .contentType(MediaType.APPLICATION_JSON).content(JSON.writeValueAsBytes(Map.of(
                             "contextVersion", session.path("contextVersion").asText(), "draftVersion", session.path("draftVersion").asText(),
-                            "candidateId", candidate.path("candidateId").asText())))).andReturn().getResponse();
+                            "candidateId", candidate.path("candidateId").asText())));
+            var application = mvc.perform(apply).andReturn().getResponse();
             if (application.getStatus() != 200 || !PROPOSED_SQL.equals(JSON.readTree(application.getContentAsByteArray()).path("sql").asText()))
                 throw new AssertionError("The normal apply check must return the candidate that was verified");
             var audit = JSON.readTree(mvc.perform(get("/ai/audit/" + acceptedId + "/entries"))
@@ -589,6 +590,17 @@ final class DatasetSqlDeliveryRegression {
             if (Collections.frequency(entries.findValuesAsText("kind"), "MODEL") != requests.size() - before
                     || executed.isEmpty() || !recorded.equals(executed))
                 throw new AssertionError("Audit must cover every actual model request and executed tool: " + recorded);
+
+            mode.set("editor-access-unavailable");
+            try {
+                mvc.perform(apply);
+                throw new AssertionError("Application succeeded without verifying datasource READ");
+            } catch (jakarta.servlet.ServletException unavailable) {
+                if (!(unavailable.getCause() instanceof DEException failure)
+                        || !"i18n_ai_permission_unconfirmed".equals(failure.getMessageKey())
+                        || failure.getErrorData() != null || failure.getMessage().contains("private-read-error"))
+                    throw new AssertionError("An inconclusive READ check cannot assert revocation", unavailable);
+            }
 
         } finally {
             mvc.perform(delete("/ai/conversations/" + sessionId));
