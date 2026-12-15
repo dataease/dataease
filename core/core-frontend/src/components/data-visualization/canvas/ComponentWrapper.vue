@@ -419,17 +419,20 @@ const onWrapperClick = e => {
         dvMainStore.popAreaActiveSwitch()
       })
     } else if (config.value.events.type === 'jump') {
-      const target = parseHttpUrl(config.value.events.jump?.value)
+      const jump = config.value.events.jump
+      const target = parseHttpUrl(jump?.value)
       if (!target) {
         e?.preventDefault()
         e?.stopPropagation()
         return
       }
       const url = target.href
-      const jumpType = config.value.events.jump.type
+      const jumpType = jump.type
       try {
         if ('newPop' === jumpType) {
-          dePreviewPopDialogRef.value.previewInit({ url, size: 'middle' })
+          // 保留弹窗对站内哈希路由的独立加载逻辑，避免多层预览白屏。
+          const popupUrl = jump.value.trim().startsWith('#') && target.hash ? target.hash : url
+          dePreviewPopDialogRef.value.previewInit({ url: popupUrl, size: 'middle' })
         } else if ('_blank' === jumpType) {
           if (window['originOpen']) {
             window['originOpen'](url, '_blank')
