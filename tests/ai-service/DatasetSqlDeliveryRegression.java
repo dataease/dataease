@@ -249,12 +249,21 @@ final class DatasetSqlDeliveryRegression {
             var draft = post("/ai/conversations").header(ErrorResponses.CONTRACT, "2").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "editorId", "oversize", "resourceId", "11",
                             "openKey", "oversize-draft", "sql", oversized)));
-            assertRefused(mvc, mvc.perform(draft).andReturn().getResponse(), "input_limit", "OPEN");
+            var draftError = mvc.perform(draft).andReturn().getResponse();
+            assertOversized(draftError);
+            assertRefused(mvc, draftError, "request_input_limit", "OPEN");
+            var legacyTurn = post(path + "/turns").contentType(MediaType.APPLICATION_JSON)
+                    .content(JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(), "text", oversized)));
+            assertOversized(mvc.perform(legacyTurn).andReturn().getResponse());
             var question = post(executions).header(ErrorResponses.CONTRACT, "2").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
                             "submissionKey", "oversize-question", "text", oversized)));
-            var refused = assertRefused(mvc, mvc.perform(question).andReturn().getResponse(), "input_limit", "START");
-            if (!refused.equals(assertRefused(mvc, lookupMvc.perform(question).andReturn().getResponse(), "input_limit", "START")))
+            var questionError = mvc.perform(question).andReturn().getResponse();
+            assertOversized(questionError);
+            var refused = assertRefused(mvc, questionError, "request_input_limit", "START");
+            var replay = lookupMvc.perform(question).andReturn().getResponse();
+            assertOversized(replay);
+            if (!refused.equals(assertRefused(mvc, replay, "request_input_limit", "START")))
                 throw new AssertionError("An oversized question must replay the original refusal");
             // The question fits admission, but the complete model payload exceeds the configured input limit.
             var first = assertStartupFailure(mvc, lookupMvc, executions, "", Map.of(
@@ -283,6 +292,13 @@ final class DatasetSqlDeliveryRegression {
             mvc.perform(delete(path));
         }
         System.out.println("PASS accepted SQL startup failures retain execution IDs, failure reasons and replay links on submit and retry");
+    }
+
+    private static void assertOversized(MockHttpServletResponse response) throws Exception {
+        var error = JSON.readTree(response.getContentAsByteArray());
+        if (response.getStatus() != 400 || error.path("code").asInt() != 10001
+                || !error.path("msg").asText().replace(",", "").contains("30000"))
+            throw new AssertionError("The 30,000 character request limit must retain HTTP 400 / 10001: " + error);
     }
 
     private static JsonNode assertStartupFailure(MockMvc mvc, MockMvc lookupMvc, String executions, String suffix, Map<String, String> body) throws Exception {

@@ -747,6 +747,8 @@ export default {
       'Tool results exceeded the size limit. Narrow the scope of the request and try again.',
     failure_step_limit:
       'This run reached its model request limit and cannot request another response.',
+    failure_request_input_limit:
+      'The SQL draft and question each have a 30,000-character limit. Shorten the text and try again.',
     failure_input_limit: 'Final input exceeds the system limit.',
     failure_needs_test: 'Test the model successfully before enabling it.',
     failure_referenced: 'The referenced model cannot be deleted.',

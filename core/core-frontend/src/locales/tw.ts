@@ -632,6 +632,7 @@ export default {
     failure_duplicate_tool_call: '模型重複要求了相同的工具呼叫，本輪已停止。',
     failure_tool_result_limit: '工具回傳的資料超過大小限制，請縮小查詢範圍後重試。',
     failure_step_limit: '本次執行已達模型請求次數上限，無法繼續請求模型。',
+    failure_request_input_limit: 'SQL 草稿和問題各限 30,000 個字元，請縮短後重試。',
     failure_input_limit: '最終輸入長度超過系統限制。',
     failure_needs_test: '請先測試模型，通過後再啓用。',
     failure_referenced: '該模型仍被引用，無法刪除。',
