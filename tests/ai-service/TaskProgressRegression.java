@@ -59,6 +59,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 /** Public task HTTP timing: real SQL scene/runtime/transport/JPA, bounded controlled provider and JDBC latency. */
 public final class TaskProgressRegression {
+    private static final AtomicReference<Runnable> DISPATCH_PERMISSION = new AtomicReference<>();
     private static final AtomicReference<DEException> MANAGE_ERROR = new AtomicReference<>();
     private static final AtomicInteger DELAY = new AtomicInteger();
     private static String delayScope = "all";
@@ -349,6 +350,7 @@ public final class TaskProgressRegression {
         verifySemanticSuggestions(port, datasource, provider);
         verifyRelations(port, datasource, provider);
         verifyProviderTimeouts(port, semantics, provider, jdbc);
+        verifyConcurrentRevocation(port, semantics, provider, jdbc);
         verifyPartialExecutionTimeout(port, semantics, provider, jdbc);
         jdbc.update("update core_ai_setting set max_model_requests=1 where id=1");
         jdbc.update("update core_datasource_table_semantic set business_description=null where datasource_id=11 and table_name='Orders'");
@@ -534,11 +536,47 @@ public final class TaskProgressRegression {
         System.out.println("PASS partial table, protected manual description, omitted fields, removed table and failed schema read");
     }
 
+    private static void verifyConcurrentRevocation(int port, String path, MetadataTaskRegression provider, JdbcTemplate jdbc) throws Exception {
+        jdbc.update("update core_datasource_table_semantic set business_description=null where datasource_id=11 and table_name='Orders'");
+        int before = provider.requestCount();
+        var first = new CountDownLatch(1);
+        var committed = new CompletableFuture<Void>();
+        var cancelled = new CompletableFuture<Void>();
+        provider.holdResponse("Orders", first);
+        provider.beforeCustomers(() -> {
+            committed.complete(null);
+            cancelled.orTimeout(5, TimeUnit.SECONDS).join();
+        });
+        try {
+            var id = request(port, path, "POST", List.of("Orders", "Customers")).path("id").asText();
+            // The recheck starts before Orders commits but returns only when the next table is reached.
+            DISPATCH_PERMISSION.set(() -> {
+                first.countDown();
+                committed.orTimeout(5, TimeUnit.SECONDS).join();
+                throw AiErrors.error("forbidden");
+            });
+            var task = metadataResult(port, path, id);
+            var audit = auditResult(port, id, "CANCELLED");
+            if (!"CANCELLED".equals(task.path("status").asText()) || !"forbidden".equals(task.path("errorCode").asText())
+                    || task.path("written").asInt() < 1 || !"Customers".equals(task.at("/metadata/unprocessed/0").asText())
+                    || !task.path("metadata").equals(audit.at("/taskDiagnostics/metadata")) || provider.requestCount() != before + 1)
+                throw new AssertionError("Revocation must preserve the committed first table in both projections: " + task
+                        + " versus " + audit.at("/taskDiagnostics/metadata"));
+        } finally {
+            DISPATCH_PERMISSION.set(null);
+            first.countDown();
+            cancelled.complete(null);
+            provider.holdResponse(null, null);
+            provider.beforeCustomers(null);
+        }
+        System.out.println("PASS concurrent revocation preserves the last committed table in delivery and audit");
+    }
+
     private static void verifyPartialExecutionTimeout(int port, String semantics, MetadataTaskRegression provider, JdbcTemplate jdbc) throws Exception {
         jdbc.update("update core_datasource_table_semantic set business_description=null where datasource_id=11 and table_name='Orders'");
         var original = jdbc.queryForMap("select background_timeout_seconds, model_idle_timeout_seconds from core_ai_setting where id=1");
         var release = new CountDownLatch(1);
-        provider.holdCustomerResponse(release);
+        provider.holdResponse("Customers", release);
         try {
             jdbc.update("update core_ai_setting set background_timeout_seconds=10, model_idle_timeout_seconds=60 where id=1");
             String path = semantics + "?submissionKey=held-request";
@@ -571,7 +609,7 @@ public final class TaskProgressRegression {
                     + ", diagnostics=" + audit.path("taskDiagnostics"));
         } finally {
             release.countDown();
-            provider.holdCustomerResponse(null);
+            provider.holdResponse(null, null);
             jdbc.update("update core_ai_setting set background_timeout_seconds=?, model_idle_timeout_seconds=? where id=1",
                     original.get("background_timeout_seconds"), original.get("model_idle_timeout_seconds"));
         }
@@ -799,6 +837,10 @@ public final class TaskProgressRegression {
                 if (method.getName().equals("checkAuth")) {
                     var check = (io.dataease.api.permissions.auth.dto.BusiPerCheckDTO) a[0];
                     if (check.getAuthEnum() == io.dataease.constant.AuthEnum.MANAGE) {
+                        if ("de-ai-task-dispatch".equals(Thread.currentThread().getName())) {
+                            var checkPermission = DISPATCH_PERMISSION.getAndSet(null);
+                            if (checkPermission != null) checkPermission.run();
+                        }
                         var error = MANAGE_ERROR.getAndSet(null);
                         if (error != null) throw error;
                     }

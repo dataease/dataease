@@ -905,16 +905,22 @@ public class AiTaskManage implements AiToolConversationFeature {
                 LogUtil.error("AI task authorization revoked: taskId=" + task.getId()
                         + ", attemptId=" + attempt.getId() + ", scene=" + input(task).scene()
                         + ", errorCode=" + invalid.safeCode(), invalid);
-                String detail = scene(input(task).scene()) instanceof AiBusinessTaskScene
-                        ? encode(new Result("BUSINESS_FAILURE", encode(new BusinessFailure(attempt.getResultJson() == null ? null : decode(attempt.getResultJson(), Result.class).text(), io.dataease.ai.support.AiFailureTrace.format(invalid))),
-                                null, context(task).resourceId(), context(task).resourceName(), context(task).revision(), input(task).editorId(), null))
-                        : null;
+                String trace = scene(input(task).scene()) instanceof AiBusinessTaskScene
+                        ? io.dataease.ai.support.AiFailureTrace.format(invalid) : null;
                 Long expected = attempt.getId();
                 tx.executeWithoutResult(status -> {
                     coordinate(); var locked = em.find(CoreAiTask.class, task.getId(), LockModeType.PESSIMISTIC_WRITE);
                     var current = em.find(CoreAiTaskAttempt.class, expected, LockModeType.PESSIMISTIC_WRITE); em.refresh(current);
-                    if (Objects.equals(locked.getCurrentAttemptId(), expected) && Set.of("QUEUED", "RUNNING").contains(current.getStatus()))
-                        ended(current, "CANCELLED", invalid.safeCode(), detail);
+                    if (!Objects.equals(locked.getCurrentAttemptId(), expected) || !Set.of("QUEUED", "RUNNING").contains(current.getStatus())) return;
+                    String detail = null;
+                    if (trace != null) {
+                        // A table may have committed while the permission check was in flight.
+                        String summary = current.getResultJson() == null ? null : decode(current.getResultJson(), Result.class).text();
+                        var resource = context(locked);
+                        detail = encode(new Result("BUSINESS_FAILURE", encode(new BusinessFailure(summary, trace)), null,
+                                resource.resourceId(), resource.resourceName(), resource.revision(), input(locked).editorId(), null));
+                    }
+                    ended(current, "CANCELLED", invalid.safeCode(), detail);
                 });
             }
         }
