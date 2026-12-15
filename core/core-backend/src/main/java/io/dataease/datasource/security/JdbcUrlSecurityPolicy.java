@@ -171,7 +171,7 @@ public final class JdbcUrlSecurityPolicy {
             return;
         }
         String normalized = canonicalize(value);
-        if (normalized.length() > 64 || !normalized.matches("[A-Za-z0-9_$#@.-]+")
+        if (normalized.length() > 64 || !normalized.matches("[\\p{L}0-9_$#@.-]+")
                 || StringUtils.contains(normalized, "--") || StringUtils.contains(normalized, "/*")) {
             DEException.throwException("Illegal identifier: " + name);
         }

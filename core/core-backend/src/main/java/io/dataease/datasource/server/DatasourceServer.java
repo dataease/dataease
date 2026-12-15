@@ -364,11 +364,7 @@ public class DatasourceServer implements DatasourceApi {
         dataSourceDTO.setId(IDUtils.snowID());
         dataSourceDTO.setCreateTime(System.currentTimeMillis());
         dataSourceDTO.setUpdateTime(System.currentTimeMillis());
-        try {
-            checkDatasourceStatus(dataSourceDTO);
-        } catch (Exception ignore) {
-            dataSourceDTO.setStatus("Error");
-        }
+        checkDatasourceStatus(dataSourceDTO);
         dataSourceDTO.setTaskStatus(TaskStatus.WaitingForExecution.name());
         dataSourceDTO.setCreateBy(V3UserUtil.getUid().toString());
         dataSourceDTO.setUpdateBy(V3UserUtil.getUid());
@@ -440,11 +436,7 @@ public class DatasourceServer implements DatasourceApi {
 
         dataSourceDTO.setUpdateTime(System.currentTimeMillis());
         dataSourceDTO.setUpdateBy(V3UserUtil.getUid());
-        try {
-            checkDatasourceStatus(dataSourceDTO);
-        } catch (Exception e) {
-            dataSourceDTO.setStatus("Error");
-        }
+        checkDatasourceStatus(dataSourceDTO);
 
         CoreDatasource requestDatasource = new CoreDatasource();
         BeanUtils.copyBean(requestDatasource, dataSourceDTO);

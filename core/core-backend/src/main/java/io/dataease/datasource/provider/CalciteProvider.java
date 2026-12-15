@@ -304,21 +304,49 @@ public class CalciteProvider extends Provider {
                 DatasourceConfiguration configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Pg.class);
                 List<String> schemas = getSchema(datasourceRequest);
                 if (CollectionUtils.isEmpty(schemas) || !schemas.contains(configuration.getSchema())) {
-                    DEException.throwException("无效的 schema！");
+                    DEException.throwException(Translator.get("i18n_schema_invalid"));
                 }
                 break;
             case kingbase:
                 DatasourceConfiguration kingbaseConfiguration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Kingbase.class);
                 List<String> kingbaseSchemas = getSchema(datasourceRequest);
                 if (CollectionUtils.isEmpty(kingbaseSchemas) || !kingbaseSchemas.contains(kingbaseConfiguration.getSchema())) {
-                    DEException.throwException("无效的 schema！");
+                    DEException.throwException(Translator.get("i18n_schema_invalid"));
                 }
                 break;
             case gaussdb:
                 DatasourceConfiguration gaussdbConfiguration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), GaussDB.class);
                 List<String> gaussdbSchemas = getSchema(datasourceRequest);
                 if (CollectionUtils.isEmpty(gaussdbSchemas) || !gaussdbSchemas.contains(gaussdbConfiguration.getSchema())) {
-                    DEException.throwException("无效的 schema！");
+                    DEException.throwException(Translator.get("i18n_schema_invalid"));
+                }
+                break;
+            case oracle:
+                DatasourceConfiguration oracleConfiguration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Oracle.class);
+                List<String> oracleSchemas = getSchema(datasourceRequest);
+                if (CollectionUtils.isEmpty(oracleSchemas) || !oracleSchemas.contains(oracleConfiguration.getSchema())) {
+                    DEException.throwException(Translator.get("i18n_schema_invalid"));
+                }
+                break;
+            case db2:
+                DatasourceConfiguration db2Configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Db2.class);
+                List<String> db2Schemas = getSchema(datasourceRequest);
+                if (CollectionUtils.isEmpty(db2Schemas) || !db2Schemas.contains(db2Configuration.getSchema())) {
+                    DEException.throwException(Translator.get("i18n_schema_invalid"));
+                }
+                break;
+            case sqlServer:
+                DatasourceConfiguration sqlServerConfiguration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Sqlserver.class);
+                List<String> sqlServerSchemas = getSchema(datasourceRequest);
+                if (CollectionUtils.isEmpty(sqlServerSchemas) || !sqlServerSchemas.contains(sqlServerConfiguration.getSchema())) {
+                    DEException.throwException(Translator.get("i18n_schema_invalid"));
+                }
+                break;
+            case redshift:
+                DatasourceConfiguration redshiftConfiguration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Redshift.class);
+                List<String> redshiftSchemas = getSchema(datasourceRequest);
+                if (CollectionUtils.isEmpty(redshiftSchemas) || !redshiftSchemas.contains(redshiftConfiguration.getSchema())) {
+                    DEException.throwException(Translator.get("i18n_schema_invalid"));
                 }
                 break;
             default:
@@ -327,6 +355,9 @@ public class CalciteProvider extends Provider {
 
         try (ConnectionObj con = getConnection(datasourceRequest.getDatasource())) {
             datasourceRequest.setDsVersion(con.getConnection().getMetaData().getDatabaseMajorVersion());
+            if (isDatabaseValidatedType(datasourceType)) {
+                validateDatabaseExists(con.getConnection(), datasourceType, datasourceRequest.getDatasource());
+            }
             for (QueryAndParams queryAndParams : getTablesSql(datasourceRequest)) {
                 try (PreparedStatement statement = con.getConnection().prepareStatement(queryAndParams.sql())) {
                     statement.setQueryTimeout(30);
@@ -342,6 +373,51 @@ public class CalciteProvider extends Provider {
             throw e;
         }
         return "Success";
+    }
+
+    private boolean isDatabaseValidatedType(DatasourceConfiguration.DatasourceType type) {
+        return switch (type) {
+            case mysql, mariadb, TiDB, StarRocks, doris, ck -> true;
+            default -> false;
+        };
+    }
+
+    private void validateDatabaseExists(Connection connection, DatasourceConfiguration.DatasourceType type,
+                                        DatasourceDTO datasource) throws Exception {
+        String database = null;
+        String sql = null;
+        switch (type) {
+            case mysql, mariadb, TiDB, StarRocks, doris:
+                Mysql mysql = JsonUtil.parseObject(datasource.getConfiguration(), Mysql.class);
+                database = resolveDatabase(mysql);
+                sql = "SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?";
+                break;
+            case ck:
+                CK ck = JsonUtil.parseObject(datasource.getConfiguration(), CK.class);
+                if (StringUtils.isEmpty(ck.getUrlType()) || ck.getUrlType().equalsIgnoreCase("hostName")) {
+                    database = ck.getDataBase();
+                } else {
+                    Pattern WITH_SQL_FRAGMENT = Pattern.compile("jdbc:clickhouse://(.*):(\\d+)/(.*)");
+                    Matcher matcher = WITH_SQL_FRAGMENT.matcher(ck.getJdbcUrl());
+                    matcher.find();
+                    database = matcher.group(3).split("\\?")[0];
+                }
+                sql = "SELECT name FROM system.databases WHERE name = ?";
+                break;
+            default:
+                return;
+        }
+        if (StringUtils.isBlank(database) || StringUtils.isBlank(sql)) {
+            return;
+        }
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, database);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                if (!resultSet.next()) {
+                    DEException.throwException(Translator.get("i18n_database_invalid"));
+                }
+            }
+        }
     }
 
     @Override
@@ -1774,7 +1850,7 @@ public class CalciteProvider extends Provider {
             List<String> schemas = getSchema(datasourceRequest);
             boolean schemaExists = schemas.stream().anyMatch(s -> StringUtils.equals(s, schema));
             if (!schemaExists) {
-                DEException.throwException("无效的 schema！");
+                DEException.throwException(Translator.get("i18n_schema_invalid"));
             }
         }
     }
