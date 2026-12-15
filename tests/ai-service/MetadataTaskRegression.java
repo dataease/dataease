@@ -57,7 +57,8 @@ public final class MetadataTaskRegression {
     private volatile Set<String> invalidSemanticTables = Set.of();
     private volatile Map<String, Integer> tableHttpErrors = Map.of();
     private CountDownLatch timeoutBodies = new CountDownLatch(0);
-    private volatile CountDownLatch customerResponseGate;
+    private volatile CountDownLatch responseGate;
+    private volatile String heldTable;
     private volatile boolean rejectStreaming;
 
     public void beforeCustomers(Runnable operation) { beforeCustomers.set(operation); }
@@ -67,7 +68,7 @@ public final class MetadataTaskRegression {
         timeoutBodies = new CountDownLatch(errors.isEmpty() ? 0 : 1);
         tableHttpErrors = Map.copyOf(errors);
     }
-    public void holdCustomerResponse(CountDownLatch gate) { customerResponseGate = gate; }
+    public void holdResponse(String table, CountDownLatch gate) { heldTable = table; responseGate = gate; }
     public int requestCount() { return requests.size(); }
     public void rejectStreaming(boolean reject) { rejectStreaming = reject; }
 
@@ -182,8 +183,8 @@ public final class MetadataTaskRegression {
             return;
         }
         var data = JSON.readTree(messages.get(messages.size() - 1).path("content").asText());
-        var gate = customerResponseGate;
-        if (gate != null && "Customers".equals(data.path("metadata").path("name").asText())) {
+        var gate = responseGate;
+        if (gate != null && Objects.equals(heldTable, data.path("metadata").path("name").asText())) {
             try {
                 if (!gate.await(30, TimeUnit.SECONDS)) throw new AssertionError("fixture did not release the provider");
             } catch (InterruptedException stopped) {
