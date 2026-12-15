@@ -433,7 +433,7 @@ final class CalcFieldRegression {
             case "calc-manual-function" -> MANUAL_FORMULA;
             case "calc-manual-function-missing" -> "DATE_FORMAT([Missing], '%Y')";
             case "calc-manual-function-incomplete" -> "DATE_FORMAT([Price], )";
-            case "calc-draft-output" -> "[id] * 2";
+            case "calc-draft-output" -> "[单价(元)] * 2";
             case "calc-invalid" -> "[Unknown] * 2";
             case "calc-exhaust" -> "[Missing" + step + "] + 1";
             case "calc-repair" -> step == 1 ? "[Missing] + 1" : formula;
@@ -715,7 +715,7 @@ final class CalcFieldRegression {
             key.putObject("currentField").put("originName", "ID").put("extField", 0);
             requests.clear();
             var session = openCanvas(mvc, editor);
-            var candidate = terminal(mvc, start(mvc, session, "Double the order id")).at("/result/calcField");
+            var candidate = terminal(mvc, start(mvc, session, "Double the unit price")).at("/result/calcField");
             if (!"MANUAL_VALIDATION_REQUIRED".equals(candidate.path("validation").asText())
                     || requests.isEmpty() || requests.toString().contains("join_code"))
                 throw new AssertionError("Signed ON-only keys must stay private and require manual validation: " + candidate);
@@ -743,11 +743,12 @@ final class CalcFieldRegression {
                 var dataset = editor.withObject("/calcField/dataset");
                 var node = dataset.withObject("/union/0");
                 var table = node.withObject("/currentDs");
-                String encoded = Base64.getEncoder().encodeToString("SELECT id, join_code FROM orders".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                String encoded = Base64.getEncoder().encodeToString("SELECT ROUND(\"单价(元)\", 2) AS \"单价(元)\", join_code FROM orders"
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 table.put("type", "sql").put("tableName", "Draft orders").put("sqlVariableDetails", "[]")
                         .put("info", JSON.writeValueAsString(Map.of("sql", encoded, "table", "Draft orders")));
-                node.withObject("/currentDsFields/0").put("originName", "id").put("name", "id");
-                dataset.withObject("/allFields/0").put("originName", "id").put("name", "id");
+                node.withObject("/currentDsFields/0").put("originName", "单价(元)").put("name", "单价(元)");
+                dataset.withObject("/allFields/0").put("originName", "单价(元)").put("name", "单价(元)");
                 int beforeLookup = fieldLookups.get();
                 int beforePreview = previews.get();
                 var missingMode = fieldsMvc.perform(post("/datasetData/sqlOutputFields").contentType(MediaType.APPLICATION_JSON)
@@ -760,7 +761,7 @@ final class CalcFieldRegression {
                         .content(table.deepCopy().put("isCross", false).toString())).andReturn().getResponse();
                 if (fields.getStatus() != 200) throw new AssertionError("Normal SQL-node field lookup must return output evidence: " + fields.getStatus());
                 var response = JSON.readTree(fields.getContentAsByteArray());
-                if (!"id".equals(response.at("/fields/0/originName").asText())
+                if (!"单价(元)".equals(response.at("/fields/0/originName").asText())
                         || !"BIGINT".equals(response.at("/evidence/columns/0/type").asText())
                         || response.at("/evidence/token").asText().isBlank() || fieldLookups.get() != beforeLookup + 1)
                     throw new AssertionError("Field lookup did not produce trusted output: " + response);
@@ -769,10 +770,10 @@ final class CalcFieldRegression {
                 requests.clear();
                 var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                         .content(editor.toString())).andReturn().getResponse().getContentAsByteArray());
-                String run = start(mvc, session, "Double the order id");
+                String run = start(mvc, session, "Double the unit price");
                 var candidate = terminal(mvc, run).at("/result/calcField");
                 if (!"MANUAL_VALIDATION_REQUIRED".equals(candidate.path("validation").asText())
-                        || !"[id] * 2".equals(candidate.path("expression").asText())
+                        || !"[单价(元)] * 2".equals(candidate.path("expression").asText())
                         || !"[102] * 2".equals(candidate.path("boundExpression").asText())
                         || !requests.getFirst().toString().contains("Draft orders")
                         || requests.getFirst().toString().contains(response.at("/evidence/token").asText()))
@@ -803,14 +804,14 @@ final class CalcFieldRegression {
                 expectManualValidation(mvc, editor.toString(), "calc_sql_manual");
                 evidence.set("1", response.path("evidence"));
 
-                node.withObject("/currentDsFields/0").put("originName", "unverified");
-                dataset.withObject("/allFields/0").put("originName", "unverified");
+                node.withObject("/currentDsFields/0").put("originName", "单价（元）");
+                dataset.withObject("/allFields/0").put("originName", "单价（元）");
                 expectManualValidation(mvc, editor.toString(), "calc_sql_manual");
                 node.withObject("/currentDsFields/0").remove("checked");
                 expectManualValidation(mvc, editor.toString(), "calc_fields_invalid");
                 node.withObject("/currentDsFields/0").put("checked", true);
-                node.withObject("/currentDsFields/0").put("originName", "id");
-                dataset.withObject("/allFields/0").put("originName", "id");
+                node.withObject("/currentDsFields/0").put("originName", "单价(元)");
+                dataset.withObject("/allFields/0").put("originName", "单价(元)");
 
                 table.put("sqlVariableDetails", "[{}]");
                 expectDenied(mvc, editor.toString());
@@ -1560,6 +1561,24 @@ final class CalcFieldRegression {
             connector = "mysql";
             table.put("info", JSON.writeValueAsString(Map.of("sql", Base64.getEncoder().encodeToString("SELECT 2 AS ID".getBytes()), "table", "AI_PROBE")));
             expectDenied(mvc, tree.toString());
+
+            dataset.put("id", "42");
+            String labeled = Base64.getEncoder().encodeToString("SELECT ID AS `交付周期（天）` FROM AI_PROBE"
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            table.put("info", JSON.writeValueAsString(Map.of("sql", labeled, "table", "AI_PROBE")));
+            outputColumn.put("originName", "交付周期（天）");
+            dataset.withObject("/allFields/0").put("originName", "交付周期（天）");
+            savedDataset = JSON.treeToValue(dataset, DatasetGroupInfoDTO.class);
+            savedDataset.setNodeType("dataset");
+            requests.clear();
+            var savedSession = openCanvas(mvc, tree);
+            var savedField = terminal(mvc, start(mvc, savedSession, "Double the saved value")).at("/result/calcField");
+            if (!"DETAIL_PASS".equals(savedField.path("validation").asText()) || !"[103] * 2".equals(savedField.path("boundExpression").asText()))
+                throw new AssertionError("Saved SQL output with a unit must still bind and preview: " + savedField);
+            mvc.perform(delete("/ai/conversations/" + savedSession.path("sessionId").asText()));
+            outputColumn.put("originName", "交付周期(天)");
+            dataset.withObject("/allFields/0").put("originName", "交付周期(天)");
+            expectManualValidation(mvc, tree.toString(), "calc_fields_invalid");
         } finally { savedDataset = null; previewMode = ""; }
     }
 
