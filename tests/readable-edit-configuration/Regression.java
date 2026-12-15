@@ -112,6 +112,23 @@ public class Regression {
         checkThrows(DEException.class, () -> server.save(unsafe), "save rejects autoDeserialize"); checkThrows(DEException.class, () -> server.validate(unsafe), "validate rejects autoDeserialize"); verify(orch, never()).beginCreate(anyLong(), any());
         checkThrows(DEException.class, () -> server.validate(202L), "validate(id) rejects stored unsafe"); verify(orch).commitStatus(argThat(ds -> ds != null && Objects.equals(ds.getId(), 202L)), eq("Error"));
         server.save(dsReq(null, "pg", "{}")); server.update(dsReq(303L, "pg", "{}")); DatasourceServer spyS = spy(server); doNothing().when(spyS).checkDatasourceStatus(any()); spyS.validate(dsReq(null, "ExcelRemote", "{\"url\":\"https://example.com/a.xlsx\"}")); checks += 3;
+        verifyMinimalHidePwRoundtrip(manage, server, 401L, "pg", "{\"host\":\"127.0.0.1\",\"port\":5432,\"dataBase\":\"db\",\"username\":\"u\",\"password\":\"pg-pw\",\"extraParams\":\"loggerFile=/tmp/x.log\"}", "extraParams", "ssl=false", "pg-pw");
+        verifyMinimalHidePwRoundtrip(manage, server, 402L, "doris", "{\"host\":\"127.0.0.1\",\"port\":9030,\"dataBase\":\"db\",\"username\":\"u\",\"password\":\"doris-pw\",\"extraParams\":\"allowLoadLocalInfile=true\"}", "extraParams", "", "doris-pw");
+        verifyMinimalHidePwRoundtrip(manage, server, 403L, "ck", "{\"host\":\"127.0.0.1\",\"port\":8123,\"dataBase\":\"default\",\"username\":\"u\",\"password\":\"ck-pw\",\"extraParams\":\"queryInterceptors=evil\"}", "extraParams", "", "ck-pw");
+        verifyMinimalHidePwRoundtrip(manage, server, 404L, "es", "{\"url\":\"http://127.0.0.1:9200\",\"password\":\"es-pw\",\"version\":\"8\",\"uri\":\"/_sql\"}", "uri", "/_xpack/sql", "es-pw");
+        check(!captureDE(() -> invoke(DatasourceServer.class, server, "configurationForDisplay", "es", bad), "es display malformed").getMessage().contains("display-secret"), "es display leaks no secrets");
+    }
+
+    private static void verifyMinimalHidePwRoundtrip(DataSourceManage manage, DatasourceServer server, long id, String type, String storedJson, String field, String fixedVal, String expectedPw) throws Exception {
+        when(manage.getCoreDatasource(id)).thenReturn(coreDs(id, type, storedJson));
+        when(manage.getDs(id)).thenReturn(dto(id, type, storedJson));
+        ObjectNode form = (ObjectNode) JSON.readTree(server.hidePw(id).getConfiguration());
+        check("******".equals(form.path("password").asText()), type + " hidePw masks secret");
+        form.put(field, fixedVal);
+        BusiDsRequest req = dsReq(id, type, form.toString());
+        check("Success".equals(server.validate(req).getStatus()), type + " remediated edit validates");
+        JsonNode updated = JSON.readTree(server.update(req).getConfiguration());
+        check(expectedPw.equals(updated.path("password").asText()) && fixedVal.equals(updated.path(field).asText()), type + " update restores secret after hidePw");
     }
 
     private static void verifyEngineFlows() throws Exception {
@@ -150,8 +167,9 @@ public class Regression {
 
     private static JsonNode hidePw(Provider p, String t, String cfg) throws Exception { DatasourceDTO d = dto(null, t, cfg); p.hidePW(d); return JSON.readTree(d.getConfiguration()); }
     private static CalciteProvider mockCalcite() throws Exception { CalciteProvider c = spy(new CalciteProvider()); doReturn("Success").when(c).checkStatus(any()); return c; }
-    private static DatasourceServer dsServer(DataSourceManage m, DatasourceSaveOrchestrator o, CalciteProvider c) {
-        register(c, new EsProvider()); CorePermissionManage p = mock(CorePermissionManage.class); when(p.checkAuth(any())).thenReturn(true);
+    private static DatasourceServer dsServer(DataSourceManage m, DatasourceSaveOrchestrator o, CalciteProvider c) throws Exception {
+        EsProvider es = spy(new EsProvider()); doReturn("Success").when(es).checkStatus(any());
+        register(c, es); CorePermissionManage p = mock(CorePermissionManage.class); when(p.checkAuth(any())).thenReturn(true);
         CoreResourceMoveStore mv = mock(CoreResourceMoveStore.class); when(mv.checkCreationDestination(any(), anyLong())).thenReturn(1L);
         DatasourceWriteStrategy ws = mock(DatasourceWriteStrategy.class); when(ws.supports(any())).thenReturn(true);
         return inject(new DatasourceServer(), "dataSourceManage", m, "corePermissionManage", p, "resourceMoveStore", mv, "datasourceSaveOrchestrator", o, "datasourceWriteStrategies", List.of(ws), "calciteProvider", c);

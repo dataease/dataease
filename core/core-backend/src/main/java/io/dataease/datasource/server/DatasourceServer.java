@@ -57,6 +57,7 @@ import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
 import io.dataease.constant.AuthEnum;
 import io.dataease.constant.BusiResourceEnum;
 import io.dataease.system.manage.CorePermissionManage;
+import io.dataease.datasource.type.Es;
 import io.dataease.datasource.type.H2;
 import io.dataease.datasource.type.Mysql;
 import io.dataease.datasource.type.Oracle;
@@ -1709,43 +1710,36 @@ public class DatasourceServer implements DatasourceApi {
     @Resource
     private CorePermissionManage corePermissionManage;
 
-    /** Strict form serialization used while restoring credentials; never falls back to raw JSON. */
+    /** Strict form serialization shared across display and credential restoration; matches hidePW normalization. */
     private String configurationForEdit(String type, String configuration) {
-        Configuration editable = switch (type) {
-            case "mysql" -> JsonUtil.parseObject(configuration, Mysql.class);
-            case "h2" -> JsonUtil.parseObject(configuration, H2.class);
-            case "oracle" -> JsonUtil.parseObject(configuration, Oracle.class);
-            case "sqlServer" -> JsonUtil.parseObject(configuration, Sqlserver.class);
-            default -> null;
-        };
-        if (editable == null) {
-            boolean knownType = switch (type) {
-                case "mysql", "h2", "oracle", "sqlServer" -> true;
-                default -> false;
-            };
-            if (knownType) {
+        if (JdbcConfigurationSupport.beanClass(type) != null) {
+            DatasourceConfiguration editable = JdbcConfigurationSupport.parseTypedConfiguration(type, configuration);
+            if (editable == null) {
                 throw DEException.getException("Failed to parse datasource configuration");
             }
-            return configuration;
+            if (StringUtils.isBlank(editable.getUrlType())) {
+                editable.setUrlType("h2".equalsIgnoreCase(type) ? "jdbcUrl" : "hostName");
+            }
+            if (StringUtils.isBlank(editable.getSshType())) {
+                editable.setSshType("password");
+            }
+            return JdbcConfigurationSupport.serializeOrThrow(editable);
         }
-        if (StringUtils.isBlank(editable.getUrlType())) {
-            editable.setUrlType("h2".equals(type) ? "jdbcUrl" : "hostName");
+        if ("es".equalsIgnoreCase(type)) {
+            if (StringUtils.isBlank(configuration)) {
+                return configuration;
+            }
+            Es es = JsonUtil.parseObject(configuration, Es.class);
+            if (es == null) {
+                throw DEException.getException("Failed to parse datasource configuration");
+            }
+            return JdbcConfigurationSupport.serializeOrThrow(es);
         }
-        if (StringUtils.isBlank(editable.getSshType())) editable.setSshType("password");
-        return JdbcConfigurationSupport.serializeOrThrow(editable);
+        return configuration;
     }
 
-    /** Display-only best effort: preserve legacy configuration when formatting fails. */
     private String configurationForDisplay(String type, String configuration) {
-        if (JdbcConfigurationSupport.beanClass(type) != null
-                && JdbcConfigurationSupport.parseTypedConfiguration(type, configuration) == null) {
-            throw DEException.getException("Failed to parse datasource configuration");
-        }
-        try {
-            return configurationForEdit(type, configuration);
-        } catch (DEException expectedFormattingFailure) {
-            return configuration;
-        }
+        return configurationForEdit(type, configuration);
     }
 
     private Long credentialSourceId(BusiDsRequest request) {
