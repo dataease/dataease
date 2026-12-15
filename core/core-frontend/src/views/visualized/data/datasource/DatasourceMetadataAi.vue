@@ -16,6 +16,7 @@ import {
   type MetadataAiTask
 } from '@/api/datasourceMetadataAi'
 import { useI18n } from '@/hooks/web/useI18n'
+import { useMetadataAiResult } from './metadataAiResult'
 
 const props = defineProps<{
   datasourceId: string
@@ -83,7 +84,15 @@ const refreshKey = ref(0)
 let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 
+const result = useMetadataAiResult()
 const resultMessage = (data: MetadataAiTask) => {
+  if (data.metadata) {
+    const key = aiFailureKey(data.errorCode ?? null)
+    const error = key === 'test_failed' ? data.errorMessage : t('ai_service.' + key)
+    return [result.summary(data.metadata, data.status === 'SUCCESS'), error]
+      .filter(Boolean)
+      .join(' ')
+  }
   const counts =
     data.status === 'SUCCESS' && data.written === 0 && data.skipped === 0
       ? tr('aiNoResults')
@@ -336,6 +345,11 @@ const submit = async () => {
           running ? statusLabel(task.status) : tr('aiLatest') + ' · ' + statusLabel(task.status)
         }}</strong>
         <p v-if="!running">{{ resultMessage(task) }}</p>
+        <ul
+          v-if="task.metadata && (task.metadata.details.length || task.metadata.unprocessed.length)"
+        >
+          <li v-for="(line, index) in result.details(task.metadata)" :key="index">{{ line }}</li>
+        </ul>
         <template v-if="task.diagnosticId">
           <span>{{ tr('aiDiagnosticExecution') }} {{ task.diagnosticId }}</span>
           <el-button text @click="copyNumber(task.diagnosticId)">{{
@@ -435,8 +449,19 @@ const submit = async () => {
 
 .metadata-ai-result {
   flex-shrink: 0;
+  max-height: 40%;
   margin-bottom: 12px;
+  overflow-y: auto;
   overflow-wrap: anywhere;
+
+  ul {
+    margin: 6px 0;
+    padding-inline-start: 20px;
+  }
+
+  li {
+    margin: 4px 0;
+  }
 
   p {
     margin: 6px 0;

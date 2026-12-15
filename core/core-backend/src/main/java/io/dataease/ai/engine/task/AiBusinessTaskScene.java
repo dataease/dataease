@@ -2,6 +2,7 @@ package io.dataease.ai.engine.task;
 
 import io.dataease.ai.engine.conversation.AiConversationScene;
 import io.dataease.ai.support.AiErrors;
+import io.dataease.api.ds.DatasourceMetadataAiApi.MetadataResult;
 import org.springframework.ai.chat.prompt.Prompt;
 
 import java.util.List;
@@ -33,6 +34,7 @@ public interface AiBusinessTaskScene extends AiConversationScene {
     interface BatchProgress {
         int written();
         int skipped();
+        MetadataResult metadata();
     }
 
     interface Execution {

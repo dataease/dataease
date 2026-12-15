@@ -10,6 +10,7 @@ import {
 } from '@/api/aiAudit'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useAuditLabels } from './auditLabels'
+import { useMetadataAiResult } from '@/views/visualized/data/datasource/metadataAiResult'
 import AiAuditStepEvidence from './AiAuditStepEvidence.vue'
 
 const props = defineProps<{ executionId: string }>()
@@ -36,6 +37,8 @@ const evidenceId = useId()
 const summaryExpanded = ref(false)
 const failed = ref(false)
 const reason = computed(() => (summary.value ? executionReason(summary.value) : ''))
+const result = useMetadataAiResult()
+const metadata = computed(() => summary.value?.taskDiagnostics?.metadata)
 const failedItems = computed(() => summary.value?.taskDiagnostics?.failedItems ?? [])
 const alertReason = computed(() => {
   const row = summary.value
@@ -280,8 +283,20 @@ onBeforeUnmount(() => {
             </dd>
           </div>
         </dl>
+        <section v-if="metadata" class="ai-audit-failed-tables">
+          <h3>{{ result.summary(metadata, summary.status === 'COMPLETED') }}</h3>
+          <ul v-if="metadata.details.length || metadata.unprocessed.length">
+            <li v-for="(line, index) in result.details(metadata)" :key="index">{{ line }}</li>
+          </ul>
+        </section>
         <section v-if="reason && failedItems.length" class="ai-audit-failed-tables">
-          <h3>{{ t('ai_records.failed_table_count', { count: failedItems.length }) }}</h3>
+          <h3>
+            {{
+              metadata
+                ? tr('metadata_diagnostics')
+                : t('ai_records.failed_table_count', { count: failedItems.length })
+            }}
+          </h3>
           <ul>
             <li v-for="item in failedItems" :key="item.item">
               <strong>{{ item.item }}</strong> ·
@@ -453,7 +468,9 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 6px 16px;
+  max-height: 55vh;
   padding: 16px 24px;
+  overflow-y: auto;
   border-bottom: 1px solid var(--ed-border-color-lighter);
 }
 

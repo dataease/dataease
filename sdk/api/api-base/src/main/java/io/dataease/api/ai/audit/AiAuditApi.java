@@ -1,6 +1,7 @@
 package io.dataease.api.ai.audit;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import io.dataease.api.ds.DatasourceMetadataAiApi.MetadataResult;
 import org.springframework.web.bind.annotation.*;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
@@ -34,7 +35,18 @@ public interface AiAuditApi {
             @JsonInclude(JsonInclude.Include.NON_NULL) String fieldPath,
             @JsonInclude(JsonInclude.Include.NON_NULL) String expectedType,
             @JsonInclude(JsonInclude.Include.NON_NULL) String actualType,
-            @JsonInclude(JsonInclude.Include.NON_NULL) String reason) {
+            @JsonInclude(JsonInclude.Include.NON_NULL) String reason,
+            @JsonInclude(JsonInclude.Include.NON_NULL) MetadataResult metadata) {
+        public TaskDiagnostics(String stage, Integer httpStatus, String providerCode, List<FailedItem> failedItems,
+                               boolean partialResult, String responseType, String fieldPath, String expectedType,
+                               String actualType, String reason) {
+            this(stage, httpStatus, providerCode, failedItems, partialResult, responseType, fieldPath, expectedType,
+                    actualType, reason, null);
+        }
+        public TaskDiagnostics withMetadata(MetadataResult result) {
+            return new TaskDiagnostics(stage, httpStatus, providerCode, failedItems, partialResult, responseType,
+                    fieldPath, expectedType, actualType, reason, result);
+        }
         public TaskDiagnostics(String stage, Integer httpStatus, String providerCode, List<FailedItem> failedItems, boolean partialResult) {
             this(stage, httpStatus, providerCode, failedItems, partialResult, null, null, null, null, null);
         }

@@ -24,6 +24,11 @@ public interface DatasourceMetadataAiApi {
 
     enum Kind { RELATION, SEMANTIC }
     enum Status { QUEUED, RUNNING, SUCCESS, PARTIAL, FAILED, CANCELLED }
+    // Counts are tables for SEMANTIC and suggestions for RELATION. Written always counts committed records.
+    record MetadataResult(Kind kind, int written, int completed, int partial, int skipped, int changed, int failed,
+                          List<String> unprocessed, List<MetadataDetail> details) {}
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    record MetadataDetail(Integer index, String table, String relatedTable, String field, String reason) {}
     record Task(String id, Status status, int written, int skipped, int failed, String errorCode, String errorMessage,
-                String stackTrace, boolean owned, String diagnosticId, Long refreshAt) {}
+                String stackTrace, boolean owned, String diagnosticId, Long refreshAt, MetadataResult metadata) {}
 }
