@@ -313,7 +313,7 @@ const fieldLabel = (field: PhysicalField) =>
                 <el-tag :type="row.confirmed ? 'success' : 'warning'">
                   {{ tr(row.confirmed ? 'confirmed' : 'pending') }}
                 </el-tag>
-                <div v-if="!row.valid">
+                <div v-if="!row.valid" class="metadata-relation-status">
                   <el-tag type="danger">{{ tr('invalidRelation') }}</el-tag>
                   <div
                     v-for="missing in row.missingReferences"
@@ -544,5 +544,9 @@ const fieldLabel = (field: PhysicalField) =>
 .metadata-condition {
   width: 100%;
   margin-bottom: 8px;
+}
+
+.metadata-relation-status {
+  margin-top: 4px;
 }
 </style>
