@@ -2302,6 +2302,7 @@ export default {
     aiStatusSUCCESS: 'Task completed',
     aiStatusPARTIAL: 'Task partially completed',
     aiStatusFAILED: 'Task failed',
+    aiSemanticFailed: 'AI description task failed',
     aiRelationResult: 'Added {written} AI-generated relationships. Skipped {skipped}.',
     aiSemanticResult:
       'Added AI-generated content to {written} records. {skipped} tables required no writes and {failed} failed.',
