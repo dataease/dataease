@@ -2370,6 +2370,8 @@ export default {
     complete: 'Complete descriptions with AI',
     description: 'Business description',
     noDescription: 'No business description',
+    expandDescription: 'Show full text',
+    collapseDescription: 'Collapse',
     grain: 'Data grain',
     tableSemantics: 'Table descriptions',
     semanticDetails: 'Details',

@@ -3,7 +3,7 @@ import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import icon_delete_trash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
 import icon_refresh_outlined from '@/assets/svg/icon_refresh_outlined.svg'
 import icon_describe_outlined from '@/assets/svg/icon_describe_outlined.svg'
-import { computed, h, onMounted, ref, watch } from 'vue'
+import { computed, h, nextTick, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import FixedSizeList from 'element-plus-secondary/es/components/virtual-list/src/components/fixed-size-list.mjs'
 import { timestampFormatDate } from '@/views/visualized/data/dataset/form/util'
@@ -56,6 +56,16 @@ const activeTables = computed(() => semantics.value.tables.filter(table => table
 const currentTable = computed(() =>
   activeTables.value.find(table => table.tableName === selectedTable.value)
 )
+const descriptionRef = ref<HTMLElement>()
+const descriptionExpanded = ref(false)
+const descriptionOverflowing = ref(false)
+const syncDescriptionOverflow = () => {
+  descriptionExpanded.value = false
+  nextTick(() => {
+    const el = descriptionRef.value
+    descriptionOverflowing.value = !!el && el.scrollHeight > el.clientHeight + 1
+  })
+}
 const activeTableNames = computed(() => new Set(activeTables.value.map(table => table.tableName)))
 const membershipOptions = computed(() => {
   const options = new Map(tables.value.map(table => [table.tableName, table]))
@@ -322,6 +332,7 @@ const fieldColumns = computed(() => [
   ...(props.canManage ? [{ key: 'actions', title: tr('actions'), width: 180 }] : [])
 ])
 const fieldsVisible = ref(false)
+watch([currentTable, fieldsVisible], syncDescriptionOverflow)
 const currentPage = ref(1)
 const pageSize = ref(10)
 const tableSearch = ref('')
@@ -562,9 +573,24 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
             }}</span>
           </div>
           <div class="metadata-secondary metadata-section">{{ tr('description') }}</div>
-          <div class="metadata-label metadata-description">
+          <div
+            ref="descriptionRef"
+            class="metadata-label metadata-description"
+            :class="{ 'metadata-description-collapsed': !descriptionExpanded }"
+          >
             {{ currentTable.description || tr('noDescription') }}
           </div>
+          <el-button
+            v-if="descriptionOverflowing"
+            class="metadata-description-toggle"
+            link
+            type="primary"
+            :aria-expanded="descriptionExpanded"
+            @click="descriptionExpanded = !descriptionExpanded"
+            >{{
+              descriptionExpanded ? tr('collapseDescription') : tr('expandDescription')
+            }}</el-button
+          >
           <div class="metadata-secondary metadata-section">
             <el-tag
               :type="
@@ -1043,8 +1069,23 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
 
 .metadata-overview {
   flex-shrink: 0;
-  max-height: 65%;
+  max-height: 40%;
   overflow: auto;
+
+  > .metadata-description {
+    line-height: 22px;
+  }
+}
+
+.metadata-description-collapsed {
+  max-height: 66px;
+  overflow: hidden;
+}
+
+.metadata-description-toggle {
+  height: 22px;
+  padding: 0;
+  margin-top: 4px;
 }
 
 .metadata-field-header {
