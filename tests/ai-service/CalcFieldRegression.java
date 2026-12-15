@@ -590,9 +590,27 @@ final class CalcFieldRegression {
                 mode.set(scenario);
                 var draft = (com.fasterxml.jackson.databind.node.ObjectNode) JSON.readTree(opening());
                 if (scenario.equals("calc-large-expression")) draft.put("sql", "字".repeat(11000));
-                var reply = mvc.perform(post("/ai/conversations").header(ErrorResponses.CONTRACT, "2")
-                        .contentType(MediaType.APPLICATION_JSON).content(JSON.writeValueAsBytes(draft))).andReturn().getResponse();
+                draft.put("openKey", "limit-" + scenario);
+                var open = post("/ai/conversations").header(ErrorResponses.CONTRACT, "2").contentType(MediaType.APPLICATION_JSON);
+                var miss = mvc.perform(open.content(JSON.writeValueAsBytes(draft.deepCopy().put("lookupOnly", true)))).andReturn().getResponse();
+                if (miss.getStatus() != 409 || JSON.readTree(miss.getContentAsByteArray()).at("/data/admission").isTextual())
+                    throw new AssertionError("An early opening lookup cannot refuse or create a session");
+                var reply = mvc.perform(open.content(JSON.writeValueAsBytes(draft))).andReturn().getResponse();
                 var error = JSON.readTree(reply.getContentAsByteArray());
+                String id = error.at("/data/diagnosticId").asText();
+                if (!id.equals(error.path("requestId").asText()) || !"REJECTED".equals(error.at("/data/admission").asText()))
+                    throw new AssertionError("Expected the retained refusal number for a calculation draft");
+                for (boolean lookup : List.of(false, true)) {
+                    var replay = mvc.perform(open.content(JSON.writeValueAsBytes(draft.put("lookupOnly", lookup)))).andReturn().getResponse();
+                    if (!id.equals(JSON.readTree(replay.getContentAsByteArray()).at("/data/diagnosticId").asText()))
+                        throw new AssertionError("The same opening must retain exactly one refusal");
+                }
+                var result = JSON.readTree(mvc.perform(get("/ai/audit/lookup").param("number", id)).andReturn().getResponse().getContentAsByteArray());
+                if (result.size() != 1 || !"REJECTED".equals(result.at("/0/status").asText())
+                        || !"OPEN".equals(result.at("/0/taskDiagnostics/stage").asText())
+                        || !"dataset-calc-field".equals(result.at("/0/feature").asText())
+                        || result.toString().contains("private-context-value") || result.toString().contains("AI_PROBE"))
+                    throw new AssertionError("Expected a single safe calculation opening refusal");
                 if (reply.getStatus() != 500 || !"i18n_ai_input_limit".equals(error.path("messageKey").asText())
                         || requests.size() != before || reply.getHeader("X-DE-AI-Audit-Request") != null)
                     throw new AssertionError("Opening must explicitly reject oversized input before dispatch: " + scenario

@@ -8,6 +8,7 @@ import {
 } from './aiConversation'
 import { subscribeConversationSocket } from '@/websocket/conversation'
 import { isRequestError } from '@/config/axios/error'
+import { rejectedAdmission } from './aiService'
 
 // A proxy 404 or a different node cannot confirm what happened to the original editor.
 export function editorSessionFailure(error: unknown) {
@@ -66,6 +67,7 @@ export async function submitEditorExecution<T>(
       return current() ? run : undefined
     } catch (error) {
       if (!current()) return
+      if (rejectedAdmission(error)) throw error
       if (disabled?.(error)) {
         // Only a refusal of the original submission proves that nothing was accepted.
         if (!checking) return

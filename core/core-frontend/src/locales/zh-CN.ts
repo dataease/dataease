@@ -19,6 +19,8 @@ export default {
   },
   ai_conversation: {
     model_request_limit: '本轮已向模型请求 {used} 次，达到上限 {limit} 次，无法继续请求。',
+    diagnostic_request: '排查编号（请求）：{id}',
+    copy_number: '复制排查编号',
     diagnostic_execution: '执行编号（用于查询 AI 执行审计）：{id}',
     retry_submission: '重试提交：{reason}',
     diagnostic_details: '诊断详情',
@@ -425,6 +427,12 @@ export default {
     stage_AUTHORIZATION: '权限复查',
     stage_TOOL_RESULT: '工具结果处理',
     stage_TOOL_VALIDATION: '工具调用校验',
+    status_REJECTED: '请求未受理',
+    stage_OPEN: '创建会话',
+    stage_START: '提交问题',
+    stage_RETRY: '提交重答',
+    request_id: '请求编号',
+    no_execution: '未调用模型',
     stage_QUEUE: '排队',
     stage_PREPARE: '准备任务',
     stage_MODEL: '模型调用',
@@ -492,6 +500,16 @@ export default {
   ai_service: {
     failure_provider_request_timeout: '模型服务报告请求超时，请稍后重试。',
     failure_provider_gateway_timeout: '模型网关等待服务响应超时，请稍后重试。',
+    failure_calc_sql_manual:
+      '请重新取得自定义 SQL 节点的输出字段或先保存节点，再使用计算字段助手。',
+    failure_calc_dialect_manual:
+      '当前执行方言暂不支持计算字段自动校验。请在计算字段编辑器中手动校验。',
+    failure_calc_canvas_manual:
+      '自动校验需要一棵由物理表或自定义 SQL 节点组成的数据集关联树。请检查数据源和画布，或在计算字段编辑器中手动校验。',
+    failure_calc_fields_invalid: '数据集字段列表缺失或无效。请在数据集编辑器中检查所选字段后重试。',
+    failure_calc_field_limit: '计算字段助手最多支持 256 个字段。请减少所选字段，或手动校验公式。',
+    failure_calc_join_invalid: '助手无法核实表关联。请检查关联方式和两侧的关联字段后重试。',
+    failure_calc_date_format_invalid: '助手不支持当前字段的日期格式，请检查日期格式后重试。',
     failure_interactive_queue_full: '助手繁忙，本次请求未开始，请稍后重新提交。',
     failure_interactive_queue_timeout: '助手繁忙，排队超时。本次请求未开始，请稍后重新提交。',
     failure_execution_timeout: '本次执行已达到时间上限，已停止。可缩小问题范围后重试。',

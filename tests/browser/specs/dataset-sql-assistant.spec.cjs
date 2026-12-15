@@ -206,6 +206,7 @@ async function backend(page, options = {}) {
       if (state.failed)
         return reply({
           ...run,
+          diagnosticId: run.executionId,
           status: "FAILED",
           recovery: {
             stepKind: state.failedKind ?? "MODEL",

@@ -26,7 +26,7 @@ import {
   temporaryReadConflict,
   uncertainResponse
 } from '@/api/aiConversationDelivery'
-import { aiFailureKey } from '@/api/aiService'
+import { aiFailureKey, rejectedAdmission } from '@/api/aiService'
 import { getDatasetCreationFolders } from '@/api/dataset'
 import {
   cancelConversationOpening,
@@ -472,6 +472,20 @@ const publicFailureReason = (error: unknown, fallback: string) => {
     return body.msg
   return key === 'test_failed' ? fallback : conversationFailureReason(code)
 }
+const showRefusal = (error: unknown, receipt: { diagnosticId?: string }, retry = false) => {
+  const key = isRequestError(error) && 'messageKey' in error ? error.messageKey : undefined
+  const disabled = submissionDisabled(error)
+  if (!disabled && accessLost(error)) pauseConversation()
+  let reason = publicFailureReason(error, tr('unknown_failure'))
+  if (key === 'i18n_ai_forbidden') reason = tr('operation_forbidden')
+  if (key === 'i18n_ai_session_capacity') reason = tr('session_capacity')
+  if (key === 'i18n_ai_input_limit') reason = tr('input_limit')
+  boundaryIssue.value = {
+    step: retry ? 'retry_submission_step' : 'submission_step',
+    reason: disabled ? unavailableNotice.value : reason,
+    requestId: receipt.diagnosticId
+  }
+}
 const fail = (error: unknown, turn?: Turn) => {
   if (editorSessionFailure(error) === 'ended') return endSession('session_ended')
   const messageKey = isRequestError(error) && 'messageKey' in error ? error.messageKey : undefined
@@ -857,6 +871,7 @@ const checkPageScope = (turn: Turn, page: AiConversationEvents) => {
 const applyPage = (turn: Turn, page: AiConversationEvents) => {
   if (turn.status !== 'FAILED' && turn.issue?.step === 'progress_step') turn.issue = undefined
   turn.attemptId = page.attemptId ?? turn.attemptId
+  const diagnosticId = page.diagnosticId === turn.executionId ? page.diagnosticId : undefined
   turn.retryEligible = page.retryEligible
   turn.recovery = page.recovery ?? turn.recovery
   for (const event of page.events) {
@@ -875,7 +890,7 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
             !!page.suggestions?.length ||
             turn.process.entries.some(item => item.kind === 'text' && !!item.text.trim())
         ),
-        executionId: turn.executionId
+        executionId: diagnosticId
       }
     }
   }
@@ -895,7 +910,7 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
     if (formula && failedFormula(turn.result)) {
       turn.issue = {
         step: 'validation_step',
-        executionId: turn.executionId,
+        executionId: diagnosticId,
         reason:
           formula.reason === 'unsupported_formula_function'
             ? formula.function
@@ -910,14 +925,14 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
     turn.issue = {
       step: 'stopped_step',
       reason: tr('incomplete'),
-      executionId: turn.executionId
+      executionId: diagnosticId
     }
   }
   if (page.status === 'FAILED') {
     turn.issue ??= {
       step: 'execution_step',
       reason: tr('unknown_failure'),
-      executionId: turn.executionId
+      executionId: diagnosticId
     }
     void refresh()
   }
@@ -1164,16 +1179,19 @@ const send = async (choice?: number) => {
     try {
       for (;;) {
         try {
-          session = await openConversation(opening, read.signal)
+          session = await openConversation(
+            checkingOpening ? { ...opening, lookupOnly: true } : opening,
+            read.signal
+          )
           break
         } catch (error) {
-          if (!active()) throw error
+          if (!active() || rejectedAdmission(error)) throw error
           // A disabled lookup can overtake the question open. Keep checking that key.
           const disabled = checkingOpening && submissionDisabled(error)
           if (
             !disabled &&
             !uncertainResponse(error) &&
-            !(checkingOpening && temporaryReadConflict(error))
+            !(checkingOpening && (temporaryReadConflict(error) || lostBinding(error)))
           )
             throw error
           checkingOpening = true
@@ -1184,6 +1202,10 @@ const send = async (choice?: number) => {
       }
     } catch (error) {
       if (!active()) return
+      if (rejectedAdmission(error)) {
+        pendingOpening = undefined
+        throw error
+      }
       if (!(checkingOpening && accessLost(error))) pendingOpening = undefined
       if (submissionDisabled(error)) return unsent()
       if (
@@ -1265,6 +1287,13 @@ const send = async (choice?: number) => {
     } else await poll(turn, read, recovered || !conversationActive(run.status))
   } catch (error) {
     if (!current()) return
+    const refusal = !turn.executionId && rejectedAdmission(error)
+    if (refusal) {
+      awaitingReceipt = undefined
+      unsent()
+      if (!latestSession) releaseConnection()
+      return showRefusal(error, refusal)
+    }
     if (openingInterrupted.value || (submissionUnknown.value && editorSessionFailure(error)))
       return fail(error)
     awaitingReceipt = undefined
@@ -1306,6 +1335,7 @@ const retryAnswer = async (source: Turn) => {
   const key = uuid.v4()
   let next: Turn | undefined
   try {
+    boundaryIssue.value = undefined
     pendingRetry.value = source
     awaitingReceipt = source
     if (source.issue) source.issue.retryMessage = undefined
@@ -1363,6 +1393,11 @@ const retryAnswer = async (source: Turn) => {
   } catch (error) {
     if (!current()) return
     if (next) return fail(error, next)
+    const refusal = rejectedAdmission(error)
+    if (refusal) {
+      awaitingReceipt = undefined
+      return showRefusal(error, refusal, true)
+    }
     if (submissionUnknown.value && editorSessionFailure(error)) return fail(error)
     awaitingReceipt = undefined
     if (source.issue) {
@@ -1797,7 +1832,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
         <p v-if="failure" role="alert">{{ failure }}</p>
       </template>
       <template #reference="{ locateQuestion }">
-        <p v-if="!available" role="status">{{ unavailableNotice }}</p>
+        <p v-if="!available && !boundaryIssue" role="status">{{ unavailableNotice }}</p>
         <p v-if="submissionUnknown" role="status">{{ tr('submission_unknown') }}</p>
         <p v-else-if="openingInterrupted || (disconnected && !turns.length)" role="alert">
           {{

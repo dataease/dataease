@@ -48,7 +48,7 @@ function page(
   })
   const api = {
     ...load('api/aiConversation', { '@/config/axios': request }),
-    ...load('api/aiService', { '@/config/axios': request }),
+    ...load('api/aiService', { '@/config/axios': request, '@/config/axios/error': errors }),
     ...load('api/aiTask', { '@/config/axios': request })
   }
   const sockets = []
@@ -142,6 +142,7 @@ function page(
     'api/aiConversationDelivery',
     {
       './aiConversation': api,
+      './aiService': api,
       '@/websocket/conversation': conversation,
       '@/config/axios/error': errors
     },
@@ -698,6 +699,35 @@ test('a lookup that overtakes admission survives a temporary permission conflict
   )
 })
 
+test('a lookup that confirms the original refusal ends recovery even when the service is disabled', async () => {
+  const { submit } = page('https://example.invalid/')
+  const refusal = new errors.DataEaseError({
+    status: 403,
+    data: {
+      messageKey: 'i18n_ai_disabled',
+      data: { admission: 'REJECTED', diagnosticId: 'f'.repeat(32) }
+    },
+    headers: {}
+  })
+  let attempts = 0
+  await assert.rejects(
+    submit(
+      { subscription: 'first' },
+      async key => {
+        attempts++
+        if (key) throw new errors.DataEaseError({ status: 502, headers: {} })
+        if (attempts === 2) throw refusal
+        assert.fail('A retained refusal cannot be retried')
+      },
+      () => true,
+      () => undefined,
+      error => error === refusal
+    ),
+    error => error === refusal
+  )
+  assert.equal(attempts, 2)
+})
+
 test('a disabled response to a lookup does not prove that the original was refused', async () => {
   const { submit } = page('https://example.invalid/')
   const disabled = new errors.DataEaseError({
@@ -1218,7 +1248,7 @@ test('synchronous answers and admin probes allow the server to report its own de
 })
 
 function failureLabels(locale) {
-  const service = load('api/aiService', { '@/config/axios': {} })
+  const service = load('api/aiService', { '@/config/axios': {}, '@/config/axios/error': errors })
   const messages = load('locales/' + locale).default
   const dependencies = {
     '@/api/aiService': service,
@@ -1232,6 +1262,56 @@ function failureLabels(locale) {
   const { useAuditLabels } = load('views/system/ai-records/auditLabels', dependencies)
   return { service, messages, ...editor, ...useAuditLabels() }
 }
+
+test('diagnostic numbers require explicit retained evidence, even on legacy errors', () => {
+  const { service, messages } = failureLabels('zh-CN')
+  const id = 'a'.repeat(32)
+  const refusal = data =>
+    service.rejectedAdmission(
+      new errors.DataEaseError({
+        status: 403,
+        data: { requestId: id, messageKey: 'i18n_ai_forbidden', data },
+        headers: { 'x-de-ai-audit-request': '1', 'x-de-request-id': id }
+      })
+    )
+  assert.equal(refusal(), undefined)
+  assert.equal(refusal({ diagnosticId: id }), undefined)
+  assert.equal(refusal({ admission: 'REJECTED', diagnosticId: 'invalid' }).diagnosticId, undefined)
+  assert.equal(refusal({ admission: 'REJECTED', diagnosticId: id }).diagnosticId, id)
+  assert.equal(messages.ai_conversation.copy_number, '复制排查编号')
+})
+
+test('refusal summaries name the entry, stage, reason and status in each supported locale', () => {
+  for (const [locale, title] of [
+    ['zh-CN', '请求未受理'],
+    ['tw', '請求未受理'],
+    ['en', 'Request not accepted']
+  ]) {
+    const { messages, statusLabel, stageLabel, executionReason, featureLabel } =
+      failureLabels(locale)
+    assert.equal(statusLabel('REJECTED'), title)
+    const draft = {
+      status: 'REJECTED',
+      feature: 'dataset-calc-field',
+      failureCode: 'calc_join_invalid',
+      taskDiagnostics: { stage: 'OPEN' }
+    }
+    assert.match(executionReason(draft), /关联|關聯|join/i)
+    const stages = ['OPEN', 'START', 'RETRY'].map(stageLabel)
+    assert.equal(new Set(stages).size, 3)
+    assert.ok(stages.every(Boolean))
+    for (const feature of ['dataset-sql', 'dataset-calc-field']) {
+      const row = {
+        feature,
+        status: 'REJECTED',
+        failureCode: 'forbidden',
+        taskDiagnostics: { stage: 'START' }
+      }
+      assert.notEqual(featureLabel(row), feature)
+      assert.equal(executionReason(row), messages.ai_conversation.operation_forbidden)
+    }
+  }
+})
 
 test('queue and execution failures have distinct public reasons in each supported locale', () => {
   for (const locale of ['zh-CN', 'tw', 'en']) {

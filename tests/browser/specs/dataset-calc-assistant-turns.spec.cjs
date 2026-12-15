@@ -178,6 +178,7 @@ test("a timed-out model answer retains its original formula and retries under th
   const retryRequests = [];
   await page.route("**/executions/e1/events?*", route => route.fulfill({ json: {
     sessionId: "s1", executionId: "e1", contextVersion: "v1", attemptId: "a1",
+    diagnosticId: "e1",
     retryEligible: true, status: "FAILED", cursor: 1,
     recovery: { stepKind: "MODEL", technicalRetries: 1, corrections: 0 },
     events: [{ sequence: 1, type: "FAILED", error: "timeout" }]
@@ -240,6 +241,7 @@ for (const [stepKind, heading, reason] of [
     await page.route("**/executions/e1/events?*", (route) => route.fulfill({
       json: {
         sessionId: "s1", executionId: "e1", contextVersion: "v1", attemptId: "a1",
+        diagnosticId: "e1",
         retryEligible: true, status: "FAILED", cursor: events.length,
         recovery: { stepKind, technicalRetries: 0, corrections: 0 }, events,
       },
@@ -1181,6 +1183,7 @@ for (const [status, error, label, reason] of [
     };
     const ended = {
       ...scope,
+      diagnosticId: scope.executionId,
       status,
       cursor: 3,
       events: [
@@ -1699,6 +1702,7 @@ test("a definite retry rejection shows its public reason and preserves the faile
         sessionId: "s1",
         contextVersion: "v1",
         executionId: "e1",
+        diagnosticId: "e1",
         attemptId: "a1",
         status: "FAILED",
         cursor: 2,

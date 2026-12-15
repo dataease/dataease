@@ -224,7 +224,7 @@ final class DatasetSqlDeliveryRegression {
             try {
                 resourceAllowed.set(false);
                 var deniedStart = submitForAudit(mvc, sessionPath, refusedSession);
-                assertUnauditedForbidden(mvc, deniedStart, "i18n_ai_forbidden");
+                assertRefused(mvc, deniedStart, "forbidden", "START");
                 if (requests.size() != before) throw new AssertionError("A refused SQL submission reached the model");
             } finally {
                 resourceAllowed.set(true);
@@ -253,6 +253,21 @@ final class DatasetSqlDeliveryRegression {
                     "retryKey", "startup-retry", "expectedAttemptId", first.path("attemptId").asText()));
             if (original.equals(retry.path("executionId").asText()) || requests.size() != before)
                 throw new AssertionError("Retry must have its own execution ID and neither attempt should reach the model");
+            var originalAudit = lookup(mvc, original);
+            var stale = post(executions + "/" + original + "/retry").header(ErrorResponses.CONTRACT, "2")
+                    .contentType(MediaType.APPLICATION_JSON).content(JSON.writeValueAsBytes(Map.of(
+                            "retryKey", "stale-retry", "expectedAttemptId", first.path("attemptId").asText())));
+            var miss = lookupMvc.perform(stale).andReturn().getResponse();
+            if (!lookup(mvc, miss.getHeader(ErrorResponses.REQUEST_ID)).isEmpty())
+                throw new AssertionError("An unbound retry lookup cannot create a refusal");
+            var rejected = mvc.perform(stale).andReturn().getResponse();
+            String number = assertRefused(mvc, rejected, "conflict", "RETRY");
+            for (MockMvc client : List.of(lookupMvc, mvc)) {
+                if (!number.equals(assertRefused(mvc, client.perform(stale).andReturn().getResponse(), "conflict", "RETRY")))
+                    throw new AssertionError("Retry lookups must find only the original refusal");
+            }
+            if (!lookup(mvc, original).equals(originalAudit) || requests.size() != before)
+                throw new AssertionError("A rejected manual retry changed the original request");
         } finally {
             mvc.perform(delete(path));
         }
@@ -271,7 +286,7 @@ final class DatasetSqlDeliveryRegression {
         String execution = acceptedExecution(accepted);
         var events = terminal(mvc, executions + "/" + execution);
         if (!"FAILED".equals(events.path("status").asText()) || !events.path("retryEligible").asBoolean()
-                || !"input_limit".equals(events.at("/events/0/error").asText()))
+                || !execution.equals(events.path("diagnosticId").asText()) || !"input_limit".equals(events.at("/events/0/error").asText()))
             throw new AssertionError("Expected a readable input limit failure before model dispatch");
         var replay = lookupMvc.perform(request).andReturn().getResponse();
         var audit = lookup(mvc, execution);
@@ -350,6 +365,24 @@ final class DatasetSqlDeliveryRegression {
         if (response.getStatus() != 200 || execution.isBlank() || requestId == null || !requestId.matches("[0-9a-f]{32}"))
             throw new AssertionError("Expected an accepted SQL execution and its HTTP request identifier");
         return execution;
+    }
+
+    private static String assertRefused(MockMvc mvc, MockHttpServletResponse reply, String code, String stage) throws Exception {
+        var error = JSON.readTree(reply.getContentAsByteArray());
+        String id = error.at("/data/diagnosticId").asText();
+        if (reply.getStatus() < 400 || !("i18n_ai_" + code).equals(error.path("messageKey").asText())
+                || !id.matches("[0-9a-f]{32}"))
+            throw new AssertionError("Expected a confirmed refusal and a retained request number: " + error);
+        var result = lookup(mvc, id);
+        var summary = result.path(0);
+        if (result.size() != 1 || !"REJECTED".equals(summary.path("status").asText())
+                || !"dataset-sql".equals(summary.path("feature").asText()) || !code.equals(summary.path("failureCode").asText())
+                || !stage.equals(summary.at("/taskDiagnostics/stage").asText()) || !summary.hasNonNull("actorId")
+                || summary.hasNonNull("resourceReference") || summary.hasNonNull("attemptId") || summary.hasNonNull("taskId")
+                || summary.path("startedAt").asLong() <= 0 || summary.path("lastSequence").asInt(-1) != 0
+                || summary.at("/tokenUsage/modelRequests").asInt(-1) != 0 || summary.path("modelCount").asInt(-1) != 0)
+            throw new AssertionError("Expected only a safe request summary without execution or usage: " + result);
+        return id;
     }
 
     private static void assertUnauditedForbidden(MockMvc mvc, MockHttpServletResponse reply, String messageKey) throws Exception {

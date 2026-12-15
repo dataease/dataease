@@ -59,6 +59,7 @@ const diagnosticFields = (code?: string | null, details?: AiAuditFailureDetails 
 const overviewMetrics = computed(() => {
   const row = summary.value
   if (!row) return []
+  if (row.status === 'REJECTED') return [{ key: 'status', value: tr('no_execution') }]
   return [
     { key: 'model', value: modelLabel(row) },
     { key: 'duration', value: row.durationMillis != null ? formatDuration(row) : null },
@@ -76,7 +77,9 @@ const overviewContext = computed(() => {
       key: 'actor',
       value: [
         row.actorName ?? row.actorAccount ?? row.actorId,
-        row.organizationName ?? row.organizationId
+        row.organizationName ??
+          row.organizationId ??
+          (row.status === 'REJECTED' ? tr('global_workspace') : '')
       ]
         .filter(Boolean)
         .join(' · ')
@@ -180,7 +183,7 @@ const load = async () => {
     const result = await getAiAuditSummary(props.executionId, current.signal)
     if (!current.signal.aborted) {
       summary.value = result
-      void loadSteps()
+      if (result.status !== 'REJECTED') void loadSteps()
     }
   } catch {
     if (!current.signal.aborted) failed.value = true
@@ -241,6 +244,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <el-button
+          v-if="summary.status !== 'REJECTED'"
           link
           type="primary"
           :aria-controls="summaryId"
@@ -270,7 +274,7 @@ onBeforeUnmount(() => {
             <dd>{{ field.value }}</dd>
           </div>
           <div>
-            <dt>{{ tr('execution_id') }}</dt>
+            <dt>{{ tr(summary.status === 'REJECTED' ? 'request_id' : 'execution_id') }}</dt>
             <dd>
               <code>{{ summary.executionId }}</code>
             </dd>
@@ -301,7 +305,11 @@ onBeforeUnmount(() => {
         </dl>
       </section>
 
-      <section class="ai-audit-steps" :aria-label="tr('steps')">
+      <section
+        v-if="summary.status !== 'REJECTED'"
+        class="ai-audit-steps"
+        :aria-label="tr('steps')"
+      >
         <div v-if="summary.gapCount || steps?.missingEntries" class="ai-audit-step-alerts">
           <el-alert
             v-if="summary.gapCount"

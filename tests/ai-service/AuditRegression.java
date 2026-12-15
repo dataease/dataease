@@ -161,6 +161,13 @@ public final class AuditRegression {
                 }
             };
             var beans = new StaticListableBeanFactory(); beans.addBean("scene", scene);
+            beans.addBean("editor", new AiConversationScene() {
+                public String code() { return "dataset-sql"; }
+                public boolean editorConversation() { return true; }
+                public List<Resource> resources() { return scene.resources(); }
+                public Context resolve(String id, String sql) { return scene.resolve(id, sql); }
+                public void authorize(Context context) { throw AiErrors.modelConflict("model_disabled"); }
+            });
             beans.addBean("nativeAudit", new AiFeature() {
                 public String code() { return "native-audit"; }
                 public void authorize(io.dataease.api.ai.runtime.AiExecutionContext context) { }
@@ -210,12 +217,20 @@ public final class AuditRegression {
                     });
             var authorization = new StaticListableBeanFactory(); authorization.addBean("auth", auth);
             var auditAccess = new SyntheticAccess(authorization.getBeanProvider(io.dataease.api.permissions.auth.api.InteractiveAuthApi.class), null) {
-                public Identity capture() { return access.capture(); }
+                public Identity capture() {
+                    var current = access.capture();
+                    return switch (mode.get()) {
+                        case "community-admin", "community-user" -> new Identity("community-admin".equals(mode.get()) ? 1L : 2L,
+                                null, null, new AiDeploymentMode.State(AiDeploymentMode.Mode.COMMUNITY, "test-community"));
+                        default -> current;
+                    };
+                }
                 public void verify(Identity identity, boolean configurationAccess) { access.verify(identity, configurationAccess); }
                 public AiDeploymentMode.State mode() { return access.mode(); }
             };
             var auditManager = new org.springframework.orm.jpa.JpaTransactionManager(factory) {
                 @Override protected void doBegin(Object transaction, org.springframework.transaction.TransactionDefinition definition) {
+                    if ("audit-offline".equals(mode.get())) throw new IllegalStateException("Synthetic audit outage");
                     if (holdAuditWrite.compareAndSet(true, false)) {
                         writing.countDown(); waitFor(allowWrite);
                     }
@@ -265,7 +280,7 @@ public final class AuditRegression {
                         throw new AssertionError("Explicit refusal must be recognizable without a receipt lookup: " + code + " " + error);
                 }
             }
-            mode.set("normal");
+            verifyRefusal(mvc, json, jdbc, mode, decision, restriction);
             verifyLegacyDiagnostics(mvc, json, jdbc, restriction);
             mode.set("text-only");
             verifyStreamDiagnostics(mvc, json, replies);
@@ -1168,6 +1183,59 @@ public final class AuditRegression {
     private static void requireIssuedId(String id, String supplied) {
         if (id == null || !id.matches("[0-9a-f]{32}") || id.equals(supplied))
             throw new AssertionError("AI HTTP requests use a new server-issued ID");
+    }
+
+    private static void verifyRefusal(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json, JdbcTemplate jdbc,
+            java.util.concurrent.atomic.AtomicReference<String> mode, java.util.concurrent.atomic.AtomicReference<Boolean> decision,
+            java.util.concurrent.atomic.AtomicReference<Set<Long>> restriction) throws Exception {
+        mode.set("audit-offline");
+        var draft = Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "refusal", "sql", "sensitive-input");
+        var offline = mvc.perform(post("/ai/conversations").header("X-DE-Error-Contract", "2")
+                .contentType("application/json").content(json.writeValueAsBytes(draft))).andReturn().getResponse();
+        var rejection = json.readTree(offline.getContentAsByteArray());
+        if (offline.getStatus() != 409 || !"i18n_ai_model_disabled".equals(rejection.path("messageKey").asText())
+                || !"REJECTED".equals(rejection.at("/data/admission").asText()) || rejection.path("data").has("diagnosticId"))
+            throw new AssertionError("Audit outage must preserve the specific refusal without a diagnostic number: " + rejection);
+        mode.set("normal");
+        assertDiagnosticMatch(mvc, json, rejection.path("requestId").asText(), null);
+        var response = mvc.perform(post("/ai/conversations").header("X-DE-Error-Contract", "2")
+                .contentType("application/json").content(json.writeValueAsBytes(draft))).andReturn().getResponse();
+        String number = json.readTree(response.getContentAsByteArray()).at("/data/diagnosticId").asText();
+        assertDiagnosticMatch(mvc, json, number, number);
+        var refusedList = json.readTree(mvc.perform(get("/ai/audit").param("status", "REJECTED")).andReturn().getResponse().getContentAsByteArray());
+        var record = refusedList.at("/items/0");
+        if (refusedList.path("total").asInt() != 1 || !number.equals(record.path("executionId").asText())
+                || !"model_disabled".equals(record.path("failureCode").asText()) || refusedList.toString().contains("sensitive-input")
+                || record.path("retentionExpiresAt").asLong() - record.path("startedAt").asLong() != java.util.concurrent.TimeUnit.DAYS.toMillis(45))
+            throw new AssertionError("Expected the retained safe reason and configured expiry: " + refusedList);
+        decision.set(false);
+        assertDiagnosticMatch(mvc, json, number, null);
+        denied(mvc, "/ai/audit/" + number + "/summary");
+        denied(mvc, "/ai/audit/" + number + "/entries");
+        decision.set(true);
+        mode.set("community-user");
+        assertDiagnosticMatch(mvc, json, number, null);
+        denied(mvc, "/ai/audit/" + number + "/summary");
+        mode.set("community-admin");
+        assertDiagnosticMatch(mvc, json, number, number);
+        // Move the fixture to an organization that neither community nor an unrelated workspace can see.
+        jdbc.update("update core_ai_audit_execution set organization_id=29 where id=?", number);
+        assertDiagnosticMatch(mvc, json, number, null);
+        mode.set("normal");
+        restriction.set(Set.of(31L));
+        assertDiagnosticMatch(mvc, json, number, null);
+        denied(mvc, "/ai/audit/" + number + "/summary");
+        if (!json.readTree(mvc.perform(get("/ai/audit").param("status", "REJECTED")).andReturn().getResponse().getContentAsByteArray()).path("items").isEmpty())
+            throw new AssertionError("Other workspaces cannot see a refusal in the list");
+        restriction.set(Set.of(29L));
+        assertDiagnosticMatch(mvc, json, number, number);
+        restriction.set(null);
+        jdbc.update("update core_ai_audit_execution set retention_expires_at=1 where id=?", number);
+        assertDiagnosticMatch(mvc, json, number, null);
+        denied(mvc, "/ai/audit/" + number + "/summary");
+        if (!json.readTree(mvc.perform(get("/ai/audit").param("status", "REJECTED")).andReturn().getResponse().getContentAsByteArray()).path("items").isEmpty())
+            throw new AssertionError("Expired refusals must disappear from the list");
+        System.out.println("PASS refusal audit respects outage, administrator authorization and expiry without recording SQL");
     }
 
     private static void assertDiagnosticMatch(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
