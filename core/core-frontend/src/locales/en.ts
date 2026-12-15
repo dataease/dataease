@@ -4895,6 +4895,7 @@ export default {
     event_binding_tips:
       'Event bindings will take effect after exiting edit mode. When rich text have event binding enabled, their internal click events will be disabled.',
     input_url_tips: 'Please enter the redirect URL',
+    invalid_jump_url: 'Enter an HTTP(S) URL or a relative path',
     edit_title: 'Edit Title',
     custom_sort: 'Custom Sort',
     show_date: 'Show Date',
