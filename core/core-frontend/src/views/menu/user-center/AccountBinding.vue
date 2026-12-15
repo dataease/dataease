@@ -135,9 +135,13 @@ const directoryAccount = ref('')
 const directoryPassword = ref('')
 const pending = ref<PendingBinding | null>(null)
 const identity = ref<{ origin: number; account: string; conflict: boolean } | null>(null)
-const qr = computed(
-  () => ({ 6: WecomQr, 5: DingtalkQr, 4: LarkQr, 7: LarksuiteQr }[selected.value.origin])
-)
+const qrComponents = { 4: LarkQr, 5: DingtalkQr, 6: WecomQr, 7: LarksuiteQr }
+const qr = computed(() => qrComponents[selected.value.origin])
+const actionLabel = computed(() => {
+  if (step.value === 0) return t('userCenter.binding_next')
+  if (step.value === 2) return t('userCenter.binding_confirm')
+  return t('userCenter.binding_verify_directory')
+})
 
 const reload = async () => {
   const [status, bindings] = await Promise.all([queryCategoryStatus(), bindStatusApi(true)])
@@ -512,15 +516,7 @@ onMounted(async () => {
           :loading="busy"
           :disabled="step === 2 && (!identity || identity.conflict)"
           @click="advance"
-          >{{
-            t(
-              step === 0
-                ? 'userCenter.binding_next'
-                : step === 2
-                ? 'userCenter.binding_confirm'
-                : 'userCenter.binding_verify_directory'
-            )
-          }}</el-button
+          >{{ actionLabel }}</el-button
         >
       </template>
     </el-dialog>
