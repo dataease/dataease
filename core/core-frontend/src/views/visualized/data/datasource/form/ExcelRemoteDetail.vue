@@ -1,6 +1,8 @@
 <script lang="tsx" setup>
 import RemoteTransferSettings from './RemoteTransferSettings.vue'
 import icon_calendar_outlined from '@/assets/svg/icon_calendar_outlined.svg'
+import icon_info_outlined from '@/assets/svg/icon_info_outlined.svg'
+import icon_warning_colorful_red from '@/assets/svg/icon_warning_colorful_red.svg'
 import {
   ref,
   reactive,
@@ -94,6 +96,19 @@ const props = defineProps({
 
 const { form, isSupportSetKey, activeStep } = toRefs(props)
 const isEdit = computed(() => !!form.value.id && String(form.value.id) !== '0')
+if (!form.value.syncSetting) {
+  form.value.syncSetting = {
+    updateType: 'add_scope',
+    syncRate: 'RIGHTNOW',
+    simpleCronValue: '1',
+    simpleCronType: 'minute',
+    startTime: '',
+    endTime: '',
+    endLimit: '0',
+    cron: '0 0/1 * * * ? *'
+  }
+}
+const isReplaceMode = computed(() => form.value.syncSetting?.updateType === 'all_scope')
 const defaultSheetObj = {
   tableName: ' ',
   sheetExcelId: '',
@@ -122,6 +137,7 @@ const multipleTable = ref()
 const { emitter } = useEmitt()
 const columns = shallowRef([])
 const tabList = shallowRef([])
+const remoteSourceSheets = shallowRef<any[]>([])
 const loading = ref(false)
 const cronEdit = ref(true)
 const defaultRule = {
@@ -143,6 +159,13 @@ const defaultRule = {
       required: true,
       message: t('datasource.remote_excel_url_empty'),
       trigger: 'blur'
+    }
+  ],
+  'syncSetting.updateType': [
+    {
+      required: true,
+      message: t('datasource.update_type'),
+      trigger: 'change'
     }
   ]
 }
@@ -187,50 +210,144 @@ watch(
     appendValidateSuccess.value = false
   }
 )
+watch(
+  () => form.value.syncSetting?.updateType,
+  val => {
+    if (!isEdit.value) return
+    if (val === 'all_scope') {
+      appendRule.loaded = false
+      appendRule.sheets = []
+      appendRule.mappings = {}
+      remoteMappingTab.value = 'preview'
+      currentMode.value = 'preview'
+      if (remoteSourceSheets.value.length) {
+        tabList.value = remoteSourceSheets.value.map(ele => ({
+          value: ele.sheetId,
+          label: ele.tableName || ele.excelLabel,
+          newSheet: ele.newSheet
+        }))
+        activeTab.value = tabList.value[0]?.value || ''
+        const sheet = state.excelData[0]?.sheets.find(ele => ele.sheetId === activeTab.value)
+        if (sheet) handleNodeClick(sheet)
+      }
+    } else if (val === 'add_scope' && state.excelData[0]?.path) {
+      loadAppendPreview({ data: state.excelData[0] })
+    }
+  }
+)
 const activeTargetSheetIndex = computed(() => {
   const index = tabList.value.findIndex(tab => tab.value === activeTab.value)
   return index >= 0 ? index : 0
 })
 const activeTargetSheet = computed(() => appendRule.sheets[activeTargetSheetIndex.value] || null)
 const sourceSheetByTarget = reactive<Record<string, string>>({})
+
+// “无”选项：代表当前目标表放弃追加
+const SKIP_SHEET_VALUE = '__DE_APPEND_SKIP__'
+const targetSheetKey = (sheet: any) => sheet?.targetSheetName || sheet?.sheetName || ''
+const isSkippedTarget = (key: string) => sourceSheetByTarget[key] === SKIP_SHEET_VALUE
+
 const activeSourceSheetName = computed(() => {
   const target = activeTargetSheet.value
   if (!target) return ''
-  return sourceSheetByTarget[target.sheetName] || target.sheetName
+  return sourceSheetByTarget[targetSheetKey(target)] || ''
 })
-const activeSourceSheet = computed(
-  () => appendRule.sheets.find(sheet => sheet.sheetName === activeSourceSheetName.value) || null
-)
+
+const activeSourceSheet = computed(() => {
+  const target = activeTargetSheet.value
+  if (!target) return null
+  const source = sourceSheetByTarget[targetSheetKey(target)] || ''
+  if (source === SKIP_SHEET_VALUE) {
+    return {
+      sheetName: SKIP_SHEET_VALUE,
+      sourceColumns: [],
+      data: [],
+      estimatedRows: 0,
+      status: 'SKIPPED'
+    }
+  }
+  if (!source) {
+    return {
+      sheetName: '',
+      sourceColumns: [],
+      data: [],
+      estimatedRows: 0,
+      status: 'MISSING_SHEET'
+    }
+  }
+  const fileSheet = remoteSourceSheets.value.find(s => s.excelLabel === source)
+  if (fileSheet) {
+    return {
+      sheetName: fileSheet.excelLabel,
+      sourceColumns: (fileSheet.fields || []).map((f: any) => f.name),
+      data: fileSheet.data || [],
+      estimatedRows: (fileSheet.data || []).length,
+      status: 'MATCHED'
+    }
+  }
+  return target
+})
+
+const isCurrentSheetSkipped = computed(() => {
+  const target = activeTargetSheet.value
+  return target ? isSkippedTarget(targetSheetKey(target)) : false
+})
+
+const isCurrentSheetMissing = computed(() => {
+  const target = activeTargetSheet.value
+  if (!target) return false
+  if (target.status === 'MISSING_SHEET') return true
+  return !sourceSheetByTarget[targetSheetKey(target)]
+})
+
+const activeSheetMissingCount = computed(() => {
+  const target = activeTargetSheet.value
+  if (!target || isCurrentSheetSkipped.value || isCurrentSheetMissing.value) return 0
+  const mapping = appendRule.mappings[targetSheetKey(target)] || {}
+  return (target.targetFields || []).filter(field => !mapping[field]).length
+})
+
+const activeSheetHasDuplicateSource = computed(() => {
+  const target = activeTargetSheet.value
+  if (!target || isCurrentSheetSkipped.value || isCurrentSheetMissing.value) return false
+  const mapping = appendRule.mappings[targetSheetKey(target)] || {}
+  const sources = (target.targetFields || []).map(f => mapping[f]).filter(Boolean)
+  return new Set(sources).size !== sources.length
+})
+
+const newColumnsFor = (sheet: any) => {
+  const key = targetSheetKey(sheet)
+  const sourceName = sourceSheetByTarget[key] || ''
+  if (!sourceName || sourceName === SKIP_SHEET_VALUE) return []
+  const source = remoteSourceSheets.value.find(s => s.excelLabel === sourceName)
+  if (!source) return []
+  const mapping = appendRule.mappings[key] || {}
+  const mappedSources = new Set(Object.values(mapping).filter(Boolean))
+  return (source.fields || [])
+    .map((f: any) => f.name)
+    .filter(
+      col =>
+        !(sheet.targetFields || []).some(
+          f => (f || '').replace(/\uFEFF/g, '') === (col || '').replace(/\uFEFF/g, '')
+        ) && !mappedSources.has(col)
+    )
+}
+
+const currentSheetNewColumns = computed(() => {
+  const target = activeTargetSheet.value
+  if (!target || isCurrentSheetSkipped.value || isCurrentSheetMissing.value) return []
+  return newColumnsFor(target)
+})
+
 const remoteDiffNotice = computed(() => {
-  const targetSheet = activeTargetSheet.value
-  const sourceSheet = activeSourceSheet.value || targetSheet
-  if (!targetSheet) return ''
-  const mapping = appendRule.mappings[targetSheet.sheetName] || {}
-  const missing = (targetSheet.targetFields || []).filter(field => !mapping[field]).length
-  const mappedSources = new Set(Object.values(mapping).filter(Boolean))
-  const news = (sourceSheet?.sourceColumns || []).filter(
-    col => !(targetSheet.targetFields || []).includes(col) && !mappedSources.has(col)
-  ).length
+  const missing = activeSheetMissingCount.value
+  const news = currentSheetNewColumns.value.length
   return t('data_source.append_missing_hint', { missing, news })
-})
-const activeSheetHasMissing = computed(() => {
-  const sheet = activeTargetSheet.value
-  if (!sheet) return false
-  const mapping = appendRule.mappings[sheet.sheetName] || {}
-  const missing = (sheet.targetFields || []).some(field => !mapping[field])
-  if (missing) return true
-  const mappedSources = new Set(Object.values(mapping).filter(Boolean))
-  const sourceSheet = activeSourceSheet.value || sheet
-  const news = (sourceSheet?.sourceColumns || []).filter(
-    col => !(sheet.targetFields || []).includes(col) && !mappedSources.has(col)
-  ).length
-  return news > 0
 })
 
 const remotePreviewColumns = computed(() => {
   if (!isEdit.value || !appendRule.loaded) return multipleSelection.value
-  const sheet = activeTargetSheet.value
-  const source = activeSourceSheet.value || sheet
+  const source = activeSourceSheet.value
   if (!source) return multipleSelection.value
   return (source.sourceColumns || []).map(field => ({
     key: field,
@@ -242,8 +359,7 @@ const remotePreviewColumns = computed(() => {
 
 const remotePreviewData = computed(() => {
   if (!isEdit.value || !appendRule.loaded) return sheetObj.jsonArray || []
-  const sheet = activeTargetSheet.value
-  const source = activeSourceSheet.value || sheet
+  const source = activeSourceSheet.value
   if (!source) return sheetObj.jsonArray || []
   const sourceColumns = source.sourceColumns || []
   const rows = source.data || []
@@ -395,17 +511,32 @@ const validateExcel = () => {
 }
 
 const validateRemoteExcel = () => {
+  if (isReplaceMode.value) {
+    const runReplaceValidate = () => {
+      const ok = validateExcel()
+      appendValidateSuccess.value = ok
+      if (ok) ElMessage.success(t('data_source.verification_successful'))
+      return ok
+    }
+    const hasData = state.excelData?.[0]?.sheets?.length
+    if (!hasData) {
+      return loadData().then(loaded => (loaded ? runReplaceValidate() : false))
+    }
+    return Promise.resolve(runReplaceValidate())
+  }
   if (!isEdit.value) {
     const hasData = state.excelData?.[0]?.sheets?.length
     if (!hasData) {
       return loadData().then(() => {
         const ok = validateExcel()
         appendValidateSuccess.value = ok
+        if (ok) ElMessage.success(t('data_source.verification_successful'))
         return ok
       })
     }
     const ok = validateExcel()
     appendValidateSuccess.value = ok
+    if (ok) ElMessage.success(t('data_source.verification_successful'))
     return Promise.resolve(ok)
   }
   if (!appendRule.loaded || !appendRule.fileKey) {
@@ -478,13 +609,6 @@ const onSimpleCronChange = () => {
 
 const dsApiForm = ref()
 const apiRule = {
-  'syncSetting.updateType': [
-    {
-      required: true,
-      message: t('datasource.update_type'),
-      trigger: 'change'
-    }
-  ],
   'syncSetting.syncRate': [
     {
       required: true,
@@ -523,6 +647,7 @@ const apiRule = {
 
 const handleTabClick = tab => {
   activeTab.value = tab.value
+  if (isEdit.value && appendRule.loaded) return
   const sheet = state.excelData[0]?.sheets.find(ele => ele.sheetId === tab.value)
   handleNodeClick(sheet)
 }
@@ -589,7 +714,7 @@ const loadData = () => {
         .then(async res => {
           loading.value = false
           uploadSuccess(res)
-          if (isEdit.value) {
+          if (isEdit.value && !isReplaceMode.value) {
             await loadAppendPreview(res)
           }
           loading.value = false
@@ -647,6 +772,7 @@ const uploadSuccess = response => {
   if (!form.value.name) {
     form.value.name = response.data.excelLabel
   }
+  remoteSourceSheets.value = response.data.sheets || []
   tabList.value = response.data.sheets.map(ele => {
     const { sheetId, tableName, newSheet } = ele
     return {
@@ -689,15 +815,17 @@ const loadAppendPreview = async response => {
     const sheetList = pr.data?.sheets || []
     appendRule.fileFingerprint = pr.data?.fileFingerprint || ''
     appendRule.sheets = sheetList
+    for (const key of Object.keys(sourceSheetByTarget)) delete sourceSheetByTarget[key]
     for (const sheet of sheetList) {
-      sourceSheetByTarget[sheet.sheetName] = sheet.sheetName
+      sourceSheetByTarget[targetSheetKey(sheet)] = sheet.sheetName || ''
     }
     appendRule.mappings = {}
     let missing = 0
     for (const sheet of sheetList) {
-      appendRule.mappings[sheet.sheetName] = {}
+      const key = targetSheetKey(sheet)
+      appendRule.mappings[key] = {}
       for (const m of sheet.mappings || []) {
-        appendRule.mappings[sheet.sheetName][m.targetField] = m.sourceColumn
+        appendRule.mappings[key][m.targetField] = m.sourceColumn
       }
       missing += (sheet.missingFields || []).length
     }
@@ -705,25 +833,61 @@ const loadAppendPreview = async response => {
     appendRule.dedupChecked = false
     appendRule.dedupKeys = sheetList[0]?.primaryKeys?.length ? [...sheetList[0].primaryKeys] : []
     appendRule.loaded = true
+    const targetTabs = sheetList.map(sheet => ({
+      value: targetSheetKey(sheet),
+      label: targetSheetKey(sheet)
+    }))
+    tabList.value = targetTabs
+    if (targetTabs.length) activeTab.value = targetTabs[0].value
   })
 }
 
-const setAppendMapping = (sheetName: string, target: string, source: string) => {
-  appendRule.mappings[sheetName][target] = source
+const recomputeMissingFields = () => {
   let missing = 0
   for (const sheet of appendRule.sheets) {
-    const mapping = appendRule.mappings[sheet.sheetName] || {}
+    const mapping = appendRule.mappings[targetSheetKey(sheet)] || {}
     missing += (sheet.targetFields || []).filter(field => !mapping[field]).length
   }
   appendRule.missingFields = missing
   appendValidateSuccess.value = false
 }
 
+const applyDefaultMappings = (target: any, sourceColumns: string[]) => {
+  const mapping = appendRule.mappings[targetSheetKey(target)]
+  if (!mapping) return
+  for (const key of Object.keys(mapping)) delete mapping[key]
+  for (const field of target.targetFields || []) {
+    const source =
+      sourceColumns.find(
+        s => (s || '').replace(/\uFEFF/g, '') === (field || '').replace(/\uFEFF/g, '')
+      ) || ''
+    mapping[field] = source
+  }
+}
+
+const setAppendMapping = (sheetName: string, target: string, source: string) => {
+  appendRule.mappings[sheetName][target] = source
+  recomputeMissingFields()
+}
+
 const onSourceSheetChange = (sheetName: string) => {
   const target = activeTargetSheet.value
-  if (target) {
-    sourceSheetByTarget[target.sheetName] = sheetName
+  if (!target) return
+  const key = targetSheetKey(target)
+  sourceSheetByTarget[key] = sheetName
+  if (sheetName === SKIP_SHEET_VALUE) {
+    recomputeMissingFields()
+    return
   }
+  if (target.status === 'MISSING_SHEET') target.status = 'MATCHED'
+  const source = remoteSourceSheets.value.find(s => s.excelLabel === sheetName)
+  if (source?.fields) {
+    applyDefaultMappings(
+      target,
+      source.fields.map((f: any) => f.name)
+    )
+  }
+  recomputeMissingFields()
 }
 
 const changeCurrentMode = val => {
@@ -871,7 +1035,7 @@ const saveExcelDs = (params, successCb, finallyCb) => {
   if (params) {
     form.value.name = params.name
   }
-  if (!isEdit.value) {
+  if (!isEdit.value || isReplaceMode.value) {
     form.value.configuration.sheets = selectedSheet
   }
   if (!props.form.id) {
@@ -940,13 +1104,20 @@ const fieldTypeToStr = {
   3: 'DOUBLE'
 }
 const buildAppendRuleSheets = () => {
-  return Object.keys(appendRule.mappings).map(sheetName => ({
-    sheetName,
-    mappings: Object.keys(appendRule.mappings[sheetName]).map(targetField => ({
-      targetField,
-      sourceColumn: appendRule.mappings[sheetName][targetField]
-    }))
-  }))
+  return appendRule.sheets
+    .filter(sheet => !isSkippedTarget(targetSheetKey(sheet)))
+    .map(sheet => {
+      const key = targetSheetKey(sheet)
+      const mapping = appendRule.mappings[key] || {}
+      return {
+        targetSheetName: key || undefined,
+        sheetName: sourceSheetByTarget[key] || '',
+        mappings: Object.keys(mapping).map(targetField => ({
+          targetField,
+          sourceColumn: mapping[targetField]
+        }))
+      }
+    })
 }
 
 const buildInitialRuleSheets = () => {
@@ -1013,12 +1184,28 @@ const validateAppendRuleData = () => {
     ElMessage.warning(t('datasource.load_data'))
     return Promise.resolve(false)
   }
-  const missingTargetIndex = appendRule.sheets.findIndex(
-    sheet => sheet.status === 'MISSING_SHEET' || !(sheet.targetFields || []).length
+  const hasAppendableSheets = appendRule.sheets.some(
+    sheet => !isSkippedTarget(targetSheetKey(sheet))
   )
+  if (!hasAppendableSheets) {
+    ElMessage.warning(t('data_source.append_nothing'))
+    appendValidateSuccess.value = false
+    return Promise.resolve(false)
+  }
+  const missingTargetIndex = appendRule.sheets.findIndex(sheet => {
+    const key = targetSheetKey(sheet)
+    if (isSkippedTarget(key)) return false
+    return (
+      sheet.status === 'MISSING_SHEET' ||
+      !sourceSheetByTarget[key] ||
+      !(sheet.targetFields || []).length
+    )
+  })
   if (missingTargetIndex >= 0) {
     const sheet = appendRule.sheets[missingTargetIndex]
-    ElMessage.warning(t('data_source.append_missing_target_sheet', { sheet: sheet.sheetName }))
+    ElMessage.warning(
+      t('data_source.append_missing_target_sheet', { sheet: targetSheetKey(sheet) })
+    )
     appendValidateSuccess.value = false
     remoteMappingTab.value = 'mapping'
     if (tabList.value[missingTargetIndex]) {
@@ -1027,20 +1214,38 @@ const validateAppendRuleData = () => {
     return Promise.resolve(false)
   }
   const diffIndex = appendRule.sheets.findIndex(sheet => {
-    const mapping = appendRule.mappings[sheet.sheetName] || {}
+    const key = targetSheetKey(sheet)
+    if (isSkippedTarget(key)) return false
+    const mapping = appendRule.mappings[key] || {}
     return (sheet.targetFields || []).some(field => !mapping[field])
   })
   if (diffIndex >= 0) {
     const sheet = appendRule.sheets[diffIndex]
-    const mapping = appendRule.mappings[sheet.sheetName] || {}
+    const key = targetSheetKey(sheet)
+    const mapping = appendRule.mappings[key] || {}
     const missing = (sheet.targetFields || []).filter(field => !mapping[field]).length
-    const mappedSources = new Set(Object.values(mapping).filter(Boolean))
-    const news = (sheet.newColumns || []).filter(col => !mappedSources.has(col)).length
+    const news = newColumnsFor(sheet).length
     ElMessage.warning(t('data_source.append_missing_hint', { missing, news }))
     appendValidateSuccess.value = false
     remoteMappingTab.value = 'mapping'
     if (tabList.value[diffIndex]) {
       handleTabClick(tabList.value[diffIndex])
+    }
+    return Promise.resolve(false)
+  }
+  const duplicateIndex = appendRule.sheets.findIndex(sheet => {
+    const key = targetSheetKey(sheet)
+    if (isSkippedTarget(key)) return false
+    const mapping = appendRule.mappings[key] || {}
+    const sources = (sheet.targetFields || []).map(field => mapping[field]).filter(Boolean)
+    return new Set(sources).size !== sources.length
+  })
+  if (duplicateIndex >= 0) {
+    ElMessage.warning(t('data_source.append_duplicate_source'))
+    appendValidateSuccess.value = false
+    remoteMappingTab.value = 'mapping'
+    if (tabList.value[duplicateIndex]) {
+      handleTabClick(tabList.value[duplicateIndex])
     }
     return Promise.resolve(false)
   }
@@ -1061,6 +1266,7 @@ const validateAppendRuleData = () => {
       return false
     }
     appendValidateSuccess.value = true
+    ElMessage.success(t('data_source.verification_successful'))
     return true
   })
 }
@@ -1071,10 +1277,6 @@ const saveExcelData = (sheetFileMd5, table, params, successCb, finallyCb) => {
     table.configuration.sheets[i].jsonArray = []
   }
   if (form.value.syncSetting.updateType === 'add_scope') {
-    if (!appendRule.dedupChecked && !appendRule.incrementalConfirmed) {
-      ElMessage.warning(t('data_source.append_incremental_confirm'))
-      return
-    }
     const appendRuleJson = JSON.stringify(buildAppendRulePayload(table.id || form.value.id || null))
     table.configuration.excelAppendRule = appendRuleJson
     form.value.configuration.excelAppendRule = appendRuleJson
@@ -1096,9 +1298,6 @@ const saveExcelData = (sheetFileMd5, table, params, successCb, finallyCb) => {
       emitter.emit('showFinishPage', res)
       const afterSave = () => successCb?.()
       if (form.value.syncSetting.updateType === 'add_scope') {
-        ElMessage.success(
-          t('data_source.append_rule_saved', { version: readAppendRuleVersion(res) })
-        )
         afterSave()
       } else {
         ElMessage({
@@ -1136,13 +1335,6 @@ defineExpose({
 <template>
   <div class="editor-detail">
     <div class="detail-inner create-dialog">
-      <div v-if="appendValidateSuccess" class="append-validate-success global-validate-success">
-        {{
-          t('data_source.append_validate_full_success') +
-          '；' +
-          t('data_source.append_rule_saved', { version: nextAppendRuleVersion })
-        }}
-      </div>
       <div class="info-update">
         <div :class="activeStep === 1 && 'active'" class="info-text">
           {{ t('data_source.source_configuration_information') }}
@@ -1222,6 +1414,12 @@ defineExpose({
           file
           prefix="configuration."
         />
+        <el-form-item :label="t('datasource.update_type')" prop="syncSetting.updateType">
+          <el-radio-group v-model="form.syncSetting.updateType">
+            <el-radio label="add_scope"> {{ t('data_source.append_data') }}</el-radio>
+            <el-radio label="all_scope">{{ t('data_source.replace_data') }}</el-radio>
+          </el-radio-group>
+        </el-form-item>
         <el-form-item v-show="activeStep !== 2">
           <el-button type="primary" @click="loadData()">
             {{ t('datasource.load_data') }}
@@ -1240,7 +1438,7 @@ defineExpose({
         ></SheetTabs>
 
         <div
-          v-if="appendRule.loaded && appendRule.sheets.length && isEdit"
+          v-if="appendRule.loaded && appendRule.sheets.length && isEdit && !isReplaceMode"
           class="remote-mapping-tabs"
           v-show="activeStep !== 2"
         >
@@ -1257,17 +1455,45 @@ defineExpose({
                 @click="remoteMappingTab = 'mapping'"
               >
                 {{ t('data_source.append_field_mapping') }}
-                <span v-if="activeSheetHasMissing" class="small-error">1</span>
+                <span v-if="activeSheetMissingCount > 0" class="small-error">{{
+                  t('data_source.append_unmatched_count', { count: activeSheetMissingCount })
+                }}</span>
               </button>
             </div>
             <span class="spacer" />
-            <span class="muted">{{ t('data_source.append_mapping_saved_hint') }}</span>
           </div>
-          <div v-if="activeSheetHasMissing" class="append-notice error">
-            <span>{{ remoteDiffNotice }}</span>
+          <div v-if="isCurrentSheetSkipped" class="append-notice warning">
+            <component :is="icon_info_outlined" class="notice-icon" />
+            <span>{{ t('data_source.append_sheet_skipped_hint') }}</span>
+          </div>
+          <div v-else-if="isCurrentSheetMissing" class="append-notice error">
+            <component :is="icon_warning_colorful_red" class="notice-icon" />
+            <span>{{ t('data_source.append_source_sheet_missing') }}</span>
             <el-button link class="handle-diff" @click="remoteMappingTab = 'mapping'">
               {{ t('data_source.append_handle_diff') }}
             </el-button>
+          </div>
+          <div
+            v-else-if="activeSheetMissingCount > 0 || activeSheetHasDuplicateSource"
+            class="append-notice error"
+          >
+            <component :is="icon_warning_colorful_red" class="notice-icon" />
+            <span>{{
+              activeSheetMissingCount > 0
+                ? remoteDiffNotice
+                : t('data_source.append_duplicate_source')
+            }}</span>
+            <el-button link class="handle-diff" @click="remoteMappingTab = 'mapping'">
+              {{ t('data_source.append_handle_diff') }}
+            </el-button>
+          </div>
+          <div v-else-if="currentSheetNewColumns.length" class="append-notice warning">
+            <component :is="icon_info_outlined" class="notice-icon" />
+            <span>{{
+              t('data_source.append_new_columns_ignored', {
+                columns: currentSheetNewColumns.join('、')
+              })
+            }}</span>
           </div>
           <div
             v-if="remoteMappingTab === 'mapping' && activeTargetSheet"
@@ -1275,39 +1501,45 @@ defineExpose({
           >
             <div class="remote-sheet-map">
               <span
-                >{{ t('data_source.append_target_table') }}{{ activeTargetSheet.sheetName }}</span
+                >{{ t('data_source.append_target_table')
+                }}{{ targetSheetKey(activeTargetSheet) }}</span
               >
               <span class="muted">{{ t('data_source.append_source_sheet') }}</span>
               <el-select
-                :model-value="activeSourceSheet?.sheetName"
-                class="sheet-select"
+                :model-value="activeSourceSheetName"
+                :class="['sheet-select', { 'is-error': isCurrentSheetMissing }]"
                 @change="onSourceSheetChange"
               >
                 <el-option
-                  v-for="s in appendRule.sheets"
-                  :key="s.sheetName"
-                  :label="s.sheetName"
-                  :value="s.sheetName"
+                  :key="SKIP_SHEET_VALUE"
+                  :label="t('data_source.append_source_sheet_none')"
+                  :value="SKIP_SHEET_VALUE"
+                />
+                <el-option
+                  v-for="s in remoteSourceSheets"
+                  :key="s.excelLabel"
+                  :label="s.excelLabel"
+                  :value="s.excelLabel"
                 />
               </el-select>
             </div>
             <div class="append-mapping-sheet">
               <FieldMappingTable
+                v-if="!isCurrentSheetSkipped"
                 :target-fields="activeTargetSheet.targetFields"
-                :source-columns="
-                  activeSourceSheet?.sourceColumns || activeTargetSheet.sourceColumns
-                "
-                :mapping="appendRule.mappings[activeTargetSheet.sheetName]"
+                :source-columns="activeSourceSheet?.sourceColumns || []"
+                :mapping="appendRule.mappings[targetSheetKey(activeTargetSheet)]"
                 :field-types="activeTargetSheet.targetFieldTypes"
                 @change="
-                  (target, source) => setAppendMapping(activeTargetSheet.sheetName, target, source)
+                  (target, source) =>
+                    setAppendMapping(targetSheetKey(activeTargetSheet), target, source)
                 "
               />
             </div>
           </div>
         </div>
 
-        <div class="table-select_mode" v-if="!isEdit" v-show="activeStep !== 2">
+        <div class="table-select_mode" v-if="!isEdit || isReplaceMode" v-show="activeStep !== 2">
           <div class="btn-select">
             <el-button
               @click="changeCurrentMode('preview')"
@@ -1327,9 +1559,9 @@ defineExpose({
         </div>
         <div
           class="info-table"
-          :class="!isEdit && 'info-table_height'"
+          :class="(!isEdit || isReplaceMode) && 'info-table_height'"
           v-if="isResize"
-          v-show="activeStep !== 2 && (!isEdit || remoteMappingTab === 'preview')"
+          v-show="activeStep !== 2 && (!isEdit || isReplaceMode || remoteMappingTab === 'preview')"
         >
           <el-auto-resizer v-if="currentMode === 'preview'">
             <template #default="{ height, width }">
@@ -1468,16 +1700,6 @@ defineExpose({
         require-asterisk-position="right"
       >
         <el-form-item
-          :label="t('datasource.update_type')"
-          prop="syncSetting.updateType"
-          v-if="activeStep === 2"
-        >
-          <el-radio-group v-model="form.syncSetting.updateType">
-            <el-radio label="add_scope"> {{ t('data_source.append_data') }}</el-radio>
-            <el-radio label="all_scope">{{ t('data_source.replace_data') }}</el-radio>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item
           :label="t('datasource.sync_rate')"
           prop="syncSetting.syncRate"
           v-if="activeStep === 2"
@@ -1563,24 +1785,6 @@ defineExpose({
             </div>
           </el-form-item>
         </div>
-        <template v-if="activeStep === 2 && form.syncSetting.updateType === 'add_scope'">
-          <el-form-item :label="t('data_source.append_process_title')">
-            <div class="append-rule-text">{{ t('data_source.append_rule_text') }}</div>
-          </el-form-item>
-          <el-form-item>
-            <el-checkbox v-if="!appendRule.dedupChecked" v-model="appendRule.incrementalConfirmed">
-              {{ t('data_source.append_incremental_confirm') }}
-            </el-checkbox>
-          </el-form-item>
-          <el-form-item :label="t('data_source.append_notify_title')">
-            <el-checkbox v-model="appendRule.notify">
-              {{ t('data_source.append_notify_text') }}
-            </el-checkbox>
-          </el-form-item>
-          <div class="append-rule-text muted append-shared-note">
-            {{ t('data_source.append_shared_rule_note') }}
-          </div>
-        </template>
       </el-form>
     </div>
   </div>
@@ -1612,7 +1816,7 @@ defineExpose({
 
   .append-notice {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 8px;
     padding: 9px 12px;
     border-radius: 4px;
@@ -1620,15 +1824,34 @@ defineExpose({
     line-height: 22px;
     margin-bottom: 12px;
 
+    > span {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .notice-icon {
+      display: block;
+      width: 16px;
+      height: 16px;
+      margin-top: 2px;
+      flex-shrink: 0;
+    }
+
     &.error {
       background: #fff1f0;
       color: #a83630;
+    }
+
+    &.warning {
+      background: #fff8e9;
+      color: #976115;
     }
   }
 
   .handle-diff {
     padding: 0;
     font-size: 13px;
+    min-height: 20px;
     color: #3370ff;
   }
 
@@ -1721,6 +1944,11 @@ defineExpose({
 
   .sheet-select {
     width: 200px;
+  }
+
+  .sheet-select.is-error :deep(.ed-select__wrapper),
+  .sheet-select.is-error :deep(.ed-input__wrapper) {
+    box-shadow: 0 0 0 1px #f54a45 inset;
   }
 
   .append-mapping-sheet {

@@ -2092,15 +2092,6 @@ const getMenuList = (val: boolean, data?: any) => {
                   </BaseInfoItem>
                 </el-col>
               </el-row>
-              <div v-if="nodeInfo.type === 'ExcelRemote'" class="update-policy">
-                <span>{{ t('data_source.append_policy_text') }}</span>
-                <el-button link class="view-mapping" @click="editDatasource()">
-                  {{ t('data_source.view_field_mapping') }}
-                </el-button>
-                <span class="muted">{{
-                  t('data_source.rule_version', { version: remoteAppendRuleVersion })
-                }}</span>
-              </div>
             </template>
             <div class="update-actions">
               <el-button

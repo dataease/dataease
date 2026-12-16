@@ -1506,10 +1506,6 @@ export default {
     append_file_label: 'File',
     append_mapping_only:
       'Mapping applies to this append only; existing field names remain unchanged.',
-    append_mapping_saved_hint: 'Saved mappings are used for later manual and scheduled runs',
-    append_validated_hint: 'Validation passed. Saved rules are used for manual and scheduled runs',
-    append_validate_before_save_hint:
-      'Current rule v{version}. Validate the latest file before saving',
     append_no_change_tip: 'Append does not change existing fields or history',
     append_total_rows: 'Parsed rows',
     append_blank_rows: 'Blank rows',
@@ -1537,25 +1533,12 @@ export default {
     append_missing_target_sheet:
       '{sheet} does not match any target table. Confirm the source sheet.',
     append_nothing: 'Nothing to append',
-    append_rule_text:
-      'Align by name or saved mapping; new columns are ignored; missing selected fields fail this table for this run.',
-    append_process_title: 'Append processing',
-    append_policy_text:
-      'Append processing: new columns are ignored; missing selected fields fail this table.',
-    view_field_mapping: 'View field mapping',
     rule_version: 'Rule v{version}',
-    append_notify_title: 'Exception notification',
-    append_shared_rule_note:
-      'Manual and scheduled runs share the saved rules; structure changes will not rebuild tables or modify historical data.',
-    append_notify_text:
-      'Notify the data source owner; merge continuous failures; notify once after recovery',
     append_target_table: 'Target table: ',
     append_source_sheet: 'Source sheet',
     append_source_sheet_none: 'None',
     append_source_sheet_missing: 'Missing source sheet',
     append_sheet_skipped_hint: 'No data will be appended for this sheet.',
-    append_incremental_confirm:
-      'I confirm the file is an incremental batch and understand the risk of full-file append duplication',
     append_field_count: '{count} existing fields',
     append_row_count: '{rows} rows this time',
     append_remove_file: 'Remove file',
@@ -1563,8 +1546,6 @@ export default {
     append_validation_failed: 'Full file validation failed. No data has been written.',
     append_validation_failed_detail:
       'Full file validation failed: {detail}. No data has been written.',
-    append_validate_full_success: 'Latest file structure and full data validation passed',
-    append_rule_saved: 'Rule v{version} generated after saving',
     append_download_errors: 'Download error details',
     append_no_data: 'No data to append',
     append_sheet_missing:

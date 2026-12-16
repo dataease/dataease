@@ -1198,21 +1198,13 @@ public class DatasourceServer implements DatasourceApi {
         targetRequest.setDatasource(transDTO(ds));
         List<DatasetTableDTO> targetTables = ExcelUtils.getTables(targetRequest);
         List<ExcelSheetData> sourceSheets = fileData.getSheets();
-        boolean localExcel = DatasourceConfiguration.DatasourceType.Excel.name().equals(ds.getType());
         List<ExcelSheetAppendPreview> sheets = new ArrayList<>();
-        if (localExcel) {
-            // 本地 Excel 追加按目标表组织预览：顶层 tab 是已有数据表，
-            // 每个目标表默认按名称匹配来源 Sheet，名称不一致时按文件内顺序回退；
-            // 追加文件里的其余 Sheet 作为前端“来源 Sheet”下拉的可选项。
-            for (int i = 0; i < targetTables.size(); i++) {
-                DatasetTableDTO target = targetTables.get(i);
-                ExcelSheetData sourceSheet = findDefaultSourceSheet(sourceSheets, target, i);
-                sheets.add(buildTargetSheetAppendPreview(target, sourceSheet, targetRequest, request.getConfirmedMappings()));
-            }
-        } else {
-            for (ExcelSheetData sourceSheet : sourceSheets) {
-                sheets.add(buildSheetAppendPreview(sourceSheet, targetTables, targetRequest, fileData, request.getConfirmedMappings()));
-            }
+        // 本地与远程 Excel 追加统一按目标表组织预览：顶层 tab 是已有数据表，
+        // 每个目标表默认按名称匹配来源 Sheet，未匹配时来源留空并标记异常。
+        for (int i = 0; i < targetTables.size(); i++) {
+            DatasetTableDTO target = targetTables.get(i);
+            ExcelSheetData sourceSheet = findDefaultSourceSheet(sourceSheets, target, i);
+            sheets.add(buildTargetSheetAppendPreview(target, sourceSheet, targetRequest, request.getConfirmedMappings()));
         }
         ExcelAppendPreviewVO preview = new ExcelAppendPreviewVO();
         preview.setSheets(sheets);
