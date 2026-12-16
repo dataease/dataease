@@ -99,7 +99,7 @@ public class Utils {
             }
             String originField = getCalcField(chartField, originFields, isFirst, fieldExpression);
             // Validate the actual stored formula, before substituting any SQL identifiers.
-            if (isFirst) validateCalcFieldExpression(originField, originFields, paramMap);
+            if (isFirst) validateCalcFieldExpression(chartField.getId(), originField, originFields, paramMap);
             // 正则提取[xxx]
             String regex = "\\[(.*?)]";
             Pattern pattern = Pattern.compile(regex);
@@ -136,7 +136,7 @@ public class Utils {
                             originField = originField.replace("[" + ele.getId() + "]", datasourceType.getPrefix() + tableObj.getTableAlias() + datasourceType.getSuffix() + "." + datasourceType.getPrefix() + ele.getDataeaseName() + datasourceType.getSuffix());
                         }
                     } else {
-                        validateCalcFieldExpression(ele.getOriginName(), originFields, paramMap);
+                        validateCalcFieldExpression(ele.getId(), ele.getOriginName(), originFields, paramMap);
                         originField = originField.replace("[" + ele.getId() + "]", "(" + ele.getOriginName() + ")");
                         originField = buildCalcField(chartField, tableObj, originFields, i, isCross, datasourceType, paramMap, false, originField);
                     }
@@ -322,9 +322,13 @@ public class Utils {
     }
 
     public static boolean matchFunction(String func, String originField) {
-        // A suffix such as COUNT in BIT_COUNT or bitCount is not an aggregate call.
-        return Pattern.compile("\\b" + Pattern.quote(func) + "\\s*\\(", Pattern.CASE_INSENSITIVE)
-                .matcher(originField).find();
+        String pattern = func + "\\s*\\((.*?)\\)";
+        Pattern r = Pattern.compile(pattern, Pattern.CASE_INSENSITIVE);
+        Matcher m = r.matcher(originField.replaceAll("[\\t\\n\\r]", ""));
+        while (m.find()) {
+            return true;
+        }
+        return false;
     }
 
     public static boolean isNeedOrder(List<String> dsList) {
@@ -564,13 +568,22 @@ public class Utils {
      * 构建期兜底校验：在公式展开进 SQL 前核对表达式边界、危险调用和引用范围，
      * 防止修复前已持久化的恶意 originName 继续被执行。
      */
-    private static void validateCalcFieldExpression(String expression, List<DatasetTableFieldDTO> originFields, Map<String, String> paramMap) {
-        if (StringUtils.isBlank(expression)) {
-            return;
+    private static void validateCalcFieldExpression(Long ownerId, String expression, List<DatasetTableFieldDTO> originFields, Map<String, String> paramMap) {
+        if (StringUtils.isBlank(expression)) return;
+        Set<String> fieldIds = new HashSet<>();
+        Set<String> paramIds = new HashSet<>();
+        // 参数值可由图表覆盖，但每层公式只能引用自己声明的参数。
+        for (DatasetTableFieldDTO field : originFields) {
+            fieldIds.add(String.valueOf(field.getId()));
+            if (Objects.equals(ownerId, field.getId()) && paramMap != null && field.getParams() != null) {
+                for (CalParam param : field.getParams()) {
+                    if (param != null && param.getId() != null && paramMap.containsKey(param.getId())) paramIds.add(param.getId());
+                }
+            }
         }
-        Set<String> fieldIds = CollectionUtils.isEmpty(originFields) ? Collections.emptySet()
-                : originFields.stream().map(f -> String.valueOf(f.getId())).collect(Collectors.toSet());
-        Set<String> paramIds = (paramMap == null || paramMap.isEmpty()) ? Collections.emptySet() : new HashSet<>(paramMap.keySet());
+        // 参数先于字段替换，碰到同名 ID 时不能把它当成可用的字段或参数。
+        paramIds.removeAll(fieldIds);
+        if (paramMap != null) fieldIds.removeAll(paramMap.keySet());
         CalcFieldValidator.validate(expression, fieldIds, paramIds);
     }
 

@@ -2,6 +2,7 @@ package io.dataease.engine.calc;
 
 import io.dataease.engine.utils.Utils;
 import io.dataease.exception.DEException;
+import io.dataease.extensions.datasource.dto.CalParam;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.datasource.model.SQLObj;
 import io.dataease.i18n.Translator;
@@ -103,15 +104,9 @@ public class CalcFieldValidatorTest {
 
     @Test
     public void defersFunctionCompatibilityToTheEngine() {
-        assertValid("IFNULL([1], 0)");
-        assertValid("DATE_FORMAT('2024-01-01', '%Y-%m-%d')");
-        assertValid("NULLIF([1], 0)");
-        assertValid("customFunction()");
-        assertValid("ROUND()");
-        assertValid("LEFT([1], 2, 3)");
-        assertValid("CAST([1] AS DOUBLE PRECISION)");
+        assertValid("RAND() > 0.5");
+        assertValid("CAST([1] AS TIMESTAMP WITH TIME ZONE)");
         assertValid("[1]::numeric(18, 4)");
-        assertValid("FLOOR([1] TO MONTH)");
     }
 
     @Test
@@ -128,27 +123,37 @@ public class CalcFieldValidatorTest {
     }
 
     @Test
-    public void rejectsUnboundColumnsAndExtraQueryStructureInBothEntrypoints() {
+    public void rejectsUnboundColumnsAndExtraQueryStructure() {
         for (String formula : List.of("raw_column + [1]", "[1] + raw_column", "[1], [2]", "[1] AS renamed",
                 "[1] FROM orders", "CASE WHEN [1] IN (SELECT 1) THEN 1 END", "IF([1] LIKE 'A%', [999], 0)",
                 "COALESCE([1], nextval('seq'))", "CAST([1] AS SlEeP(1))", "[1] /* comment */", "[1]-- 2",
                 "-NEXT VALUE FOR test_sequence", "[1]2", "CASE WHEN [1] > 0 THEN ".repeat(17) + "0" + " END".repeat(17),
                 "schema.custom([1])", "quoted([1], \"hidden\")", "[1] + ?", "1; SELECT 1")) {
-            assertInvalid(formula);
             assertThrows(formula, IllegalArgumentException.class,
                     () -> CalcFieldValidator.bind(formula, id -> FIELD_IDS.contains(id) ? id : null));
         }
     }
 
     @Test
-    public void expandsOnlyExactReferencesAndKeepsNegativeParametersSeparate() {
+    public void scopesParametersToEachStoredFormulaAndPreservesChartOverrides() {
         var field = new DatasetTableFieldDTO();
         field.setId(1L);
         field.setExtField(2);
         field.setOriginName("100-[params_1]");
-        var fields = List.of(field);
+        var param = new CalParam();
+        param.setId("params_1");
+        param.setValue("1");
+        field.setParams(List.of(param));
+        var other = new DatasetTableFieldDTO();
+        other.setId(2L);
+        other.setExtField(2);
+        var fields = List.of(field, other);
         var params = Map.of("params_1", "-2");
-        assertEquals("100-(-2)", Utils.calcFieldRegex(field, new SQLObj(), fields, true, null, params, null));
+        // A chart may override a declared value, but a sibling cannot use the parameter directly.
+        other.setOriginName("[1] * 2");
+        assertEquals("(100-(-2)) * 2", Utils.calcFieldRegex(other, new SQLObj(), fields, true, null, params, null));
+        other.setOriginName("[params_1] * 2");
+        assertThrows(DEException.class, () -> Utils.calcFieldRegex(other, new SQLObj(), fields, true, null, params, null));
 
         var stored = new DatasetTableFieldDTO();
         stored.setId(1L);

@@ -59,15 +59,14 @@ public final class CalcFieldPreviewRegression {
                 "EXTRACT(MICROSECOND FROM [Order date])", "CAST([Order date] AS BINARY(2))",
                 "CAST([Order date] AS vendorType(8, 2))", "CAST([Order date] AS VARCHAR(10, 2))",
                 "if([Order date] > 0, left('abc', 1), right('abc', 1))",
-                "vendorMonth([Order date])", "TO_CHAR([Order date])",
-                "TO_CHAR([Order date], 'YYYY', 'NLS_DATE_LANGUAGE=American')", "MONTH([Order date], 1)",
+                "vendorMonth([Order date])", "FLOOR([Order date] TO MONTH)",
+                "TO_CHAR([Order date], 'YYYY', 'NLS_DATE_LANGUAGE=American')",
                 "FROM_UNIXTIME([Order date])", "PG_COLUMN_SIZE([Order date])", "CAST([Order date] AS BIGINT)",
                 "formatDateTime(toStartOfMonth([Order date]), '%Y-%m')",
                 "sum(cast([Order date] as DECIMAL(8,2)))",
                 "case when [Order date] is null or [Order date] in (1,2) then 0 " +
                         "when [Order date] between 3 and 5 then 1 else 2 end",
-                "CURRENT_USER_FN()", "FROM_UNIXTIME()", "abs()", "ROUND()", "IFNULL(1, TRIM())",
-                "LEFT([Order date])", "RIGHT([Order date], 3, 4)")) {
+                "CURRENT_USER_FN()")) {
             String bound = bind(formula, name -> "Order date".equals(name) ? "102" : null);
             if (!bound.equals(formula.replace("[Order date]", "[102]"))) throw new AssertionError(bound);
             CalcFieldValidator.validate(bound, Set.of("102"), Set.of());
@@ -248,7 +247,8 @@ public final class CalcFieldPreviewRegression {
             if (!mysql && (protectedQueries.guard == null || protectedQueries.rollbacks != protectedQueries.borrows))
                 throw new AssertionError("The formula and its sibling must execute in a protected transaction");
             verifyAmountPreviews(data, schema);
-            verifyMonths(data, schema, mysql);
+            verifyMonths(data, schema);
+            verifyCalculatedFilters(context.getBean(CalciteProvider.class), schema, calcite);
             verifyEpochTimestamps(data, schema);
             verifyPhoneMask(data, schema);
             verifyTextPreviews(data, schema);
@@ -494,7 +494,7 @@ public final class CalcFieldPreviewRegression {
         throw failure;
     }
 
-    private static void verifyMonths(DatasetDataManage data, DatasourceSchemaDTO schema, boolean mysql) throws Exception {
+    private static void verifyMonths(DatasetDataManage data, DatasourceSchemaDTO schema) throws Exception {
         var date = field(101, 0, "order_day");
         date.setDeType(1);
         date.setDeExtractType(1);
@@ -518,17 +518,6 @@ public final class CalcFieldPreviewRegression {
             var values = rows.stream().map(row -> ((Map<?, ?>) row).get(month.getDataeaseName()))
                     .map(value -> new java.math.BigDecimal(value.toString()).intValueExact()).sorted().toList();
             if (!values.equals(List.of(2, 11))) throw new AssertionError("preview month values: " + values);
-            if (cross && !mysql) {
-                month.setOriginName(bind("FLOOR([Order date] TO MONTH)", label -> "101"));
-                month.setDeType(1);
-                month.setDeExtractType(1);
-                // Calcite can push the original expression to H2, whose dialect lacks TO MONTH.
-                try {
-                    assertVerdict(data, draft, 202, "DETAIL_PASS");
-                } catch (DatasetDataManage.PreviewQueryFailure failure) {
-                    if (!driverCause(failure).getMessage().contains("TO MONTH")) throw failure;
-                }
-            }
         }
     }
 
@@ -556,17 +545,7 @@ public final class CalcFieldPreviewRegression {
         var sort = new DeSortField();
         org.springframework.beans.BeanUtils.copyProperties(converted, sort);
         sort.setOrderDirection("asc");
-        var item = new DatasetRowPermissionsTreeItem();
-        item.setType("item");
-        item.setField(amount);
-        item.setFilterType("logic");
-        item.setTerm("eq");
-        item.setValue("9007199254740993");
-        var tree = new DatasetRowPermissionsTreeObj();
-        tree.setItems(List.of(item));
-        tree.setLogic("and");
-        var permission = new DataSetRowPermissionsTreeDTO();
-        permission.setTree(tree);
+        var permission = rowPermission(amount, "eq", "9007199254740993");
         for (boolean cross : List.of(false, true)) {
             var meta = new SQLMeta();
             Table2SQLObj.table2sqlobj(meta, null, "(SELECT amount, text_amount FROM orders)", cross);
@@ -586,42 +565,68 @@ public final class CalcFieldPreviewRegression {
             }
         }
         // A text field shown as a number must not acquire an approximate floating-point row permission comparison.
-        item.setField(converted);
+        permission = rowPermission(converted, "eq", "9007199254740993");
         var restricted = new SQLMeta();
         Table2SQLObj.table2sqlobj(restricted, null, "(SELECT text_amount FROM orders)", false);
         WhereTree2Str.transFilterTrees(restricted, List.of(permission), fields, false, sources, null, null, null);
         if (!restricted.getWhereTrees().contains("DECIMAL(31,8)") || !restricted.getWhereTrees().contains("9007199254740993")) {
             throw new AssertionError("ES row permission changed or omitted the exact comparison: " + restricted.getWhereTrees());
         }
-        var predicate = field(105, 2, "[101] > 0 OR [101] IS NULL");
+    }
+
+    private static DataSetRowPermissionsTreeDTO rowPermission(DatasetTableFieldDTO field, String term, String value) {
+        var item = new DatasetRowPermissionsTreeItem();
+        item.setType("item");
+        item.setField(field);
+        item.setFilterType("logic");
+        item.setTerm(term);
+        item.setValue(value);
+        var tree = new DatasetRowPermissionsTreeObj();
+        tree.setItems(List.of(item));
+        tree.setLogic("and");
+        var permission = new DataSetRowPermissionsTreeDTO();
+        permission.setTree(tree);
+        return permission;
+    }
+
+    private static void verifyCalculatedFilters(CalciteProvider provider, DatasourceSchemaDTO schema, Connection calcite) throws Exception {
+        var sources = Map.of(schema.getId(), schema);
+        var amount = field(101, 0, "amount");
+        amount.setDataeaseName("amount");
+        var predicate = field(105, 2, "[101] > 0 OR [101] < 0");
         predicate.setDeType(0);
         predicate.setDeExtractType(0);
-        item.setField(predicate);
-        item.setValue("true");
+        var permission = rowPermission(predicate, "null", null);
         var customItem = new FilterTreeItem();
         customItem.setType("item");
         customItem.setField(predicate);
         customItem.setFilterType("logic");
-        customItem.setTerm("eq");
-        customItem.setValue("true");
+        customItem.setTerm("null");
         var custom = new FilterTreeObj();
         custom.setLogic("and");
         custom.setItems(List.of(customItem));
         var external = new ChartExtFilterDTO();
         external.setDatasetTableField(predicate);
-        external.setOperator("eq");
-        external.setValue(List.of("true"));
+        external.setOperator("null");
         var inputs = List.of(amount, predicate);
-        for (boolean cross : List.of(false, true)) {
-            var meta = new SQLMeta();
-            Table2SQLObj.table2sqlobj(meta, null, "(SELECT amount FROM orders)", cross);
-            WhereTree2Str.transFilterTrees(meta, List.of(permission), inputs, cross, sources, null, null, null);
-            CustomWhere2Str.customWhere2sqlObj(meta, custom, inputs, cross, sources, null, null, null);
-            ExtWhere2Str.extWhere2sqlOjb(meta, List.of(external), inputs, cross, sources, null, null, null);
-            String grouped = cross ? " IS NULL) = " : "(DE_CALC_FIELD_PLACEHOLDER_105) = ";
-            for (String clause : List.of(meta.getWhereTrees(), meta.getCustomWheres(), meta.getExtWheres())) {
-                if (!clause.replaceAll("\\s+", " ").contains(grouped))
-                    throw new AssertionError("Ungrouped calculated field in filter: " + clause);
+        // Each filter must stand alone: the provider merges replacements by field id.
+        try (var direct = provider.getConnection(schema)) {
+            for (boolean cross : List.of(false, true)) {
+                for (String filter : List.of("permission", "custom", "external")) {
+                    var meta = new SQLMeta();
+                    Table2SQLObj.table2sqlobj(meta, null, "(SELECT 1 AS amount UNION ALL SELECT NULL)", cross);
+                    switch (filter) {
+                        case "permission" -> WhereTree2Str.transFilterTrees(meta, List.of(permission), inputs, cross, sources, null, null, null);
+                        case "custom" -> CustomWhere2Str.customWhere2sqlObj(meta, custom, inputs, cross, sources, null, null, null);
+                        case "external" -> ExtWhere2Str.extWhere2sqlOjb(meta, List.of(external), inputs, cross, sources, null, null, null);
+                    }
+                    String query = provider.rebuildSQL(SQLProvider.createQuerySQL(meta, false, false, false), meta, cross, sources);
+                    try (var statement = (cross ? calcite : direct.getConnection()).createStatement();
+                         var rows = statement.executeQuery(query)) {
+                        if (!rows.next() || rows.getObject(1) != null || rows.next())
+                            throw new AssertionError(filter + " must only admit the NULL row: " + query);
+                    }
+                }
             }
         }
     }

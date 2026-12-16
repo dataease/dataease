@@ -49,7 +49,7 @@ public final class SqlExpressionGuard {
             "RELEASE_ALL_LOCKS", "MASTER_GTID_WAIT", "ABORT_SESSION", "CANCEL_SESSION"
     );
 
-    public static boolean isDangerousFunction(String name) {
+    private static boolean isDangerousFunction(String name) {
         if (name == null) return false;
         String function = name.toUpperCase(Locale.ROOT);
         return DANGEROUS_FUNCTIONS.contains(function)
