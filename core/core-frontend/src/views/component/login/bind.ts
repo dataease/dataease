@@ -33,7 +33,7 @@ export const prepareBindApi = async (
 
 export const bindApi = (pending: PendingBinding, code: string) => {
   const origin = pending.origin
-  if (origin === 9) {
+  if (origin === 9 || origin === 10) {
     return request.post({
       url: '/platform/bind/exchange',
       data: { state: pending.state, origin, code },
