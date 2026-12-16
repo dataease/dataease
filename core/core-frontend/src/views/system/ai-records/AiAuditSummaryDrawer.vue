@@ -21,7 +21,7 @@ const {
   formatTime,
   formatDuration,
   formatTokenUsage,
-  modelLabel,
+  modelDescription,
   statusLabel,
   statusType,
   stageLabel,
@@ -64,7 +64,7 @@ const overviewMetrics = computed(() => {
   if (!row) return []
   if (row.status === 'REJECTED') return [{ key: 'status', value: tr('no_execution') }]
   return [
-    { key: 'model', value: modelLabel(row) },
+    { key: 'model', value: modelDescription(row) },
     { key: 'duration', value: row.durationMillis != null ? formatDuration(row) : null },
     {
       key: 'tokens',
@@ -137,6 +137,12 @@ const selectedStepId = ref('')
 const activeStep = computed(() =>
   steps.value?.items.find(entry => entry.id === selectedStepId.value)
 )
+const stepModel = computed(() => {
+  const step = activeStep.value
+  return step && (step.modelName || step.modelIdentifier || step.modelId)
+    ? modelDescription(step)
+    : ''
+})
 const stepCounts = computed(() => {
   const requests = summary.value?.tokenUsage?.modelRequests
   const count = t('ai_records.step_count', { value: steps.value?.total ?? 0 })
@@ -422,14 +428,10 @@ onBeforeUnmount(() => {
                 >
               </div>
               <div
-                v-if="
-                  activeStep.previousEntryId ||
-                  activeStep.durationMillis != null ||
-                  activeStep.modelIdentifier
-                "
+                v-if="activeStep.previousEntryId || activeStep.durationMillis != null || stepModel"
                 class="ai-audit-evidence-context ai-audit-step-secondary"
               >
-                <span v-if="activeStep.modelIdentifier">{{ activeStep.modelIdentifier }}</span>
+                <span v-if="stepModel">{{ stepModel }}</span>
                 <span v-if="activeStep.previousEntryId">{{ tr('step_retry') }}</span>
                 <span v-if="activeStep.durationMillis != null">{{
                   formatDuration(activeStep)

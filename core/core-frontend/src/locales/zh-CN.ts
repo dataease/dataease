@@ -492,7 +492,7 @@ export default {
   ai_audit_diagnostic: {
     submit: '查找',
     number: '排查编号',
-    placeholder: '输入执行编号、请求编号或任务编号',
+    placeholder: '输入执行编号或请求编号',
     attempt: '第 {value} 次尝试',
     lookup: '按编号查找',
     scope_hint: '按完整编号查找，不受调用日期和其他筛选条件限制。',

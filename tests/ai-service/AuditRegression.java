@@ -426,11 +426,14 @@ public final class AuditRegression {
             var list = mvc.perform(get("/ai/audit")).andReturn().getResponse();
             if (list.getStatus() != 200) throw new AssertionError("Administrator can browse recent AI audit executions through HTTP");
             var pageOfExecutions = json.readTree(list.getContentAsString());
-            if (!pageOfExecutions.path("items").findValuesAsText("executionId").contains(execution)
-                    || pageOfExecutions.toString().contains("audit-question"))
+            int listed = pageOfExecutions.path("items").findValuesAsText("executionId").indexOf(execution);
+            if (listed < 0 || pageOfExecutions.toString().contains("audit-question"))
                 throw new AssertionError("Recent audit list must contain the actual attempt without request evidence: " + pageOfExecutions);
-            assertDiagnosticMatch(mvc, json, execution, execution);
+            var match = assertDiagnosticMatch(mvc, json, execution, execution);
             var summary = json.readTree(mvc.perform(get("/ai/audit/" + execution + "/summary")).andReturn().getResponse().getContentAsString());
+            if (!"Audit fixture".equals(summary.path("modelName").asText()) || !"audit-model".equals(summary.path("modelIdentifier").asText())
+                    || !summary.equals(pageOfExecutions.path("items").get(listed)) || !summary.equals(match))
+                throw new AssertionError("List, summary and lookup must agree on the current model name and recorded identifier: " + summary);
             if (!execution.equals(summary.path("executionId").asText()) || !"COMPLETED".equals(summary.path("status").asText())
                     || !"sql:11@v1".equals(summary.path("resourceReference").asText()) || !summary.path("entries").isMissingNode())
                 throw new AssertionError("Execution summary contains contextual metadata without body evidence: " + summary);
@@ -639,7 +642,7 @@ public final class AuditRegression {
             if (!invalidAudit.toString().contains("invalid-private-payload") || invalidAudit.toString().contains("synthetic-audit-secret")) throw new AssertionError("invalid upstream protocol body is preserved safely as incomplete evidence");
 
             verifySynchronousDiagnostic(mvc, json);
-            verifyAuditPage(mvc, json, jdbc, mode, decision, restriction, readRevoked);
+            verifyAuditPage(mvc, json, jdbc, mode, decision, restriction, readRevoked, model.id());
             verifyLargeNameFilters(mvc, json, jdbc, restriction);
             verifyBulkAuditScope(mvc, json, jdbc, restriction, checkedScopes, afterScope);
             verifyExpiryDuringRead(mvc, json, jdbc, checkedScopes, afterScope);
@@ -903,7 +906,7 @@ public final class AuditRegression {
             java.util.concurrent.atomic.AtomicReference<String> mode,
             java.util.concurrent.atomic.AtomicReference<Boolean> decision,
             java.util.concurrent.atomic.AtomicReference<Set<Long>> restriction,
-            java.util.concurrent.atomic.AtomicBoolean readRevoked) throws Exception {
+            java.util.concurrent.atomic.AtomicBoolean readRevoked, Long modelId) throws Exception {
         long now = System.currentTimeMillis();
         long old = now - java.time.Duration.ofDays(14).toMillis();
         long expires = now + 60_000;
@@ -911,9 +914,17 @@ public final class AuditRegression {
         insertExecution(jdbc, "audit-page-b", 29L, old, expires);
         insertExecution(jdbc, "audit-page-other", 30L, old, expires);
         insertExecution(jdbc, "audit-page-expired", 29L, old, now - 1);
-        jdbc.update("update core_ai_audit_execution set actor_id=101, finished_at=finished_at+1, feature='development-assistant', resource_reference='sql:11@v1', model_id=9007199254740993, model_identifier='historical-model' where id='audit-page-a'");
+        jdbc.update("update core_ai_audit_execution set actor_id=101, finished_at=finished_at+1, feature='development-assistant', resource_reference='sql:11@v1', model_id=9007199254740993, model_identifier='historical-model', last_sequence=3 where id='audit-page-a'");
         jdbc.update("update core_ai_audit_execution set actor_id=102, feature='development-assistant', resource_reference='sql:110@v1', model_id=9007199254740993, model_identifier='historical-model' where id='audit-page-b'");
         jdbc.update("update core_ai_audit_execution set actor_id=103, feature='development-assistant', resource_reference='sql:12@v1', model_id=9007199254740994, model_identifier='out-of-scope-model' where id in ('audit-page-other','audit-page-expired')");
+        // The configuration regression already retired a model. Only its historical step remains visible here.
+        Long deletedId = jdbc.queryForObject("select min(id) from core_ai_model where deleted_at is not null", Long.class);
+        jdbc.update("""
+                insert into core_ai_audit_entry (id,execution_id,sequence,kind,model_id,model_identifier) values
+                (69001,'audit-page-a',1,'MODEL',?,'earlier-identifier'),
+                (69002,'audit-page-a',2,'MODEL',?,'retired-model'),
+                (69003,'audit-page-a',3,'TOOL',9007199254740995,'tool-only')
+                """, modelId, deletedId);
         var previousMode = mode.getAndSet("records-reader");
         var all = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(old))
                 .param("startedBefore", String.valueOf(old + 1))).andReturn().getResponse().getContentAsString());
@@ -938,9 +949,22 @@ public final class AuditRegression {
                 .param("resourceId", "11")).andReturn().getResponse().getContentAsString());
         if (filtered.path("total").asLong(-1) != 1 || !"audit-page-a".equals(filtered.at("/items/0/executionId").asText())
                 || !"11".equals(filtered.at("/items/0/resourceId").asText())
+                || !filtered.at("/items/0/modelName").isNull() || !"historical-model".equals(filtered.at("/items/0/modelIdentifier").asText())
                 || !filtered.at("/options/organizations").findValuesAsText("id").equals(List.of("29"))
-                || !filtered.at("/options/models").findValuesAsText("id").equals(List.of("9007199254740993")))
+                || !filtered.at("/options/features").equals(json.valueToTree(List.of("sql")))
+                || !filtered.at("/options/statuses").equals(json.valueToTree(List.of("COMPLETED"))))
             throw new AssertionError("Combined audit filters must match exact selected resource ID and expose only in-scope, retained models: " + filtered);
+        var models = new HashMap<String, String>();
+        for (var option : filtered.at("/options/models")) models.put(option.path("id").textValue(), option.path("label").textValue());
+        var label = models.get(modelId.toString());
+        if (filtered.at("/options/models").size() != 3 || label == null || !label.contains("Audit fixture")
+                || !label.contains("audit-model") || !label.contains("earlier-identifier")
+                || !"historical-model".equals(models.get("9007199254740993")) || !"retired-model".equals(models.get(deletedId.toString())))
+            throw new AssertionError("Only authorized execution and MODEL identifiers belong in options, once per model ID: " + models);
+        var steps = json.readTree(mvc.perform(get("/ai/audit/audit-page-a/entries")).andReturn().getResponse().getContentAsString());
+        if (!"Audit fixture".equals(steps.at("/items/0/modelName").asText()) || !"earlier-identifier".equals(steps.at("/items/0/modelIdentifier").asText())
+                || !steps.at("/items/1/modelName").isNull() || !"retired-model".equals(steps.at("/items/1/modelIdentifier").asText()))
+            throw new AssertionError("Each step must keep its own identifier even when its model changed or was deleted: " + steps);
         var named = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(old))
                 .param("startedBefore", String.valueOf(old + 1)).param("actorName", "TIONS %")
                 .param("actorAccount", "ICE.OP").param("resourceName", "ER _ LED")).andReturn().getResponse().getContentAsString());
@@ -968,8 +992,9 @@ public final class AuditRegression {
             throw new AssertionError("Duration sorting precedes the stable timestamp and ID tie-breakers: " + longest);
         }
         var recent = json.readTree(mvc.perform(get("/ai/audit")).andReturn().getResponse().getContentAsString());
-        if (recent.path("items").findValuesAsText("executionId").stream().anyMatch(id -> id.startsWith("audit-page-")))
-            throw new AssertionError("Default week includes an older execution: " + recent);
+        if (recent.path("items").findValuesAsText("executionId").stream().anyMatch(id -> id.startsWith("audit-page-"))
+                || !recent.at("/options/models").equals(filtered.at("/options/models")))
+            throw new AssertionError("The default week must exclude older rows but retain their model options: " + recent);
 
         assertDiagnosticMatch(mvc, json, "audit-page-a", "audit-page-a");
         assertDiagnosticMatch(mvc, json, "audit-page", null);
@@ -994,7 +1019,8 @@ public final class AuditRegression {
                 .param("startedBefore", String.valueOf(old + 1))).andReturn().getResponse().getContentAsString());
         if (revoked.path("total").asLong(-1) != 0 || !revoked.path("items").isEmpty()
                 || !revoked.at("/options/organizations").isArray() || !revoked.at("/options/organizations").isEmpty()
-                || !revoked.at("/options/models").isEmpty())
+                || !revoked.at("/options/models").findValuesAsText("id").equals(List.of(modelId.toString()))
+                || revoked.at("/options/models/0/label").asText().contains("earlier-identifier"))
             throw new AssertionError("Revoked organization must disappear from results and total: " + revoked);
         decision.set(false);
         denied(mvc, "/ai/audit");
@@ -1010,7 +1036,8 @@ public final class AuditRegression {
         long start = now - java.time.Duration.ofDays(21).toMillis();
         long expiry = now + 500;
         insertExecution(jdbc, "expiry-visible", 29L, start + 1, now + 60_000);
-        insertExecution(jdbc, "expiry-off-page", 30L, start, expiry);
+        insertExecution(jdbc, "expiry-off-page", 32L, start, expiry);
+        jdbc.update("update core_ai_audit_execution set model_id=69004, model_identifier='expiring-model' where id='expiry-off-page'");
         checkedScopes.clear();
         // Cross the deadline in the final scope check, after counting the off-page row.
         afterScope.set(() -> afterScope.set(() -> {
@@ -1019,8 +1046,10 @@ public final class AuditRegression {
         var page = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(start))
                 .param("startedBefore", String.valueOf(start + 2)).param("pageSize", "1"))
                 .andReturn().getResponse().getContentAsString());
-        if (!checkedScopes.getFirst().candidates().contains(30L) || page.path("total").asLong() != 1
+        if (!checkedScopes.getFirst().candidates().contains(32L) || checkedScopes.getLast().candidates().contains(32L)
+                || page.path("total").asLong() != 1
                 || !"expiry-visible".equals(page.at("/items/0/executionId").asText())
+                || page.at("/options/models").findValuesAsText("id").contains("69004")
                 || !page.at("/options/organizations").findValuesAsText("id").equals(List.of("29"))) {
             throw new AssertionError("An off-page expiry must refresh the total and filter options together: " + page);
         }
@@ -1034,22 +1063,29 @@ public final class AuditRegression {
         long start = now - java.time.Duration.ofDays(20).toMillis();
         insertExecution(jdbc, "audit-bulk-allowed", 29L, start, now + 60_000);
         insertExecution(jdbc, "audit-bulk-global", null, start, now + 60_000);
+        insertExecution(jdbc, "audit-bulk-other-day", 30L, start - 1, now + 60_000);
+        jdbc.update("update core_ai_audit_execution set model_id=69005, model_identifier='other-day-model' where id='audit-bulk-other-day'");
         for (long organization = 1000; organization < 2100; organization++) {
             insertExecution(jdbc, "audit-bulk-" + organization, organization, start, now + 60_000);
         }
-        restriction.set(Set.of(29L));
+        restriction.set(Set.of(29L, 30L));
         var request = get("/ai/audit").param("startedFrom", String.valueOf(start))
                 .param("startedBefore", String.valueOf(start + 1)).param("pageSize", "1")
                 .header("X-DE-Error-Contract", "2");
         checkedScopes.clear();
         var response = json.readTree(mvc.perform(request).andReturn().getResponse().getContentAsString());
-        if (checkedScopes.size() != 2 || checkedScopes.getFirst().candidates().size() != 1102
-                || !checkedScopes.getLast().candidates().equals(new HashSet<>(Arrays.asList(null, 29L)))
+        if (checkedScopes.size() != 2 || checkedScopes.getFirst().candidates().size() != 1103
+                || !checkedScopes.getLast().candidates().equals(new HashSet<>(Arrays.asList(null, 29L, 30L)))
                 || checkedScopes.getFirst().transaction() == null || checkedScopes.getLast().transaction() == null
                 || checkedScopes.getFirst().transaction() == checkedScopes.getLast().transaction()
                 || response.path("total").asLong(-1) != 2 || response.path("items").size() != 1
+                || !response.at("/options/models").findValuesAsText("id").contains("69005")
                 || !response.at("/options/organizations").findValuesAsText("id").equals(List.of("29", "global"))) {
             throw new AssertionError("List must use one bulk scope for rows, options and total, then recheck it: " + response);
+        }
+        afterScope.set(() -> restriction.set(Set.of(29L)));
+        if (mvc.perform(request).andReturn().getResponse().getStatus() != 403) {
+            throw new AssertionError("Revoking a workspace that only contributes model options must deny the full response");
         }
         afterScope.set(() -> restriction.set(Set.of()));
         if (mvc.perform(request).andReturn().getResponse().getStatus() != 403) {
@@ -1061,7 +1097,7 @@ public final class AuditRegression {
                 || !"audit-bulk-global".equals(wide.at("/items/0/executionId").asText())) {
             throw new AssertionError("Large authorized scope must keep exact options, total and page: " + wide);
         }
-        System.out.println("PASS AI audit list and options use one bulk decision and one fresh recheck across 1102 candidates");
+        System.out.println("PASS AI audit list and options use one bulk decision and one fresh recheck across 1103 candidates");
     }
 
     private static void verifyLargeNameFilters(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
@@ -1258,13 +1294,14 @@ public final class AuditRegression {
         System.out.println("PASS refusal audit respects outage, administrator authorization and expiry without recording SQL");
     }
 
-    private static void assertDiagnosticMatch(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
+    private static com.fasterxml.jackson.databind.JsonNode assertDiagnosticMatch(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
             String number, String expectedExecution) throws Exception {
         var response = mvc.perform(get("/ai/audit/lookup").param("number", number)).andReturn().getResponse();
         var result = json.readTree(response.getContentAsString());
         if (response.getStatus() != 200 || !result.isArray()
                 || !result.findValuesAsText("executionId").equals(expectedExecution == null ? List.of() : List.of(expectedExecution)))
             throw new AssertionError("Diagnostic ID must resolve only its retained and authorized execution: " + result);
+        return result.path(0);
     }
 
     private static AiAuditNames auditNames(AiAccess auditAccess, StaticListableBeanFactory beans) {

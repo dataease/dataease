@@ -51,6 +51,7 @@ public interface AiAuditApi {
             this(stage, httpStatus, providerCode, failedItems, partialResult, null, null, null, null, null);
         }
     }
+    /** modelName is the current display name, modelIdentifier is the value recorded at execution. */
     record Summary(String executionId, String taskId, String attemptId, String sourceAttemptId, Integer attemptNumber,
             @JsonSerialize(using = ToStringSerializer.class) Long actorId,
             @JsonSerialize(using = ToStringSerializer.class) Long organizationId,
@@ -62,7 +63,21 @@ public interface AiAuditApi {
             Boolean incomplete, Long gapCount, Integer lastSequence,
             String actorName, String actorAccount, String organizationName, String resourceId, String resourceName,
             Long durationMillis, TokenUsage tokenUsage, int modelCount, String cancellationReason, String failureCode, Long runStartedAt,
-            TaskDiagnostics taskDiagnostics) {
+            TaskDiagnostics taskDiagnostics, String modelName) {
+        public Summary(String executionId, String taskId, String attemptId, String sourceAttemptId, Integer attemptNumber,
+                Long actorId, Long organizationId, Long proxyOrganizationId, String feature, String resourceReference,
+                String deploymentMode, Long modelId, Long modelRevision, Long credentialRevision, Long settingRevision,
+                String modelIdentifier, Long startedAt, Long finishedAt, Long retentionExpiresAt, String status,
+                Boolean incomplete, Long gapCount, Integer lastSequence,
+                String actorName, String actorAccount, String organizationName, String resourceId, String resourceName,
+                Long durationMillis, TokenUsage tokenUsage, int modelCount, String cancellationReason, String failureCode,
+                Long runStartedAt, TaskDiagnostics taskDiagnostics) {
+            this(executionId, taskId, attemptId, sourceAttemptId, attemptNumber, actorId, organizationId, proxyOrganizationId,
+                    feature, resourceReference, deploymentMode, modelId, modelRevision, credentialRevision, settingRevision,
+                    modelIdentifier, startedAt, finishedAt, retentionExpiresAt, status, incomplete, gapCount, lastSequence,
+                    actorName, actorAccount, organizationName, resourceId, resourceName, durationMillis, tokenUsage, modelCount,
+                    cancellationReason, failureCode, runStartedAt, taskDiagnostics, null);
+        }
         public Summary(String executionId, String taskId, String attemptId, String sourceAttemptId, Integer attemptNumber,
                 Long actorId, Long organizationId, Long proxyOrganizationId, String feature, String resourceReference,
                 String deploymentMode, Long modelId, Long modelRevision, Long credentialRevision, Long settingRevision,
@@ -124,7 +139,17 @@ public interface AiAuditApi {
             Integer technicalRetries, Integer corrections, String recoveryReason, Long startedAt, Long finishedAt, Long durationMillis,
             String status, String errorCode, Boolean incomplete, Boolean captureTruncated, Boolean validationFailed,
             @JsonSerialize(using = ToStringSerializer.class) Long modelId, Long modelRevision, Long credentialRevision,
-            Long settingRevision, String modelIdentifier, TokenUsage tokenUsage) { }
+            Long settingRevision, String modelIdentifier, TokenUsage tokenUsage, String modelName) {
+        public EntryMetadata(Long id, Integer sequence, String stepId, Long previousEntryId, Integer previousSequence,
+                String kind, String toolName, Integer technicalRetries, Integer corrections, String recoveryReason,
+                Long startedAt, Long finishedAt, Long durationMillis, String status, String errorCode, Boolean incomplete,
+                Boolean captureTruncated, Boolean validationFailed, Long modelId, Long modelRevision, Long credentialRevision,
+                Long settingRevision, String modelIdentifier, TokenUsage tokenUsage) {
+            this(id, sequence, stepId, previousEntryId, previousSequence, kind, toolName, technicalRetries, corrections,
+                    recoveryReason, startedAt, finishedAt, durationMillis, status, errorCode, incomplete, captureTruncated,
+                    validationFailed, modelId, modelRevision, credentialRevision, settingRevision, modelIdentifier, tokenUsage, null);
+        }
+    }
     record EntryEvidence(String requestBody, String responseBody, String usageJson) { }
 
     record Entry(@JsonSerialize(using = ToStringSerializer.class) Long id, Integer sequence, String stepId, @JsonSerialize(using = ToStringSerializer.class) Long previousEntryId, String kind,
