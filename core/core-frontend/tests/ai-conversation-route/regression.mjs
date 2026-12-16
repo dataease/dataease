@@ -282,7 +282,7 @@ function relationPanel(context, requests) {
     vue: { ...vue, onMounted: noop, useModel: () => vue.ref('') },
     '@/assets/svg/icon_edit_outlined.svg': {},
     '@/assets/svg/icon_delete-trash_outlined.svg': {},
-    'element-plus-secondary': {},
+    'element-plus-secondary': { ElMessageBox: { confirm: noop } },
     '@/views/visualized/data/dataset/form/util': {},
     '@/components/grid-table/src/GridTable.vue': {},
     './DatasourceMetadataAi.vue': {},
@@ -291,7 +291,10 @@ function relationPanel(context, requests) {
       listDatasourceTables: () => requests.shift().promise,
       getTableField: async () => ({ data: [] })
     },
-    '@/api/datasourceRelation': { listDatasourceRelations: async () => ({ data: [] }) }
+    '@/api/datasourceRelation': {
+      listDatasourceRelations: async () => ({ data: [] }),
+      removeDatasourceRelation: noop
+    }
   })
   const scope = vue.effectScope()
   context.after(() => scope.stop())
@@ -336,6 +339,25 @@ test('a metadata refresh opens the selected relation once even if the edit reque
   await settle()
   assert.equal(panel.drawer, false)
   assert.deepEqual([...panel.tableOptions], ['A', 'B'])
+})
+
+test('deleting a relation cancels only the pending edit for that relation', async context => {
+  for (const deletedId of ['42', '43']) {
+    const manual = Promise.withResolvers()
+    const panel = relationPanel(context, [manual, { promise: available() }])
+    const row = { ...panel.newRelation(), id: '42', name: 'AB', leftTable: 'A', rightTable: 'B' }
+    panel.openRelation(row)
+    await panel.removeRelation({ ...row, id: deletedId })
+    const keepEditing = deletedId !== row.id
+    assert.deepEqual([...panel.tableOptions], ['A', 'B'])
+    assert.equal(panel.drawer, keepEditing)
+    if (keepEditing) assert.equal(panel.relation.id, row.id)
+
+    manual.resolve({ data: [{ tableName: 'old' }] })
+    await settle()
+    assert.equal(panel.drawer, keepEditing)
+    assert.deepEqual([...panel.tableOptions], ['A', 'B'])
+  }
 })
 
 test('a failed metadata table refresh clears the pending open before a retry', async context => {
