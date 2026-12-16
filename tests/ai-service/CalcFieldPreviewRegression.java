@@ -175,9 +175,12 @@ public final class CalcFieldPreviewRegression {
             assertVerdict(data, draft, 202, "AGGREGATE_PLACEHOLDER");
 
             String scalar = mysql ? "BIT_COUNT" : "bitCount";
+            // A sibling native aggregate must keep its normal placeholder while we check the scalar.
+            total.setOriginName("argMax([101], [101])");
             candidate.setOriginName(bind(scalar + "([Price])", name -> "101"));
             draft.setPreviewFieldId(202L);
             verifyPreviewRows(data, draft, candidate, "DETAIL_PASS", List.of("3"));
+            total.setOriginName("SUM([101])");
             candidate.setOriginName(bind(scalar + "([Price], 2)", name -> "101"));
             try {
                 data.previewCalcField(draft, 202, System.currentTimeMillis() + 10000);
