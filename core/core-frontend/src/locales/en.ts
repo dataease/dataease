@@ -13,10 +13,10 @@ export default {
     keep_role_tip:
       'Keep permissions granted directly to roles. Inherited permissions from the old location expire and are recalculated after the move.',
     cascade_tip:
-      'Apply both choices to all subfolders and resources. Subfolders and resources always move with the selected folder.',
+      'When selected, the two permission settings above apply to all folders and resources under the original folder.',
     keep_user: 'Keep direct user permissions',
     keep_role: 'Keep direct role permissions',
-    cascade: 'Apply these choices to all descendants',
+    cascade: 'Apply permissions to subfolders and resources',
     subtree: 'All subfolders and resources move with this folder. Their structure stays the same.',
     refresh: 'Refresh the resource list and select the destination again.'
   },
