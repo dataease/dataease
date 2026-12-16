@@ -213,26 +213,19 @@ const hasBlockingSheetIssue = computed(() =>
   })
 )
 
-const diffNotice = computed(() => {
-  let missing = 0
-  let news = 0
-  for (const sheet of sheets.value) {
-    const target = targetName(sheet)
-    const mapping = mappingState[target] || {}
-    missing += (sheet.targetFields || []).filter(f => !mapping[f]).length
-    const mappedSources = new Set(Object.values(mapping).filter(Boolean))
-    const sourceName = sourceSheetByTarget[target] || sheet.sheetName
-    const sourceColumns =
-      sheets.value.find(s => s.sheetName === sourceName)?.sourceColumns ||
-      sourceSheetFromUpload(sourceName)?.sourceColumns ||
-      []
-    news += sourceColumns.filter(
-      col =>
-        !(sheet.targetFields || []).some(f => normalizeField(f) === normalizeField(col)) &&
-        !mappedSources.has(col)
-    ).length
-  }
-  return t('data_source.append_missing_hint', { missing, news })
+const activeSheetMissingCount = computed(() => {
+  const target = activeTargetPreview.value
+  if (!target) return 0
+  const mapping = currentMapping.value || {}
+  return (target.targetFields || []).filter(f => !mapping[f]).length
+})
+
+const activeSheetHasDuplicateSource = computed(() => {
+  const target = activeTargetPreview.value
+  if (!target) return false
+  const mapping = currentMapping.value || {}
+  const sources = (target.targetFields || []).map(f => mapping[f]).filter(Boolean)
+  return new Set(sources).size !== sources.length
 })
 
 const currentSheetNewColumns = computed(() => {
@@ -246,6 +239,12 @@ const currentSheetNewColumns = computed(() => {
       !(target.targetFields || []).some(f => normalizeField(f) === normalizeField(col)) &&
       !mappedSources.has(col)
   )
+})
+
+const diffNotice = computed(() => {
+  const missing = activeSheetMissingCount.value
+  const news = currentSheetNewColumns.value.length
+  return t('data_source.append_missing_hint', { missing, news })
 })
 
 const footerNote = computed(() => {
@@ -569,9 +568,14 @@ defineExpose({ open })
           </span>
         </div>
 
-        <div v-if="hasUnmatched || hasDuplicateSource" class="append-notice error">
+        <div
+          v-if="activeSheetMissingCount > 0 || activeSheetHasDuplicateSource"
+          class="append-notice error"
+        >
           <component :is="icon_warning_colorful_red" class="notice-icon" />
-          <span>{{ hasUnmatched ? diffNotice : t('data_source.append_duplicate_source') }}</span>
+          <span>{{
+            activeSheetMissingCount > 0 ? diffNotice : t('data_source.append_duplicate_source')
+          }}</span>
           <el-button link class="handle-diff" @click="activeTab = 'mapping'">
             {{ t('data_source.append_handle_diff') }}
           </el-button>
