@@ -224,7 +224,10 @@ const removeRelation = async (row: Relation) => {
   } catch {
     return
   }
-  await runSave(() => removeDatasourceRelation(props.datasourceId, id))
+  await runSave(async () => {
+    await removeDatasourceRelation(props.datasourceId, id)
+    if (pendingRelation?.id === id) pendingRelation = undefined
+  })
 }
 
 const fieldType = (field: PhysicalField) => field.fieldType || field.type
