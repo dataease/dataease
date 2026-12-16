@@ -193,7 +193,7 @@ public final class DatasetSqlPhysicalRegression {
                     table.setName("Orders".equals(name) ? "Active sales" : "");
                     tables.add(table);
                 }
-                return new PhysicalTableCatalog("Sales", tables, name -> {
+                return new PhysicalTableCatalog("Sales", "Sales", tables, name -> {
                     reads.add(name);
                     if ("History".equals(name)) return List.of(field("NetAmount"), field("netamount"));
                     return List.of(field("NetAmount"), field("Label]Text"), field("Label`Text"));
@@ -214,6 +214,7 @@ public final class DatasetSqlPhysicalRegression {
         if (!reads.isEmpty()) throw new AssertionError("A read outside task scope reached the driver: " + reads);
         var choice = scene.beginTurn(context, "1", List.of("Orders"));
         assertStatus(choice, "propose_sql", "sql", "SELECT COUNT(*) FROM \"Sales\".\"Orders\"", "PREVIEW_PASS");
+        assertStatus(choice, "propose_sql", "sql", "SELECT COUNT(*) FROM \"Orders\"", "PREVIEW_PASS");
         if (!reads.isEmpty()) throw new AssertionError("A catalog check should not read every field");
         assertStatus(choice, "propose_sql", "sql", "SELECT * FROM \"Sales\".\"History\"", "table_unchecked");
         String discovery = call(turn, "search_physical_tables", "terms", "active sales");
@@ -270,9 +271,11 @@ public final class DatasetSqlPhysicalRegression {
         source.set("mysql");
         var ticks = scene.beginTurn(scene.resolve("11", ""), "Show Label`Text in Order`Headers");
         call(ticks, "get_table_fields", "table", "Order`Headers");
-        var missing = json.readTree(call(ticks, "propose_sql", "sql", "SELECT `Label``Text` FROM `Order``Headers`"));
-        if (!"namespace".equals(missing.path("code").asText())) throw new AssertionError(missing);
-        String reference = missing.path("expectedTableReference").asText();
+        assertStatus(ticks, "propose_sql", "sql", "SELECT `Label``Text` FROM `Order``Headers`", "PREVIEW_PASS");
+        var wrong = json.readTree(call(ticks, "propose_sql", "sql", "SELECT `Label``Text` FROM `Other`.`Order``Headers`"));
+        if (!"namespace".equals(wrong.path("code").asText())) throw new AssertionError(wrong);
+        String reference = wrong.path("expectedTableReference").asText();
+        if (!"`Sales`.`Order``Headers`".equals(reference)) throw new AssertionError(wrong);
         assertStatus(ticks, "propose_sql", "sql", "SELECT `Label``Text` FROM " + reference, "PREVIEW_PASS");
         assertStatus(ticks, "propose_sql", "sql", "SELECT `Label``Text` FROM `Sales`.`Order``Headers` LIMIT 10 OFFSET 1", "PREVIEW_PASS");
         var ambiguous = scene.beginTurn(scene.resolve("11", ""), "Show History");
@@ -308,7 +311,7 @@ public final class DatasetSqlPhysicalRegression {
         table.setTableName("Order.\"Items");
         String schema = PhysicalTableCatalog.configuredNamespace("dm", "{\"schema\":\"wei.test\",\"customDriver\":{}}");
         var catalog = new PhysicalTableCatalog(schema, List.of(table), name -> { throw new AssertionError(name); });
-        if (!table.getTableName().equals(catalog.resolveTable("\"wei.test\".\"Order.\"\"Items\""))
+        if (catalog.isDefaultNamespace() || !table.getTableName().equals(catalog.resolveTable("\"wei.test\".\"Order.\"\"Items\""))
                 || !table.getTableName().equals(catalog.resolveTable("[wei.test].[Order.\"Items]"))
                 || catalog.resolveTable("\"other\".\"Order.\"\"Items\"") != null
                 || PhysicalTableCatalog.configuredNamespace("custom", "opaque") != null

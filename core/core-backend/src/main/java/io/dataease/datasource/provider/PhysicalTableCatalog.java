@@ -15,6 +15,7 @@ public final class PhysicalTableCatalog {
     private final Map<String, String> labels;
     private final Function<String, List<TableField>> reader;
     private final String namespace;
+    private final boolean defaultNamespace;
     private final Set<String> duplicateNames;
     private static final String PART = "(?:[\\p{L}\\p{N}_$]+|\"(?:[^\"]|\"\")*+\"|`(?:[^`]|``)*+`|\\[(?:[^\\]]|\\]\\])*+\\])";
     private static final Pattern REFERENCE = Pattern.compile("(?:(" + PART + ")\\s*\\.\\s*)?(" + PART + ")");
@@ -26,7 +27,12 @@ public final class PhysicalTableCatalog {
     }
 
     public PhysicalTableCatalog(String namespace, List<DatasetTableDTO> tables, Function<String, List<TableField>> reader) {
+        this(namespace, null, tables, reader);
+    }
+
+    public PhysicalTableCatalog(String namespace, String connectionDefault, List<DatasetTableDTO> tables, Function<String, List<TableField>> reader) {
         this.namespace = namespace;
+        this.defaultNamespace = namespace != null && namespace.equals(connectionDefault);
         var names = new LinkedHashMap<String, String>();
         var duplicates = new HashSet<String>();
         for (var table : tables) {
@@ -40,6 +46,7 @@ public final class PhysicalTableCatalog {
 
     public Map<String, String> labels() { return labels; }
     public String namespace() { return namespace; }
+    public boolean isDefaultNamespace() { return defaultNamespace; }
 
     public boolean systemNamespace() {
         if (namespace == null) return false;
@@ -61,12 +68,16 @@ public final class PhysicalTableCatalog {
                 && labels.keySet().stream().anyMatch(other -> !name.equals(other) && name.equalsIgnoreCase(other));
     }
 
+    public static boolean usesDatabaseAsNamespace(String type) {
+        return Set.of("mysql", "mariadb", "TiDB").contains(type);
+    }
+
     public static String configuredNamespace(String type, String configuration) {
         if (configuration == null || DatasourceConfiguration.usesDeEngine(type)) return null;
         try {
             var source = JSON.readTree(configuration);
             if (source == null || !source.isObject()) return null;
-            if (Set.of("mysql", "mariadb", "TiDB").contains(type)) {
+            if (usesDatabaseAsNamespace(type)) {
                 if ("jdbcUrl".equalsIgnoreCase(source.path("urlType").asText())) {
                     var jdbc = MYSQL_DATABASE.matcher(source.path("jdbcUrl").asText());
                     return jdbc.matches() ? jdbc.group(1) : null;

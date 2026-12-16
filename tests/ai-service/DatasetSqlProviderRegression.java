@@ -86,7 +86,7 @@ public final class DatasetSqlProviderRegression {
                 };
                 var schema = new DatasourceSchemaDTO();
                 schema.setId(11L); schema.setSchemaAlias("s_a_11"); schema.setType(mysql ? "mysql" : "h2");
-                schema.setConfiguration(mysql ? "{\"dataBase\":\"physical_1022981\"}" : "{}");
+                schema.setConfiguration(mysql ? "{\"dataBase\":\"physical_1022981\"}" : "{\"schema\":\"PUBLIC\"}");
                 var metadata = new AiDatasourceTools(null, null, null, null) {
                     @Override public Datasource resolve(String id) { return new Datasource(id, "fixture", "1", schema.getType()); }
                     @Override public Datasource authorize(Scope scope) { return resolve(scope.resourceId()); }
@@ -125,7 +125,16 @@ public final class DatasetSqlProviderRegression {
                 if (!mysql) {
                     executeCheckedCrossProposal(scene, calcite);
                     statement.execute("CREATE TABLE \"CaseColumns\"(\"NetAmount\" INT, \"netamount\" VARCHAR(12))");
-                    verifyCaseDistinctFields(provider.openCatalog(schema, (name, label) -> true));
+                    var catalog = provider.openCatalog(schema, (name, label) -> true);
+                    verifyCaseDistinctFields(catalog);
+                    if (!catalog.isDefaultNamespace()) throw new AssertionError("Expected PUBLIC as the JDBC default");
+                    schema.setConfiguration("{\"schema\":\"OTHER_SCOPE\"}");
+                    var other = scene.beginTurn(scene.resolve("11", ""), "Show ZZ_Channel_Live");
+                    String sql = "SELECT * FROM \"ZZ_Channel_Live\"";
+                    var rejected = ToolConversationRegression.JSON.readTree(other.execute("propose_sql", Map.of("sql", sql), () -> {}, Long.MAX_VALUE));
+                    if (!"namespace".equals(rejected.path("code").asText())
+                            || !"\"OTHER_SCOPE\".\"ZZ_Channel_Live\"".equals(rejected.path("expectedTableReference").asText()))
+                        throw new AssertionError("Do not preview a same-named table in PUBLIC: " + rejected);
                 }
             }
         }
