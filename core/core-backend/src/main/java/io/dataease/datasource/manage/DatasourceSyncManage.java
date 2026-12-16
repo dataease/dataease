@@ -166,6 +166,7 @@ public class DatasourceSyncManage {
                 }
 
             } finally {
+                datasetTableTaskLog.setEndTime(System.currentTimeMillis());
                 datasourceTaskServer.saveLog(datasetTableTaskLog);
             }
         }
