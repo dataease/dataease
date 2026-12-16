@@ -1205,8 +1205,8 @@ defineExpose({ open })
   width: 200px;
 }
 
-.sheet-select.is-error :deep(.el-select__wrapper),
-.sheet-select.is-error :deep(.el-input__wrapper) {
+.sheet-select.is-error :deep(.ed-select__wrapper),
+.sheet-select.is-error :deep(.ed-input__wrapper) {
   box-shadow: 0 0 0 1px #f54a45 inset;
 }
 

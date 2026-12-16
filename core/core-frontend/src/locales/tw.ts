@@ -1377,7 +1377,7 @@ export default {
     append_target_table: '目標表：',
     append_source_sheet: '來源 Sheet',
     append_source_sheet_none: '無',
-    append_source_sheet_missing: '未比對到來源 Sheet，請選擇來源 Sheet 或選擇「無」。',
+    append_source_sheet_missing: '缺失來源Sheet',
     append_sheet_skipped_hint: '目前 sheet 已放棄追加，本次不會寫入資料。',
     append_incremental_confirm: '我確認檔案為增量批次，並知曉整檔追加的重複風險',
     append_field_count: '已有 {count} 個欄位',
