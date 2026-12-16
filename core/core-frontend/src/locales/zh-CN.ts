@@ -1375,7 +1375,7 @@ export default {
     append_source_sheet: '来源 Sheet',
     append_source_sheet_none: '无',
     append_source_sheet_missing: '缺失来源Sheet',
-    append_sheet_skipped_hint: '当前 sheet 已放弃追加，本次不会写入数据。',
+    append_sheet_skipped_hint: '本 Sheet 页不追加数据。',
     append_incremental_confirm: '我确认文件为增量批次，并知晓整文件追加的重复风险',
     append_field_count: '已有 {count} 个字段',
     append_row_count: '本次 {rows} 行',
