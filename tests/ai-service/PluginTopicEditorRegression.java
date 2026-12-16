@@ -130,7 +130,7 @@ final class PluginTopicEditorRegression {
                 return fields(scope, table, true);
             }
         };
-        var sql = new AiDatasetSqlScene(metadata, dialects, new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), null);
+        var sql = new AiDatasetSqlScene(metadata, dialects, new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), null, DatasetSqlPreviewRegression.assistantPreview());
         var calcFixture = new CalcFieldRegression();
         var calc = calcFixture.scene(metadata, dialects);
         var revisions = new java.util.ArrayList<String>();
@@ -234,7 +234,7 @@ final class PluginTopicEditorRegression {
         }
         check(scene.applicable(result), "The author must be able to apply the suggestion to the draft");
         if (sql) {
-            check("NOT_RUN".equals(status) && "SQL_SUGGESTION".equals(result.type()) && tool.parameters().get("sql").equals(result.sql()),
+            check("PREVIEW_PASS".equals(status) && "SQL_SUGGESTION".equals(result.type()) && tool.parameters().get("sql").equals(result.sql()),
                     "Expected an unexecuted SQL draft: " + result);
         } else {
             String expected = "DETAIL_PASS";

@@ -36,7 +36,7 @@ public class DatasetSqlSemanticTools {
             var evidence = inspect(scope, structure.table(), structure);
             scope.recordChecked(structure, true, List.of());
             var projection = JSON.<com.fasterxml.jackson.databind.node.ObjectNode>valueToTree(evidence);
-            projection.set("namespaceParts", JSON.valueToTree(scope.executionNamespace(structure.table())));
+            projection.set("namespaceParts", JSON.valueToTree(scope.executionNamespace()));
             return AiToolProtocol.result(projection);
         });
     }
@@ -55,7 +55,7 @@ public class DatasetSqlSemanticTools {
             scope.recordChecked(physical, false, names);
             var found = selected.stream().map(FieldEvidence::name).collect(Collectors.toSet());
             return AiToolProtocol.result(Map.of("source", "CURRENT_READ", "table", physical.table(), "fields", selected,
-                    "namespaceParts", scope.executionNamespace(physical.table()), "absentFields", names.stream().filter(n -> !found.contains(n)).toList()));
+                    "namespaceParts", scope.executionNamespace(), "absentFields", names.stream().filter(n -> !found.contains(n)).toList()));
         });
     }
 

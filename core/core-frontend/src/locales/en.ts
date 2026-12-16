@@ -183,6 +183,14 @@ export default {
     suggested_sql: 'Suggested SQL',
     sql_preview_pass: 'Suggested SQL (one-row preview passed)',
     sql_preview_empty: 'Suggested SQL (preview succeeded, no rows returned)',
+    sql_preview_parameters_required:
+      'The suggested SQL needs parameter values. Apply it to the draft, check parameters and system variables, then click Run.',
+    sql_preview_timeout:
+      'The SQL preview timed out. Apply the suggestion to the draft, narrow the query, then click Run.',
+    sql_preview_connection_failed:
+      'The preview could not connect to the data source. Once the connection is restored, apply the suggested SQL to the draft and click Run.',
+    sql_preview_failed:
+      'SQL preview failed. Apply the suggestion to the draft, check the SQL, then click Run.',
     sql_manual_validation_required:
       'To verify the suggested SQL, apply it to the draft and click Run.',
     unrun_sql: 'Suggested SQL (not run)',

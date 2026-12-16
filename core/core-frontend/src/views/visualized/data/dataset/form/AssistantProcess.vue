@@ -47,10 +47,15 @@ const verdict = (tool: AiConversationTool, error?: string) => {
   if (tool.status === 'CANCELLED') return tr('tool_cancelled')
   if (tool.status === 'FAILED')
     return tr(error === 'table_outside_task' ? 'table_unconfirmed' : 'tool_failed')
-  if (isTableOutsideTask(parseToolResult(tool.result))) return tr('table_unconfirmed')
-  const outcome = toolOutcome(tool)
-  const sqlKey = tool.name === 'propose_sql' && sqlValidationKey(outcome)
-  if (sqlKey) return tr(sqlKey)
+  const result = parseToolResult(tool.result)
+  if (isTableOutsideTask(result)) return tr('table_unconfirmed')
+  const outcome = toolOutcome(tool, result)
+  if (tool.name === 'propose_sql') {
+    const reason =
+      result && typeof result === 'object' && 'reason' in result ? result.reason : undefined
+    const sqlKey = sqlValidationKey(outcome, reason)
+    if (sqlKey) return tr(sqlKey)
+  }
   switch (outcome) {
     case 'CLARIFY_SEARCH_TERM':
       return tr('search_needs_business_term')

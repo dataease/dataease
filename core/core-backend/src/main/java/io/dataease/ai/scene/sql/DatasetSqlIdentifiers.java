@@ -12,31 +12,31 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Identifier rules of the SQL that the selected node actually sends to its execution engine. */
-record DatasetSqlIdentifiers(String engine, char open, char close, CaseFold fold, boolean caseAmbiguous, boolean cross, boolean canProveWildcard) {
+record DatasetSqlIdentifiers(String engine, char open, char close, CaseFold fold, boolean caseAmbiguous, boolean cross) {
     private static final Pattern SQL_LITERAL = Pattern.compile(
             "\\$(?:f2cde)?\\[[^\\[\\]\\r\\n]+]|'(?:[^']|'')*+'|\"(?:[^\"]|\"\")*+\"|"
                     + "`(?:[^`]|``)*+`|\\[(?:[^\\]]|\\]\\])*+\\]|--[^\\r\\n]*|/\\*");
     private enum CaseFold { UPPER, LOWER, NONE, UNKNOWN }
 
-    static DatasetSqlIdentifiers forDialect(AiQueryDialect.Dialect dialect, boolean cross, String sourceType) {
+    static DatasetSqlIdentifiers forDialect(AiQueryDialect.Dialect dialect, boolean cross) {
         var adapter = dialect.adapter();
-        var base = forAdapter(adapter, cross, sourceType);
+        var base = forAdapter(adapter, cross);
         if (cross || !dialect.canGenerateDraft()) return base;
         var delimiters = dialect.pluginIdentifierDelimiters();
         if (delimiters == null) return dialect.overridesIdentifiers() ? null : base;
         char open = delimiters.prefix().charAt(0);
         char close = delimiters.suffix().charAt(0);
         if (base != null && base.open() == open && base.close() == close && !dialect.overridesIdentifiers()) return base;
-        // A base of Calcite still validates syntax with its fixed Lex.JAVA quote style.
+        // Calcite uses the editor's fixed quoting convention.
         if ("calcite".equals(adapter) && (open != '`' || close != '`')) return null;
         return new DatasetSqlIdentifiers(adapter == null ? AiQueryDialect.INDEPENDENT_PLUGIN : adapter,
-                open, close, CaseFold.UNKNOWN, true, false, false);
+                open, close, CaseFold.UNKNOWN, true, false);
     }
 
-    private static DatasetSqlIdentifiers forAdapter(String adapter, boolean cross, String sourceType) {
+    private static DatasetSqlIdentifiers forAdapter(String adapter, boolean cross) {
         if (adapter == null) return null;
-        if ("calcite".equals(adapter)) return new DatasetSqlIdentifiers(adapter, '`', '`', CaseFold.NONE, true, cross, false);
-        if ("dm".equals(adapter)) return new DatasetSqlIdentifiers(adapter, '"', '"', CaseFold.UPPER, false, cross, false);
+        if ("calcite".equals(adapter)) return new DatasetSqlIdentifiers(adapter, '`', '`', CaseFold.NONE, true, cross);
+        if ("dm".equals(adapter)) return new DatasetSqlIdentifiers(adapter, '"', '"', CaseFold.UPPER, false, cross);
         var config = Arrays.stream(DatasourceType.values()).filter(type -> adapter.equalsIgnoreCase(type.getType()))
                 .findFirst().orElse(null);
         if (config == null || config.getPrefix() == null) return null;
@@ -49,8 +49,7 @@ record DatasetSqlIdentifiers(String engine, char open, char close, CaseFold fold
             case "mysql", "mariadb", "tidb", "sqlserver", "doris", "starrocks" -> true;
             default -> false;
         };
-        return new DatasetSqlIdentifiers(adapter, config.getPrefix().charAt(0), config.getSuffix().charAt(0), fold, caseAmbiguous, cross,
-                "pg".equals(sourceType) || "gaussdb".equals(sourceType) || "kingbase".equals(sourceType));
+        return new DatasetSqlIdentifiers(adapter, config.getPrefix().charAt(0), config.getSuffix().charAt(0), fold, caseAmbiguous, cross);
     }
 
     boolean requiresQuoting() {

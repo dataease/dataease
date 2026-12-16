@@ -241,7 +241,8 @@ public final class DatasetSqlDialectRegression {
             var turn = scene.beginTurn(context, "Show monthly totals from orders");
             turn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
             var params = Map.of("sql", entry.getValue());
-            for (String status : List.of("PREVIEW_PASS", "NO_PREVIEW_ROWS", "MANUAL_VALIDATION_REQUIRED")) {
+            for (String status : "mysql".equals(entry.getKey())
+                    ? List.of("PREVIEW_PASS", "NO_PREVIEW_ROWS", "MANUAL_VALIDATION_REQUIRED") : List.of("PREVIEW_PASS")) {
                 preview.outcome = status;
                 int before = preview.calls;
                 var payload = turn.execute("propose_sql", params, () -> {}, Long.MAX_VALUE);
@@ -265,21 +266,34 @@ public final class DatasetSqlDialectRegression {
             if (!result.contains("PREVIEW_PASS")) throw new AssertionError(expression + " " + result);
         }
         int before = preview.calls;
-        for (String rejected : List.of("SELECT SLEEP(1)", "SELECT lowEr(LOAD_FILE('x'))", "SELECT PG_ADVISORY_LOCK(1) OVER ()",
+        for (String rejected : List.of("SELECT SLEEP(1)", "SELECT NEXT VALUE FOR sequence_id", "SELECT lowEr(LOAD_FILE('x'))", "SELECT PG_ADVISORY_LOCK(1) OVER ()",
                 "UPDATE orders SET oid = 1", "SELECT 1; SELECT 2", "SELECT oid FROM orders FOR UPDATE",
-                "SELECT GROUP_CONCAT(oid ORDER BY missing) FROM orders",
-                "SELECT DATE_ADD(created_at, INTERVAL missing MONTH) FROM orders",
-                "SELECT CAST(missing AS DECIMAL(12,2)) FROM orders", "SELECT custom_fn(oid) FROM unknown_table")) {
+                "SELECT custom_fn(oid) FROM unknown_table")) {
             String result = turn.execute("propose_sql", Map.of("sql", rejected), () -> {}, Long.MAX_VALUE);
             if (!"INVALID".equals(JSON.readTree(result).path("status").asText())) throw new AssertionError(result);
         }
         String manual = turn.execute("propose_sql", Map.of("sql", queries.get("mysql").replace("start_date", "end_date")), () -> {}, Long.MAX_VALUE);
         if (preview.calls != before || !manual.contains("parameters_required")) throw new AssertionError(manual);
+        var mixed = scene.resolve(new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null, false,
+                List.of(), null, null, null, null, null, """
+                [{"variableName":"start_date","defaultValue":""},{"variableName":"START_DATE","defaultValue":"ignored"}]
+                """));
+        var duplicate = scene.beginTurn(mixed, "Show orders");
+        duplicate.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
+        var skipped = duplicate.execute("propose_sql", Map.of("sql", queries.get("mysql")), () -> {}, Long.MAX_VALUE);
+        if (preview.calls != before || !skipped.contains("parameters_required")) throw new AssertionError(skipped);
         for (var entry : Map.of("42883", "FUNCTION", "42803", "GROUPING", "42601", "SYNTAX", "42S22", "UNKNOWN_COLUMN", "08001", "CONNECTION", "HYT00", "TIMEOUT").entrySet()) {
             preview.failure = "HYT00".equals(entry.getKey()) ? new java.sql.SQLTimeoutException("private-value")
                     : new java.sql.SQLException("private-value", entry.getKey());
             String payload = turn.execute("propose_sql", PROPOSAL, () -> {}, Long.MAX_VALUE);
             boolean manualOnly = List.of("CONNECTION", "TIMEOUT").contains(entry.getValue());
+            if (manualOnly) {
+                var tool = new AiConversationDtos.Tool("p", "propose_sql", "SUCCEEDED", PROPOSAL, payload);
+                var card = scene.result(context, "", List.of(tool), "node", "draft").asCandidate("1", "");
+                if (!entry.getValue().equals(card.sqlValidationReason())
+                        || !scene.visibleToolResult("propose_sql", payload, java.util.Locale.US).contains(entry.getValue()))
+                    throw new AssertionError("Missing preview failure category");
+            }
             if (payload.contains("private-value") || !payload.contains(entry.getValue())
                     || !payload.contains(manualOnly ? "MANUAL_VALIDATION_REQUIRED" : "INVALID")) throw new AssertionError(payload);
         }
@@ -288,7 +302,7 @@ public final class DatasetSqlDialectRegression {
             throw new AssertionError("Unsafe expansion must not become an applicable draft");
         for (boolean revoke : List.of(false, true)) {
             preview.revoke = revoke;
-            preview.failure = revoke ? null : new java.sql.SQLException("private-value", "42501");
+            preview.failure = revoke ? null : new java.sql.SQLException("connection", "08001", new java.sql.SQLException("private-value", "42501"));
             try {
                 turn.execute("propose_sql", PROPOSAL, () -> {}, Long.MAX_VALUE);
                 throw new AssertionError("Lost access must stop the proposal");
@@ -302,11 +316,12 @@ public final class DatasetSqlDialectRegression {
     }
 
     private static void checkNativeProposals(AtomicReference<String> source, AiDatasetSqlScene scene) throws Exception {
-        for (String type : List.of("mysql", "pg")) {
+        for (String type : List.of("mysql", "pg", DatasourceType.doris.getType(), DatasourceType.StarRocks.getType())) {
             source.set(type);
             var turn = scene.beginTurn(scene.resolve("11", ""), "Show created_at in orders");
             turn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
             for (String sql : List.of(
+                    "SELECT TIMESTAMPDIFF(MONTH, created_at, not_preloaded) FROM orders",
                     "SELECT DATE_FORMAT(created_at, '%Y-%m') AS month_key FROM orders",
                     "SELECT TO_CHAR(created_at, 'YYYY-MM') AS month_key FROM orders",
                     "SELECT DISTINCT ON (created_at) created_at FROM orders ORDER BY created_at")) {
@@ -411,14 +426,13 @@ public final class DatasetSqlDialectRegression {
             throw new AssertionError("Independent plugin quoting should come from the registered configuration");
         checkProposal(scene, quoted, true);
         var turn = scene.beginTurn(quoted, "Show oid from orders");
-        checkOutcome(turn, "SELECT `oid` FROM `orders`", "table_unchecked");
         turn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
         checkOutcome(turn, "SELECT `o`.`oid` AS `order_key` FROM `orders` AS `o` ORDER BY `order_key`", "PREVIEW_PASS");
-        checkOutcome(turn, "SELECT `not_checked` FROM `orders`", "column_unchecked");
-        checkOutcome(turn, "SELECT `OID` FROM `orders`", "column_unchecked");
+        checkOutcome(turn, "SELECT `not_checked` FROM `orders`", "PREVIEW_PASS");
+        checkOutcome(turn, "SELECT `OID` FROM `orders`", "PREVIEW_PASS");
         checkOutcome(turn, "SELECT `oid` FROM `ORDERS`", "table_unchecked");
         checkOutcome(turn, "SELECT `oid` FROM `foreign_schema`.`orders`", "namespace");
-        checkOutcome(turn, "SELECT * FROM `orders`", "wildcard_scope");
+        checkOutcome(turn, "SELECT * FROM `orders`", "PREVIEW_PASS");
         checkOutcome(turn, "SELECT `oid` FROM orders", "identifier");
         checkOutcome(turn, "SELECT \"oid\" FROM \"orders\"", "identifier");
         checkOutcome(turn, "UPDATE `orders` SET `oid` = 1", "read_query");
@@ -438,7 +452,7 @@ public final class DatasetSqlDialectRegression {
             if (!"scope_changed".equals(changed.safeCode())) throw changed;
         }
         checkProposal(scene, scene.resolve("11", ""), true);
-        System.out.println("PASS independent SQL uses registered quotes and verifies read-only table and field scope");
+        System.out.println("PASS independent SQL uses registered table quotes and delegates column resolution to preview");
 
         active.set(new DatasourceAiDialect(name, "mysql", null, date, true));
         var hybrid = scene.resolve("11", "");

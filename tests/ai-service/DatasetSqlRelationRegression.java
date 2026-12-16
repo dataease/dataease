@@ -53,7 +53,7 @@ public final class DatasetSqlRelationRegression {
             }
         };
         var registered = new ArrayList<>(List.of(buyer()));
-        var scene = new AiDatasetSqlScene(source, new AiQueryDialect(new EngineManage(), null), new DatasetSqlSemanticTools(source, DatasetSqlSemanticRegression.registry()), registry(registered));
+        var scene = new AiDatasetSqlScene(source, new AiQueryDialect(new EngineManage(), null), new DatasetSqlSemanticTools(source, DatasetSqlSemanticRegression.registry()), registry(registered), DatasetSqlPreviewRegression.assistantPreview());
         var context = scene.resolve("11", "");
         var argsMap = Map.of("fromTable", "orders", "toTable", "customers");
         var turn = scene.beginTurn(context, "Show orders oid and customers name, checking orders, customers and items");

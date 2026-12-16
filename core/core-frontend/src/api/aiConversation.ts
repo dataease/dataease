@@ -213,6 +213,7 @@ export interface AiAssistanceResult {
   candidateId?: string
   evidence?: AiSqlTableEvidence[] | null
   sqlValidation?: 'PREVIEW_PASS' | 'NO_PREVIEW_ROWS' | 'MANUAL_VALIDATION_REQUIRED' | null
+  sqlValidationReason?: 'parameters_required' | 'TIMEOUT' | 'CONNECTION' | 'FAILED' | null
   calcField?: AiCalcFieldSuggestion
   type: 'EXPLANATION' | 'SQL_SUGGESTION' | 'CALC_FIELD_SUGGESTION'
   text: string

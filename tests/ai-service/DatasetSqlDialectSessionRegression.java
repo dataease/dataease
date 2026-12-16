@@ -39,13 +39,13 @@ public final class DatasetSqlDialectSessionRegression {
         var dialects = new AiQueryDialect(new EngineManage(), plugins);
         var scene = new AiDatasetSqlScene(metadata, dialects,
                 new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()),
-                DatasetSqlRelationRegression.registry(List.of()));
+                DatasetSqlRelationRegression.registry(List.of()), DatasetSqlPreviewRegression.assistantPreview());
         Context single = open(scene, false);
         Context cross = open(scene, true);
         var turn = scene.beginTurn(single, "Show the month of created_at from orders");
         turn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
         var offered = turn.execute("propose_sql", Map.of("sql", "SELECT MONTH(created_at) FROM orders"), () -> {}, Long.MAX_VALUE);
-        if (!offered.contains("NOT_RUN")) throw new AssertionError("Expected an unrun MySQL proposal");
+        if (!offered.contains("PREVIEW_PASS")) throw new AssertionError("Expected a previewed MySQL proposal");
         scene.authorize(single);
 
         var monthly = Map.of("topic", "monthly");

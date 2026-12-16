@@ -1,10 +1,9 @@
 package io.dataease.ai.scene.calc;
 
-import io.dataease.engine.calc.CalcFieldValidator;
-
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /** Binds a single scalar expression and tracks which calls may run in an automatic preview. */
@@ -22,24 +21,22 @@ public final class CalcFieldExpression {
     private static final Set<String> AGGREGATES = Set.of("SUM", "AVG", "MIN", "MAX", "COUNT");
     private final String source;
     private final Function<String, String> references;
-    private final Set<String> forbiddenFunctions;
+    private final Predicate<String> forbiddenFunction;
     private int position;
     private int tokens;
     private boolean needsManualValidation;
 
-    record Binding(String sql, boolean needsManualValidation) {}
+    public record Binding(String sql, boolean needsManualValidation) {}
 
     private CalcFieldExpression(String source, Function<String, String> references,
-                                Set<String> forbiddenFunctions) {
+                                Predicate<String> forbiddenFunction) {
         this.source = source;
         this.references = references;
-        this.forbiddenFunctions = forbiddenFunctions;
+        this.forbiddenFunction = forbiddenFunction;
     }
 
-    public static String bind(String source, String adapter, Function<String, String> references) {
-        var binding = bindFormula(source, references);
-        if (binding.needsManualValidation()) throw new IllegalArgumentException("unsupported_formula_function");
-        return binding.sql();
+    public static Binding bindFormula(String source, Function<String, String> references, Predicate<String> dangerousFunction) {
+        return bind(source, references, name -> QUERY_KEYWORDS.contains(name) || dangerousFunction.test(name));
     }
 
     /**
@@ -47,19 +44,15 @@ public final class CalcFieldExpression {
      * 允许任意函数名（仅拒绝 forbiddenFunctions 中的函数），
      * 并支持受限的比较表达式：CASE WHEN ... THEN ... END 与 IF(条件, 值1, 值2)。
      */
-    public static String bindLenient(String source, String adapter, Function<String, String> references,
+    public static String bindLenient(String source, Function<String, String> references,
                                      Set<String> forbiddenFunctions) {
-        return bind(source, references, forbiddenFunctions).sql();
-    }
-
-    static Binding bindFormula(String source, Function<String, String> references) {
-        return bind(source, references, null);
+        return bind(source, references, forbiddenFunctions::contains).sql();
     }
 
     private static Binding bind(String source, Function<String, String> references,
-                                Set<String> forbiddenFunctions) {
+                                Predicate<String> forbiddenFunction) {
         if (source == null || source.isBlank() || source.length() > 2048) throw invalid();
-        var parser = new CalcFieldExpression(source, references, forbiddenFunctions);
+        var parser = new CalcFieldExpression(source, references, forbiddenFunction);
         String result = parser.expression(0);
         if (parser.peek() != 0 || parser.position != source.length()) throw invalid();
         return new Binding(result, parser.needsManualValidation);
@@ -216,12 +209,7 @@ public final class CalcFieldExpression {
         }
         String spelling = identifier();
         String function = spelling.toUpperCase(Locale.ROOT);
-        if (forbiddenFunctions != null) {
-            if (forbiddenFunctions.contains(function)) throw invalid();
-        } else if (QUERY_KEYWORDS.contains(function) || CalcFieldValidator.isDangerousFunction(function)) {
-            // An assistant draft must never treat a query or a dangerous call as a manual-only scalar function.
-            throw invalid();
-        }
+        if (forbiddenFunction.test(function)) throw invalid();
         // Bind the supported expression shapes. The Provider checks compatibility with the actual data source.
         if (function.equals("CASE")) {
             return caseExpression(depth);

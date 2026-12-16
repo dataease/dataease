@@ -197,7 +197,7 @@ public abstract class Provider {
                     value.setDsVersion(connection.getConnection().getMetaData().getDatabaseMajorVersion());
                 }
             } catch (Exception e) {
-                LogUtil.error(e);
+                if (!value.isRetainSqlFailureCause()) LogUtil.error(e);
                 DEException.throwException(e);
             }
         }
@@ -210,6 +210,9 @@ public abstract class Provider {
             }
             return dialect;
         } catch (Exception e) {
+            if (value.isRetainSqlFailureCause()) {
+                throw DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(e);
+            }
             LogUtil.error(e);
             DEException.throwException(e.getMessage());
         }

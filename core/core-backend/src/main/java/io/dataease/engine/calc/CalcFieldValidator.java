@@ -66,16 +66,16 @@ public final class CalcFieldValidator {
                 || function.startsWith("DATABASE_TO_XML");
     }
 
-    public static void validate(String expression, Set<String> fieldIds, Set<String> paramIds) {
-        validate(expression, null, fieldIds, paramIds);
+    public static void validate(String expression, String adapter, Set<String> fieldIds, Set<String> paramIds) {
+        validate(expression, fieldIds, paramIds);
     }
 
-    public static void validate(String expression, String adapter, Set<String> fieldIds, Set<String> paramIds) {
+    public static void validate(String expression, Set<String> fieldIds, Set<String> paramIds) {
         if (StringUtils.isBlank(expression)) {
             DEException.throwException(Translator.get("i18n_sql_invalid"));
         }
         try {
-            CalcFieldExpression.bindLenient(expression, adapter, ref -> {
+            CalcFieldExpression.bindLenient(expression, ref -> {
                 if (fieldIds != null && fieldIds.contains(ref)) {
                     return ref;
                 }

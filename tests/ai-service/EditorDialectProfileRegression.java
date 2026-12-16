@@ -177,7 +177,7 @@ public final class EditorDialectProfileRegression {
         };
         var dialects = new AiQueryDialect(engine, null);
         sharedStringLengthResources(dialects);
-        var sql = new AiDatasetSqlScene(source, dialects, new DatasetSqlSemanticTools(source, null), null);
+        var sql = new AiDatasetSqlScene(source, dialects, new DatasetSqlSemanticTools(source, null), null, DatasetSqlPreviewRegression.assistantPreview());
         var calc = new CalcFieldRegression().scene(source, dialects);
         try {
             for (var scene : List.<AiConversationScene>of(sql, calc)) {

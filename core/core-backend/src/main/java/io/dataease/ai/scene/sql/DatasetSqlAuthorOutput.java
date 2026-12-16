@@ -27,7 +27,7 @@ final class DatasetSqlAuthorOutput {
     private static final Set<String> HISTORY_STATES = Set.of("FOUND", "MISSING", "AMBIGUOUS");
     private static final Set<String> HISTORICAL_OUTCOMES = Set.of(
             "MATCHED", "NO_MATCH", "EMPTY_CATALOG", "CLARIFY_SEARCH_TERM", "REGISTERED", "NO_REGISTERED_PATH", "CLARIFY_ROLE",
-            "INVALID", "NOT_RUN", "UNSUPPORTED_DIALECT", "PREVIEW_PASS", "NO_PREVIEW_ROWS", "MANUAL_VALIDATION_REQUIRED");
+            "INVALID", "NOT_RUN", "UNSUPPORTED_DIALECT");
     private static final Set<String> GUIDANCE = Set.of("projection", "aggregate", "join", "monthly", "parameters");
     private static final Set<String> TABLE_TOOLS = Set.of("search_physical_tables", "get_table_fields", "get_named_table_fields", "read_relations");
     private static final String TABLE_OUTSIDE_TASK = "table_outside_task";
@@ -83,13 +83,17 @@ final class DatasetSqlAuthorOutput {
     }
 
     private static void proposal(JsonNode data, Map<String, Object> visible, Locale locale) {
-        switch (data.path("status").asText()) {
-            case "NOT_RUN", "PREVIEW_PASS", "NO_PREVIEW_ROWS", "MANUAL_VALIDATION_REQUIRED" -> {
-                if (data.path("referencesVerified").asBoolean(false)) {
-                    visible.put("status", data.path("status").asText());
-                    visible.put("referencesVerified", true);
-                }
+        String status = data.path("status").asText();
+        if ("NOT_RUN".equals(status) || DatasetSqlValidation.OUTCOMES.contains(status)) {
+            if (data.path("referencesVerified").asBoolean(false)) {
+                visible.put("status", status);
+                visible.put("referencesVerified", true);
+                String reason = DatasetSqlValidation.manualReason(data);
+                if (reason != null) visible.put("reason", reason);
             }
+            return;
+        }
+        switch (status) {
             case "UNSUPPORTED_DIALECT" -> {
                 visible.put("status", "UNSUPPORTED_DIALECT");
                 visible.put("message", text(locale, "sql_author_dialect_unsupported"));
@@ -123,7 +127,7 @@ final class DatasetSqlAuthorOutput {
         var evidence = data.path("evidence");
         choice(evidence, visible, "coverage", Set.of("COMPLETE", "PARTIAL"));
         String outcome = evidence.path("status").asText();
-        if (HISTORICAL_OUTCOMES.contains(outcome)) visible.put("outcome", outcome);
+        if (HISTORICAL_OUTCOMES.contains(outcome) || DatasetSqlValidation.OUTCOMES.contains(outcome)) visible.put("outcome", outcome);
         number(evidence, visible, "fieldCount");
         fields(evidence, visible);
         var names = new ArrayList<String>();
