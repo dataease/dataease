@@ -17,6 +17,7 @@ import io.dataease.constant.LogST;
 import io.dataease.dao.auto.entity.CoreExportTask;
 import io.dataease.dataset.manage.*;
 import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
 import io.dataease.datasource.dao.auto.repository.QrtzSchedulerStateRepository;
 import io.dataease.datasource.manage.DatabaseTimeManage;
 import io.dataease.qrtz.dao.auto.repo.entity.QrtzSchedulerState;
@@ -58,6 +59,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.io.IOException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -299,14 +301,32 @@ public class ExportCenterManage implements BaseExportApi {
         task.setExportProgress("0");
         task.setExportTime(System.currentTimeMillis());
         task.setExportMachineName(hostName());
-        try {
-            task.setParams(SpreadsheetTaskParameters.freeze(objectMapper, resourceName, request));
-        } catch (java.io.IOException e) {
-            throw DEException.getException("无法保存电子表格导出参数");
-        }
+        saveSpreadsheetSnapshot(task, resourceName, request);
         coreExportTaskRepository.saveAndFlush(task);
         scheduleSpreadsheetTask(task);
         return task.getId();
+    }
+
+    private void saveSpreadsheetSnapshot(CoreExportTask task, String resourceName, SpreadsheetExportRequest request) {
+        try {
+            Path file = SpreadsheetTaskParameters.requestFile(exportData_path, task.getId());
+            Path directory = file.getParent();
+            Files.createDirectories(resolveExportBasePath());
+            // 只接管新建的任务目录。写入失败或事务回滚时清理，重试沿用原文件。
+            Files.createDirectory(directory);
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status == STATUS_ROLLED_BACK) {
+                        deleteExportTaskDirectory(directory);
+                    }
+                }
+            });
+            task.setParams(SpreadsheetTaskParameters.freezeToFile(objectMapper, resourceName, request, file));
+        } catch (IOException e) {
+            LogUtil.error("Failed to save spreadsheet export snapshot {} ({})", task.getId(), e.getClass().getSimpleName());
+            throw DEException.of(ErrorCategory.INTERNAL, "i18n_spreadsheet_export_snapshot_write");
+        }
     }
 
     private void scheduleSpreadsheetTask(CoreExportTask task) {
