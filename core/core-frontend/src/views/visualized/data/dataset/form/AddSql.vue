@@ -632,11 +632,15 @@ watch(
 onBeforeUnmount(invalidatePreview)
 
 const getSQLPreview = async () => {
+  const sql = readDraft()
+  if (!sql.trim()) {
+    ElMessage.error(t('data_set.cannot_be_empty_de'))
+    return
+  }
   if (!validateVariableNames()) return
   parseVariable()
   const generation = feedbackGeneration
   const sequence = ++previewSequence
-  const sql = readDraft()
   const snapshot = {
     sql,
     executedSql: setNameIdTrans('name', 'id', sql),
