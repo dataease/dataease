@@ -1,6 +1,5 @@
 package io.dataease.ai.scene.calc;
 
-import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.api.dataset.union.UnionDTO;
@@ -13,7 +12,6 @@ final class CalcFieldInputs {
     private final Map<String, DatasetTableFieldDTO> available = new LinkedHashMap<>();
     private static final java.util.regex.Pattern BOUND_REFERENCE = java.util.regex.Pattern.compile("\\[([^\\]]+)]");
     private final Set<Long> hidden;
-    private final String adapter;
     private final Map<String, Set<String>> parameterOwners = new HashMap<>();
     private final Map<String, Integer> nameCounts = new HashMap<>();
     private final Map<String, List<String>> choices = new HashMap<>();
@@ -37,9 +35,8 @@ final class CalcFieldInputs {
     }
 
     CalcFieldInputs(DatasetGroupInfoDTO dataset, Long targetId, CalcFieldAccess.Grant grant,
-                    Map<Long, CalcFieldAccess.Column> physical, AiQueryDialect.Dialect dialect, CalcFieldSemantics semantics) {
+                    Map<Long, CalcFieldAccess.Column> physical, CalcFieldSemantics semantics) {
         hidden = grant.hidden();
-        this.adapter = dialect.adapter();
         var fields = dataset.getAllFields();
         DatasetTableFieldDTO editing = null;
         for (var f : fields) {
@@ -144,16 +141,18 @@ final class CalcFieldInputs {
         return parameterOwners.getOrDefault(reference, Set.of()).contains(field);
     }
 
-    private void dependencies(String id, Set<String> path, int[] expanded) {
+    private CalcFieldExpression.Binding dependencies(String id, Set<String> path, int[] expanded) {
         var f = available.get(id);
         if (f == null || path.size() >= 8 || ++expanded[0] > 128 || !path.add(id)) throw CalcFieldExpression.invalid();
+        CalcFieldExpression.Binding binding = null;
         if (Objects.equals(f.getExtField(), 2)) {
-            CalcFieldExpression.bindSibling(f.getOriginName(), adapter, ref -> {
+            binding = CalcFieldExpression.bindFormula(f.getOriginName(), ref -> {
                 if (!ownsParameter(id, ref)) dependencies(ref, path, expanded);
                 return ref;
             });
         }
         path.remove(id);
+        return binding;
     }
 
     record Candidate(String display, boolean needsManualValidation) {}
@@ -161,7 +160,7 @@ final class CalcFieldInputs {
     Candidate candidate(String expression, int deType, boolean preserveType) {
         var expanded = new int[]{0};
         var displayNames = new HashMap<String, String>();
-        var binding = CalcFieldExpression.bindCandidate(expression, adapter, label -> {
+        var binding = CalcFieldExpression.bindFormula(expression, label -> {
             var id = labels.get(label);
             if (id == null && choices.getOrDefault(label, List.of()).size() > 1) throw new Ambiguous(choices.get(label));
             if (id == null) throw CalcFieldExpression.invalid();
@@ -181,26 +180,25 @@ final class CalcFieldInputs {
         return new Candidate(display, binding.needsManualValidation());
     }
 
-    /** Do not claim success if a sibling was dropped, or execute unchecked sibling SQL. */
-    boolean includePreviewFields(DatasetGroupInfoDTO draft) {
+    /** The preview runs the entire projection. Validate every sibling even after finding a manual-only call. */
+    boolean bindPreviewFields(DatasetGroupInfoDTO draft) {
         available.put(target.getId().toString(), target);
         var fields = draft.getAllFields().stream().filter(f -> !hidden.contains(f.getId())).toList();
+        boolean needsManualValidation = false;
         for (var field : fields) {
             if (field == target) continue;
-            try {
-                if (Objects.equals(field.getExtField(), 3)) {
-                    if (!validGroup(field)) return false;
-                    continue;
-                }
-                dependencies(field.getId().toString(), new HashSet<>(), new int[]{0});
-                if (Objects.equals(field.getExtField(), 2)) {
-                    // dependencies already checked every reference, including private parameters.
-                    field.setOriginName(CalcFieldExpression.bindSibling(field.getOriginName(), adapter, ref -> ref));
-                }
-            } catch (IllegalArgumentException unsupportedSibling) { return false; }
+            if (Objects.equals(field.getExtField(), 3)) {
+                if (!validGroup(field)) throw CalcFieldExpression.invalid();
+                continue;
+            }
+            var binding = dependencies(field.getId().toString(), new HashSet<>(), new int[]{0});
+            if (binding != null) {
+                field.setOriginName(binding.sql());
+                needsManualValidation |= binding.needsManualValidation();
+            }
         }
         draft.setAllFields(fields);
-        return true;
+        return needsManualValidation;
     }
 
     private boolean validGroup(DatasetTableFieldDTO field) {

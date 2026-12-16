@@ -46,6 +46,17 @@ export function toolOutcome(tool: AiConversationTool): string | undefined {
     return result.status
 }
 
+export function sqlValidationKey(validation?: string | null) {
+  switch (validation) {
+    case 'PREVIEW_PASS':
+      return 'sql_preview_pass'
+    case 'NO_PREVIEW_ROWS':
+      return 'sql_preview_empty'
+    case 'MANUAL_VALIDATION_REQUIRED':
+      return 'sql_manual_validation_required'
+  }
+}
+
 export function hasFormulaProposal(process: AnswerProcess): boolean {
   const proposal = process.entries
     .filter(entry => entry.tool?.name === 'propose_calc_field' && entry.tool.status === 'SUCCEEDED')

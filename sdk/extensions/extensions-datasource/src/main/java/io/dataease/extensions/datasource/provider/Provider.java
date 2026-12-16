@@ -28,6 +28,7 @@ import java.sql.Statement;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -89,6 +90,22 @@ public abstract class Provider {
      * @throws DEException
      */
     public abstract Map<String, Object> fetchResultField(DatasourceRequest datasourceRequest) throws DEException;
+
+    /**
+     * 在编辑器已完成权限检查、参数绑定和单行限制后执行预览。已有插件沿用其查询入口。
+     * 仅返回是否取得一行。结果结构无法确认或无法安全执行时返回 empty，查询失败保留异常。
+     */
+    public Optional<Boolean> previewSingleRow(DatasourceRequest request) {
+        if (request.getExecutionDeadline() == null || !Integer.valueOf(1).equals(request.getFetchSize()))
+            return Optional.empty();
+        var result = fetchResultField(request);
+        if (result == null || !(result.get("fields") instanceof List<?> fields) || fields.isEmpty()
+                || !(result.get("data") instanceof List<?> rows) || rows.size() > 1) return Optional.empty();
+        // 分页方言可能附加 ROWNUM 等内部列，编辑器只读取 fields 声明的输出列。
+        if (!rows.isEmpty() && (!(rows.getFirst() instanceof String[] row) || row.length < fields.size()))
+            return Optional.empty();
+        return Optional.of(!rows.isEmpty());
+    }
 
     /**
      * 判断当前数据源是否支持箱线图数据库统计所需的窗口函数。

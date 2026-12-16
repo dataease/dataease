@@ -866,6 +866,7 @@ const mousedownDrag = () => {
         :editor-reserve="220 + (showLeft ? LeftWidth : 0)"
         @resize="assistantWidth = $event"
         :is-cross="isCross"
+        :sql-variable-details="JSON.stringify(state.variables)"
         :system-variable-names="systemVariableNames"
         :resource-id="String(sqlNode.datasourceId ?? '')"
         :read-draft="readDraft"

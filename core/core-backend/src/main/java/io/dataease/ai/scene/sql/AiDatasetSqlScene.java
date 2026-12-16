@@ -13,6 +13,7 @@ import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.api.ai.conversation.AiConversationDtos;
 import io.dataease.api.ai.conversation.AiConversationDtos.PreviewOutcome;
 import io.dataease.utils.JsonUtil;
+import io.dataease.dataset.manage.DatasetDataManage;
 import io.dataease.datasource.manage.DatasourceRelationManage;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,26 +27,36 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
 
-/** The dataset editor delivers a draft. Run and Save remain explicit editor operations. */
+/** A one-row preview checks a draft. Applying, running and saving in the editor remain explicit. */
 @Component
 public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     private static final String INSTRUCTION = AiPromptResources.read("editor-dataset-sql.md");
     private static final AiToolProtocol.Definition PROPOSE = AiTool.readOnly("tools/dataset-sql.md", "propose_sql", "sql").asEditorProposal();
     private final AiQueryDialect dialects;
+    private final DatasetDataManage datasets;
     @Autowired
     private DatasetSqlPreviewEvidence previews;
 
-    record PreviewTurn(DatasetSqlPreviewEvidence.Diagnosis diagnosis, int revision, int currentRevision) implements SceneState {
+    private record SqlState(PreviewTurn preview, String variables) implements SceneState {}
+
+    record PreviewTurn(DatasetSqlPreviewEvidence.Diagnosis diagnosis, int revision, int currentRevision) {
         PreviewOutcome outcome() { return diagnosis.currentOutcome(); }
     }
 
     private static PreviewTurn preview(Context context) {
-        return context.sceneState() instanceof PreviewTurn preview ? preview : null;
+        return context.sceneState() instanceof SqlState state ? state.preview() : null;
     }
 
     public AiDatasetSqlScene(AiDatasourceTools metadata, AiQueryDialect dialects, DatasetSqlSemanticTools semantics, DatasourceRelationManage relations) {
+        this(metadata, dialects, semantics, relations, null);
+    }
+
+    @Autowired
+    public AiDatasetSqlScene(AiDatasourceTools metadata, AiQueryDialect dialects, DatasetSqlSemanticTools semantics,
+                             DatasourceRelationManage relations, DatasetDataManage datasets) {
         super(metadata, editorTools(metadata, dialects, semantics, relations));
         this.dialects = dialects;
+        this.datasets = datasets;
     }
 
     private static List<AiTool<AiDatasourceTools.Scope>> editorTools(AiDatasourceTools metadata, AiQueryDialect dialects,
@@ -103,7 +114,8 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     @Override protected String proposalStatus() { return "NOT_RUN"; }
 
     @Override protected boolean acceptsProposal(com.fasterxml.jackson.databind.JsonNode verdict) {
-        return super.acceptsProposal(verdict) && verdict.path("referencesVerified").asBoolean(false);
+        return verdict.path("referencesVerified").asBoolean(false)
+                && (super.acceptsProposal(verdict) || DatasetSqlValidation.OUTCOMES.contains(verdict.path("status").asText()));
     }
 
     @Override public ToolExecution beginTurn(Context context) {
@@ -126,8 +138,16 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             var identifiers = DatasetSqlIdentifiers.forDialect(dialect, scope.isCross(), source.type());
             if (!dialect.canGenerateDraft() || identifiers == null)
                 return AiToolProtocol.result(DatasetSqlGuide.unsupported(dialect));
-            var verdict = DatasetSqlProposal.verify(arguments.get("sql"), identifiers, dialect, authorizedScope, active, deadline);
-            metadata.authorize(authorizedScope);
+            String sql = arguments.get("sql");
+            var verdict = DatasetSqlProposal.verify(sql, identifiers, authorizedScope, active, deadline);
+            authorize(context);
+            if (datasets != null && "NOT_RUN".equals(verdict.get("status"))) {
+                active.run();
+                String variables = context.sceneState() instanceof SqlState state ? state.variables() : null;
+                verdict = DatasetSqlValidation.preview(datasets, context, sql, variables, identifiers.engine(), verdict, deadline);
+                active.run();
+                authorize(context);
+            }
             return AiToolProtocol.result(verdict);
         });
         return (name, arguments, active, deadline) -> {
@@ -176,7 +196,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         return new Context(context.resourceId(), context.resourceName(), context.revision(),
                 context.instruction() + "\n" + JsonUtil.toJSONString(Map.of("systemVariableNames", names)),
                 context.selectedTables(), Boolean.TRUE.equals(editor.isCross()), currentEditor,
-                run, context.executionVersion(), context.sqlBasis());
+                new SqlState(run, editor.sqlVariableDetails()), context.executionVersion(), context.sqlBasis());
     }
 
     @Override public TurnFacts turnFacts(Context context) {
@@ -260,8 +280,9 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
                                                        String editorId, String draftVersion) {
         var result = super.result(context, text, tools, editorId, draftVersion);
         if (result.sql() == null) return result;
+        var proposal = DatasetSqlEvidence.forProposal(tools, result.sql());
         return new AiConversationDtos.Result(result.type(), text, result.sql(), result.resourceId(), result.resourceName(),
-                result.resourceVersion(), editorId, draftVersion, DatasetSqlEvidence.forProposal(tools, result.sql()));
+                result.resourceVersion(), editorId, draftVersion, proposal.tables(), null, null, proposal.validation());
     }
 
     @Override public Map<String, Object> historicalEvidence(Context original, HistoricalStep step, HistoricalFields fields) {

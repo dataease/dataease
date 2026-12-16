@@ -17,9 +17,18 @@ import io.dataease.utils.JsonUtil;
 import org.apache.commons.codec.binary.Base64;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.http.HttpHeaders;
+import org.apache.http.client.config.RequestConfig;
+import org.apache.http.client.methods.CloseableHttpResponse;
+import org.apache.http.util.EntityUtils;
 import org.springframework.stereotype.Service;
+import org.springframework.util.CollectionUtils;
 
+import java.net.SocketTimeoutException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLInvalidAuthorizationSpecException;
+import java.sql.SQLSyntaxErrorException;
+import java.sql.SQLTimeoutException;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -108,6 +117,67 @@ public class EsProvider extends Provider {
             DEException.throwException(e);
         }
         return result;
+    }
+
+    /** ES SQL accepts read queries only. The editor's HTTP request has no JDBC parameter bindings. */
+    @Override
+    public Optional<Boolean> previewSingleRow(DatasourceRequest request) {
+        if (request.getExecutionDeadline() == null || !Boolean.FALSE.equals(request.getIsCross())
+                || request.getDsList().size() != 1 || !CollectionUtils.isEmpty(request.getTableFieldWithValues())) {
+            return Optional.empty();
+        }
+        var source = request.getDsList().values().iterator().next();
+        var es = JsonUtil.parseObject(source.getConfiguration(), Es.class);
+        if (!StringUtils.equalsAny(es.getUri(), "_sql", "_xpack/sql")) return Optional.empty();
+        long deadline = Math.min(request.getExecutionDeadline(), System.currentTimeMillis() + 15_000);
+        try {
+            var url = URI.create(es.getUrl());
+            if (!StringUtils.equalsAny(url.getScheme(), "http", "https") || url.getHost() == null || url.getUserInfo() != null
+                    || url.getQuery() != null || url.getFragment() != null || !StringUtils.equalsAny(url.getPath(), "", "/")) {
+                return Optional.empty();
+            }
+            long now = System.currentTimeMillis();
+            if (deadline <= now) throw new SQLTimeoutException();
+            int timeout = (int) (deadline - now);
+            var config = new HttpClientConfig() {
+                @Override public RequestConfig buildRequestConfig() {
+                    return RequestConfig.copy(super.buildRequestConfig()).setRedirectsEnabled(false).build();
+                }
+            };
+            config.setResponseTimeout(timeout);
+            config.setConnectTimeout(timeout);
+            config.setConnectionRequestTimeout(timeout);
+            config.setSocketTimeout(timeout);
+            config.setMaxResponseSizeMb(1);
+            String endpoint = url.resolve("/" + es.getUri() + "?format=json").toString();
+            String body = queryBody(es, request.getQuery(), 1, config);
+            try (var response = (CloseableHttpResponse) HttpClientUtil.postWithHeaders(endpoint, body, config)) {
+                int status = response.getStatusLine().getStatusCode();
+                String json = response.getEntity() == null ? "" : EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8);
+                if (status == 401 || status == 403) throw new SQLInvalidAuthorizationSpecException(null, "28000");
+                if (status == 408 || status == 504) throw new SQLTimeoutException();
+                var result = JsonParser.parseString(json).getAsJsonObject();
+                if (result.has("error")) {
+                    String type = result.getAsJsonObject("error").get("type").getAsString();
+                    if (status == 400 && "parsing_exception".equals(type)) throw new SQLSyntaxErrorException(null, "42601");
+                    if (status == 400 && "verification_exception".equals(type)) throw new SQLSyntaxErrorException(null, "42000");
+                    if ("timeout_exception".equals(type)) throw new SQLTimeoutException();
+                    throw new IllegalStateException();
+                }
+                var rows = result.getAsJsonArray("rows");
+                var columns = result.getAsJsonArray("columns");
+                if (status != 200 || columns == null || columns.size() == 0 || rows == null || rows.size() > 1
+                        || rows.size() == 1 && rows.get(0).getAsJsonArray().size() != columns.size()) {
+                    throw new IllegalStateException();
+                }
+                return Optional.of(rows.size() == 1);
+            }
+        } catch (Exception failure) {
+            if (failure instanceof SocketTimeoutException || failure instanceof DEException && System.currentTimeMillis() >= deadline) {
+                failure = new SQLTimeoutException(failure);
+            }
+            throw DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(failure);
+        }
     }
 
     @Override
@@ -205,8 +275,13 @@ public class EsProvider extends Provider {
             es = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Es.class);
         }
 
+        var config = new HttpClientConfig();
         uri = es.getUri() + uri;
-        HttpClientConfig httpClientConfig = new HttpClientConfig();
+        String url = es.getUrl().endsWith("/") ? es.getUrl() + uri : es.getUrl() + "/" + uri;
+        return HttpClientUtil.post(url, queryBody(es, sql, datasourceRequest.getFetchSize(), config), config);
+    }
+
+    private String queryBody(Es es, String sql, Integer fetchSize, HttpClientConfig httpClientConfig) {
         if (StringUtils.isNotEmpty(es.getUsername()) && StringUtils.isNotEmpty(es.getPassword())) {
             String auth = es.getUsername() + ":" + es.getPassword();
             byte[] encodedAuth = Base64.encodeBase64(auth.getBytes(StandardCharsets.UTF_8));
@@ -214,10 +289,8 @@ public class EsProvider extends Provider {
         }
         Request request = new Request();
         request.setQuery(sql);
-        request.setFetch_size(datasourceRequest.getFetchSize());
-        String url = es.getUrl().endsWith("/") ? es.getUrl() + uri : es.getUrl() + "/" + uri;
-        return HttpClientUtil.post(url, new Gson().toJson(request), httpClientConfig);
-
+        request.setFetch_size(fetchSize);
+        return new Gson().toJson(request);
     }
 
     private String execGetQuery(Es es, HttpClientConfig httpClientConfig) {

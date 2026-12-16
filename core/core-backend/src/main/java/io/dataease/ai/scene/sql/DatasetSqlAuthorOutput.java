@@ -27,7 +27,7 @@ final class DatasetSqlAuthorOutput {
     private static final Set<String> HISTORY_STATES = Set.of("FOUND", "MISSING", "AMBIGUOUS");
     private static final Set<String> HISTORICAL_OUTCOMES = Set.of(
             "MATCHED", "NO_MATCH", "EMPTY_CATALOG", "CLARIFY_SEARCH_TERM", "REGISTERED", "NO_REGISTERED_PATH", "CLARIFY_ROLE",
-            "INVALID", "NOT_RUN", "UNSUPPORTED_DIALECT");
+            "INVALID", "NOT_RUN", "UNSUPPORTED_DIALECT", "PREVIEW_PASS", "NO_PREVIEW_ROWS", "MANUAL_VALIDATION_REQUIRED");
     private static final Set<String> GUIDANCE = Set.of("projection", "aggregate", "join", "monthly", "parameters");
     private static final Set<String> TABLE_TOOLS = Set.of("search_physical_tables", "get_table_fields", "get_named_table_fields", "read_relations");
     private static final String TABLE_OUTSIDE_TASK = "table_outside_task";
@@ -84,9 +84,9 @@ final class DatasetSqlAuthorOutput {
 
     private static void proposal(JsonNode data, Map<String, Object> visible, Locale locale) {
         switch (data.path("status").asText()) {
-            case "NOT_RUN" -> {
+            case "NOT_RUN", "PREVIEW_PASS", "NO_PREVIEW_ROWS", "MANUAL_VALIDATION_REQUIRED" -> {
                 if (data.path("referencesVerified").asBoolean(false)) {
-                    visible.put("status", "NOT_RUN");
+                    visible.put("status", data.path("status").asText());
                     visible.put("referencesVerified", true);
                 }
             }

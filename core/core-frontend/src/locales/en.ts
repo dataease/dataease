@@ -181,6 +181,10 @@ export default {
     verified_structure: 'Checked against current structure',
     no_sql_evidence: 'No attributable table metadata for this query.',
     suggested_sql: 'Suggested SQL',
+    sql_preview_pass: 'Suggested SQL (one-row preview passed)',
+    sql_preview_empty: 'Suggested SQL (preview succeeded, no rows returned)',
+    sql_manual_validation_required:
+      'To verify the suggested SQL, apply it to the draft and click Run.',
     unrun_sql: 'Suggested SQL (not run)',
     mutex_accepted:
       'Controlled background task {id} accepted. See background tasks for the result.',

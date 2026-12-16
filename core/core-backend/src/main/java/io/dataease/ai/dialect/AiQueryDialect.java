@@ -232,10 +232,6 @@ public final class AiQueryDialect {
         public boolean modelOnly() { return modelOnly; }
         public boolean canGenerateDraft() { return supported() || modelOnly; }
 
-        public boolean rejectsFunction(String function) {
-            return NativeSqlDialect.rejectsFunction(adapter, function, hasDateOverride);
-        }
-
         @Nullable public String identifiers() { return body(topics(), "identifiers"); }
 
         @Nullable public String date() { return body(topics(), "date"); }

@@ -1012,7 +1012,7 @@ public final class ToolConversationRegression {
                     new AiQueryDialect(calculated.engine(), null));
             var previewMvc = DatasetSqlPreviewRegression.previewMvc(previewEvidence);
             var registrations = DatasetSqlSemanticRegression.registry(() -> discoveryDatabase.get() != null);
-            var datasetSql = new io.dataease.ai.scene.sql.AiDatasetSqlScene(metadata, new AiQueryDialect(calculated.engine(), null), new io.dataease.ai.tool.datasource.DatasetSqlSemanticTools(metadata, registrations), DatasetSqlRelationRegression.registry(joinPaths)) {
+            var datasetSql = new io.dataease.ai.scene.sql.AiDatasetSqlScene(metadata, new AiQueryDialect(calculated.engine(), null), new io.dataease.ai.tool.datasource.DatasetSqlSemanticTools(metadata, registrations), DatasetSqlRelationRegression.registry(joinPaths), DatasetSqlPreviewRegression.assistantPreview()) {
                 @Override public Map<String, Object> historicalEvidence(Context context, HistoricalStep step, HistoricalFields fields) {
                     if ("sql-field-history".equals(mode.get())) fieldHistory.selectedSnapshots.incrementAndGet();
                     return super.historicalEvidence(context, step, fields);
