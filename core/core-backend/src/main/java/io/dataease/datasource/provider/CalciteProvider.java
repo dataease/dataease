@@ -427,6 +427,7 @@ public class CalciteProvider extends Provider {
         List<DatasetTableDTO> tables = new ArrayList<>();
         try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId())) {
             datasourceRequest.setDsVersion(con.getMetaData().getDatabaseMajorVersion());
+            if (datasourceRequest instanceof CatalogRequest catalog) catalog.readDefault(con);
             List<QueryAndParams> tablesSqls = getTablesSql(datasourceRequest);
             for (QueryAndParams tablesSql : tablesSqls) {
                 try (PreparedStatement statement = con.prepareStatement(tablesSql.sql())) {
@@ -752,15 +753,34 @@ public class CalciteProvider extends Provider {
         return map;
     }
 
+    /** Reuse the catalog connection. A configured schema alone need not be the connection default. */
+    private static final class CatalogRequest extends DatasourceRequest {
+        private final String namespace;
+        private String connectionDefault;
+
+        private CatalogRequest(DatasourceSchemaDTO source) {
+            setDatasource(source);
+            namespace = PhysicalTableCatalog.configuredNamespace(source.getType(), source.getConfiguration());
+        }
+
+        private void readDefault(Connection connection) {
+            if (StringUtils.isBlank(namespace)) return;
+            try {
+                connectionDefault = PhysicalTableCatalog.usesDatabaseAsNamespace(getDatasource().getType())
+                        ? connection.getCatalog() : connection.getSchema();
+            } catch (SQLException | RuntimeException | AbstractMethodError unsupported) {
+                // Older drivers may not expose a default. Keep requiring the configured qualifier.
+            }
+        }
+    }
+
     /** The reader captures this source and schema; clients can only select an exact name actually returned here. */
     public PhysicalTableCatalog openCatalog(DatasourceSchemaDTO datasource, java.util.function.BiPredicate<String, String> include) {
         var schema = new DatasourceSchemaDTO();
         BeanUtils.copyBean(schema, datasource);
-        var listing = new DatasourceRequest();
-        listing.setDatasource(schema);
+        var listing = new CatalogRequest(schema);
         var tables = getTables(listing).stream().filter(t -> include.test(t.getTableName(), t.getName())).toList();
-        var namespace = PhysicalTableCatalog.configuredNamespace(schema.getType(), schema.getConfiguration());
-        return new PhysicalTableCatalog(namespace, tables, name -> {
+        return new PhysicalTableCatalog(listing.namespace, listing.connectionDefault, tables, name -> {
             var request = new DatasourceRequest();
             request.setDatasource(schema);
             request.setDsList(Map.of(schema.getId(), schema));

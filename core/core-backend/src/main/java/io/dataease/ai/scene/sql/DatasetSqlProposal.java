@@ -194,7 +194,8 @@ final class DatasetSqlProposal {
         if (scope.ambiguousTable(name, identifiers.caseAmbiguous())) throw reject("ambiguous");
         if (identifiers.cross() && name.contains(".")) throw reject("identifier");
         var namespace = scope.executionNamespace();
-        if (!namespace.equals(parts.subList(0, parts.size() - 1))) {
+        var qualifier = parts.subList(0, parts.size() - 1);
+        if (!namespace.equals(qualifier) && !(qualifier.isEmpty() && scope.isDefaultNamespace())) {
             String reference = Stream.concat(namespace.stream(), Stream.of(name))
                     .map(identifiers::quote).collect(Collectors.joining("."));
             throw new Rejected("namespace", reference);

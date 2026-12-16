@@ -90,7 +90,8 @@ public class DatasourceMetadataSource {
 
     public PhysicalTableCatalog openCatalog(long id) {
         var source = datasource(id);
-        if (!DatasourceConfiguration.usesDeEngine(source.getType()) && ProviderFactory.getProvider(source.getType()) instanceof CalciteProvider provider) {
+        boolean imported = DatasourceConfiguration.usesDeEngine(source.getType());
+        if (!imported && ProviderFactory.getProvider(source.getType()) instanceof CalciteProvider provider) {
             var schema = new DatasourceSchemaDTO();
             BeanUtils.copyBean(schema, source);
             schema.setSchemaAlias(String.format(SQLConstants.SCHEMA, id));
@@ -98,9 +99,12 @@ public class DatasourceMetadataSource {
             return provider.openCatalog(schema, (name, label) -> !oracle
                     || !(DatasourceServer.isOracleRecycleBinName(name) || DatasourceServer.isOracleRecycleBinName(label)));
         }
-        var execution = DatasourceConfiguration.usesDeEngine(source.getType()) ? engines.deEngine() : source;
+        var execution = imported ? engines.deEngine() : source;
         var namespace = execution == null ? null : PhysicalTableCatalog.configuredNamespace(execution.getType(), execution.getConfiguration());
-        return new PhysicalTableCatalog(namespace, datasource.listPhysicalTables(id, source), name -> fields(source, name));
+        // Imported tables use the engine's JDBC database. Plugin schema settings alone do not establish a default.
+        var connectionDefault = imported && execution != null && PhysicalTableCatalog.usesDatabaseAsNamespace(execution.getType())
+                ? namespace : null;
+        return new PhysicalTableCatalog(namespace, connectionDefault, datasource.listPhysicalTables(id, source), name -> fields(source, name));
     }
 
     public List<TableField> fields(CoreDatasource source, String tableName) {
