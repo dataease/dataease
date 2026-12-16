@@ -8,6 +8,7 @@ const names = {
   6: "企业微信",
   7: "国际飞书",
   9: "OAuth2",
+  10: "SAML2",
 };
 const keys = {
   1: "ldap",
@@ -18,6 +19,7 @@ const keys = {
   6: "wecom",
   7: "larksuite",
   9: "oauth2",
+  10: "saml2",
 };
 async function fixture(page, options = {}) {
   const calls = [];
@@ -84,6 +86,9 @@ async function fixture(page, options = {}) {
           codeChallenge: "synthetic-challenge",
           codeChallengeMethod: "S256",
         };
+      if (data.origin === 10)
+        current.redirectUri =
+          "https://identity.example.test/sso?SAMLRequest=mock&RelayState=relay";
       result = current;
     } else if (
       path === "/platform/bind/exchange" ||
@@ -303,6 +308,55 @@ for (const [codeKey, param] of [
       calls.filter((c) => c.path === "/platform/bind/confirm")
     ).toHaveLength(0);
   });
+for (const conflict of [false, true])
+  test(`SAML2 returns to the current DE user for confirmation, conflict=${conflict}`, async ({
+    page,
+  }) => {
+    const calls = await fixture(page, { conflict });
+    await page.route("https://identity.example.test/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: "<h1>Mock SAML IdP</h1>",
+      })
+    );
+    await page.goto("/");
+    await begin(page, "SAML2");
+    await expect(
+      page.getByRole("heading", { name: "Mock SAML IdP" })
+    ).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("RelayState")).toBe("relay");
+    const state = "de_bind_" + "S".repeat(43);
+    const code = "C".repeat(43);
+    await page.goto("http://127.0.0.1:4203/?state=" + state + "&code=" + code);
+    const confirm = page.getByRole("button", { name: "确认绑定", exact: true });
+    await expect(confirm).toBeVisible();
+    const exchange = calls.filter((c) => c.path === "/platform/bind/exchange");
+    expect(exchange).toHaveLength(1);
+    expect(exchange[0].data).toEqual({ origin: 10, state, code });
+    expect(exchange[0].headers["x-de-bind-nonce"]).toBe(
+      calls.find((c) => c.path === "/platform/bind/prepare").headers[
+        "x-de-bind-nonce"
+      ]
+    );
+    expect(
+      calls.some(
+        (c) =>
+          c.path.startsWith("/login/") || c.path === "/platform/bind/confirm"
+      )
+    ).toBe(false);
+    if (conflict) {
+      await expect(confirm).toBeDisabled();
+      return;
+    }
+    await confirm.click();
+    await row(page, "SAML2").getByRole("button", { name: "解绑" }).click();
+    await page.getByRole("button", { name: "确认解绑", exact: true }).click();
+    await expect(
+      row(page, "SAML2").getByRole("button", { name: "绑定", exact: true })
+    ).toBeVisible();
+    expect(calls.filter((c) => c.path === "/user/unBind/10")).toHaveLength(1);
+  });
+
 for (const name of ["企业微信", "钉钉", "飞书", "国际飞书"])
   test(`${name} uses its QR binding component and original callback`, async ({
     page,
