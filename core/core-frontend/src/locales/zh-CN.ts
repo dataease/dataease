@@ -5358,6 +5358,7 @@ export default {
     dip: '禁用初始密码',
     pvp: '密码有效期',
     allowSelfModifyPwd: '到期允许自助改密',
+    allowSelfModifyPwdTips: '已绑定MFA的账号，开启后才能自助改密',
     defaultLogin: '默认登录方式',
     shareDisable: '禁用分享',
     ignoreSslVerify: '忽略 HTTPS SSL 证书校验',
