@@ -1611,12 +1611,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
 </script>
 
 <template>
-  <el-tooltip
-    v-if="assistantVisible && !calcFieldDraft"
-    :content="title()"
-    placement="bottom"
-    effect="dark"
-  >
+  <el-tooltip v-if="assistantVisible" :content="title()" placement="bottom" effect="dark">
     <el-button
       text
       class="assistant-toggle"
@@ -1630,15 +1625,6 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
       </el-icon>
     </el-button>
   </el-tooltip>
-  <el-button
-    v-else-if="assistantVisible"
-    text
-    data-testid="dataset-sql-assistant-toggle"
-    :aria-expanded="expanded"
-    @click="expanded = !expanded"
-  >
-    {{ title() }}
-  </el-button>
   <Teleport :to="host">
     <AssistantConversationPanel
       v-if="assistantVisible && expanded"

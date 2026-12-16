@@ -4297,7 +4297,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
   > .ed-drawer__body {
     display: flex;
     min-height: 0;
-    padding-bottom: 16px;
+    padding: 0;
     overflow: hidden;
   }
 
@@ -4313,7 +4313,9 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
     > .calcu-field {
       flex: 1;
       min-width: 0;
+      padding: 16px 24px;
       overflow: auto;
+      box-sizing: border-box;
     }
 
     > aside {
