@@ -7,6 +7,7 @@ import org.apache.commons.lang3.StringUtils;
 
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * 计算字段公式校验器（所有入口共用）。
@@ -38,6 +39,7 @@ public final class CalcFieldValidator {
     );
 
     // 助手还需拦截有副作用、可访问其他资源或能执行嵌套查询的调用。普通编辑器沿用原校验规则。
+    private static final Set<String> QUERY_KEYWORDS = Set.of("SELECT", "WITH", "VALUES", "TABLE");
     private static final Set<String> ASSISTANT_BLOCKED_FUNCTIONS = Set.of(
             "DBLINK", "LOREAD", "LOWRITE", "NEXTVAL", "SETVAL", "SET_CONFIG", "PG_RELOAD_CONF", "PG_NOTIFY",
             "PG_SLEEP_FOR", "PG_SLEEP_UNTIL", "PG_STAT_FILE", "PG_ROTATE_LOGFILE", "PG_LOG_BACKEND_MEMORY_CONTEXTS",
@@ -66,6 +68,11 @@ public final class CalcFieldValidator {
                 || function.startsWith("DATABASE_TO_XML");
     }
 
+    /** 助手候选与同一预览中的计算字段共用绑定和危险调用检查。 */
+    public static CalcFieldExpression.Binding bindAssistant(String expression, Function<String, String> references) {
+        return CalcFieldExpression.bind(expression, references, name -> QUERY_KEYWORDS.contains(name) || isDangerousFunction(name));
+    }
+
     public static void validate(String expression, String adapter, Set<String> fieldIds, Set<String> paramIds) {
         validate(expression, fieldIds, paramIds);
     }
@@ -75,7 +82,7 @@ public final class CalcFieldValidator {
             DEException.throwException(Translator.get("i18n_sql_invalid"));
         }
         try {
-            CalcFieldExpression.bindLenient(expression, ref -> {
+            CalcFieldExpression.bind(expression, ref -> {
                 if (fieldIds != null && fieldIds.contains(ref)) {
                     return ref;
                 }
@@ -83,7 +90,7 @@ public final class CalcFieldValidator {
                     return ref;
                 }
                 return null;
-            }, DANGEROUS_FUNCTIONS);
+            }, DANGEROUS_FUNCTIONS::contains);
         } catch (IllegalArgumentException e) {
             DEException.throwException(Translator.get("i18n_sql_invalid"));
         }

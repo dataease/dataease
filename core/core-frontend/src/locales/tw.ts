@@ -103,6 +103,7 @@ export default {
     preview_authentication_failed: '資料庫認證失敗，請檢查資料來源設定中的帳號與憑證後重新校驗。',
     preview_permission_denied: '資料庫拒絕執行預覽，請檢查資料來源帳號的讀取權限。',
     preview_connection_failed: '資料來源連線失敗，請恢復資料庫連線後重新校驗。',
+    preview_timeout: '資料集預覽逾時，請縮小查詢範圍後重新校驗。',
     preview_unavailable: '資料集預覽失敗，原因尚未確認。',
     failed_preview: '上次預覽的 SQL · 失敗',
     successful_preview: '上次預覽的 SQL · 成功',

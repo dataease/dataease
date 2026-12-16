@@ -71,8 +71,8 @@ public class SqlUtils {
             } else if (sqlNode.getKind() == SELECT) {
                 SqlSelect sqlKind = (SqlSelect) sqlNode;
 
-                // 解析from
-                addTableSchema(sqlKind.getFrom(), true, schema, config);
+                // 常量查询没有 FROM，也就没有需要限定的表。
+                if (sqlKind.getFrom() != null) addTableSchema(sqlKind.getFrom(), true, schema, config);
 
                 // 解析where
                 SqlBasicCall where = (SqlBasicCall) sqlKind.getWhere();

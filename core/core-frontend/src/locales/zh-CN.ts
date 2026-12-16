@@ -102,6 +102,7 @@ export default {
     preview_authentication_failed: '数据库认证失败，请检查数据源配置中的账号和凭据后重新校验。',
     preview_permission_denied: '数据库拒绝执行预览，请检查数据源账号的读取权限。',
     preview_connection_failed: '数据源连接失败，请恢复数据库连接后重新校验。',
+    preview_timeout: '数据集预览超时，请缩小查询范围后重新校验。',
     preview_unavailable: '数据集预览失败，原因尚未确认。',
     failed_preview: '上次预览的 SQL · 失败',
     successful_preview: '上次预览的 SQL · 成功',

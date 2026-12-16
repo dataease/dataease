@@ -48,6 +48,7 @@ export interface AiCalcFieldSuggestion {
     | 'preview_authentication_failed'
     | 'preview_permission_denied'
     | 'preview_connection_failed'
+    | 'preview_timeout'
     | 'preview_unavailable'
     | 'no_preview_rows'
     | ''

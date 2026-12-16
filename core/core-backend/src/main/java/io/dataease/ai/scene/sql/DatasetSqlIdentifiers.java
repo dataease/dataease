@@ -15,7 +15,8 @@ import java.util.regex.Pattern;
 record DatasetSqlIdentifiers(String engine, char open, char close, CaseFold fold, boolean caseAmbiguous, boolean cross) {
     private static final Pattern SQL_LITERAL = Pattern.compile(
             "\\$(?:f2cde)?\\[[^\\[\\]\\r\\n]+]|'(?:[^']|'')*+'|\"(?:[^\"]|\"\")*+\"|"
-                    + "`(?:[^`]|``)*+`|\\[(?:[^\\]]|\\]\\])*+\\]|--[^\\r\\n]*|/\\*");
+                    + "`(?:[^`]|``)*+`|--[^\\r\\n]*|/\\*");
+    private static final Pattern BRACKET_SQL_LITERAL = Pattern.compile(SQL_LITERAL.pattern() + "|\\[(?:[^\\]]|\\]\\])*+\\]");
     private enum CaseFold { UPPER, LOWER, NONE, UNKNOWN }
 
     static DatasetSqlIdentifiers forDialect(AiQueryDialect.Dialect dialect, boolean cross) {
@@ -102,7 +103,9 @@ record DatasetSqlIdentifiers(String engine, char open, char close, CaseFold fold
 
     /** JSqlParser can split an escaped backtick or reject an escaped bracket. Give it ANSI-delimited names. */
     String parserInput(String sql) {
-        return SQL_LITERAL.matcher(sql).replaceAll(match -> {
+        // Leave array expressions and their contents visible to the scope parser.
+        var literals = open == '[' ? BRACKET_SQL_LITERAL : SQL_LITERAL;
+        return literals.matcher(sql).replaceAll(match -> {
             String literal = match.group();
             char start = literal.charAt(0);
             if (start == '\'' || start == '$') return Matcher.quoteReplacement(literal);

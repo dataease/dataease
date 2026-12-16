@@ -203,7 +203,7 @@ H2 证明事务和跨 JVM 回归，不代表 MySQL/GreatSQL、PostgreSQL、SQL S
 
 `--recovery-tools` 同时检查表与字段说明的读取和写入规则。SQL 用例验证 AI 生成的说明可检索、可按整表或字段名读取，建议只引用实际用到的依据，并排除失效字段和撤权后的读取。关联用例验证 AI 生成的有效路径、角色歧义和旧状态的历史回读。计算字段用例分别保留或清空草稿中的表说明和字段说明，核对四种组合发给受控模型的实际内容，以及隐藏字段、脱敏字段和同名 SQL 节点的隔离。[说明刷新回归](../datasource-semantic-refresh/SemanticRefreshRegression.java) 检查 AI 可以更新生成内容，并保护人工保存的内容，包括用户主动清空的说明。
 
-`--recovery-tools` 包含[单行预览回归](AssistantSqlQueryRegression.java)和[方言与助手场景回归](DatasetSqlDialectRegression.java)。用例遍历可查询的内置数据源，检查单源和跨源模式、导入源的数据引擎选择、外层限行及排序取列。H2 实际执行日期差、类型转换、可选筛选和 Calcite 下推，SQL Server 分页用 H2 兼容模式验证。回归同时检查助手保留连接异常、手动运行沿用原错误及 100 行上限。其余方言使用受控结果或模拟事务指令。ES 使用本机回环 HTTP 服务，插件通过注册的测试 Provider 验证方言转换、参数绑定、单行结果、空结果、权限和超时。上述验证覆盖调用路径，厂商数据库的语法和驱动行为仍以对应实库结果为准。
+`--recovery-tools` 包含[单行预览回归](AssistantSqlQueryRegression.java)和[方言与助手场景回归](DatasetSqlDialectRegression.java)。用例遍历可查询的内置数据源，检查单源和跨源模式、导入源的数据引擎选择、外层限行及排序取列。H2 实际执行日期差、类型转换、数组、可选筛选和 Calcite 下推，贯通建议提交、单行预览和建议卡。手动与助手均覆盖含 `SYMMETRIC` 的表名和常量，以及无 `FROM` 的跨源查询。SQL Server 分页用 H2 兼容模式验证。回归同时检查助手保留连接异常、手动运行沿用原错误及 100 行上限。多源用两条连接模拟只读事务并检查回滚和归还。其余方言使用受控结果或模拟事务指令。ES 使用本机回环 HTTP 服务，插件通过注册的测试 Provider 验证方言转换、参数绑定、单行结果、空结果、异常投影、旧权限码、次级 JDBC 异常和超时。上述验证覆盖调用路径，厂商数据库的语法和驱动行为仍以对应实库结果为准。
 
 [会话预览回归](DatasetSqlPreviewRegression.java)检查受控模型收到错误类别后能重新提交 SQL，只有通过的候选可以应用。测试同时核对建议卡、回读、执行审计及参数与预览行的隔离。物理表范围与字段依据分开验证，未预读的列由执行引擎判断。[计算字段预览回归](CalcFieldPreviewRegression.java) 用 H2 检查 `bitCount` 实际执行、错参拒绝和 `COUNT` 聚合占位，并核对普通预览的原有行为。
 

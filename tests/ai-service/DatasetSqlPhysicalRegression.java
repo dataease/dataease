@@ -142,20 +142,33 @@ public final class DatasetSqlPhysicalRegression {
                 });
             }
         };
+        var preview = new io.dataease.dataset.manage.DatasetDataManage() {
+            boolean allowed;
+            @Override public String previewAssistantSql(io.dataease.api.dataset.dto.PreviewSqlDTO request, long deadline) {
+                if (!allowed) throw new AssertionError("Rejected SQL reached preview");
+                return "PREVIEW_PASS";
+            }
+        };
         var scene = new AiDatasetSqlScene(metadata, new AiQueryDialect(new EngineManage(), null),
                 new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()),
-                DatasetSqlRelationRegression.registry(List.of()), DatasetSqlPreviewRegression.assistantPreview());
-        var turn = scene.beginTurn(scene.resolve("11", ""));
+                DatasetSqlRelationRegression.registry(List.of()), preview);
+        var context = scene.resolve("11", "");
+        var turn = scene.beginTurn(context);
         var json = new ObjectMapper();
         String qualified = "SELECT o.\"net.amount\" FROM \"Sales\".\"order.items\" o";
-        if ("PREVIEW_PASS".equals(json.readTree(call(turn, "propose_sql", "sql", qualified)).path("status").asText()))
-            throw new AssertionError("A table outside this turn must not reach preview");
-        call(turn, "get_table_fields", "table", "order.items");
-        for (String risky : List.of("SELECT o.\"net.amount\" FROM \"Other\".\"order.items\" o",
-                "SELECT o.\"net.amount\" FROM \"order.items\" o", "SELECT broken FROM")) {
-            if ("PREVIEW_PASS".equals(json.readTree(call(turn, "propose_sql", "sql", risky)).path("status").asText()))
-                throw new AssertionError("Unverified proposal became applicable: " + risky);
+        for (var rejected : List.of(Map.entry(qualified, "table_unchecked"),
+                Map.entry(qualified.replace("Sales", "Other"), "namespace"),
+                Map.entry(qualified.replace("\"Sales\".", ""), "namespace"), Map.entry("SELECT broken FROM", "parse"))) {
+            var params = Map.of("sql", rejected.getKey());
+            String payload = turn.execute("propose_sql", params, () -> {}, Long.MAX_VALUE);
+            var verdict = json.readTree(payload);
+            var step = new io.dataease.api.ai.conversation.AiConversationDtos.Tool("p", "propose_sql", "SUCCEEDED", params, payload);
+            if (!"INVALID".equals(verdict.path("status").asText()) || !rejected.getValue().equals(verdict.path("code").asText())
+                    || scene.applicable(scene.result(context, "", List.of(step), "node", "draft")))
+                throw new AssertionError("Expected rejection " + rejected.getValue() + ": " + payload);
+            if (rejected.getKey().equals(qualified)) call(turn, "get_table_fields", "table", "order.items");
         }
+        preview.allowed = true;
         var verified = json.readTree(call(turn, "propose_sql", "sql", qualified));
         if (!"PREVIEW_PASS".equals(verified.path("status").asText())
                 || !List.of("net.amount").equals(json.convertValue(verified.at("/references/order.items"), List.class)))

@@ -4,26 +4,19 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.ai.engine.conversation.AiConversationScene.Context;
 import io.dataease.ai.support.AiErrors;
+import io.dataease.ai.support.AiPreviewFailure;
 import io.dataease.api.dataset.dto.PreviewSqlDTO;
 import io.dataease.commons.utils.DeSqlparserUtils;
 import io.dataease.commons.utils.SqlparserUtils;
 import io.dataease.dataset.manage.DatasetDataManage;
-import io.dataease.exception.DEException;
-import io.dataease.exception.ErrorCategory;
-import org.apache.calcite.sql.parser.SqlParseException;
-import org.apache.calcite.sql.validate.SqlValidatorException;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.sql.SQLDataException;
-import java.sql.SQLException;
-import java.sql.SQLInvalidAuthorizationSpecException;
-import java.sql.SQLTimeoutException;
-import java.sql.SQLSyntaxErrorException;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 
@@ -66,16 +59,18 @@ final class DatasetSqlValidation {
         } catch (DatasetDataManage.UnsafePreviewQuery unsafe) {
             return DatasetSqlProposal.rejected("read_query");
         } catch (Exception failure) {
-            String reason = reason(failure, engine);
+            var reason = AiPreviewFailure.classify(failure, engine);
             String code = switch (reason) {
-                case "UNKNOWN_TABLE" -> "table_unchecked";
-                case "UNKNOWN_COLUMN" -> "column_unchecked";
-                case "AMBIGUOUS_COLUMN" -> "ambiguous";
-                case "SYNTAX", "FUNCTION", "TYPE", "DATA", "GROUPING", "VALIDATION" -> "native_syntax";
+                case ACCESS_DENIED, AUTHENTICATION, PERMISSION -> throw AiErrors.error("forbidden");
+                case SCOPE_CHANGED -> throw AiErrors.error("scope_changed");
+                case UNKNOWN_TABLE -> "table_unchecked";
+                case UNKNOWN_COLUMN -> "column_unchecked";
+                case AMBIGUOUS_COLUMN -> "ambiguous";
+                case SYNTAX, FUNCTION, TYPE, DATA, GROUPING, VALIDATION -> "native_syntax";
                 default -> null;
             };
             if (code != null) result = new LinkedHashMap<>(DatasetSqlProposal.rejected(code));
-            result.put("reason", reason);
+            if (reason != AiPreviewFailure.READ_ONLY_SETUP) result.put("reason", reason.name());
         }
         return result;
     }
@@ -84,7 +79,7 @@ final class DatasetSqlValidation {
     private static boolean hasBindings(String sql, String variables) {
         if (sql.contains("$f2cde[")) return false;
         // Match $[name] only inside optional predicates, just like the editor. '$[0]' can be a JSON path.
-        var required = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        var required = new TreeSet<String>();
         var predicates = DatasetSqlProposal.OPTIONAL_PREDICATE.matcher(sql);
         var parameters = PARAMETER.matcher(sql);
         if (predicates.find()) {
@@ -104,54 +99,17 @@ final class DatasetSqlValidation {
         try {
             var details = JSON.readTree(variables);
             if (!details.isArray()) return false;
+            // AddSql keeps exact names on apply. The SQL binder takes the first case-insensitive match.
+            // Only an unambiguous default with the original spelling survives both steps.
+            var bindings = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
             for (var detail : details) {
-                // Like the editor, bind the first case-insensitive match, even when it has no default.
-                if (required.remove(detail.path("variableName").asText()) && detail.path("defaultValue").asText("").isEmpty())
-                    return false;
+                String name = detail.path("variableName").asText("");
+                boolean usable = !bindings.containsKey(name) && !detail.path("defaultValue").asText("").isEmpty();
+                bindings.put(name, usable ? name : null);
             }
+            return required.stream().allMatch(name -> name.equals(bindings.get(name)));
         } catch (IOException invalid) {
             return false;
         }
-        return required.isEmpty();
-    }
-
-    private static String reason(Exception failure, String engine) {
-        boolean mysql = "mysql".equalsIgnoreCase(engine) || "mariadb".equalsIgnoreCase(engine);
-        // An outer pool or driver error must not mask a permission denial further down the chain.
-        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-            if (cause instanceof AiErrors.Failure known) throw known;
-            if (cause instanceof DEException de) {
-                if (de.getCategory() == ErrorCategory.FORBIDDEN || de.getCategory() == ErrorCategory.UNAUTHENTICATED)
-                    throw AiErrors.error("forbidden");
-                if (de.getCategory() == ErrorCategory.CONFLICT || de.getCategory() == ErrorCategory.NOT_FOUND)
-                    throw AiErrors.error("scope_changed");
-            }
-            if (cause instanceof SQLException jdbc) {
-                for (SQLException error = jdbc; error != null; error = error.getNextException()) {
-                    String state = error.getSQLState();
-                    if (error instanceof SQLInvalidAuthorizationSpecException || state != null && state.startsWith("28")
-                            || "42501".equals(state) || mysql && Set.of(1044, 1045, 1142, 1143, 1370).contains(error.getErrorCode()))
-                        throw AiErrors.error("forbidden");
-                }
-            }
-        }
-        boolean syntax = false;
-        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-            if (cause instanceof SqlValidatorException || cause instanceof SqlParseException)
-                return "SYNTAX";
-            if (!(cause instanceof SQLException jdbc)) continue;
-            String state = jdbc.getSQLState() == null ? "" : jdbc.getSQLState();
-            syntax |= jdbc instanceof SQLSyntaxErrorException;
-            if (jdbc instanceof SQLTimeoutException || "HYT00".equals(state) || "HYT01".equals(state)) return "TIMEOUT";
-            if (state.startsWith("08")) return "CONNECTION";
-            if ("es".equals(engine) && "42000".equals(state)) return "VALIDATION";
-            if (mysql && jdbc.getErrorCode() == 1064) return "SYNTAX";
-            if ("42803".equals(state) || mysql && Set.of(1055, 1111, 1140).contains(jdbc.getErrorCode())) return "GROUPING";
-            if (jdbc instanceof SQLDataException || state.startsWith("22")) return "DATA";
-            if ("42883".equals(state) || mysql && Set.of(1305, 1582).contains(jdbc.getErrorCode())) return "FUNCTION";
-            if ("42804".equals(state) || "42846".equals(state)) return "TYPE";
-        }
-        String category = DatasetSqlPreviewEvidence.classify(failure, engine).name();
-        return syntax && "FAILED".equals(category) ? "SYNTAX" : category;
     }
 }

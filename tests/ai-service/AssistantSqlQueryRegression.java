@@ -3,7 +3,9 @@ package io.dataease.ai;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpServer;
 import io.dataease.ai.dialect.AiQueryDialect;
+import io.dataease.ai.support.AiErrors;
 import io.dataease.ai.scene.sql.AiDatasetSqlScene;
+import io.dataease.ai.engine.conversation.AiConversationScene.ToolExecution;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.ai.tool.datasource.DatasetSqlSemanticTools;
 import io.dataease.api.ai.conversation.AiConversationDtos;
@@ -61,9 +63,9 @@ public final class AssistantSqlQueryRegression {
                 + "|ROWNUM\\s*(?:<=\\s*|BETWEEN\\s+1\\s+AND\\s+))" + rows + "\\b.*");
     }
 
-    private static final class Pool extends BasicDataSource {
+    static class Pool extends BasicDataSource {
         int borrows, rollbacks, restored;
-        boolean unsupported;
+        SQLException guardFailure;
         String guard, prepared;
         @Override public Connection getConnection() throws SQLException {
             borrows++;
@@ -75,7 +77,7 @@ public final class AssistantSqlQueryRegression {
                             if (!guarded) {
                                 require(!getConnection().getAutoCommit() && getQueryTimeout() > 0 && getQueryTimeout() <= 7, "transaction setup");
                                 guard = sql;
-                                if (unsupported) throw new SQLFeatureNotSupportedException();
+                                if (guardFailure != null) throw guardFailure;
                                 guarded = true;
                                 return false;
                             }
@@ -113,7 +115,7 @@ public final class AssistantSqlQueryRegression {
         ReflectionTestUtils.setField(data, "datasetSQLManage", new DatasetSQLManage() {
             @Override public String subPrefixSuffixChar(String sql) { return sql; }
             @Override public String putObj2Map(Map<Long, DatasourceSchemaDTO> map, DatasetTableDTO dto, boolean cross) {
-                return map.get(dto.getDatasourceId()).getSchemaAlias();
+                return map.values().iterator().next().getSchemaAlias();
             }
         });
         var url = "jdbc:h2:mem:assistant_sql;MODE=MySQL";
@@ -210,10 +212,50 @@ public final class AssistantSqlQueryRegression {
             } catch (DEException invalid) {
                 require(invalid.getCause() instanceof org.apache.calcite.sql.parser.SqlParseException, "lost Calcite parse failure");
             }
-            pool.unsupported = true;
-            expect(data, SQL, false, MANUAL);
-            pool.unsupported = false;
+            var scene = scene(data, source, null);
+            var turn = scene.beginTurn(scene.resolve("11", ""));
+            pool.guardFailure = new SQLFeatureNotSupportedException();
+            require(propose(turn, "SELECT 1").contains(MANUAL), "read-only setup is not a SQL error");
+            pool.guardFailure = new SQLSyntaxErrorException("private-access", "42501");
+            requireDenied(turn, "SELECT 1");
+            // The import connector and its underlying MySQL engine have different identities.
+            source.setType("Excel");
+            ReflectionTestUtils.setField(data, "engineConfigManage", new EngineConfigManage() {
+                @Override public CoreDatasource getDeEngine() {
+                    var engine = new CoreDatasource();
+                    engine.setId(22L);
+                    engine.setType("mysql");
+                    engine.setConfiguration(source.getConfiguration());
+                    return engine;
+                }
+            });
+            pool.guardFailure = new SQLSyntaxErrorException("private-engine-error", "42000", 1142);
+            var imported = scene.resolve(new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null, true));
+            var importedTurn = scene.beginTurn(imported);
+            importedTurn.execute("get_table_fields", Map.of("table", "ORDERS"), () -> {}, Long.MAX_VALUE);
+            requireDenied(importedTurn, SQL);
+            source.setType("mysql");
+            pool.guardFailure = null;
             failure(data, "SELECT MISSING FROM ORDERS", Long.MAX_VALUE, SQLException.class);
+            var joined = new DatasourceRequest();
+            joined.setIsCross(true);
+            joined.setExecutionDeadline(Long.MAX_VALUE);
+            joined.setFetchSize(1);
+            joined.setExpectedPreviewColumns(1);
+            var schemas = new java.util.LinkedHashMap<Long, DatasourceSchemaDTO>();
+            for (long id : List.of(11L, 22L)) {
+                var schema = new DatasourceSchemaDTO();
+                schema.setId(id);
+                schema.setSchemaAlias("s_a_" + id);
+                schema.setType("mysql");
+                schema.setConfiguration(source.getConfiguration());
+                schemas.put(id, schema);
+            }
+            joined.setDsList(schemas);
+            joined.setQuery("SELECT a.ID FROM s_a_11.ORDERS a JOIN s_a_22.ORDERS b ON a.ID = b.ID LIMIT 1");
+            int prior = pool.borrows;
+            require(context.getBean(CalciteProvider.class).previewSingleRow(joined).orElseThrow() && pool.borrows == prior + 2,
+                    "both physical sources must use a protected connection");
             require(pool.borrows == pool.restored && pool.borrows == pool.rollbacks && pool.getNumActive() == 0, "leaked transaction");
 
             int before = pool.borrows + generic.borrows;
@@ -232,29 +274,85 @@ public final class AssistantSqlQueryRegression {
                 data.previewSql(request(SQL, false));
                 throw new AssertionError("manual connection failure passed");
             } catch (DEException manualFailure) {
-                require(manualFailure.getCause() == null && manualFailure.getMessage().contains("private-pool-error"),
+                require(manualFailure.getMessage().contains("private-pool-error"),
                         "manual dialect error changed");
             }
             generic.failure = null;
             generic.unsupported = true;
             expect(data, SQL, false, "PREVIEW_PASS");
             generic.unsupported = false;
+            int previousHints = generic.hints;
             for (boolean cross : List.of(false, true)) {
                 expect(data, SQL, cross, "PREVIEW_PASS");
                 expect(data, SQL + " WHERE ID = 0", cross, "NO_PREVIEW_ROWS");
             }
             failure(data, "SELECT MISSING FROM ORDERS", Long.MAX_VALUE, SQLException.class);
+            require(generic.hints > previousHints && generic.resets == generic.hints && generic.getNumActive() == 0,
+                    "direct previews must restore read-only state on success and failure");
+            int beforeManual = generic.hints;
             var manual = data.previewSql(request(SQL, false));
-            require(generic.hints == 3 && generic.resets == generic.hints && generic.getNumActive() == 0,
-                    "direct previews must restore read-only state on success and failure and skip manual queries");
+            require(generic.hints == beforeManual, "manual preview changed the read-only state");
             require(((List<?>) ((Map<?, ?>) manual.get("data")).get("data")).size() == 2
                     && hasLimit(new String(Base64.getDecoder().decode((String) manual.get("sql")), UTF_8), 100),
                     "manual preview must keep the editor's 100-row limit");
+            checkEditor(data, source, init);
             checkBuiltIns(data, source, init);
             checkPlugin(data, source);
             checkEs(data, source);
             System.out.println("PASS assistant SQL JDBC, read-only transaction, Calcite, ordering, plugin, ES and manual preview");
         }
+    }
+
+    private static AiDatasetSqlScene scene(DatasetDataManage data, CoreDatasource source, PluginManageApi plugins) {
+        var metadata = new AiDatasourceTools(null, null, null, null) {
+            @Override public Datasource resolve(String id) { return new Datasource(id, "orders", "1", source.getType()); }
+            @Override public TableFields editorFields(Scope scope, String table) {
+                authorize(scope);
+                return new TableFields(table, List.of(new Field("ID", "INTEGER", "")));
+            }
+        };
+        return new AiDatasetSqlScene(metadata, new AiQueryDialect(null, plugins),
+                new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()),
+                DatasetSqlRelationRegression.registry(List.of()), data);
+    }
+
+    private static String propose(ToolExecution turn, String sql) {
+        return turn.execute("propose_sql", Map.of("sql", sql), () -> {}, Long.MAX_VALUE);
+    }
+
+    private static void requireDenied(ToolExecution turn, String sql) {
+        try {
+            String result = propose(turn, sql);
+            throw new AssertionError("Expected access denial, got " + result);
+        } catch (AiErrors.Failure denied) {
+            if (!"forbidden".equals(denied.safeCode())) throw denied;
+        }
+    }
+
+    private static void checkEditor(DatasetDataManage data, CoreDatasource source, Statement init) throws Exception {
+        init.execute("CREATE TABLE ORDERS_SYMMETRIC_2025 AS SELECT 41 AS ID");
+        init.execute("CREATE TABLE ORDERS__2025 AS SELECT 42 AS ID");
+        String original = "SELECT ID FROM ORDERS_SYMMETRIC_2025 WHERE ID = 41 AND 'ASYMMETRIC' <> ''";
+        var scene = scene(data, source, null);
+        var editor = scene.resolve("11", "");
+        var turn = scene.beginTurn(editor, "Read ORDERS_SYMMETRIC_2025");
+        turn.execute("get_table_fields", Map.of("table", "ORDERS_SYMMETRIC_2025"), () -> {}, Long.MAX_VALUE);
+        String rejected = propose(turn, original.replace("SELECT ID", "SELECT MISSING"));
+        require(rejected.contains("INVALID") && rejected.contains("UNKNOWN_COLUMN") && !rejected.contains("MISSING"), rejected);
+        for (var sample : Map.of(original, "PREVIEW_PASS", original + " AND ID < 0", "NO_PREVIEW_ROWS",
+                "SELECT CARDINALITY(ARRAY[7,8]) AS n", "PREVIEW_PASS").entrySet()) {
+            String result = propose(turn, sample.getKey());
+            var step = new AiConversationDtos.Tool("p", "propose_sql", "SUCCEEDED", Map.of("sql", sample.getKey()), result);
+            var card = scene.result(editor, "", List.of(step), "node", "draft");
+            require(sample.getValue().equals(card.sqlValidation()) && sample.getKey().equals(card.sql()), result);
+        }
+        var cross = scene.resolve(new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null, true));
+        require(propose(scene.beginTurn(cross), "SELECT 1").contains("PREVIEW_PASS"), "table-free cross-source suggestion");
+        var constant = data.previewSql(request("SELECT 1", true));
+        require(((List<?>) ((Map<?, ?>) constant.get("data")).get("data")).size() == 1, "table-free manual query");
+        var manual = data.previewSql(request(original, false));
+        require(new String(Base64.getDecoder().decode((String) manual.get("sql")), UTF_8).contains(original),
+                "manual preview rewrote the original SQL");
     }
 
     private static void checkBuiltIns(DatasetDataManage data, CoreDatasource source, Statement init) throws Exception {
@@ -292,7 +390,7 @@ public final class AssistantSqlQueryRegression {
             var row = Map.<String, Object>of("fields", fields, "data", List.<String[]>of(new String[]{"42"}));
             var plugin = new PluginJarDialectRegression.OrdersPlugin() {
                 Map<String, Object> result = row;
-                SQLException failure;
+                Exception failure;
                 @Override public DataEasePluginVO getPluginMetadata() {
                     var metadata = new DataEasePluginVO();
                     metadata.setModuleName("externalPlugin");
@@ -308,6 +406,7 @@ public final class AssistantSqlQueryRegression {
                             && request.getQuery().endsWith(cross ? "LIMIT 1 OFFSET 0" : "FETCH FIRST 1 ROWS ONLY"), "plugin limits or dialect");
                     if (!cross && !request.getQuery().contains("vendorDate")) require(request.getQuery().contains("?") && request.getTableFieldWithValues().size() == 1,
                             "missing plugin parameter");
+                    if (failure instanceof DEException legacy) throw legacy;
                     if (failure != null) throw DEException.of(ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(failure);
                     return result;
                 }
@@ -322,29 +421,41 @@ public final class AssistantSqlQueryRegression {
             plugin.failure = new SQLTimeoutException();
             failure(data, FILTER, Long.MAX_VALUE, SQLTimeoutException.class);
             plugin.failure = null;
+            var formula = new DatasourceRequest();
+            formula.setExecutionDeadline(Long.MAX_VALUE);
+            formula.setIsCross(false);
+            formula.setFetchSize(1);
+            formula.setQuery("SELECT vendorDate(ID) FROM ORDERS FETCH FIRST 1 ROWS ONLY");
+            formula.setExpectedPreviewColumns(1);
             for (var invalid : List.<Map<String, Object>>of(Map.of("fields", List.of(), "data", List.of()),
+                    Map.of("fields", fields, "data", List.<String[]>of(new String[0])),
                     Map.of("fields", fields, "data", List.of(new String[]{"1"}, new String[]{"2"})),
                     Map.of("fields", fields, "data", List.of("not a row")))) {
                 plugin.result = invalid;
                 expect(data, FILTER, false, MANUAL);
+                try {
+                    plugin.previewSingleRow(formula);
+                    throw new AssertionError("Invalid plugin projection passed formula validation");
+                } catch (DEException expected) {
+                    require(expected.getCategory() == ErrorCategory.UPSTREAM, "wrong projection failure");
+                }
             }
 
             // No AI topic, base dialect or custom preview method. Only the existing plugin query API is implemented.
-            var metadata = new AiDatasourceTools(null, null, null, null) {
-                @Override public Datasource resolve(String id) { return new Datasource(id, "orders", "1", source.getType()); }
-                @Override public TableFields editorFields(Scope scope, String table) {
-                    authorize(scope);
-                    return new TableFields(table, List.of(new Field("ID", "INTEGER", "")));
-                }
-            };
-            var scene = new AiDatasetSqlScene(metadata, new AiQueryDialect(null, plugins),
-                    new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()),
-                    DatasetSqlRelationRegression.registry(List.of()), data);
+            var scene = scene(data, source, plugins);
             var editor = scene.resolve("11", "");
             var turn = scene.beginTurn(editor, "Show ID in ORDERS");
             turn.execute("get_table_fields", Map.of("table", "ORDERS"), () -> {}, Long.MAX_VALUE);
             var args = Map.of("sql", "SELECT vendorDate(`ID`) FROM `ORDERS`");
-            plugin.failure = new SQLSyntaxErrorException("private-driver-message", "42601");
+            plugin.failure = new DEException(70001, "private-plugin-error");
+            requireDenied(turn, args.get("sql"));
+            var connection = new SQLException("private-pool", "08001");
+            connection.setNextException(new SQLException(new SQLException("private-driver", "42501")));
+            plugin.failure = connection;
+            requireDenied(turn, args.get("sql"));
+            var error = new SQLException("private-driver-message");
+            error.setNextException(new SQLSyntaxErrorException("private-driver-message", "42601"));
+            plugin.failure = error;
             String rejected = turn.execute("propose_sql", args, () -> {}, Long.MAX_VALUE);
             require(rejected.contains("INVALID") && rejected.contains("SYNTAX") && !rejected.contains("private-driver-message"),
                     "plugin SQL error classification: " + rejected);

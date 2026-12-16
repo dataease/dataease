@@ -166,7 +166,7 @@ public class EsProvider extends Provider {
                 }
                 var rows = result.getAsJsonArray("rows");
                 var columns = result.getAsJsonArray("columns");
-                if (status != 200 || columns == null || columns.size() == 0 || rows == null || rows.size() > 1
+                if (status != 200 || columns == null || !matchesPreviewProjection(request, columns.size()) || rows == null || rows.size() > 1
                         || rows.size() == 1 && rows.get(0).getAsJsonArray().size() != columns.size()) {
                     throw new IllegalStateException();
                 }
