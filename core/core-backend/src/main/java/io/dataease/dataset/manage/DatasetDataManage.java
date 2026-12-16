@@ -24,6 +24,8 @@ import io.dataease.dataset.utils.TableUtils;
 import io.dataease.datasource.dao.auto.repository.CoreDatasourceRepository;
 import io.dataease.datasource.manage.DataSourceManage;
 import io.dataease.datasource.manage.EngineConfigManage;
+import io.dataease.datasource.provider.CalciteProvider;
+import io.dataease.datasource.provider.SqlPreviewRequest;
 import io.dataease.datasource.utils.DatasourceUtils;
 import io.dataease.engine.constant.ExtFieldConstant;
 import io.dataease.engine.sql.SQLProvider;
@@ -519,7 +521,7 @@ public class DatasetDataManage {
     }
 
     public Map<String, Object> previewSql(PreviewSqlDTO dto) throws DEException {
-        var preview = prepareSqlPreview(dto, null);
+        var preview = prepareSqlPreview(dto, null, null);
         if (preview == null) return null;
         logger.debug("calcite data preview sql: " + preview.sql());
         Map<String, Object> data = previewQuery(preview.request(), preview.provider()::fetchResultField);
@@ -532,7 +534,11 @@ public class DatasetDataManage {
 
     /** Invoked only after the assistant has authorized the source and verified the proposed SQL. */
     public String previewAssistantSql(PreviewSqlDTO dto, long deadline) throws Exception {
-        var preview = prepareSqlPreview(dto, deadline);
+        return previewAssistantSql(dto, deadline, null);
+    }
+
+    public String previewAssistantSql(PreviewSqlDTO dto, long deadline, SqlPreviewRequest scoped) throws Exception {
+        var preview = prepareSqlPreview(dto, deadline, scoped);
         if (preview == null) return "MANUAL_VALIDATION_REQUIRED";
         return previewQuery(preview.request(), preview.provider()::previewSingleRow)
                 .map(present -> present ? "PREVIEW_PASS" : "NO_PREVIEW_ROWS")
@@ -544,7 +550,7 @@ public class DatasetDataManage {
     // Preserve the editor SQL before DatasourceRequest.getQuery() moves WITH clauses for execution.
     private record SqlPreview(Provider provider, DatasourceRequest request, String sql) {}
 
-    private SqlPreview prepareSqlPreview(PreviewSqlDTO dto, Long deadline) {
+    private SqlPreview prepareSqlPreview(PreviewSqlDTO dto, Long deadline, SqlPreviewRequest scoped) {
         if (dto == null || dto.getDatasourceId() == null || dto.getDatasourceId() <= 0) {
             DEException.throwException(Translator.get("i18n_dataset_table_not_exist"));
         }
@@ -565,12 +571,20 @@ public class DatasetDataManage {
 
         Map<Long, DatasourceSchemaDTO> dsMap = new LinkedHashMap<>();
         dsMap.put(datasourceSchemaDTO.getId(), datasourceSchemaDTO);
-        DatasourceRequest datasourceRequest = new DatasourceRequest();
+        DatasourceRequest datasourceRequest = scoped == null ? new DatasourceRequest() : scoped;
         datasourceRequest.setDsList(dsMap);
         datasourceRequest.setIsCross(dto.getIsCross());
         if (deadline != null) prepareAssistantPreview(datasourceRequest, deadline);
         else datasourceRequest.setRetainSqlFailureCause(dto.getDraftRevision() != null);
         Provider provider = ProviderFactory.getProvider(datasourceSchemaDTO.getType());
+
+        if (scoped != null) {
+            if (!(provider instanceof CalciteProvider jdbc)) return null;
+            if (scoped.metadataOnly()) {
+                jdbc.verifyPreviewNamespace(scoped, datasourceSchemaDTO);
+                return null;
+            }
+        }
 
         // parser sql params and replace default value
 

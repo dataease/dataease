@@ -202,6 +202,7 @@ def main():
             'core/core-backend/src/main/java/io/dataease/datasource/server/DatasourceServer.java',
             'core/core-backend/src/main/java/io/dataease/datasource/security/JdbcUrlSecurityPolicy.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/PhysicalTableCatalog.java',
+            'core/core-backend/src/main/java/io/dataease/datasource/provider/SqlPreviewRequest.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/EngineProvider.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/DatasourceExecutionVersion.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/EsProvider.java',

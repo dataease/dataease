@@ -18,6 +18,7 @@ import io.dataease.datasource.manage.DataSourceManage;
 import io.dataease.datasource.manage.EngineConfigManage;
 import io.dataease.datasource.provider.CalciteProvider;
 import io.dataease.datasource.provider.EsProvider;
+import io.dataease.datasource.provider.PhysicalTableCatalog;
 import io.dataease.exception.DEException;
 import io.dataease.exception.ErrorCategory;
 import io.dataease.extensions.datasource.api.PluginManageApi;
@@ -122,12 +123,15 @@ public final class AssistantSqlQueryRegression {
         var url = "jdbc:h2:mem:assistant_sql;MODE=MySQL";
         try (var context = new GenericApplicationContext(); var pool = new Pool(); var generic = new BasicDataSource() {
                  SQLException failure;
+                 String sessionSchema = "PUBLIC";
                  int borrows, hints, resets;
                  boolean unsupported;
                  @Override public Connection getConnection() throws SQLException {
                      borrows++;
                      if (failure != null) throw failure;
-                     return new DelegatingConnection<>(super.getConnection()) {
+                     var connection = super.getConnection();
+                     connection.setSchema(sessionSchema);
+                     return new DelegatingConnection<>(connection) {
                          @Override public void setReadOnly(boolean value) throws SQLException {
                              if (unsupported) throw new SQLFeatureNotSupportedException();
                              if (value) hints++; else resets++;
@@ -295,6 +299,21 @@ public final class AssistantSqlQueryRegression {
                 requireDenied(h2Turn, "SELECT 1");
             }
             generic.failure = null;
+            init.execute("CREATE SCHEMA ARCHIVE");
+            init.execute("CREATE TABLE ARCHIVE.ORDERS (ID INT)");
+            var scoped = h2.beginTurn(h2.resolve("11", ""), "Show ORDERS");
+            String missing = SQL + " WHERE ID = ${id}";
+            require(propose(scoped, SQL).contains("PREVIEW_PASS"), "current schema should allow ORDERS");
+            require(propose(scoped, missing).contains("parameters_required"), "manual check with verified table");
+            generic.sessionSchema = "ARCHIVE";
+            for (var candidate : List.of(SQL, missing)) {
+                var verdict = JsonParser.parseString(propose(scoped, candidate)).getAsJsonObject();
+                require("namespace".equals(verdict.get("code").getAsString())
+                        && "\"PUBLIC\".\"ORDERS\"".equals(verdict.get("expectedTableReference").getAsString())
+                        && !verdict.has("referencesVerified"), "same name in another session schema: " + verdict);
+            }
+            require(propose(scoped, "SELECT ID FROM PUBLIC.ORDERS").contains("PREVIEW_PASS"), "explicit table");
+            generic.sessionSchema = "PUBLIC";
             generic.unsupported = true;
             expect(data, SQL, false, "PREVIEW_PASS");
             generic.unsupported = false;
@@ -326,6 +345,11 @@ public final class AssistantSqlQueryRegression {
     private static AiDatasetSqlScene scene(DatasetDataManage data, CoreDatasource source, PluginManageApi plugins) {
         var metadata = new AiDatasourceTools(null, null, null, null) {
             @Override public Datasource resolve(String id) { return new Datasource(id, "orders", "1", source.getType()); }
+            @Override protected PhysicalTableCatalog openCatalog(long id) {
+                var table = new DatasetTableDTO();
+                table.setTableName("ORDERS");
+                return new PhysicalTableCatalog("PUBLIC", List.of(table), name -> List.of());
+            }
             @Override public TableFields editorFields(Scope scope, String table) {
                 authorize(scope);
                 return new TableFields(table, List.of(new Field("ID", "INTEGER", "")));

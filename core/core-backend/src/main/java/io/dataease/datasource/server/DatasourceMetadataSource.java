@@ -101,10 +101,7 @@ public class DatasourceMetadataSource {
         }
         var execution = imported ? engines.deEngine() : source;
         var namespace = execution == null ? null : PhysicalTableCatalog.configuredNamespace(execution.getType(), execution.getConfiguration());
-        // Imported tables use the engine's JDBC database. Plugin schema settings alone do not establish a default.
-        var connectionDefault = imported && execution != null && PhysicalTableCatalog.usesDatabaseAsNamespace(execution.getType())
-                ? namespace : null;
-        return new PhysicalTableCatalog(namespace, connectionDefault, datasource.listPhysicalTables(id, source), name -> fields(source, name));
+        return new PhysicalTableCatalog(namespace, datasource.listPhysicalTables(id, source), name -> fields(source, name));
     }
 
     public List<TableField> fields(CoreDatasource source, String tableName) {
