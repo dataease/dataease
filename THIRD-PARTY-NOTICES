@@ -1,21 +1,18 @@
 # Third-Party Notices
 
-This file contains notices and license attributions for third-party software
-distributed with or referenced by DataEase. DataEase itself remains licensed
-under the license described in the root `LICENSE` file; the presence of a
-third-party component here does not change that license.
+DataEase is licensed under the terms in `LICENSE`. `COPYING` contains the
+unmodified GNU GPLv3 text referenced there. Third-party components remain
+under their own licenses.
 
 ---
 
-## Distribution, source code and library replacement
-
-The DataEase terms are in LICENSE. COPYING contains the unmodified GNU GPLv3
-text referenced there. Third-party software remains under its own terms.
+## Library licenses, source code and replacement
 
 MariaDB Connector/J and Hibernate ORM are used under LGPL 2.1. For the
 dual-licensed libraries below, DataEase uses MPL 2.0 for H2 and OpenPDF and
 Apache 2.0 for JSqlParser. This does not limit the options offered upstream.
-The LGPL and MPL texts are reproduced in the License texts section.
+The License texts section includes LGPL 2.1, MPL 2.0, MIT and Apache 2.0
+(the latter under `Apache ECharts - LICENSE`).
 
 Notwithstanding any conflicting restrictions in the terms for this product,
 you may modify the work for your own use and reverse engineer it to debug
@@ -25,39 +22,26 @@ Nothing in the product terms restricts rights granted by the applicable
 third-party licenses. The libraries are provided without warranty to the
 extent permitted by law.
 
-The backend library entries link to the upstream sources and build files for
-these releases. For redistribution, provide the matching source bundle with
-the binaries or at the same download location, including any local changes
-and the scripts needed to build them. Do not put source JARs on the classpath.
+See Backend libraries for upstream source and build files. For modified
+versions, the corresponding source includes local changes and build scripts.
 
-To test a replacement on a private copy of a Spring Boot PropertiesLauncher
-distribution, place only the compatible replacement JAR in a separate folder.
-Prepend its absolute path to the existing comma-separated `-Dloader.path`
-before `-jar`, preserving existing paths and JVM options. For example:
-
-    java -Dloader.path=/example/overrides,/example/lib -jar /example/app.jar
-
-Check the loaded classes with `-Xlog:class+load=info` and confirm their origin
-is the replacement JAR. For a separate JDBC driver directory, replace the
-matching driver there as well. Back up the original first and restart after
-each change. Restore the original JAR and launcher options to roll back.
+With Spring Boot PropertiesLauncher, prepend the replacement JAR directory
+to `-Dloader.path`. For a separate JDBC driver directory, replace the
+matching driver there as well.
 
 ## Bundled runtimes
 
 - OpenJDK 21: see the runtime's `legal/java.base/LICENSE`,
   `ADDITIONAL_LICENSE_INFO`, `ASSEMBLY_EXCEPTION` and individual module notices.
-  The Classpath Exception applies only where specified. Identify the exact
-  build in the runtime's `release` file. For Eclipse Temurin, use the matching
-  source release at https://github.com/adoptium/temurin21-binaries/releases
-  and build scripts at https://github.com/adoptium/temurin-build.
-  For Alpine, use the matching openjdk21 package revision and its APKBUILD,
-  sources and patches at https://gitlab.alpinelinux.org/alpine/aports.
-- Desktop: see the accompanying Electron MIT license and
-  `LICENSES.chromium.html` for bundled Chromium components. Electron source
-  and build files: https://github.com/electron/electron/releases.
-- Screenshot service: see the Chromium headless shell's bundled license
-  and the installed Playwright version for its browser revision. Sources:
-  https://github.com/microsoft/playwright and https://chromium.googlesource.com/chromium/src/.
+  The Classpath Exception applies only where specified. Match the build in
+  `release` to the [Temurin sources](https://github.com/adoptium/temurin21-binaries/releases)
+  and [build scripts](https://github.com/adoptium/temurin-build), or the
+  [Alpine openjdk21 APKBUILD, sources and patches](https://gitlab.alpinelinux.org/alpine/aports).
+- Desktop: see the Electron MIT license and `LICENSES.chromium.html`.
+  [Electron source and build files](https://github.com/electron/electron/releases).
+- Screenshot service: see the Chromium headless shell license and the revision
+  specified by [Playwright](https://github.com/microsoft/playwright).
+  [Chromium source](https://chromium.googlesource.com/chromium/src/).
 
 ---
 
@@ -69,27 +53,7 @@ each change. Restore the original JAR and launcher options to roll back.
 - License: Apache License, Version 2.0
 - Usage: Integrated as a front-end spreadsheet/document/presentation SDK.
 
-This product includes the following software licensed under the
-Apache License, Version 2.0:
-
-    Licensed under the Apache License, Version 2.0 (the "License");
-    you may not use this file except in compliance with the License.
-    You may obtain a copy of the License at
-
-        http://www.apache.org/licenses/LICENSE-2.0
-
-    Unless required by applicable law or agreed to in writing, software
-    distributed under the License is distributed on an "AS IS" BASIS,
-    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-    See the License for the specific language governing permissions and
-    limitations under the License.
-
-The full text of the Apache License, Version 2.0 is available at
-https://www.apache.org/licenses/LICENSE-2.0
-
-Additional Apache-2.0 terms that apply to Univer's included third-party
-dependencies (if any) are provided within Univer's own distribution and
-should be preserved when redistributing Univer.
+See Univer's distribution for notices covering its bundled dependencies.
 
 ---
 
@@ -107,29 +71,8 @@ should be preserved when redistributing Univer.
 - Upstream project: https://github.com/apache/calcite
 - Upstream Copyright: Copyright 2013 The Apache Software Foundation
 - License: Apache License, Version 2.0
-- Version integrated: calcite-core 1.35.34
-- Usage: SQL parsing, validation and optimization; consumed as a Maven
-  dependency (`org.apache.calcite:calcite-core`) from Fit2Cloud's private
-  repository. This is a **custom fork** of the upstream Apache Calcite with
-  modifications maintained in a private repository.
-
-This product includes the following software licensed under the
-Apache License, Version 2.0:
-
-    Licensed under the Apache License, Version 2.0 (the "License");
-    you may not use this file except in compliance with the License.
-    You may obtain a copy of the License at
-
-        http://www.apache.org/licenses/LICENSE-2.0
-
-    Unless required by applicable law or agreed to in writing, software
-    distributed under the License is distributed on an "AS IS" BASIS,
-    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-    See the License for the specific language governing permissions and
-    limitations under the License.
-
-The full text of the Apache License, Version 2.0 is available at
-https://www.apache.org/licenses/LICENSE-2.0
+- Fork base: calcite-core 1.35.34
+- Usage: Custom fork for SQL parsing, validation and optimization.
 
 ---
 
@@ -138,29 +81,8 @@ https://www.apache.org/licenses/LICENSE-2.0
 - Upstream project: https://github.com/apache/seatunnel
 - Upstream Copyright: Copyright 2021 The Apache Software Foundation
 - License: Apache License, Version 2.0
-- Version reference: SeaTunnel 2.3.12 (connector-v2)
-- Usage: Data synchronization engine, driven/coordinated by DataEase's
-  sync extension module (`extensions-sync`). This is a **custom fork** of the
-  upstream Apache SeaTunnel with modifications maintained in a private
-  repository.
-
-This product includes the following software licensed under the
-Apache License, Version 2.0:
-
-    Licensed under the Apache License, Version 2.0 (the "License");
-    you may not use this file except in compliance with the License.
-    You may obtain a copy of the License at
-
-        http://www.apache.org/licenses/LICENSE-2.0
-
-    Unless required by applicable law or agreed to in writing, software
-    distributed under the License is distributed on an "AS IS" BASIS,
-    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-    See the License for the specific language governing permissions and
-    limitations under the License.
-
-The full text of the Apache License, Version 2.0 is available at
-https://www.apache.org/licenses/LICENSE-2.0
+- Fork base: SeaTunnel 2.3.12 (connector-v2)
+- Usage: Custom fork for data synchronization.
 
 ---
 
@@ -182,7 +104,6 @@ included in a particular distribution depend on the build profile.
 - Package: `org.hibernate.orm:hibernate-core` 6.6.53.Final
 - License: GNU Lesser General Public License, version 2.1 or later
 - Project: https://hibernate.org/orm/
-- [Upstream source](https://repo.maven.apache.org/maven2/org/hibernate/orm/hibernate-core/6.6.53.Final/hibernate-core-6.6.53.Final-sources.jar)
 - [Full source and build files](https://codeload.github.com/hibernate/hibernate-orm/tar.gz/823cc993d635b6bca8aa9653767afd5748f9ad5e)
 
 ### OpenPDF
@@ -190,16 +111,14 @@ included in a particular distribution depend on the build profile.
 - Package: `com.github.librepdf:openpdf` 2.0.4 (standalone)
 - License: MPL-2.0 OR LGPL-2.1-or-later
 - Project: https://github.com/LibrePDF/OpenPDF/tree/2.0.4
-- [Upstream source](https://repo.maven.apache.org/maven2/com/github/librepdf/openpdf/2.0.4/openpdf-2.0.4-sources.jar)
 - [Full source and build files](https://codeload.github.com/LibrePDF/OpenPDF/tar.gz/c9ce0741612387a8e093cc9142c5349fa766f82a)
 
 ### H2 Database Engine
 
 - Package: `com.h2database:h2` 2.2.220 (standalone and desktop)
 - Copyright 2004-2023 H2 Group
-- License: MPL-2.0 OR EPL-1.0
+- License: MPL-2.0 OR [EPL-1.0](https://www.eclipse.org/legal/epl-v10.html)
 - Project: https://github.com/h2database/h2database/tree/version-2.2.220
-- [Upstream source](https://repo.maven.apache.org/maven2/com/h2database/h2/2.2.220/h2-2.2.220-sources.jar)
 - [Full source and build files](https://codeload.github.com/h2database/h2database/tar.gz/66185fbfde24fbe5b2adf06fdaae4f5ffb178813)
 
 ### JSqlParser
@@ -218,13 +137,6 @@ Their individual notices are included in the respective JARs under `META-INF`.
 - Apache Fesod (Incubating) Spreadsheet 2.1.0-incubating:
   Copyright 2025-2026 The Apache Software Foundation
 - Apache POI 5.5.1: Copyright 2003-2025 The Apache Software Foundation
-
-### License references
-
-- [GNU Lesser General Public License, version 2.1](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html)
-- [Mozilla Public License, version 2.0](https://www.mozilla.org/MPL/2.0/)
-- [Eclipse Public License, version 1.0](https://www.eclipse.org/legal/epl-v10.html)
-- [Apache License, version 2.0](https://www.apache.org/licenses/LICENSE-2.0)
 
 ---
 
