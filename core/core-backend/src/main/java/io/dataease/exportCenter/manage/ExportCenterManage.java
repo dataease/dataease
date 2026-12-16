@@ -250,16 +250,18 @@ public class ExportCenterManage implements BaseExportApi {
             exportTaskDTO.setExportFromName(String.join("/", finalFullName));
         }
         if (exportTaskDTO.getExportFromType().equalsIgnoreCase("data_filling")) {
-            List<String> fullName = new ArrayList<>();
-            if (LicenseUtil.licenseValid() && getDataFillingApi() != null) {
-                getDataFillingApi().geFullName(exportTaskDTO.getExportFrom(), fullName);
-            } else {
+            if (!LicenseUtil.licenseValid() || getDataFillingApi() == null) {
                 exportTaskDTO.setExportFromName(exportTaskDTO.getFileName());
                 return;
             }
-            Collections.reverse(fullName);
-            List<String> finalFullName = fullName;
-            exportTaskDTO.setExportFromName(String.join("/", finalFullName));
+            List<String> fullName = new ArrayList<>();
+            if (exportTaskDTO.getExportFrom() != null) {
+                getDataFillingApi().geFullName(exportTaskDTO.getExportFrom(), fullName);
+            }
+            // 表单删除后无法再查询目录，保留导出时的表单名。
+            exportTaskDTO.setExportFromName(fullName.isEmpty()
+                    ? ExportCenterDownLoadManage.savedDataFillingName(exportTaskDTO)
+                    : String.join("/", fullName.reversed()));
         }
         if (SpreadsheetTaskParameters.TYPE.equalsIgnoreCase(exportTaskDTO.getExportFromType())) {
             if (!LicenseUtil.licenseValid() || spreadsheetExportService == null) {
