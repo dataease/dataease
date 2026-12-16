@@ -93,6 +93,15 @@ const detail = ref()
 const xpack = ref()
 const excel = ref()
 const excelRemote = ref()
+
+watch(
+  () => excelRemote.value?.appendValidateSuccess,
+  (val, oldVal) => {
+    if (oldVal && !val) {
+      remoteValidated.value = false
+    }
+  }
+)
 const latestUseTypes = ref([])
 const currentType = ref<DsType>('OLTP')
 const filterText = ref('')

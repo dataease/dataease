@@ -188,6 +188,12 @@ const appendRule = reactive({
 const advancedVisible = ref(false)
 const remoteMappingTab = ref<'preview' | 'mapping'>('preview')
 const appendValidateSuccess = ref(false)
+let validationRequestId = 0
+
+const invalidateValidationState = () => {
+  validationRequestId++
+  appendValidateSuccess.value = false
+}
 const currentAppendRuleVersion = computed(() => {
   try {
     const config = form.value.configuration || {}
@@ -214,6 +220,7 @@ watch(
   () => form.value.syncSetting?.updateType,
   val => {
     if (!isEdit.value) return
+    invalidateValidationState()
     if (val === 'all_scope') {
       appendRule.loaded = false
       appendRule.sheets = []
@@ -849,7 +856,7 @@ const recomputeMissingFields = () => {
     missing += (sheet.targetFields || []).filter(field => !mapping[field]).length
   }
   appendRule.missingFields = missing
-  appendValidateSuccess.value = false
+  invalidateValidationState()
 }
 
 const applyDefaultMappings = (target: any, sourceColumns: string[]) => {
@@ -1249,6 +1256,7 @@ const validateAppendRuleData = () => {
     }
     return Promise.resolve(false)
   }
+  const requestId = ++validationRequestId
   return validateAppend({
     datasourceId: form.value.id || 0,
     fileKey: appendRule.fileKey,
@@ -1256,6 +1264,7 @@ const validateAppendRuleData = () => {
     force: false,
     sheets: buildAppendRuleSheets()
   }).then(res => {
+    if (requestId !== validationRequestId) return false
     if (res?.code !== 0) return false
     const failed = (res.data?.sheets || []).some(
       sheet => sheet.status === 'FAILED' || (sheet.errorRows || 0) > 0
@@ -1328,7 +1337,8 @@ defineExpose({
   saveExcelDs,
   validateAppendRuleData,
   validateRemoteExcel,
-  resetAppendValidate
+  resetAppendValidate,
+  appendValidateSuccess
 })
 </script>
 

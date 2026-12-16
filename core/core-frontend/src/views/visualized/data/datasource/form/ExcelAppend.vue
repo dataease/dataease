@@ -122,6 +122,19 @@ const confirmValidating = ref(false)
 const forceAppend = ref(false)
 const selectedSheets = ref<string[]>([])
 const uploadedFileData = ref<any>(null)
+let validationRequestId = 0
+
+const invalidateValidationState = () => {
+  validationRequestId++
+  validateResult.value = null
+  initialValidateResult.value = null
+  validationFailed.value = false
+  confirmVisible.value = false
+  confirmSubmitting.value = false
+  confirmValidating.value = false
+  forceAppend.value = false
+  selectedSheets.value = []
+}
 
 const currentSheetData = computed(() => activeSourceSheet.value)
 
@@ -133,6 +146,7 @@ const currentMapping = computed(() => {
 const setSource = (name: string, val: string) => {
   const target = activeTargetPreview.value
   if (target) {
+    invalidateValidationState()
     mappingState[targetName(target)][name] = val || ''
   }
 }
@@ -152,6 +166,7 @@ const applyDefaultMappings = (target: any, sourceColumns: string[]) => {
 const onSourceSheetChange = (sheetName: string) => {
   const target = activeTargetPreview.value
   if (target) {
+    invalidateValidationState()
     sourceSheetByTarget[targetName(target)] = sheetName
     if (sheetName === SKIP_SHEET_VALUE) return
     if (target.status === 'MISSING_SHEET') target.status = 'MATCHED'
@@ -445,9 +460,11 @@ const onSave = async () => {
     return
   }
   if (!checkMapping()) return
+  const requestId = ++validationRequestId
   saving.value = true
   try {
     const res: any = await validateAppend(buildPayload(false))
+    if (requestId !== validationRequestId) return
     if (res?.code !== 0) return
     validateResult.value = res.data
     initialValidateResult.value = res.data
@@ -473,13 +490,17 @@ const onSave = async () => {
 
 const refreshValidation = async (force: boolean) => {
   if (!confirmVisible.value) return
+  const requestId = ++validationRequestId
   confirmValidating.value = true
   try {
     const res: any = await validateAppend(buildPayload(force))
+    if (requestId !== validationRequestId) return
     if (res?.code !== 0) return
     validateResult.value = res.data
   } finally {
-    confirmValidating.value = false
+    if (requestId === validationRequestId) {
+      confirmValidating.value = false
+    }
   }
 }
 
