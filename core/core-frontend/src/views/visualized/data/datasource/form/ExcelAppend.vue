@@ -36,6 +36,14 @@ const sourceSheetByTarget = reactive<Record<string, string>>({})
 
 const targetName = (sheet: any) => sheet?.targetSheetName || sheet?.sheetName || ''
 
+// “无”选项：代表当前目标表放弃追加
+const SKIP_SHEET_VALUE = '__DE_APPEND_SKIP__'
+const isSkippedTarget = (target: string) => sourceSheetByTarget[target] === SKIP_SHEET_VALUE
+const sourceSheetNameOf = (sheet: any) => {
+  const target = targetName(sheet)
+  return sourceSheetByTarget[target] || sheet.sheetName
+}
+
 const activeTargetPreview = computed(() => {
   return sheets.value.find(s => targetName(s) === currentSheet.value) || sheets.value[0] || null
 })
@@ -58,6 +66,15 @@ const activeSourceSheet = computed(() => {
   const target = activeTargetPreview.value
   if (!target) return null
   const source = sourceSheetByTarget[targetName(target)] || target.sheetName
+  if (source === SKIP_SHEET_VALUE) {
+    return {
+      sheetName: SKIP_SHEET_VALUE,
+      sourceColumns: [],
+      data: [],
+      estimatedRows: 0,
+      status: 'SKIPPED'
+    }
+  }
   return (
     sheets.value.find(s => s.sheetName === source) ||
     sourceSheetFromUpload(source) || {
@@ -72,6 +89,11 @@ const activeSourceSheet = computed(() => {
 const currentSourceSheetName = computed(() => {
   const target = activeTargetPreview.value
   return target ? sourceSheetByTarget[targetName(target)] || target.sheetName : ''
+})
+
+const isCurrentSheetSkipped = computed(() => {
+  const target = activeTargetPreview.value
+  return target ? isSkippedTarget(targetName(target)) : false
 })
 
 const validateResult = ref<any>(null)
@@ -114,6 +136,7 @@ const onSourceSheetChange = (sheetName: string) => {
   const target = activeTargetPreview.value
   if (target) {
     sourceSheetByTarget[targetName(target)] = sheetName
+    if (sheetName === SKIP_SHEET_VALUE) return
     const source =
       sheets.value.find(s => s.sheetName === sheetName) || sourceSheetFromUpload(sheetName)
     if (source?.sourceColumns) {
@@ -179,7 +202,9 @@ const validationDetail = computed(() => {
 
 const hasUnmatched = computed(() => {
   for (const sheet of sheets.value) {
-    const mapping = mappingState[targetName(sheet)] || {}
+    const target = targetName(sheet)
+    if (isSkippedTarget(target)) continue
+    const mapping = mappingState[target] || {}
     if ((sheet.targetFields || []).some(f => !mapping[f])) return true
   }
   return false
@@ -187,7 +212,9 @@ const hasUnmatched = computed(() => {
 
 const hasDuplicateSource = computed(() => {
   for (const sheet of sheets.value) {
-    const mapping = mappingState[targetName(sheet)] || {}
+    const target = targetName(sheet)
+    if (isSkippedTarget(target)) continue
+    const mapping = mappingState[target] || {}
     const sources = (sheet.targetFields || []).map(f => mapping[f]).filter(Boolean)
     if (new Set(sources).size !== sources.length) return true
   }
@@ -197,7 +224,8 @@ const hasDuplicateSource = computed(() => {
 const hasBlockingSheetIssue = computed(() =>
   sheets.value.some(s => {
     const target = targetName(s)
-    const sourceName = sourceSheetByTarget[target] || s.sheetName
+    if (isSkippedTarget(target)) return false
+    const sourceName = sourceSheetNameOf(s)
     if (!sourceName) return true
     const source =
       sheets.value.find(x => x.sheetName === sourceName) || sourceSheetFromUpload(sourceName)
@@ -215,14 +243,14 @@ const hasBlockingSheetIssue = computed(() =>
 
 const activeSheetMissingCount = computed(() => {
   const target = activeTargetPreview.value
-  if (!target) return 0
+  if (!target || isCurrentSheetSkipped.value) return 0
   const mapping = currentMapping.value || {}
   return (target.targetFields || []).filter(f => !mapping[f]).length
 })
 
 const activeSheetHasDuplicateSource = computed(() => {
   const target = activeTargetPreview.value
-  if (!target) return false
+  if (!target || isCurrentSheetSkipped.value) return false
   const mapping = currentMapping.value || {}
   const sources = (target.targetFields || []).map(f => mapping[f]).filter(Boolean)
   return new Set(sources).size !== sources.length
@@ -231,7 +259,7 @@ const activeSheetHasDuplicateSource = computed(() => {
 const currentSheetNewColumns = computed(() => {
   const target = activeTargetPreview.value
   const source = activeSourceSheet.value
-  if (!target || !source) return []
+  if (!target || !source || isCurrentSheetSkipped.value) return []
   const mapping = currentMapping.value || {}
   const mappedSources = new Set(Object.values(mapping).filter(Boolean))
   return (source.sourceColumns || []).filter(
@@ -247,7 +275,12 @@ const diffNotice = computed(() => {
   return t('data_source.append_missing_hint', { missing, news })
 })
 
+const hasAppendableSheets = computed(() =>
+  sheets.value.some(sheet => !isSkippedTarget(targetName(sheet)))
+)
+
 const footerNote = computed(() => {
+  if (!hasAppendableSheets.value) return t('data_source.append_nothing')
   if (hasBlockingSheetIssue.value || hasUnmatched.value || hasDuplicateSource.value) {
     return t('data_source.append_unmatched_tip')
   }
@@ -340,20 +373,22 @@ const loadPreview = async () => {
 }
 
 const buildSheets = () => {
-  return sheets.value.map(sheet => {
-    const target = targetName(sheet)
-    const sourceSheetName = sourceSheetByTarget[target] || sheet.sheetName
-    return {
-      targetSheetName: target || undefined,
-      sheetName: sourceSheetName,
-      mappings: (sheet.targetFields || [])
-        .map(field => ({
-          targetField: field,
-          sourceColumn: mappingState[target]?.[field] || null
-        }))
-        .filter(m => m.sourceColumn)
-    }
-  })
+  return sheets.value
+    .filter(sheet => !isSkippedTarget(targetName(sheet)))
+    .map(sheet => {
+      const target = targetName(sheet)
+      const sourceSheetName = sourceSheetNameOf(sheet)
+      return {
+        targetSheetName: target || undefined,
+        sheetName: sourceSheetName,
+        mappings: (sheet.targetFields || [])
+          .map(field => ({
+            targetField: field,
+            sourceColumn: mappingState[target]?.[field] || null
+          }))
+          .filter(m => m.sourceColumn)
+      }
+    })
 }
 
 const checkMapping = (): boolean => {
@@ -363,6 +398,7 @@ const checkMapping = (): boolean => {
   }
   for (const sheet of sheets.value) {
     const target = targetName(sheet)
+    if (isSkippedTarget(target)) continue
     const mapping = mappingState[target] || {}
     const missing = (sheet.targetFields || []).filter(f => !mapping[f])
     if (missing.length) {
@@ -387,6 +423,10 @@ const buildPayload = (force: boolean, sheetNames?: string[]) => ({
 })
 
 const onSave = async () => {
+  if (!hasAppendableSheets.value) {
+    ElMessage.warning(t('data_source.append_nothing'))
+    return
+  }
   if (!checkMapping()) return
   saving.value = true
   try {
@@ -570,8 +610,12 @@ defineExpose({ open })
           </span>
         </div>
 
+        <div v-if="isCurrentSheetSkipped" class="append-notice warning">
+          <component :is="icon_info_outlined" class="notice-icon" />
+          <span>{{ t('data_source.append_sheet_skipped_hint') }}</span>
+        </div>
         <div
-          v-if="activeSheetMissingCount > 0 || activeSheetHasDuplicateSource"
+          v-else-if="activeSheetMissingCount > 0 || activeSheetHasDuplicateSource"
           class="append-notice error"
         >
           <component :is="icon_warning_colorful_red" class="notice-icon" />
@@ -632,10 +676,16 @@ defineExpose({ open })
               class="sheet-select"
               @change="onSourceSheetChange"
             >
+              <el-option
+                :key="SKIP_SHEET_VALUE"
+                :label="t('data_source.append_source_sheet_none')"
+                :value="SKIP_SHEET_VALUE"
+              />
               <el-option v-for="s in sourceSheetOptions" :key="s" :label="s" :value="s" />
             </el-select>
           </div>
           <FieldMappingTable
+            v-if="!isCurrentSheetSkipped"
             :target-fields="activeTargetPreview?.targetFields || []"
             :source-columns="currentSheetData?.sourceColumns || []"
             :mapping="currentMapping"
@@ -688,7 +738,11 @@ defineExpose({ open })
           type="primary"
           :loading="saving"
           :disabled="
-            hasUnmatched || hasDuplicateSource || hasBlockingSheetIssue || validationFailed
+            !hasAppendableSheets ||
+            hasUnmatched ||
+            hasDuplicateSource ||
+            hasBlockingSheetIssue ||
+            validationFailed
           "
           @click="onSave"
         >

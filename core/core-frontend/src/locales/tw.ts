@@ -1376,6 +1376,8 @@ export default {
     append_notify_text: '通知資料來源負責人，持續異常合併，恢復後通知一次',
     append_target_table: '目標表：',
     append_source_sheet: '來源 Sheet',
+    append_source_sheet_none: '無',
+    append_sheet_skipped_hint: '目前 sheet 已放棄追加，本次不會寫入資料。',
     append_incremental_confirm: '我確認檔案為增量批次，並知曉整檔追加的重複風險',
     append_field_count: '已有 {count} 個欄位',
     append_row_count: '本次 {rows} 列',

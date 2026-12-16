@@ -1373,6 +1373,8 @@ export default {
     append_notify_text: '通知数据源负责人，持续异常合并，恢复后通知一次',
     append_target_table: '目标表：',
     append_source_sheet: '来源 Sheet',
+    append_source_sheet_none: '无',
+    append_sheet_skipped_hint: '当前 sheet 已放弃追加，本次不会写入数据。',
     append_incremental_confirm: '我确认文件为增量批次，并知晓整文件追加的重复风险',
     append_field_count: '已有 {count} 个字段',
     append_row_count: '本次 {rows} 行',
