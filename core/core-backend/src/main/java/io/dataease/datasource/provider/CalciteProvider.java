@@ -466,7 +466,8 @@ public class CalciteProvider extends Provider {
                 throw DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(e);
             }
             String msg = e.getMessage();
-            if (e.getCause() != null && e.getCause().getCause() != null) {
+            // Row failures historically exposed just the read error, even when richer evidence is retained.
+            if (!(e instanceof ManualRowFailure) && e.getCause() != null && e.getCause().getCause() != null) {
                 msg += " [" + e.getCause().getCause().getMessage() + "]";
             }
             throw queryFailure(datasourceRequest, Translator.get("i18n_fetch_error") + msg, e);
@@ -487,8 +488,21 @@ public class CalciteProvider extends Provider {
 
     /** A syntax error while enabling read-only mode says nothing about the proposed query. */
     public static final class ReadOnlySetupFailure extends RuntimeException {
-        private ReadOnlySetupFailure(Throwable cause) {
+        private final String executionType;
+        private final boolean acquiringConnection;
+
+        private ReadOnlySetupFailure(DatasourceDTO source, boolean acquiringConnection, Throwable cause) {
             super(null, cause);
+            this.executionType = source.getType();
+            this.acquiringConnection = acquiringConnection;
+        }
+
+        public String executionType() {
+            return executionType;
+        }
+
+        public boolean acquiringConnection() {
+            return acquiringConnection;
         }
     }
 
@@ -521,13 +535,21 @@ public class CalciteProvider extends Provider {
         var config = JsonUtil.parseObject(source.getConfiguration(), DatasourceConfiguration.class);
         Long deadline = request.getExecutionDeadline();
         previewQueryTimeout(0, deadline);
-        var pool = captureEngineDataSource(source);
-        try (Connection connection = pool.getConnection()) {
+        // Only tag errors from this source. The recursive call and the shared query can fail on another one.
+        javax.sql.DataSource pool;
+        Connection connection;
+        try {
+            pool = captureEngineDataSource(source);
+            connection = pool.getConnection();
+        } catch (SQLException | RuntimeException failure) {
+            throw new ReadOnlySetupFailure(source, true, failure);
+        }
+        try (connection) {
             try {
                 if (!connection.getAutoCommit()) throw new SQLFeatureNotSupportedException();
                 connection.setAutoCommit(false);
             } catch (SQLException | RuntimeException failure) {
-                throw new ReadOnlySetupFailure(failure);
+                throw new ReadOnlySetupFailure(source, false, failure);
             }
             try (AutoCloseable transaction = () -> {
                 try {
@@ -542,7 +564,7 @@ public class CalciteProvider extends Provider {
                     guard.setQueryTimeout(previewQueryTimeout(config.getQueryTimeout(), deadline));
                     guard.execute(READ_ONLY_TRANSACTION.get(source.getType()));
                 } catch (SQLException | RuntimeException failure) {
-                    throw new ReadOnlySetupFailure(failure);
+                    throw new ReadOnlySetupFailure(source, false, failure);
                 }
                 if (calcite != null) {
                     attachReadOnlySchema(request, calcite, connection, source, config);
@@ -1015,7 +1037,7 @@ public class CalciteProvider extends Provider {
             if (failure.getCause() == null && (failure instanceof UnsupportedOperationException
                     || failure instanceof SQLFeatureNotSupportedException sql && sql.getNextException() == null
                     && sql.getErrorCode() == 0 && (sql.getSQLState() == null || sql.getSQLState().startsWith("0A")))) return null;
-            throw new ReadOnlySetupFailure(failure);
+            throw new ReadOnlySetupFailure(request.getDatasource(), false, failure);
         }
         return () -> {
             try {
@@ -1898,6 +1920,12 @@ public class CalciteProvider extends Provider {
         return JdbcSchema.create(rootSchema, ds.getSchemaAlias(), dataSource, null, databaseSchema);
     }
 
+    private static final class ManualRowFailure extends RuntimeException {
+        private ManualRowFailure(Throwable cause) {
+            super(cause.getMessage(), cause);
+        }
+    }
+
     private List<String[]> getDataResult(ResultSet rs, DatasourceRequest request) throws SQLException {
         List<String[]> list = new LinkedList<>();
         try {
@@ -1932,6 +1960,7 @@ public class CalciteProvider extends Provider {
             }
         } catch (Exception e) {
             if (request.getExecutionDeadline() != null) throw e;
+            if (request.isRetainSqlFailureCause()) throw new ManualRowFailure(e);
             DEException.throwException(e.getMessage());
         }
         return list;

@@ -39,7 +39,11 @@ public enum AiPreviewFailure {
                 if (category == ErrorCategory.CONFLICT || category == ErrorCategory.NOT_FOUND) return SCOPE_CHANGED;
                 if (category == ErrorCategory.UPSTREAM_TIMEOUT) transport = TIMEOUT;
             }
-            if (cause instanceof ReadOnlySetupFailure) setup = true;
+            if (cause instanceof ReadOnlySetupFailure source) {
+                dialect = source.executionType();
+                setup = true;
+                if (source.acquiringConnection() && transport != TIMEOUT) transport = CONNECTION;
+            }
             if (cause instanceof SqlValidatorException || cause instanceof SqlParseException) query = SYNTAX;
             if (!(cause instanceof SQLException jdbc)) continue;
             if (jdbc.getNextException() != null) pending.add(jdbc.getNextException());
@@ -49,6 +53,7 @@ public enum AiPreviewFailure {
             if (jdbc instanceof SQLInvalidAuthorizationSpecException || state.startsWith("28") || mysql && code == 1045)
                 return AUTHENTICATION;
             if ("42501".equals(state) || mysql && Set.of(1044, 1142, 1143, 1370).contains(code)) return PERMISSION;
+            if ("h2".equalsIgnoreCase(dialect) && (code == 90040 || code == 90096)) return PERMISSION;
             if (jdbc instanceof SQLTimeoutException || "HYT00".equals(state) || "HYT01".equals(state)) transport = TIMEOUT;
             else if (state.startsWith("08") && transport != TIMEOUT) transport = CONNECTION;
             if (query == FAILED || query == SYNTAX) {
@@ -57,6 +62,7 @@ public enum AiPreviewFailure {
             }
         }
         if (transport != FAILED) return transport;
+        if (failure instanceof PreviewQueryFailure wrapped && wrapped.templateFailure()) return FAILED;
         return setup ? READ_ONLY_SETUP : query;
     }
 

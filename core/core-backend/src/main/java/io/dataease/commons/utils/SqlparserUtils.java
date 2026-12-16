@@ -1208,13 +1208,23 @@ public class SqlparserUtils {
     private record LiteralSegment(boolean variable, String content) {
     }
 
-    private String replaceQuotedIdentifiers(String sql, String prefix, String suffix) {
-        Matcher matcher = Pattern.compile("(`.*?`)").matcher(sql);
+    // Match whole quoted tokens so backticks inside literals or native identifiers stay untouched.
+    private static final Pattern QUOTED_SQL = Pattern.compile(
+            "'(?:[^']|'')*+'|\"(?:[^\"]|\"\")*+\"|"
+                    + "(?<![\\p{L}\\p{N}_$])(\\$(?:[\\p{L}_][\\p{L}\\p{N}_]*)?\\$)(?s:.*?)\\1|"
+                    + "`(?<identifier>(?:[^`]|``)*+)`");
+    private static final Pattern BRACKET_QUOTED_SQL = Pattern.compile(QUOTED_SQL.pattern() + "|\\[(?:[^\\]]|\\]\\])*+\\]");
+
+    static String replaceQuotedIdentifiers(String sql, String prefix, String suffix) {
+        if (sql.indexOf('`') < 0 || ("`".equals(prefix) && "`".equals(suffix))) return sql;
+        Matcher matcher = ("[".equals(prefix) ? BRACKET_QUOTED_SQL : QUOTED_SQL).matcher(sql);
         StringBuilder builder = new StringBuilder();
         while (matcher.find()) {
-            String group = matcher.group();
-            String info = group.substring(1, group.length() - 1);
-            matcher.appendReplacement(builder, Matcher.quoteReplacement(prefix + info + suffix));
+            String name = matcher.group("identifier");
+            if (name == null) continue;
+            name = name.replace("``", "`");
+            if (StringUtils.isNotEmpty(suffix)) name = name.replace(suffix, suffix + suffix);
+            matcher.appendReplacement(builder, Matcher.quoteReplacement(prefix + name + suffix));
         }
         matcher.appendTail(builder);
         return builder.toString();

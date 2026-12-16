@@ -167,7 +167,7 @@ public class AiCalcFieldScene implements AiConversationScene {
                 return verdict("PREVIEW_FAILED", "dataset_preview_failed", display);
             }
             if (scope.requiresManualValidation() || candidate.needsManualValidation() || siblingsNeedManualValidation) {
-                return AiToolProtocol.result(Map.of("status", MANUAL_VALIDATION_REQUIRED, "code", "", "expression", display, "boundExpression", bound));
+                return boundVerdict(MANUAL_VALIDATION_REQUIRED, display, bound);
             }
             // Keep the diagnostic baseline independent of aliases/SQL expansion mutated by a failed preview.
             String snapshot = CalcFieldCanvas.json(draft);
@@ -183,8 +183,7 @@ public class AiCalcFieldScene implements AiConversationScene {
             } catch (Exception failure) {
                 guard.run();
                 String reason = previewFailure(failure, scope.dialect().adapter(), false);
-                if (MANUAL_VALIDATION_REQUIRED.equals(reason))
-                    return AiToolProtocol.result(Map.of("status", reason, "code", "", "expression", display, "boundExpression", bound));
+                if (MANUAL_VALIDATION_REQUIRED.equals(reason)) return boundVerdict(reason, display, bound);
                 if (!"formula_execution_failed".equals(reason)) return verdict("PREVIEW_FAILED", reason, display);
                 // Only attribute a Provider error to this candidate if the same authorized preview
                 // succeeds with a neutral expression and all joins and siblings still present.
@@ -203,10 +202,14 @@ public class AiCalcFieldScene implements AiConversationScene {
                 return verdict("INVALID", "formula_execution_failed", display);
             }
             guard.run();
-            if (!canApply(validation))
-                throw AiErrors.diagnostic("tool_result_invalid", "TOOL_RESULT", null, "invalid_verdict");
-            return AiToolProtocol.result(Map.of("status", validation, "code", "", "expression", display, "boundExpression", bound));
+            return boundVerdict(validation, display, bound);
         };
+    }
+
+    private static String boundVerdict(String validation, String display, String bound) {
+        if (!canApply(validation))
+            throw AiErrors.diagnostic("tool_result_invalid", "TOOL_RESULT", null, "invalid_verdict");
+        return AiToolProtocol.result(Map.of("status", validation, "code", "", "expression", display, "boundExpression", bound));
     }
 
     private static String previewFailure(Exception error, String dialect, boolean neutralFormula) {
