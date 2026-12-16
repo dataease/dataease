@@ -70,7 +70,7 @@ public class DatasetSqlPreviewEvidence {
         if (before == null || !before.equals(capture(request))) return null;
         try {
             var outcome = failure == null ? PreviewOutcome.SUCCESS : PreviewOutcome.FAILED;
-            if (failure instanceof PreviewQueryFailure queryFailure) outcome = classify(queryFailure.getCause(), before.executionType());
+            if (failure instanceof PreviewQueryFailure) outcome = classify(failure, before.executionType());
             return secrets.sign(PURPOSE, Map.of("scope", before.binding(), "parameters", before.parameters(),
                     "outcome", outcome.name()), LIFETIME);
         } catch (AiErrors.Failure unavailable) {

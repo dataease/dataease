@@ -26,6 +26,7 @@ import org.springframework.util.CollectionUtils;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
 import java.sql.SQLInvalidAuthorizationSpecException;
 import java.sql.SQLSyntaxErrorException;
 import java.sql.SQLTimeoutException;
@@ -153,7 +154,8 @@ public class EsProvider extends Provider {
             String body = queryBody(es, request.getQuery(), 1, config);
             try (var response = (CloseableHttpResponse) HttpClientUtil.postWithHeaders(endpoint, body, config)) {
                 int status = response.getStatusLine().getStatusCode();
-                if (status == 401 || status == 403) throw new SQLInvalidAuthorizationSpecException(null, "28000");
+                if (status == 401) throw new SQLInvalidAuthorizationSpecException(null, "28000");
+                if (status == 403) throw new SQLException(null, "42501");
                 if (status == 408 || status == 504) throw new SQLTimeoutException();
                 String json = response.getEntity() == null ? "" : EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8);
                 var result = JsonParser.parseString(json).getAsJsonObject();

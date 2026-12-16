@@ -4,6 +4,7 @@ import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpServer;
 import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.support.AiErrors;
+import io.dataease.ai.support.AiPreviewFailure;
 import io.dataease.ai.scene.sql.AiDatasetSqlScene;
 import io.dataease.ai.engine.conversation.AiConversationScene.ToolExecution;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
@@ -64,7 +65,7 @@ public final class AssistantSqlQueryRegression {
     }
 
     static class Pool extends BasicDataSource {
-        int borrows, rollbacks, restored;
+        int borrows, rollbacks, restored, failFromBorrow;
         SQLException guardFailure;
         String guard, prepared;
         @Override public Connection getConnection() throws SQLException {
@@ -77,7 +78,7 @@ public final class AssistantSqlQueryRegression {
                             if (!guarded) {
                                 require(!getConnection().getAutoCommit() && getQueryTimeout() > 0 && getQueryTimeout() <= 7, "transaction setup");
                                 guard = sql;
-                                if (guardFailure != null) throw guardFailure;
+                                if (guardFailure != null && borrows >= failFromBorrow) throw guardFailure;
                                 guarded = true;
                                 return false;
                             }
@@ -256,6 +257,16 @@ public final class AssistantSqlQueryRegression {
             int prior = pool.borrows;
             require(context.getBean(CalciteProvider.class).previewSingleRow(joined).orElseThrow() && pool.borrows == prior + 2,
                     "both physical sources must use a protected connection");
+            pool.failFromBorrow = pool.borrows + 2;
+            pool.guardFailure = new SQLSyntaxErrorException("private-second-source", "42000", 1142);
+            try {
+                context.getBean(CalciteProvider.class).previewSingleRow(joined);
+                throw new AssertionError("second source refused the transaction");
+            } catch (DEException denied) {
+                require(AiPreviewFailure.classify(denied, "calcite") == AiPreviewFailure.PERMISSION,
+                        "lost the failing physical source when opening the second transaction");
+            }
+            pool.guardFailure = null;
             require(pool.borrows == pool.restored && pool.borrows == pool.rollbacks && pool.getNumActive() == 0, "leaked transaction");
 
             int before = pool.borrows + generic.borrows;
@@ -277,6 +288,12 @@ public final class AssistantSqlQueryRegression {
                 require(manualFailure.getMessage().contains("private-pool-error"),
                         "manual dialect error changed");
             }
+            var h2 = scene(data, source, null);
+            var h2Turn = h2.beginTurn(h2.resolve("11", ""));
+            for (int code : List.of(90040, 90096)) {
+                generic.failure = new SQLNonTransientException("private-denial", Integer.toString(code), code);
+                requireDenied(h2Turn, "SELECT 1");
+            }
             generic.failure = null;
             generic.unsupported = true;
             expect(data, SQL, false, "PREVIEW_PASS");
@@ -285,10 +302,13 @@ public final class AssistantSqlQueryRegression {
             for (boolean cross : List.of(false, true)) {
                 expect(data, SQL, cross, "PREVIEW_PASS");
                 expect(data, SQL + " WHERE ID = 0", cross, "NO_PREVIEW_ROWS");
+                if (!cross) require(generic.hints > previousHints && generic.resets == generic.hints,
+                        "successful direct previews must restore read-only state");
             }
+            previousHints = generic.hints;
             failure(data, "SELECT MISSING FROM ORDERS", Long.MAX_VALUE, SQLException.class);
             require(generic.hints > previousHints && generic.resets == generic.hints && generic.getNumActive() == 0,
-                    "direct previews must restore read-only state on success and failure");
+                    "failed direct previews must restore read-only state");
             int beforeManual = generic.hints;
             var manual = data.previewSql(request(SQL, false));
             require(generic.hints == beforeManual, "manual preview changed the read-only state");
@@ -353,6 +373,24 @@ public final class AssistantSqlQueryRegression {
         var manual = data.previewSql(request(original, false));
         require(new String(Base64.getDecoder().decode((String) manual.get("sql")), UTF_8).contains(original),
                 "manual preview rewrote the original SQL");
+
+        init.execute("CREATE TABLE \"Order  Lines\" AS SELECT 41 AS ID");
+        init.execute("CREATE TABLE \"Order Lines\" AS SELECT 42 AS ID");
+        var quoted = scene.beginTurn(editor, "Read Order  Lines");
+        quoted.execute("get_table_fields", Map.of("table", "Order  Lines"), () -> {}, Long.MAX_VALUE);
+        String cte = "WITH items AS (SELECT ID, 'A  B' AS TXT FROM \"Order  Lines\") "
+                + "SELECT ID FROM items WHERE ID = 41 AND CHAR_LENGTH(TXT) = 4";
+        require(propose(quoted, cte).contains("PREVIEW_PASS"), "WITH changed the authorized name or literal");
+        var rows = (List<?>) ((Map<?, ?>) data.previewSql(request(cte, false)).get("data")).get("data");
+        require(rows.size() == 1 && ((Map<?, ?>) rows.getFirst()).containsValue("41"), "manual WITH changed the selected row");
+
+        // Both parameter syntaxes must translate identifier quotes without rewriting literal backticks.
+        for (String condition : List.of("ID = ${id}", "$DE_PARAM{ID = $[id]}")) {
+            String text = "SELECT `ID`, 'a''`x`$1' AS TXT FROM ORDERS WHERE " + condition + " AND ASCII('`x`') = 96";
+            expect(data, text, false, "PREVIEW_PASS");
+            var values = (List<?>) ((Map<?, ?>) data.previewSql(request(text, false)).get("data")).get("data");
+            require(values.size() == 1 && ((Map<?, ?>) values.getFirst()).containsValue("a'`x`$1"), "rewrote literal backticks");
+        }
     }
 
     private static void checkBuiltIns(DatasetDataManage data, CoreDatasource source, Statement init) throws Exception {
@@ -391,6 +429,7 @@ public final class AssistantSqlQueryRegression {
             var plugin = new PluginJarDialectRegression.OrdersPlugin() {
                 Map<String, Object> result = row;
                 Exception failure;
+                SQLException templateFailure;
                 @Override public DataEasePluginVO getPluginMetadata() {
                     var metadata = new DataEasePluginVO();
                     metadata.setModuleName("externalPlugin");
@@ -398,6 +437,8 @@ public final class AssistantSqlQueryRegression {
                     return metadata;
                 }
                 @Override public String transSqlDialect(String sql, Map<Long, DatasourceSchemaDTO> sources) {
+                    if (templateFailure != null)
+                        throw DEException.of(ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(templateFailure);
                     return sql.replace("LIMIT 1 OFFSET 0", "FETCH FIRST 1 ROWS ONLY");
                 }
                 @Override public Map<String, Object> fetchResultField(DatasourceRequest request) {
@@ -447,6 +488,12 @@ public final class AssistantSqlQueryRegression {
             var turn = scene.beginTurn(editor, "Show ID in ORDERS");
             turn.execute("get_table_fields", Map.of("table", "ORDERS"), () -> {}, Long.MAX_VALUE);
             var args = Map.of("sql", "SELECT vendorDate(`ID`) FROM `ORDERS`");
+            plugin.templateFailure = new SQLSyntaxErrorException("private-template", "42601");
+            String template = propose(turn, args.get("sql"));
+            require(template.contains(MANUAL) && !template.contains("private-template"), "blamed candidate for host SQL: " + template);
+            plugin.templateFailure = new SQLException("private-access", "42501");
+            requireDenied(turn, args.get("sql"));
+            plugin.templateFailure = null;
             plugin.failure = new DEException(70001, "private-plugin-error");
             requireDenied(turn, args.get("sql"));
             var connection = new SQLException("private-pool", "08001");
@@ -502,7 +549,9 @@ public final class AssistantSqlQueryRegression {
             require("42000".equals(failure(data, SQL, Long.MAX_VALUE, SQLSyntaxErrorException.class).getSQLState()), "ES validation error");
             for (int status : List.of(401, 403)) {
                 reply.set(new Reply(status, ""));
-                failure(data, SQL, Long.MAX_VALUE, SQLInvalidAuthorizationSpecException.class);
+                var reason = AiPreviewFailure.classify(failure(data, SQL, Long.MAX_VALUE, SQLException.class), "es");
+                require(reason == (status == 401 ? AiPreviewFailure.AUTHENTICATION : AiPreviewFailure.PERMISSION),
+                        "wrong ES rejection category for " + status);
             }
             reply.set(new Reply(504, ""));
             failure(data, SQL, Long.MAX_VALUE, SQLTimeoutException.class);

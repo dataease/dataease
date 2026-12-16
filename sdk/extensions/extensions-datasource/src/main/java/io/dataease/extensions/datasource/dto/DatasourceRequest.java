@@ -60,8 +60,8 @@ public class DatasourceRequest implements Serializable {
                         withFragment = withFragment.substring(0, lastSelectIndex);
                     }
 
-                    sql = withFragment + " " + sql;
-                    sql = sql.replaceAll(" {2,}", " ");
+                    // Consecutive spaces inside quoted names and literals are significant.
+                    sql = withFragment.stripTrailing() + " " + sql;
                 }
             }
         }

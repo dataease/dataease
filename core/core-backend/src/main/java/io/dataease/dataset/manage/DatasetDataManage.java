@@ -333,7 +333,7 @@ public class DatasetDataManage {
         try {
             querySQL = provider.rebuildSQL(querySQL, sqlMeta, crossDs, dsMap);
         } catch (RuntimeException failure) {
-            if (fieldId != null) throw new PreviewQueryFailure(failure, datasourceRequest);
+            if (fieldId != null) throw new PreviewQueryFailure(failure, datasourceRequest, false);
             throw failure;
         }
         datasourceRequest.setQuery(querySQL);
@@ -624,7 +624,8 @@ public class DatasetDataManage {
             String dialect = provider.transSqlDialect(sql, request.getDsList());
             return provider.replaceTablePlaceHolder(dialect, originSql);
         } catch (RuntimeException failure) {
-            if (request.getExecutionDeadline() != null) throw new PreviewQueryFailure(failure, request);
+            // The provider translates the host paging template before the candidate SQL is inserted.
+            if (request.getExecutionDeadline() != null) throw new PreviewQueryFailure(failure, request, true);
             throw failure;
         }
     }
@@ -640,19 +641,25 @@ public class DatasetDataManage {
     /** Distinguishes the provider query from parameter preparation and result formatting. */
     public static final class PreviewQueryFailure extends RuntimeException {
         private final String executionType;
+        private final boolean templateFailure;
 
         public PreviewQueryFailure(RuntimeException cause) {
-            this(cause, null);
+            this(cause, null, false);
         }
 
-        private PreviewQueryFailure(RuntimeException cause, DatasourceRequest request) {
+        private PreviewQueryFailure(RuntimeException cause, DatasourceRequest request, boolean templateFailure) {
             super(request != null && request.getExecutionDeadline() != null ? Translator.get("i18n_error_internal") : cause.getMessage(), cause);
+            this.templateFailure = templateFailure;
             executionType = request != null && request.getDsList().size() == 1
                     ? request.getDsList().values().iterator().next().getType() : null;
         }
 
         public String executionType() {
             return executionType;
+        }
+
+        public boolean templateFailure() {
+            return templateFailure;
         }
     }
 
@@ -671,7 +678,7 @@ public class DatasetDataManage {
         try {
             return query.apply(request);
         } catch (RuntimeException failure) {
-            if (request.isRetainSqlFailureCause()) throw new PreviewQueryFailure(failure, request);
+            if (request.isRetainSqlFailureCause()) throw new PreviewQueryFailure(failure, request, false);
             throw failure;
         }
     }

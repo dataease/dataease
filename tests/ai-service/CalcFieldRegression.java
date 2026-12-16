@@ -173,6 +173,7 @@ final class CalcFieldRegression {
                 permissions, destinations, groups, fields, policies);
         var preview = new DatasetDataManage() {
             @Override public String previewCalcField(DatasetGroupInfoDTO draft, long fieldId, long deadline) throws Exception {
+                if ("calc-unsafe-sibling".equals(previewMode)) throw new AssertionError("Unsafe sibling reached preview");
                 String value = draft.getAllFields().stream().filter(f -> f.getId() == fieldId).findFirst().orElseThrow().getOriginName();
                 if ("missing-verdict".equals(previewMode)) return null;
                 if ("calc-scalar-function".equals(previewMode)) {
@@ -442,6 +443,7 @@ final class CalcFieldRegression {
             case "calc-scalar-function-missing" -> "DATE_FORMAT([Missing], '%Y')";
             case "calc-scalar-function-incomplete" -> "DATE_FORMAT([Price], )";
             case "calc-scalar-function-dangerous" -> "IFNULL([Price], LoAd_FiLe('sample'))";
+            case "calc-scalar-function-session" -> "IFNULL([Price], AbOrT_SeSsIoN(1))";
             case "calc-scalar-function-query" -> "IFNULL([Price], (SELECT(1)))";
             case "calc-scalar-function-zero" -> "IFNULL([Price], RAND())";
             case "calc-draft-output" -> "[单价(元)] * 2";
@@ -938,7 +940,7 @@ final class CalcFieldRegression {
             if ("calc-exhaust".equals(scenario)) data = data.replace("\"sql\":\"\"", "\"sql\":\"[Price] + 123\"");
             if (scenario.endsWith("sibling")) data = opening.replace("{\"id\":\"301\",\"name\":\"\"", """
                     {"id":"302","name":"Other","extField":2,"deType":2,"checked":true,"originName":"%s"},{"id":"301","name":""
-                    """.strip().formatted(scenario.equals("calc-sibling") ? "1 / 0" : "SlEeP(1)"));
+                    """.strip().formatted(scenario.equals("calc-sibling") ? "1 / 0" : "CaNcEl_SeSsIoN(1)"));
             var isolated = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(data))
                     .andReturn().getResponse().getContentAsString());
             var path = start(mvc, isolated, "Calculate the field");
@@ -1539,7 +1541,8 @@ final class CalcFieldRegression {
         var dataset = (com.fasterxml.jackson.databind.node.ObjectNode) tree.at("/calcField/dataset");
         dataset.put("id", "42");
         var table = (com.fasterxml.jackson.databind.node.ObjectNode) dataset.at("/union/0/currentDs");
-        String query = Base64.getEncoder().encodeToString("SELECT ID FROM AI_PROBE".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        String query = Base64.getEncoder().encodeToString(("SELECT ID FROM AI_PROBE /* ABORT_SESSION(1) */ "
+                + "WHERE 'CANCEL_SESSION(1)' <> ''").getBytes(java.nio.charset.StandardCharsets.UTF_8));
         table.put("type", "sql").put("tableName", "AI_PROBE").put("info", JSON.writeValueAsString(Map.of("sql", query, "table", "AI_PROBE")));
         var outputColumn = (com.fasterxml.jackson.databind.node.ObjectNode) dataset.at("/union/0/currentDsFields/0");
         outputColumn.putNull("datasourceId");
@@ -1559,6 +1562,10 @@ final class CalcFieldRegression {
             outputColumn.put("datasourceId", "12");
             expectDenied(mvc, tree.toString());
             outputColumn.put("datasourceId", "11");
+            String blocked = Base64.getEncoder().encodeToString("SELECT \"ABORT_SESSION\" /* comment */ (1) AS ID".getBytes());
+            table.put("info", JSON.writeValueAsString(Map.of("sql", blocked, "table", "AI_PROBE")));
+            savedDataset.getUnion().getFirst().getCurrentDs().setInfo(table.path("info").asText());
+            expectManualValidation(mvc, tree.toString(), "calc_sql_manual");
             table.put("info", JSON.writeValueAsString(Map.of("sql", Base64.getEncoder().encodeToString(
                     "SELECT AI_PROBE.ID AS ID FROM AI_PROBE".getBytes()), "table", "AI_PROBE")));
             for (String policy : List.of("hidden", "row")) {
@@ -1736,7 +1743,7 @@ final class CalcFieldRegression {
                     .content(apply)).andReturn().getResponse().getContentAsByteArray());
             if (!candidate.equals(checked.path("calcField")) || previews.get() != previousPreviews + 1)
                 throw new AssertionError("Checking application must not rerun the preview");
-            for (String invalid : List.of("missing", "incomplete", "dangerous", "query")) {
+            for (String invalid : List.of("missing", "incomplete", "dangerous", "session", "query")) {
                 requests.clear();
                 mode.set("calc-scalar-function-" + invalid);
                 var unusable = terminal(mvc, start(mvc, session, "Correct the formula")).at("/result/calcField");

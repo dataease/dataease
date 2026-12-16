@@ -6,8 +6,12 @@ import io.dataease.ai.security.credential.AiSecrets;
 import io.dataease.api.dataset.dto.PreviewSqlDTO;
 import io.dataease.dataset.manage.DatasetDataManage;
 import io.dataease.dataset.server.DatasetDataServer;
+import io.dataease.datasource.provider.CalciteProvider;
 import io.dataease.exception.DEException;
 import io.dataease.exception.GlobalExceptionHandler;
+import io.dataease.extensions.datasource.dto.DatasourceRequest;
+import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
+import org.h2.tools.SimpleResultSet;
 import org.springframework.http.MediaType;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
@@ -24,6 +28,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 import static io.dataease.ai.ToolConversationRegression.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -31,6 +36,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 /** Formal preview and assistant MVC contracts with controlled JDBC outcomes and model replies. */
 final class DatasetSqlPreviewRegression {
     private static final String ORACLE_DRAFT = "SELECT ID FROM AI_PROBE";
+    private static final String CROSS_DRAFT = "SELECT OLD_ID FROM AI_PROBE";
     private static final String POSTGRES_DRAFT = "SELECT Typo AS \"ID\" FROM \"AI_PROBE\"";
     private static final String FIXED = "SELECT \"ID\" FROM \"AI_PROBE\"";
     private static final String INVALID_FUNCTION = "SELECT UNKNOWN_FUNCTION(\"ID\") FROM \"AI_PROBE\"";
@@ -58,6 +64,7 @@ final class DatasetSqlPreviewRegression {
                 String sql = new String(Base64.getDecoder().decode(request.getSql()), StandardCharsets.UTF_8);
                 return switch (sql) {
                     case ORACLE_DRAFT -> throw queryFailure("42000", 942);
+                    case CROSS_DRAFT -> crossRowFailure(this);
                     case POSTGRES_DRAFT -> throw queryFailure("42703", 0);
                     case "SELECT broken FROM AI_PROBE" -> throw queryFailure("XX000", 0);
                     case "SELECT invalid_parameters FROM AI_PROBE" ->
@@ -75,6 +82,27 @@ final class DatasetSqlPreviewRegression {
     private static DatasetDataManage.PreviewQueryFailure queryFailure(String state, int code) {
         return new DatasetDataManage.PreviewQueryFailure(new DEException(io.dataease.result.ResultCode.SYSTEM_INNER_ERROR.code(), SECRET)
                 .causedBy(new SQLException(SECRET, state, code)));
+    }
+
+    private static Map<String, Object> crossRowFailure(DatasetDataManage data) {
+        var source = new DatasourceSchemaDTO();
+        source.setType("oracle");
+        var request = new DatasourceRequest();
+        request.setDsList(Map.of(11L, source));
+        request.setIsCross(true);
+        request.setRetainSqlFailureCause(true);
+        try (var rows = new SimpleResultSet() {
+            @Override public boolean next() throws SQLException {
+                var failure = new SQLException(SECRET);
+                failure.setNextException(new SQLException("private-column", "42000", 904));
+                throw failure;
+            }
+        }) {
+            rows.addColumn("ID", java.sql.Types.INTEGER, 10, 0);
+            Function<DatasourceRequest, Object> read = query ->
+                    ReflectionTestUtils.invokeMethod(new CalciteProvider(), "getDataResult", rows, query);
+            return ReflectionTestUtils.invokeMethod(data, "previewQuery", request, read);
+        }
     }
 
     static String respond(JsonNode request) throws Exception {
@@ -100,7 +128,8 @@ final class DatasetSqlPreviewRegression {
 
     static Map<String, Object> run(MockMvc previewMvc, String sql, int revision, boolean success) throws Exception {
         String runId = UUID.randomUUID().toString();
-        var request = Map.of("datasourceId", "11", "isCross", false, "draftRevision", revision, "previewRunId", runId,
+        boolean cross = CROSS_DRAFT.equals(sql);
+        var request = Map.of("datasourceId", "11", "isCross", cross, "draftRevision", revision, "previewRunId", runId,
                 "sql", Base64.getEncoder().encodeToString(sql.getBytes(StandardCharsets.UTF_8)), "sqlVariableDetails", PARAMETERS);
         var response = previewMvc.perform(post("/datasetData/previewSql").contentType(MediaType.APPLICATION_JSON)
                         .header("X-DE-Error-Contract", "2").content(JSON.writeValueAsBytes(request)))
@@ -110,7 +139,7 @@ final class DatasetSqlPreviewRegression {
         if (proof.isBlank() || success && (response.getStatus() != 200 || !body.at("/data/data/0").asText().equals(ROW))
                 || !success && (response.getStatus() == 200 || !body.path("msg").asText().contains(SECRET)))
             throw new AssertionError("The formal preview must return its usual payload plus scoped evidence, HTTP=" + response.getStatus() + " hasProof=" + !proof.isBlank());
-        return new LinkedHashMap<>(Map.of("resourceId", "11", "isCross", false, "revision", revision, "currentRevision", revision,
+        return new LinkedHashMap<>(Map.of("resourceId", "11", "isCross", cross, "revision", revision, "currentRevision", revision,
                 "runId", runId, "evidence", proof));
     }
 
@@ -142,6 +171,10 @@ final class DatasetSqlPreviewRegression {
             if (!accepted.path("events").findValuesAsText("text").contains(CHECK))
                 throw new AssertionError("The explanation before the preview check should remain visible");
             run(previews, FIXED, 5, true);
+            var cross = run(previews, CROSS_DRAFT, 6, false);
+            var diagnostic = keys.verify(cross.get("evidence").toString(), "dataset-sql-preview");
+            if (!"UNKNOWN_COLUMN".equals(diagnostic.get("outcome")) || diagnostic.toString().contains("private-column"))
+                throw new AssertionError("The cross-source read must retain the physical driver's error category only");
 
             calculated.connector = "pg";
             var postgres = run(previews, POSTGRES_DRAFT, 8, false);
