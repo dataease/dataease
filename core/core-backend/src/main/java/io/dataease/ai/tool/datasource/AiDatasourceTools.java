@@ -100,10 +100,6 @@ public class AiDatasourceTools {
             var namespace = turnCatalog.directory == null ? null : turnCatalog.directory.namespace();
             return isCross || namespace == null || namespace.isBlank() ? List.of() : List.of(namespace);
         }
-
-        public boolean isDefaultNamespace() {
-            return turnCatalog.directory != null && turnCatalog.directory.isDefaultNamespace();
-        }
     }
 
     record TableSearch(String tool, Set<String> terms) {

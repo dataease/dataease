@@ -38,11 +38,14 @@ final class DatasetSqlValidation {
     }
 
     static Map<String, Object> preview(DatasetDataManage datasets, Context context, String sql, String variables,
-                                       String engine, Map<String, Object> verified, long deadline) {
-        var result = new LinkedHashMap<>(verified);
+                                       String engine, DatasetSqlProposal candidate, long deadline) {
+        var result = new LinkedHashMap<>(candidate.evidence());
         result.put("status", "MANUAL_VALIDATION_REQUIRED");
-        if (!hasBindings(sql, variables)) {
-            result.put("reason", "parameters_required");
+        boolean missing = !hasBindings(sql, variables);
+        if (missing) result.put("reason", "parameters_required");
+        var scoped = candidate.scopedPreview(missing);
+        if (missing && scoped == null) {
+            result.put("referencesVerified", true);
             return result;
         }
         var request = new PreviewSqlDTO();
@@ -51,7 +54,8 @@ final class DatasetSqlValidation {
         request.setSql(Base64.getEncoder().encodeToString(sql.getBytes(StandardCharsets.UTF_8)));
         request.setSqlVariableDetails(variables == null ? "[]" : variables);
         try {
-            String status = datasets.previewAssistantSql(request, deadline);
+            String status = scoped == null ? datasets.previewAssistantSql(request, deadline)
+                    : datasets.previewAssistantSql(request, deadline, scoped);
             if (status == null || !OUTCOMES.contains(status)) throw AiErrors.error("tool_result_invalid");
             result.put("status", status);
         } catch (AiErrors.Failure failure) {
@@ -72,6 +76,8 @@ final class DatasetSqlValidation {
             if (code != null) result = new LinkedHashMap<>(DatasetSqlProposal.rejected(code));
             if (reason != AiPreviewFailure.READ_ONLY_SETUP) result.put("reason", reason.name());
         }
+        if (scoped != null && scoped.unconfirmedTable() != null) return candidate.wrongNamespace(scoped.unconfirmedTable());
+        if (OUTCOMES.contains(result.get("status"))) result.put("referencesVerified", true);
         return result;
     }
 

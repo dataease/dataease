@@ -2,6 +2,7 @@ package io.dataease.ai.scene.sql;
 
 import io.dataease.ai.support.AiPromptResources;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
+import io.dataease.datasource.provider.SqlPreviewRequest;
 import io.dataease.engine.calc.CalcFieldValidator;
 import io.dataease.extensions.datasource.utils.SqlUtil;
 import net.sf.jsqlparser.JSQLParserException;
@@ -32,13 +33,14 @@ final class DatasetSqlProposal {
     private final AiDatasourceTools.Scope scope;
     private final Runnable active;
     private final Map<String, Set<String>> references = new LinkedHashMap<>();
+    private final Set<String> unqualified = new LinkedHashSet<>();
     private final List<DatasetSqlEvidence.JoinedKeys> joins = new ArrayList<>();
     private final DatasetSqlTurnTables tables;
     private final long deadline;
     private int visited;
 
-    private DatasetSqlProposal(DatasetSqlIdentifiers identifiers,
-                               AiDatasourceTools.Scope scope, DatasetSqlTurnTables tables, Runnable active, long deadline) {
+    DatasetSqlProposal(DatasetSqlIdentifiers identifiers, AiDatasourceTools.Scope scope,
+                       DatasetSqlTurnTables tables, Runnable active, long deadline) {
         this.identifiers = identifiers;
         this.scope = scope;
         this.active = active;
@@ -48,11 +50,11 @@ final class DatasetSqlProposal {
 
     static final class Rejected extends IllegalArgumentException {
         final String code;
-        final String expectedTableReference;
+        final String table;
 
-        private Rejected(String code, String expectedTableReference) {
+        private Rejected(String code, String table) {
             this.code = code;
-            this.expectedTableReference = expectedTableReference;
+            this.table = table;
         }
     }
 
@@ -63,21 +65,29 @@ final class DatasetSqlProposal {
                 "message", AiPromptResources.section("tools/dataset-sql.md", "propose_sql." + code));
     }
 
-    static Map<String, Object> verify(String sql, DatasetSqlIdentifiers identifiers,
-                                      AiDatasourceTools.Scope scope, DatasetSqlTurnTables tables, Runnable active, long deadline) {
-        var verifier = new DatasetSqlProposal(identifiers, scope, tables, active, deadline);
+    Map<String, Object> checkReferences(String sql) {
         try {
             var statement = parse(sql, identifiers, deadline);
-            verifier.inspect(statement.getASTNode(), Set.of(), Map.of());
+            inspect(statement.getASTNode(), Set.of(), Map.of());
             active.run();
-            return Map.of("referencesVerified", true, "references", verifier.references,
-                    "joins", verifier.joins);
+            return null;
         } catch (Rejected failure) {
-            var feedback = new LinkedHashMap<>(rejected(failure.code));
-            if (failure.expectedTableReference != null)
-                feedback.put("expectedTableReference", failure.expectedTableReference);
-            return feedback;
+            return failure.table == null ? rejected(failure.code) : wrongNamespace(failure.table);
         }
+    }
+
+    Map<String, Object> evidence() { return Map.of("references", references, "joins", joins); }
+
+    SqlPreviewRequest scopedPreview(boolean metadataOnly) {
+        return unqualified.isEmpty() ? null : new SqlPreviewRequest(scope.executionNamespace().getFirst(), unqualified, metadataOnly);
+    }
+
+    Map<String, Object> wrongNamespace(String table) {
+        String reference = Stream.concat(scope.executionNamespace().stream(), Stream.of(table))
+                .map(identifiers::quote).collect(Collectors.joining("."));
+        var feedback = new LinkedHashMap<>(rejected("namespace"));
+        feedback.put("expectedTableReference", reference);
+        return feedback;
     }
 
     static Set<String> draftTables(String basis, DatasetSqlIdentifiers identifiers, long deadline) {
@@ -195,10 +205,9 @@ final class DatasetSqlProposal {
         if (identifiers.cross() && name.contains(".")) throw reject("identifier");
         var namespace = scope.executionNamespace();
         var qualifier = parts.subList(0, parts.size() - 1);
-        if (!namespace.equals(qualifier) && !(qualifier.isEmpty() && scope.isDefaultNamespace())) {
-            String reference = Stream.concat(namespace.stream(), Stream.of(name))
-                    .map(identifiers::quote).collect(Collectors.joining("."));
-            throw new Rejected("namespace", reference);
+        if (!namespace.equals(qualifier)) {
+            if (!qualifier.isEmpty()) throw new Rejected("namespace", name);
+            unqualified.add(name);
         }
         references.computeIfAbsent(name, ignored -> new LinkedHashSet<>());
         sources.put(key, name);

@@ -427,7 +427,6 @@ public class CalciteProvider extends Provider {
         List<DatasetTableDTO> tables = new ArrayList<>();
         try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId())) {
             datasourceRequest.setDsVersion(con.getMetaData().getDatabaseMajorVersion());
-            if (datasourceRequest instanceof CatalogRequest catalog) catalog.readDefault(con);
             List<QueryAndParams> tablesSqls = getTablesSql(datasourceRequest);
             for (QueryAndParams tablesSql : tablesSqls) {
                 try (PreparedStatement statement = con.prepareStatement(tablesSql.sql())) {
@@ -507,6 +506,16 @@ public class CalciteProvider extends Provider {
         }
     }
 
+    /** Missing parameters prevent running the candidate, but the suggestion still needs a verified target. */
+    public void verifyPreviewNamespace(SqlPreviewRequest request, DatasourceSchemaDTO source) {
+        var config = JsonUtil.parseObject(source.getConfiguration(), DatasourceConfiguration.class);
+        try (var connection = captureEngineDataSource(source).getConnection()) {
+            request.verify(connection, source.getType(), previewQueryTimeout(config.getQueryTimeout(), request.getExecutionDeadline()));
+        } catch (SQLException failure) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(failure);
+        }
+    }
+
     @Override
     public Optional<Boolean> previewSingleRow(DatasourceRequest request) {
         if (request.getExecutionDeadline() == null || request.getDsList() == null || request.getDsList().isEmpty())
@@ -572,6 +581,8 @@ public class CalciteProvider extends Provider {
                     return sources.hasNext() ? readOnlyQuery(request, sources, calcite, reader)
                             : readCrossQuery(request, calcite, reader);
                 }
+                if (request instanceof SqlPreviewRequest preview)
+                    preview.verify(connection, source.getType(), previewQueryTimeout(config.getQueryTimeout(), deadline));
                 String sql = request.getQuery();
                 var values = request.getTableFieldWithValues();
                 try (Statement query = CollectionUtils.isEmpty(values) ? connection.createStatement() : connection.prepareStatement(sql)) {
@@ -753,34 +764,15 @@ public class CalciteProvider extends Provider {
         return map;
     }
 
-    /** Reuse the catalog connection. A configured schema alone need not be the connection default. */
-    private static final class CatalogRequest extends DatasourceRequest {
-        private final String namespace;
-        private String connectionDefault;
-
-        private CatalogRequest(DatasourceSchemaDTO source) {
-            setDatasource(source);
-            namespace = PhysicalTableCatalog.configuredNamespace(source.getType(), source.getConfiguration());
-        }
-
-        private void readDefault(Connection connection) {
-            if (StringUtils.isBlank(namespace)) return;
-            try {
-                connectionDefault = PhysicalTableCatalog.usesDatabaseAsNamespace(getDatasource().getType())
-                        ? connection.getCatalog() : connection.getSchema();
-            } catch (SQLException | RuntimeException | AbstractMethodError unsupported) {
-                // Older drivers may not expose a default. Keep requiring the configured qualifier.
-            }
-        }
-    }
-
     /** The reader captures this source and schema; clients can only select an exact name actually returned here. */
     public PhysicalTableCatalog openCatalog(DatasourceSchemaDTO datasource, java.util.function.BiPredicate<String, String> include) {
         var schema = new DatasourceSchemaDTO();
         BeanUtils.copyBean(schema, datasource);
-        var listing = new CatalogRequest(schema);
+        var listing = new DatasourceRequest();
+        listing.setDatasource(schema);
         var tables = getTables(listing).stream().filter(t -> include.test(t.getTableName(), t.getName())).toList();
-        return new PhysicalTableCatalog(listing.namespace, listing.connectionDefault, tables, name -> {
+        var namespace = PhysicalTableCatalog.configuredNamespace(schema.getType(), schema.getConfiguration());
+        return new PhysicalTableCatalog(namespace, tables, name -> {
             var request = new DatasourceRequest();
             request.setDatasource(schema);
             request.setDsList(Map.of(schema.getId(), schema));
@@ -818,7 +810,7 @@ public class CalciteProvider extends Provider {
             ResultSet resultSet = null;
             String oracleCharset = normalizeOracleCharset(datasourceConfiguration.getCharset());
             String oracleTargetCharset = normalizeOracleCharset(datasourceConfiguration.getTargetCharset());
-            try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId());
+            try (Connection con = queryConnection(datasourceRequest);
                  var readOnly = previewReadOnly(datasourceRequest, con)) {
                 Statement statement = getStatement(datasourceSchemaDTO, con, datasourceRequest, datasourceConfiguration, null);
                 bindPreparedStatementValues(statement, datasourceRequest.getTableFieldWithValues(), DatasourceConfiguration.DatasourceType.valueOf(datasourceSchemaDTO.getType()), oracleCharset, oracleTargetCharset);
@@ -1070,6 +1062,11 @@ public class CalciteProvider extends Provider {
         };
     }
 
+    private Connection queryConnection(DatasourceRequest request) throws SQLException {
+        return request instanceof SqlPreviewRequest ? captureEngineDataSource(request.getDatasource()).getConnection()
+                : getConnectionFromPool(request.getDatasource().getId());
+    }
+
     public Map<String, Object> jdbcFetchResultField(DatasourceRequest datasourceRequest) throws DEException {
         DatasourceSchemaDTO value = datasourceRequest.getDsList().entrySet().iterator().next().getValue();
         datasourceRequest.setDatasource(value);
@@ -1083,7 +1080,7 @@ public class CalciteProvider extends Provider {
         // schema
         ResultSet resultSet = null;
 
-        try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId());
+        try (Connection con = queryConnection(datasourceRequest);
              var readOnly = previewReadOnly(datasourceRequest, con)) {
 
             Statement statement = getStatement(value, con, datasourceRequest, datasourceConfiguration, null);
@@ -1220,6 +1217,8 @@ public class CalciteProvider extends Provider {
                 datasourceRequest.setQuery(new String(datasourceRequest.getQuery().getBytes(datasourceConfiguration.getTargetCharset()), datasourceConfiguration.getCharset()));
             }
         }
+        if (datasourceRequest instanceof SqlPreviewRequest preview)
+            preview.verify(con, value.getType(), previewQueryTimeout(datasourceConfiguration.getQueryTimeout(), datasourceRequest.getExecutionDeadline()));
         int timeout = previewQueryTimeout(datasourceConfiguration.getQueryTimeout(), datasourceRequest.getExecutionDeadline());
         statement = getPreparedStatement(con, timeout, datasourceRequest.getQuery(), datasourceRequest.getTableFieldWithValues(), autoIncrementPkName, datasourceConfiguration);
         return statement;

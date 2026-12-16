@@ -134,16 +134,16 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             if (!dialect.canGenerateDraft() || identifiers == null)
                 return AiToolProtocol.result(DatasetSqlGuide.unsupported(dialect));
             String sql = arguments.get("sql");
-            var verdict = DatasetSqlProposal.verify(sql, identifiers, authorizedScope, tables, active, deadline);
+            var candidate = new DatasetSqlProposal(identifiers, authorizedScope, tables, active, deadline);
+            var rejection = candidate.checkReferences(sql);
             authorize(context);
-            if (Boolean.TRUE.equals(verdict.get("referencesVerified"))) {
-                active.run();
-                String variables = context.sceneState() instanceof SqlState state ? state.variables() : null;
-                String engine = context.isCross() ? source.type() : identifiers.engine();
-                verdict = DatasetSqlValidation.preview(datasets, context, sql, variables, engine, verdict, deadline);
-                active.run();
-                authorize(context);
-            }
+            if (rejection != null) return AiToolProtocol.result(rejection);
+            active.run();
+            String variables = context.sceneState() instanceof SqlState state ? state.variables() : null;
+            String engine = context.isCross() ? source.type() : identifiers.engine();
+            var verdict = DatasetSqlValidation.preview(datasets, context, sql, variables, engine, candidate, deadline);
+            active.run();
+            authorize(context);
             return AiToolProtocol.result(verdict);
         });
         return (name, arguments, active, deadline) -> {
