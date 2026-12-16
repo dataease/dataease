@@ -1,9 +1,8 @@
 package io.dataease.ai.scene.sql;
 
-import io.dataease.ai.dialect.AiQueryDialect;
-import io.dataease.ai.dialect.NativeSqlDialect;
 import io.dataease.ai.support.AiPromptResources;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
+import io.dataease.engine.calc.CalcFieldValidator;
 import io.dataease.extensions.datasource.utils.SqlUtil;
 import net.sf.jsqlparser.JSQLParserException;
 import net.sf.jsqlparser.expression.*;
@@ -23,35 +22,23 @@ import java.util.stream.Stream;
 
 /** Fail closed for an editor draft whose physical lineage cannot be established from this turn's reads. */
 final class DatasetSqlProposal {
-    private static final Set<String> H2_TRUNC_UNITS = Set.of("YEAR", "QUARTER", "MONTH", "WEEK", "DAY", "HOUR", "MINUTE", "SECOND");
+    private static final Set<String> TIME_UNITS = Set.of("YEAR", "QUARTER", "MONTH", "WEEK", "DAY", "HOUR", "MINUTE", "SECOND", "MICROSECOND");
     private static final Pattern VALUE_PARAMETER = Pattern.compile(
             "\\$\\{[^{}\\r\\n]+}|\\$\\[[^\\[\\]\\r\\n]+]|\\$f2cde\\[[^\\[\\]\\r\\n]+]");
-    private static final Pattern OPTIONAL_PREDICATE = Pattern.compile("\\$DE_PARAM\\{([^{}\\r\\n]+)}");
+    static final Pattern OPTIONAL_PREDICATE = Pattern.compile("\\$DE_PARAM\\{([^{}\\r\\n]+)}");
     private static final Pattern CALCITE_TIME_UNIT = Pattern.compile(
             "(?i)\\s+TO\\s+(?:YEAR|QUARTER|MONTH|WEEK|DAY|HOUR|MINUTE|SECOND)\\s*(?=\\))");
-    private static final Set<String> BUILT_IN_FUNCTIONS = Set.of(
-            "ABS", "ADD_MONTHS", "AVG", "CEIL", "CEILING", "CHAR_LENGTH", "COALESCE", "CONCAT", "CONCAT_WS", "COUNT",
-            "CURRENT_DATE", "CURRENT_TIMESTAMP", "DATE", "DATEADD", "DATEDIFF", "DATENAME", "DATEPART", "DATE_FORMAT",
-            "DATE_TRUNC", "DAY", "DAYOFMONTH", "DENSE_RANK", "EXTRACT", "FIRST_VALUE", "FLOOR", "GREATEST", "IF", "IFNULL",
-            "ISNULL", "LAG", "LAST_DAY", "LAST_VALUE", "LEAD", "LEAST", "LEFT", "LENGTH", "LOWER", "LPAD", "LTRIM",
-            "MAX", "MIN", "MOD", "MONTH", "NOW", "NTILE", "NULLIF", "NVL", "NVL2", "POWER", "RANK", "REPLACE", "RIGHT",
-            "ROUND", "ROW_NUMBER", "RPAD", "RTRIM", "SIGN", "SQRT", "STDDEV", "SUBSTR", "SUBSTRING", "SUM", "TIMESTAMPADD",
-            "TIMESTAMPDIFF", "TO_CHAR", "TO_DATE", "TO_TIMESTAMP", "TRIM", "TRUNC", "UPPER", "VARIANCE", "WEEK", "YEAR");
-    private static final Set<String> BUILT_IN_TYPES = Set.of(
-            "BIGINT", "BOOLEAN", "CHAR", "DATE", "DECIMAL", "DOUBLE", "DOUBLE PRECISION", "FLOAT", "INT", "INTEGER", "NCHAR",
-            "NUMBER", "NUMERIC", "NVARCHAR", "REAL", "SIGNED", "SMALLINT", "TEXT", "TIME", "TIMESTAMP", "UNSIGNED", "VARCHAR", "VARCHAR2");
+    private static final Pattern FUNCTION_NAME = Pattern.compile("[a-zA-Z_][a-zA-Z_0-9]*");
 
     private final DatasetSqlIdentifiers identifiers;
-    private final AiQueryDialect.Dialect dialect;
     private final AiDatasourceTools.Scope scope;
     private final Runnable active;
     private final Map<String, Set<String>> references = new LinkedHashMap<>();
     private int visited;
 
-    private DatasetSqlProposal(DatasetSqlIdentifiers identifiers, AiQueryDialect.Dialect dialect,
+    private DatasetSqlProposal(DatasetSqlIdentifiers identifiers,
                                AiDatasourceTools.Scope scope, Runnable active) {
         this.identifiers = identifiers;
-        this.dialect = dialect;
         this.scope = scope;
         this.active = active;
     }
@@ -73,9 +60,9 @@ final class DatasetSqlProposal {
                 "message", AiPromptResources.section("tools/dataset-sql.md", "propose_sql." + code));
     }
 
-    static Map<String, Object> verify(String sql, DatasetSqlIdentifiers identifiers, AiQueryDialect.Dialect dialect,
+    static Map<String, Object> verify(String sql, DatasetSqlIdentifiers identifiers,
                                       AiDatasourceTools.Scope scope, Runnable active, long deadline) {
-        var verifier = new DatasetSqlProposal(identifiers, dialect, scope, active);
+        var verifier = new DatasetSqlProposal(identifiers, scope, active);
         try {
             var statement = parse(sql, identifiers, deadline);
             verifier.select(statement, Map.of(), null);
@@ -150,7 +137,6 @@ final class DatasetSqlProposal {
 
     private List<String> select(Select select, Map<String, List<String>> inherited, Query outer) {
         check();
-        if (NativeSqlDialect.rejectsSelect(identifiers.engine(), select)) throw reject("native_syntax");
         if (select.getForClause() != null || select.getIsolation() != null || select.getLimitBy() != null || select.isOracleSiblings())
             throw reject("unsupported_shape");
         var ctes = new LinkedHashMap<>(inherited);
@@ -367,6 +353,10 @@ final class DatasetSqlProposal {
             case Column column -> field(column, query);
             case Function function -> function(function, query);
             case AnalyticExpression analytic -> analytic(analytic, query);
+            case MySQLGroupConcat concat -> {
+                expression(concat.getExpressionList(), query);
+                order(concat.getOrderByElements(), query, false);
+            }
             case LikeExpression like -> {
                 binary(like, query);
                 expression(like.getEscape(), query);
@@ -398,6 +388,7 @@ final class DatasetSqlProposal {
                 expression(branch.getThenExpression(), query);
             }
             case CastExpression cast -> cast(cast, query);
+            case IntervalExpression interval -> expression(interval.getExpression(), query);
             case ExtractExpression extract -> expression(extract.getExpression(), query);
             case TrimFunction trim -> {
                 expression(trim.getExpression(), query);
@@ -430,36 +421,42 @@ final class DatasetSqlProposal {
     }
 
     private void cast(CastExpression cast, Query query) {
-        if (cast.getColDataType() == null || cast.getColumnDefinitions() != null
-                || !BUILT_IN_TYPES.contains(cast.getColDataType().getDataType().toUpperCase(Locale.ROOT)))
+        if (cast.getColDataType() == null || cast.getColumnDefinitions() != null && !cast.getColumnDefinitions().isEmpty())
             throw reject("unsupported_shape");
         expression(cast.getLeftExpression(), query);
     }
 
+    private static String checkedFunction(String name) {
+        if (name == null || !FUNCTION_NAME.matcher(name).matches() || CalcFieldValidator.isDangerousFunction(name))
+            throw reject("read_query");
+        return name.toUpperCase(Locale.ROOT);
+    }
+
     private void function(Function function, Query query) {
-        String name = function.getName().toUpperCase(Locale.ROOT);
-        if (function.getMultipartName().size() != 1 || !BUILT_IN_FUNCTIONS.contains(name)
-                || function.getNamedParameters() != null || function.getAttribute() != null || function.getKeep() != null)
+        String name = checkedFunction(function.getName());
+        if (function.getMultipartName().size() != 1 || function.getAttribute() != null || function.getKeep() != null)
             throw reject("unsupported_shape");
-        if (dialect.rejectsFunction(name)) throw reject("native_syntax");
+        expression(function.getNamedParameters(), query);
         var arguments = function.getParameters();
         if (arguments != null) for (int index = 0; index < arguments.size(); index++) {
             var argument = arguments.get(index);
             if ("COUNT".equals(name) && argument.getClass() == AllColumns.class && arguments.size() == 1) continue;
-            if (index == 0 && arguments.size() == 2 && "DATE_TRUNC".equals(name) && "h2".equals(identifiers.engine())
-                    && argument instanceof Column unit && unit.getTable() == null
-                    && H2_TRUNC_UNITS.contains(unit.getColumnName().toUpperCase(Locale.ROOT))) continue; // H2 treats this token as a date unit.
+            // The parser represents unquoted date units as columns.
+            if (index == 0 && argument instanceof Column unit && unit.getTable() == null
+                    && TIME_UNITS.contains(unit.getColumnName().toUpperCase(Locale.ROOT))
+                    && (arguments.size() == 2 && "DATE_TRUNC".equals(name) && "h2".equals(identifiers.engine())
+                        || arguments.size() == 3 && ("TIMESTAMPDIFF".equals(name) || "TIMESTAMPADD".equals(name))
+                            && Set.of("mysql", "mariadb", "tidb", "calcite").contains(identifiers.engine()))) continue;
             expression(argument, query);
         }
         order(function.getOrderByElements(), query, false);
     }
 
     private void analytic(AnalyticExpression analytic, Query query) {
-        String name = analytic.getName().toUpperCase(Locale.ROOT);
-        if (!BUILT_IN_FUNCTIONS.contains(name) || analytic.getKeep() != null
+        String name = checkedFunction(analytic.getName());
+        if (analytic.getKeep() != null
                 || analytic.getWindowName() != null || analytic.getWindowElement() != null)
             throw reject("unsupported_shape");
-        if (dialect.rejectsFunction(name)) throw reject("native_syntax");
         if (!("COUNT".equals(name) && analytic.getExpression() != null && analytic.getExpression().getClass() == AllColumns.class))
             expression(analytic.getExpression(), query);
         expression(analytic.getOffset(), query);

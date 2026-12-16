@@ -106,7 +106,7 @@ public class DatasetSqlPreviewEvidence {
                 + revision + ":" + runId + ":" + sql));
     }
 
-    private static PreviewOutcome classify(Throwable failure, String executionType) {
+    static PreviewOutcome classify(Throwable failure, String executionType) {
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
             if ("calcite".equals(executionType) && cause instanceof SqlParseException) return PreviewOutcome.SYNTAX;
             if (cause instanceof SQLTimeoutException) return PreviewOutcome.TIMEOUT;

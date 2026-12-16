@@ -33,11 +33,22 @@ final class DatasetSqlPreviewRegression {
     private static final String ORACLE_DRAFT = "SELECT ID FROM AI_PROBE";
     private static final String POSTGRES_DRAFT = "SELECT Typo AS \"ID\" FROM \"AI_PROBE\"";
     private static final String FIXED = "SELECT \"ID\" FROM \"AI_PROBE\"";
+    private static final String INVALID_FUNCTION = "SELECT UNKNOWN_FUNCTION(\"ID\") FROM \"AI_PROBE\"";
     private static final String REPAIR = "为什么报错，帮我改一下";
     private static final String CHECK = "I will check the SQL from the selected preview.";
     private static final String SECRET = "driver-secret-value";
     private static final String ROW = "preview-secret-row";
     private static final String PARAMETERS = "parameter-secret-value";
+
+    static DatasetDataManage assistantPreview() {
+        return new DatasetDataManage() {
+            @Override public String previewAssistantSql(PreviewSqlDTO request, long deadline) {
+                String sql = new String(Base64.getDecoder().decode(request.getSql()), StandardCharsets.UTF_8);
+                if (INVALID_FUNCTION.equals(sql)) throw queryFailure("42883", 0);
+                return "PREVIEW_PASS";
+            }
+        };
+    }
 
     static MockMvc previewMvc(DatasetSqlPreviewEvidence evidence) {
         var controller = new DatasetDataServer();
@@ -81,6 +92,9 @@ final class DatasetSqlPreviewRegression {
         if ("early".equals(turn) && "table_unchecked".equals(feedback.path("code").asText()))
             return call("read", "get_table_fields", "{\"table\":\"AI_PROBE\"}");
         if ("read".equals(turn) && feedback.path("fields").findValuesAsText("name").contains("ID"))
+            return call("trial", "propose_sql", JSON.writeValueAsString(Map.of("sql", INVALID_FUNCTION)));
+        if ("trial".equals(turn) && "INVALID".equals(feedback.path("status").asText())
+                && "FUNCTION".equals(feedback.path("reason").asText()))
             return call("checked", "propose_sql", JSON.writeValueAsString(Map.of("sql", FIXED)));
         return frame(Map.of("content", "The available preview information does not confirm a repair."), "stop");
     }
@@ -222,7 +236,8 @@ final class DatasetSqlPreviewRegression {
             if (!"user".equals(user.path("role").asText()) || !user.path("content").asText().contains(question))
                 throw new AssertionError("Keep the author's own report in the question");
             if (repaired) {
-                if (!result.path("events").findValuesAsText("outcome").containsAll(List.of("INVALID", "NOT_RUN"))
+                if (!result.path("events").findValuesAsText("outcome").containsAll(List.of("INVALID", "PREVIEW_PASS"))
+                        || !"PREVIEW_PASS".equals(result.at("/suggestions/0/sqlValidation").asText())
                         || !"ID".equals(result.at("/suggestions/0/evidence/0/fields/0/name").asText())
                         || !FIXED.equals(result.at("/suggestions/0/sql").asText()) || result.path("suggestions").size() != 1)
                     throw new AssertionError("Only the repair checked after the metadata read should be visible: " + result);
@@ -235,7 +250,7 @@ final class DatasetSqlPreviewRegression {
                 var audit = JSON.readTree(mvc.perform(get("/ai/audit/" + result.path("executionId").asText()))
                         .andReturn().getResponse().getContentAsByteArray());
                 var kinds = audit.path("entries").findValuesAsText("kind");
-                if (!kinds.containsAll(List.of("MODEL", "TOOL")))
+                if (audit.toString().contains(SECRET) || audit.toString().contains(PARAMETERS) || !kinds.containsAll(List.of("MODEL", "TOOL")))
                     throw new AssertionError("The repair's model calls and validation must be visible to an authorized audit reader");
             } else if (result.at("/result/text").asText().isBlank() || !result.path("suggestions").isEmpty()) {
                 throw new AssertionError("The pasted error belongs to the question and can be explained without a suggestion");
@@ -253,7 +268,8 @@ final class DatasetSqlPreviewRegression {
         try {
             var response = mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", preview.get("resourceId"),
-                            "isCross", preview.get("isCross"), "editorId", "preview-diagnostics", "sql", sql, "preview", preview))))
+                            "isCross", preview.get("isCross"), "editorId", "preview-diagnostics", "sql", sql, "preview", preview,
+                            "sqlVariableDetails", JSON.writeValueAsString(List.of(Map.of("variableName", "year", "defaultValue", PARAMETERS)))))))
                     .andReturn().getResponse();
             return JSON.readTree(response.getContentAsByteArray());
         } catch (jakarta.servlet.ServletException rejected) {

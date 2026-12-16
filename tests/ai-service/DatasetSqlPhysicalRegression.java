@@ -161,8 +161,8 @@ public final class DatasetSqlPhysicalRegression {
         if (!"NOT_RUN".equals(verified.path("status").asText())
                 || !List.of("net.amount").equals(json.convertValue(verified.at("/references/order.items"), List.class)))
             throw new AssertionError("Quoted names with dots must remain individual physical identifiers: " + verified);
-        assertStatus(turn, "propose_sql", "sql", qualified + " LIMIT 10", "native_syntax");
-        assertStatus(turn, "propose_sql", "sql", qualified.replace("SELECT", "SELECT TOP 10"), "native_syntax");
+        assertStatus(turn, "propose_sql", "sql", qualified + " LIMIT 10", "NOT_RUN");
+        assertStatus(turn, "propose_sql", "sql", qualified.replace("SELECT", "SELECT TOP 10"), "NOT_RUN");
         assertStatus(turn, "propose_sql", "sql", qualified + " FETCH FIRST 10 ROWS ONLY", "NOT_RUN");
     }
 
@@ -210,7 +210,7 @@ public final class DatasetSqlPhysicalRegression {
         assertStatus(turn, "propose_sql", "sql", "SELECT COUNT(*) FROM \"Sales\".\"Orders\"", "NOT_RUN");
         assertStatus(turn, "propose_sql", "sql", "SELECT NetAmount FROM \"Sales\".\"Orders\"", "column_unchecked");
         assertStatus(turn, "propose_sql", "sql", "SELECT \"NetAmount\" FROM \"Catalog\".\"Sales\".\"Orders\"", "namespace");
-        assertStatus(turn, "propose_sql", "sql", "SELECT \"NetAmount\" FROM \"Sales\".\"Orders\" LIMIT 1, 10", "native_syntax");
+        assertStatus(turn, "propose_sql", "sql", "SELECT \"NetAmount\" FROM \"Sales\".\"Orders\" LIMIT 1, 10", "NOT_RUN");
         assertStatus(turn, "propose_sql", "sql", "SELECT \"NetAmount\" FROM \"Sales\".\"Orders\" LIMIT 10 OFFSET 1", "NOT_RUN");
         assertStatus(turn, "propose_sql", "sql", "WITH x AS (SELECT \"NetAmount\" AS \"Total\" FROM \"Sales\".\"Orders\") "
                 + "SELECT x.\"Total\" AS sales FROM x ORDER BY sales", "NOT_RUN");

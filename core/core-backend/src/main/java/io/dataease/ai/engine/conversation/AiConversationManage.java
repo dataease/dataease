@@ -351,6 +351,11 @@ public class AiConversationManage implements AiToolConversationFeature {
             opening = fingerprint("variables", opening, io.dataease.utils.JsonUtil.toJSONString(request.systemVariableNames()));
         boolean oversizedDraft = false;
         String draftVersion = AiPromptFingerprint.of(new Prompt(Objects.toString(request.sql(), "")));
+        if (request.sqlVariableDetails() != null) {
+            if (!"dataset-sql".equals(request.scene())) throw AiErrors.error("invalid");
+            draftVersion = fingerprint(draftVersion, request.sqlVariableDetails());
+            opening = fingerprint(opening, draftVersion);
+        }
         if (request.calcField() != null) {
             if (!"dataset-calc-field".equals(request.scene())) throw AiErrors.error("invalid");
             String draft = (String) io.dataease.utils.JsonUtil.toJSONString(request.calcField());
@@ -1558,7 +1563,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         var suggestions = new ArrayList<Map<String, Object>>();
         for (var card : cards) {
             String id = card.equals(primary) ? "#" + number : "#" + number + "." + (suggestions.size() + 1);
-            suggestions.add(Map.of("number", id, "validation", card.sql() != null ? "NOT_RUN" : card.calcField().validation(),
+            suggestions.add(Map.of("number", id, "validation", card.sql() != null ? Objects.toString(card.sqlValidation(), "NOT_RUN") : card.calcField().validation(),
                     "text", EditorDialogue.excerpt(card.sql() != null ? card.sql() : card.calcField().expression())));
         }
         if (!suggestions.isEmpty()) facts.put("suggestions", suggestions);

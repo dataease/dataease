@@ -789,13 +789,65 @@ function page(
   }
 }
 
+test('SQL preview steps distinguish one row, no rows and manual checks from formula checks', () => {
+  const folder = 'views/visualized/data/dataset/form/'
+  const assistantProcess = load(folder + 'assistantProcess')
+  const locales = ['zh-CN', 'tw', 'en'].map(
+    locale => load('locales/' + locale).default.ai_conversation
+  )
+  const source = readFileSync(
+    new URL('../../src/' + folder + 'AssistantProcess.vue', import.meta.url),
+    'utf8'
+  )
+  const { content } = compileScript(parse(source).descriptor, { id: 'assistant-process' })
+  const component = evaluate(content, {
+    vue,
+    '@/components/assistant/AssistantAnswer.vue': {},
+    '@/components/icon-custom': {},
+    '@/assets/svg/icon_right_outlined_12.svg': {},
+    '@/assets/svg/icon_loading_outlined_process.svg': {},
+    './AssistantToolResult.vue': {},
+    './assistantFailure': {},
+    './assistantProcess': assistantProcess,
+    '@/hooks/web/useI18n': { useI18n: () => ({ t: key => key }) }
+  })
+  const { outcomeLabel } = component.default.setup({}, { emit: noop, expose: noop })
+  const sql = { name: 'propose_sql', status: 'SUCCEEDED' }
+  const formula = { ...sql, name: 'propose_calc_field' }
+  for (const [outcome, key] of [
+    ['PREVIEW_PASS', 'sql_preview_pass'],
+    ['NO_PREVIEW_ROWS', 'sql_preview_empty'],
+    ['MANUAL_VALIDATION_REQUIRED', 'sql_manual_validation_required']
+  ]) {
+    assert.equal(assistantProcess.sqlValidationKey(outcome), key)
+    assert.equal(outcomeLabel({ ...sql, outcome }), 'ai_conversation.' + key)
+    assert.equal(
+      outcomeLabel({ ...sql, result: JSON.stringify({ status: outcome }) }),
+      'ai_conversation.' + key
+    )
+    for (const messages of locales) assert.ok(messages[key])
+  }
+  assert.equal(assistantProcess.sqlValidationKey(undefined), undefined)
+  assert.equal(outcomeLabel({ ...sql, outcome: 'NOT_RUN' }), 'ai_conversation.unrun_sql')
+  assert.equal(outcomeLabel({ ...sql, outcome: 'INVALID' }), 'ai_conversation.validation_rejected')
+  assert.equal(
+    outcomeLabel({ ...formula, outcome: 'NO_PREVIEW_ROWS' }),
+    'ai_conversation.empty_preview'
+  )
+  assert.equal(
+    outcomeLabel({ ...formula, outcome: 'MANUAL_VALIDATION_REQUIRED' }),
+    'ai_conversation.calc_manual_validation_required'
+  )
+})
+
 test('both editors keep their socket route across opens, requests, catch-up and reconnection', async () => {
   const base = 'https://example.invalid/prefix/'
-  const { api, requests, sockets, follow } = page(base)
+  const { api, requests, bodies, sockets, follow } = page(base)
   const first = follow()
   const key = sockets[1].url.searchParams.get('de_ai_route')
   assert.match(key, /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/)
-  await api.openConversation({ scene: 'dataset-sql' })
+  const sqlVariableDetails = JSON.stringify([{ variableName: 'minimum', defaultValue: '2' }])
+  await api.openConversation({ scene: 'dataset-sql', sqlVariableDetails })
   await api.openConversation({ scene: 'dataset-calc-field' })
   await api.startConversationExecution('s', 'v', 'question', 'operation')
   await api.bindConversationSubscription({ sessionId: 's', editorId: 'ed' }, 'e', 'subscription', 7)
@@ -806,6 +858,8 @@ test('both editors keep their socket route across opens, requests, catch-up and 
   await api.checkSqlApplication('s', 'e', 'v', 'draft')
   await api.closeConversation('s')
   await api.cancelConversationOpening('lost')
+  assert.equal(bodies[0].sqlVariableDetails, sqlVariableDetails)
+  assert.ok(bodies.slice(1).every(body => body?.sqlVariableDetails === undefined))
   assert.equal(requests.at(-1).pathname, '/prefix/de2api/ai/conversations/openings/lost')
   assert.equal(requests[4].searchParams.get('after'), '7')
   assert.ok(requests.every(url => url.pathname.startsWith('/prefix/de2api/ai/conversations')))

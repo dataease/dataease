@@ -92,6 +92,7 @@ export const openConversation = (
     editorId: string
     sql: string
     isCross?: boolean
+    sqlVariableDetails?: string
     systemVariableNames?: string[]
     preview?: AiSqlPreview & {
       currentRevision: number
@@ -211,6 +212,7 @@ export interface AiSqlTableEvidence {
 export interface AiAssistanceResult {
   candidateId?: string
   evidence?: AiSqlTableEvidence[] | null
+  sqlValidation?: 'PREVIEW_PASS' | 'NO_PREVIEW_ROWS' | 'MANUAL_VALIDATION_REQUIRED' | null
   calcField?: AiCalcFieldSuggestion
   type: 'EXPLANATION' | 'SQL_SUGGESTION' | 'CALC_FIELD_SUGGESTION'
   text: string

@@ -9,6 +9,7 @@ import io.dataease.dataset.manage.DatasetSQLManage;
 import io.dataease.dataset.manage.DatasetTableFieldManage;
 import io.dataease.datasource.provider.CalciteProvider;
 import io.dataease.datasource.provider.EsProvider;
+import io.dataease.engine.calc.CalcFieldValidator;
 import io.dataease.engine.sql.SQLProvider;
 import io.dataease.engine.trans.Field2SQLObj;
 import io.dataease.engine.trans.Table2SQLObj;
@@ -40,6 +41,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /** Exercise the built-in provider and Calcite against the same synthetic dates.
  * --mysql uses the read-only fixture_orders.orders fixture on FIXTURE_MYSQL_PORT (user previewer, MYSQL_PASSWORD).
@@ -52,16 +54,34 @@ public final class CalcFieldPreviewRegression {
             if (!bound.equals(formula.replace("[Order date]", "[102]")))
                 throw new AssertionError("Independent plugin month syntax lost its field binding: " + bound);
         }
-        assertRejectedFormula("VENDOR_MONTH([Order date])", "plugin", "unsupported_formula_function");
-        for (String formula : List.of("TO_CHAR([Order date])", "TO_CHAR([Order date], 'YYYY', 'NLS_DATE_LANGUAGE=American')",
-                "MONTH([Order date], 1)")) {
-            assertRejectedFormula(formula, "oracle", "unsupported_formula_function");
+        for (String formula : List.of("vendorMonth([Order date])", "TO_CHAR([Order date])",
+                "TO_CHAR([Order date], 'YYYY', 'NLS_DATE_LANGUAGE=American')", "MONTH([Order date], 1)",
+                "FROM_UNIXTIME([Order date])", "PG_COLUMN_SIZE([Order date])", "CAST([Order date] AS BIGINT)")) {
+            String bound = CalcFieldExpression.bind(formula, "plugin", name -> "Order date".equals(name) ? "102" : null);
+            if (!bound.equals(formula.replace("[Order date]", "[102]"))) throw new AssertionError(bound);
         }
+        String mixedCase = CalcFieldExpression.bind("formatDateTime(toStartOfMonth([Order date]), '%Y-%m')", "ck",
+                name -> "Order date".equals(name) ? "102" : null);
+        if (!"formatDateTime(toStartOfMonth([102]), '%Y-%m')".equals(mixedCase)) throw new AssertionError(mixedCase);
+        String aggregate = CalcFieldExpression.bind("sum(cast([Price] as DECIMAL(8,2)))", "plugin", name -> "101");
+        if (!"SUM(CAST([101] AS DECIMAL(8, 2)))".equals(aggregate)) throw new AssertionError(aggregate);
+        assertRejectedFormula("CURRENT_USER_FN()", "plugin", "unsupported_formula_function");
         assertRejectedFormula("TO_CHAR([Order date], )", "oracle", "invalid_formula");
         assertRejectedFormula("TO_CHAR([Order date], 'YYYY', [Hidden])", "oracle", "invalid_formula");
-        assertRejectedFormula("MONTH([Order date], 1)", "plugin", "unsupported_formula_function");
         assertRejectedFormula("MONTH([Order date], )", "plugin", "invalid_formula");
-        assertRejectedFormula("FROM_UNIXTIME([Order date])", "plugin", "unsupported_formula_function");
+        for (String formula : List.of("CAST([Order date] AS DECIMAL(10,))", "CAST([Order date] AS DECIMAL([Order date], 2))",
+                "CAST([Order date] AS VARCHAR(10, 2))", "CAST([Order date] AS SlEeP(1))",
+                "EXTRACT(YEAR FROM [Hidden])", "EXTRACT(DAY, [Order date])", "EXTRACT(SELECT FROM [Order date])",
+                "IFNULL([Order date], PG_SLEEP(1))", "(SELECT(1))")) {
+            assertRejectedFormula(formula, "plugin", "invalid_formula");
+        }
+        for (String function : List.of("dbLink", "dblink_exec", "lo_get", "lowrite", "nextval", "setVal", "set_config",
+                "pg_advisory_xact_lock", "pg_try_advisory_lock_shared", "query_to_xmlschema", "table_to_xml",
+                "pg_sleep_until", "pg_file_write", "pg_notify", "crosstab", "ts_stat")) {
+            assertRejectedFormula(function + "([Order date])", "pg", "invalid_formula");
+        }
+        // Check only binding here. The editor's existing policy is independent of assistant-only restrictions.
+        CalcFieldValidator.validate("nextval('sample_sequence')", Set.of(), Set.of());
         verifyEsPreviewProjection();
         boolean mysql = List.of(args).contains("--mysql");
         var data = new DatasetDataManage();
@@ -224,19 +244,27 @@ public final class CalcFieldPreviewRegression {
             }
         });
         var target = field(202, 2, "");
-        target.setDeType(0);
         var draft = new DatasetGroupInfoDTO();
         draft.setPreviewFieldId(target.getId());
         draft.setAllFields(List.of(source, target));
         for (boolean cross : mysql ? List.of(true) : List.of(true, false)) {
             draft.setIsCross(cross);
+            target.setDeType(0);
             for (String formula : List.of("TO_CHAR([created_at], 'YYYY-MM-DD HH24:MI:SS')",
                     "CONCAT(CAST([created_at] AS DATE), ' ', CAST([created_at] AS TIME))")) {
                 target.setOriginName(CalcFieldExpression.bind(formula, dialect(cross), name -> "created_at".equals(name) ? "101" : null));
                 verifyPreviewRows(data, draft, target, "DETAIL_PASS", List.of("2026-02-22 14:30:59"));
             }
+            target.setDeType(3);
+            target.setOriginName(CalcFieldExpression.bind("CAST(EXTRACT(DAY FROM [created_at]) AS DECIMAL(8,2))",
+                    dialect(cross), name -> "created_at".equals(name) ? "101" : null));
+            assertVerdict(data, draft, target.getId(), "DETAIL_PASS");
+            var preview = (Map<?, ?>) data.previewDataWithLimit(draft, 0, 1, false, false).get("data");
+            var row = (Map<?, ?>) ((List<?>) preview.get("data")).getFirst();
+            if (new java.math.BigDecimal(row.get(target.getDataeaseName()).toString()).intValueExact() != 22)
+                throw new AssertionError("DAY and decimal precision must survive the editor preview");
         }
-        System.out.println("PASS " + (mysql ? "Calcite" : "H2 MySQL mode and Calcite") + " TO_CHAR and nested temporal CAST in manual and assistant previews");
+        System.out.println("PASS " + (mysql ? "Calcite" : "H2 MySQL mode and Calcite") + " TO_CHAR, EXTRACT, temporal and decimal CAST in manual and assistant previews");
     }
 
     private static void verifyTextPreviews(DatasetDataManage data, DatasourceSchemaDTO schema) throws Exception {
@@ -363,9 +391,13 @@ public final class CalcFieldPreviewRegression {
                 throw new AssertionError("Wrong timestamp conversion for " + formula + ": " + value);
             datetime = value.substring(0, 19); // Fractional precision varies between integer and decimal arguments in MySQL.
         }
-        assertRejectedFormula("FROM_UNIXTIME()", "mysql", "invalid_formula");
-        assertRejectedFormula("FROM_UNIXTIME([秒], '%Y')", "mysql", "invalid_formula");
-        assertRejectedFormula("FROM_UNIXTIME([秒])", "calcite", "unsupported_formula_function");
+        target.setDeType(0);
+        target.setDeExtractType(0);
+        target.setOriginName(CalcFieldExpression.bind("FROM_UNIXTIME([秒], '%Y')", "mysql", ids::get));
+        verifyPreviewRows(data, draft, target, "DETAIL_PASS", List.of("2024"));
+        assertRejectedFormula("FROM_UNIXTIME()", "mysql", "unsupported_formula_function");
+        assertRejectedFormula("FROM_UNIXTIME([秒], [Hidden])", "mysql", "invalid_formula");
+        assertRejectedFormula("FROM_UNIXTIME([秒], SlEeP(1))", "mysql", "invalid_formula");
     }
 
     private static String dialect(boolean cross) { return cross ? "calcite" : "mysql"; }

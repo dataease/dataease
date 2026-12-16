@@ -23,7 +23,8 @@ final class DatasetSqlEvidence {
     private DatasetSqlEvidence() {}
 
     private static final Map<String, Set<String>> HISTORICAL_OUTCOMES = Map.of(
-            "propose_sql", Set.of("INVALID", "NOT_RUN", "UNSUPPORTED_DIALECT"),
+            "propose_sql", Set.of("INVALID", "NOT_RUN", "UNSUPPORTED_DIALECT",
+                    "PREVIEW_PASS", "NO_PREVIEW_ROWS", "MANUAL_VALIDATION_REQUIRED"),
             "read_relations", Set.of("REGISTERED", "NO_REGISTERED_PATH", "CLARIFY_ROLE"),
             "search_physical_tables", Set.of("MATCHED", "NO_MATCH", "EMPTY_CATALOG", "CLARIFY_SEARCH_TERM"));
 
@@ -183,7 +184,10 @@ final class DatasetSqlEvidence {
 
     }
 
-    static List<TableEvidence> forProposal(List<Tool> tools, String sql) {
+    record Proposal(List<TableEvidence> tables, String validation) {}
+
+    static Proposal forProposal(List<Tool> tools, String sql) {
+        String validation = null;
         var inspected = new HashMap<String, TableEvidence>();
         var relations = new LinkedHashSet<RelationEvidence>();
         List<TableEvidence> evidence = List.of();
@@ -211,6 +215,8 @@ final class DatasetSqlEvidence {
                 } else if ("propose_sql".equals(tool.name()) && sql.equals(tool.parameters().get("sql"))) {
                     var used = new ArrayList<TableEvidence>();
                     var lineage = JSON.readTree(tool.result());
+                    String status = lineage.path("status").asText();
+                    validation = DatasetSqlValidation.OUTCOMES.contains(status) ? status : null;
                     var matched = new ArrayList<RelationEvidence>();
                     for (var join : lineage.path("joins")) {
                         if (!join.isObject()) continue;
@@ -238,6 +244,6 @@ final class DatasetSqlEvidence {
                 // A legacy tool result may lack the structured evidence projection.
             }
         }
-        return evidence;
+        return new Proposal(evidence, validation);
     }
 }

@@ -11,6 +11,7 @@ import { conversationFailureReason } from './assistantFailure'
 import {
   isTableOutsideTask,
   parseToolResult,
+  sqlValidationKey,
   toolOutcome,
   type AnswerProcess,
   type ProcessEntry
@@ -47,7 +48,10 @@ const verdict = (tool: AiConversationTool, error?: string) => {
   if (tool.status === 'FAILED')
     return tr(error === 'table_outside_task' ? 'table_unconfirmed' : 'tool_failed')
   if (isTableOutsideTask(parseToolResult(tool.result))) return tr('table_unconfirmed')
-  switch (toolOutcome(tool)) {
+  const outcome = toolOutcome(tool)
+  const sqlKey = tool.name === 'propose_sql' && sqlValidationKey(outcome)
+  if (sqlKey) return tr(sqlKey)
+  switch (outcome) {
     case 'CLARIFY_SEARCH_TERM':
       return tr('search_needs_business_term')
     case 'NO_MATCH':

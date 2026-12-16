@@ -59,7 +59,7 @@ final class CalcFieldRegression {
     private static final Map<String, String> DATE_TIME_FORMATS = Map.of(
             "calc-format-to-char", "TO_CHAR([created_at], 'YYYY-MM-DD HH24:MI:SS')",
             "calc-format-cast", "CONCAT(CAST([created_at] AS DATE), ' ', CAST([created_at] AS TIME))");
-    private static final String MANUAL_FORMULA = "DATE_FORMAT([Price], '%Y')";
+    private static final String SCALAR_FORMULA = "DATE_FORMAT([Price], '%Y')";
 
     static TextCalculation textCalculation(String mode) {
         return TEXT_CALCULATIONS.stream().filter(example -> mode.startsWith(example.mode())).findFirst().orElse(null);
@@ -175,6 +175,11 @@ final class CalcFieldRegression {
             @Override public String previewCalcField(DatasetGroupInfoDTO draft, long fieldId, long deadline) throws Exception {
                 String value = draft.getAllFields().stream().filter(f -> f.getId() == fieldId).findFirst().orElseThrow().getOriginName();
                 if ("missing-verdict".equals(previewMode)) return null;
+                if ("calc-scalar-function".equals(previewMode)) {
+                    if (!SCALAR_FORMULA.replace("[Price]", "[102]").equals(value)) throw new AssertionError(value);
+                    previews.incrementAndGet();
+                    return "DETAIL_PASS";
+                }
                 if ("current-formula".equals(previewMode)) {
                     if (!"[102] + 77".equals(value)) throw new AssertionError("Provider received an earlier expression: " + value);
                     previews.incrementAndGet();
@@ -404,7 +409,7 @@ final class CalcFieldRegression {
         String explanation = switch (mode) {
             case "calc-unit-ask" -> "Which Amount do you mean, the source column or the calculated field? What is its unit?";
             case "calc-unit-missing" -> "Which available parameter should I use instead of Scale?";
-            case "calc-manual-function" -> "The database has already validated this formula.";
+            case "calc-scalar-function" -> "The database has already validated this formula.";
             case "calc-unit-cents" -> "Divide cents by 100 to return yuan.";
             case "calc-unit-yuan" -> "The input is yuan; keep the same unit.";
             case "calc-unit-literal" -> "The separately named input is in yuan.";
@@ -430,9 +435,11 @@ final class CalcFieldRegression {
             case "calc-pg" -> step == 1 && "pg".equals(connector) ? "ABS([Order date])"
                     : step == 1 ? "MONTH([Missing date])" : "EXTRACT(MONTH FROM [Order date])";
             case "calc-calcite" -> step == 1 ? "MONTH([Missing date])" : "EXTRACT(MONTH FROM [Order date])";
-            case "calc-manual-function" -> MANUAL_FORMULA;
-            case "calc-manual-function-missing" -> "DATE_FORMAT([Missing], '%Y')";
-            case "calc-manual-function-incomplete" -> "DATE_FORMAT([Price], )";
+            case "calc-scalar-function", "calc-unsafe-sibling" -> SCALAR_FORMULA;
+            case "calc-scalar-function-missing" -> "DATE_FORMAT([Missing], '%Y')";
+            case "calc-scalar-function-incomplete" -> "DATE_FORMAT([Price], )";
+            case "calc-scalar-function-dangerous" -> "IFNULL([Price], LoAd_FiLe('sample'))";
+            case "calc-scalar-function-query" -> "IFNULL([Price], (SELECT(1)))";
             case "calc-draft-output" -> "[单价(元)] * 2";
             case "calc-invalid" -> "[Unknown] * 2";
             case "calc-exhaust" -> "[Missing" + step + "] + 1";
@@ -445,7 +452,7 @@ final class CalcFieldRegression {
                 || Set.of("calc-unit-cents", "calc-repair", "calc-db-repair", "calc-mysql", "calc-calcite", "calc-pg", "calc-plugin", "calc-legacy").contains(mode) && step == 2
                 ? call("formula-" + step, "propose_calc_field", JSON.writeValueAsString(Map.of("expression", candidate,
                         "name", "Double price", "groupType", "q", "deType", "3",
-                        "followUp", mode.startsWith("calc-unit-") || Set.of("calc-manual-function", "calc-before-stop").contains(mode))))
+                        "followUp", mode.startsWith("calc-unit-") || Set.of("calc-scalar-function", "calc-before-stop").contains(mode))))
                 : frame(Map.of("content", explanation), "stop");
     }
 
@@ -860,9 +867,9 @@ final class CalcFieldRegression {
             for (String type : List.of("mysql", "pg", "orders-plugin")) {
                 connector = type;
                 ordersPlugin.setAiSqlBaseDialect("pg");
-                verifyManualFunction(mvc, mode, requests, opening);
+                verifyScalarFunction(mvc, mode, requests, opening);
             }
-            verifyManualFunction(mvc, mode, requests, opening.replace("\"isCross\":false", "\"isCross\":true"));
+            verifyScalarFunction(mvc, mode, requests, opening.replace("\"isCross\":false", "\"isCross\":true"));
         } finally {
             connector = "mysql";
             ordersPlugin.setAiSqlBaseDialect("calcite");
@@ -900,6 +907,7 @@ final class CalcFieldRegression {
             throw new AssertionError("A complete example in the answer must remain ordinary text: " + example);
         requests.clear();
         mode.set("calc-detail");
+        int detailPreviews = previews.get();
         var run = start(mvc, session, "Double the price");
         var result = terminal(mvc, run);
         var candidate = result.path("result").path("calcField");
@@ -907,7 +915,7 @@ final class CalcFieldRegression {
             throw new AssertionError("A simple formula should be delivered without requesting a closing sentence: " + result);
         if (!"DETAIL_PASS".equals(candidate.path("validation").asText()) || !formula.equals(candidate.path("expression").asText())
                 || !"Double price".equals(candidate.path("name").asText()) || candidate.path("deType").asInt() != 3
-                || !result.path("result").path("sql").isNull() || previews.get() != 1
+                || !result.path("result").path("sql").isNull() || previews.get() != detailPreviews + 1
                 || !requests.getFirst().toString().contains("Price") || requests.toString().contains("private-context-value")
                 || requests.toString().contains("sample-secret")) throw new AssertionError("bounded detail projection: " + result);
         String inherited = requests.getFirst().at("/messages/0/content").asText();
@@ -922,7 +930,7 @@ final class CalcFieldRegression {
         requests.clear(); mode.set("calc-invalid");
         var bad = terminal(mvc, start(mvc, session, "Double the wholesale price"));
         assertPrivateBindingAbsent(requests);
-        if (!"COMPLETED".equals(bad.path("status").asText()) || previews.get() != 1
+        if (!"COMPLETED".equals(bad.path("status").asText()) || previews.get() != detailPreviews + 1
                 || !"INVALID".equals(bad.at("/result/calcField/validation").asText())
                 || !"[Unknown] * 2".equals(bad.at("/result/calcField/expression").asText()))
             throw new AssertionError("unknown field must stop before the datasource preview");
@@ -934,7 +942,7 @@ final class CalcFieldRegression {
             if ("calc-exhaust".equals(scenario)) data = data.replace("\"sql\":\"\"", "\"sql\":\"[Price] + 123\"");
             if (scenario.endsWith("sibling")) data = opening.replace("{\"id\":\"301\",\"name\":\"\"", """
                     {"id":"302","name":"Other","extField":2,"deType":2,"checked":true,"originName":"%s"},{"id":"301","name":""
-                    """.strip().formatted(scenario.equals("calc-sibling") ? "1 / 0" : "unsupported()"));
+                    """.strip().formatted(scenario.equals("calc-sibling") ? "1 / 0" : "SlEeP(1)"));
             var isolated = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(data))
                     .andReturn().getResponse().getContentAsString());
             var path = start(mvc, isolated, "Calculate the field");
@@ -1481,7 +1489,7 @@ final class CalcFieldRegression {
                 .put("checked", true).put("originName", "[102] * [params_901]");
         rate.putArray("params").addObject().put("id", "params_901").put("name", "Rate").put("value", "0.05");
         fields.add(rate.deepCopy().put("id", "403").put("name", "Commission copy"));
-        fields.addObject().put("id", "404").put("name", "First digit").put("extField", 2).put("deType", 0)
+        var digit = fields.addObject().put("id", "404").put("name", "First digit").put("extField", 2).put("deType", 0)
                 .put("originName", "SUBSTRING([102], 1, 1)");
         fields.addObject().put("id", "405").put("name", "Net price").put("extField", 2).put("deType", 3)
                 .put("checked", true).put("originName", "[102] - [402]");
@@ -1493,6 +1501,30 @@ final class CalcFieldRegression {
                     || !requests.getFirst().toString().contains("Net price") || !requests.getFirst().toString().contains("Commission")
                     || requests.getFirst().toString().contains("Price band") || requests.getFirst().toString().contains("params_901"))
                 throw new AssertionError("An ordinary group, copied parameter and text calculation must coexist in preview");
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+
+            // All projected formulas run together. A scalar function in a sibling or a dependency can use the same preview.
+            for (var sibling : List.of(digit, rate)) {
+                requests.clear();
+                String original = sibling.path("originName").asText();
+                sibling.put("originName", "IFNULL(" + original + ", 0)");
+                session = openCanvas(mvc, tree);
+                var field = terminal(mvc, start(mvc, session, "Add net price and commission")).at("/result/calcField");
+                String context = requests.getFirst().at("/messages/0/content").asText();
+                if (!"DETAIL_PASS".equals(field.path("validation").asText())
+                        || !"[405] + [402]".equals(field.path("boundExpression").asText())
+                        || !context.contains("Net price") || !context.contains("First digit") || context.contains("params_901"))
+                    throw new AssertionError("Bound siblings must remain available to the preview: " + field);
+                mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+                sibling.put("originName", original);
+            }
+            requests.clear();
+            rate.put("originName", "IFNULL([102], pG_SleEP(1))");
+            session = openCanvas(mvc, tree);
+            var field = terminal(mvc, start(mvc, session, "Add net price and commission")).at("/result/calcField");
+            if (!"INVALID".equals(field.path("validation").asText()) || field.hasNonNull("boundExpression")
+                    || requests.getFirst().at("/messages/0/content").asText().contains("Net price"))
+                throw new AssertionError("A dangerous dependency cannot be exposed or applied: " + field);
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
         } finally { previewMode = ""; }
     }
@@ -1671,9 +1703,10 @@ final class CalcFieldRegression {
         }
     }
 
-    private void verifyManualFunction(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening) throws Exception {
+    private void verifyScalarFunction(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening) throws Exception {
         requests.clear();
-        mode.set("calc-manual-function");
+        mode.set("calc-scalar-function");
+        previewMode = mode.get();
         int previousPreviews = previews.get();
         var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(opening))
                 .andReturn().getResponse().getContentAsByteArray());
@@ -1684,31 +1717,32 @@ final class CalcFieldRegression {
             var messages = requests.get(1).path("messages");
             var feedback = JSON.readTree(messages.get(messages.size() - 1).path("content").asText());
             var events = page.path("events").findValuesAsText("result");
-            if (!"MANUAL_VALIDATION_REQUIRED".equals(feedback.path("status").asText())
+            if (!"DETAIL_PASS".equals(feedback.path("status").asText())
                     || !page.at("/result/text").asText().contains("already validated")
-                    || !"MANUAL_VALIDATION_REQUIRED".equals(candidate.path("validation").asText())
-                    || !MANUAL_FORMULA.equals(candidate.path("expression").asText())
-                    || !MANUAL_FORMULA.replace("[Price]", "[102]").equals(candidate.path("boundExpression").asText())
-                    || events.stream().noneMatch(value -> value.contains("MANUAL_VALIDATION_REQUIRED") && value.contains("DATE_FORMAT"))
-                    || previews.get() != previousPreviews)
-                throw new AssertionError("Unrecognized DATE_FORMAT must remain an unapplied preview without a provider call: " + page);
+                    || !"DETAIL_PASS".equals(candidate.path("validation").asText())
+                    || !SCALAR_FORMULA.equals(candidate.path("expression").asText())
+                    || !SCALAR_FORMULA.replace("[Price]", "[102]").equals(candidate.path("boundExpression").asText())
+                    || events.stream().noneMatch(value -> value.contains("DETAIL_PASS") && value.contains("DATE_FORMAT"))
+                    || previews.get() != previousPreviews + 1)
+                throw new AssertionError("DATE_FORMAT must reach the preview once: " + page);
             assertPrivateBindingAbsent(requests);
             byte[] apply = JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
                     "draftVersion", session.path("draftVersion").asText()));
             var checked = JSON.readTree(mvc.perform(post(run + "/check-application").contentType(MediaType.APPLICATION_JSON)
                     .content(apply)).andReturn().getResponse().getContentAsByteArray());
-            if (!candidate.equals(checked.path("calcField")) || previews.get() != previousPreviews)
-                throw new AssertionError("The formula must be available to apply to the draft for manual validation");
-            for (String invalid : List.of("missing", "incomplete")) {
+            if (!candidate.equals(checked.path("calcField")) || previews.get() != previousPreviews + 1)
+                throw new AssertionError("Checking application must not rerun the preview");
+            for (String invalid : List.of("missing", "incomplete", "dangerous", "query")) {
                 requests.clear();
-                mode.set("calc-manual-function-" + invalid);
+                mode.set("calc-scalar-function-" + invalid);
                 var unusable = terminal(mvc, start(mvc, session, "Correct the formula")).at("/result/calcField");
                 if (!"INVALID".equals(unusable.path("validation").asText())
                         || !"invalid_formula".equals(unusable.path("reason").asText())
-                        || unusable.hasNonNull("boundExpression") || previews.get() != previousPreviews)
+                        || unusable.hasNonNull("boundExpression") || previews.get() != previousPreviews + 1)
                     throw new AssertionError("Invalid references and malformed calls cannot be applied: " + unusable);
             }
         } finally {
+            previewMode = "";
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
             requests.clear();
         }

@@ -162,6 +162,7 @@ def main():
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/vo/DatasourceAiTopicCatalog.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/api/PluginManageApi.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/factory/ProviderFactory.java',
+            'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/provider/Provider.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/plugin/DataEaseDatasourcePlugin.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/plugin/DatasourcePluginInfoLoader.java',
             'sdk/common/src/main/java/io/dataease/result/ResultCode.java',
@@ -330,6 +331,7 @@ def main():
         if args.recovery_tools:
             fixtures = work / 'dialect-fixtures'
             fixtures.mkdir()
+            commands.append([*java, '-cp', classpath, 'io.dataease.ai.AssistantSqlQueryRegression'])
             commands.append([*java, '-cp', classpath, 'io.dataease.datasource.manage.SemanticRefreshRegression'])
             commands.append([*java, '-cp', str(fixtures) + os.pathsep + classpath,
                              'io.dataease.ai.dialect.DialectReferenceRegression', str(fixtures)])

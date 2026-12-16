@@ -97,7 +97,7 @@ public class AiCalcFieldScene implements AiConversationScene {
         CalcFieldInputs.checkNodes(draft.getUnion().getFirst(), grant);
         draft.getAllFields().forEach(canvas::restoreOutputType);
         var semantics = new CalcFieldSemantics(canvas, semanticTools);
-        var fields = new CalcFieldInputs(draft, input.fieldId(), grant, canvas.columns, baseDialect, semantics);
+        var fields = new CalcFieldInputs(draft, input.fieldId(), grant, canvas.columns, semantics);
         var tableMeanings = semantics.tables();
         var version = metadata.editorDatabaseVersion(resource, execution);
         var dialect = dialects.withVersion(execution, version);
@@ -144,7 +144,7 @@ public class AiCalcFieldScene implements AiConversationScene {
             if (!current && !PROPOSE.equals(name))
                 return AiTool.execute(DIALECT_TOOLS, scope.dialect(), name, args, active, deadline);
             var draft = CalcFieldCanvas.copy(scope.dataset());
-            var fields = new CalcFieldInputs(draft, scope.target(), scope.grant(), scope.columns(), scope.dialect(), null);
+            var fields = new CalcFieldInputs(draft, scope.target(), scope.grant(), scope.columns(), null);
             String expression = current ? scope.currentExpression() : args.get("expression");
             String fieldName = args.get("name");
             String group = args.get("groupType");
@@ -159,11 +159,15 @@ public class AiCalcFieldScene implements AiConversationScene {
             } catch (IllegalArgumentException invalid) { return invalid(); }
             String display = candidate.display();
             String bound = fields.target.getOriginName();
-            if (scope.requiresManualValidation() || candidate.needsManualValidation()) {
+            boolean siblingsNeedManualValidation;
+            try {
+                siblingsNeedManualValidation = fields.bindPreviewFields(draft);
+            } catch (IllegalArgumentException invalidSibling) {
+                return verdict("PREVIEW_FAILED", "dataset_preview_failed", display);
+            }
+            if (scope.requiresManualValidation() || candidate.needsManualValidation() || siblingsNeedManualValidation) {
                 return AiToolProtocol.result(Map.of("status", MANUAL_VALIDATION_REQUIRED, "code", "", "expression", display, "boundExpression", bound));
             }
-            if (!fields.includePreviewFields(draft))
-                return verdict("PREVIEW_FAILED", "dataset_preview_failed", display);
             // Keep the diagnostic baseline independent of aliases/SQL expansion mutated by a failed preview.
             String snapshot = CalcFieldCanvas.json(draft);
             Runnable guard = () -> {

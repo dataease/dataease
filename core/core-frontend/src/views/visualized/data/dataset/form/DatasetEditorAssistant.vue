@@ -16,7 +16,12 @@ import AssistantSqlEvidence from './AssistantSqlEvidence.vue'
 import AssistantAnswer from '@/components/assistant/AssistantAnswer.vue'
 import AssistantFailure from './AssistantFailure.vue'
 import { conversationFailureReason, terminalFailure, type AnswerFailure } from './assistantFailure'
-import { applyProcessEvent, hasFormulaProposal, type AnswerProcess } from './assistantProcess'
+import {
+  applyProcessEvent,
+  hasFormulaProposal,
+  sqlValidationKey,
+  type AnswerProcess
+} from './assistantProcess'
 import useClipboard from 'vue-clipboard3'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { isRequestError } from '@/config/axios/error'
@@ -61,6 +66,7 @@ const props = defineProps<{
   host: HTMLElement
   editorReserve?: number
   isCross: boolean
+  sqlVariableDetails?: string
   systemVariableNames: string[]
   resourceId: string
   resourceLabel: string
@@ -1044,11 +1050,13 @@ const send = async (choice?: number) => {
   const draft = props.readDraft()
   const source = props.resourceId
   const isCross = props.isCross
+  const sqlVariableDetails = props.sqlVariableDetails
   const targetRevision = props.targetRevision
   const draftRevision = props.draftRevision
   const unchanged = () =>
     source === props.resourceId &&
     isCross === props.isCross &&
+    sqlVariableDetails === props.sqlVariableDetails &&
     targetRevision === props.targetRevision &&
     draftRevision === props.draftRevision &&
     draft === props.readDraft()
@@ -1149,6 +1157,15 @@ const send = async (choice?: number) => {
       failure.value = tr('stale_draft')
       return unsent()
     }
+    // Older previews can refer to a different target or parameter snapshot.
+    const useDraftParameters =
+      !calcField &&
+      source &&
+      (!basis.prior || onCurrentTarget(basis.prior.turn)) &&
+      (!basis.preview ||
+        (basis.preview.resourceId === source &&
+          basis.preview.isCross === isCross &&
+          basis.preview.revision === draftRevision))
     const opening = {
       scene: calcField ? ('dataset-calc-field' as const) : ('dataset-sql' as const),
       calcField:
@@ -1156,6 +1173,7 @@ const send = async (choice?: number) => {
       resourceId: basis.preview?.resourceId ?? source,
       isCross: basis.preview?.isCross ?? isCross,
       preview: basis.preview,
+      sqlVariableDetails: useDraftParameters ? sqlVariableDetails : undefined,
       systemVariableNames: calcField
         ? undefined
         : [...new Set(props.systemVariableNames)]
@@ -1801,7 +1819,9 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
               </el-tooltip>
             </div>
             <small class="suggestion-meta">{{
-              result.calcField ? validationLabel(result.calcField.validation) : tr('suggested_sql')
+              result.calcField
+                ? validationLabel(result.calcField.validation)
+                : tr(sqlValidationKey(result.sqlValidation) ?? 'suggested_sql')
             }}</small>
             <pre
               :class="{ 'formula-preview': result.calcField }"
