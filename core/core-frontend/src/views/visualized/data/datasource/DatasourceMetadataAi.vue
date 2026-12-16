@@ -2,16 +2,13 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { uuid } from 'vue-uuid'
 import useClipboard from 'vue-clipboard3'
-import { useCache } from '@/hooks/web/useCache'
-import { useUserStoreWithOut } from '@/store/modules/user'
+import { isMetadataRunning, useMetadataAiTasks } from './metadataAiTasks'
 import { errorBody, isRequestError } from '@/config/axios/error'
 import { aiFailureKey, rejectedAdmission } from '@/api/aiService'
 import { ElMessage } from 'element-plus-secondary'
 import { listDatasourceTables } from '@/api/datasource'
 import {
   getMetadataAiTask,
-  metadataReadInterrupted,
-  submitMetadataAiTask,
   type MetadataAiKind,
   type MetadataAiTask
 } from '@/api/datasourceMetadataAi'
@@ -28,8 +25,7 @@ const emit = defineEmits<{ refresh: [] }>()
 const { t: tr } = useI18n('datasourceMetadata')
 const { t } = useI18n()
 const { toClipboard } = useClipboard()
-const { wsCache } = useCache()
-const user = useUserStoreWithOut()
+const tasks = useMetadataAiTasks()
 const open = ref(false)
 const checking = ref(false)
 const submissionError = ref<{ reason: string; rejected: boolean; diagnosticId?: string }>()
@@ -81,62 +77,13 @@ const toggleAll = () => {
   ).slice(0, selectionLimit)
 }
 const min = computed(() => (props.kind === 'RELATION' ? 2 : 1))
-const running = computed(() => task.value?.status === 'QUEUED' || task.value?.status === 'RUNNING')
+const running = computed(() => isMetadataRunning(task.value))
 const refreshKey = ref(0)
 let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 
 const result = useMetadataAiResult()
-const resultMessage = (data: MetadataAiTask) => {
-  const error = result.failure(data.errorCode)
-  if (data.metadata) {
-    return [result.summary(data.metadata, data.status === 'SUCCESS'), error]
-      .filter(Boolean)
-      .join(' ')
-  }
-  const counts =
-    props.kind === 'RELATION' &&
-    data.status === 'SUCCESS' &&
-    data.written === 0 &&
-    data.skipped === 0
-      ? tr('aiNoResults')
-      : tr(props.kind === 'RELATION' ? 'aiRelationResult' : 'aiSemanticResult', { ...data })
-  return [counts, error].filter(Boolean).join(' ')
-}
-
-const finish = (data: MetadataAiTask) => {
-  emit('refresh')
-  ElMessage({
-    message: [statusLabel(data.status), resultMessage(data)].join(' · '),
-    type:
-      data.status === 'FAILED'
-        ? 'error'
-        : ['PARTIAL', 'CANCELLED'].includes(data.status)
-        ? 'warning'
-        : 'success',
-    showClose: true,
-    duration: 6000
-  })
-}
-
-// Changing the authenticated scope in another tab can precede the store update.
-const scope = () => {
-  const proxy = wsCache.get('user.proxyInfo')
-  return JSON.stringify([
-    props.datasourceId,
-    props.kind,
-    user.uid,
-    user.oid,
-    user.proxyInfo?.proxy,
-    user.proxyInfo?.proxyOid,
-    wsCache.get('user.uid'),
-    wsCache.get('user.oid'),
-    proxy?.proxy,
-    proxy?.proxyOid
-  ])
-}
-let owner = scope()
-const current = (key: number) => key === generation && owner === scope()
+const current = (key: number) => key === generation && tasks.sameIdentity()
 
 const explainFailure = (error: unknown) => {
   const response = isRequestError(error) ? error.response : undefined
@@ -179,150 +126,39 @@ const readFailed = (error: unknown) => {
   loadError.value = reason || tr('loadFailed')
 }
 
-const display = (data: MetadataAiTask | null, key: number, notify = false) => {
+const display = (data: MetadataAiTask | null, refresh = false) => {
   clearTimeout(timer)
-  task.value = data
-  if (!data) return
-  if (running.value) {
-    timer = setTimeout(async () => {
-      if (!current(key)) return
-      try {
-        const response = await getMetadataAiTask(
-          props.datasourceId,
-          props.kind,
-          data.owned ? data.id : undefined
-        )
-        if (!current(key)) return
-        // Managers share occupancy, but only the initiator receives completion details.
-        display(response.data, key, data.owned && response.data?.id === data.id)
-        if (!data.owned && !running.value) emit('refresh')
-      } catch (error) {
-        if (!current(key)) return
-        if (metadataReadInterrupted(error)) display(data, key)
-        else {
-          task.value = null
-          readFailed(error)
-        }
-      }
-    }, 1800)
-  } else {
-    if (notify && data.owned) finish(data)
-    if (data.refreshAt) {
-      const delay = Math.min(2147483647, Math.max(1000, data.refreshAt - Date.now()))
-      timer = setTimeout(() => {
-        if (!current(key)) return
-        // Expiry must not race a table permission check or reset its failure.
-        if (tablesLoading.value || loadError.value) task.value = null
-        else void loadTask()
-      }, delay)
-    }
-  }
-}
-
-const loadTask = async () => {
-  const key = ++generation
-  clearTimeout(timer)
-  taskLoading.value = true
-  task.value = null
-  loadError.value = ''
-  try {
-    const { data } = await getMetadataAiTask(props.datasourceId, props.kind)
-    if (current(key)) display(data, key)
-  } catch (error) {
-    if (current(key)) readFailed(error)
-  } finally {
-    if (current(key)) taskLoading.value = false
-  }
-}
-
-const scopeChanged = () => {
-  if (owner === scope()) return
-  owner = scope()
-  open.value = false
+  if (submitting.value) open.value = false
   submitting.value = false
   checking.value = false
-  submissionError.value = undefined
-  pendingSelection = undefined
-  clearProtected()
-  void loadTask()
+  task.value = data
+  if (refresh) emit('refresh')
+  if (data?.refreshAt && !running.value) {
+    const key = generation
+    const delay = Math.min(2147483647, Math.max(1000, data.refreshAt - Date.now()))
+    timer = setTimeout(() => {
+      if (!current(key)) return
+      // Expiry must not race a table permission check or reset its failure.
+      if (tablesLoading.value || loadError.value) task.value = null
+      else void loadTask()
+    }, delay)
+  }
 }
-watch(scope, scopeChanged, { flush: 'sync' })
-window.addEventListener('storage', scopeChanged)
-onBeforeUnmount(() => {
-  ++generation
-  clearTimeout(timer)
-  window.removeEventListener('storage', scopeChanged)
-})
-void loadTask()
 
-watch([open, refreshKey, running], async ([visible, , active], [, , wasActive], onCleanup) => {
-  let cancelled = false
-  onCleanup(() => {
-    cancelled = true
-    tablesLoading.value = false
-  })
-  if (!visible || submitting.value || active) return
-  if (owner !== scope()) return scopeChanged()
-  if (!pendingSelection) submissionError.value = undefined
-  selected.value = []
-  search.value = ''
-  options.value = []
-  // Opening during a run keeps its poll alive. Once it ends the poll already supplied the status.
-  if (!wasActive) await loadTask()
-  if (cancelled || running.value || loadError.value || owner !== scope()) return
-  tablesLoading.value = true
-  try {
-    const tables =
-      props.kind === 'RELATION'
-        ? (await listDatasourceTables({ datasourceId: props.datasourceId }, true)).data
-        : props.semanticTables ?? []
-    if (cancelled || loadError.value || owner !== scope()) return
-    options.value = tables
-    if (pendingSelection) {
-      const available = new Set(options.value.map(table => table.tableName))
-      selected.value = pendingSelection.filter(name => available.has(name))
-      pendingSelection = undefined
+const drawer = {
+  display,
+  pending(confirming: boolean) {
+    submitting.value = true
+    checking.value = confirming
+  },
+  failed(error: unknown, submission: boolean) {
+    if (!submission) {
+      task.value = null
+      readFailed(error)
+      return
     }
-  } catch (error) {
-    if (!cancelled && !loadError.value && owner === scope()) readFailed(error)
-  } finally {
-    if (!cancelled) tablesLoading.value = false
-  }
-})
-
-const submit = async () => {
-  if (
-    busy.value ||
-    loadError.value ||
-    running.value ||
-    selected.value.length < min.value ||
-    selected.value.length > selectionLimit
-  )
-    return
-  if (scope() !== owner) {
-    scopeChanged()
-    return
-  }
-  const key = ++generation
-  clearTimeout(timer)
-  submitting.value = true
-  submissionError.value = undefined
-  try {
-    const data = await submitMetadataAiTask(
-      props.datasourceId,
-      props.kind,
-      selected.value,
-      uuid.v4(),
-      () => current(key),
-      () => {
-        checking.value = true
-      }
-    )
-    if (!current(key) || !data) return
-    open.value = false
-    display(data, key, true)
-  } catch (error) {
-    if (!current(key)) return
+    submitting.value = false
+    checking.value = false
     const receipt = rejectedAdmission(error)
     const { code, restricted, reason } = explainFailure(error)
     if (code === 'permission_unconfirmed' || (receipt && !open.value)) {
@@ -338,12 +174,102 @@ const submit = async () => {
       diagnosticId: receipt?.diagnosticId
     }
     if (!open.value) ElMessage.error(submissionError.value.reason)
-  } finally {
-    if (current(key)) {
-      submitting.value = false
-      checking.value = false
+    else if (!restricted && !options.value.length) {
+      // A reattached drawer may have opened while the original receipt was still pending.
+      pendingSelection = selected.value
+      refreshKey.value++
     }
   }
+}
+
+const loadTask = async () => {
+  const key = ++generation
+  clearTimeout(timer)
+  task.value = null
+  loadError.value = ''
+  if (tasks.resume(props, drawer)) {
+    taskLoading.value = false
+    return
+  }
+  taskLoading.value = true
+  try {
+    const { data } = await getMetadataAiTask(props.datasourceId, props.kind)
+    if (!current(key)) return
+    if (data && isMetadataRunning(data)) void tasks.track(props, drawer, data)
+    else display(data)
+  } catch (error) {
+    if (current(key)) readFailed(error)
+  } finally {
+    if (current(key)) taskLoading.value = false
+  }
+}
+
+const scopeChanged = () => {
+  tasks.detach(drawer)
+  open.value = false
+  submitting.value = false
+  checking.value = false
+  submissionError.value = undefined
+  pendingSelection = undefined
+  clearProtected()
+  void loadTask()
+}
+watch([() => props.datasourceId, () => props.kind, tasks.owner], scopeChanged, { flush: 'sync' })
+onBeforeUnmount(() => {
+  ++generation
+  clearTimeout(timer)
+  tasks.detach(drawer)
+})
+void loadTask()
+
+watch([open, refreshKey, running], async ([visible, , active], [, , wasActive], onCleanup) => {
+  let cancelled = false
+  onCleanup(() => {
+    cancelled = true
+    tablesLoading.value = false
+  })
+  if (!visible || submitting.value || active || !tasks.sameIdentity()) return
+  if (!pendingSelection) submissionError.value = undefined
+  selected.value = []
+  search.value = ''
+  options.value = []
+  // Opening during a run keeps its poll alive. Once it ends the poll already supplied the status.
+  if (!wasActive) await loadTask()
+  if (cancelled || running.value || loadError.value || !tasks.sameIdentity()) return
+  tablesLoading.value = true
+  try {
+    const tables =
+      props.kind === 'RELATION'
+        ? (await listDatasourceTables({ datasourceId: props.datasourceId }, true)).data
+        : props.semanticTables ?? []
+    if (cancelled || loadError.value || !tasks.sameIdentity()) return
+    options.value = tables
+    if (pendingSelection) {
+      const available = new Set(options.value.map(table => table.tableName))
+      selected.value = pendingSelection.filter(name => available.has(name))
+      pendingSelection = undefined
+    }
+  } catch (error) {
+    if (!cancelled && !loadError.value && tasks.sameIdentity()) readFailed(error)
+  } finally {
+    if (!cancelled) tablesLoading.value = false
+  }
+})
+
+const submit = async () => {
+  if (
+    busy.value ||
+    loadError.value ||
+    running.value ||
+    !tasks.sameIdentity() ||
+    selected.value.length < min.value ||
+    selected.value.length > selectionLimit
+  )
+    return
+  ++generation
+  clearTimeout(timer)
+  submissionError.value = undefined
+  await tasks.track(props, drawer, { tables: selected.value, submissionKey: uuid.v4() })
 }
 </script>
 
@@ -391,7 +317,7 @@ const submit = async () => {
         <strong>{{
           running ? statusLabel(task.status) : tr('aiLatest') + ' · ' + statusLabel(task.status)
         }}</strong>
-        <p v-if="!running">{{ resultMessage(task) }}</p>
+        <p v-if="!running">{{ result.message(kind, task) }}</p>
         <ul
           v-if="task.metadata && (task.metadata.details.length || task.metadata.unprocessed.length)"
         >

@@ -169,11 +169,14 @@ const completedCount = computed(
         field.valueReferences?.length
     ).length
 )
-const refreshSemantics = async () => {
+// Returning to a running task can start a refresh before the initial list request settles.
+let listRequest = 0
+const refreshSemantics = async (request: number) => {
   const [{ data }, { data: relations }] = await Promise.all([
     getDatasourceSemantics(props.datasourceId),
     listDatasourceRelations(props.datasourceId)
   ])
+  if (request !== listRequest) return
   const counts = new Map<string, number>()
   for (const relation of relations) {
     for (const table of new Set([relation.leftTable, relation.rightTable])) {
@@ -186,14 +189,15 @@ const refreshSemantics = async () => {
 }
 
 const load = async () => {
+  const request = ++listRequest
   loading.value = true
   loadFailed.value = false
   try {
-    await refreshSemantics()
+    await refreshSemantics(request)
   } catch {
-    loadFailed.value = true
+    if (request === listRequest) loadFailed.value = true
   } finally {
-    loading.value = false
+    if (request === listRequest) loading.value = false
   }
 }
 

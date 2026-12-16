@@ -95,6 +95,7 @@ import SheetTabs from '@/views/visualized/data/datasource/SheetTabs.vue'
 import BaseInfoItem from '@/views/visualized/data/datasource/BaseInfoItem.vue'
 import DatasourceRelation from '@/views/visualized/data/datasource/DatasourceRelation.vue'
 import DatasourceSemantic from '@/views/visualized/data/datasource/DatasourceSemantic.vue'
+import { provideMetadataAiTasks } from '@/views/visualized/data/datasource/metadataAiTasks'
 import BaseInfoContent from '@/views/visualized/data/datasource/BaseInfoContent.vue'
 import type { BusiTreeNode, BusiTreeRequest } from '@/models/tree/TreeNode'
 import { useMoveLine } from '@/hooks/web/useMoveLine'
@@ -114,6 +115,7 @@ const DatasourceDataFillingInfo = defineAsyncComponent(
 const DsCategoryHandler = defineAsyncComponent(
   () => import('@/views/component/plugins-handler/DsCategoryHandler.vue')
 )
+provideMetadataAiTasks()
 const route = useRoute()
 const interactiveStore = interactiveStoreWithOut()
 interface Field {
