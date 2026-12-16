@@ -605,7 +605,7 @@ defineExpose({ open })
             <button :class="activeTab === 'mapping' ? 'active' : ''" @click="activeTab = 'mapping'">
               {{ t('data_source.append_field_mapping') }}
               <span v-if="activeSheetMissingCount > 0" class="small-error">{{
-                activeSheetMissingCount
+                t('data_source.append_unmatched_count', { count: activeSheetMissingCount })
               }}</span>
             </button>
             <button
@@ -1042,10 +1042,12 @@ defineExpose({ open })
   justify-content: center;
   min-width: 16px;
   height: 16px;
+  padding: 0 6px;
   background: #fff0ef;
   color: #d83931;
   font-size: 11px;
   margin-left: 4px;
+  width: fit-content;
 }
 
 .spacer {

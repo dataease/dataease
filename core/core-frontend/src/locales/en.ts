@@ -1487,6 +1487,7 @@ export default {
     append_data: 'Append data',
     append_add_skip: 'Added / Updated',
     append_field_mapping: 'Field mapping',
+    append_unmatched_count: '{count} unmatched field(s)',
     append_data_preview: 'Data preview',
     append_same_match: 'Same-name match',
     append_confirmed_mapping: 'Confirmed mapping',

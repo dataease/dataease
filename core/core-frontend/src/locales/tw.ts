@@ -1318,6 +1318,7 @@ export default {
     append_data: '追加資料',
     append_add_skip: '新增 / 更新',
     append_field_mapping: '欄位對應',
+    append_unmatched_count: '存在 {count} 個未匹配欄位',
     append_data_preview: '資料預覽',
     append_same_match: '同名對應',
     append_confirmed_mapping: '已確認對應',

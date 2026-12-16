@@ -1315,6 +1315,7 @@ export default {
     append_data: '追加数据',
     append_add_skip: '新增 / 更新',
     append_field_mapping: '字段匹配',
+    append_unmatched_count: '存在 {count} 个未匹配字段',
     append_data_preview: '数据预览',
     append_same_match: '同名匹配',
     append_confirmed_mapping: '已确认映射',
