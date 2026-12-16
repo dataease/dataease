@@ -52,6 +52,7 @@ export interface AiAuditSummary {
   resourceReference: string | null
   deploymentMode: string | null
   modelId: string | null
+  modelName?: string | null
   modelCount: number
   modelRevision: number | null
   credentialRevision: number | null
@@ -109,6 +110,7 @@ export interface AiAuditEntry {
   captureTruncated: boolean | null
   validationFailed: boolean | null
   modelId: string | null
+  modelName?: string | null
   modelRevision: number | null
   credentialRevision: number | null
   settingRevision: number | null

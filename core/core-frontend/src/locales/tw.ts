@@ -492,7 +492,7 @@ export default {
   ai_audit_diagnostic: {
     submit: '查找',
     number: '排查編號',
-    placeholder: '輸入執行編號、請求編號或任務編號',
+    placeholder: '輸入執行編號或請求編號',
     attempt: '第 {value} 次嘗試',
     lookup: '按編號查找',
     scope_hint: '按完整編號查找，不受呼叫日期和其他篩選條件限制。',

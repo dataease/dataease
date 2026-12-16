@@ -249,8 +249,10 @@ test.beforeEach(async ({ page }) => {
       const items = state.orgs.filter((o) => o.name.includes(term))
       result = { items, total: items.length, available: true }
     } else if (path === '/ai/audit') {
-      const matches = (state.auditRows ?? [state.auditSummary]).filter(row =>
-        row.actorName.includes(params.actorName ?? '')
+      const matches = (state.auditRows ?? [state.auditSummary]).filter(
+        row =>
+          row.actorName.includes(params.actorName ?? '') &&
+          (!params.modelId || row.modelId === params.modelId)
       )
       const pageNumber = Number(params.page)
       const pageSize = Number(params.pageSize)
@@ -263,7 +265,9 @@ test.beforeEach(async ({ page }) => {
         options: {
           organizations: [],
           features: [state.auditSummary.feature],
-          models: [{ id: auditSummary.modelId, label: auditSummary.modelIdentifier }],
+          models: state.auditModels ?? [
+            { id: auditSummary.modelId, label: auditSummary.modelIdentifier }
+          ],
           statuses: [auditSummary.status]
         }
       }
@@ -471,6 +475,38 @@ test('AI 目录兼容旧入口并支持调用记录筛选', async ({ page }) => 
   expect(errors).toEqual([])
 })
 
+test('调用记录按模型名称和标识搜索，按模型 ID 筛选并展示每步模型', async ({ page }) => {
+  state.auditSummary = { ...auditSummary, modelName: '通用模型' }
+  state.auditEntries = [{ ...auditEntry, modelName: '通用模型' }]
+  state.auditModels = [
+    { id: '1001', label: '通用模型 · general-chat' },
+    { id: '1002', label: '财务内网模型 · finance-chat' }
+  ]
+  await page.goto('/?view=ai-menu&access=records')
+  const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+  await expect(row).toContainText('通用模型')
+  await expect(row).toContainText('general-chat')
+  const model = page.getByRole('combobox', { name: '模型', exact: true })
+  await model.click()
+  await model.fill('财务')
+  await expect(page.getByRole('option')).toHaveText(['财务内网模型 · finance-chat'])
+  await model.fill('general')
+  await expect(page.getByRole('option')).toHaveText(['通用模型 · general-chat'])
+  await page.getByRole('option').click()
+  await page.getByRole('button', { name: '查询', exact: true }).click()
+  await expect
+    .poll(() => requests.filter(r => r.path === '/ai/audit').at(-1).params.modelId)
+    .toBe('1001')
+  await row.getByRole('button', { name: '查看详情', exact: true }).click()
+  const drawer = page.getByRole('dialog', { name: '调用详情' })
+  await expect(drawer.locator('.ai-audit-overview')).toContainText('通用模型 · general-chat')
+  await expect(drawer.locator('.ai-audit-evidence-context')).toContainText('通用模型 · general-chat')
+  await drawer.getByRole('tab', { name: '技术详情', exact: true }).click()
+  const fields = drawer.locator('.ai-audit-step-fields')
+  await expect(fields).toContainText('模型名称通用模型')
+  await expect(fields).toContainText('模型标识general-chat')
+})
+
 test('调用记录重复查询刷新当前页，修改条件或重置后回到第一页', async ({ page }) => {
   state.auditRows = Array.from({ length: 21 }, (_, index) => ({
     ...auditSummary,
@@ -519,6 +555,7 @@ test('仅有调用记录菜单时旧入口支持编号回查和查看证据，�
     .locator('.ai-records-filters')
     .getByRole('button', { name: '按编号查找', exact: true })
     .click()
+  await expect(lookupNumber).toHaveAttribute('placeholder', '输入执行编号或请求编号')
   const unknownNumber = '00000000000000000000000000000000'
   await lookupNumber.fill(unknownNumber)
   await lookupNumber.press('Enter')

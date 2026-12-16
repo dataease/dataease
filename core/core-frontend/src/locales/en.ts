@@ -545,7 +545,7 @@ export default {
   ai_audit_diagnostic: {
     submit: 'Search',
     number: 'Diagnostic ID',
-    placeholder: 'Enter an execution, request, or task ID',
+    placeholder: 'Enter an execution ID or request ID',
     attempt: 'Attempt {value}',
     lookup: 'Find by ID',
     scope_hint: 'Enter the full ID to search across all dates, regardless of list filters.',

@@ -28,6 +28,7 @@ const {
   formatDuration,
   formatTokenUsage,
   modelLabel,
+  secondaryIdentifier,
   statusLabel,
   statusType,
   stageLabel,
@@ -324,16 +325,23 @@ onBeforeUnmount(() => request?.abort())
                 </div>
               </template>
             </el-table-column>
-            <el-table-column prop="modelIdentifier" :label="tr('model')" min-width="142">
+            <el-table-column prop="modelName" :label="tr('model')" min-width="142">
               <template #default="{ row }">
                 <div class="ai-records-item">
                   <span v-if="row.status === 'REJECTED'">{{ tr('no_execution') }}</span>
-                  <span v-else :title="modelLabel(row)">
-                    {{ modelLabel(row) }}
-                  </span>
-                  <span v-if="row.status !== 'REJECTED'" class="ai-records-secondary">
-                    {{ t('ai_records.list_tokens', { value: formatTokenUsage(row.tokenUsage) }) }}
-                  </span>
+                  <template v-else>
+                    <span :title="modelLabel(row)">{{ modelLabel(row) }}</span>
+                    <span
+                      v-if="secondaryIdentifier(row)"
+                      class="ai-records-secondary"
+                      :title="row.modelIdentifier"
+                    >
+                      {{ row.modelIdentifier }}
+                    </span>
+                    <span class="ai-records-secondary">
+                      {{ t('ai_records.list_tokens', { value: formatTokenUsage(row.tokenUsage) }) }}
+                    </span>
+                  </template>
                 </div>
               </template>
             </el-table-column>

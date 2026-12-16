@@ -39,12 +39,16 @@ const taskStages = new Set([
 export function useAuditLabels() {
   const { t } = useI18n()
   const missing = '—'
-  const modelLabel = (row: AiAuditSummary) => {
-    const model = row.modelIdentifier ?? row.modelId ?? missing
-    return row.modelCount > 1
+  const modelLabel = (row: AiAuditSummary | AiAuditEntry) => {
+    const model = row.modelName || row.modelIdentifier || row.modelId || missing
+    return 'modelCount' in row && row.modelCount > 1
       ? t('ai_records.multiple_models', { model, count: row.modelCount })
       : model
   }
+  const secondaryIdentifier = (row: AiAuditSummary | AiAuditEntry) =>
+    row.modelName && row.modelName !== row.modelIdentifier ? row.modelIdentifier : null
+  const modelDescription = (row: AiAuditSummary | AiAuditEntry) =>
+    [modelLabel(row), secondaryIdentifier(row)].filter(Boolean).join(' · ')
   const formatTime = (value: number | null) =>
     value == null ? missing : dayjs(value).format('YYYY-MM-DD HH:mm:ss')
   const formatDuration = ({ durationMillis: elapsed }: Pick<AiAuditSummary, 'durationMillis'>) => {
@@ -182,6 +186,8 @@ export function useAuditLabels() {
   return {
     formatTime,
     modelLabel,
+    secondaryIdentifier,
+    modelDescription,
     formatDuration,
     formatTokenUsage,
     statusType,
