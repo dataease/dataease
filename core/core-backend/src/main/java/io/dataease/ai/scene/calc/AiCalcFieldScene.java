@@ -146,27 +146,24 @@ public class AiCalcFieldScene implements AiConversationScene {
                 return AiTool.execute(DIALECT_TOOLS, scope.dialect(), name, args, active, deadline);
             var draft = CalcFieldCanvas.copy(scope.dataset());
             var fields = new CalcFieldInputs(draft, scope.target(), scope.grant(), scope.columns(), null);
-            String expression = current ? scope.currentExpression() : args.get("expression");
+            String display = current ? scope.currentExpression() : args.get("expression");
             String fieldName = args.get("name");
             String group = args.get("groupType");
             String type = args.get("deType");
             if (!current && (fieldName == null || fieldName.isBlank() || fieldName.length() > 128 || !("q".equals(group) || "d".equals(group))
                     || type == null || !type.matches("[012357]"))) return invalid();
-            CalcFieldInputs.Candidate candidate;
             try {
-                candidate = fields.candidate(expression, current ? 0 : Integer.parseInt(type), current || scope.preserveType());
+                fields.bindCandidate(display, current ? 0 : Integer.parseInt(type), current || scope.preserveType());
             } catch (CalcFieldInputs.Ambiguous ambiguity) {
                 return AiToolProtocol.result(Map.of("status", "CLARIFY_FIELD", "choices", ambiguity.options));
             } catch (IllegalArgumentException invalid) { return invalid(); }
-            String display = candidate.display();
             String bound = fields.target.getOriginName();
-            boolean siblingsNeedManualValidation;
             try {
-                siblingsNeedManualValidation = fields.bindPreviewFields(draft);
+                fields.bindPreviewFields(draft);
             } catch (IllegalArgumentException invalidSibling) {
                 return verdict("PREVIEW_FAILED", "dataset_preview_failed", display);
             }
-            if (scope.requiresManualValidation() || candidate.needsManualValidation() || siblingsNeedManualValidation) {
+            if (scope.requiresManualValidation()) {
                 return boundVerdict(MANUAL_VALIDATION_REQUIRED, display, bound);
             }
             // Keep the diagnostic baseline independent of aliases/SQL expansion mutated by a failed preview.

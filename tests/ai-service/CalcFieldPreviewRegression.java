@@ -10,6 +10,8 @@ import io.dataease.datasource.provider.CalciteProvider;
 import io.dataease.datasource.provider.EsProvider;
 import io.dataease.engine.calc.CalcFieldValidator;
 import io.dataease.engine.sql.SQLProvider;
+import io.dataease.engine.trans.CustomWhere2Str;
+import io.dataease.engine.trans.ExtWhere2Str;
 import io.dataease.engine.trans.Field2SQLObj;
 import io.dataease.engine.trans.Table2SQLObj;
 import io.dataease.engine.trans.Order2SQLObj;
@@ -26,6 +28,9 @@ import io.dataease.extensions.datasource.dto.DatasourceRequest;
 import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
 import io.dataease.extensions.datasource.utils.SpringContextUtil;
 import io.dataease.extensions.view.dto.ChartExtRequest;
+import io.dataease.extensions.view.dto.ChartExtFilterDTO;
+import io.dataease.extensions.view.filter.FilterTreeItem;
+import io.dataease.extensions.view.filter.FilterTreeObj;
 import org.apache.calcite.adapter.jdbc.JdbcSchema;
 import org.apache.calcite.jdbc.CalciteConnection;
 import org.apache.commons.dbcp2.BasicDataSource;
@@ -41,7 +46,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.function.Function;
+
+import static io.dataease.engine.calc.CalcFieldValidator.bind;
 
 /** Exercise the built-in provider and Calcite against the same synthetic dates.
  * --mysql uses the read-only fixture_orders.orders fixture on FIXTURE_MYSQL_PORT (user previewer, MYSQL_PASSWORD).
@@ -56,32 +62,23 @@ public final class CalcFieldPreviewRegression {
                 "vendorMonth([Order date])", "TO_CHAR([Order date])",
                 "TO_CHAR([Order date], 'YYYY', 'NLS_DATE_LANGUAGE=American')", "MONTH([Order date], 1)",
                 "FROM_UNIXTIME([Order date])", "PG_COLUMN_SIZE([Order date])", "CAST([Order date] AS BIGINT)",
-                "formatDateTime(toStartOfMonth([Order date]), '%Y-%m')")) {
+                "formatDateTime(toStartOfMonth([Order date]), '%Y-%m')",
+                "sum(cast([Order date] as DECIMAL(8,2)))",
+                "case when [Order date] is null or [Order date] in (1,2) then 0 " +
+                        "when [Order date] between 3 and 5 then 1 else 2 end",
+                "CURRENT_USER_FN()", "FROM_UNIXTIME()", "abs()", "ROUND()", "IFNULL(1, TRIM())",
+                "LEFT([Order date])", "RIGHT([Order date], 3, 4)")) {
             String bound = bind(formula, name -> "Order date".equals(name) ? "102" : null);
             if (!bound.equals(formula.replace("[Order date]", "[102]"))) throw new AssertionError(bound);
             CalcFieldValidator.validate(bound, Set.of("102"), Set.of());
-        }
-        String aggregate = bind("sum(cast([Price] as DECIMAL(8,2)))", name -> "101");
-        if (!"SUM(CAST([101] AS DECIMAL(8, 2)))".equals(aggregate)) throw new AssertionError(aggregate);
-        for (String formula : List.of("CURRENT_USER_FN()", "FROM_UNIXTIME()")) {
-            var result = CalcFieldValidator.bindAssistant(formula, name -> null);
-            if (!result.needsManualValidation() || !formula.equals(result.sql())) throw new AssertionError(result);
-            CalcFieldValidator.validate(result.sql(), Set.of(), Set.of());
-        }
-        for (String formula : List.of("abs()", "ROUND()", "IFNULL(1, TRIM())")) {
-            assertRejectedFormula(formula);
-            try {
-                CalcFieldValidator.validate(formula, Set.of(), Set.of());
-                throw new AssertionError("Editor accepted a call with missing arguments: " + formula);
-            } catch (DEException expected) {
-                // Ordinary save and query validation must still reject the same missing arguments.
-            }
         }
         for (String formula : List.of("TO_CHAR([Order date], )", "TO_CHAR([Order date], 'YYYY', [Hidden])", "MONTH([Order date], )",
                 "CAST([Order date] AS DECIMAL(10,))", "CAST([Order date] AS DECIMAL([Order date], 2))",
                 "CAST([Order date] AS vendorType(ABS(1)))", "CAST([Order date] AS SlEeP(1))",
                 "EXTRACT(YEAR FROM [Hidden])", "EXTRACT(DAY, [Order date])", "EXTRACT(SELECT FROM [Order date])",
-                "IFNULL([Order date], PG_SLEEP(1))", "(SELECT(1))")) {
+                "IFNULL([Order date], PG_SLEEP(1))", "(SELECT(1))", "nextval('sample_sequence')",
+                "CASE WHEN [Order date] IN (SELECT 1) THEN 1 END",
+                "CASE WHEN [Hidden] LIKE 'VIP%' THEN 1 END")) {
             assertRejectedFormula(formula);
         }
         for (String function : List.of("dbLink", "dblink_exec", "lo_get", "lowrite", "nextval", "setVal", "set_config",
@@ -89,8 +86,6 @@ public final class CalcFieldPreviewRegression {
                 "pg_sleep_until", "pg_file_write", "pg_notify", "crosstab", "ts_stat")) {
             assertRejectedFormula(function + "([Order date])");
         }
-        // Check only binding here. The editor's existing policy is independent of assistant-only restrictions.
-        CalcFieldValidator.validate("nextval('sample_sequence')", Set.of(), Set.of());
         verifyEsPreviewProjection();
         boolean mysql = List.of(args).contains("--mysql");
         var data = new DatasetDataManage();
@@ -182,11 +177,8 @@ public final class CalcFieldPreviewRegression {
 
             String scalar = mysql ? "BIT_COUNT" : "bitCount";
             candidate.setOriginName(bind(scalar + "([Price])", name -> "101"));
-            assertVerdict(data, draft, 202, "DETAIL_PASS");
             draft.setPreviewFieldId(202L);
-            if (!"AGGREGATE_PLACEHOLDER".equals(data.previewDataWithLimit(draft, 0, 1, false, false).get("validation")))
-                throw new AssertionError("Assistant matching must not change the existing manual preview");
-            draft.setPreviewFieldId(null);
+            verifyPreviewRows(data, draft, candidate, "DETAIL_PASS", List.of("3"));
             candidate.setOriginName(bind(scalar + "([Price], 2)", name -> "101"));
             try {
                 data.previewCalcField(draft, 202, System.currentTimeMillis() + 10000);
@@ -195,8 +187,9 @@ public final class CalcFieldPreviewRegression {
                 driverCause(expected);
             }
             candidate.setOriginName("CoUnT(" + scalar + "([101]))");
-            assertVerdict(data, draft, 202, "AGGREGATE_PLACEHOLDER");
-            System.out.println("PASS assistant preview executes " + scalar + ", rejects wrong arity and preserves COUNT");
+            verifyPreviewRows(data, draft, candidate, "AGGREGATE_PLACEHOLDER", List.of("-"));
+            draft.setPreviewFieldId(null);
+            System.out.println("PASS manual and assistant previews execute " + scalar + " and preserve COUNT");
 
             candidate.setOriginName("[102]");
             candidate.setDeType(0);
@@ -254,7 +247,8 @@ public final class CalcFieldPreviewRegression {
             }
             if (!mysql && (protectedQueries.guard == null || protectedQueries.rollbacks != protectedQueries.borrows))
                 throw new AssertionError("The formula and its sibling must execute in a protected transaction");
-            verifyMonths(data, schema);
+            verifyAmountPreviews(data, schema);
+            verifyMonths(data, schema, mysql);
             verifyEpochTimestamps(data, schema);
             verifyPhoneMask(data, schema);
             verifyTextPreviews(data, schema);
@@ -265,6 +259,41 @@ public final class CalcFieldPreviewRegression {
             System.out.println("PASS JDBC and Calcite distinguish NULL, empty text, zero rows and query errors in both preview paths");
             System.out.println("PASS JDBC preview distinguishes direct/indirect aggregates, ordinary dash and failed query");
         }
+    }
+
+    private static void verifyAmountPreviews(DatasetDataManage data, DatasourceSchemaDTO schema) throws Exception {
+        var cents = field(101, 0, "cents");
+        cents.setDataeaseName("cents");
+        var tier = field(102, 0, "tier");
+        tier.setDataeaseName("tier");
+        tier.setDeType(0);
+        tier.setDeExtractType(0);
+        ReflectionTestUtils.setField(data, "datasetSQLManage", new DatasetSQLManage() {
+            @Override public Map<String, Object> getUnionSQLForEdit(DatasetGroupInfoDTO dto, ChartExtRequest request) {
+                return Map.of("sql", "SELECT 12341 AS cents, 'VIP1' AS tier UNION ALL SELECT 500, 'BASE' " +
+                                "UNION ALL SELECT -50, 'BASE' UNION ALL SELECT NULL, 'BASE'",
+                        "field", List.of(cents, tier), "dsMap", Map.of(11L, schema), "isFullJoin", false);
+            }
+        });
+        String formula = "round(cast(GREATEST(COALESCE([金额], 0), 0) as DECIMAL(12,2)) / 100 " +
+                "* case when [等级] like 'VIP%' then 0.9 else 1.0 end, 2)";
+        var target = field(202, 2, bind(formula, Map.of("金额", "101", "等级", "102")::get));
+        target.setDeType(3);
+        var draft = new DatasetGroupInfoDTO();
+        draft.setPreviewFieldId(target.getId());
+        draft.setAllFields(List.of(cents, tier, target));
+        for (boolean cross : List.of(false, true)) {
+            draft.setIsCross(cross);
+            assertVerdict(data, draft, target.getId(), "DETAIL_PASS");
+            var manual = data.previewDataWithLimit(draft, 0, 4, false, false);
+            if (!"DETAIL_PASS".equals(manual.get("validation"))) throw new AssertionError("Manual amount validation failed");
+            var rows = (List<?>) ((Map<?, ?>) manual.get("data")).get("data");
+            var values = rows.stream().map(row -> ((Map<?, ?>) row).get(target.getDataeaseName()))
+                    .map(value -> new java.math.BigDecimal(value.toString()).stripTrailingZeros()).sorted()
+                    .map(java.math.BigDecimal::toPlainString).toList();
+            if (!values.equals(List.of("0", "0", "5", "111.07"))) throw new AssertionError("Preview amounts: " + values);
+        }
+        System.out.println("PASS JDBC and Calcite amount previews apply discounts, rounding, NULL handling and a zero floor");
     }
 
     private static void verifyTemporalFormatting(DatasetDataManage data, DatasourceSchemaDTO schema, boolean mysql) throws Exception {
@@ -332,20 +361,29 @@ public final class CalcFieldPreviewRegression {
             target.setOriginName(bind("'Customer''s order reference for quarterly reporting'", name -> null));
             verifyPreviewRows(data, draft, target, "DETAIL_PASS", List.of("Customer's order reference for quarterly reporting"));
             for (String invalid : List.of("'['", "']'", "'\\'", "'$'", "'('", "')'", "'\n'",
-                    "'DE_CALC_FIELD_PLACEHOLDER_101'", "'-DENS-'", "'unfinished",
-                    "LEFT([标签])", "RIGHT([标签], 3, 4)")) {
+                    "'DE_CALC_FIELD_PLACEHOLDER_101'", "'-DENS-'", "'unfinished")) {
                 assertRejectedFormula(invalid);
             }
+            target.setOriginName(bind("CASE WHEN CURRENT_DATE() IS NULL THEN 'no' " +
+                    "WHEN [标签] IN ('ABCD', 'XYZ') AND LENGTH([标签]) BETWEEN 3 AND 5 THEN 'ok' END",
+                    name -> "标签".equals(name) ? "101" : null));
+            verifyPreviewRows(data, draft, target, "DETAIL_PASS", List.of("ok"));
             emptyDataset.set(true);
             verifyPreviewRows(data, draft, target, "NO_PREVIEW_ROWS", List.of());
-            target.setOriginName("UNKNOWN_FUNCTION([101])");
-            for (boolean assistant : List.of(true, false)) {
+            for (String call : List.of("UNKNOWN_FUNCTION([标签])", "abs()", "LEFT([标签])", "RIGHT([标签], 3, 4)")) {
+                target.setOriginName(bind(call, name -> "标签".equals(name) ? "101" : null));
+                CalcFieldValidator.validate(target.getOriginName(), Set.of("101"), Set.of());
                 try {
-                    if (assistant) data.previewCalcField(draft, target.getId(), System.currentTimeMillis() + 10000);
-                    else data.previewDataWithLimit(draft, 0, 1, false, false);
-                    throw new AssertionError("Preview accepted an invalid function on an empty dataset");
-                } catch (DEException | DatasetDataManage.PreviewQueryFailure expected) {
-                    if (assistant) driverCause(expected);
+                    data.previewCalcField(draft, target.getId(), System.currentTimeMillis() + 10000);
+                    throw new AssertionError("Assistant preview accepted " + call + " on an empty dataset");
+                } catch (DatasetDataManage.PreviewQueryFailure expected) {
+                    driverCause(expected);
+                }
+                try {
+                    data.previewDataWithLimit(draft, 0, 1, false, false);
+                    throw new AssertionError("Manual preview accepted " + call + " on an empty dataset");
+                } catch (DEException expected) {
+                    // The manual provider exposes a query error without retaining the driver exception.
                 }
             }
         }
@@ -362,7 +400,7 @@ public final class CalcFieldPreviewRegression {
         for (int i = 0; i < rows.size(); i++) {
             var row = (Map<?, ?>) rows.get(i);
             if (!row.containsKey(alias) || !Objects.equals(values.get(i), row.get(alias)))
-                throw new AssertionError("Manual preview changed the calculated field value");
+                throw new AssertionError("Expected " + values.get(i) + " in " + alias + ", got " + row);
         }
     }
 
@@ -434,21 +472,19 @@ public final class CalcFieldPreviewRegression {
         assertRejectedFormula("FROM_UNIXTIME([秒], SlEeP(1))");
     }
 
-    private static String bind(String formula, Function<String, String> references) {
-        var result = CalcFieldValidator.bindAssistant(formula, references);
-        if (result.needsManualValidation()) throw new AssertionError("Expected automatic preview: " + formula);
-        return result.sql();
-    }
-
     private static void assertRejectedFormula(String formula) {
         try {
-            bind(formula, name -> switch (name) {
-                case "Order date", "标签", "秒" -> "101";
-                default -> null;
-            });
+            bind(formula, Map.of("Order date", "101", "秒", "101")::get);
             throw new AssertionError("Invalid formula passed binding: " + formula);
         } catch (IllegalArgumentException expected) {
             if (!"invalid_formula".equals(expected.getMessage())) throw expected;
+        }
+        try {
+            String manual = formula.replace("[Order date]", "[101]").replace("[秒]", "[101]").replace("[Hidden]", "[999]");
+            CalcFieldValidator.validate(manual, Set.of("101"), Set.of());
+            throw new AssertionError("Invalid formula passed editor validation: " + manual);
+        } catch (DEException expected) {
+            // Reject both entries before any call reaches the data source.
         }
     }
 
@@ -458,7 +494,7 @@ public final class CalcFieldPreviewRegression {
         throw failure;
     }
 
-    private static void verifyMonths(DatasetDataManage data, DatasourceSchemaDTO schema) throws Exception {
+    private static void verifyMonths(DatasetDataManage data, DatasourceSchemaDTO schema, boolean mysql) throws Exception {
         var date = field(101, 0, "order_day");
         date.setDeType(1);
         date.setDeExtractType(1);
@@ -482,6 +518,17 @@ public final class CalcFieldPreviewRegression {
             var values = rows.stream().map(row -> ((Map<?, ?>) row).get(month.getDataeaseName()))
                     .map(value -> new java.math.BigDecimal(value.toString()).intValueExact()).sorted().toList();
             if (!values.equals(List.of(2, 11))) throw new AssertionError("preview month values: " + values);
+            if (cross && !mysql) {
+                month.setOriginName(bind("FLOOR([Order date] TO MONTH)", label -> "101"));
+                month.setDeType(1);
+                month.setDeExtractType(1);
+                // Calcite can push the original expression to H2, whose dialect lacks TO MONTH.
+                try {
+                    assertVerdict(data, draft, 202, "DETAIL_PASS");
+                } catch (DatasetDataManage.PreviewQueryFailure failure) {
+                    if (!driverCause(failure).getMessage().contains("TO MONTH")) throw failure;
+                }
+            }
         }
     }
 
@@ -545,6 +592,37 @@ public final class CalcFieldPreviewRegression {
         WhereTree2Str.transFilterTrees(restricted, List.of(permission), fields, false, sources, null, null, null);
         if (!restricted.getWhereTrees().contains("DECIMAL(31,8)") || !restricted.getWhereTrees().contains("9007199254740993")) {
             throw new AssertionError("ES row permission changed or omitted the exact comparison: " + restricted.getWhereTrees());
+        }
+        var predicate = field(105, 2, "[101] > 0 OR [101] IS NULL");
+        predicate.setDeType(0);
+        predicate.setDeExtractType(0);
+        item.setField(predicate);
+        item.setValue("true");
+        var customItem = new FilterTreeItem();
+        customItem.setType("item");
+        customItem.setField(predicate);
+        customItem.setFilterType("logic");
+        customItem.setTerm("eq");
+        customItem.setValue("true");
+        var custom = new FilterTreeObj();
+        custom.setLogic("and");
+        custom.setItems(List.of(customItem));
+        var external = new ChartExtFilterDTO();
+        external.setDatasetTableField(predicate);
+        external.setOperator("eq");
+        external.setValue(List.of("true"));
+        var inputs = List.of(amount, predicate);
+        for (boolean cross : List.of(false, true)) {
+            var meta = new SQLMeta();
+            Table2SQLObj.table2sqlobj(meta, null, "(SELECT amount FROM orders)", cross);
+            WhereTree2Str.transFilterTrees(meta, List.of(permission), inputs, cross, sources, null, null, null);
+            CustomWhere2Str.customWhere2sqlObj(meta, custom, inputs, cross, sources, null, null, null);
+            ExtWhere2Str.extWhere2sqlOjb(meta, List.of(external), inputs, cross, sources, null, null, null);
+            String grouped = cross ? " IS NULL) = " : "(DE_CALC_FIELD_PLACEHOLDER_105) = ";
+            for (String clause : List.of(meta.getWhereTrees(), meta.getCustomWheres(), meta.getExtWheres())) {
+                if (!clause.replaceAll("\\s+", " ").contains(grouped))
+                    throw new AssertionError("Ungrouped calculated field in filter: " + clause);
+            }
         }
     }
 

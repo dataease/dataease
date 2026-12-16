@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.ai.tool.sql.AiSqlStaticValidator;
 import io.dataease.datasource.provider.EngineProvider;
-import io.dataease.engine.calc.CalcFieldValidator;
+import io.dataease.engine.utils.SqlExpressionGuard;
 import io.dataease.extensions.datasource.utils.SqlUtil;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import java.nio.charset.StandardCharsets;
@@ -15,8 +15,6 @@ import io.dataease.api.dataset.union.*;
 import io.dataease.extensions.datasource.dto.*;
 import java.util.*;
 import java.util.function.Predicate;
-import net.sf.jsqlparser.parser.CCJSqlParserConstants;
-import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import net.sf.jsqlparser.parser.TokenMgrException;
 import org.springframework.util.function.SingletonSupplier;
 
@@ -195,15 +193,8 @@ final class CalcFieldCanvas {
 
     // Unchanged saved SQL runs verbatim. Inspect call names without restricting it to the projection parser's dialects.
     private void checkSavedCalls(String query) {
-        if (query.indexOf('(') < 0) return;
-        var parser = CCJSqlParserUtil.newParser(query);
         try {
-            for (var token = parser.getNextToken(); token.kind != CCJSqlParserConstants.EOF; token = parser.getNextToken()) {
-                if (!"(".equals(parser.getToken(1).image)) continue;
-                String name = token.kind == CCJSqlParserConstants.S_QUOTED_IDENTIFIER
-                        ? token.image.substring(1, token.image.length() - 1) : token.image;
-                if (CalcFieldValidator.isDangerousFunction(name)) throw AiErrors.error("calc_sql_manual");
-            }
+            if (SqlExpressionGuard.hasDangerousCall(query)) throw AiErrors.error("calc_sql_manual");
         } catch (TokenMgrException unsupported) {
             requiresManualValidation = true;
         }

@@ -303,9 +303,19 @@ sequenceDiagram
 
 助手只使用当前可见且允许引用的字段。表说明和字段说明分别优先采用数据集草稿中的内容，AI 生成和人工保存的说明都可以使用。只有对应说明整体为空且能核实物理表来源时，才回退到该数据源的登记说明。例如，草稿里已有字段取值含义但缺少表说明时，沿用草稿中的字段定义，只从数据源补充表说明。自定义 SQL 输出和计算字段使用数据集自身定义。读取过程不会写回说明。
 
-助手把候选公式中的字段和本字段参数绑定到实际 ID。可自动执行的候选在草稿副本上复用手动校验的查询构造和权限检查。公式、同一画布的其他字段和常量复检都经过与 SQL 助手相同的单行查询保护。跨源画布按数据源分别使用可用的只读事务，所有连接在查询结束后归还。连接或事务初始化失败时，使用当前连接所属引擎的错误码，不从画布中的其他数据源推断。已注册插件缺少方言资料时，也走这套预览。普通标量函数保留原名和大小写。编辑器对 `ABS`、`ROUND` 等函数的必填参数要求仍然有效。候选和同一份预览里的其他公式都需要通过结构、字段引用和危险调用检查。已保存且未改动的 SQL 节点在自动预览前也检查危险调用，包括 H2 会话管理操作。草稿可绑定但需要手动校验时（例如含零参数函数或依赖只能手动校验的 SQL 节点），工具返回 `MANUAL_VALIDATION_REQUIRED`，作者可将公式回填至草稿并点击“校验”。明细查询成功时建议可以应用，包括字段值为 `NULL`、空文本或查询返回零行。零行时界面会提示没有样本可核对。助手单行预览按完整函数名判断聚合。`BIT_COUNT` 和 `bitCount` 等普通函数会实际执行，`COUNT` 等聚合公式使用占位值，实际结果需在图表的分组粒度下验证。手动校验、普通预览和图表保留原有聚合识别规则。模型收到校验状态和原因，预览行留在业务服务中。字段和参数引用、支持的公式语法及文本常量限制见[计算字段场景指令](../../core/core-backend/src/main/resources/ai/prompts/editor-calc-field.md)和[公式解析器](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/CalcFieldExpression.java)。
+### 两个助手和手写公式的校验边界
 
-助手与普通编辑器共用公式解析器。`EXTRACT(MICROSECOND FROM [时间])` 中的单位、`CAST([金额] AS DECIMAL(12, 2))` 中的类型可以使用单个标识符。类型可带一到两个数字修饰，每个最多四位。解析器核对结构和危险调用，日期单位、类型和精度是否有效由当前引擎判断。
+数据集 SQL 助手与计算字段助手共用[危险调用检查](../../core/core-backend/src/main/java/io/dataease/engine/utils/SqlExpressionGuard.java)和受控的单行查询入口。DataEase 先确认授权范围、输入结构和只读要求。能安全提交的查询由当前引擎判断函数、参数数量、类型转换和方言语法。不能确认执行边界时停止自动执行。具体入口各自处理 DE 的引用和参数。
+
+- 自定义 SQL 是完整查询，按上节规则核对目标表、命名空间、SQL 参数和只读性。函数与类型检查不依赖方言资料是否齐全。
+- 计算字段是查询中的一个表达式。助手按当前可见的 `fields[].reference` 绑定字段与本字段参数，手写公式按编辑器传入的 ID 核对引用。两者以及图表校验和查询构造共用[计算字段校验器](../../core/core-backend/src/main/java/io/dataease/engine/calc/CalcFieldValidator.java)。服务端对解析副本检查单个表达式的边界，拒绝未绑定的列、未知引用、子查询、注释、语句拼接和危险调用。除绑定引用外，保留原表达式的大小写、空白和字面量。文本常量还需遵守[编辑器占位符约束](../../core/core-backend/src/main/resources/ai/prompts/editor-calc-field.md)。
+- 例如 `CASE WHEN [状态] LIKE '%取消%' THEN 0 ELSE CAST([单价] AS DECIMAL(18,4)) END` 中的条件、类型和精度随表达式提交。普通零参数函数也可进入预览。结构解析无法确认边界时，即使某个数据库可能接受该写法，也不直接拼入查询。
+
+计算字段用作行权限条件、图表自定义筛选或外部筛选时，查询构造会将整条公式用括号括起，再和筛选值比较。公式中的 `AND`、`OR` 只影响字段本身的值。直连和跨源查询都遵循这条规则。
+
+计算字段助手在草稿副本中检查同一画布的其他字段、已保存的 SQL 节点和引用链，复用编辑器的查询构造。助手最多预览一行，手动校验和数据集保存沿用原来的预览行数和权限流程。候选与常量复检共用单行查询保护。跨源画布按数据源分别使用可用的只读事务，查询结束后归还连接。初始化失败时按当前连接所属引擎分类。
+
+查询成功时，明细值为 `NULL`、空文本或零行均可应用，零行时提示没有样本。助手与手动预览均按完整函数名识别聚合。`BIT_COUNT` 和 `bitCount` 会实际执行，`COUNT` 等聚合公式显示占位，实际结果需在图表的分组粒度下核对。模型仅收到校验状态和原因。依赖需手动校验的 SQL 节点，或无法建立受控预览时，已安全绑定的公式可按原有条件返回 `MANUAL_VALIDATION_REQUIRED`。
 
 点击“应用”会回填抽屉中的公式草稿。新字段还可采用建议的名称、维度或度量分组及数据类型，作者手动设置过的属性优先。编辑已有字段时保留其属性。点击“确认”将字段更新到数据集草稿，保存数据集后生效。预览错误疑似由公式导致时，助手会在同一画布上用常量 `1` 复检。只有常量复检实际执行成功后，助手才会把失败归因于候选公式。认证失败、读取被拒、连接失败或预览超时时，抽屉会提示对应原因，失败候选不可应用。例如，ES 返回 401 时提示检查账号凭据，返回 403 时提示检查读取权限。仅要求复核时，助手校验发问时编辑器里的公式并报告结果。追问历史校验时，助手读取当时的记录。[计算字段编辑器](../../core/core-frontend/src/views/visualized/data/dataset/form/CalcFieldEdit.vue) · [场景与预览校验](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/AiCalcFieldScene.java)
 
@@ -491,6 +501,8 @@ The core-only typed conversation capability is opt-in; no Spring AI automatic to
 Existing metadata operations may open a datasource connection and perform their existing zero-row metadata statements; model candidate SQL, preview/sample paths and direct Providers are never called. Current metadata is capped at 256 tables/fields, names 256 characters, comments 512 and field types 128; oversized structures fail explicitly rather than silently truncate.
 
 ## SQL 静态校验
+
+本节仅描述通用 `sql` 场景。数据集编辑器的 SQL 助手和计算字段助手采用[受控查询预览](#两个助手和手写公式的校验边界)。
 
 `validate_sql` and `propose_sql` take exactly `{ "sql": "whole candidate SQL" }`. It parses the whole input using existing JSqlParser 4.9 and reads current authorized metadata for the exact referenced table through the same `getTables` / `getTableField` path. It never calls candidate SQL execution, preview, EXPLAIN or Provider paths. Results contain `status`, safe `code` / `message`, and an explicit `scope`; invalid/unsupported candidates are normal tool results returned to the model for correction. The tool summary shows the program verdict independently of tool execution success and model prose. PASS only means supported syntax, statement type and authorized references were checked; database execution, type coercion, SQL mode, case-folding and data values are not validated.
 

@@ -3,13 +3,12 @@ package io.dataease.ai.scene.sql;
 import io.dataease.ai.support.AiPromptResources;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.datasource.provider.SqlPreviewRequest;
-import io.dataease.engine.calc.CalcFieldValidator;
+import io.dataease.engine.utils.SqlExpressionGuard;
 import io.dataease.extensions.datasource.utils.SqlUtil;
 import net.sf.jsqlparser.JSQLParserException;
-import net.sf.jsqlparser.expression.Function;
-import net.sf.jsqlparser.expression.NextValExpression;
 import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import net.sf.jsqlparser.parser.SimpleNode;
+import net.sf.jsqlparser.parser.TokenMgrException;
 import net.sf.jsqlparser.schema.Column;
 import net.sf.jsqlparser.schema.Table;
 import net.sf.jsqlparser.statement.select.*;
@@ -26,8 +25,6 @@ final class DatasetSqlProposal {
     private static final Pattern VALUE_PARAMETER = Pattern.compile(
             "\\$\\{[^{}\\r\\n]+}|\\$\\[[^\\[\\]\\r\\n]+]|\\$f2cde\\[[^\\[\\]\\r\\n]+]");
     static final Pattern OPTIONAL_PREDICATE = Pattern.compile("\\$DE_PARAM\\{([^{}\\r\\n]+)}");
-    private static final Pattern CALCITE_TIME_UNIT = Pattern.compile(
-            "(?i)\\s+TO\\s+[A-Z_]+\\s*(?=\\))");
 
     private final DatasetSqlIdentifiers identifiers;
     private final AiDatasourceTools.Scope scope;
@@ -114,12 +111,12 @@ final class DatasetSqlProposal {
         String parserInput = parameters(names.parserInput(sql));
         if (!SqlUtil.isSingleReadQuery(parserInput)) throw reject("read_query");
         try {
-            // Normalize Calcite FLOOR(... TO unit) for the scope parser only. Preview the original SQL.
-            if ("calcite".equals(names.engine())) parserInput = CALCITE_TIME_UNIT.matcher(parserInput).replaceAll("");
+            if ("calcite".equals(names.engine())) parserInput = SqlExpressionGuard.forScopeParser(parserInput);
             long timeout = Math.max(1, Math.min(500, deadline - System.currentTimeMillis()));
+            if (SqlExpressionGuard.hasDangerousCall(parserInput)) throw reject("read_query");
             var statement = CCJSqlParserUtil.parse(parserInput, parser -> parser.withTimeOut(timeout).withAllowComplexParsing(true));
             if (statement instanceof Select select) return select;
-        } catch (JSQLParserException unavailable) {
+        } catch (JSQLParserException | TokenMgrException unavailable) {
             throw reject("parse");
         }
         throw reject("parse");
@@ -134,7 +131,7 @@ final class DatasetSqlProposal {
     private void inspect(SimpleNode node, Set<String> ctes, Map<String, String> sources) {
         active.run();
         if (node == null || ++visited > 3000) throw reject("unsupported_shape");
-        if (node.jjtGetValue() instanceof NextValExpression) throw reject("read_query");
+        if (SqlExpressionGuard.unsafeNode(node)) throw reject("read_query");
         switch (node.getId()) {
             case JJTSELECT -> {
                 var select = (Select) node.jjtGetValue();
@@ -165,11 +162,6 @@ final class DatasetSqlProposal {
                         for (var table : sources.values()) if (!table.isEmpty()) references.get(table).add("*");
                     }
                 }
-            }
-            case JJTFUNCTION -> {
-                var call = (Function) node.jjtGetValue();
-                if (call.getMultipartName().size() != 1 || call.getName() == null || call.getName().startsWith("\"")
-                        || CalcFieldValidator.isDangerousFunction(call.getName())) throw reject("read_query");
             }
             case JJTCOLUMN -> recordField((Column) node.jjtGetValue(), sources);
         }
