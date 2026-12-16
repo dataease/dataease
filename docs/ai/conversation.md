@@ -285,7 +285,11 @@ sequenceDiagram
 
 助手在查询外层限制一行，不改写作者的 SQL 草稿，不保存结果，也不写手动运行记录。手动「运行」仍按原入口预览最多 100 行。支持显式只读事务的内置连接还会开启只读事务并在结束时回滚。如果只读事务启动失败，助手不会改用普通连接重试。ES 使用标准 SQL 端点，当前仅能自动预览无需绑定参数的直连查询。其他直连 JDBC 查询在驱动支持时设置只读提示并在结束后恢复。提示可能被驱动忽略。其他跨源连接和插件默认复用各自的查询实现。单行限制约束返回行数，聚合、排序等仍可能扫描大量数据。
 
-`PREVIEW_PASS` 表示本次预览取到一行，`NO_PREVIEW_ROWS` 表示执行成功但没有数据行。两者都只反映本次预览。[预览异常分类](../../core/core-backend/src/main/java/io/dataease/ai/support/AiPreviewFailure.java) 检查业务错误码、驱动异常类型、SQLState 和实际执行引擎的错误码，同时读取 JDBC 次级异常。认证或权限拒绝时停止交付。直连分页模板转换或只读事务初始化失败时，助手优先识别拒绝、超时和连接异常，不要求模型修改尚未执行的候选语句。确定的语法、函数、类型或引用错误按类别反馈给模型纠正。原始异常、参数值和查询结果行不会传给模型或写入建议卡。参数缺失、连接异常、超时或无法保证受控预览时，草稿标为 `MANUAL_VALIDATION_REQUIRED`。已知的参数缺失、超时、连接失败等原因由 `sqlValidationReason` 传递，界面据此提示下一步，旧记录保留 `NOT_RUN`。[预览与错误分类](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlValidation.java)
+`PREVIEW_PASS` 表示本次预览取到一行，`NO_PREVIEW_ROWS` 表示执行成功但没有数据行。两者都只反映本次预览。[预览异常分类](../../core/core-backend/src/main/java/io/dataease/ai/support/AiPreviewFailure.java) 检查业务错误码、驱动异常类型、SQLState 和实际执行引擎的错误码，同时读取 JDBC 次级异常。认证或权限拒绝时停止交付。直连分页模板转换或只读事务初始化失败时，助手优先识别拒绝、超时和连接异常，不要求模型修改尚未执行的候选语句。确定的语法、函数、类型或引用错误按类别反馈给模型纠正。原始异常、参数值和查询结果行不会传给模型或写入建议卡。
+
+表引用已核实后，若参数缺失、连接异常、超时或无法保证受控预览，草稿标为 `MANUAL_VALIDATION_REQUIRED`。已知的参数缺失、超时、连接失败等原因由 `sqlValidationReason` 传递，界面据此提示下一步，旧记录保留 `NOT_RUN`。
+
+若单源 SQL 省略了已配置的限定名，且在确认目标表之前发生数据源连接失败或超时，工具返回 `INVALID / namespace` 和 `expectedTableReference`，并在 `reason` 中保留 `CONNECTION` 或 `TIMEOUT`。这表示核对未完成，不能据此判定表名错误或越权。该建议不可应用。[预览与错误分类](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlValidation.java)
 
 通用 `sql` 场景注册了另一个同名工具，使用静态校验器的 `PASS` 作为可应用条件。[建议核对](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlProposal.java) · [依据提取](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlEvidence.java) · [通用 SQL 工具定义](../../core/core-backend/src/main/java/io/dataease/ai/tool/sql/AiSqlTools.java)
 

@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
 /** Only the verdict leaves the preview boundary. Never pass rows, parameter values or driver messages to the model. */
 final class DatasetSqlValidation {
     static final Set<String> OUTCOMES = Set.of("PREVIEW_PASS", "NO_PREVIEW_ROWS", "MANUAL_VALIDATION_REQUIRED");
+    static final Set<String> NAMESPACE_FAILURES = Set.of("CONNECTION", "TIMEOUT");
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Pattern PARAMETER = Pattern.compile(SqlparserUtils.regex);
     private static final Pattern OPTIONAL_PARAMETER = Pattern.compile(DeSqlparserUtils.sqlParamsRegex);
@@ -76,7 +77,12 @@ final class DatasetSqlValidation {
             if (code != null) result = new LinkedHashMap<>(DatasetSqlProposal.rejected(code));
             if (reason != AiPreviewFailure.READ_ONLY_SETUP) result.put("reason", reason.name());
         }
-        if (scoped != null && scoped.unconfirmedTable() != null) return candidate.wrongNamespace(scoped.unconfirmedTable());
+        if (scoped != null && scoped.unconfirmedTable() != null) {
+            var rejection = candidate.wrongNamespace(scoped.unconfirmedTable());
+            if (result.get("reason") instanceof String reason && NAMESPACE_FAILURES.contains(reason))
+                rejection.put("reason", reason);
+            return rejection;
+        }
         if (OUTCOMES.contains(result.get("status"))) result.put("referencesVerified", true);
         return result;
     }

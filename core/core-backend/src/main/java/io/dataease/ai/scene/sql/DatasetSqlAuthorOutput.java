@@ -70,10 +70,16 @@ final class DatasetSqlAuthorOutput {
                 && TABLE_OUTSIDE_TASK.equals(data.path("code").asText());
     }
 
+    private static boolean namespaceCheckFailed(JsonNode data) {
+        return "namespace".equals(data.path("code").asText())
+                && DatasetSqlValidation.NAMESPACE_FAILURES.contains(data.path("reason").asText());
+    }
+
     static String invalidToolResultCode(String name, String result, String defaultCode) {
         var data = read(result);
         if (tableOutsideTask(name, data)) return TABLE_OUTSIDE_TASK;
         if (!"propose_sql".equals(name)) return defaultCode;
+        if (namespaceCheckFailed(data)) return "tool_execution_failed";
         return switch (data.path("code").asText()) {
             case "read_query" -> "sql_read_query_required";
             case "table_unchecked", "column_unchecked", "ambiguous" -> "sql_references_unverified";
@@ -103,7 +109,13 @@ final class DatasetSqlAuthorOutput {
                 String code = data.path("code").asText();
                 boolean known = REJECTION_REASONS.contains(code);
                 if (known) visible.put("code", code);
-                visible.put("message", text(locale, known ? "sql_author_rejected_" + code : "sql_author_rejected"));
+                if (namespaceCheckFailed(data)) {
+                    String reason = data.path("reason").asText();
+                    visible.put("reason", reason);
+                    visible.put("message", text(locale, "sql_author_namespace_" + reason.toLowerCase(Locale.ROOT)));
+                } else {
+                    visible.put("message", text(locale, known ? "sql_author_rejected_" + code : "sql_author_rejected"));
+                }
             }
             default -> { }
         }
