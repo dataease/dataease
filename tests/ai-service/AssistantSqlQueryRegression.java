@@ -46,6 +46,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -54,6 +55,11 @@ public final class AssistantSqlQueryRegression {
     private static final String SQL = "SELECT ID FROM ORDERS";
     private static final String FILTER = SQL + " WHERE ID = ${id}";
     private static final String MANUAL = "MANUAL_VALIDATION_REQUIRED";
+
+    private static boolean hasLimit(String sql, int rows) {
+        return sql.matches("(?is).*\\b(?:LIMIT\\s+(?:0,\\s*)?|FETCH\\s+(?:NEXT|FIRST)\\s+"
+                + "|ROWNUM\\s*(?:<=\\s*|BETWEEN\\s+1\\s+AND\\s+))" + rows + "\\b.*");
+    }
 
     private static final class Pool extends BasicDataSource {
         int borrows, rollbacks, restored;
@@ -111,7 +117,22 @@ public final class AssistantSqlQueryRegression {
             }
         });
         var url = "jdbc:h2:mem:assistant_sql;MODE=MySQL";
-        try (var context = new GenericApplicationContext(); var pool = new Pool(); var generic = new BasicDataSource();
+        try (var context = new GenericApplicationContext(); var pool = new Pool(); var generic = new BasicDataSource() {
+                 SQLException failure;
+                 int borrows, hints, resets;
+                 boolean unsupported;
+                 @Override public Connection getConnection() throws SQLException {
+                     borrows++;
+                     if (failure != null) throw failure;
+                     return new DelegatingConnection<>(super.getConnection()) {
+                         @Override public void setReadOnly(boolean value) throws SQLException {
+                             if (unsupported) throw new SQLFeatureNotSupportedException();
+                             if (value) hints++; else resets++;
+                             super.setReadOnly(value);
+                         }
+                     };
+                 }
+             };
              var db = DriverManager.getConnection(url); var init = db.createStatement();
              var calcite = DriverManager.getConnection("jdbc:calcite:lex=JAVA;caseSensitive=false;fun=all")) {
             pool.setUrl(url);
@@ -145,11 +166,12 @@ public final class AssistantSqlQueryRegression {
                     if (io.dataease.engine.utils.Utils.isNeedOrder(List.of(source.getType()))) {
                         require(probeDeadline != null && probeDeadline.equals(request.getExecutionDeadline())
                                 && request.getQuery().contains("ORDER BY"), "missing bounded ordering probe");
+                        probeDeadline = null;
                     }
                     if (simulatedDialect()) {
                         String query = request.getQuery();
                         require(request.getFetchSize() == 1 && request.getExecutionDeadline() > System.currentTimeMillis()
-                                && query.contains("ORDERS") && query.matches("(?is).*\\b1\\b.*") && !query.contains("100"),
+                                && query.contains("ORDERS") && hasLimit(query, 1),
                                 "missing single-row limit for " + source.getType() + ": " + query);
                         return Map.of("fields", List.of(new TableField()), "data", List.<String[]>of(new String[]{"41"}));
                     }
@@ -166,25 +188,35 @@ public final class AssistantSqlQueryRegression {
 
             for (String type : List.of("mysql", "mariadb", "pg", "kingbase", "gaussdb")) {
                 source.setType(type);
+                pool.prepared = pool.guard = null;
                 expect(data, FILTER, false, "PREVIEW_PASS");
-                require(pool.prepared.contains("?") && !pool.prepared.contains("42")
-                        && pool.prepared.matches("(?is).*(LIMIT (0, )?1|FETCH (NEXT|FIRST) 1 ROWS ONLY).*"), "parameterized wrapper");
+                require(pool.prepared != null && pool.prepared.contains("?") && !pool.prepared.contains("42")
+                        && hasLimit(pool.prepared, 1), "parameterized wrapper");
                 String transaction = List.of("mysql", "mariadb").contains(type) ? "START TRANSACTION" : "SET TRANSACTION";
                 require((transaction + " READ ONLY").equals(pool.guard), "incorrect guard for " + type);
                 expect(data, SQL + " WHERE ID = 0", false, "NO_PREVIEW_ROWS");
             }
             source.setType("mysql");
-            expect(data, SQL + " WHERE $DE_PARAM{ID = $[id]}", false, "PREVIEW_PASS");
-            require(pool.prepared.contains("?") && !pool.prepared.contains("42"), "optional predicate binding");
+            pool.prepared = null;
+            expect(data, SQL + " WHERE $DE_PARAM{ID > $[id]}", false, "NO_PREVIEW_ROWS");
+            require(pool.prepared != null && pool.prepared.contains("?") && !pool.prepared.contains("42"), "optional predicate binding");
+            expect(data, "SELECT TIMESTAMPDIFF(MONTH, DATE '2025-01-01', DATE '2025-04-01'), CAST(ID AS DECIMAL(12,2)) FROM ORDERS",
+                    false, "PREVIEW_PASS");
             expect(data, SQL, true, "PREVIEW_PASS");
             expect(data, SQL + " WHERE ID = 0", true, "NO_PREVIEW_ROWS");
+            try {
+                data.previewAssistantSql(request("SELECT FROM", true), Long.MAX_VALUE);
+                throw new AssertionError("Cross-source syntax error accepted");
+            } catch (DEException invalid) {
+                require(invalid.getCause() instanceof org.apache.calcite.sql.parser.SqlParseException, "lost Calcite parse failure");
+            }
             pool.unsupported = true;
             expect(data, SQL, false, MANUAL);
             pool.unsupported = false;
             failure(data, "SELECT MISSING FROM ORDERS", Long.MAX_VALUE, SQLException.class);
             require(pool.borrows == pool.restored && pool.borrows == pool.rollbacks && pool.getNumActive() == 0, "leaked transaction");
 
-            int before = pool.borrows;
+            int before = pool.borrows + generic.borrows;
             failure(data, SQL, System.currentTimeMillis() - 1, SQLTimeoutException.class);
             for (String suffix : List.of("; SELECT 2", " FOR NO KEY UPDATE", " FOR SHARE", " LOCK IN SHARE MODE")) {
                 try {
@@ -192,16 +224,31 @@ public final class AssistantSqlQueryRegression {
                     throw new AssertionError("unsafe statement accepted");
                 } catch (DatasetDataManage.UnsafePreviewQuery expected) {}
             }
-            require(pool.borrows == before, "unsafe or expired preview touched a pool");
+            require(pool.borrows + generic.borrows == before, "unsafe or expired preview touched a pool");
             source.setType("h2");
+            generic.failure = new SQLException("private-pool-error", "08001");
+            require(failure(data, SQL, Long.MAX_VALUE, SQLException.class) == generic.failure, "lost connection error in dialect conversion");
+            try {
+                data.previewSql(request(SQL, false));
+                throw new AssertionError("manual connection failure passed");
+            } catch (DEException manualFailure) {
+                require(manualFailure.getCause() == null && manualFailure.getMessage().contains("private-pool-error"),
+                        "manual dialect error changed");
+            }
+            generic.failure = null;
+            generic.unsupported = true;
+            expect(data, SQL, false, "PREVIEW_PASS");
+            generic.unsupported = false;
             for (boolean cross : List.of(false, true)) {
                 expect(data, SQL, cross, "PREVIEW_PASS");
                 expect(data, SQL + " WHERE ID = 0", cross, "NO_PREVIEW_ROWS");
             }
             failure(data, "SELECT MISSING FROM ORDERS", Long.MAX_VALUE, SQLException.class);
             var manual = data.previewSql(request(SQL, false));
+            require(generic.hints == 3 && generic.resets == generic.hints && generic.getNumActive() == 0,
+                    "direct previews must restore read-only state on success and failure and skip manual queries");
             require(((List<?>) ((Map<?, ?>) manual.get("data")).get("data")).size() == 2
-                    && new String(Base64.getDecoder().decode((String) manual.get("sql")), UTF_8).contains("100"),
+                    && hasLimit(new String(Base64.getDecoder().decode((String) manual.get("sql")), UTF_8), 100),
                     "manual preview must keep the editor's 100-row limit");
             checkBuiltIns(data, source, init);
             checkPlugin(data, source);
@@ -241,8 +288,11 @@ public final class AssistantSqlQueryRegression {
             source.setType("externalPlugin");
             PluginManageApi plugins = ProviderFactory::getDsConfigList;
             ReflectionTestUtils.setField(data, "pluginManage", plugins);
+            var fields = List.of(new TableField());
+            var row = Map.<String, Object>of("fields", fields, "data", List.<String[]>of(new String[]{"42"}));
             var plugin = new PluginJarDialectRegression.OrdersPlugin() {
-                int calls;
+                Map<String, Object> result = row;
+                SQLException failure;
                 @Override public DataEasePluginVO getPluginMetadata() {
                     var metadata = new DataEasePluginVO();
                     metadata.setModuleName("externalPlugin");
@@ -258,31 +308,26 @@ public final class AssistantSqlQueryRegression {
                             && request.getQuery().endsWith(cross ? "LIMIT 1 OFFSET 0" : "FETCH FIRST 1 ROWS ONLY"), "plugin limits or dialect");
                     if (!cross && !request.getQuery().contains("vendorDate")) require(request.getQuery().contains("?") && request.getTableFieldWithValues().size() == 1,
                             "missing plugin parameter");
-                    switch (++calls) {
-                        case 3 -> throw DEException.of(ErrorCategory.UPSTREAM, "i18n_error_internal")
-                                .causedBy(new SQLInvalidAuthorizationSpecException(null, "28000"));
-                        case 4 -> throw DEException.of(ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(new SQLTimeoutException());
-                        case 6 -> { return Map.of("fields", List.of(), "data", List.of()); }
-                        case 7 -> { return Map.of("fields", List.of(new TableField()), "data", List.of(new String[]{"1"}, new String[]{"2"})); }
-                        case 8 -> { return Map.of("fields", List.of(new TableField()), "data", List.of("not a row")); }
-                        case 9 -> throw DEException.of(ErrorCategory.UPSTREAM, "i18n_error_internal")
-                                .causedBy(new SQLSyntaxErrorException("private-driver-message", "42601"));
-                        default -> {
-                            var field = new TableField();
-                            field.setOriginName("ID");
-                            field.setType("INTEGER");
-                            return Map.of("fields", List.of(field), "data", calls == 2 ? List.of() : List.<String[]>of(new String[]{"42"}));
-                        }
-                    }
+                    if (failure != null) throw DEException.of(ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(failure);
+                    return result;
                 }
             };
             ProviderFactory.loadPlugin(source.getType(), plugin);
             expect(data, FILTER, false, "PREVIEW_PASS");
-            expect(data, FILTER, false, "NO_PREVIEW_ROWS");
-            failure(data, FILTER, Long.MAX_VALUE, SQLInvalidAuthorizationSpecException.class);
-            failure(data, FILTER, Long.MAX_VALUE, SQLTimeoutException.class);
             expect(data, SQL, true, "PREVIEW_PASS");
-            for (int invalid = 0; invalid < 3; invalid++) expect(data, FILTER, false, MANUAL);
+            plugin.result = Map.of("fields", fields, "data", List.of());
+            expect(data, FILTER, false, "NO_PREVIEW_ROWS");
+            plugin.failure = new SQLInvalidAuthorizationSpecException(null, "28000");
+            failure(data, FILTER, Long.MAX_VALUE, SQLInvalidAuthorizationSpecException.class);
+            plugin.failure = new SQLTimeoutException();
+            failure(data, FILTER, Long.MAX_VALUE, SQLTimeoutException.class);
+            plugin.failure = null;
+            for (var invalid : List.<Map<String, Object>>of(Map.of("fields", List.of(), "data", List.of()),
+                    Map.of("fields", fields, "data", List.of(new String[]{"1"}, new String[]{"2"})),
+                    Map.of("fields", fields, "data", List.of("not a row")))) {
+                plugin.result = invalid;
+                expect(data, FILTER, false, MANUAL);
+            }
 
             // No AI topic, base dialect or custom preview method. Only the existing plugin query API is implemented.
             var metadata = new AiDatasourceTools(null, null, null, null) {
@@ -299,13 +344,16 @@ public final class AssistantSqlQueryRegression {
             var turn = scene.beginTurn(editor, "Show ID in ORDERS");
             turn.execute("get_table_fields", Map.of("table", "ORDERS"), () -> {}, Long.MAX_VALUE);
             var args = Map.of("sql", "SELECT vendorDate(`ID`) FROM `ORDERS`");
+            plugin.failure = new SQLSyntaxErrorException("private-driver-message", "42601");
             String rejected = turn.execute("propose_sql", args, () -> {}, Long.MAX_VALUE);
             require(rejected.contains("INVALID") && rejected.contains("SYNTAX") && !rejected.contains("private-driver-message"),
                     "plugin SQL error classification: " + rejected);
+            plugin.failure = null;
+            plugin.result = row;
             String result = turn.execute("propose_sql", args, () -> {}, Long.MAX_VALUE);
             var step = new AiConversationDtos.Tool("offer", "propose_sql", "SUCCEEDED", args, result);
             var card = scene.result(editor, "", List.of(step), "node", "v1");
-            require(plugin.calls == 10 && "PREVIEW_PASS".equals(card.sqlValidation()) && !result.contains("42"),
+            require("PREVIEW_PASS".equals(card.sqlValidation()) && !result.contains("42"),
                     "the registered plugin must handle editor proposals without exposing rows: " + result);
         } finally {
             LicenseUtil.set(previous);
@@ -314,23 +362,18 @@ public final class AssistantSqlQueryRegression {
 
     private static void checkEs(DatasetDataManage data, CoreDatasource source) throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        record Reply(int status, String json) {}
+        var reply = new AtomicReference<Reply>();
         var requests = new AtomicInteger();
         server.createContext("/_sql", exchange -> {
             try (exchange) {
                 var body = JsonParser.parseString(new String(exchange.getRequestBody().readAllBytes(), UTF_8)).getAsJsonObject();
-                require(body.get("fetch_size").getAsInt() == 1 && body.get("query").getAsString().contains("LIMIT 1"), "ES limit");
-                int n = requests.incrementAndGet();
-                int status = switch (n) {
-                    case 3, 6 -> 400;
-                    case 4 -> 403;
-                    case 5 -> 504;
-                    default -> 200;
-                };
-                var rows = n == 1 ? "[[42]]" : "[]";
-                var response = (status == 200 ? "{\"columns\":[{\"name\":\"ID\",\"type\":\"integer\"}],\"rows\":" + rows + "}"
-                        : "{\"error\":{\"type\":\"parsing_exception\",\"reason\":\"MISSING\"}}").getBytes(UTF_8);
-                if (n == 6) response = "{\"error\":{\"type\":\"verification_exception\",\"reason\":\"MISSING\"}}".getBytes(UTF_8);
-                exchange.sendResponseHeaders(status, response.length);
+                require(body.get("fetch_size").getAsInt() == 1 && hasLimit(body.get("query").getAsString(), 1), "ES limit");
+                requests.incrementAndGet();
+                var current = reply.getAndSet(null);
+                var response = current.json().getBytes(UTF_8);
+                // A truncated error body must not mask the authorization or timeout status.
+                exchange.sendResponseHeaders(current.status(), current.json().isEmpty() ? 1 : response.length);
                 exchange.getResponseBody().write(response);
             }
         });
@@ -338,17 +381,26 @@ public final class AssistantSqlQueryRegression {
         try {
             source.setType("es");
             source.setConfiguration("{\"url\":\"http://127.0.0.1:" + server.getAddress().getPort() + "\",\"uri\":\"_sql\"}");
+            reply.set(new Reply(200, "{\"columns\":[{\"name\":\"ID\",\"type\":\"integer\"}],\"rows\":[[42]]}"));
             expect(data, SQL, false, "PREVIEW_PASS");
+            reply.set(new Reply(200, "{\"columns\":[{\"name\":\"ID\",\"type\":\"integer\"}],\"rows\":[]}"));
             expect(data, SQL, false, "NO_PREVIEW_ROWS");
-            failure(data, SQL, Long.MAX_VALUE, SQLSyntaxErrorException.class);
-            failure(data, SQL, Long.MAX_VALUE, SQLInvalidAuthorizationSpecException.class);
+            reply.set(new Reply(400, "{\"error\":{\"type\":\"parsing_exception\",\"reason\":\"MISSING\"}}"));
+            require("42601".equals(failure(data, SQL, Long.MAX_VALUE, SQLSyntaxErrorException.class).getSQLState()), "ES syntax error");
+            reply.set(new Reply(400, "{\"error\":{\"type\":\"verification_exception\",\"reason\":\"MISSING\"}}"));
+            require("42000".equals(failure(data, SQL, Long.MAX_VALUE, SQLSyntaxErrorException.class).getSQLState()), "ES validation error");
+            for (int status : List.of(401, 403)) {
+                reply.set(new Reply(status, ""));
+                failure(data, SQL, Long.MAX_VALUE, SQLInvalidAuthorizationSpecException.class);
+            }
+            reply.set(new Reply(504, ""));
             failure(data, SQL, Long.MAX_VALUE, SQLTimeoutException.class);
-            failure(data, SQL, Long.MAX_VALUE, SQLSyntaxErrorException.class);
+            int before = requests.get();
             expect(data, FILTER, false, MANUAL);
             expect(data, SQL, true, MANUAL);
             source.setConfiguration(source.getConfiguration().replace("_sql", "_bulk"));
             expect(data, SQL, false, MANUAL);
-            require(requests.get() == 6, "unexpected ES requests");
+            require(requests.get() == before, "unexpected ES requests");
         } finally {
             server.stop(0);
         }
@@ -368,12 +420,16 @@ public final class AssistantSqlQueryRegression {
         require(expected.equals(actual), "expected " + expected + ", received " + actual);
     }
 
-    private static void failure(DatasetDataManage data, String sql, long deadline, Class<?> expected) throws Exception {
+    private static SQLException failure(DatasetDataManage data, String sql, long deadline, Class<? extends SQLException> expected) throws Exception {
         try {
             data.previewAssistantSql(request(sql, false), deadline);
             throw new AssertionError("query failure passed");
         } catch (DatasetDataManage.PreviewQueryFailure failure) {
-            require(expected.isInstance(failure.getCause().getCause()) && !failure.getMessage().contains("MISSING"), "lost or exposed driver error");
+            require(!failure.getMessage().contains("MISSING") && !failure.getMessage().contains("private-"), "exposed driver error");
+            for (Throwable cause = failure.getCause(); cause != null; cause = cause.getCause()) {
+                if (expected.isInstance(cause)) return expected.cast(cause);
+            }
+            throw new AssertionError("missing cause " + expected.getSimpleName(), failure);
         }
     }
 

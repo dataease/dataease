@@ -89,7 +89,9 @@ const canApplyCalcField = (validation: AiCalcFieldSuggestion['validation']) =>
   validation === 'DETAIL_PASS' ||
   validation === 'NO_PREVIEW_ROWS' ||
   validation === 'AGGREGATE_PLACEHOLDER'
-const validationLabel = (validation: AiCalcFieldSuggestion['validation']) => {
+const validationLabel = ({ calcField, sqlValidation, sqlValidationReason }: AiAssistanceResult) => {
+  if (!calcField) return tr(sqlValidationKey(sqlValidation, sqlValidationReason) ?? 'suggested_sql')
+  const { validation } = calcField
   if (validation === 'MANUAL_VALIDATION_REQUIRED') return tr('calc_manual_validation_required')
   if (validation === 'NO_PREVIEW_ROWS') return tr('empty_preview')
   if (validation === 'AGGREGATE_PLACEHOLDER') return tr('aggregate_placeholder')
@@ -1832,11 +1834,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
                 </el-button>
               </el-tooltip>
             </div>
-            <small class="suggestion-meta">{{
-              result.calcField
-                ? validationLabel(result.calcField.validation)
-                : tr(sqlValidationKey(result.sqlValidation) ?? 'suggested_sql')
-            }}</small>
+            <small class="suggestion-meta">{{ validationLabel(result) }}</small>
             <pre
               :class="{ 'formula-preview': result.calcField }"
             ><code>{{ suggestionText(result) }}</code></pre>

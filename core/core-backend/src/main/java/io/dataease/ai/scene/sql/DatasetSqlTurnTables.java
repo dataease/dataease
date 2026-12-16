@@ -40,6 +40,11 @@ final class DatasetSqlTurnTables {
         return metadata.hasPhysicalTable(scope, reference) ? literal : parsed;
     }
 
+    boolean authorizedTable(String name, DatasetSqlIdentifiers names, long deadline) {
+        return scope.observedFields(name) != null
+                || question != null && allowed(name, names, deadline) && metadata.hasPhysicalTable(scope, name) && !scope.systemNamespace();
+    }
+
     private boolean allowed(String name, DatasetSqlIdentifiers names, long deadline) {
         if (scope.isCandidate(name) || previousReadTables.contains(name) || mentions(name)) return true;
         if (draftTables == null) draftTables = names == null ? Set.of() : DatasetSqlProposal.draftTables(basis, names, deadline);

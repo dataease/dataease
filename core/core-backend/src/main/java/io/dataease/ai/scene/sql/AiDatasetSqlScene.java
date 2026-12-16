@@ -47,16 +47,11 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         return context.sceneState() instanceof SqlState state ? state.preview() : null;
     }
 
-    public AiDatasetSqlScene(AiDatasourceTools metadata, AiQueryDialect dialects, DatasetSqlSemanticTools semantics, DatasourceRelationManage relations) {
-        this(metadata, dialects, semantics, relations, null);
-    }
-
-    @Autowired
     public AiDatasetSqlScene(AiDatasourceTools metadata, AiQueryDialect dialects, DatasetSqlSemanticTools semantics,
                              DatasourceRelationManage relations, DatasetDataManage datasets) {
         super(metadata, editorTools(metadata, dialects, semantics, relations));
         this.dialects = dialects;
-        this.datasets = datasets;
+        this.datasets = Objects.requireNonNull(datasets);
     }
 
     private static List<AiTool<AiDatasourceTools.Scope>> editorTools(AiDatasourceTools metadata, AiQueryDialect dialects,
@@ -135,16 +130,17 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             if (context.resourceId().isBlank()) throw AiErrors.error("tool_datasource_required");
             var source = metadata.authorize(authorizedScope);
             var dialect = authorizedDialect(dialects, source, authorizedScope);
-            var identifiers = DatasetSqlIdentifiers.forDialect(dialect, scope.isCross(), source.type());
+            var identifiers = DatasetSqlIdentifiers.forDialect(dialect, scope.isCross());
             if (!dialect.canGenerateDraft() || identifiers == null)
                 return AiToolProtocol.result(DatasetSqlGuide.unsupported(dialect));
             String sql = arguments.get("sql");
-            var verdict = DatasetSqlProposal.verify(sql, identifiers, authorizedScope, active, deadline);
+            var verdict = DatasetSqlProposal.verify(sql, identifiers, authorizedScope, tables, active, deadline);
             authorize(context);
-            if (datasets != null && "NOT_RUN".equals(verdict.get("status"))) {
+            if (Boolean.TRUE.equals(verdict.get("referencesVerified"))) {
                 active.run();
                 String variables = context.sceneState() instanceof SqlState state ? state.variables() : null;
-                verdict = DatasetSqlValidation.preview(datasets, context, sql, variables, identifiers.engine(), verdict, deadline);
+                String engine = context.isCross() ? source.type() : identifiers.engine();
+                verdict = DatasetSqlValidation.preview(datasets, context, sql, variables, engine, verdict, deadline);
                 active.run();
                 authorize(context);
             }
@@ -167,7 +163,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             if (!references.isEmpty() && references.stream().allMatch(arguments::containsKey)) {
                 var source = metadata.authorize(scope);
                 var dialect = authorizedDialect(dialects, source, scope);
-                var identifiers = DatasetSqlIdentifiers.forDialect(dialect, scope.isCross(), source.type());
+                var identifiers = DatasetSqlIdentifiers.forDialect(dialect, scope.isCross());
                 for (var parameter : references) if (!tables.includes(arguments.get(parameter), identifiers, deadline))
                     return AiToolProtocol.result(DatasetSqlProposal.rejected("table_outside_task"));
             }
@@ -261,7 +257,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         var dialect = dialects.withVersion(execution, version);
         String connector = isCross || DatasourceConfiguration.usesDeEngine(source.type())
                 ? dialects.connectorName(source.type()) : dialect.displayName();
-        var names = DatasetSqlIdentifiers.forDialect(dialect, isCross, source.type());
+        var names = DatasetSqlIdentifiers.forDialect(dialect, isCross);
         var context = new java.util.LinkedHashMap<String, Object>(Map.of(
                 "selection", "SELECTED", "resourceName", Objects.toString(source.name(), ""), "sourceConnector", connector,
                 "executionDialect", dialect.displayName(), "dialectReferenceAvailable", dialect.supported(),
@@ -282,7 +278,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         if (result.sql() == null) return result;
         var proposal = DatasetSqlEvidence.forProposal(tools, result.sql());
         return new AiConversationDtos.Result(result.type(), text, result.sql(), result.resourceId(), result.resourceName(),
-                result.resourceVersion(), editorId, draftVersion, proposal.tables(), null, null, proposal.validation());
+                result.resourceVersion(), editorId, draftVersion, proposal.tables(), null, null, proposal.validation(), proposal.reason());
     }
 
     @Override public Map<String, Object> historicalEvidence(Context original, HistoricalStep step, HistoricalFields fields) {

@@ -789,45 +789,79 @@ function page(
   }
 }
 
-test('SQL preview steps distinguish one row, no rows and manual checks from formula checks', () => {
+function assistantSetup(context, name, api = {}) {
   const folder = 'views/visualized/data/dataset/form/'
-  const assistantProcess = load(folder + 'assistantProcess')
-  const locales = ['zh-CN', 'tw', 'en'].map(
-    locale => load('locales/' + locale).default.ai_conversation
-  )
-  const source = readFileSync(
-    new URL('../../src/' + folder + 'AssistantProcess.vue', import.meta.url),
-    'utf8'
-  )
-  const { content } = compileScript(parse(source).descriptor, { id: 'assistant-process' })
-  const component = evaluate(content, {
-    vue,
-    '@/components/assistant/AssistantAnswer.vue': {},
-    '@/components/icon-custom': {},
-    '@/assets/svg/icon_right_outlined_12.svg': {},
-    '@/assets/svg/icon_loading_outlined_process.svg': {},
-    './AssistantToolResult.vue': {},
-    './assistantFailure': {},
-    './assistantProcess': assistantProcess,
-    '@/hooks/web/useI18n': { useI18n: () => ({ t: key => key }) }
+  const file = new URL('../../src/' + folder + name + '.vue', import.meta.url)
+  const { content, imports } = compileScript(parse(readFileSync(file, 'utf8')).descriptor, {
+    id: name
   })
-  const { outcomeLabel } = component.default.setup({}, { emit: noop, expose: noop })
+  const views = {}
+  for (const { source } of Object.values(imports)) {
+    if (/\.(svg|vue)$/.test(source)) views[source] = {}
+  }
+  const component = evaluate(
+    content,
+    {
+      ...views,
+      vue: { ...vue, onMounted: noop, onBeforeUnmount: noop },
+      'vue-uuid': { uuid: { v4: () => 'key' } },
+      'vue-clipboard3': () => ({}),
+      'element-plus-secondary': {},
+      '@/components/icon-custom': {},
+      '@/hooks/web/useI18n': { useI18n: () => ({ t: key => key }) },
+      '@/hooks/web/useCache': { useCache: () => ({ wsCache: new Map() }) },
+      '@/store/modules/user': { useUserStoreWithOut: () => ({}) },
+      '@/config/axios/error': errors,
+      '@/api/aiService': api,
+      '@/api/dataset': {},
+      '@/api/aiConversation': api,
+      '@/api/aiConversationDelivery': {
+        createEditorConnection: () => ({ connect: () => true, bind: () => false })
+      },
+      './assistantFailure': {},
+      './assistantProcess': load(folder + 'assistantProcess')
+    },
+    { AbortController }
+  )
+  const scope = vue.effectScope()
+  context.after(() => scope.stop())
+  return props =>
+    scope.run(() => vue.proxyRefs(component.default.setup(props, { emit: noop, expose: noop })))
+}
+
+test('SQL preview cards and steps show only known manual reasons and preserve formula labels', context => {
+  const locales = ['zh-CN', 'tw', 'en'].map(locale => load('locales/' + locale).default)
+  const { outcomeLabel } = assistantSetup(context, 'AssistantProcess')({})
+  const { validationLabel } = assistantSetup(context, 'DatasetEditorAssistant')({})
   const sql = { name: 'propose_sql', status: 'SUCCEEDED' }
   const formula = { ...sql, name: 'propose_calc_field' }
-  for (const [outcome, key] of [
-    ['PREVIEW_PASS', 'sql_preview_pass'],
+  const manual = 'MANUAL_VALIDATION_REQUIRED'
+  for (const [outcome, key, reason] of [
+    ['PREVIEW_PASS', 'sql_preview_pass', 'TIMEOUT'],
     ['NO_PREVIEW_ROWS', 'sql_preview_empty'],
-    ['MANUAL_VALIDATION_REQUIRED', 'sql_manual_validation_required']
+    [manual, 'sql_manual_validation_required'],
+    [manual, 'sql_manual_validation_required', 'unexpected driver message'],
+    [manual, 'sql_preview_parameters_required', 'parameters_required'],
+    [manual, 'sql_preview_timeout', 'TIMEOUT'],
+    [manual, 'sql_preview_connection_failed', 'CONNECTION'],
+    [manual, 'sql_preview_failed', 'FAILED']
   ]) {
-    assert.equal(assistantProcess.sqlValidationKey(outcome), key)
-    assert.equal(outcomeLabel({ ...sql, outcome }), 'ai_conversation.' + key)
-    assert.equal(
-      outcomeLabel({ ...sql, result: JSON.stringify({ status: outcome }) }),
-      'ai_conversation.' + key
-    )
-    for (const messages of locales) assert.ok(messages[key])
+    const result = JSON.stringify({ status: outcome, reason })
+    const label = 'ai_conversation.' + key
+    assert.equal(validationLabel({ sqlValidation: outcome, sqlValidationReason: reason }), label)
+    assert.equal(outcomeLabel({ ...sql, outcome, result }), label)
+    assert.equal(outcomeLabel({ ...sql, result }), label)
+    for (const locale of locales) {
+      const message = locale.ai_conversation[key]
+      assert.ok(message)
+      if (outcome === manual) assert.ok(message.includes(locale.data_set.run))
+    }
   }
-  assert.equal(assistantProcess.sqlValidationKey(undefined), undefined)
+  assert.equal(validationLabel({}), 'ai_conversation.suggested_sql')
+  assert.equal(
+    validationLabel({ calcField: { validation: manual } }),
+    'ai_conversation.calc_manual_validation_required'
+  )
   assert.equal(outcomeLabel({ ...sql, outcome: 'NOT_RUN' }), 'ai_conversation.unrun_sql')
   assert.equal(outcomeLabel({ ...sql, outcome: 'INVALID' }), 'ai_conversation.validation_rejected')
   assert.equal(
@@ -840,14 +874,54 @@ test('SQL preview steps distinguish one row, no rows and manual checks from form
   )
 })
 
+test('the editor sends SQL parameters only for the current draft or a matching preview', async context => {
+  const { api, bodies } = page('https://example.invalid/')
+  const setup = assistantSetup(context, 'DatasetEditorAssistant', api)
+  const sqlVariableDetails = JSON.stringify([{ variableName: 'minimum', defaultValue: '2' }])
+  const sql = 'select ${minimum}'
+  const preview = {
+    resourceId: '1',
+    isCross: false,
+    revision: 2,
+    sql,
+    executedSql: sql,
+    outcome: 'SUCCESS'
+  }
+  const open = async props => {
+    const editor = setup({
+      resourceId: '1',
+      isCross: false,
+      draftRevision: 2,
+      sqlVariableDetails,
+      systemVariableNames: [],
+      readDraft: () => sql,
+      ...props
+    })
+    editor.available = true
+    editor.input = 'check'
+    editor.selectedBasis = props.preview ? 'preview' : 'draft'
+    await editor.send()
+    return bodies.pop()
+  }
+  const draft = await open({})
+  assert.equal(draft.sql, sql)
+  assert.equal(draft.sqlVariableDetails, sqlVariableDetails)
+  assert.equal((await open({ preview })).sqlVariableDetails, sqlVariableDetails)
+  assert.equal((await open({ preview, draftRevision: 3 })).sqlVariableDetails, undefined)
+  assert.equal((await open({ preview, resourceId: '2' })).sqlVariableDetails, undefined)
+  assert.equal((await open({ preview, isCross: true })).sqlVariableDetails, undefined)
+  const formula = await open({ calcFieldDraft: () => ({ dataset: { id: '3', allFields: [] } }) })
+  assert.equal(formula.scene, 'dataset-calc-field')
+  assert.equal(formula.sqlVariableDetails, undefined)
+})
+
 test('both editors keep their socket route across opens, requests, catch-up and reconnection', async () => {
   const base = 'https://example.invalid/prefix/'
-  const { api, requests, bodies, sockets, follow } = page(base)
+  const { api, requests, sockets, follow } = page(base)
   const first = follow()
   const key = sockets[1].url.searchParams.get('de_ai_route')
   assert.match(key, /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/)
-  const sqlVariableDetails = JSON.stringify([{ variableName: 'minimum', defaultValue: '2' }])
-  await api.openConversation({ scene: 'dataset-sql', sqlVariableDetails })
+  await api.openConversation({ scene: 'dataset-sql' })
   await api.openConversation({ scene: 'dataset-calc-field' })
   await api.startConversationExecution('s', 'v', 'question', 'operation')
   await api.bindConversationSubscription({ sessionId: 's', editorId: 'ed' }, 'e', 'subscription', 7)
@@ -858,8 +932,6 @@ test('both editors keep their socket route across opens, requests, catch-up and 
   await api.checkSqlApplication('s', 'e', 'v', 'draft')
   await api.closeConversation('s')
   await api.cancelConversationOpening('lost')
-  assert.equal(bodies[0].sqlVariableDetails, sqlVariableDetails)
-  assert.ok(bodies.slice(1).every(body => body?.sqlVariableDetails === undefined))
   assert.equal(requests.at(-1).pathname, '/prefix/de2api/ai/conversations/openings/lost')
   assert.equal(requests[4].searchParams.get('after'), '7')
   assert.ok(requests.every(url => url.pathname.startsWith('/prefix/de2api/ai/conversations')))

@@ -1,5 +1,6 @@
 package io.dataease.ai.scene.sql;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.ai.engine.conversation.AiConversationScene.Context;
 import io.dataease.ai.support.AiErrors;
@@ -9,6 +10,7 @@ import io.dataease.commons.utils.SqlparserUtils;
 import io.dataease.dataset.manage.DatasetDataManage;
 import io.dataease.exception.DEException;
 import io.dataease.exception.ErrorCategory;
+import org.apache.calcite.sql.parser.SqlParseException;
 import org.apache.calcite.sql.validate.SqlValidatorException;
 
 import java.io.IOException;
@@ -17,6 +19,7 @@ import java.sql.SQLDataException;
 import java.sql.SQLException;
 import java.sql.SQLInvalidAuthorizationSpecException;
 import java.sql.SQLTimeoutException;
+import java.sql.SQLSyntaxErrorException;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -33,6 +36,14 @@ final class DatasetSqlValidation {
 
     private DatasetSqlValidation() {}
 
+    static String manualReason(JsonNode result) {
+        if (!"MANUAL_VALIDATION_REQUIRED".equals(result.path("status").asText())) return null;
+        return switch (result.path("reason").asText()) {
+            case "parameters_required", "TIMEOUT", "CONNECTION", "FAILED" -> result.path("reason").asText();
+            default -> null;
+        };
+    }
+
     static Map<String, Object> preview(DatasetDataManage datasets, Context context, String sql, String variables,
                                        String engine, Map<String, Object> verified, long deadline) {
         var result = new LinkedHashMap<>(verified);
@@ -48,8 +59,10 @@ final class DatasetSqlValidation {
         request.setSqlVariableDetails(variables == null ? "[]" : variables);
         try {
             String status = datasets.previewAssistantSql(request, deadline);
-            if (!OUTCOMES.contains(status)) throw AiErrors.error("tool_result_invalid");
+            if (status == null || !OUTCOMES.contains(status)) throw AiErrors.error("tool_result_invalid");
             result.put("status", status);
+        } catch (AiErrors.Failure failure) {
+            throw failure;
         } catch (DatasetDataManage.UnsafePreviewQuery unsafe) {
             return DatasetSqlProposal.rejected("read_query");
         } catch (Exception failure) {
@@ -73,35 +86,38 @@ final class DatasetSqlValidation {
         // Match $[name] only inside optional predicates, just like the editor. '$[0]' can be a JSON path.
         var required = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         var predicates = DatasetSqlProposal.OPTIONAL_PREDICATE.matcher(sql);
+        var parameters = PARAMETER.matcher(sql);
         if (predicates.find()) {
+            if (parameters.find()) return false; // The editor binds only the optional syntax in this mode.
             do {
-                var parameters = OPTIONAL_PARAMETER.matcher(predicates.group(1));
-                if (!parameters.find()) return false;
+                var optional = OPTIONAL_PARAMETER.matcher(predicates.group(1));
+                if (!optional.find()) return false;
                 do {
-                    required.add(parameters.group(1));
-                } while (parameters.find());
+                    required.add(optional.group(1));
+                } while (optional.find());
             } while (predicates.find());
         } else {
-            var parameters = PARAMETER.matcher(sql);
             while (parameters.find()) required.add(parameters.group(1));
         }
         if (required.isEmpty()) return true;
         if (variables == null) return false;
-        var defaults = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         try {
             var details = JSON.readTree(variables);
             if (!details.isArray()) return false;
             for (var detail : details) {
-                if (!detail.path("defaultValue").asText("").isEmpty())
-                    defaults.add(detail.path("variableName").asText());
+                // Like the editor, bind the first case-insensitive match, even when it has no default.
+                if (required.remove(detail.path("variableName").asText()) && detail.path("defaultValue").asText("").isEmpty())
+                    return false;
             }
         } catch (IOException invalid) {
             return false;
         }
-        return defaults.containsAll(required);
+        return required.isEmpty();
     }
 
     private static String reason(Exception failure, String engine) {
+        boolean mysql = "mysql".equalsIgnoreCase(engine) || "mariadb".equalsIgnoreCase(engine);
+        // An outer pool or driver error must not mask a permission denial further down the chain.
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
             if (cause instanceof AiErrors.Failure known) throw known;
             if (cause instanceof DEException de) {
@@ -110,13 +126,22 @@ final class DatasetSqlValidation {
                 if (de.getCategory() == ErrorCategory.CONFLICT || de.getCategory() == ErrorCategory.NOT_FOUND)
                     throw AiErrors.error("scope_changed");
             }
-            if ("calcite".equals(engine) && cause instanceof SqlValidatorException) return "SYNTAX";
+            if (cause instanceof SQLException jdbc) {
+                for (SQLException error = jdbc; error != null; error = error.getNextException()) {
+                    String state = error.getSQLState();
+                    if (error instanceof SQLInvalidAuthorizationSpecException || state != null && state.startsWith("28")
+                            || "42501".equals(state) || mysql && Set.of(1044, 1045, 1142, 1143, 1370).contains(error.getErrorCode()))
+                        throw AiErrors.error("forbidden");
+                }
+            }
+        }
+        boolean syntax = false;
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SqlValidatorException || cause instanceof SqlParseException)
+                return "SYNTAX";
             if (!(cause instanceof SQLException jdbc)) continue;
             String state = jdbc.getSQLState() == null ? "" : jdbc.getSQLState();
-            boolean mysql = "mysql".equals(engine) || "mariadb".equals(engine);
-            if (jdbc instanceof SQLInvalidAuthorizationSpecException || state.startsWith("28") || "42501".equals(state)
-                    || mysql && Set.of(1044, 1045, 1142, 1143, 1370).contains(jdbc.getErrorCode()))
-                throw AiErrors.error("forbidden");
+            syntax |= jdbc instanceof SQLSyntaxErrorException;
             if (jdbc instanceof SQLTimeoutException || "HYT00".equals(state) || "HYT01".equals(state)) return "TIMEOUT";
             if (state.startsWith("08")) return "CONNECTION";
             if ("es".equals(engine) && "42000".equals(state)) return "VALIDATION";
@@ -126,6 +151,7 @@ final class DatasetSqlValidation {
             if ("42883".equals(state) || mysql && Set.of(1305, 1582).contains(jdbc.getErrorCode())) return "FUNCTION";
             if ("42804".equals(state) || "42846".equals(state)) return "TYPE";
         }
-        return DatasetSqlPreviewEvidence.classify(failure, engine).name();
+        String category = DatasetSqlPreviewEvidence.classify(failure, engine).name();
+        return syntax && "FAILED".equals(category) ? "SYNTAX" : category;
     }
 }

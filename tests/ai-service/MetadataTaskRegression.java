@@ -172,7 +172,7 @@ public final class MetadataTaskRegression {
         controllers.add(new DatasourceSemanticServer(semantics, physical));
         controllers.add(new DatasourceRelationServer(relations, physical));
         beans.addBean("datasetSql", new AiDatasetSqlScene(editorTools, new AiQueryDialect(new EngineManage(), null),
-                new DatasetSqlSemanticTools(editorTools, semantics), relations));
+                new DatasetSqlSemanticTools(editorTools, semantics), relations, new io.dataease.dataset.manage.DatasetDataManage()));
     }
 
     public List<Object> controllers() {

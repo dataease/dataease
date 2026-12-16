@@ -153,9 +153,9 @@ public class EsProvider extends Provider {
             String body = queryBody(es, request.getQuery(), 1, config);
             try (var response = (CloseableHttpResponse) HttpClientUtil.postWithHeaders(endpoint, body, config)) {
                 int status = response.getStatusLine().getStatusCode();
-                String json = response.getEntity() == null ? "" : EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8);
                 if (status == 401 || status == 403) throw new SQLInvalidAuthorizationSpecException(null, "28000");
                 if (status == 408 || status == 504) throw new SQLTimeoutException();
+                String json = response.getEntity() == null ? "" : EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8);
                 var result = JsonParser.parseString(json).getAsJsonObject();
                 if (result.has("error")) {
                     String type = result.getAsJsonObject("error").get("type").getAsString();

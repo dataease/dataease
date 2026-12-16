@@ -42,6 +42,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 
 /** Exercise the built-in provider and Calcite against the same synthetic dates.
  * --mysql uses the read-only fixture_orders.orders fixture on FIXTURE_MYSQL_PORT (user previewer, MYSQL_PASSWORD).
@@ -49,36 +50,31 @@ import java.util.Set;
 public final class CalcFieldPreviewRegression {
     public static void main(String[] args) throws Exception {
         new Translator().setMessageSource(new StaticMessageSource());
-        for (String formula : List.of("MONTH([Order date])", "EXTRACT(MONTH FROM [Order date])")) {
-            String bound = CalcFieldExpression.bind(formula, "plugin", name -> "Order date".equals(name) ? "102" : null);
-            if (!bound.equals(formula.replace("[Order date]", "[102]")))
-                throw new AssertionError("Independent plugin month syntax lost its field binding: " + bound);
-        }
-        for (String formula : List.of("vendorMonth([Order date])", "TO_CHAR([Order date])",
+        for (String formula : List.of("MONTH([Order date])", "EXTRACT(MONTH FROM [Order date])",
+                "vendorMonth([Order date])", "TO_CHAR([Order date])",
                 "TO_CHAR([Order date], 'YYYY', 'NLS_DATE_LANGUAGE=American')", "MONTH([Order date], 1)",
-                "FROM_UNIXTIME([Order date])", "PG_COLUMN_SIZE([Order date])", "CAST([Order date] AS BIGINT)")) {
-            String bound = CalcFieldExpression.bind(formula, "plugin", name -> "Order date".equals(name) ? "102" : null);
+                "FROM_UNIXTIME([Order date])", "PG_COLUMN_SIZE([Order date])", "CAST([Order date] AS BIGINT)",
+                "formatDateTime(toStartOfMonth([Order date]), '%Y-%m')")) {
+            String bound = bind(formula, name -> "Order date".equals(name) ? "102" : null);
             if (!bound.equals(formula.replace("[Order date]", "[102]"))) throw new AssertionError(bound);
         }
-        String mixedCase = CalcFieldExpression.bind("formatDateTime(toStartOfMonth([Order date]), '%Y-%m')", "ck",
-                name -> "Order date".equals(name) ? "102" : null);
-        if (!"formatDateTime(toStartOfMonth([102]), '%Y-%m')".equals(mixedCase)) throw new AssertionError(mixedCase);
-        String aggregate = CalcFieldExpression.bind("sum(cast([Price] as DECIMAL(8,2)))", "plugin", name -> "101");
+        String aggregate = bind("sum(cast([Price] as DECIMAL(8,2)))", name -> "101");
         if (!"SUM(CAST([101] AS DECIMAL(8, 2)))".equals(aggregate)) throw new AssertionError(aggregate);
-        assertRejectedFormula("CURRENT_USER_FN()", "plugin", "unsupported_formula_function");
-        assertRejectedFormula("TO_CHAR([Order date], )", "oracle", "invalid_formula");
-        assertRejectedFormula("TO_CHAR([Order date], 'YYYY', [Hidden])", "oracle", "invalid_formula");
-        assertRejectedFormula("MONTH([Order date], )", "plugin", "invalid_formula");
-        for (String formula : List.of("CAST([Order date] AS DECIMAL(10,))", "CAST([Order date] AS DECIMAL([Order date], 2))",
+        for (String formula : List.of("CURRENT_USER_FN()", "FROM_UNIXTIME()")) {
+            var result = CalcFieldExpression.bindFormula(formula, name -> null, CalcFieldValidator::isDangerousFunction);
+            if (!result.needsManualValidation() || !formula.equals(result.sql())) throw new AssertionError(result);
+        }
+        for (String formula : List.of("TO_CHAR([Order date], )", "TO_CHAR([Order date], 'YYYY', [Hidden])", "MONTH([Order date], )",
+                "CAST([Order date] AS DECIMAL(10,))", "CAST([Order date] AS DECIMAL([Order date], 2))",
                 "CAST([Order date] AS VARCHAR(10, 2))", "CAST([Order date] AS SlEeP(1))",
                 "EXTRACT(YEAR FROM [Hidden])", "EXTRACT(DAY, [Order date])", "EXTRACT(SELECT FROM [Order date])",
                 "IFNULL([Order date], PG_SLEEP(1))", "(SELECT(1))")) {
-            assertRejectedFormula(formula, "plugin", "invalid_formula");
+            assertRejectedFormula(formula);
         }
         for (String function : List.of("dbLink", "dblink_exec", "lo_get", "lowrite", "nextval", "setVal", "set_config",
                 "pg_advisory_xact_lock", "pg_try_advisory_lock_shared", "query_to_xmlschema", "table_to_xml",
                 "pg_sleep_until", "pg_file_write", "pg_notify", "crosstab", "ts_stat")) {
-            assertRejectedFormula(function + "([Order date])", "pg", "invalid_formula");
+            assertRejectedFormula(function + "([Order date])");
         }
         // Check only binding here. The editor's existing policy is independent of assistant-only restrictions.
         CalcFieldValidator.validate("nextval('sample_sequence')", Set.of(), Set.of());
@@ -163,6 +159,24 @@ public final class CalcFieldPreviewRegression {
             draft.setPreviewFieldId(null);
             assertVerdict(data, draft, 201, "AGGREGATE_PLACEHOLDER");
             assertVerdict(data, draft, 202, "AGGREGATE_PLACEHOLDER");
+
+            String scalar = mysql ? "BIT_COUNT" : "bitCount";
+            candidate.setOriginName(bind(scalar + "([Price])", name -> "101"));
+            assertVerdict(data, draft, 202, "DETAIL_PASS");
+            draft.setPreviewFieldId(202L);
+            if (!"AGGREGATE_PLACEHOLDER".equals(data.previewDataWithLimit(draft, 0, 1, false, false).get("validation")))
+                throw new AssertionError("Assistant matching must not change the existing manual preview");
+            draft.setPreviewFieldId(null);
+            candidate.setOriginName(bind(scalar + "([Price], 2)", name -> "101"));
+            try {
+                data.previewCalcField(draft, 202, System.currentTimeMillis() + 10000);
+                throw new AssertionError("Wrong scalar arity bypassed the database");
+            } catch (DEException expected) {
+                if (!(expected.getCause() instanceof SQLException)) throw expected;
+            }
+            candidate.setOriginName("CoUnT(" + scalar + "([101]))");
+            assertVerdict(data, draft, 202, "AGGREGATE_PLACEHOLDER");
+            System.out.println("PASS assistant preview executes " + scalar + ", rejects wrong arity and preserves COUNT");
 
             candidate.setOriginName("[102]");
             candidate.setDeType(0);
@@ -252,12 +266,12 @@ public final class CalcFieldPreviewRegression {
             target.setDeType(0);
             for (String formula : List.of("TO_CHAR([created_at], 'YYYY-MM-DD HH24:MI:SS')",
                     "CONCAT(CAST([created_at] AS DATE), ' ', CAST([created_at] AS TIME))")) {
-                target.setOriginName(CalcFieldExpression.bind(formula, dialect(cross), name -> "created_at".equals(name) ? "101" : null));
+                target.setOriginName(bind(formula, name -> "created_at".equals(name) ? "101" : null));
                 verifyPreviewRows(data, draft, target, "DETAIL_PASS", List.of("2026-02-22 14:30:59"));
             }
             target.setDeType(3);
-            target.setOriginName(CalcFieldExpression.bind("CAST(EXTRACT(DAY FROM [created_at]) AS DECIMAL(8,2))",
-                    dialect(cross), name -> "created_at".equals(name) ? "101" : null));
+            target.setOriginName(bind("CAST(EXTRACT(DAY FROM [created_at]) AS DECIMAL(8,2))",
+                    name -> "created_at".equals(name) ? "101" : null));
             assertVerdict(data, draft, target.getId(), "DETAIL_PASS");
             var preview = (Map<?, ?>) data.previewDataWithLimit(draft, 0, 1, false, false).get("data");
             var row = (Map<?, ?>) ((List<?>) preview.get("data")).getFirst();
@@ -280,7 +294,7 @@ public final class CalcFieldPreviewRegression {
             }
         });
         for (boolean cross : List.of(false, true)) {
-            var target = field(202, 2, CalcFieldExpression.bind("''", dialect(cross), name -> null));
+            var target = field(202, 2, bind("''", name -> null));
             target.setDeType(0);
             var draft = new DatasetGroupInfoDTO();
             draft.setIsCross(cross);
@@ -290,16 +304,16 @@ public final class CalcFieldPreviewRegression {
             verifyPreviewRows(data, draft, target, "DETAIL_PASS", List.of(""));
             target.setOriginName("NULLIF([101], [101])");
             verifyPreviewRows(data, draft, target, "DETAIL_PASS", Collections.singletonList(null));
-            String label = CalcFieldExpression.bind("CONCAT(LEFT([标签], 2), '工单''s-', LOWER(SUBSTRING([标签], 3, 2)))",
-                    dialect(cross), name -> "标签".equals(name) ? "101" : null);
+            String label = bind("CONCAT(LEFT([标签], 2), '工单''s-', LOWER(SUBSTRING([标签], 3, 2)))",
+                    name -> "标签".equals(name) ? "101" : null);
             target.setOriginName(label);
             verifyPreviewRows(data, draft, target, "DETAIL_PASS", List.of("AB工单's-cd"));
-            target.setOriginName(CalcFieldExpression.bind("'Customer''s order reference for quarterly reporting'", dialect(cross), name -> null));
+            target.setOriginName(bind("'Customer''s order reference for quarterly reporting'", name -> null));
             verifyPreviewRows(data, draft, target, "DETAIL_PASS", List.of("Customer's order reference for quarterly reporting"));
             for (String invalid : List.of("'['", "']'", "'\\'", "'$'", "'('", "')'", "'\n'",
                     "'DE_CALC_FIELD_PLACEHOLDER_101'", "'-DENS-'", "'unfinished",
                     "LEFT([标签])", "RIGHT([标签], 3, 4)")) {
-                assertRejectedFormula(invalid, dialect(cross), "invalid_formula");
+                assertRejectedFormula(invalid);
             }
             emptyDataset.set(true);
             verifyPreviewRows(data, draft, target, "NO_PREVIEW_ROWS", List.of());
@@ -343,8 +357,8 @@ public final class CalcFieldPreviewRegression {
             }
         });
         for (boolean cross : List.of(false, true)) {
-            String expression = CalcFieldExpression.bind("concat(left([手机号],3),'****',right([手机号],4))",
-                    dialect(cross), name -> "手机号".equals(name) ? "101" : null);
+            String expression = bind("concat(left([手机号],3),'****',right([手机号],4))",
+                    name -> "手机号".equals(name) ? "101" : null);
             var mask = field(202, 2, expression);
             mask.setDeType(0);
             mask.setDeExtractType(0);
@@ -380,7 +394,7 @@ public final class CalcFieldPreviewRegression {
         String datetime = null;
         var ids = Map.of("秒", "101", "毫秒", "102");
         for (String formula : List.of("FROM_UNIXTIME([秒])", "FROM_UNIXTIME([毫秒] / 1000)")) {
-            target.setOriginName(CalcFieldExpression.bind(formula, "mysql", ids::get));
+            target.setOriginName(bind(formula, ids::get));
             assertVerdict(data, draft, target.getId(), "DETAIL_PASS");
             var manual = data.previewDataWithLimit(draft, 0, 1, false, false);
             if (!"DETAIL_PASS".equals(manual.get("validation"))) throw new AssertionError("Manual timestamp validation failed");
@@ -393,24 +407,27 @@ public final class CalcFieldPreviewRegression {
         }
         target.setDeType(0);
         target.setDeExtractType(0);
-        target.setOriginName(CalcFieldExpression.bind("FROM_UNIXTIME([秒], '%Y')", "mysql", ids::get));
+        target.setOriginName(bind("FROM_UNIXTIME([秒], '%Y')", ids::get));
         verifyPreviewRows(data, draft, target, "DETAIL_PASS", List.of("2024"));
-        assertRejectedFormula("FROM_UNIXTIME()", "mysql", "unsupported_formula_function");
-        assertRejectedFormula("FROM_UNIXTIME([秒], [Hidden])", "mysql", "invalid_formula");
-        assertRejectedFormula("FROM_UNIXTIME([秒], SlEeP(1))", "mysql", "invalid_formula");
+        assertRejectedFormula("FROM_UNIXTIME([秒], [Hidden])");
+        assertRejectedFormula("FROM_UNIXTIME([秒], SlEeP(1))");
     }
 
-    private static String dialect(boolean cross) { return cross ? "calcite" : "mysql"; }
+    private static String bind(String formula, Function<String, String> references) {
+        var result = CalcFieldExpression.bindFormula(formula, references, CalcFieldValidator::isDangerousFunction);
+        if (result.needsManualValidation()) throw new AssertionError("Expected automatic preview: " + formula);
+        return result.sql();
+    }
 
-    private static void assertRejectedFormula(String formula, String adapter, String expectedCode) {
+    private static void assertRejectedFormula(String formula) {
         try {
-            CalcFieldExpression.bind(formula, adapter, name -> switch (name) {
+            bind(formula, name -> switch (name) {
                 case "Order date", "标签", "秒" -> "101";
                 default -> null;
             });
-            throw new AssertionError("Invalid formula passed binding for " + adapter + ": " + formula);
+            throw new AssertionError("Invalid formula passed binding: " + formula);
         } catch (IllegalArgumentException expected) {
-            if (!expectedCode.equals(expected.getMessage())) throw expected;
+            if (!"invalid_formula".equals(expected.getMessage())) throw expected;
         }
     }
 
@@ -429,8 +446,7 @@ public final class CalcFieldPreviewRegression {
         for (boolean cross : List.of(false, true)) {
             var draft = new DatasetGroupInfoDTO();
             draft.setIsCross(cross);
-            String bound = CalcFieldExpression.bind("EXTRACT(MONTH FROM [Order date])", dialect(cross),
-                    label -> "Order date".equals(label) ? "101" : null);
+            String bound = bind("EXTRACT(MONTH FROM [Order date])", label -> "Order date".equals(label) ? "101" : null);
             var month = field(202, 2, bound);
             draft.setAllFields(List.of(date, month));
             assertVerdict(data, draft, 202, "DETAIL_PASS");

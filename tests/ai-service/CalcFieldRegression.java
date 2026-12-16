@@ -440,6 +440,7 @@ final class CalcFieldRegression {
             case "calc-scalar-function-incomplete" -> "DATE_FORMAT([Price], )";
             case "calc-scalar-function-dangerous" -> "IFNULL([Price], LoAd_FiLe('sample'))";
             case "calc-scalar-function-query" -> "IFNULL([Price], (SELECT(1)))";
+            case "calc-scalar-function-zero" -> "IFNULL([Price], RAND())";
             case "calc-draft-output" -> "[单价(元)] * 2";
             case "calc-invalid" -> "[Unknown] * 2";
             case "calc-exhaust" -> "[Missing" + step + "] + 1";
@@ -1519,6 +1520,15 @@ final class CalcFieldRegression {
                 sibling.put("originName", original);
             }
             requests.clear();
+            digit.put("originName", "RAND()");
+            session = openCanvas(mvc, tree);
+            var manual = terminal(mvc, start(mvc, session, "Add net price and commission")).at("/result/calcField");
+            if (!"MANUAL_VALIDATION_REQUIRED".equals(manual.path("validation").asText())
+                    || !"[405] + [402]".equals(manual.path("boundExpression").asText()))
+                throw new AssertionError("A zero-argument sibling requires explicit validation: " + manual);
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+
+            requests.clear();
             rate.put("originName", "IFNULL([102], pG_SleEP(1))");
             session = openCanvas(mvc, tree);
             var field = terminal(mvc, start(mvc, session, "Add net price and commission")).at("/result/calcField");
@@ -1732,6 +1742,8 @@ final class CalcFieldRegression {
                     .content(apply)).andReturn().getResponse().getContentAsByteArray());
             if (!candidate.equals(checked.path("calcField")) || previews.get() != previousPreviews + 1)
                 throw new AssertionError("Checking application must not rerun the preview");
+            // These binding decisions happen before dispatch and do not depend on the execution dialect.
+            if (!"mysql".equals(connector)) return;
             for (String invalid : List.of("missing", "incomplete", "dangerous", "query")) {
                 requests.clear();
                 mode.set("calc-scalar-function-" + invalid);
@@ -1741,6 +1753,13 @@ final class CalcFieldRegression {
                         || unusable.hasNonNull("boundExpression") || previews.get() != previousPreviews + 1)
                     throw new AssertionError("Invalid references and malformed calls cannot be applied: " + unusable);
             }
+            requests.clear();
+            mode.set("calc-scalar-function-zero");
+            var manual = terminal(mvc, start(mvc, session, "Use a random fallback")).at("/result/calcField");
+            if (!"MANUAL_VALIDATION_REQUIRED".equals(manual.path("validation").asText())
+                    || !"IFNULL([102], RAND())".equals(manual.path("boundExpression").asText())
+                    || previews.get() != previousPreviews + 1)
+                throw new AssertionError("A zero-argument call must bind without running the preview: " + manual);
         } finally {
             previewMode = "";
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));

@@ -384,12 +384,14 @@ final class DatasetSqlDeliveryRegression {
         try {
             String executions = path + "/executions";
             String oversized = "问".repeat(30001);
-            var draft = post("/ai/conversations").header(ErrorResponses.CONTRACT, "2").contentType(MediaType.APPLICATION_JSON)
-                    .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "editorId", "oversize", "resourceId", "11",
-                            "openKey", "oversize-draft", "sql", oversized)));
-            var draftError = mvc.perform(draft).andReturn().getResponse();
-            assertOversized(draftError);
-            assertRefused(mvc, draftError, "request_input_limit", "OPEN");
+            for (var input : Map.of("sql", oversized, "sqlVariableDetails", "x".repeat(131073)).entrySet()) {
+                var draft = post("/ai/conversations").header(ErrorResponses.CONTRACT, "2").contentType(MediaType.APPLICATION_JSON)
+                        .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "editorId", "oversize", "resourceId", "11",
+                                "openKey", "oversize-" + input.getKey(), input.getKey(), input.getValue())));
+                var draftError = mvc.perform(draft).andReturn().getResponse();
+                assertOversized(draftError);
+                assertRefused(mvc, draftError, "request_input_limit", "OPEN");
+            }
             var legacyTurn = post(path + "/turns").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(), "text", oversized)));
             assertOversized(mvc.perform(legacyTurn).andReturn().getResponse());
@@ -890,7 +892,7 @@ final class DatasetSqlDeliveryRegression {
                     || !EXPANDED_SQL.equals(answer.at("/result/sql").asText())
                     || !EXPANDED_SQL.equals(answer.at("/suggestions/0/sql").asText())
                     || !answer.at("/result/text").asText().isEmpty() || !streamedText(answer).isEmpty())
-                throw new AssertionError("Reject unchecked columns and deliver only the corrected projection, without closing prose: " + answer);
+                throw new AssertionError("Reject columns refused by the engine and deliver only the corrected projection, without closing prose: " + answer);
         } finally {
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
             mode.set("general");

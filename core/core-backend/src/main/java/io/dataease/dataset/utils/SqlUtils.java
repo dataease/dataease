@@ -20,6 +20,15 @@ public class SqlUtils {
     public static Logger logger = LoggerFactory.getLogger(SqlUtils.class);
 
     public static String addSchema(String sql, String schema) {
+        try {
+            return addSchemaChecked(sql, schema);
+        } catch (SqlParseException e) {
+            DEException.throwException("使用 Calcite 进行语法分析发生了异常:" + e);
+            return null;
+        }
+    }
+
+    public static String addSchemaChecked(String sql, String schema) throws SqlParseException {
         sql = sql.trim();
         if (sql.endsWith(";")) {
             sql = sql.substring(0, sql.length() - 1);
@@ -33,13 +42,8 @@ public class SqlUtils {
         SqlParser sqlParser = SqlParser
                 .create(sql, config);
         // 生成 AST 语法树
-        SqlNode sqlNode = null;
-        try {
-            sqlNode = sqlParser.parseStmt();
-            addTableSchema(sqlNode, false, schema, config);
-        } catch (SqlParseException e) {
-            DEException.throwException("使用 Calcite 进行语法分析发生了异常:" + e);
-        }
+        SqlNode sqlNode = sqlParser.parseStmt();
+        addTableSchema(sqlNode, false, schema, config);
         String sqlRender = sqlNode.toString();
         // 处理sql中多余的`都替换成1个
         sqlRender = sqlRender.replaceAll("(`+)", "`");

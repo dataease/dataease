@@ -378,7 +378,9 @@ public class AiConversationManage implements AiToolConversationFeature {
         if (Boolean.TRUE.equals(request.lookupOnly())) throw AiErrors.error("editor_disconnected");
         var scene = scene(request.scene());
         try {
-            if (request.sql() != null && request.sql().length() > 30000) throw AiErrors.error("request_input_limit");
+            if (request.sql() != null && request.sql().length() > 30000
+                    || request.sqlVariableDetails() != null && request.sqlVariableDetails().length() > 131072)
+                throw AiErrors.error("request_input_limit");
             if (oversizedDraft) throw AiErrors.error("input_limit");
             return createSession(request, single, owner, opening, draftVersion, scene);
         } catch (AiErrors.Failure failure) {

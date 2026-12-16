@@ -458,7 +458,7 @@ public class CalciteProvider extends Provider {
             return executeCrossQuery(datasourceRequest, rows -> {
                 Map<String, Object> result = new LinkedHashMap<>();
                 result.put("fields", crossFields(rows, datasourceRequest));
-                result.put("data", getDataResult(rows));
+                result.put("data", getDataResult(rows, datasourceRequest));
                 return result;
             });
         } catch (Exception | AssertionError e) {
@@ -635,6 +635,9 @@ public class CalciteProvider extends Provider {
             SqlNode sqlNode = parser.parseStmt();
             return sqlNode.toSqlString(getDialect(value)).toString();
         } catch (Exception e) {
+            if (value.isRetainSqlFailureCause()) {
+                throw DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(e);
+            }
             LogUtil.error(e);
             DEException.throwException(e.getMessage());
         }
@@ -740,7 +743,8 @@ public class CalciteProvider extends Provider {
             ResultSet resultSet = null;
             String oracleCharset = normalizeOracleCharset(datasourceConfiguration.getCharset());
             String oracleTargetCharset = normalizeOracleCharset(datasourceConfiguration.getTargetCharset());
-            try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId())) {
+            try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId());
+                 var readOnly = previewReadOnly(datasourceRequest, con)) {
                 Statement statement = getStatement(datasourceSchemaDTO, con, datasourceRequest, datasourceConfiguration, null);
                 bindPreparedStatementValues(statement, datasourceRequest.getTableFieldWithValues(), DatasourceConfiguration.DatasourceType.valueOf(datasourceSchemaDTO.getType()), oracleCharset, oracleTargetCharset);
                 resultSet = executeQuery(statement, datasourceRequest.getQuery());
@@ -968,6 +972,26 @@ public class CalciteProvider extends Provider {
         return drivers;
     }
 
+    // Only the automatic SQL preview uses this JDBC hint. Drivers can ignore it or report it unsupported.
+    private AutoCloseable previewReadOnly(DatasourceRequest request, Connection connection) throws SQLException {
+        if (request.getExecutionDeadline() == null || !request.isRetainSqlFailureCause()) return null;
+        try {
+            if (!connection.getAutoCommit() || connection.isReadOnly()) return null;
+            connection.setReadOnly(true);
+        } catch (SQLFeatureNotSupportedException | UnsupportedOperationException unsupported) {
+            return null;
+        }
+        return () -> {
+            try {
+                connection.setReadOnly(false);
+            } catch (SQLException | RuntimeException resetFailure) {
+                if (captureEngineDataSource(request.getDatasource()) instanceof BasicDataSource pool)
+                    pool.invalidateConnection(connection);
+                throw resetFailure;
+            }
+        };
+    }
+
     public Map<String, Object> jdbcFetchResultField(DatasourceRequest datasourceRequest) throws DEException {
         DatasourceSchemaDTO value = datasourceRequest.getDsList().entrySet().iterator().next().getValue();
         datasourceRequest.setDatasource(value);
@@ -981,7 +1005,8 @@ public class CalciteProvider extends Provider {
         // schema
         ResultSet resultSet = null;
 
-        try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId())) {
+        try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId());
+             var readOnly = previewReadOnly(datasourceRequest, con)) {
 
             Statement statement = getStatement(value, con, datasourceRequest, datasourceConfiguration, null);
 
@@ -1837,7 +1862,7 @@ public class CalciteProvider extends Provider {
         return JdbcSchema.create(rootSchema, ds.getSchemaAlias(), dataSource, null, databaseSchema);
     }
 
-    private List<String[]> getDataResult(ResultSet rs) {
+    private List<String[]> getDataResult(ResultSet rs, DatasourceRequest request) throws SQLException {
         List<String[]> list = new LinkedList<>();
         try {
             ResultSetMetaData metaData = rs.getMetaData();
@@ -1870,6 +1895,7 @@ public class CalciteProvider extends Provider {
                 list.add(row);
             }
         } catch (Exception e) {
+            if (request.getExecutionDeadline() != null) throw e;
             DEException.throwException(e.getMessage());
         }
         return list;

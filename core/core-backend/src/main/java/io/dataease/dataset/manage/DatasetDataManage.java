@@ -313,7 +313,7 @@ public class DatasetDataManage {
         Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
         Long target = fieldId == null ? datasetGroupInfoDTO.getPreviewFieldId() : fieldId;
         boolean aggregatePlaceholder = Field2SQLObj.field2sqlObj(sqlMeta, fields, fields, crossDs, dsMap,
-                Utils.getParams(fields), null, pluginManage, false, target);
+                Utils.getParams(fields), null, pluginManage, false, target, fieldId != null);
         WhereTree2Str.transFilterTrees(sqlMeta, rowPermissionsTree, fields, crossDs, dsMap, Utils.getParams(fields), null, pluginManage);
         Order2SQLObj.getOrders(sqlMeta, datasetGroupInfoDTO.getSortFields(), fields, crossDs, dsMap, Utils.getParams(fields), null, pluginManage);
         String querySQL;
@@ -508,17 +508,32 @@ public class DatasetDataManage {
     }
 
     public Map<String, Object> previewSql(PreviewSqlDTO dto) throws DEException {
-        return previewSql(dto, null);
+        var preview = prepareSqlPreview(dto, null);
+        if (preview == null) return null;
+        logger.debug("calcite data preview sql: " + preview.sql());
+        Map<String, Object> data = previewQuery(preview.request(), preview.provider()::fetchResultField);
+        List<DatasetTableFieldDTO> fields = transFields((List<TableField>) data.get("fields"), false);
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("data", buildPreviewData(data, fields, new HashMap<>(), false));
+        map.put("sql", Base64.getEncoder().encodeToString(preview.sql().getBytes()));
+        return map;
     }
 
     /** Invoked only after the assistant has authorized the source and verified the proposed SQL. */
     public String previewAssistantSql(PreviewSqlDTO dto, long deadline) throws Exception {
-        return (String) previewSql(dto, deadline).get("validation");
+        var preview = prepareSqlPreview(dto, deadline);
+        if (preview == null) return "MANUAL_VALIDATION_REQUIRED";
+        return previewQuery(preview.request(), preview.provider()::previewSingleRow)
+                .map(present -> present ? "PREVIEW_PASS" : "NO_PREVIEW_ROWS")
+                .orElse("MANUAL_VALIDATION_REQUIRED");
     }
 
     public static final class UnsafePreviewQuery extends IllegalArgumentException {}
 
-    private Map<String, Object> previewSql(PreviewSqlDTO dto, Long deadline) {
+    // Preserve the editor SQL before DatasourceRequest.getQuery() moves WITH clauses for execution.
+    private record SqlPreview(Provider provider, DatasourceRequest request, String sql) {}
+
+    private SqlPreview prepareSqlPreview(PreviewSqlDTO dto, Long deadline) {
         if (dto == null || dto.getDatasourceId() == null || dto.getDatasourceId() <= 0) {
             DEException.throwException(Translator.get("i18n_dataset_table_not_exist"));
         }
@@ -544,7 +559,11 @@ public class DatasetDataManage {
         datasourceRequest.setIsCross(dto.getIsCross());
         datasourceRequest.setRetainSqlFailureCause(deadline != null || dto.getDraftRevision() != null);
         datasourceRequest.setExecutionDeadline(deadline);
-        if (deadline != null) datasourceRequest.setFetchSize(1);
+        if (deadline != null) {
+            datasourceRequest.setFetchSize(1);
+            datasourceSchemaDTO.setRetainSqlFailureCause(true);
+            checkPreviewDeadline(deadline);
+        }
         Provider provider = ProviderFactory.getProvider(datasourceSchemaDTO.getType());
 
         // parser sql params and replace default value
@@ -563,92 +582,74 @@ public class DatasetDataManage {
         }
         datasourceRequest.setTableFieldWithValues(sqlResult.getTableFieldWithValues());
 
-        // sql 作为临时表，外层加上limit
-        int limit = deadline == null ? 100 : 1;
-        String sql;
+        String table = SqlPlaceholderConstants.TABLE_PLACEHOLDER;
         if (dto.getIsCross()) {
             DatasetTableDTO currentDs = new DatasetTableDTO();
             BeanUtils.copyBean(currentDs, dto);
             currentDs.setType("sql");
             String tableSchema = datasetSQLManage.putObj2Map(dsMap, currentDs, dto.getIsCross());
-            sql = SqlUtils.addSchema(originSql, tableSchema);
-            if (Utils.isNeedOrder(List.of(datasourceSchemaDTO.getType()))) {
-                // 先根据sql获取表字段
-                String sqlField = SQLUtils.buildOriginPreviewSql(sql, 0, 0);
-                datasourceRequest.setQuery(sqlField);
-
-                // 获取数据源表的原始字段
-                List<TableField> list = previewQuery(datasourceRequest, provider::fetchTableField);
-                if (ObjectUtils.isEmpty(list)) {
-                    return deadline == null ? null : Map.of("validation", "MANUAL_VALIDATION_REQUIRED");
-                }
-                sql = SQLUtils.buildOriginPreviewSqlWithOrderBy(sql, limit, 0, String.format(SQLConstants.FIELD_DOT_FIX, list.get(0).getOriginName()) + " ASC ");
-            } else {
-                sql = SQLUtils.buildOriginPreviewSql(sql, limit, 0);
+            try {
+                table = deadline == null ? SqlUtils.addSchema(originSql, tableSchema) : SqlUtils.addSchemaChecked(originSql, tableSchema);
+            } catch (org.apache.calcite.sql.parser.SqlParseException invalid) {
+                throw DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(invalid);
             }
+        }
+        int limit = deadline == null ? 100 : 1;
+        String sql;
+        if (Utils.isNeedOrder(List.of(datasourceSchemaDTO.getType()))) {
+            String probe = SQLUtils.buildOriginPreviewSql(table, 0, 0);
+            datasourceRequest.setQuery(renderPreviewSql(provider, datasourceRequest, probe, originSql));
+            List<TableField> fields = previewQuery(datasourceRequest, provider::fetchTableField);
+            if (ObjectUtils.isEmpty(fields)) return null;
+            String orderBy = String.format(SQLConstants.FIELD_DOT_FIX, fields.getFirst().getOriginName()) + " ASC ";
+            sql = SQLUtils.buildOriginPreviewSqlWithOrderBy(table, limit, 0, orderBy);
         } else {
-            if (Utils.isNeedOrder(List.of(datasourceSchemaDTO.getType()))) {
-                // 先根据sql获取表字段
-                String sqlField = SQLUtils.buildOriginPreviewSql(SqlPlaceholderConstants.TABLE_PLACEHOLDER, 0, 0);
-
-                sqlField = provider.transSqlDialect(sqlField, datasourceRequest.getDsList());
-                // replace placeholder
-                sqlField = provider.replaceTablePlaceHolder(sqlField, originSql);
-                datasourceRequest.setQuery(sqlField);
-
-                // 获取数据源表的原始字段
-                List<TableField> list = previewQuery(datasourceRequest, provider::fetchTableField);
-                if (ObjectUtils.isEmpty(list)) {
-                    return deadline == null ? null : Map.of("validation", "MANUAL_VALIDATION_REQUIRED");
-                }
-                sql = SQLUtils.buildOriginPreviewSqlWithOrderBy(SqlPlaceholderConstants.TABLE_PLACEHOLDER, limit, 0, String.format(SQLConstants.FIELD_DOT_FIX, list.get(0).getOriginName()) + " ASC ");
-            } else {
-                sql = SQLUtils.buildOriginPreviewSql(SqlPlaceholderConstants.TABLE_PLACEHOLDER, limit, 0);
-            }
-            logger.debug("calcite data preview sql: " + sql);
-            sql = provider.transSqlDialect(sql, datasourceRequest.getDsList());
-            // replace placeholder
-            logger.debug("calcite data preview sql: " + sql);
-            sql = provider.replaceTablePlaceHolder(sql, originSql);
+            sql = SQLUtils.buildOriginPreviewSql(table, limit, 0);
         }
-
+        sql = renderPreviewSql(provider, datasourceRequest, sql, originSql);
         datasourceRequest.setQuery(sql);
-        if (deadline != null) {
-            Optional<Boolean> row = previewQuery(datasourceRequest, provider::previewSingleRow);
-            return Map.of("validation", row.map(present -> present ? "PREVIEW_PASS" : "NO_PREVIEW_ROWS")
-                    .orElse("MANUAL_VALIDATION_REQUIRED"));
+        return new SqlPreview(provider, datasourceRequest, sql);
+    }
+
+    private String renderPreviewSql(Provider provider, DatasourceRequest request, String sql, String originSql) {
+        if (request.getIsCross()) return sql;
+        checkPreviewDeadline(request.getExecutionDeadline());
+        try {
+            String dialect = provider.transSqlDialect(sql, request.getDsList());
+            return provider.replaceTablePlaceHolder(dialect, originSql);
+        } catch (RuntimeException failure) {
+            if (request.getExecutionDeadline() != null) throw new PreviewQueryFailure(failure, true);
+            throw failure;
         }
-        logger.debug("calcite data preview sql: " + sql);
-        Map<String, Object> data = previewQuery(datasourceRequest, provider::fetchResultField);
-        // 重新构造data
-        List<TableField> fList = (List<TableField>) data.get("fields");
-        List<DatasetTableFieldDTO> fields = transFields(fList, false);
-        Map<String, Object> previewData = buildPreviewData(data, fields, new HashMap<>(), false);
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("data", previewData);
-        map.put("sql", Base64.getEncoder().encodeToString(sql.getBytes()));
-        return map;
     }
 
     /** Distinguishes the provider query from parameter preparation and result formatting. */
     public static final class PreviewQueryFailure extends RuntimeException {
         public PreviewQueryFailure(RuntimeException cause) {
-            super(cause.getMessage(), cause);
+            this(cause, false);
         }
+
+        private PreviewQueryFailure(RuntimeException cause, boolean assistant) {
+            super(assistant ? Translator.get("i18n_error_internal") : cause.getMessage(), cause);
+        }
+    }
+
+    private void checkPreviewDeadline(Long deadline) {
+        if (deadline != null && System.currentTimeMillis() >= deadline)
+            throw new PreviewQueryFailure(DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM_TIMEOUT, "i18n_error_internal")
+                    .causedBy(new java.sql.SQLTimeoutException()));
     }
 
     private <T> T previewQuery(DatasourceRequest request, Function<DatasourceRequest, T> query) {
         // The editor may need a field probe before the final SELECT. Guard both after dialect translation and WITH handling.
         if (request.getExecutionDeadline() != null) {
             if (!SqlUtil.isSingleReadQuery(request.getQuery())) throw new UnsafePreviewQuery();
-            if (System.currentTimeMillis() >= request.getExecutionDeadline())
-                throw new PreviewQueryFailure(DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM_TIMEOUT, "i18n_error_internal")
-                        .causedBy(new java.sql.SQLTimeoutException()));
+            checkPreviewDeadline(request.getExecutionDeadline());
         }
         try {
             return query.apply(request);
         } catch (RuntimeException failure) {
-            if (request.isRetainSqlFailureCause()) throw new PreviewQueryFailure(failure);
+            if (request.isRetainSqlFailureCause()) throw new PreviewQueryFailure(failure, request.getExecutionDeadline() != null);
             throw failure;
         }
     }

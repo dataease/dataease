@@ -3,6 +3,7 @@ package io.dataease.ai.scene.calc;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.api.dataset.union.UnionDTO;
+import io.dataease.engine.calc.CalcFieldValidator;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import java.util.*;
 
@@ -149,7 +150,7 @@ final class CalcFieldInputs {
             binding = CalcFieldExpression.bindFormula(f.getOriginName(), ref -> {
                 if (!ownsParameter(id, ref)) dependencies(ref, path, expanded);
                 return ref;
-            });
+            }, CalcFieldValidator::isDangerousFunction);
         }
         path.remove(id);
         return binding;
@@ -167,7 +168,7 @@ final class CalcFieldInputs {
             if (!ownsParameter(target.getId().toString(), id)) dependencies(id, new HashSet<>(), expanded);
             displayNames.put(id, label);
             return id;
-        });
+        }, CalcFieldValidator::isDangerousFunction);
         target.setOriginName(binding.sql());
         if (!preserveType) {
             target.setDeType(deType);

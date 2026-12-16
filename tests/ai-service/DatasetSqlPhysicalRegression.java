@@ -64,7 +64,7 @@ public final class DatasetSqlPhysicalRegression {
                 });
             }
         };
-        var scene = new AiDatasetSqlScene(metadata, new AiQueryDialect(new EngineManage(), null), new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), DatasetSqlRelationRegression.registry(java.util.List.of()));
+        var scene = new AiDatasetSqlScene(metadata, new AiQueryDialect(new EngineManage(), null), new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), DatasetSqlRelationRegression.registry(java.util.List.of()), DatasetSqlPreviewRegression.assistantPreview());
         var tools = scene.tools(scene.resolve("11", "")).stream().map(t -> t.name()).toList();
         if (tools.contains("list_tables") || !tools.contains("search_physical_tables"))
             throw new AssertionError("Editor must expose targeted discovery instead of a complete table list: " + tools);
@@ -144,26 +144,25 @@ public final class DatasetSqlPhysicalRegression {
         };
         var scene = new AiDatasetSqlScene(metadata, new AiQueryDialect(new EngineManage(), null),
                 new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()),
-                DatasetSqlRelationRegression.registry(List.of()));
+                DatasetSqlRelationRegression.registry(List.of()), DatasetSqlPreviewRegression.assistantPreview());
         var turn = scene.beginTurn(scene.resolve("11", ""));
         var json = new ObjectMapper();
         String qualified = "SELECT o.\"net.amount\" FROM \"Sales\".\"order.items\" o";
-        if ("NOT_RUN".equals(json.readTree(call(turn, "propose_sql", "sql", qualified)).path("status").asText()))
-            throw new AssertionError("Proposal cannot use physical columns missing this turn's checks");
+        if ("PREVIEW_PASS".equals(json.readTree(call(turn, "propose_sql", "sql", qualified)).path("status").asText()))
+            throw new AssertionError("A table outside this turn must not reach preview");
         call(turn, "get_table_fields", "table", "order.items");
         for (String risky : List.of("SELECT o.\"net.amount\" FROM \"Other\".\"order.items\" o",
-                "SELECT o.\"net.amount\" FROM \"order.items\" o", "SELECT o.missing FROM \"Sales\".\"order.items\" o",
-                "SELECT broken FROM", "SELECT * FROM \"Sales\".\"order.items\"")) {
-            if ("NOT_RUN".equals(json.readTree(call(turn, "propose_sql", "sql", risky)).path("status").asText()))
+                "SELECT o.\"net.amount\" FROM \"order.items\" o", "SELECT broken FROM")) {
+            if ("PREVIEW_PASS".equals(json.readTree(call(turn, "propose_sql", "sql", risky)).path("status").asText()))
                 throw new AssertionError("Unverified proposal became applicable: " + risky);
         }
         var verified = json.readTree(call(turn, "propose_sql", "sql", qualified));
-        if (!"NOT_RUN".equals(verified.path("status").asText())
+        if (!"PREVIEW_PASS".equals(verified.path("status").asText())
                 || !List.of("net.amount").equals(json.convertValue(verified.at("/references/order.items"), List.class)))
             throw new AssertionError("Quoted names with dots must remain individual physical identifiers: " + verified);
-        assertStatus(turn, "propose_sql", "sql", qualified + " LIMIT 10", "NOT_RUN");
-        assertStatus(turn, "propose_sql", "sql", qualified.replace("SELECT", "SELECT TOP 10"), "NOT_RUN");
-        assertStatus(turn, "propose_sql", "sql", qualified + " FETCH FIRST 10 ROWS ONLY", "NOT_RUN");
+        assertStatus(turn, "propose_sql", "sql", qualified + " LIMIT 10", "PREVIEW_PASS");
+        assertStatus(turn, "propose_sql", "sql", qualified.replace("SELECT", "SELECT TOP 10"), "PREVIEW_PASS");
+        assertStatus(turn, "propose_sql", "sql", qualified + " FETCH FIRST 10 ROWS ONLY", "PREVIEW_PASS");
     }
 
     private static void verifyDialectBindingAndProjection() throws Exception {
@@ -189,7 +188,7 @@ public final class DatasetSqlPhysicalRegression {
         };
         var scene = new AiDatasetSqlScene(metadata, new AiQueryDialect(new EngineManage(), null),
                 new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()),
-                DatasetSqlRelationRegression.registry(List.of()));
+                DatasetSqlRelationRegression.registry(List.of()), DatasetSqlPreviewRegression.assistantPreview());
         var context = scene.resolve("11", "");
         var discoveryTurn = scene.beginTurn(context, "查询所有用户");
         call(discoveryTurn, "search_registered_tables", "terms", "user");
@@ -200,23 +199,25 @@ public final class DatasetSqlPhysicalRegression {
         assertStatus(turn, "get_table_fields", "table", "History", "table_outside_task");
         if (!reads.isEmpty()) throw new AssertionError("A read outside task scope reached the driver: " + reads);
         var choice = scene.beginTurn(context, "1", List.of("Orders"));
-        assertStatus(choice, "propose_sql", "sql", "SELECT COUNT(*) FROM \"Sales\".\"Orders\"", "table_unchecked");
+        assertStatus(choice, "propose_sql", "sql", "SELECT COUNT(*) FROM \"Sales\".\"Orders\"", "PREVIEW_PASS");
+        if (!reads.isEmpty()) throw new AssertionError("A catalog check should not read every field");
+        assertStatus(choice, "propose_sql", "sql", "SELECT * FROM \"Sales\".\"History\"", "table_unchecked");
         String discovery = call(turn, "search_physical_tables", "terms", "active sales");
         if (!discovery.contains("Orders")) throw new AssertionError(discovery);
         turn.execute("get_named_table_fields", Map.of("table", "Orders", "fields", "NetAmount"), () -> {}, Long.MAX_VALUE);
-        assertStatus(turn, "propose_sql", "sql", "SELECT o.* FROM \"Sales\".\"Orders\" o", "wildcard_scope");
+        assertStatus(turn, "propose_sql", "sql", "SELECT o.* FROM \"Sales\".\"Orders\" o", "PREVIEW_PASS");
         call(turn, "get_table_fields", "table", "Orders");
-        assertStatus(turn, "propose_sql", "sql", "SELECT o.* FROM \"Sales\".\"Orders\" o", "NOT_RUN");
-        assertStatus(turn, "propose_sql", "sql", "SELECT COUNT(*) FROM \"Sales\".\"Orders\"", "NOT_RUN");
-        assertStatus(turn, "propose_sql", "sql", "SELECT NetAmount FROM \"Sales\".\"Orders\"", "column_unchecked");
+        assertStatus(turn, "propose_sql", "sql", "SELECT o.* FROM \"Sales\".\"Orders\" o", "PREVIEW_PASS");
+        assertStatus(turn, "propose_sql", "sql", "SELECT COUNT(*) FROM \"Sales\".\"Orders\"", "PREVIEW_PASS");
+        assertStatus(turn, "propose_sql", "sql", "SELECT NetAmount FROM \"Sales\".\"Orders\"", "PREVIEW_PASS");
         assertStatus(turn, "propose_sql", "sql", "SELECT \"NetAmount\" FROM \"Catalog\".\"Sales\".\"Orders\"", "namespace");
-        assertStatus(turn, "propose_sql", "sql", "SELECT \"NetAmount\" FROM \"Sales\".\"Orders\" LIMIT 1, 10", "NOT_RUN");
-        assertStatus(turn, "propose_sql", "sql", "SELECT \"NetAmount\" FROM \"Sales\".\"Orders\" LIMIT 10 OFFSET 1", "NOT_RUN");
+        assertStatus(turn, "propose_sql", "sql", "SELECT \"NetAmount\" FROM \"Sales\".\"Orders\" LIMIT 1, 10", "PREVIEW_PASS");
+        assertStatus(turn, "propose_sql", "sql", "SELECT \"NetAmount\" FROM \"Sales\".\"Orders\" LIMIT 10 OFFSET 1", "PREVIEW_PASS");
         assertStatus(turn, "propose_sql", "sql", "WITH x AS (SELECT \"NetAmount\" AS \"Total\" FROM \"Sales\".\"Orders\") "
-                + "SELECT x.\"Total\" AS sales FROM x ORDER BY sales", "NOT_RUN");
+                + "SELECT x.\"Total\" AS sales FROM x ORDER BY sales", "PREVIEW_PASS");
         assertStatus(turn, "propose_sql", "sql", "SELECT \"NetAmount\" FROM \"Sales\".\"Orders\" "
                 + "WHERE $DE_PARAM{\"NetAmount\" = $[amount]} AND \"NetAmount\" > ${minimum} "
-                + "AND \"NetAmount\" <> $f2cde[visible]", "NOT_RUN");
+                + "AND \"NetAmount\" <> $f2cde[visible]", "MANUAL_VALIDATION_REQUIRED");
 
         String draft = "SELECT \"NetAmount\" AS subtotal FROM \"Sales\".\"Orders\"";
         var editing = scene.resolve("11", draft);
@@ -226,8 +227,8 @@ public final class DatasetSqlPhysicalRegression {
         var revision = scene.beginTurn(editing, "rename subtotal");
         call(revision, "get_table_fields", "table", "Orders");
         String changed = "SELECT \"NetAmount\" AS total FROM \"Sales\".\"Orders\"";
-        assertStatus(revision, "propose_sql", "sql", changed, "NOT_RUN");
-        assertStatus(revision, "propose_sql", "sql", changed.replace(" AS total", " AS another"), "NOT_RUN");
+        assertStatus(revision, "propose_sql", "sql", changed, "PREVIEW_PASS");
+        assertStatus(revision, "propose_sql", "sql", changed.replace(" AS total", " AS another"), "PREVIEW_PASS");
 
         var joined = scene.beginTurn(editing, "Compare the draft with History");
         call(joined, "get_table_fields", "table", "Orders");
@@ -236,22 +237,20 @@ public final class DatasetSqlPhysicalRegression {
         String report = "SELECT o.\"Label]Text\", COUNT(*)" + join + " WHERE h.netamount > 0 GROUP BY o.\"Label]Text\"";
         var json = new ObjectMapper();
         var verified = json.readTree(call(joined, "propose_sql", "sql", report));
-        if (!"NOT_RUN".equals(verified.path("status").asText())
-                || !List.of("NetAmount", "Label]Text").equals(json.convertValue(verified.at("/references/Orders"), List.class))
-                || !List.of("NetAmount", "netamount").equals(json.convertValue(verified.at("/references/History"), List.class)))
+        if (!"PREVIEW_PASS".equals(verified.path("status").asText())
+                || !java.util.Set.of("NetAmount", "Label]Text").equals(json.convertValue(verified.at("/references/Orders"), java.util.Set.class))
+                || !java.util.Set.of("NetAmount", "netamount").equals(json.convertValue(verified.at("/references/History"), java.util.Set.class)))
             throw new AssertionError("Record the fields used in projection, joins, filters and grouping against their own tables: " + verified);
-        for (String invalid : List.of(
-                report.replace("SELECT o.\"Label]Text\"", "SELECT h.\"Label]Text\""),
-                report.replace("ON o.\"NetAmount\"", "ON o.netamount"),
-                report.replace("WHERE h.netamount", "WHERE o.netamount"),
-                report.replace("GROUP BY o.\"Label]Text\"", "GROUP BY h.\"Label]Text\""))) {
-            assertStatus(joined, "propose_sql", "sql", invalid, "column_unchecked");
-        }
+        // The engine resolves missing names; the assistant must not invent evidence for them.
+        var unresolved = json.readTree(call(joined, "propose_sql", "sql", report.replace("WHERE h.netamount", "WHERE o.netamount")));
+        if (!"PREVIEW_PASS".equals(unresolved.path("status").asText())
+                || unresolved.at("/references/Orders").toString().contains("netamount"))
+            throw new AssertionError("Unexpected field evidence: " + unresolved);
 
         source.set("sqlServer");
         var brackets = scene.beginTurn(scene.resolve("11", ""), "Show Label]Text in Order]Headers");
         call(brackets, "get_table_fields", "table", "Order]Headers");
-        assertStatus(brackets, "propose_sql", "sql", "SELECT [Label]]Text] FROM [Sales].[Order]]Headers]", "NOT_RUN");
+        assertStatus(brackets, "propose_sql", "sql", "SELECT [Label]]Text] FROM [Sales].[Order]]Headers]", "PREVIEW_PASS");
         assertStatus(brackets, "propose_sql", "sql", "SELECT \"Label]Text\" FROM [Sales].[Order]]Headers]", "identifier");
 
         source.set("mysql");
@@ -260,17 +259,17 @@ public final class DatasetSqlPhysicalRegression {
         var missing = json.readTree(call(ticks, "propose_sql", "sql", "SELECT `Label``Text` FROM `Order``Headers`"));
         if (!"namespace".equals(missing.path("code").asText())) throw new AssertionError(missing);
         String reference = missing.path("expectedTableReference").asText();
-        assertStatus(ticks, "propose_sql", "sql", "SELECT `Label``Text` FROM " + reference, "NOT_RUN");
-        assertStatus(ticks, "propose_sql", "sql", "SELECT `Label``Text` FROM `Sales`.`Order``Headers` LIMIT 10 OFFSET 1", "NOT_RUN");
+        assertStatus(ticks, "propose_sql", "sql", "SELECT `Label``Text` FROM " + reference, "PREVIEW_PASS");
+        assertStatus(ticks, "propose_sql", "sql", "SELECT `Label``Text` FROM `Sales`.`Order``Headers` LIMIT 10 OFFSET 1", "PREVIEW_PASS");
         var ambiguous = scene.beginTurn(scene.resolve("11", ""), "Show History");
         ambiguous.execute("get_named_table_fields", Map.of("table", "History", "fields", "NetAmount"), () -> {}, Long.MAX_VALUE);
-        assertStatus(ambiguous, "propose_sql", "sql", "SELECT `NetAmount` FROM `Sales`.`History`", "ambiguous");
+        assertStatus(ambiguous, "propose_sql", "sql", "SELECT `NetAmount` FROM `Sales`.`History`", "PREVIEW_PASS");
 
         var cross = scene.resolve(new io.dataease.api.ai.conversation.AiConversationDtos.Open(
                 "dataset-sql", "11", "node", "", null, null, true));
         var calcite = scene.beginTurn(cross, "Show NetAmount in Orders");
         call(calcite, "get_table_fields", "table", "Orders");
-        assertStatus(calcite, "propose_sql", "sql", "SELECT `NetAmount` FROM `Orders`", "NOT_RUN");
+        assertStatus(calcite, "propose_sql", "sql", "SELECT `NetAmount` FROM `Orders`", "PREVIEW_PASS");
         var qualified = json.readTree(call(calcite, "propose_sql", "sql", "SELECT `NetAmount` FROM `Sales`.`Orders`"));
         if (!"namespace".equals(qualified.path("code").asText()) || !"`Orders`".equals(qualified.path("expectedTableReference").asText()))
             throw new AssertionError("A cross-source correction must keep the physical name without the source schema: " + qualified);
@@ -352,7 +351,7 @@ public final class DatasetSqlPhysicalRegression {
         if (size == 591) {
             var scene = new AiDatasetSqlScene(metadata, new AiQueryDialect(new EngineManage(), null),
                     new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()),
-                    DatasetSqlRelationRegression.registry(List.of()));
+                    DatasetSqlRelationRegression.registry(List.of()), DatasetSqlPreviewRegression.assistantPreview());
             var turn = scene.beginTurn(scene.resolve("11", ""), "查询所有用户");
             var translated = json.readTree(call(turn, "search_physical_tables", "terms", "user"));
             var returned = translated.path("candidates").findValuesAsText("table");

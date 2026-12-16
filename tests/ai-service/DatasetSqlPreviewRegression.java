@@ -44,6 +44,7 @@ final class DatasetSqlPreviewRegression {
         return new DatasetDataManage() {
             @Override public String previewAssistantSql(PreviewSqlDTO request, long deadline) {
                 String sql = new String(Base64.getDecoder().decode(request.getSql()), StandardCharsets.UTF_8);
+                if (sql.contains("MISSING_COLUMN")) throw queryFailure("42S22", 1054);
                 if (INVALID_FUNCTION.equals(sql)) throw queryFailure("42883", 0);
                 return "PREVIEW_PASS";
             }
@@ -86,11 +87,9 @@ final class DatasetSqlPreviewRegression {
         if ("user".equals(role) && !last.path("content").asText().contains(REPAIR))
             return frame(Map.of("content", "The preview alone does not establish the cause."), "stop");
         if ("user".equals(role)) return frame(Map.of("content", CHECK, "tool_calls", List.of(
-                Map.of("id", "early", "type", "function", "index", 0,
-                        "function", Map.of("name", "propose_sql", "arguments", JSON.writeValueAsString(Map.of("sql", FIXED)))))), "tool_calls");
+                Map.of("id", "read", "type", "function", "index", 0,
+                        "function", Map.of("name", "get_table_fields", "arguments", "{\"table\":\"AI_PROBE\"}")))), "tool_calls");
         var feedback = JSON.readTree(last.path("content").asText());
-        if ("early".equals(turn) && "table_unchecked".equals(feedback.path("code").asText()))
-            return call("read", "get_table_fields", "{\"table\":\"AI_PROBE\"}");
         if ("read".equals(turn) && feedback.path("fields").findValuesAsText("name").contains("ID"))
             return call("trial", "propose_sql", JSON.writeValueAsString(Map.of("sql", INVALID_FUNCTION)));
         if ("trial".equals(turn) && "INVALID".equals(feedback.path("status").asText())
