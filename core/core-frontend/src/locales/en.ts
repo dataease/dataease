@@ -171,6 +171,8 @@ export default {
     overwrite_edits: 'This will overwrite edits made after this suggestion was requested.',
     unavailable_reference: 'The referenced suggestion is unavailable.',
     editor_title: 'SQL assistant',
+    assistant_title: 'AI assistant',
+    empty_guide: 'Hi! AI assistant is here to help',
     replace_draft: 'Replace the entire SQL draft with this suggestion?',
     sql_evidence: 'Tables and fields used',
     sql_reference: 'Referenced in SQL',
@@ -324,6 +326,7 @@ export default {
     tool_result: 'Result',
 
     stop: 'Stop generating',
+    send_prompt: 'Please enter your question',
     hide: 'Hide assistant',
     expand: 'Expand assistant',
     title: 'AI conversation demo (development acceptance)',
