@@ -67,6 +67,103 @@ public class Regression {
         check(process.waitFor() == 0);
         return Files.readAllBytes(output);
     }
+    static void sharePassword() throws Exception {
+        var share = new io.dataease.share.dao.auto.entity.XpackShare();
+        share.setId(1L);
+        share.setResourceId(123L);
+        share.setCreator(456L);
+        share.setOid(789L);
+        share.setType(1);
+        share.setUuid("abcdefgh");
+        share.setPwd("fixture,中文");
+        var manage = new io.dataease.share.manage.XpackShareManage();
+        var repository = io.dataease.share.dao.auto.mapper.XpackShareRepository.class;
+        inject(manage, "xpackShareRepository", java.lang.reflect.Proxy.newProxyInstance(
+                repository.getClassLoader(), new Class<?>[]{repository}, (proxy, method, args) -> {
+                    if ("findOne".equals(method.getName())) return Optional.of(share);
+                    throw new AssertionError(method.getName());
+                }));
+        inject(manage, "shareAuthorizationManage", new io.dataease.share.manage.ShareAuthorizationManage() {
+            @Override public Long requireValidShare(io.dataease.share.dao.auto.entity.XpackShare value) {
+                if (value.getCreator() == null) throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "denied");
+                return 1L;
+            }
+        });
+        inject(manage, "sysParameterManage", new io.dataease.system.manage.SysParameterManage() {
+            @Override public io.dataease.api.system.vo.ShareBaseVO shareBase() { return null; }
+        });
+        inject(manage, "shareTicketManage", new io.dataease.share.manage.ShareTicketManage());
+        var secrets = new io.dataease.share.manage.ShareSecretManage();
+        inject(secrets, "defaultPwd", UUID.randomUUID().toString());
+        inject(manage, "shareSecretManage", secrets);
+        var server = new io.dataease.share.server.XpackShareServer();
+        inject(server, "xpackShareManage", manage);
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(server)
+                .setControllerAdvice(new io.dataease.result.ResultResponseBodyAdvice(),
+                        new io.dataease.exception.GlobalExceptionHandler()).build();
+        String valid = RsaUtils.encryptStr(share.getUuid() + "," + share.getPwd());
+        byte[] wrapped = Base64.getDecoder().decode(valid.substring(3));
+        wrapped[0] ^= 1;
+        String invalidKey = "v2." + Base64.getEncoder().encodeToString(wrapped);
+        wrapped[0] ^= 1;
+        wrapped[wrapped.length - 1] ^= 1;
+        String invalidTag = "v2." + Base64.getEncoder().encodeToString(wrapped);
+        String failure = null, challenge = null;
+        for (String input : List.of(valid, RsaUtils.encryptStr("abcdefgh,wrong"), "", "v2.!", "v2.AA==",
+                "a".repeat(6000), RsaUtils.encryptStr("short"), invalidKey, invalidTag)) {
+            var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                    .post("/share/validate").contentType(MediaType.APPLICATION_JSON)
+                    .content(JSON.writeValueAsBytes(Map.of("ciphertext", input)))).andReturn().getResponse();
+            check(response.getStatus() == 200);
+            String body = response.getContentAsString();
+            var result = JSON.readTree(body);
+            check(result.path("code").asInt(-1) == 0 && result.path("data").isBoolean());
+            check(result.get("data").asBoolean() == valid.equals(input));
+            if (!valid.equals(input)) {
+                if (failure == null) failure = body;
+                check(body.equals(failure));
+            }
+            var proxy = proxyInfo(mvc, input, valid.equals(input));
+            check(proxy.path("pwdValid").asBoolean() == valid.equals(input));
+            if (!valid.equals(input)) {
+                if (challenge == null) challenge = proxy.toString();
+                check(challenge.equals(proxy.toString()));
+            }
+        }
+        share.setTicketRequire(true);
+        check(!proxyInfo(mvc, valid, false).at("/ticketValidVO/ticketValid").asBoolean(true));
+        share.setTicketRequire(false);
+        share.setPwd(null);
+        check(proxyInfo(mvc, "", true).path("pwdValid").asBoolean());
+        share.setPwd("fixture,中文");
+        share.setExp(1L);
+        check(proxyInfo(mvc, valid, false).path("exp").asBoolean());
+        share.setExp(null);
+        share.setCreator(null);
+        denied(() -> manage.validatePwd(new io.dataease.api.xpack.share.request.XpackSharePwdValidator(valid)));
+    }
+
+    static com.fasterxml.jackson.databind.JsonNode proxyInfo(org.springframework.test.web.servlet.MockMvc mvc,
+                                                          String ciphertext, boolean authorized) throws Exception {
+        var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .post("/share/proxyInfo").contentType(MediaType.APPLICATION_JSON)
+                .content(JSON.writeValueAsBytes(Map.of("uuid", "abcdefgh", "ciphertext", ciphertext))))
+                .andReturn().getResponse();
+        check(response.getStatus() == 200);
+        var result = JSON.readTree(response.getContentAsByteArray());
+        check(result.path("code").asInt(-1) == 0);
+        var data = result.path("data");
+        check(data.path("pwdValid").isBoolean());
+        check(response.containsHeader(io.dataease.constant.AuthConstant.LINK_TOKEN_KEY) == authorized);
+        if (authorized) {
+            check(data.path("resourceId").asLong() == 123L && data.path("uid").asLong() == 456L);
+        } else {
+            check(!data.hasNonNull("resourceId") && !data.hasNonNull("uid") && !data.hasNonNull("type"));
+            check(!data.path("ticketValidVO").hasNonNull("args"));
+        }
+        return data;
+    }
+
     public static void main(String[] args) throws Exception {
         Path root = Path.of(args[0]), temp = Path.of(args[1]);
         new io.dataease.i18n.Translator().setMessageSource(new org.springframework.context.support.StaticMessageSource());
@@ -76,7 +173,22 @@ public class Regression {
         var pair = RsaUtils.generate();
         var rsa = new CoreRsa(); rsa.setPublicKey(pair.getPublicKey()); rsa.setPrivateKey(pair.getPrivateKey());
         rsa.setAesKey("abcdefghijklmnop");
-        new RsaUtils().setRsaManage(new RsaManage() { @Override public CoreRsa query() { return rsa; } });
+        var keys = new RsaManage() { @Override public CoreRsa query() { return rsa; } };
+        new RsaUtils().setRsaManage(keys);
+        sharePassword();
+        // A key lookup failure with the same public message must never become a password mismatch.
+        String sealed = RsaUtils.encryptStr("abcdefgh,fixture");
+        var lookupError = DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        try {
+            new RsaUtils().setRsaManage(new RsaManage() { @Override public CoreRsa query() { throw lookupError; } });
+            new io.dataease.share.manage.XpackShareManage().validatePwd(
+                    new io.dataease.api.xpack.share.request.XpackSharePwdValidator(sealed));
+            throw new AssertionError("Key lookup error was swallowed");
+        } catch (DEException e) {
+            check(e == lookupError);
+        } finally {
+            new RsaUtils().setRsaManage(keys);
+        }
         check(RsaUtils.publicKey().equals(pair.getPublicKey()));
         check(!RsaUtils.publicKey().contains(rsa.getAesKey()));
         // Pre-deployment-key ciphertext is no longer accepted by the runtime decrypt path;

@@ -63,24 +63,24 @@ public class RsaRegression {
                 @Override public CoreRsa query() { return stored; }
                 @Override public void save() { throw new AssertionError("Keys must never be replaced"); }
             });
-            // Cipher("RSA") is the historical Java transformation; persisted/transmitted
+            // Cipher("RSA") is the historical Java transformation; trusted persisted
             // ciphertext made by that implementation must remain decryptable.
             var legacyCipher = javax.crypto.Cipher.getInstance("RSA");
             legacyCipher.init(javax.crypto.Cipher.ENCRYPT_MODE, pair.getPublic());
             String historical = Base64.getEncoder().encodeToString(legacyCipher.doFinal(
                     "historical-rsa-value".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-            check("historical-rsa-value".equals(RsaUtils.decryptStr(historical)));
+            check("historical-rsa-value".equals(RsaUtils.decryptStr(historical, stored.getPrivateKey())));
+            denied(() -> RsaUtils.decryptStr(historical));
+            denied(() -> RsaUtils.decryptStr("v2." + historical));
             RsaUtils.checkKeyPair();
             check(stored.getPublicKey().equals(Base64.getEncoder().encodeToString(pair.getPublic().getEncoded())));
             check(stored.getAesKey().equals("abcdefghijklmnop"));
             for (String plain : new String[]{"login-password", "a".repeat(bits / 8 - 11), "中文多块配置".repeat(100)}) {
                 String encrypted = RsaUtils.encryptStr(plain);
                 check(plain.equals(RsaUtils.decryptStr(encrypted)));
-                byte[] truncated = Base64.getDecoder().decode(encrypted);
-                try {
-                    RsaUtils.decryptStr(Base64.getEncoder().encodeToString(Arrays.copyOf(truncated, truncated.length - 1)));
-                    throw new AssertionError("Truncated RSA block accepted");
-                } catch (RuntimeException expected) { assertions++; }
+                byte[] bytes = Base64.getDecoder().decode(encrypted.substring(3));
+                String truncated = Base64.getEncoder().encodeToString(Arrays.copyOf(bytes, bytes.length - 1));
+                denied(() -> RsaUtils.decryptStr("v2." + truncated));
             }
             Path input = temp.resolve("rsa-input.json"), output = temp.resolve("rsa-output.json");
             JSON.writeValue(input.toFile(), Map.of("publicKey", stored.getPublicKey(), "bits", bits));
