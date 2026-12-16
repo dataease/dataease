@@ -144,6 +144,8 @@ const loadFields = async (tableName: string) => {
 
 onMounted(load)
 
+// An AI refresh can replace the table request while the user is opening the drawer.
+let pendingRelation: Relation | undefined
 const loadTables = async () => {
   const request = listRequest
   loadingTables.value = true
@@ -151,11 +153,15 @@ const loadTables = async () => {
     const { data } = await listDatasourceTables({ datasourceId: props.datasourceId })
     if (request !== listRequest) return false
     tables.value = data
+    if (pendingRelation) showRelation(pendingRelation)
     return true
   } catch {
     return false
   } finally {
-    if (request === listRequest) loadingTables.value = false
+    if (request === listRequest) {
+      pendingRelation = undefined
+      loadingTables.value = false
+    }
   }
 }
 
@@ -173,12 +179,17 @@ const runSave = async (action: () => Promise<unknown>) => {
   }
 }
 
-const openRelation = async (row?: Relation) => {
-  if (loadingTables.value || saving.value || !(await loadTables())) return
-  fieldsByTable.clear()
-  relation.value = row
+const openRelation = (row?: Relation) => {
+  if (loadingTables.value || saving.value) return
+  pendingRelation = row
     ? { ...row, conditions: row.conditions.map(condition => ({ ...condition })) }
     : newRelation()
+  void loadTables()
+}
+
+const showRelation = (draft: Relation) => {
+  fieldsByTable.clear()
+  relation.value = draft
   drawer.value = true
   void loadFields(relation.value.leftTable)
   void loadFields(relation.value.rightTable)

@@ -274,6 +274,87 @@ async function startMetadata(drawer) {
   await drawer.submitButton().onClick()
 }
 
+function relationPanel(context, requests) {
+  const file = new URL('../../src/' + datasource + 'DatasourceRelation.vue', import.meta.url)
+  const { descriptor } = parse(readFileSync(file, 'utf8'))
+  const { content } = compileScript(descriptor, { id: 'relation' })
+  const component = evaluate(content, {
+    vue: { ...vue, onMounted: noop, useModel: () => vue.ref('') },
+    '@/assets/svg/icon_edit_outlined.svg': {},
+    '@/assets/svg/icon_delete-trash_outlined.svg': {},
+    'element-plus-secondary': {},
+    '@/views/visualized/data/dataset/form/util': {},
+    '@/components/grid-table/src/GridTable.vue': {},
+    './DatasourceMetadataAi.vue': {},
+    '@/hooks/web/useI18n': { useI18n: () => ({ t: key => key }) },
+    '@/api/datasource': {
+      listDatasourceTables: () => requests.shift().promise,
+      getTableField: async () => ({ data: [] })
+    },
+    '@/api/datasourceRelation': { listDatasourceRelations: async () => ({ data: [] }) }
+  })
+  const scope = vue.effectScope()
+  context.after(() => scope.stop())
+  return scope.run(() =>
+    vue.proxyRefs(
+      component.default.setup({ datasourceId: '11', canManage: true }, { expose: noop })
+    )
+  )
+}
+
+test('a metadata refresh keeps a pending add until the latest table list arrives', async context => {
+  const manual = Promise.withResolvers()
+  const refresh = Promise.withResolvers()
+  const panel = relationPanel(context, [manual, refresh])
+  void panel.openRelation()
+  const loading = panel.load()
+  manual.resolve({ data: [{ tableName: 'old' }] })
+  await settle()
+  assert.equal(panel.drawer, false)
+  assert.equal(panel.loadingTables, true)
+  refresh.resolve(await available())
+  await loading
+  assert.equal(panel.drawer, true)
+  assert.equal(panel.relation.name, '')
+  assert.deepEqual([...panel.tableOptions], ['A', 'B'])
+})
+
+test('a metadata refresh opens the selected relation once even if the edit request finishes last', async context => {
+  const manual = Promise.withResolvers()
+  const refresh = Promise.withResolvers()
+  const panel = relationPanel(context, [manual, refresh])
+  const row = { ...panel.newRelation(), id: '42', name: 'AB', leftTable: 'A', rightTable: 'B' }
+  void panel.openRelation(row)
+  const loading = panel.load()
+  refresh.resolve(await available())
+  await loading
+  assert.equal(panel.drawer, true)
+  assert.equal(panel.relation.id, row.id)
+  assert.deepEqual([...panel.fieldsByTable.keys()], ['A', 'B'])
+  panel.drawer = false
+  manual.resolve({ data: [{ tableName: 'old' }] })
+  await settle()
+  assert.equal(panel.drawer, false)
+  assert.deepEqual([...panel.tableOptions], ['A', 'B'])
+})
+
+test('a failed metadata table refresh clears the pending open before a retry', async context => {
+  const manual = Promise.withResolvers()
+  const refresh = Promise.withResolvers()
+  const panel = relationPanel(context, [manual, refresh, { promise: available() }])
+  void panel.openRelation()
+  const loading = panel.load()
+  refresh.reject(new Error('table list unavailable'))
+  await loading
+  manual.resolve(await available())
+  await settle()
+  assert.equal(panel.loadFailed, true)
+  assert.equal(panel.drawer, false)
+  await panel.load()
+  assert.equal(panel.loadFailed, false)
+  assert.equal(panel.drawer, false)
+})
+
 test('metadata tasks on two datasources announce their own results and refresh only the visible list', async context => {
   const polls = []
   const drawer = await metadataDrawer(
