@@ -546,7 +546,9 @@ defineExpose({ open })
             </button>
             <button :class="activeTab === 'mapping' ? 'active' : ''" @click="activeTab = 'mapping'">
               {{ t('data_source.append_field_mapping') }}
-              <span v-if="hasUnmatched || hasDuplicateSource" class="small-error">1</span>
+              <span v-if="activeSheetMissingCount > 0" class="small-error">{{
+                activeSheetMissingCount
+              }}</span>
             </button>
             <button
               v-if="validationFailed"
