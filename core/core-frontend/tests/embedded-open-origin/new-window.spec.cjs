@@ -47,7 +47,9 @@ const initApi = async (token, origin) => {
 };
 const onMounted = callback => mounted.push(callback);
 const onUnmounted = callback => unmounted.push(callback);
-const defineEmits = () => () => result.loaded++;
+const defineEmits = () => event => {
+  if (event === 'loaded') result.loaded++;
+};
 window.dispose = () => unmounted.forEach(callback => callback());
 ${code}
 mounted.forEach(callback => callback());

@@ -70,6 +70,20 @@ export const userStore = defineStore('user', {
     }
   },
   actions: {
+    resetLegacyProxySession() {
+      const proxy = wsCache.get('user.proxyInfo')
+      const secret = proxy?.proxySecret
+      // Legacy proxies used a bare Base64 RSA block. Never keep the administrator token alone.
+      if (
+        proxy?.proxy &&
+        typeof secret === 'string' &&
+        secret.length >= 172 &&
+        secret.length % 4 === 0 &&
+        /^[A-Za-z0-9+/]+={0,2}$/.test(secret)
+      ) {
+        this.clear()
+      }
+    },
     async setUser() {
       const user = await import('@/api/user')
       const res = await user.userInfo()
