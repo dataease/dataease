@@ -1339,7 +1339,6 @@ export default {
     append_mapping_saved_hint: '對應儲存後用於後續手動及定時任務',
     append_validated_hint: '校驗通過，儲存後用於手動和定時任務',
     append_validate_before_save_hint: '當前規則 v{version}，儲存前需校驗最新檔案',
-    append_unmatched_tip: '欄位未對應，請先處理差異',
     append_no_change_tip: '追加不改變既有欄位與歷史資料',
     append_total_rows: '解析總列數',
     append_blank_rows: '全空列數',

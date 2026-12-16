@@ -300,7 +300,7 @@ const hasAppendableSheets = computed(() =>
 const footerNote = computed(() => {
   if (!hasAppendableSheets.value) return t('data_source.append_nothing')
   if (hasBlockingSheetIssue.value || hasUnmatched.value || hasDuplicateSource.value) {
-    return t('data_source.append_unmatched_tip')
+    return ''
   }
   if (validationFailed.value) return t('data_source.append_validation_failed')
   return t('data_source.append_no_change_tip')
@@ -411,7 +411,6 @@ const buildSheets = () => {
 
 const checkMapping = (): boolean => {
   if (hasBlockingSheetIssue.value) {
-    ElMessage.warning(t('data_source.append_unmatched_tip'))
     return false
   }
   for (const sheet of sheets.value) {

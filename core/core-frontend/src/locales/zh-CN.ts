@@ -1336,7 +1336,6 @@ export default {
     append_mapping_saved_hint: '映射保存后用于后续手动及定时任务',
     append_validated_hint: '校验通过，保存后用于手动和定时任务',
     append_validate_before_save_hint: '当前规则 v{version}，保存前需校验最新文件',
-    append_unmatched_tip: '字段未匹配，请先处理差异',
     append_no_change_tip: '追加不改变原有字段和历史数据',
     append_total_rows: '解析总行数',
     append_blank_rows: '全空行数',

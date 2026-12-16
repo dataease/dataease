@@ -1510,7 +1510,6 @@ export default {
     append_validated_hint: 'Validation passed. Saved rules are used for manual and scheduled runs',
     append_validate_before_save_hint:
       'Current rule v{version}. Validate the latest file before saving',
-    append_unmatched_tip: 'Fields unmatched. Resolve differences first',
     append_no_change_tip: 'Append does not change existing fields or history',
     append_total_rows: 'Parsed rows',
     append_blank_rows: 'Blank rows',
