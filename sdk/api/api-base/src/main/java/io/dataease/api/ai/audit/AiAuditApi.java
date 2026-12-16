@@ -21,7 +21,11 @@ public interface AiAuditApi {
                     null, null, null, null, null, null);
         }
     }
-    record Option(String id, String label) { }
+    record Option(String id, String label,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String modelIdentifier,
+            @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean deleted) {
+        public Option(String id, String label) { this(id, label, null, false); }
+    }
     record FilterOptions(List<Option> organizations, List<String> features, List<Option> models, List<String> statuses) { }
     record Page(List<Summary> items, long total, int page, int pageSize, FilterOptions options) {
         public Page(List<Summary> items, long total, int page, int pageSize) {

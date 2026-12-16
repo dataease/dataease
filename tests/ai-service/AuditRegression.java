@@ -18,6 +18,7 @@ import io.dataease.ai.server.AiConversationServer;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import io.dataease.api.ai.audit.AiAuditApi.FailedItem;
@@ -143,7 +144,10 @@ public final class AuditRegression {
             candidate.setModelIdentifier("audit-model"); candidate.setApiKey("synthetic-audit-secret");
             candidate.setTestProof(configuration.testProof(configuration.candidate(candidate, true)));
             var model = configuration.save(candidate, true); var settings = configuration.setting();
+            var unused = configuration.detail(settings.getDefaultModelId());
             configuration.saveSettings(new SettingsChange(settings.getRowVersion(), true, model.id(), false, 60, 30000, 4096, 5, 2, configuration.impact("SETTINGS", model.id() + ":true").token()));
+            configuration.action(unused.id(), new ModelAction(unused.rowVersion(), false,
+                    configuration.impact("DISABLE", unused.id().toString()).token()), false);
             var admissionErrors = List.of("key_unavailable", "configuration_unavailable", "policy_blocked", "input_limit");
             AiConversationScene scene = new AiConversationScene() {
                 public String code() { return "sql"; }
@@ -226,7 +230,10 @@ public final class AuditRegression {
                         default -> current;
                     };
                 }
-                public void verify(Identity identity, boolean configurationAccess) { access.verify(identity, configurationAccess); }
+                public void verify(Identity identity, boolean configurationAccess) {
+                    if (configurationAccess && "records-reader".equals(mode.get())) throw AiErrors.error("forbidden");
+                    access.verify(identity, configurationAccess);
+                }
                 public AiDeploymentMode.State mode() { return access.mode(); }
             };
             var auditManager = new org.springframework.orm.jpa.JpaTransactionManager(factory) {
@@ -265,6 +272,19 @@ public final class AuditRegression {
                             new io.dataease.ai.server.AiTaskServer(tasks), new io.dataease.ai.server.AiAvailabilityServer(access, runtime))
                     .setControllerAdvice(new io.dataease.exception.GlobalExceptionHandler())
                     .addFilters(new io.dataease.filter.RequestIdFilter(), new io.dataease.ai.audit.AiDiagnosticRequest()).build();
+            var currentModels = new HashSet<JsonNode>();
+            for (var configured : List.of(model, unused)) {
+                currentModels.add(json.createObjectNode().put("id", configured.id().toString())
+                        .put("label", configured.name()).put("modelIdentifier", configured.modelIdentifier()));
+            }
+            mode.set("records-reader");
+            var empty = json.readTree(mvc.perform(get("/ai/audit")).andReturn().getResponse().getContentAsString());
+            if (empty.path("total").asLong(-1) != 0 || !modelOptions(empty).equals(currentModels))
+                throw new AssertionError("Without audit rows, readers must see only the ID, name and identifier of every current model");
+            decision.set(false);
+            denied(mvc, "/ai/audit");
+            decision.set(true);
+            mode.set("normal");
             var retention = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mvc.perform(get("/ai/settings")).andReturn().getResponse().getContentAsString());
             retention.put("expectedVersion",retention.path("rowVersion").asLong()); retention.putObject("retention").put("auditDays",45).put("deliveryDays",7);
             if (mvc.perform(post("/ai/settings").contentType("application/json").content(json.writeValueAsBytes(retention))).andReturn().getResponse().getStatus() != 200) throw new AssertionError("configured audit retention through public settings API");
@@ -429,6 +449,10 @@ public final class AuditRegression {
             int listed = pageOfExecutions.path("items").findValuesAsText("executionId").indexOf(execution);
             if (listed < 0 || pageOfExecutions.toString().contains("audit-question"))
                 throw new AssertionError("Recent audit list must contain the actual attempt without request evidence: " + pageOfExecutions);
+            var uncalled = json.readTree(mvc.perform(get("/ai/audit").param("modelId", unused.id().toString()))
+                    .andReturn().getResponse().getContentAsString());
+            if (uncalled.path("total").asLong(-1) != 0 || !uncalled.path("items").isEmpty() || !modelOptions(uncalled).equals(currentModels))
+                throw new AssertionError("Selecting a disabled model with no calls must return no rows and preserve the model options");
             var match = assertDiagnosticMatch(mvc, json, execution, execution);
             var summary = json.readTree(mvc.perform(get("/ai/audit/" + execution + "/summary")).andReturn().getResponse().getContentAsString());
             if (!"Audit fixture".equals(summary.path("modelName").asText()) || !"audit-model".equals(summary.path("modelIdentifier").asText())
@@ -642,7 +666,7 @@ public final class AuditRegression {
             if (!invalidAudit.toString().contains("invalid-private-payload") || invalidAudit.toString().contains("synthetic-audit-secret")) throw new AssertionError("invalid upstream protocol body is preserved safely as incomplete evidence");
 
             verifySynchronousDiagnostic(mvc, json);
-            verifyAuditPage(mvc, json, jdbc, mode, decision, restriction, readRevoked, model.id());
+            verifyAuditPage(mvc, json, jdbc, mode, decision, restriction, readRevoked, model.id(), currentModels);
             verifyLargeNameFilters(mvc, json, jdbc, restriction);
             verifyBulkAuditScope(mvc, json, jdbc, restriction, checkedScopes, afterScope);
             verifyExpiryDuringRead(mvc, json, jdbc, checkedScopes, afterScope);
@@ -902,11 +926,21 @@ public final class AuditRegression {
         restriction.set(null);
         System.out.println("PASS real model, retry and tool evidence; 106 paged steps, exact lazy bodies, aggregate usage, expiration and revocation through HTTP");
     }
+
+    private static Set<JsonNode> modelOptions(JsonNode page) {
+        var models = page.at("/options/models");
+        if (!models.isArray()) throw new AssertionError("Expected an array of audit model options");
+        var options = new HashSet<JsonNode>();
+        models.forEach(options::add);
+        if (options.size() != models.size()) throw new AssertionError("Duplicate audit model option");
+        return options;
+    }
+
     private static void verifyAuditPage(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json, JdbcTemplate jdbc,
             java.util.concurrent.atomic.AtomicReference<String> mode,
             java.util.concurrent.atomic.AtomicReference<Boolean> decision,
             java.util.concurrent.atomic.AtomicReference<Set<Long>> restriction,
-            java.util.concurrent.atomic.AtomicBoolean readRevoked, Long modelId) throws Exception {
+            java.util.concurrent.atomic.AtomicBoolean readRevoked, Long modelId, Set<JsonNode> currentModels) throws Exception {
         long now = System.currentTimeMillis();
         long old = now - java.time.Duration.ofDays(14).toMillis();
         long expires = now + 60_000;
@@ -954,13 +988,11 @@ public final class AuditRegression {
                 || !filtered.at("/options/features").equals(json.valueToTree(List.of("sql")))
                 || !filtered.at("/options/statuses").equals(json.valueToTree(List.of("COMPLETED"))))
             throw new AssertionError("Combined audit filters must match exact selected resource ID and expose only in-scope, retained models: " + filtered);
-        var models = new HashMap<String, String>();
-        for (var option : filtered.at("/options/models")) models.put(option.path("id").textValue(), option.path("label").textValue());
-        var label = models.get(modelId.toString());
-        if (filtered.at("/options/models").size() != 3 || label == null || !label.contains("Audit fixture")
-                || !label.contains("audit-model") || !label.contains("earlier-identifier")
-                || !"historical-model".equals(models.get("9007199254740993")) || !"retired-model".equals(models.get(deletedId.toString())))
-            throw new AssertionError("Only authorized execution and MODEL identifiers belong in options, once per model ID: " + models);
+        var visibleModels = new HashSet<>(currentModels);
+        visibleModels.add(json.createObjectNode().put("id", "9007199254740993").put("label", "historical-model").put("deleted", true));
+        visibleModels.add(json.createObjectNode().put("id", deletedId.toString()).put("label", "retired-model").put("deleted", true));
+        if (!modelOptions(filtered).equals(visibleModels))
+            throw new AssertionError("Only missing or deleted models may add historical options from retained, authorized calls");
         var steps = json.readTree(mvc.perform(get("/ai/audit/audit-page-a/entries")).andReturn().getResponse().getContentAsString());
         if (!"Audit fixture".equals(steps.at("/items/0/modelName").asText()) || !"earlier-identifier".equals(steps.at("/items/0/modelIdentifier").asText())
                 || !steps.at("/items/1/modelName").isNull() || !"retired-model".equals(steps.at("/items/1/modelIdentifier").asText()))
@@ -993,7 +1025,7 @@ public final class AuditRegression {
         }
         var recent = json.readTree(mvc.perform(get("/ai/audit")).andReturn().getResponse().getContentAsString());
         if (recent.path("items").findValuesAsText("executionId").stream().anyMatch(id -> id.startsWith("audit-page-"))
-                || !recent.at("/options/models").equals(filtered.at("/options/models")))
+                || !modelOptions(recent).equals(visibleModels))
             throw new AssertionError("The default week must exclude older rows but retain their model options: " + recent);
 
         assertDiagnosticMatch(mvc, json, "audit-page-a", "audit-page-a");
@@ -1019,8 +1051,7 @@ public final class AuditRegression {
                 .param("startedBefore", String.valueOf(old + 1))).andReturn().getResponse().getContentAsString());
         if (revoked.path("total").asLong(-1) != 0 || !revoked.path("items").isEmpty()
                 || !revoked.at("/options/organizations").isArray() || !revoked.at("/options/organizations").isEmpty()
-                || !revoked.at("/options/models").findValuesAsText("id").equals(List.of(modelId.toString()))
-                || revoked.at("/options/models/0/label").asText().contains("earlier-identifier"))
+                || !modelOptions(revoked).equals(currentModels))
             throw new AssertionError("Revoked organization must disappear from results and total: " + revoked);
         decision.set(false);
         denied(mvc, "/ai/audit");
@@ -1038,6 +1069,13 @@ public final class AuditRegression {
         insertExecution(jdbc, "expiry-visible", 29L, start + 1, now + 60_000);
         insertExecution(jdbc, "expiry-off-page", 32L, start, expiry);
         jdbc.update("update core_ai_audit_execution set model_id=69004, model_identifier='expiring-model' where id='expiry-off-page'");
+        // Outside the dates, only a retained deleted model can affect the options or their expiry.
+        insertExecution(jdbc, "expiry-no-model", 33L, start - 1, expiry);
+        insertExecution(jdbc, "expiry-step-only", 34L, start - 1, expiry);
+        jdbc.update("""
+                insert into core_ai_audit_entry (id,execution_id,sequence,kind,model_id,model_identifier)
+                values (69006,'expiry-step-only',1,'MODEL',69006,'expired-step-model')
+                """);
         checkedScopes.clear();
         // Cross the deadline in the final scope check, after counting the off-page row.
         afterScope.set(() -> afterScope.set(() -> {
@@ -1046,10 +1084,12 @@ public final class AuditRegression {
         var page = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(start))
                 .param("startedBefore", String.valueOf(start + 2)).param("pageSize", "1"))
                 .andReturn().getResponse().getContentAsString());
-        if (!checkedScopes.getFirst().candidates().contains(32L) || checkedScopes.getLast().candidates().contains(32L)
+        if (!checkedScopes.getFirst().candidates().containsAll(List.of(32L, 34L)) || checkedScopes.getFirst().candidates().contains(33L)
+                || checkedScopes.getLast().candidates().contains(32L) || checkedScopes.getLast().candidates().contains(34L)
                 || page.path("total").asLong() != 1
                 || !"expiry-visible".equals(page.at("/items/0/executionId").asText())
                 || page.at("/options/models").findValuesAsText("id").contains("69004")
+                || page.at("/options/models").findValuesAsText("id").contains("69006")
                 || !page.at("/options/organizations").findValuesAsText("id").equals(List.of("29"))) {
             throw new AssertionError("An off-page expiry must refresh the total and filter options together: " + page);
         }

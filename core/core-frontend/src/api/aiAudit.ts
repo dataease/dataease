@@ -15,7 +15,12 @@ export interface AiAuditFilterValues {
 export interface AiAuditFilterOptions {
   organizations: Array<{ id: string; label: string | null }>
   features: string[]
-  models: Array<{ id: string; label: string | null }>
+  models: Array<{
+    id: string
+    label: string | null
+    modelIdentifier?: string | null
+    deleted?: boolean
+  }>
   statuses: string[]
 }
 
