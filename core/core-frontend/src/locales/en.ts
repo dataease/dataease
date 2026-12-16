@@ -1490,7 +1490,6 @@ export default {
     append_data: 'Append data',
     append_add_skip: 'Added / Updated',
     append_field_mapping: 'Field mapping',
-    append_unmatched_count: '{count} unmatched field(s)',
     append_data_preview: 'Data preview',
     append_same_match: 'Same-name match',
     append_confirmed_mapping: 'Confirmed mapping',
@@ -1504,7 +1503,7 @@ export default {
     append_skip_by_key_name: 'Skip existing records by business unique key {key}',
     append_business_key: 'Business unique key',
     local_upload: 'Local upload',
-    append_missing_hint: 'Missing {missing} selected field(s), found {news} new column(s).',
+    append_missing_hint: '{missing} unmatched field(s)',
     append_handle_diff: 'Resolve differences',
     append_file_label: 'File',
     append_mapping_only:

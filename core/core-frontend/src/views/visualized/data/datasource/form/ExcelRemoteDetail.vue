@@ -1466,7 +1466,7 @@ defineExpose({
               >
                 {{ t('data_source.append_field_mapping') }}
                 <span v-if="activeSheetMissingCount > 0" class="small-error">{{
-                  t('data_source.append_unmatched_count', { count: activeSheetMissingCount })
+                  activeSheetMissingCount
                 }}</span>
               </button>
             </div>
