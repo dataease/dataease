@@ -67,8 +67,9 @@ public class Field2SQLObj {
                         originField = calcFieldExp;
                     }
                     // 此处是数据集预览，获取数据库原始字段枚举值等操作使用，如果遇到聚合函数则将originField设置为null
-                    if (containsAggregate(calcFieldExp, previewFieldId != null)) {
-                        if (previewFieldId != null && previewFieldId.equals(x.getId())) aggregatePlaceholder = true;
+                    boolean target = previewFieldId != null && previewFieldId.equals(x.getId());
+                    if (containsAggregate(calcFieldExp, target)) {
+                        if (target) aggregatePlaceholder = true;
                         originField = null;
                     }
                 } else if (ObjectUtils.isNotEmpty(x.getExtField()) && Objects.equals(x.getExtField(), ExtFieldConstant.EXT_COPY)) {
@@ -113,8 +114,8 @@ public class Field2SQLObj {
         return aggregatePlaceholder;
     }
 
-    private static boolean containsAggregate(String expression, boolean formulaPreview) {
-        if (formulaPreview) return PREVIEW_AGGREGATE.matcher(expression).find();
+    private static boolean containsAggregate(String expression, boolean previewTarget) {
+        if (previewTarget) return PREVIEW_AGGREGATE.matcher(expression).find();
         for (String func : FunctionConstant.AGG_FUNC) {
             if (Utils.matchFunction(func, expression)) return true;
         }
