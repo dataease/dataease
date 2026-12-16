@@ -250,13 +250,17 @@ public class ExportCenterDownLoadManage {
         }
         if (exportTaskDTO.getExportFromType().equalsIgnoreCase("data_filling")) {
             // Completion notifications run outside the filling request and its license context.
-            var params = JsonUtil.parseObject(exportTaskDTO.getParams(), new TypeReference<Map<String, Object>>() {});
-            String name = params == null ? null : Objects.toString(params.get("name"), null);
-            exportTaskDTO.setExportFromName(StringUtils.defaultIfBlank(name, exportTaskDTO.getFileName()));
+            exportTaskDTO.setExportFromName(savedDataFillingName(exportTaskDTO));
         }
         if (exportTaskDTO.getExportFromType().equalsIgnoreCase("log")) {
             exportTaskDTO.setExportFromName("操作日志");
         }
+    }
+
+    static String savedDataFillingName(ExportTaskDTO task) {
+        var params = JsonUtil.parseObject(task.getParams(), new TypeReference<Map<String, Object>>() {});
+        String name = params == null ? null : Objects.toString(params.get("name"), null);
+        return StringUtils.defaultIfBlank(name, task.getFileName());
     }
 
     @Transactional(propagation = Propagation.SUPPORTS)
