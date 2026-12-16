@@ -102,21 +102,24 @@ const relationValid = computed(() => {
   )
 })
 
-const refreshRelations = async () => {
+// Returning to a running task can start a refresh before the initial list request settles.
+let listRequest = 0
+const refreshRelations = async (request: number) => {
   const { data } = await listDatasourceRelations(props.datasourceId)
-  relations.value = data
+  if (request === listRequest) relations.value = data
 }
 
 const load = async () => {
+  const request = ++listRequest
   loading.value = true
   loadFailed.value = false
   try {
-    const [, tablesLoaded] = await Promise.all([refreshRelations(), loadTables()])
-    if (!tablesLoaded) loadFailed.value = true
+    const [, tablesLoaded] = await Promise.all([refreshRelations(request), loadTables()])
+    if (request === listRequest && !tablesLoaded) loadFailed.value = true
   } catch {
-    loadFailed.value = true
+    if (request === listRequest) loadFailed.value = true
   } finally {
-    loading.value = false
+    if (request === listRequest) loading.value = false
   }
 }
 
@@ -142,15 +145,17 @@ const loadFields = async (tableName: string) => {
 onMounted(load)
 
 const loadTables = async () => {
+  const request = listRequest
   loadingTables.value = true
   try {
     const { data } = await listDatasourceTables({ datasourceId: props.datasourceId })
+    if (request !== listRequest) return false
     tables.value = data
     return true
   } catch {
     return false
   } finally {
-    loadingTables.value = false
+    if (request === listRequest) loadingTables.value = false
   }
 }
 

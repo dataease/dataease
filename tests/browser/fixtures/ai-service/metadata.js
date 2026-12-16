@@ -1,6 +1,7 @@
 import { createApp, h, ref } from 'vue'
 import ElementPlus from 'element-plus-secondary'
 import 'element-plus-secondary/dist/index.css'
+import { provideMetadataAiTasks } from '@/views/visualized/data/datasource/metadataAiTasks'
 import DatasourceSemantic from '@/views/visualized/data/datasource/DatasourceSemantic.vue'
 import DatasourceRelation from '@/views/visualized/data/datasource/DatasourceRelation.vue'
 import DatasetEditorAssistant from '@/views/visualized/data/dataset/form/DatasetEditorAssistant.vue'
@@ -18,6 +19,9 @@ const editor = {
 }
 const relation = view === 'relations'
 createApp({
+  setup() {
+    if (view !== 'editor') provideMetadataAiTasks()
+  },
   render: () =>
     view === 'editor'
       ? h(DatasetEditorAssistant, editor)

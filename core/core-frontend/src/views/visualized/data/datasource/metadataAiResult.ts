@@ -1,4 +1,4 @@
-import type { MetadataAiResult } from '@/api/datasourceMetadataAi'
+import type { MetadataAiKind, MetadataAiResult, MetadataAiTask } from '@/api/datasourceMetadataAi'
 import { aiFailureKey } from '@/api/aiService'
 import { useI18n } from '@/hooks/web/useI18n'
 
@@ -18,6 +18,7 @@ const reasons = new Set([
 
 export function useMetadataAiResult() {
   const { t } = useI18n()
+  const { t: tr } = useI18n('datasourceMetadata')
   const summary = (result: MetadataAiResult, success = true) => {
     const { kind, written, completed, partial, skipped, changed, failed, unprocessed } = result
     const pending = result.unprocessedCount ?? unprocessed.length
@@ -63,5 +64,16 @@ export function useMetadataAiResult() {
       rows.push(t('datasourceMetadata.aiNotProcessed', { table }))
     return rows
   }
-  return { summary, details, failure }
+  const message = (kind: MetadataAiKind, data: MetadataAiTask) => {
+    const error = failure(data.errorCode)
+    if (data.metadata) {
+      return [summary(data.metadata, data.status === 'SUCCESS'), error].filter(Boolean).join(' ')
+    }
+    const counts =
+      kind === 'RELATION' && data.status === 'SUCCESS' && data.written === 0 && data.skipped === 0
+        ? tr('aiNoResults')
+        : tr(kind === 'RELATION' ? 'aiRelationResult' : 'aiSemanticResult', { ...data })
+    return [counts, error].filter(Boolean).join(' ')
+  }
+  return { summary, details, failure, message }
 }
