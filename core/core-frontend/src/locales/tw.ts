@@ -327,6 +327,7 @@ export default {
     all_workspaces: '全部組織',
     all_features: '全部功能',
     all_models: '全部模型',
+    deleted_model: '{model}（已刪除）',
     all_statuses: '全部結果',
     actor_workspace: '呼叫者 / 組織',
     feature_resource: '功能 / 資源',

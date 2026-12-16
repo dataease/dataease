@@ -479,8 +479,8 @@ test('调用记录按模型名称和标识搜索，按模型 ID 筛选并展示�
   state.auditSummary = { ...auditSummary, modelName: '通用模型' }
   state.auditEntries = [{ ...auditEntry, modelName: '通用模型' }]
   state.auditModels = [
-    { id: '1001', label: '通用模型 · general-chat' },
-    { id: '1002', label: '财务内网模型 · finance-chat' }
+    { id: '1001', label: '通用模型', modelIdentifier: 'current-chat' },
+    { id: '1002', label: '财务内网模型', modelIdentifier: 'finance-chat' }
   ]
   await page.goto('/?view=ai-menu&access=records')
   const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
@@ -489,10 +489,15 @@ test('调用记录按模型名称和标识搜索，按模型 ID 筛选并展示�
   const model = page.getByRole('combobox', { name: '模型', exact: true })
   await model.click()
   await model.fill('财务')
-  await expect(page.getByRole('option')).toHaveText(['财务内网模型 · finance-chat'])
-  await model.fill('general')
-  await expect(page.getByRole('option')).toHaveText(['通用模型 · general-chat'])
+  await expect(page.getByRole('option')).toHaveText(['财务内网模型'])
+  await model.fill('general-chat')
+  await expect(page.getByRole('option')).toHaveCount(0)
+  await model.fill('CURRENT')
+  await expect(page.getByRole('option')).toHaveText(['通用模型'])
   await page.getByRole('option').click()
+  await expect(
+    page.locator('.ai-records-filters').getByText('通用模型', { exact: true })
+  ).toBeVisible()
   await page.getByRole('button', { name: '查询', exact: true }).click()
   await expect
     .poll(() => requests.filter(r => r.path === '/ai/audit').at(-1).params.modelId)
@@ -505,6 +510,45 @@ test('调用记录按模型名称和标识搜索，按模型 ID 筛选并展示�
   const fields = drawer.locator('.ai-audit-step-fields')
   await expect(fields).toContainText('模型名称通用模型')
   await expect(fields).toContainText('模型标识general-chat')
+})
+
+test('调用记录可切换未调用和已删除的模型，重置后恢复全部选项', async ({ page }) => {
+  state.auditModels = [
+    { id: '1003', label: '未调用模型', modelIdentifier: 'unused-chat' },
+    { id: '1001', label: 'general-chat', deleted: true }
+  ]
+  await page.goto('/?view=ai-menu&access=records')
+  const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+  const filters = page.locator('.ai-records-filters')
+  const model = filters.getByRole('combobox', { name: '模型', exact: true })
+  const query = filters.getByRole('button', { name: '查询', exact: true })
+  const options = page.getByRole('option')
+  const labels = ['未调用模型', 'general-chat（已删除）']
+  await expect(row).toBeVisible()
+  await model.click()
+  await model.fill('unused')
+  await expect(options).toHaveText(['未调用模型'])
+  await options.click()
+  await query.click()
+  await expect(page.getByText('当前筛选条件下没有可查看的调用记录')).toBeVisible()
+  expect(requests.at(-1).params.modelId).toBe('1003')
+
+  await model.click()
+  await expect(options).toHaveText(labels)
+  await model.fill('general')
+  await expect(options).toHaveText(['general-chat（已删除）'])
+  await options.click()
+  await query.click()
+  await expect(row).toBeVisible()
+  await expect(filters.getByText('general-chat（已删除）', { exact: true })).toBeVisible()
+  expect(requests.at(-1).params.modelId).toBe('1001')
+
+  await filters.getByRole('button', { name: '重置', exact: true }).click()
+  await expect(filters.getByText('全部模型', { exact: true })).toBeVisible()
+  await expect.poll(() => requests.at(-1).params.modelId).toBeUndefined()
+  await model.click()
+  await expect(options).toHaveText(labels)
+  expect(requests.every(r => r.path === '/ai/audit')).toBe(true)
 })
 
 test('调用记录重复查询刷新当前页，修改条件或重置后回到第一页', async ({ page }) => {

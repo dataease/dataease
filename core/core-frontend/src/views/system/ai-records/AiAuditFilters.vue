@@ -1,13 +1,30 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { AiAuditFilterOptions, AiAuditFilterValues } from '@/api/aiAudit'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useAuditLabels } from './auditLabels'
 
-defineProps<{ options: AiAuditFilterOptions; showAdvanced: boolean }>()
+const props = defineProps<{ options: AiAuditFilterOptions; showAdvanced: boolean }>()
 const filters = defineModel<AiAuditFilterValues>({ required: true })
 const { t } = useI18n()
 const { statusLabel, featureName } = useAuditLabels()
 const tr = (key: string) => t(`ai_records.${key}`)
+
+const modelOptions = computed(() =>
+  props.options.models.map(({ id, label, modelIdentifier, deleted }) => {
+    const model = label ?? id
+    return {
+      id,
+      label: deleted ? t('ai_records.deleted_model', { model }) : model,
+      searchLabel: modelIdentifier ? `${model} ${modelIdentifier}` : model
+    }
+  })
+)
+const selectedModelLabel = computed(
+  () =>
+    modelOptions.value.find(option => option.id === filters.value.modelId)?.label ??
+    filters.value.modelId
+)
 
 const textFields = ['actorName', 'actorAccount', 'resourceName', 'resourceId'] as const
 const textLabels = {
@@ -45,12 +62,17 @@ const textLabels = {
       clearable
       filterable
     >
+      <template #label>
+        <span>{{ selectedModelLabel }}</span>
+      </template>
       <el-option
-        v-for="option in options.models"
+        v-for="option in modelOptions"
         :key="option.id"
-        :label="option.label ?? option.id"
+        :label="option.searchLabel"
         :value="option.id"
-      />
+      >
+        <span>{{ option.label }}</span>
+      </el-option>
     </el-select>
     <el-select
       v-model="filters.status"

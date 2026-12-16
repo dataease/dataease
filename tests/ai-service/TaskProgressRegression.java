@@ -265,9 +265,9 @@ public final class TaskProgressRegression {
         verifyMetadataExchanges(port, success, tables, List.of("progress-model", "progress-model"), List.of(1L, 1L), Set.of());
         var modelPage = request(port, "/ai/audit?modelId=42", "GET", null);
         if (modelPage.path("total").asInt() != 1 || !success.equals(modelPage.path("items").path(0))
-                || !modelPage.at("/options/models").findValuesAsText("id").equals(List.of("42"))
+                || !modelPage.at("/options/models").findValuesAsText("id").equals(List.of("42", "43"))
                 || request(port, "/ai/audit?modelId=43", "GET", null).path("total").asInt() != 0)
-            throw new AssertionError("The edited model is first used by the next attempt: " + modelPage);
+            throw new AssertionError("The new default is selectable before its first call, but only the previous model matches: " + modelPage);
 
         provider.invalidSemantics(Set.of("Customers"));
         String partialTask = request(port, semantics, "POST", tables).path("id").asText();

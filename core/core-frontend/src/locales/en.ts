@@ -376,6 +376,7 @@ export default {
     all_workspaces: 'All organizations',
     all_features: 'All features',
     all_models: 'All models',
+    deleted_model: '{model} (deleted)',
     all_statuses: 'All results',
     actor_workspace: 'Caller / Organization',
     feature_resource: 'Feature / Resource',

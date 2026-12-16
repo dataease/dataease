@@ -326,6 +326,7 @@ export default {
     all_workspaces: '全部组织',
     all_features: '全部功能',
     all_models: '全部模型',
+    deleted_model: '{model}（已删除）',
     all_statuses: '全部结果',
     actor_workspace: '调用人 / 组织',
     feature_resource: '功能 / 资源',
