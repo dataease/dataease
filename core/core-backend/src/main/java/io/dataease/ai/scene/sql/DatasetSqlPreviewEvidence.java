@@ -4,19 +4,17 @@ import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.security.credential.AiSecrets;
 import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.support.AiErrors;
+import io.dataease.ai.support.AiPreviewFailure;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.api.ai.conversation.AiConversationDtos.PreviewOutcome;
 import io.dataease.api.ai.conversation.AiConversationDtos.SqlPreview;
 import io.dataease.api.ai.runtime.AiPromptFingerprint;
 import io.dataease.api.dataset.dto.PreviewSqlDTO;
 import io.dataease.dataset.manage.DatasetDataManage.PreviewQueryFailure;
-import org.apache.calcite.sql.parser.SqlParseException;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
-import java.sql.SQLException;
-import java.sql.SQLTimeoutException;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
@@ -107,31 +105,10 @@ public class DatasetSqlPreviewEvidence {
     }
 
     static PreviewOutcome classify(Throwable failure, String executionType) {
-        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-            if ("calcite".equals(executionType) && cause instanceof SqlParseException) return PreviewOutcome.SYNTAX;
-            if (cause instanceof SQLTimeoutException) return PreviewOutcome.TIMEOUT;
-            if (!(cause instanceof SQLException jdbc)) continue;
-            if ("oracle".equals(executionType)) {
-                return switch (jdbc.getErrorCode()) {
-                    case 942 -> PreviewOutcome.UNKNOWN_TABLE;
-                    case 904 -> PreviewOutcome.UNKNOWN_COLUMN;
-                    case 918 -> PreviewOutcome.AMBIGUOUS_COLUMN;
-                    case 900, 933, 936 -> PreviewOutcome.SYNTAX;
-                    default -> PreviewOutcome.FAILED;
-                };
-            }
-            String state = jdbc.getSQLState();
-            if (state != null) {
-                var outcome = switch (state) {
-                    case "42P01", "42S02" -> PreviewOutcome.UNKNOWN_TABLE;
-                    case "42703", "42S22" -> PreviewOutcome.UNKNOWN_COLUMN;
-                    case "42702" -> PreviewOutcome.AMBIGUOUS_COLUMN;
-                    case "42601" -> PreviewOutcome.SYNTAX;
-                    default -> PreviewOutcome.FAILED;
-                };
-                if (outcome != PreviewOutcome.FAILED) return outcome;
-            }
-        }
-        return PreviewOutcome.FAILED;
+        var reason = AiPreviewFailure.classify(failure, executionType);
+        return switch (reason) {
+            case UNKNOWN_TABLE, UNKNOWN_COLUMN, AMBIGUOUS_COLUMN, SYNTAX, TIMEOUT -> PreviewOutcome.valueOf(reason.name());
+            default -> PreviewOutcome.FAILED;
+        };
     }
 }

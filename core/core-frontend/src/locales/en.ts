@@ -127,6 +127,7 @@ export default {
       'The database denied the preview. Check the data source account’s read permissions.',
     preview_connection_failed:
       'The data source connection failed. Restore the connection and validate again.',
+    preview_timeout: 'The dataset preview timed out. Narrow the query and try again.',
     preview_unavailable: 'Dataset preview failed. The cause is unknown.',
     failed_preview: 'Last preview SQL · Failed',
     successful_preview: 'Last preview SQL · Succeeded',

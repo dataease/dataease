@@ -1,6 +1,5 @@
 package io.dataease.ai;
 
-import io.dataease.ai.scene.calc.CalcFieldExpression;
 import io.dataease.api.chart.dto.DeSortField;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.api.permissions.dataset.dto.DataSetRowPermissionsTreeDTO;
@@ -51,22 +50,36 @@ public final class CalcFieldPreviewRegression {
     public static void main(String[] args) throws Exception {
         new Translator().setMessageSource(new StaticMessageSource());
         for (String formula : List.of("MONTH([Order date])", "EXTRACT(MONTH FROM [Order date])",
+                "EXTRACT(MICROSECOND FROM [Order date])", "CAST([Order date] AS BINARY(2))",
+                "CAST([Order date] AS vendorType(8, 2))", "CAST([Order date] AS VARCHAR(10, 2))",
+                "if([Order date] > 0, left('abc', 1), right('abc', 1))",
                 "vendorMonth([Order date])", "TO_CHAR([Order date])",
                 "TO_CHAR([Order date], 'YYYY', 'NLS_DATE_LANGUAGE=American')", "MONTH([Order date], 1)",
                 "FROM_UNIXTIME([Order date])", "PG_COLUMN_SIZE([Order date])", "CAST([Order date] AS BIGINT)",
                 "formatDateTime(toStartOfMonth([Order date]), '%Y-%m')")) {
             String bound = bind(formula, name -> "Order date".equals(name) ? "102" : null);
             if (!bound.equals(formula.replace("[Order date]", "[102]"))) throw new AssertionError(bound);
+            CalcFieldValidator.validate(bound, Set.of("102"), Set.of());
         }
         String aggregate = bind("sum(cast([Price] as DECIMAL(8,2)))", name -> "101");
         if (!"SUM(CAST([101] AS DECIMAL(8, 2)))".equals(aggregate)) throw new AssertionError(aggregate);
         for (String formula : List.of("CURRENT_USER_FN()", "FROM_UNIXTIME()")) {
-            var result = CalcFieldExpression.bindFormula(formula, name -> null, CalcFieldValidator::isDangerousFunction);
+            var result = CalcFieldValidator.bindAssistant(formula, name -> null);
             if (!result.needsManualValidation() || !formula.equals(result.sql())) throw new AssertionError(result);
+            CalcFieldValidator.validate(result.sql(), Set.of(), Set.of());
+        }
+        for (String formula : List.of("abs()", "ROUND()", "IFNULL(1, TRIM())")) {
+            assertRejectedFormula(formula);
+            try {
+                CalcFieldValidator.validate(formula, Set.of(), Set.of());
+                throw new AssertionError("Editor accepted a call with missing arguments: " + formula);
+            } catch (DEException expected) {
+                // Ordinary save and query validation must still reject the same missing arguments.
+            }
         }
         for (String formula : List.of("TO_CHAR([Order date], )", "TO_CHAR([Order date], 'YYYY', [Hidden])", "MONTH([Order date], )",
                 "CAST([Order date] AS DECIMAL(10,))", "CAST([Order date] AS DECIMAL([Order date], 2))",
-                "CAST([Order date] AS VARCHAR(10, 2))", "CAST([Order date] AS SlEeP(1))",
+                "CAST([Order date] AS vendorType(ABS(1)))", "CAST([Order date] AS SlEeP(1))",
                 "EXTRACT(YEAR FROM [Hidden])", "EXTRACT(DAY, [Order date])", "EXTRACT(SELECT FROM [Order date])",
                 "IFNULL([Order date], PG_SLEEP(1))", "(SELECT(1))")) {
             assertRejectedFormula(formula);
@@ -85,8 +98,8 @@ public final class CalcFieldPreviewRegression {
         schema.setId(11L);
         schema.setType("mysql");
         schema.setSchemaAlias("s_a_11");
-        String database = mysql ? "fixture_orders" : "test";
-        schema.setConfiguration("{\"dataBase\":\"" + database + "\",\"queryTimeout\":10}");
+        String database = mysql ? "fixture_orders" : "public";
+        schema.setConfiguration("{\"dataBase\":\"" + database + "\",\"queryTimeout\":7}");
         var raw = field(101, 0, "price");
         raw.setDataeaseName("price");
         var text = field(102, 0, "label");
@@ -105,13 +118,14 @@ public final class CalcFieldPreviewRegression {
         var empty = new java.util.concurrent.atomic.AtomicBoolean();
         ReflectionTestUtils.setField(data, "datasetSQLManage", new DatasetSQLManage() {
             @Override public Map<String, Object> getUnionSQLForEdit(DatasetGroupInfoDTO dto, ChartExtRequest request) {
-                return Map.of("sql", "SELECT 7 AS price, '-' AS label" + (empty.get() ? " WHERE 1 = 0" : ""), "field", List.of(raw, text),
+                return Map.of("sql", "SELECT 7 AS price, '-' AS label WHERE 'SYMMETRIC' <> ''" + (empty.get() ? " AND 1 = 0" : ""), "field", List.of(raw, text),
                         "dsMap", Map.of(11L, schema), "isFullJoin", false);
             }
         });
 
         var failOnBorrow = new java.util.concurrent.atomic.AtomicInteger();
         try (var context = new GenericApplicationContext();
+             var protectedQueries = new AssistantSqlQueryRegression.Pool();
              var pool = new BasicDataSource() {
                  @Override public Connection getConnection() throws SQLException {
                      if (failOnBorrow.get() > 0 && failOnBorrow.decrementAndGet() == 0) throw new SQLException("private-pool-error", "08001");
@@ -126,6 +140,7 @@ public final class CalcFieldPreviewRegression {
                 pool.setPassword(System.getenv("MYSQL_PASSWORD"));
             } else {
                 pool.setUrl("jdbc:h2:mem:test;MODE=MySQL;DATABASE_TO_LOWER=TRUE");
+                protectedQueries.setUrl(pool.getUrl());
                 try (var conn = pool.getConnection(); var statement = conn.createStatement()) {
                     statement.execute("CREATE TABLE orders (order_day DATE)");
                     statement.execute("INSERT INTO orders VALUES (DATE '2026-02-22'), (DATE '2026-11-03')");
@@ -135,6 +150,11 @@ public final class CalcFieldPreviewRegression {
             root.add("s_a_11", JdbcSchema.create(root, "s_a_11", pool, mysql ? database : null, null));
             context.getBeanFactory().registerSingleton("calciteProvider", new CalciteProvider() {
                 @Override public Connection take() { return calcite; }
+                @Override public javax.sql.DataSource captureEngineDataSource(DatasourceDTO expected) throws SQLException {
+                    if (mysql) return pool;
+                    if (failOnBorrow.get() > 0 && failOnBorrow.decrementAndGet() == 0) throw new SQLException("private-pool-error", "08001");
+                    return protectedQueries;
+                }
                 @Override public ConnectionObj getConnection(DatasourceDTO ignored) throws SQLException {
                     var borrowed = new ConnectionObj();
                     borrowed.setConnection(pool.getConnection());
@@ -171,8 +191,8 @@ public final class CalcFieldPreviewRegression {
             try {
                 data.previewCalcField(draft, 202, System.currentTimeMillis() + 10000);
                 throw new AssertionError("Wrong scalar arity bypassed the database");
-            } catch (DEException expected) {
-                if (!(expected.getCause() instanceof SQLException)) throw expected;
+            } catch (DatasetDataManage.PreviewQueryFailure expected) {
+                driverCause(expected);
             }
             candidate.setOriginName("CoUnT(" + scalar + "([101]))");
             assertVerdict(data, draft, 202, "AGGREGATE_PLACEHOLDER");
@@ -215,8 +235,9 @@ public final class CalcFieldPreviewRegression {
             try {
                 data.previewCalcField(draft, 201, System.currentTimeMillis() + 10000);
                 throw new AssertionError("failed query accepted an aggregate placeholder");
-            } catch (DEException expected) {
-                if (!(expected.getCause() instanceof SQLException) || expected.getMessage().contains("UNKNOWN_FUNCTION"))
+            } catch (DatasetDataManage.PreviewQueryFailure expected) {
+                driverCause(expected);
+                if (expected.getMessage().contains("UNKNOWN_FUNCTION"))
                     throw new AssertionError("preview must preserve a typed driver cause and expose a safe message", expected);
             }
             // The first borrow discovers the database version. The second executes the preview.
@@ -225,14 +246,14 @@ public final class CalcFieldPreviewRegression {
                 try {
                     data.previewCalcField(draft, 201, System.currentTimeMillis() + 10000);
                     throw new AssertionError("Preview accepted an unavailable connection");
-                } catch (DEException expected) {
-                    Throwable cause = expected;
-                    while (cause != null && !(cause instanceof SQLException)) cause = cause.getCause();
-                    if (!(cause instanceof SQLException sql) || !"08001".equals(sql.getSQLState())
+                } catch (DatasetDataManage.PreviewQueryFailure expected) {
+                    if (!"08001".equals(driverCause(expected).getSQLState())
                             || expected.getMessage().contains("private-pool-error"))
                         throw new AssertionError("Borrow " + borrow + " must retain its SQLSTATE inside a safe preview error", expected);
                 }
             }
+            if (!mysql && (protectedQueries.guard == null || protectedQueries.rollbacks != protectedQueries.borrows))
+                throw new AssertionError("The formula and its sibling must execute in a protected transaction");
             verifyMonths(data, schema);
             verifyEpochTimestamps(data, schema);
             verifyPhoneMask(data, schema);
@@ -323,8 +344,8 @@ public final class CalcFieldPreviewRegression {
                     if (assistant) data.previewCalcField(draft, target.getId(), System.currentTimeMillis() + 10000);
                     else data.previewDataWithLimit(draft, 0, 1, false, false);
                     throw new AssertionError("Preview accepted an invalid function on an empty dataset");
-                } catch (DEException expected) {
-                    if (assistant && !(expected.getCause() instanceof SQLException)) throw expected;
+                } catch (DEException | DatasetDataManage.PreviewQueryFailure expected) {
+                    if (assistant) driverCause(expected);
                 }
             }
         }
@@ -414,7 +435,7 @@ public final class CalcFieldPreviewRegression {
     }
 
     private static String bind(String formula, Function<String, String> references) {
-        var result = CalcFieldExpression.bindFormula(formula, references, CalcFieldValidator::isDangerousFunction);
+        var result = CalcFieldValidator.bindAssistant(formula, references);
         if (result.needsManualValidation()) throw new AssertionError("Expected automatic preview: " + formula);
         return result.sql();
     }
@@ -429,6 +450,12 @@ public final class CalcFieldPreviewRegression {
         } catch (IllegalArgumentException expected) {
             if (!"invalid_formula".equals(expected.getMessage())) throw expected;
         }
+    }
+
+    private static SQLException driverCause(RuntimeException failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause())
+            if (cause instanceof SQLException sql) return sql;
+        throw failure;
     }
 
     private static void verifyMonths(DatasetDataManage data, DatasourceSchemaDTO schema) throws Exception {

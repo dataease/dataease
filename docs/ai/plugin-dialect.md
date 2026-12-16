@@ -21,9 +21,9 @@ SQL 编辑器和计算字段抽屉共用已注册插件的方言资料。单源�
 
 **查询预览与方言资料分别接入。** `aiSqlBaseDialect` 和专题决定助手能查到哪些资料。只要插件已注册、标识符可以核对且原编辑器支持查询，即使没有专题，助手也可以通过该插件执行单行预览。
 
-- 单源 SQL 沿用插件的 `transSqlDialect(sql, dsMap)` 和占位符替换逻辑。跨源沿用编辑器的 Calcite 模式。宿主先在外层查询限制一行，再调用 [Provider.previewSingleRow](../../sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/provider/Provider.java)。默认实现复用 `fetchResultField`，已有插件无需新增方法。
-- 插件应保留查询中的行数限制、预编译参数和执行模式，将 `executionDeadline` 换算为剩余查询时间。宿主同时设置 `fetchSize=1`。返回结构沿用编辑器的非空字段列表 `fields` 和数据列表 `data`（`List<String[]>`）。空数据列表表示预览成功但没有样本。若返回多行、缺少字段或数据行缺列，助手提示手动验证。分页附带的额外内部列不影响校验。需要特殊执行方式时可以覆盖 `previewSingleRow`，无法安全执行时返回 `Optional.empty()`。
-- 方言转换、连接和查询失败时保留原异常链，便于宿主依据异常类型、SQLState 和厂商错误码区分查询错误、权限和连接问题。助手优先识别驱动报告的认证和权限拒绝。模型只收到受控的状态或错误类别。单行预览结果及手动验证条件见[助手会话说明](conversation.md#一条-sql-建议在代码中如何生成)。
+- 单源 SQL 沿用插件的 `transSqlDialect(sql, dsMap)` 和占位符替换逻辑。跨源沿用编辑器的 Calcite 模式。SQL 与计算字段助手都先限制查询返回一行，再调用 [Provider.previewSingleRow](../../sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/provider/Provider.java)。默认实现复用 `fetchResultField`，已有插件无需新增方法。
+- 插件应保留查询中的行数限制、预编译参数和执行模式，将 `executionDeadline` 换算为剩余查询时间。宿主同时设置 `fetchSize=1`。返回结构沿用编辑器的非空字段列表 `fields` 和数据列表 `data`（`List<String[]>`）。空数据列表表示预览成功但没有样本。计算字段预览同时提供 `expectedPreviewColumns`，用于核对已授权的投影列数。若返回多行、缺少字段或数据行缺列，SQL 助手提示手动验证，计算字段预览失败。分页附带的额外内部列不影响校验。需要特殊执行方式时可以覆盖 `previewSingleRow`，无法安全执行时返回 `Optional.empty()`。
+- 方言转换、连接和查询失败时保留原异常链，便于宿主依据异常类型、SQLState 和厂商错误码区分查询错误、权限和连接问题。助手检查 `getCause()` 和 JDBC `getNextException()`，优先识别认证和权限拒绝，包括已有插件返回的明确拒绝码。模型只收到受控的状态或错误类别。单行预览结果及手动验证条件见[助手会话说明](conversation.md#一条-sql-建议在代码中如何生成)。
 
 ## 编写并打包专题
 

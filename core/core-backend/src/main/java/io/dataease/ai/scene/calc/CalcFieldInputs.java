@@ -147,10 +147,10 @@ final class CalcFieldInputs {
         if (f == null || path.size() >= 8 || ++expanded[0] > 128 || !path.add(id)) throw CalcFieldExpression.invalid();
         CalcFieldExpression.Binding binding = null;
         if (Objects.equals(f.getExtField(), 2)) {
-            binding = CalcFieldExpression.bindFormula(f.getOriginName(), ref -> {
+            binding = CalcFieldValidator.bindAssistant(f.getOriginName(), ref -> {
                 if (!ownsParameter(id, ref)) dependencies(ref, path, expanded);
                 return ref;
-            }, CalcFieldValidator::isDangerousFunction);
+            });
         }
         path.remove(id);
         return binding;
@@ -161,14 +161,14 @@ final class CalcFieldInputs {
     Candidate candidate(String expression, int deType, boolean preserveType) {
         var expanded = new int[]{0};
         var displayNames = new HashMap<String, String>();
-        var binding = CalcFieldExpression.bindFormula(expression, label -> {
+        var binding = CalcFieldValidator.bindAssistant(expression, label -> {
             var id = labels.get(label);
             if (id == null && choices.getOrDefault(label, List.of()).size() > 1) throw new Ambiguous(choices.get(label));
             if (id == null) throw CalcFieldExpression.invalid();
             if (!ownsParameter(target.getId().toString(), id)) dependencies(id, new HashSet<>(), expanded);
             displayNames.put(id, label);
             return id;
-        }, CalcFieldValidator::isDangerousFunction);
+        });
         target.setOriginName(binding.sql());
         if (!preserveType) {
             target.setDeType(deType);

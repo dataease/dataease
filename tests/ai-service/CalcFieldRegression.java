@@ -273,6 +273,10 @@ final class CalcFieldRegression {
                     if ("1".equals(value) || "EXTRACT(MONTH FROM [102])".equals(value)) return "DETAIL_PASS";
                     throw new AssertionError("Unexpected legacy plugin preview: " + value);
                 }
+                if ("pg-state-auth".equals(previewMode)) throw new java.sql.SQLInvalidAuthorizationSpecException();
+                if ("pg-state-timeout".equals(previewMode)) throw new java.sql.SQLTimeoutException();
+                if ("pg-state-nested".equals(previewMode))
+                    throw new java.sql.SQLException("private-driver-value", "08001", new java.sql.SQLException("denied", "42501"));
                 if (previewMode.startsWith("pg-state-"))
                     throw new java.sql.SQLException("private-driver-value", previewMode.substring("pg-state-".length()));
                 if ("calc-pg".equals(previewMode)) {
@@ -409,7 +413,6 @@ final class CalcFieldRegression {
         String explanation = switch (mode) {
             case "calc-unit-ask" -> "Which Amount do you mean, the source column or the calculated field? What is its unit?";
             case "calc-unit-missing" -> "Which available parameter should I use instead of Scale?";
-            case "calc-scalar-function" -> "The database has already validated this formula.";
             case "calc-unit-cents" -> "Divide cents by 100 to return yuan.";
             case "calc-unit-yuan" -> "The input is yuan; keep the same unit.";
             case "calc-unit-literal" -> "The separately named input is in yuan.";
@@ -864,17 +867,9 @@ final class CalcFieldRegression {
     void verify(AiConversationManage manage, MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests,
                 AtomicBoolean secondResourceAllowed, AtomicLong editorMillis) throws Exception {
         String opening = opening();
-        try {
-            for (String type : List.of("mysql", "pg", "orders-plugin")) {
-                connector = type;
-                ordersPlugin.setAiSqlBaseDialect("pg");
-                verifyScalarFunction(mvc, mode, requests, opening);
-            }
-            verifyScalarFunction(mvc, mode, requests, opening.replace("\"isCross\":false", "\"isCross\":true"));
-        } finally {
-            connector = "mysql";
-            ordersPlugin.setAiSqlBaseDialect("calcite");
-        }
+        // verifyDialects covers direct, plugin and cross-source routing.
+        connector = "mysql";
+        verifyScalarFunction(mvc, mode, requests, opening);
         mode.set("calc-escaped-key");
         var credentialSession = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                 .content(opening)).andReturn().getResponse().getContentAsString());
@@ -1728,7 +1723,6 @@ final class CalcFieldRegression {
             var feedback = JSON.readTree(messages.get(messages.size() - 1).path("content").asText());
             var events = page.path("events").findValuesAsText("result");
             if (!"DETAIL_PASS".equals(feedback.path("status").asText())
-                    || !page.at("/result/text").asText().contains("already validated")
                     || !"DETAIL_PASS".equals(candidate.path("validation").asText())
                     || !SCALAR_FORMULA.equals(candidate.path("expression").asText())
                     || !SCALAR_FORMULA.replace("[Price]", "[102]").equals(candidate.path("boundExpression").asText())
@@ -1742,8 +1736,6 @@ final class CalcFieldRegression {
                     .content(apply)).andReturn().getResponse().getContentAsByteArray());
             if (!candidate.equals(checked.path("calcField")) || previews.get() != previousPreviews + 1)
                 throw new AssertionError("Checking application must not rerun the preview");
-            // These binding decisions happen before dispatch and do not depend on the execution dialect.
-            if (!"mysql".equals(connector)) return;
             for (String invalid : List.of("missing", "incomplete", "dangerous", "query")) {
                 requests.clear();
                 mode.set("calc-scalar-function-" + invalid);
@@ -2001,8 +1993,8 @@ final class CalcFieldRegression {
             }
         }
         connector = "pg";
-        for (var example : Map.of("42501", "preview_permission_denied", "08001", "preview_connection_failed",
-                "28000", "preview_authentication_failed", "28P01", "preview_authentication_failed",
+        for (var example : Map.of("nested", "preview_permission_denied", "08001", "preview_connection_failed",
+                "auth", "preview_authentication_failed", "28P01", "preview_authentication_failed", "timeout", "preview_timeout",
                 "42P01", "preview_unavailable").entrySet()) {
             requests.clear();
             mode.set("calc-detail");

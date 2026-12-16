@@ -322,17 +322,29 @@ public class DatasetDataManage {
         } else {
             querySQL = SQLProvider.createQuerySQLWithLimit(sqlMeta, false, needOrder, false, start, count);
         }
-        querySQL = provider.rebuildSQL(querySQL, sqlMeta, crossDs, dsMap);
-        logger.debug("calcite data preview sql: " + querySQL);
-
-        // 通过数据源请求数据
-        // 调用数据源的calcite获得data
         DatasourceRequest datasourceRequest = new DatasourceRequest();
-        datasourceRequest.setQuery(querySQL);
         datasourceRequest.setDsList(dsMap);
         datasourceRequest.setIsCross(crossDs);
         applyPreparedParams(datasourceRequest, sqlMap);
-        if (fieldId != null) datasourceRequest.setExecutionDeadline(deadline);
+        if (fieldId != null) {
+            prepareAssistantPreview(datasourceRequest, deadline);
+            datasourceRequest.setExpectedPreviewColumns(fields.size());
+        }
+        try {
+            querySQL = provider.rebuildSQL(querySQL, sqlMeta, crossDs, dsMap);
+        } catch (RuntimeException failure) {
+            if (fieldId != null) throw new PreviewQueryFailure(failure, datasourceRequest);
+            throw failure;
+        }
+        datasourceRequest.setQuery(querySQL);
+        if (fieldId != null) {
+            var row = previewQuery(datasourceRequest, provider::previewSingleRow);
+            String validation = row.map(present -> aggregatePlaceholder ? "AGGREGATE_PLACEHOLDER"
+                    : present ? "DETAIL_PASS" : "NO_PREVIEW_ROWS").orElse("MANUAL_VALIDATION_REQUIRED");
+            return Map.of("validation", validation);
+        }
+
+        logger.debug("calcite data preview sql: " + querySQL);
         Map<String, Object> data = provider.fetchResultField(datasourceRequest);
         Map<String, Object> map = new LinkedHashMap<>();
         if (target != null) {
@@ -341,7 +353,6 @@ public class DatasetDataManage {
                     || fields.stream().noneMatch(f -> target.equals(f.getId()) && Objects.equals(f.getExtField(), 2)))
                 throw DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM, "i18n_error_internal");
             map.put("validation", aggregatePlaceholder ? "AGGREGATE_PLACEHOLDER" : rows.isEmpty() ? "NO_PREVIEW_ROWS" : "DETAIL_PASS");
-            if (fieldId != null) return map;
         }
         // 重新构造data
         Map<String, Object> previewData = buildPreviewData(data, fields, desensitizationList, encode);
@@ -557,13 +568,8 @@ public class DatasetDataManage {
         DatasourceRequest datasourceRequest = new DatasourceRequest();
         datasourceRequest.setDsList(dsMap);
         datasourceRequest.setIsCross(dto.getIsCross());
-        datasourceRequest.setRetainSqlFailureCause(deadline != null || dto.getDraftRevision() != null);
-        datasourceRequest.setExecutionDeadline(deadline);
-        if (deadline != null) {
-            datasourceRequest.setFetchSize(1);
-            datasourceSchemaDTO.setRetainSqlFailureCause(true);
-            checkPreviewDeadline(deadline);
-        }
+        if (deadline != null) prepareAssistantPreview(datasourceRequest, deadline);
+        else datasourceRequest.setRetainSqlFailureCause(dto.getDraftRevision() != null);
         Provider provider = ProviderFactory.getProvider(datasourceSchemaDTO.getType());
 
         // parser sql params and replace default value
@@ -618,19 +624,35 @@ public class DatasetDataManage {
             String dialect = provider.transSqlDialect(sql, request.getDsList());
             return provider.replaceTablePlaceHolder(dialect, originSql);
         } catch (RuntimeException failure) {
-            if (request.getExecutionDeadline() != null) throw new PreviewQueryFailure(failure, true);
+            if (request.getExecutionDeadline() != null) throw new PreviewQueryFailure(failure, request);
             throw failure;
         }
     }
 
+    private void prepareAssistantPreview(DatasourceRequest request, long deadline) {
+        checkPreviewDeadline(deadline);
+        request.setExecutionDeadline(deadline);
+        request.setFetchSize(1);
+        request.setRetainSqlFailureCause(true);
+        request.getDsList().values().forEach(source -> source.setRetainSqlFailureCause(true));
+    }
+
     /** Distinguishes the provider query from parameter preparation and result formatting. */
     public static final class PreviewQueryFailure extends RuntimeException {
+        private final String executionType;
+
         public PreviewQueryFailure(RuntimeException cause) {
-            this(cause, false);
+            this(cause, null);
         }
 
-        private PreviewQueryFailure(RuntimeException cause, boolean assistant) {
-            super(assistant ? Translator.get("i18n_error_internal") : cause.getMessage(), cause);
+        private PreviewQueryFailure(RuntimeException cause, DatasourceRequest request) {
+            super(request != null && request.getExecutionDeadline() != null ? Translator.get("i18n_error_internal") : cause.getMessage(), cause);
+            executionType = request != null && request.getDsList().size() == 1
+                    ? request.getDsList().values().iterator().next().getType() : null;
+        }
+
+        public String executionType() {
+            return executionType;
         }
     }
 
@@ -649,7 +671,7 @@ public class DatasetDataManage {
         try {
             return query.apply(request);
         } catch (RuntimeException failure) {
-            if (request.isRetainSqlFailureCause()) throw new PreviewQueryFailure(failure, request.getExecutionDeadline() != null);
+            if (request.isRetainSqlFailureCause()) throw new PreviewQueryFailure(failure, request);
             throw failure;
         }
     }

@@ -6,6 +6,7 @@ import io.dataease.ai.engine.conversation.AiConversationScene;
 import io.dataease.ai.engine.runtime.AiToolProtocol;
 import io.dataease.ai.tool.AiTool;
 import io.dataease.ai.support.AiErrors;
+import io.dataease.ai.support.AiPreviewFailure;
 import io.dataease.ai.support.AiPromptResources;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.ai.tool.datasource.DatasetSqlSemanticTools;
@@ -181,21 +182,24 @@ public class AiCalcFieldScene implements AiConversationScene {
                 validation = preview.previewCalcField(draft, scope.target(), deadline);
             } catch (Exception failure) {
                 guard.run();
-                checkPreviewAccess(failure);
                 String reason = previewFailure(failure, scope.dialect().adapter(), false);
+                if (MANUAL_VALIDATION_REQUIRED.equals(reason))
+                    return AiToolProtocol.result(Map.of("status", reason, "code", "", "expression", display, "boundExpression", bound));
                 if (!"formula_execution_failed".equals(reason)) return verdict("PREVIEW_FAILED", reason, display);
                 // Only attribute a Provider error to this candidate if the same authorized preview
                 // succeeds with a neutral expression and all joins and siblings still present.
                 var baseline = CalcFieldCanvas.copy(snapshot);
                 baseline.getAllFields().stream().filter(f -> f.getId() == scope.target()).findFirst().orElseThrow().setOriginName("1");
+                String control;
                 try {
-                    preview.previewCalcField(baseline, scope.target(), deadline);
+                    control = preview.previewCalcField(baseline, scope.target(), deadline);
                 } catch (Exception other) {
                     guard.run();
-                    checkPreviewAccess(other);
                     return verdict("PREVIEW_FAILED", previewFailure(other, scope.dialect().adapter(), true), display);
                 }
                 guard.run();
+                if (!"DETAIL_PASS".equals(control) && !"NO_PREVIEW_ROWS".equals(control))
+                    return verdict("PREVIEW_FAILED", "dataset_preview_failed", display);
                 return verdict("INVALID", "formula_execution_failed", display);
             }
             guard.run();
@@ -205,33 +209,21 @@ public class AiCalcFieldScene implements AiConversationScene {
         };
     }
 
-    private static void checkPreviewAccess(Exception error) {
+    private static String previewFailure(Exception error, String dialect, boolean neutralFormula) {
         if (error instanceof AiErrors.Failure known
                 && !Set.of("upstream_failed", "connection_failed", "provider_unavailable").contains(known.safeCode())) throw known;
-        if (error instanceof io.dataease.exception.DEException de) {
-            if (de.getCategory() == io.dataease.exception.ErrorCategory.FORBIDDEN
-                    || de.getCategory() == io.dataease.exception.ErrorCategory.UNAUTHENTICATED) throw AiErrors.error("forbidden");
-            if (de.getCategory() == io.dataease.exception.ErrorCategory.CONFLICT
-                    || de.getCategory() == io.dataease.exception.ErrorCategory.NOT_FOUND) throw AiErrors.error("scope_changed");
-        }
-    }
-
-    private static String previewFailure(Exception failure, String dialect, boolean neutralFormula) {
-        String expression = neutralFormula ? "dataset_preview_failed" : "formula_execution_failed";
-        for (Throwable e = failure; e != null; e = e.getCause()) {
-            if ("calcite".equals(dialect) && e instanceof org.apache.calcite.sql.validate.SqlValidatorException) return expression;
-            if (!(e instanceof java.sql.SQLException sql) || sql.getSQLState() == null) continue;
-            String state = sql.getSQLState();
-            if (state.startsWith("28")) return "preview_authentication_failed";
-            if ("42501".equals(state)) return "preview_permission_denied";
-            if (state.startsWith("08")) return "preview_connection_failed";
-            // A plugin can report a specific SQLSTATE without providing an AI dialect reference.
-            if (state.startsWith("22") || Set.of("42601", "42883", "42804", "42846").contains(state)) return expression;
-            if (!"pg".equals(dialect) && state.startsWith("42") && Set.of(1054, 1064, 1305, 1582).contains(sql.getErrorCode())) {
-                return expression;
-            }
-        }
-        return neutralFormula ? "dataset_preview_failed" : "preview_unavailable";
+        return switch (AiPreviewFailure.classify(error, dialect)) {
+            case ACCESS_DENIED -> throw AiErrors.error("forbidden");
+            case SCOPE_CHANGED -> throw AiErrors.error("scope_changed");
+            case AUTHENTICATION -> "preview_authentication_failed";
+            case PERMISSION -> "preview_permission_denied";
+            case CONNECTION -> "preview_connection_failed";
+            case TIMEOUT -> "preview_timeout";
+            case READ_ONLY_SETUP -> neutralFormula ? "dataset_preview_failed" : MANUAL_VALIDATION_REQUIRED;
+            case UNKNOWN_TABLE, FAILED -> neutralFormula ? "dataset_preview_failed" : "preview_unavailable";
+            case UNKNOWN_COLUMN, AMBIGUOUS_COLUMN, SYNTAX, FUNCTION, TYPE, DATA, GROUPING, VALIDATION ->
+                    neutralFormula ? "dataset_preview_failed" : "formula_execution_failed";
+        };
     }
 
     private static String verdict(String status, String reason, String expression) {

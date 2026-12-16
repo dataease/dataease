@@ -829,12 +829,9 @@ function assistantSetup(context, name, api = {}) {
     scope.run(() => vue.proxyRefs(component.default.setup(props, { emit: noop, expose: noop })))
 }
 
-test('SQL preview cards and steps show only known manual reasons and preserve formula labels', context => {
+test('SQL preview labels expose only known manual reasons in each locale', () => {
+  const { sqlValidationKey } = load('views/visualized/data/dataset/form/assistantProcess')
   const locales = ['zh-CN', 'tw', 'en'].map(locale => load('locales/' + locale).default)
-  const { outcomeLabel } = assistantSetup(context, 'AssistantProcess')({})
-  const { validationLabel } = assistantSetup(context, 'DatasetEditorAssistant')({})
-  const sql = { name: 'propose_sql', status: 'SUCCEEDED' }
-  const formula = { ...sql, name: 'propose_calc_field' }
   const manual = 'MANUAL_VALIDATION_REQUIRED'
   for (const [outcome, key, reason] of [
     ['PREVIEW_PASS', 'sql_preview_pass', 'TIMEOUT'],
@@ -846,17 +843,22 @@ test('SQL preview cards and steps show only known manual reasons and preserve fo
     [manual, 'sql_preview_connection_failed', 'CONNECTION'],
     [manual, 'sql_preview_failed', 'FAILED']
   ]) {
-    const result = JSON.stringify({ status: outcome, reason })
-    const label = 'ai_conversation.' + key
-    assert.equal(validationLabel({ sqlValidation: outcome, sqlValidationReason: reason }), label)
-    assert.equal(outcomeLabel({ ...sql, outcome, result }), label)
-    assert.equal(outcomeLabel({ ...sql, result }), label)
-    for (const locale of locales) {
-      const message = locale.ai_conversation[key]
-      assert.ok(message)
-      if (outcome === manual) assert.ok(message.includes(locale.data_set.run))
-    }
+    assert.equal(sqlValidationKey(outcome, reason), key)
+    for (const locale of locales) assert.ok(locale.ai_conversation[key], key)
   }
+  for (const locale of locales) assert.ok(locale.ai_conversation.preview_timeout)
+})
+
+test('SQL cards and steps use the preview reason and preserve formula labels', context => {
+  const { outcomeLabel } = assistantSetup(context, 'AssistantProcess')({})
+  const { validationLabel } = assistantSetup(context, 'DatasetEditorAssistant')({})
+  const sql = { name: 'propose_sql', status: 'SUCCEEDED' }
+  const formula = { ...sql, name: 'propose_calc_field' }
+  const manual = 'MANUAL_VALIDATION_REQUIRED'
+  const result = JSON.stringify({ status: manual, reason: 'TIMEOUT' })
+  const label = 'ai_conversation.sql_preview_timeout'
+  assert.equal(validationLabel({ sqlValidation: manual, sqlValidationReason: 'TIMEOUT' }), label)
+  assert.equal(outcomeLabel({ ...sql, result }), label)
   assert.equal(validationLabel({}), 'ai_conversation.suggested_sql')
   assert.equal(
     validationLabel({ calcField: { validation: manual } }),
@@ -869,7 +871,7 @@ test('SQL preview cards and steps show only known manual reasons and preserve fo
     'ai_conversation.empty_preview'
   )
   assert.equal(
-    outcomeLabel({ ...formula, outcome: 'MANUAL_VALIDATION_REQUIRED' }),
+    outcomeLabel({ ...formula, outcome: manual }),
     'ai_conversation.calc_manual_validation_required'
   )
 })

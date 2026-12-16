@@ -16,6 +16,9 @@ public class DatasourceRequest implements Serializable {
     /** Optional server-side deadline for an automatic preview. */
     @com.fasterxml.jackson.annotation.JsonIgnore
     private Long executionDeadline;
+    /** A formula preview must return the editor's entire authorized projection. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private transient Integer expectedPreviewColumns;
     @com.fasterxml.jackson.annotation.JsonIgnore
     private boolean retainSqlFailureCause;
     protected String query;

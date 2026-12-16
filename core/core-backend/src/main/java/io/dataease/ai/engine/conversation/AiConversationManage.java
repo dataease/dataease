@@ -353,8 +353,11 @@ public class AiConversationManage implements AiToolConversationFeature {
         String draftVersion = AiPromptFingerprint.of(new Prompt(Objects.toString(request.sql(), "")));
         if (request.sqlVariableDetails() != null) {
             if (!"dataset-sql".equals(request.scene())) throw AiErrors.error("invalid");
-            draftVersion = fingerprint(draftVersion, request.sqlVariableDetails());
-            opening = fingerprint(opening, draftVersion);
+            // An editor with no variables sends []. Keep the SQL-only draft used by task origins.
+            if (!request.sqlVariableDetails().matches("\\s*\\[\\s*]\\s*")) {
+                draftVersion = fingerprint(draftVersion, request.sqlVariableDetails());
+                opening = fingerprint(opening, draftVersion);
+            }
         }
         if (request.calcField() != null) {
             if (!"dataset-calc-field".equals(request.scene())) throw AiErrors.error("invalid");

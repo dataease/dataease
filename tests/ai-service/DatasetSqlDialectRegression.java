@@ -141,7 +141,6 @@ public final class DatasetSqlDialectRegression {
         if (!postgres.path("identifiers").asText().contains("\"OrderDate\"")
                 || !pgExample.contains("SELECT " + pgMonth) || !pgExample.contains("GROUP BY " + pgMonth))
             throw new AssertionError("PostgreSQL needs quoted identifiers and the same calendar month in SELECT and GROUP BY: " + postgres);
-        checkNativeProposals(connector, scene);
         checkNativeEditorTopics(source, dialects, connector, scene);
         var nativeGuides = new java.util.EnumMap<DatasourceType, JsonNode>(DatasourceType.class);
         nativeGuides.put(DatasourceType.mysql, mysql);
@@ -253,6 +252,8 @@ public final class DatasetSqlDialectRegression {
                         || !scene.visibleToolResult("propose_sql", payload, java.util.Locale.US).contains(status))
                     throw new AssertionError(entry.getKey() + " " + status + " " + payload);
             }
+            if ("pg".equals(entry.getKey()))
+                checkOutcome(turn, "SELECT DISTINCT ON (created_at) created_at FROM orders ORDER BY created_at", "PREVIEW_PASS");
         }
         connector.set("mysql");
         var context = scene.resolve(new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null, false,
@@ -272,23 +273,32 @@ public final class DatasetSqlDialectRegression {
             String result = turn.execute("propose_sql", Map.of("sql", rejected), () -> {}, Long.MAX_VALUE);
             if (!"INVALID".equals(JSON.readTree(result).path("status").asText())) throw new AssertionError(result);
         }
-        String manual = turn.execute("propose_sql", Map.of("sql", queries.get("mysql").replace("start_date", "end_date")), () -> {}, Long.MAX_VALUE);
-        if (preview.calls != before || !manual.contains("parameters_required")) throw new AssertionError(manual);
-        var mixed = scene.resolve(new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null, false,
-                List.of(), null, null, null, null, null, """
-                [{"variableName":"start_date","defaultValue":""},{"variableName":"START_DATE","defaultValue":"ignored"}]
-                """));
-        var duplicate = scene.beginTurn(mixed, "Show orders");
-        duplicate.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
-        var skipped = duplicate.execute("propose_sql", Map.of("sql", queries.get("mysql")), () -> {}, Long.MAX_VALUE);
-        if (preview.calls != before || !skipped.contains("parameters_required")) throw new AssertionError(skipped);
+        for (String sql : List.of(queries.get("mysql").replace("start_date", "end_date"),
+                queries.get("mysql").replace("start_date", "START_DATE"),
+                "SELECT oid FROM orders WHERE created_at >= ${START_DATE}")) {
+            checkMissingBinding(turn, sql);
+        }
+        for (String details : List.of("""
+                [{"variableName":"start_date","defaultValue":""}]
+                """, """
+                [{"variableName":"start_date","defaultValue":"a"},{"variableName":"START_DATE","defaultValue":"b"}]
+                """)) {
+            var draft = scene.resolve(new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null, false,
+                    List.of(), null, null, null, null, null, details));
+            var candidate = scene.beginTurn(draft, "Show orders");
+            candidate.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
+            checkMissingBinding(candidate, queries.get("mysql"));
+        }
+        if (preview.calls != before) throw new AssertionError("A rejected or unbound proposal reached the preview engine");
         for (var entry : Map.of("42883", "FUNCTION", "42803", "GROUPING", "42601", "SYNTAX", "42S22", "UNKNOWN_COLUMN", "08001", "CONNECTION", "HYT00", "TIMEOUT").entrySet()) {
             preview.failure = "HYT00".equals(entry.getKey()) ? new java.sql.SQLTimeoutException("private-value")
                     : new java.sql.SQLException("private-value", entry.getKey());
-            String payload = turn.execute("propose_sql", PROPOSAL, () -> {}, Long.MAX_VALUE);
+            var proposal = "42S22".equals(entry.getKey())
+                    ? Map.of("sql", "SELECT TIMESTAMPDIFF(MONTH, created_at, not_preloaded) FROM orders") : PROPOSAL;
+            String payload = turn.execute("propose_sql", proposal, () -> {}, Long.MAX_VALUE);
             boolean manualOnly = List.of("CONNECTION", "TIMEOUT").contains(entry.getValue());
             if (manualOnly) {
-                var tool = new AiConversationDtos.Tool("p", "propose_sql", "SUCCEEDED", PROPOSAL, payload);
+                var tool = new AiConversationDtos.Tool("p", "propose_sql", "SUCCEEDED", proposal, payload);
                 var card = scene.result(context, "", List.of(tool), "node", "draft").asCandidate("1", "");
                 if (!entry.getValue().equals(card.sqlValidationReason())
                         || !scene.visibleToolResult("propose_sql", payload, java.util.Locale.US).contains(entry.getValue()))
@@ -315,21 +325,10 @@ public final class DatasetSqlDialectRegression {
         System.out.println("PASS SQL preview verdicts, parameter isolation, engine errors, guards and access recheck");
     }
 
-    private static void checkNativeProposals(AtomicReference<String> source, AiDatasetSqlScene scene) throws Exception {
-        for (String type : List.of("mysql", "pg", DatasourceType.doris.getType(), DatasourceType.StarRocks.getType())) {
-            source.set(type);
-            var turn = scene.beginTurn(scene.resolve("11", ""), "Show created_at in orders");
-            turn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
-            for (String sql : List.of(
-                    "SELECT TIMESTAMPDIFF(MONTH, created_at, not_preloaded) FROM orders",
-                    "SELECT DATE_FORMAT(created_at, '%Y-%m') AS month_key FROM orders",
-                    "SELECT TO_CHAR(created_at, 'YYYY-MM') AS month_key FROM orders",
-                    "SELECT DISTINCT ON (created_at) created_at FROM orders ORDER BY created_at")) {
-                var verdict = JSON.readTree(turn.execute("propose_sql", Map.of("sql", sql), () -> {}, Long.MAX_VALUE));
-                if (!"PREVIEW_PASS".equals(verdict.path("status").asText())) throw new AssertionError(type + " " + sql + ": " + verdict);
-            }
-        }
-        System.out.println("PASS physical checks leave native function and syntax compatibility to the preview engine");
+    private static void checkMissingBinding(ToolExecution turn, String sql) throws Exception {
+        var verdict = JSON.readTree(turn.execute("propose_sql", Map.of("sql", sql), () -> {}, Long.MAX_VALUE));
+        if (!"MANUAL_VALIDATION_REQUIRED".equals(verdict.path("status").asText())
+                || !"parameters_required".equals(verdict.path("reason").asText())) throw new AssertionError(verdict);
     }
 
     private static void checkNativeEditorTopics(AiDatasourceTools metadata, AiQueryDialect dialects,

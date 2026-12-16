@@ -93,18 +93,25 @@ public abstract class Provider {
 
     /**
      * 在编辑器已完成权限检查、参数绑定和单行限制后执行预览。已有插件沿用其查询入口。
-     * 仅返回是否取得一行。结果结构无法确认或无法安全执行时返回 empty，查询失败保留异常。
+     * 仅返回是否取得一行。无法安全执行时返回 empty，查询失败保留异常。
      */
     public Optional<Boolean> previewSingleRow(DatasourceRequest request) {
         if (request.getExecutionDeadline() == null || !Integer.valueOf(1).equals(request.getFetchSize()))
             return Optional.empty();
         var result = fetchResultField(request);
-        if (result == null || !(result.get("fields") instanceof List<?> fields) || fields.isEmpty()
-                || !(result.get("data") instanceof List<?> rows) || rows.size() > 1) return Optional.empty();
         // 分页方言可能附加 ROWNUM 等内部列，编辑器只读取 fields 声明的输出列。
-        if (!rows.isEmpty() && (!(rows.getFirst() instanceof String[] row) || row.length < fields.size()))
+        if (result == null || !(result.get("fields") instanceof List<?> fields) || !matchesPreviewProjection(request, fields.size())
+                || !(result.get("data") instanceof List<?> rows) || rows.size() > 1
+                || !rows.isEmpty() && (!(rows.getFirst() instanceof String[] row) || row.length < fields.size())) {
+            if (request.getExpectedPreviewColumns() != null)
+                throw DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM, "i18n_error_internal");
             return Optional.empty();
+        }
         return Optional.of(!rows.isEmpty());
+    }
+
+    protected static boolean matchesPreviewProjection(DatasourceRequest request, int columns) {
+        return columns > 0 && (request.getExpectedPreviewColumns() == null || request.getExpectedPreviewColumns() == columns);
     }
 
     /**
@@ -222,9 +229,9 @@ public abstract class Provider {
     public String replaceTablePlaceHolder(String s, String placeholder) {
         s = s.replaceAll("\r\n", " ")
             .replaceAll("\n", " ")
-            .replaceAll(SqlPlaceholderConstants.TABLE_PLACEHOLDER_REGEX, Matcher.quoteReplacement(placeholder))
             .replaceAll("ASYMMETRIC", "")
-            .replaceAll("SYMMETRIC", "");
+            .replaceAll("SYMMETRIC", "")
+            .replaceAll(SqlPlaceholderConstants.TABLE_PLACEHOLDER_REGEX, Matcher.quoteReplacement(placeholder));
         return s;
     }
 
