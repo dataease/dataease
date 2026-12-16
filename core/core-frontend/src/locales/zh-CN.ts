@@ -1374,6 +1374,7 @@ export default {
     append_target_table: '目标表：',
     append_source_sheet: '来源 Sheet',
     append_source_sheet_none: '无',
+    append_source_sheet_missing: '未匹配到来源 Sheet，请选择来源 Sheet 或选择“无”。',
     append_sheet_skipped_hint: '当前 sheet 已放弃追加，本次不会写入数据。',
     append_incremental_confirm: '我确认文件为增量批次，并知晓整文件追加的重复风险',
     append_field_count: '已有 {count} 个字段',

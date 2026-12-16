@@ -1552,6 +1552,7 @@ export default {
     append_target_table: 'Target table: ',
     append_source_sheet: 'Source sheet',
     append_source_sheet_none: 'None',
+    append_source_sheet_missing: 'No source sheet matched. Select a source sheet or choose "None".',
     append_sheet_skipped_hint: 'This sheet is skipped and will not be appended.',
     append_incremental_confirm:
       'I confirm the file is an incremental batch and understand the risk of full-file append duplication',

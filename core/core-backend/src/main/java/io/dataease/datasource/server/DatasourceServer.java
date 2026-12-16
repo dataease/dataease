@@ -1228,7 +1228,7 @@ public class DatasourceServer implements DatasourceApi {
                 return sourceSheet;
             }
         }
-        return targetIndex >= 0 && targetIndex < sourceSheets.size() ? sourceSheets.get(targetIndex) : null;
+        return null;
     }
 
     private ExcelSheetAppendPreview buildTargetSheetAppendPreview(DatasetTableDTO target,
@@ -1238,7 +1238,8 @@ public class DatasourceServer implements DatasourceApi {
         ExcelSheetAppendPreview preview = new ExcelSheetAppendPreview();
         preview.setTargetSheetName(excelDataTableName(target.getTableName()));
         if (sourceSheet == null) {
-            // 没有默认来源 Sheet 时仍返回目标表字段，前端可选择任意来源 Sheet 后手动匹配。
+            // 没有同名来源 Sheet 时下拉框留空，由前端标记异常；仍返回目标表字段供手动选择后匹配。
+            preview.setStatus("MISSING_SHEET");
             preview.setSourceColumns(new ArrayList<>());
             preview.setDuplicateColumns(new ArrayList<>());
             preview.setEstimatedRows(0);

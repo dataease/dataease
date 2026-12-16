@@ -41,7 +41,8 @@ const SKIP_SHEET_VALUE = '__DE_APPEND_SKIP__'
 const isSkippedTarget = (target: string) => sourceSheetByTarget[target] === SKIP_SHEET_VALUE
 const sourceSheetNameOf = (sheet: any) => {
   const target = targetName(sheet)
-  return sourceSheetByTarget[target] || sheet.sheetName
+  const source = sourceSheetByTarget[target]
+  return source !== undefined ? source : sheet.sheetName
 }
 
 const activeTargetPreview = computed(() => {
@@ -65,7 +66,7 @@ const sourceSheetFromUpload = (name: string) => {
 const activeSourceSheet = computed(() => {
   const target = activeTargetPreview.value
   if (!target) return null
-  const source = sourceSheetByTarget[targetName(target)] || target.sheetName
+  const source = sourceSheetByTarget[targetName(target)] || ''
   if (source === SKIP_SHEET_VALUE) {
     return {
       sheetName: SKIP_SHEET_VALUE,
@@ -73,6 +74,15 @@ const activeSourceSheet = computed(() => {
       data: [],
       estimatedRows: 0,
       status: 'SKIPPED'
+    }
+  }
+  if (!source) {
+    return {
+      sheetName: '',
+      sourceColumns: [],
+      data: [],
+      estimatedRows: 0,
+      status: 'MISSING_SHEET'
     }
   }
   return (
@@ -88,12 +98,19 @@ const activeSourceSheet = computed(() => {
 
 const currentSourceSheetName = computed(() => {
   const target = activeTargetPreview.value
-  return target ? sourceSheetByTarget[targetName(target)] || target.sheetName : ''
+  return target ? sourceSheetByTarget[targetName(target)] || '' : ''
 })
 
 const isCurrentSheetSkipped = computed(() => {
   const target = activeTargetPreview.value
   return target ? isSkippedTarget(targetName(target)) : false
+})
+
+const isCurrentSheetMissing = computed(() => {
+  const target = activeTargetPreview.value
+  if (!target) return false
+  if (target.status === 'MISSING_SHEET') return true
+  return !sourceSheetByTarget[targetName(target)]
 })
 
 const validateResult = ref<any>(null)
@@ -137,6 +154,7 @@ const onSourceSheetChange = (sheetName: string) => {
   if (target) {
     sourceSheetByTarget[targetName(target)] = sheetName
     if (sheetName === SKIP_SHEET_VALUE) return
+    if (target.status === 'MISSING_SHEET') target.status = 'MATCHED'
     const source =
       sheets.value.find(s => s.sheetName === sheetName) || sourceSheetFromUpload(sheetName)
     if (source?.sourceColumns) {
@@ -359,7 +377,7 @@ const loadPreview = async () => {
     for (const sheet of sheets.value) {
       const target = targetName(sheet)
       mappingState[target] = {}
-      sourceSheetByTarget[target] = sheet.sheetName || sourceSheetOptions.value[0] || ''
+      sourceSheetByTarget[target] = sheet.sheetName || ''
       for (const m of sheet.mappings || []) {
         mappingState[target][m.targetField] = m.sourceColumn
       }
@@ -614,6 +632,13 @@ defineExpose({ open })
           <component :is="icon_info_outlined" class="notice-icon" />
           <span>{{ t('data_source.append_sheet_skipped_hint') }}</span>
         </div>
+        <div v-else-if="isCurrentSheetMissing" class="append-notice error">
+          <component :is="icon_warning_colorful_red" class="notice-icon" />
+          <span>{{ t('data_source.append_source_sheet_missing') }}</span>
+          <el-button link class="handle-diff" @click="activeTab = 'mapping'">
+            {{ t('data_source.append_handle_diff') }}
+          </el-button>
+        </div>
         <div
           v-else-if="activeSheetMissingCount > 0 || activeSheetHasDuplicateSource"
           class="append-notice error"
@@ -673,7 +698,7 @@ defineExpose({ open })
             <el-select
               :model-value="currentSourceSheetName"
               size="small"
-              class="sheet-select"
+              :class="['sheet-select', { 'is-error': isCurrentSheetMissing }]"
               @change="onSourceSheetChange"
             >
               <el-option
@@ -1178,6 +1203,11 @@ defineExpose({ open })
 
 .sheet-select {
   width: 200px;
+}
+
+.sheet-select.is-error :deep(.el-select__wrapper),
+.sheet-select.is-error :deep(.el-input__wrapper) {
+  box-shadow: 0 0 0 1px #f54a45 inset;
 }
 
 .data-errors {
