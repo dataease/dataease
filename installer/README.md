@@ -5,19 +5,6 @@
 如需下载 DataEase 安装包，请移步：
 [下载页面](https://community.fit2cloud.com/#/products/dataease/downloads)
 
-## 第三方许可与源码
-
-安装和升级时，将安装包中的 `LICENSE`、`COPYING`、`THIRD-PARTY-NOTICES` 放入运行目录的 `licenses/`。
-前者是 DataEase 的许可及附加条件，`COPYING` 是标准 GPLv3 全文。
-
-发布前核对主仓库与安装包的许可声明，准备 MariaDB Connector/J、Hibernate ORM、OpenPDF、H2 的上游源码和构建文件。
-离线交付时附带该源码包，在线交付时与对应二进制提供同等下载入口。
-升级依赖时同步更新声明、源码提交和校验值；如有本地修改，另附修改及构建脚本。
-
-该源码包不含运行时。
-请按实际交付的 JDK、Electron 和 Chromium 版本核对许可、源码及补丁，不能用这四个库的源码包代替。
-库替换和调试说明见 `THIRD-PARTY-NOTICES`。
-
 ## 升级后的回滚约束
 
 回滚前必须核对目标版本对升级后数据库、配置和资源的兼容性。
