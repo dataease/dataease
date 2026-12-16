@@ -621,6 +621,10 @@ getFunction().then(res => {
     box-sizing: border-box;
     display: flex;
     justify-content: space-between;
+
+    > div:first-child {
+      min-width: 0;
+    }
   }
 
   .formula-editor {
