@@ -65,7 +65,6 @@ public class Utils {
                 Map.Entry<Long, DatasourceSchemaDTO> next = dsMap.entrySet().iterator().next();
                 datasourceType = getDs(pluginManage, next.getValue().getType());
             }
-            validateCalcFieldExpression(chartField.getOriginName(), originFields, paramMap);
             return buildCalcField(chartField, tableObj, originFields, i, isCross, datasourceType, paramMap, true, chartField.getOriginName());
         } catch (DEException e) {
             throw e;
@@ -83,7 +82,6 @@ public class Utils {
                 Map.Entry<Long, String> next = dsTypeMap.entrySet().iterator().next();
                 datasourceType = getDs(pluginManage, next.getValue());
             }
-            validateCalcFieldExpression(chartField.getOriginName(), originFields, null);
             return buildCalcField(chartField, tableObj, originFields, i, isCross, datasourceType, null, true, chartField.getOriginName());
         } catch (DEException e) {
             throw e;
@@ -100,7 +98,8 @@ public class Utils {
                 DEException.throwException(Translator.get("i18n_field_circular_error"));
             }
             String originField = getCalcField(chartField, originFields, isFirst, fieldExpression);
-            originField = originField.replaceAll("[\\t\\n\\r]]", "");
+            // Validate the actual stored formula, before substituting any SQL identifiers.
+            if (isFirst) validateCalcFieldExpression(originField, originFields, paramMap);
             // 正则提取[xxx]
             String regex = "\\[(.*?)]";
             Pattern pattern = Pattern.compile(regex);
@@ -117,27 +116,28 @@ public class Utils {
             if (ObjectUtils.isNotEmpty(paramMap)) {
                 for (Map.Entry<String, String> ele : paramMap.entrySet()) {
                     validateCalcParamValue(ele.getValue());
-                    originField = originField.replaceAll(Pattern.quote("[" + ele.getKey() + "]"),
-                            Matcher.quoteReplacement(StringUtils.defaultString(ele.getValue())));
+                    String value = ele.getValue();
+                    // A negative value adjacent to subtraction must not form a SQL comment.
+                    originField = originField.replace("[" + ele.getKey() + "]", value.startsWith("-") ? "(" + value + ")" : value);
                 }
             }
             // 替换字段引用
             for (DatasetTableFieldDTO ele : originFields) {
-                if (StringUtils.containsIgnoreCase(originField, ele.getId() + "")) {
+                if (originField.contains("[" + ele.getId() + "]")) {
                     // 计算字段允许二次引用，这里递归查询完整引用链
                     if (Objects.equals(ele.getExtField(), ExtFieldConstant.EXT_NORMAL)) {
                         if (isCross) {
-                            originField = originField.replaceAll("\\[" + ele.getId() + "]", String.format(SQLConstants.FIELD_NAME, tableObj.getTableAlias(), ele.getDataeaseName()));
+                            originField = originField.replace("[" + ele.getId() + "]", String.format(SQLConstants.FIELD_NAME, tableObj.getTableAlias(), ele.getDataeaseName()));
                         } else if ("es".equalsIgnoreCase(datasourceType.getType())) {
                             // The ES inner projection exports the index column name without a DataEase alias.
                             String column = ele.getOriginName().replace("\"", "\"\"");
                             originField = originField.replace("[" + ele.getId() + "]", "\"" + tableObj.getTableAlias() + "\".\"" + column + "\"");
                         } else {
-                            originField = originField.replaceAll("\\[" + ele.getId() + "]", datasourceType.getPrefix() + tableObj.getTableAlias() + datasourceType.getSuffix() + "." + datasourceType.getPrefix() + ele.getDataeaseName() + datasourceType.getSuffix());
+                            originField = originField.replace("[" + ele.getId() + "]", datasourceType.getPrefix() + tableObj.getTableAlias() + datasourceType.getSuffix() + "." + datasourceType.getPrefix() + ele.getDataeaseName() + datasourceType.getSuffix());
                         }
                     } else {
                         validateCalcFieldExpression(ele.getOriginName(), originFields, paramMap);
-                        originField = originField.replaceAll("\\[" + ele.getId() + "]", "(" + ele.getOriginName() + ")");
+                        originField = originField.replace("[" + ele.getId() + "]", "(" + ele.getOriginName() + ")");
                         originField = buildCalcField(chartField, tableObj, originFields, i, isCross, datasourceType, paramMap, false, originField);
                     }
                 }
@@ -322,13 +322,9 @@ public class Utils {
     }
 
     public static boolean matchFunction(String func, String originField) {
-        String pattern = func + "\\s*\\((.*?)\\)";
-        Pattern r = Pattern.compile(pattern, Pattern.CASE_INSENSITIVE);
-        Matcher m = r.matcher(originField.replaceAll("[\\t\\n\\r]", ""));
-        while (m.find()) {
-            return true;
-        }
-        return false;
+        // A suffix such as COUNT in BIT_COUNT or bitCount is not an aggregate call.
+        return Pattern.compile("\\b" + Pattern.quote(func) + "\\s*\\(", Pattern.CASE_INSENSITIVE)
+                .matcher(originField).find();
     }
 
     public static boolean isNeedOrder(List<String> dsList) {
@@ -565,7 +561,7 @@ public class Utils {
     }
 
     /**
-     * 构建期兜底校验：任何计算字段公式在展开进 SQL 前都必须通过严格白名单校验，
+     * 构建期兜底校验：在公式展开进 SQL 前核对表达式边界、危险调用和引用范围，
      * 防止修复前已持久化的恶意 originName 继续被执行。
      */
     private static void validateCalcFieldExpression(String expression, List<DatasetTableFieldDTO> originFields, Map<String, String> paramMap) {

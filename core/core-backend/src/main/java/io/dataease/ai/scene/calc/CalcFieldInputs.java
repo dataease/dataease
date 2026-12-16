@@ -11,7 +11,6 @@ import java.util.*;
 final class CalcFieldInputs {
     private final Map<String, String> labels = new HashMap<>();
     private final Map<String, DatasetTableFieldDTO> available = new LinkedHashMap<>();
-    private static final java.util.regex.Pattern BOUND_REFERENCE = java.util.regex.Pattern.compile("\\[([^\\]]+)]");
     private final Set<Long> hidden;
     private final Map<String, Set<String>> parameterOwners = new HashMap<>();
     private final Map<String, Integer> nameCounts = new HashMap<>();
@@ -142,64 +141,48 @@ final class CalcFieldInputs {
         return parameterOwners.getOrDefault(reference, Set.of()).contains(field);
     }
 
-    private CalcFieldExpression.Binding dependencies(String id, Set<String> path, int[] expanded) {
+    private void dependencies(String id, Set<String> path, int[] expanded) {
         var f = available.get(id);
-        if (f == null || path.size() >= 8 || ++expanded[0] > 128 || !path.add(id)) throw CalcFieldExpression.invalid();
-        CalcFieldExpression.Binding binding = null;
+        if (f == null || path.size() >= 8 || ++expanded[0] > 128 || !path.add(id)) throw new IllegalArgumentException("invalid_formula");
         if (Objects.equals(f.getExtField(), 2)) {
-            binding = CalcFieldValidator.bindAssistant(f.getOriginName(), ref -> {
+            CalcFieldValidator.bind(f.getOriginName(), ref -> {
                 if (!ownsParameter(id, ref)) dependencies(ref, path, expanded);
                 return ref;
             });
         }
         path.remove(id);
-        return binding;
     }
 
-    record Candidate(String display, boolean needsManualValidation) {}
-
-    Candidate candidate(String expression, int deType, boolean preserveType) {
+    void bindCandidate(String expression, int deType, boolean preserveType) {
         var expanded = new int[]{0};
-        var displayNames = new HashMap<String, String>();
-        var binding = CalcFieldValidator.bindAssistant(expression, label -> {
+        var binding = CalcFieldValidator.bind(expression, label -> {
             var id = labels.get(label);
             if (id == null && choices.getOrDefault(label, List.of()).size() > 1) throw new Ambiguous(choices.get(label));
-            if (id == null) throw CalcFieldExpression.invalid();
+            if (id == null) throw new IllegalArgumentException("invalid_formula");
             if (!ownsParameter(target.getId().toString(), id)) dependencies(id, new HashSet<>(), expanded);
-            displayNames.put(id, label);
             return id;
         });
-        target.setOriginName(binding.sql());
+        target.setOriginName(binding);
         if (!preserveType) {
             target.setDeType(deType);
             target.setDeExtractType(deType);
         }
         target.setChecked(true);
-        // Render the editor expression from the very same parse used by the Provider.
-        String display = BOUND_REFERENCE.matcher(binding.sql())
-                .replaceAll(match -> java.util.regex.Matcher.quoteReplacement("[" + displayNames.get(match.group(1)) + "]"));
-        return new Candidate(display, binding.needsManualValidation());
     }
 
-    /** The preview runs the entire projection. Validate every sibling even after finding a manual-only call. */
-    boolean bindPreviewFields(DatasetGroupInfoDTO draft) {
+    /** The preview runs the entire projection. Validate every visible sibling before executing it. */
+    void bindPreviewFields(DatasetGroupInfoDTO draft) {
         available.put(target.getId().toString(), target);
         var fields = draft.getAllFields().stream().filter(f -> !hidden.contains(f.getId())).toList();
-        boolean needsManualValidation = false;
         for (var field : fields) {
             if (field == target) continue;
             if (Objects.equals(field.getExtField(), 3)) {
-                if (!validGroup(field)) throw CalcFieldExpression.invalid();
+                if (!validGroup(field)) throw new IllegalArgumentException("invalid_formula");
                 continue;
             }
-            var binding = dependencies(field.getId().toString(), new HashSet<>(), new int[]{0});
-            if (binding != null) {
-                field.setOriginName(binding.sql());
-                needsManualValidation |= binding.needsManualValidation();
-            }
+            dependencies(field.getId().toString(), new HashSet<>(), new int[]{0});
         }
         draft.setAllFields(fields);
-        return needsManualValidation;
     }
 
     private boolean validGroup(DatasetTableFieldDTO field) {

@@ -16,7 +16,6 @@ import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.*;
-import java.util.regex.Pattern;
 
 import static io.dataease.constant.SQLConstants.FIELD_DOT_FIX;
 
@@ -24,10 +23,6 @@ import static io.dataease.constant.SQLConstants.FIELD_DOT_FIX;
  * @Author Junjun
  */
 public class Field2SQLObj {
-
-    // 助手必须实际执行 BIT_COUNT、bitCount 等标量函数，不能把函数名后缀当作聚合调用。
-    private static final Pattern ASSISTANT_AGGREGATE = Pattern.compile(
-            "\\b(?:" + String.join("|", FunctionConstant.AGG_FUNC) + ")\\s*\\(", Pattern.CASE_INSENSITIVE);
 
     public static void field2sqlObj(SQLMeta meta, List<DatasetTableFieldDTO> fields, List<DatasetTableFieldDTO> originFields, boolean isCross, Map<Long, DatasourceSchemaDTO> dsMap, List<CalParam> fieldParam, List<CalParam> chartParam, PluginManageApi pluginManage, boolean forSqlbot) {
         field2sqlObj(meta, fields, originFields, isCross, dsMap, fieldParam, chartParam, pluginManage, forSqlbot, null);
@@ -37,14 +32,6 @@ public class Field2SQLObj {
     public static boolean field2sqlObj(SQLMeta meta, List<DatasetTableFieldDTO> fields, List<DatasetTableFieldDTO> originFields,
                                        boolean isCross, Map<Long, DatasourceSchemaDTO> dsMap, List<CalParam> fieldParam,
                                        List<CalParam> chartParam, PluginManageApi pluginManage, boolean forSqlbot, Long previewFieldId) {
-        return field2sqlObj(meta, fields, originFields, isCross, dsMap, fieldParam, chartParam, pluginManage,
-                forSqlbot, previewFieldId, false);
-    }
-
-    public static boolean field2sqlObj(SQLMeta meta, List<DatasetTableFieldDTO> fields, List<DatasetTableFieldDTO> originFields,
-                                       boolean isCross, Map<Long, DatasourceSchemaDTO> dsMap, List<CalParam> fieldParam,
-                                       List<CalParam> chartParam, PluginManageApi pluginManage, boolean forSqlbot, Long previewFieldId,
-                                       boolean assistantPreview) {
         boolean aggregatePlaceholder = false;
         SQLObj tableObj = meta.getTable();
         if (ObjectUtils.isEmpty(tableObj)) {
@@ -75,7 +62,7 @@ public class Field2SQLObj {
                         originField = calcFieldExp;
                     }
                     // 此处是数据集预览，获取数据库原始字段枚举值等操作使用，如果遇到聚合函数则将originField设置为null
-                    if (containsAggregate(calcFieldExp, assistantPreview)) {
+                    if (containsAggregate(calcFieldExp)) {
                         if (previewFieldId != null && previewFieldId.equals(x.getId())) aggregatePlaceholder = true;
                         originField = null;
                     }
@@ -121,8 +108,7 @@ public class Field2SQLObj {
         return aggregatePlaceholder;
     }
 
-    private static boolean containsAggregate(String expression, boolean assistantPreview) {
-        if (assistantPreview) return ASSISTANT_AGGREGATE.matcher(expression).find();
+    private static boolean containsAggregate(String expression) {
         for (String func : FunctionConstant.AGG_FUNC) {
             if (Utils.matchFunction(func, expression)) return true;
         }

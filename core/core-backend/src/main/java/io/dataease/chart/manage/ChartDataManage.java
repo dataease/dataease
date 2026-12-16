@@ -165,8 +165,7 @@ public class ChartDataManage {
         if (StringUtils.isBlank(expression)) {
             return;
         }
-        // 严格白名单校验：只允许字段/参数引用、字面量、算术运算和白名单函数，
-        // 拒绝子查询、SQL 关键字、注释、分号等任意 SQL 结构，避免原样进入 SQL。
+        // 按可见字段和参数核对表达式边界与危险调用，函数和类型由后续查询验证。
         CalcFieldValidator.validate(expression, fieldIds, paramIds);
     }
 

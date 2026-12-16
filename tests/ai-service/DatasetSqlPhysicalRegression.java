@@ -159,6 +159,8 @@ public final class DatasetSqlPhysicalRegression {
         for (var rejected : List.of(Map.entry(qualified, "table_unchecked"),
                 Map.entry(qualified.replace("Sales", "Other"), "namespace"),
                 Map.entry("SELECT broken FROM", "parse"),
+                Map.entry("SELECT COALESCE(nextval('sample_sequence'), 0)", "read_query"),
+                Map.entry("SELECT sample_sequence.NEXTVAL", "read_query"),
                 Map.entry("SELECT aBoRt_SeSsIoN(1)", "read_query"), Map.entry("SELECT CANCEL_SESSION(1)", "read_query"))) {
             var params = Map.of("sql", rejected.getKey());
             String payload = turn.execute("propose_sql", params, () -> {}, Long.MAX_VALUE);
