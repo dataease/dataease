@@ -1514,7 +1514,7 @@ defineExpose({
                 >{{ t('data_source.append_target_table')
                 }}{{ targetSheetKey(activeTargetSheet) }}</span
               >
-              <span class="muted">{{ t('data_source.append_source_sheet') }}</span>
+              <span>{{ t('data_source.append_source_sheet') }}</span>
               <el-select
                 :model-value="activeSourceSheetName"
                 :class="['sheet-select', { 'is-error': isCurrentSheetMissing }]"

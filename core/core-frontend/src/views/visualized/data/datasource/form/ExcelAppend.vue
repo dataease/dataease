@@ -714,7 +714,7 @@ defineExpose({ open })
             <span>{{
               t('data_source.append_target_table') + targetName(activeTargetPreview)
             }}</span>
-            <span class="muted">{{ t('data_source.append_source_sheet') }}</span>
+            <span>{{ t('data_source.append_source_sheet') }}</span>
             <el-select
               :model-value="currentSourceSheetName"
               size="small"
