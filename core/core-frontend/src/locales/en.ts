@@ -5665,6 +5665,8 @@ export default {
     dip: 'Disable initial password',
     pvp: 'Password validity period',
     allowSelfModifyPwd: 'Allow users to change expired passwords',
+    allowSelfModifyPwdTips:
+      'When enabled, only accounts with MFA already configured can change their expired passwords.',
     defaultLogin: 'Default login method',
     shareDisable: 'Disable sharing',
     ignoreSslVerify: 'Ignore HTTPS SSL certificate verification',
