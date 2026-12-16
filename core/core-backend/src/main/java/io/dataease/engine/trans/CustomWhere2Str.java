@@ -95,11 +95,11 @@ public class CustomWhere2Str {
         if (ObjectUtils.isNotEmpty(field.getExtField()) && field.getExtField() == 2) {
             // 解析origin name中有关联的字段生成sql表达式
             String calcFieldExp = Utils.calcFieldRegex(field, tableObj, originFields, isCross, dsMap, paramMap, pluginManage);
-            // 给计算字段处加一个占位符，后续SQL方言转换后再替换
-            originName = String.format(SqlPlaceholderConstants.CALC_FIELD_PLACEHOLDER, field.getId());
-            fieldsDialect.put(originName, calcFieldExp);
-            // Keep boolean formulas inside the left operand of the outer filter.
-            originName = "(" + (isCross ? calcFieldExp : originName) + ")";
+            // 方言转换会移除占位符外的括号，须在替换值中保留整条公式的分组。
+            String grouped = "(" + calcFieldExp + ")";
+            String placeholder = String.format(SqlPlaceholderConstants.CALC_FIELD_PLACEHOLDER, field.getId());
+            fieldsDialect.put(placeholder, grouped);
+            originName = isCross ? grouped : placeholder;
         } else if (ObjectUtils.isNotEmpty(field.getExtField()) && field.getExtField() == 1) {
             if (StringUtils.equalsIgnoreCase(dsType, "es")) {
                 originName = String.format(SQLConstants.FIELD_NAME, tableObj.getTableAlias(), field.getOriginName());

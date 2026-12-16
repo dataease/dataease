@@ -4,6 +4,7 @@ import io.dataease.engine.utils.SqlExpressionGuard;
 import io.dataease.exception.DEException;
 import io.dataease.i18n.Translator;
 import net.sf.jsqlparser.expression.Parenthesis;
+import net.sf.jsqlparser.expression.TimeKeyExpression;
 import net.sf.jsqlparser.expression.operators.conditional.AndExpression;
 import net.sf.jsqlparser.expression.operators.conditional.OrExpression;
 import net.sf.jsqlparser.expression.operators.relational.ComparisonOperator;
@@ -23,7 +24,8 @@ import java.util.regex.Pattern;
 
 /** Bind DE references before embedding one expression. The query engine resolves functions and types. */
 public final class CalcFieldValidator {
-    private static final Set<String> QUERY_KEYWORDS = Set.of("SELECT", "WITH", "VALUES", "TABLE");
+    // WITH also occurs in type names. Nested queries are rejected by the expression tree check.
+    private static final Set<String> QUERY_KEYWORDS = Set.of("SELECT", "VALUES", "TABLE");
     private static final Pattern REFERENCE_ID = Pattern.compile("(?:params_)?-?[0-9]{1,20}");
     // Quoted text must remain opaque to the later DE field and placeholder expansion.
     private static final Pattern TOKEN = Pattern.compile(
@@ -71,10 +73,7 @@ public final class CalcFieldValidator {
                 if (")".equals(token) || "END".equalsIgnoreCase(token)) depth--;
                 if (depth < 0 || depth > 16) throw invalid();
                 if (token.contains("DE_CALC_FIELD_PLACEHOLDER_") || token.contains("-DENS-")) throw invalid();
-                if (Character.isLetter(token.charAt(0)) || token.charAt(0) == '_') {
-                    if (QUERY_KEYWORDS.contains(token.toUpperCase(Locale.ROOT)) || SqlExpressionGuard.isDangerousFunction(token))
-                        throw invalid();
-                }
+                if (QUERY_KEYWORDS.contains(token.toUpperCase(Locale.ROOT))) throw invalid();
                 bound.append(token);
                 shape.append(token);
             }
@@ -93,24 +92,27 @@ public final class CalcFieldValidator {
             var parser = CCJSqlParserUtil.newParser(SqlExpressionGuard.forScopeParser(shape)).withAllowComplexParsing(true);
             var expression = parser.Expression();
             if (parser.getNextToken().kind != CCJSqlParserConstants.EOF) throw invalid();
+            boolean hasCall = checkNode((SimpleNode) parser.getASTRoot());
             while (expression instanceof Parenthesis group) expression = group.getExpression();
-            // Do not accept standalone constant predicates as field formulas.
-            if (!hasReference && (expression instanceof AndExpression || expression instanceof OrExpression
+            // A runtime call such as RAND() can supply a value without a DE field reference.
+            if (!hasReference && !hasCall && (expression instanceof AndExpression || expression instanceof OrExpression
                     || expression instanceof ComparisonOperator)) throw invalid();
-            checkNode((SimpleNode) parser.getASTRoot());
         } catch (ParseException | TokenMgrException | NumberFormatException e) {
             throw invalid();
         }
     }
 
-    private static void checkNode(SimpleNode node) {
+    private static boolean checkNode(SimpleNode node) {
         // Only bound references may read values. No raw column, nested query or other data source.
         Object value = node.jjtGetValue();
         if (value instanceof Column || value instanceof Table || value instanceof Select
                 || SqlExpressionGuard.unsafeNode(node)) throw invalid();
+        boolean hasCall = value instanceof net.sf.jsqlparser.expression.Function || value instanceof TimeKeyExpression;
         for (int i = 0; i < node.jjtGetNumChildren(); i++) {
-            checkNode((SimpleNode) node.jjtGetChild(i));
+            // Visit every sibling even after finding a call.
+            hasCall |= checkNode((SimpleNode) node.jjtGetChild(i));
         }
+        return hasCall;
     }
 
     private static IllegalArgumentException invalid() {

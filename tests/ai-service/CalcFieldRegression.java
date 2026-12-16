@@ -994,8 +994,16 @@ final class CalcFieldRegression {
             if ("calc-comment".equals(scenario) && (!"invalid_formula".equals(field.path("reason").asText())
                     || field.hasNonNull("boundExpression")))
                 throw new AssertionError("A comment must not be rewritten as arithmetic: " + field);
-            if ("calc-db-repair".equals(scenario) && !requests.get(1).toString().contains("formula_execution_failed"))
-                throw new AssertionError("The Provider must diagnose the incorrect argument count");
+            if ("calc-db-repair".equals(scenario)) {
+                var messages = requests.get(1).path("messages");
+                var reply = messages.path(messages.size() - 1);
+                if (!"tool".equals(reply.path("role").asText()) || !"formula-1".equals(reply.path("tool_call_id").asText()))
+                    throw new AssertionError("Expected the first formula validation before correction");
+                var feedback = JSON.readTree(reply.path("content").asText());
+                if (!"INVALID".equals(feedback.path("status").asText())
+                        || !"formula_execution_failed".equals(feedback.path("code").asText()))
+                    throw new AssertionError("The Provider must diagnose the incorrect argument count: " + feedback);
+            }
             if (!"DETAIL_PASS".equals(expected)) {
                 if (field.path("reason").asText().isBlank()) throw new AssertionError("missing finite failure reason");
                 if ("calc-exhaust".equals(scenario) && !field.path("expression").asText().equals("[Missing3] + 1"))
