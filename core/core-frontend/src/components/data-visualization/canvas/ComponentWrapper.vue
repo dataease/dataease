@@ -213,10 +213,12 @@ const handleInnerMouseDown = e => {
       ['popEdit', 'preview'].includes(showPositionActive.value)) ||
     dvMainStore.mobileInPc
   ) {
-    onClick()
     const target = e.target as Element | null
+    onClick(target)
     if (target?.classList.contains('ed-input__inner')) return
     e?.stopPropagation()
+    // 下拉框的搜索输入依赖 mousedown 的默认行为获取焦点。
+    if (target?.classList.contains('ed-select__input')) return
     e?.preventDefault()
   }
 }
@@ -225,9 +227,9 @@ onMounted(() => {
   currentInstance = getCurrentInstance()
 })
 
-const onClick = () => {
+const onClick = (target: Element | null) => {
   // 将当前点击组件的事件传播出去
-  eventBus.emit('componentClick')
+  eventBus.emit('componentClick', target)
   dvMainStore.setInEditorStatus(true)
   dvMainStore.setClickComponentStatus(true)
   dvMainStore.setCurComponent({ component: config.value, index: index.value })

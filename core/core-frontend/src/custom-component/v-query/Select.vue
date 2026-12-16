@@ -941,9 +941,10 @@ const handleItemClick = (item: any) => {
   handleValueChange()
 }
 
-const componentClick = () => {
-  mult.value?.blur()
-  single.value?.blur()
+const componentClick = (target?: Element | null) => {
+  const select = single.value || mult.value
+  if (target && select?.$el?.contains(target)) return
+  select?.blur()
 }
 
 onMounted(() => {
