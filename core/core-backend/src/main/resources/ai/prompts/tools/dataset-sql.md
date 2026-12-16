@@ -91,7 +91,7 @@
 
 ## propose_sql.namespace
 
-表的限定名与当前节点不符，或省略后无法确认目标库或 schema。请在 FROM 或 JOIN 中使用 expectedTableReference 给出的完整表引用，保留其中的定界符。
+表的限定名与当前节点不符，或省略后无法确认目标库或 schema。若 reason 为 CONNECTION（数据源连接失败）或 TIMEOUT（核对超时），请说明核对未完成，不要推断表名有误或越权。重新提交时，在 FROM 或 JOIN 中使用 expectedTableReference 给出的完整表引用，保留其中的定界符。
 
 ## propose_sql.table_unchecked
 

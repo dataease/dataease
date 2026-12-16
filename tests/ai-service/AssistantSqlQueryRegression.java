@@ -298,11 +298,24 @@ public final class AssistantSqlQueryRegression {
                 generic.failure = new SQLNonTransientException("private-denial", Integer.toString(code), code);
                 requireDenied(h2Turn, "SELECT 1");
             }
-            generic.failure = null;
             init.execute("CREATE SCHEMA ARCHIVE");
             init.execute("CREATE TABLE ARCHIVE.ORDERS (ID INT)");
             var scoped = h2.beginTurn(h2.resolve("11", ""), "Show ORDERS");
             String missing = SQL + " WHERE ID = ${id}";
+            for (var reason : List.of("CONNECTION", "TIMEOUT")) {
+                boolean timeout = "TIMEOUT".equals(reason);
+                generic.failure = timeout ? new SQLTimeoutException("private-timeout") : new SQLException("private-pool", "08001");
+                String response = propose(scoped, timeout ? missing : SQL);
+                var verdict = JsonParser.parseString(response).getAsJsonObject();
+                String visible = h2.visibleToolResult("propose_sql", response, java.util.Locale.US);
+                require("INVALID".equals(verdict.get("status").getAsString()) && "namespace".equals(verdict.get("code").getAsString())
+                        && verdict.has("reason") && reason.equals(verdict.get("reason").getAsString()) && !verdict.has("referencesVerified")
+                        && "\"PUBLIC\".\"ORDERS\"".equals(verdict.get("expectedTableReference").getAsString())
+                        && "tool_execution_failed".equals(h2.invalidToolResultCode("propose_sql", response))
+                        && visible.contains(reason) && !visible.contains("private-") && !response.contains("private-"),
+                        "lost the cause of an unverified table: " + response);
+            }
+            generic.failure = null;
             require(propose(scoped, SQL).contains("PREVIEW_PASS"), "current schema should allow ORDERS");
             require(propose(scoped, missing).contains("parameters_required"), "manual check with verified table");
             generic.sessionSchema = "ARCHIVE";
