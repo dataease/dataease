@@ -642,9 +642,8 @@ defineExpose({ open })
           <component :is="icon_warning_colorful_red" class="notice-icon" />
           <span>{{ t('data_source.append_source_sheet_missing') }}</span>
           <el-button
-            v-if="activeTab === 'preview'"
             link
-            class="handle-diff"
+            :class="['handle-diff', { 'is-invisible': activeTab !== 'preview' }]"
             @click="activeTab = 'mapping'"
           >
             {{ t('data_source.append_handle_diff') }}
@@ -659,9 +658,8 @@ defineExpose({ open })
             activeSheetMissingCount > 0 ? diffNotice : t('data_source.append_duplicate_source')
           }}</span>
           <el-button
-            v-if="activeTab === 'preview'"
             link
-            class="handle-diff"
+            :class="['handle-diff', { 'is-invisible': activeTab !== 'preview' }]"
             @click="activeTab = 'mapping'"
           >
             {{ t('data_source.append_handle_diff') }}
@@ -676,9 +674,6 @@ defineExpose({ open })
               })
             }}
           </span>
-        </div>
-        <div v-else-if="activeTab === 'mapping'" class="append-hint muted">
-          {{ t('data_source.append_mapping_only') }}
         </div>
 
         <div v-if="activeTab === 'preview'" class="editor-preview">
@@ -706,6 +701,18 @@ defineExpose({ open })
           </div>
         </div>
         <div v-else-if="activeTab === 'mapping'" class="mapping-area">
+          <div
+            v-if="
+              !isCurrentSheetSkipped &&
+              !isCurrentSheetMissing &&
+              activeSheetMissingCount === 0 &&
+              !activeSheetHasDuplicateSource &&
+              currentSheetNewColumns.length === 0
+            "
+            class="append-hint muted"
+          >
+            {{ t('data_source.append_mapping_only') }}
+          </div>
           <div class="sheet-map">
             <span>{{
               t('data_source.append_target_table') + targetName(activeTargetPreview)
@@ -851,6 +858,7 @@ defineExpose({ open })
   :deep(.ed-drawer__body) {
     padding: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
   }
   :deep(.ed-drawer__footer) {
     height: 64px;
@@ -1029,6 +1037,7 @@ defineExpose({ open })
 .preview-actions {
   display: flex;
   align-items: center;
+  height: 48px;
   min-height: 48px;
   gap: 16px;
   flex-shrink: 0;
@@ -1086,6 +1095,8 @@ defineExpose({ open })
 .field-count {
   font-size: 12px;
   color: #8f959e;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .append-notice {
@@ -1130,6 +1141,11 @@ defineExpose({ open })
   color: #3370ff;
 }
 
+.handle-diff.is-invisible {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .append-hint {
   font-size: 12px;
   line-height: 20px;
@@ -1139,12 +1155,13 @@ defineExpose({ open })
 
 .mapping-area {
   margin-top: 4px;
+  height: 360px;
+  overflow: auto;
 }
 
 .editor-preview {
   display: flex;
-  flex: 1;
-  min-height: 160px;
+  height: 360px;
   border: 1px solid #dee0e3;
   border-radius: 4px;
   overflow: hidden;
