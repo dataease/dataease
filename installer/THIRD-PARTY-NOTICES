@@ -150,6 +150,11 @@ Their individual notices are included in the respective JARs under `META-INF`.
   Redistributable only in object-code form as part of DataEase and solely to
   support its use; the driver JAR must not be distributed separately. The IBM
   License Information is retained alongside the driver.
+- Dameng JDBC Driver (`com.dameng:DmJdbcDriver18` 8.1.3.140):
+  Apache-2.0, as declared in the published
+  [Maven POM](https://repo.maven.apache.org/maven2/com/dameng/DmJdbcDriver18/8.1.3.140/DmJdbcDriver18-8.1.3.140.pom).
+  The JAR does not embed a license file; the Apache-2.0 text is included in
+  this document and in `drivers/DmJdbcDriver18-8.1.3.140-LICENSE-INFO.txt`.
 - ClickHouse JDBC (`com.clickhouse:clickhouse-jdbc` 0.4.6): Apache-2.0.
 - Apache Hive JDBC (`org.apache.hive:hive-jdbc` 4.2.1): Apache-2.0.
   Used for Apache Impala connections.
