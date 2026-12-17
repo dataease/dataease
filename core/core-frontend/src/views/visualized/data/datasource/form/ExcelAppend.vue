@@ -213,17 +213,17 @@ const previewTableStyle = computed(() => {
   return { width: `${width}px`, minWidth: `${width}px` }
 })
 
-const sheetErrorTip = (sheet: any) => {
+const sheetErrorMessages = (sheet: any) => {
   const result = validateResult.value
-  if (!result) return ''
+  if (!result) return []
   const sourceName = sourceSheetNameOf(sheet)
   const sheetResult = (result.sheets || []).find(
     (s: any) => s.sheetName === sourceName || s.sheetName === targetName(sheet)
   )
-  if (!sheetResult) return ''
-  if (sheetResult.status !== 'FAILED' && !(sheetResult.errorRows > 0)) return ''
+  if (!sheetResult) return []
+  if (sheetResult.status !== 'FAILED' && !(sheetResult.errorRows > 0)) return []
   const messages = (sheetResult.errors || []).map((e: any) => e.message).filter(Boolean)
-  return messages.length ? messages.join('；') : t('data_source.append_validation_failed')
+  return messages.length ? messages : [t('data_source.append_validation_failed')]
 }
 
 const hasUnmatched = computed(() => {
@@ -589,10 +589,21 @@ defineExpose({ open })
             <span class="sheet-tab-content">
               <span class="sheet-tab-name">{{ targetName(sheet) }}</span>
               <el-tooltip
-                v-if="sheetErrorTip(sheet)"
-                :content="sheetErrorTip(sheet)"
+                v-if="sheetErrorMessages(sheet).length"
                 placement="top"
+                popper-class="sheet-error-tooltip"
               >
+                <template #content>
+                  <div class="sheet-error-tips">
+                    <div
+                      v-for="(message, index) in sheetErrorMessages(sheet)"
+                      :key="index"
+                      class="sheet-error-tip-item"
+                    >
+                      {{ message }}
+                    </div>
+                  </div>
+                </template>
                 <component :is="icon_warning_colorful_red" class="sheet-error-icon" />
               </el-tooltip>
             </span>
@@ -984,6 +995,25 @@ defineExpose({ open })
   width: 16px;
   height: 16px;
   flex-shrink: 0;
+}
+
+:global(.sheet-error-tooltip) {
+  max-width: 480px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  line-height: 20px;
+}
+
+:global(.sheet-error-tooltip .sheet-error-tips) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+:global(.sheet-error-tooltip .sheet-error-tip-item) {
+  white-space: normal;
+  word-break: break-all;
 }
 
 .sheet-tabs button.active {
