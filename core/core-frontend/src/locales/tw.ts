@@ -1906,6 +1906,7 @@ export default {
     reset_success: '重置成功',
     modify_cur_pwd: '修改目前使用者密碼後需要重新登入',
     password_changed_relogin: '密碼變更，請重新登入',
+    sso_disabled_relogin: '{0} 認證已停用，請使用其他登入方式重新登入。',
     login_invalid_relogin: '登入資訊已失效，請重新登入',
     unlock_user: '解鎖',
     confirm_unlock: '確定解鎖該使用者嗎？',

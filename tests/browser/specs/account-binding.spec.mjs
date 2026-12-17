@@ -1070,6 +1070,67 @@ test("CAS callback uses the initiating login refreshed in another tab", async ({
   expect(calls.some((call) => call.path.endsWith("/confirm"))).toBe(false);
 });
 
+for (const origin of [2, 3]) {
+  test(names[origin] + " disabled SSO notice is shown once on login", async ({
+    page,
+  }) => {
+    const calls = await fixture(page, { disabled: [origin] });
+    const message = names[origin] + " 认证已停用，请使用其他登录方式重新登录。";
+    await page.goto("/#/login?disabledSso=" + keys[origin]);
+    await expect(page.getByText(message, { exact: true })).toHaveCount(1);
+    await expect(page.getByText(message, { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/#\/login$/);
+    await expect(page.locator(".login-form input").first()).toBeEnabled();
+    await page.reload();
+    await expect(page.locator(".login-form input").first()).toBeEnabled();
+    await expect(page.getByText(message, { exact: true })).toHaveCount(0);
+    expect(calls.some((call) => call.path.startsWith("/login/"))).toBe(false);
+  });
+}
+
+for (const platform of ["cas", "oidc", null]) {
+  test("gateway failure on login with " + (platform || "no SSO notice"), async ({
+    page,
+  }) => {
+    await fixture(page);
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem("gateway-seeded")) return;
+      sessionStorage.setItem("gateway-seeded", "1");
+      localStorage.setItem("DE-GATEWAY-FLAG", "Invalid%20token");
+      localStorage.setItem("de-plugin-test", "cached");
+    });
+    const notice = platform
+      ? platform.toUpperCase() + " 认证已停用，请使用其他登录方式重新登录。"
+      : "登录信息已失效，请重新登录";
+    const target = "/#/login?redirect=%2Fuser-center%2Findex";
+    await page.goto(target + (platform ? "&disabledSso=" + platform : ""));
+    await expect(page.locator(".ed-message")).toHaveText([notice]);
+    await expect(page).toHaveURL(
+      /#\/login\?redirect=(%2F|\/)user-center(%2F|\/)index$/
+    );
+    expect(
+      await page.evaluate(() => [
+        localStorage.getItem("DE-GATEWAY-FLAG"),
+        localStorage.getItem("de-plugin-test"),
+      ])
+    ).toEqual([null, null]);
+    await page.reload();
+    await expect(page.locator(".login-form input").first()).toBeEnabled();
+    await expect(page.locator(".ed-message")).toHaveCount(0);
+  });
+}
+
+test("disabled SSO notice preserves the login target and ignores unknown values", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.goto("/#/login?disabledSso=cas&redirect=%2Fworkbranch%2Findex");
+  await expect(page).toHaveURL(/#\/login\?redirect=(%2F|\/)workbranch(%2F|\/)index$/);
+  await page.goto("/?next=1#/login?disabledSso=unknown");
+  await expect(page.locator(".login-form input").first()).toBeEnabled();
+  await expect(page.locator(".ed-message")).toHaveCount(0);
+});
+
 test("ordinary login releases the mask and keeps the account form enabled", async ({
   page,
 }) => {
