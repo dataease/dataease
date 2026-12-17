@@ -1528,6 +1528,7 @@ defineExpose({
               <el-select
                 :model-value="activeSourceSheetName"
                 :class="['sheet-select', { 'is-error': isCurrentSheetMissing }]"
+                :placeholder="t('data_source.append_select_sheet')"
                 @change="onSourceSheetChange"
               >
                 <el-option
