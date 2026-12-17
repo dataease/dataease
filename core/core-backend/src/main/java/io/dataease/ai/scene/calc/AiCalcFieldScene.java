@@ -179,7 +179,8 @@ public class AiCalcFieldScene implements AiConversationScene {
                 validation = preview.previewCalcField(draft, scope.target(), deadline);
             } catch (Exception failure) {
                 guard.run();
-                String reason = previewFailure(failure, scope.dialect().adapter(), false);
+                var diagnosis = AiPreviewFailure.diagnose(failure, scope.dialect().adapter(), display);
+                String reason = previewFailure(failure, diagnosis.reason(), false);
                 if (MANUAL_VALIDATION_REQUIRED.equals(reason)) return boundVerdict(reason, display, bound);
                 if (!"formula_execution_failed".equals(reason)) return verdict("PREVIEW_FAILED", reason, display);
                 // Only attribute a Provider error to this candidate if the same authorized preview
@@ -191,12 +192,12 @@ public class AiCalcFieldScene implements AiConversationScene {
                     control = preview.previewCalcField(baseline, scope.target(), deadline);
                 } catch (Exception other) {
                     guard.run();
-                    return verdict("PREVIEW_FAILED", previewFailure(other, scope.dialect().adapter(), true), display);
+                    return verdict("PREVIEW_FAILED", previewFailure(other, AiPreviewFailure.classify(other, scope.dialect().adapter()), true), display);
                 }
                 guard.run();
                 if (!"DETAIL_PASS".equals(control) && !"NO_PREVIEW_ROWS".equals(control))
                     return verdict("PREVIEW_FAILED", "dataset_preview_failed", display);
-                return verdict("INVALID", "formula_execution_failed", display);
+                return verdict("INVALID", reason, display, diagnosis.databaseError());
             }
             guard.run();
             return boundVerdict(validation, display, bound);
@@ -209,10 +210,10 @@ public class AiCalcFieldScene implements AiConversationScene {
         return AiToolProtocol.result(Map.of("status", validation, "code", "", "expression", display, "boundExpression", bound));
     }
 
-    private static String previewFailure(Exception error, String dialect, boolean neutralFormula) {
+    private static String previewFailure(Exception error, AiPreviewFailure reason, boolean neutralFormula) {
         if (error instanceof AiErrors.Failure known
                 && !Set.of("upstream_failed", "connection_failed", "provider_unavailable").contains(known.safeCode())) throw known;
-        return switch (AiPreviewFailure.classify(error, dialect)) {
+        return switch (reason) {
             case ACCESS_DENIED -> throw AiErrors.error("forbidden");
             case SCOPE_CHANGED -> throw AiErrors.error("scope_changed");
             case AUTHENTICATION -> "preview_authentication_failed";
@@ -227,7 +228,13 @@ public class AiCalcFieldScene implements AiConversationScene {
     }
 
     private static String verdict(String status, String reason, String expression) {
-        return AiToolProtocol.result(Map.of("status", status, "code", reason, "expression", expression));
+        return verdict(status, reason, expression, null);
+    }
+
+    private static String verdict(String status, String reason, String expression, String databaseError) {
+        var feedback = new LinkedHashMap<>(Map.of("status", status, "code", reason, "expression", expression));
+        if (databaseError != null) feedback.put("databaseError", databaseError);
+        return AiToolProtocol.result(feedback);
     }
 
     private static String invalid() {
@@ -247,6 +254,7 @@ public class AiCalcFieldScene implements AiConversationScene {
             correction.put("status", feedback.path("status").asText());
             correction.put("code", feedback.path("code").asText());
             if (feedback.hasNonNull("function")) correction.put("function", feedback.get("function").asText());
+            if (feedback.hasNonNull("databaseError")) correction.put("databaseError", feedback.get("databaseError").asText());
             return AiToolProtocol.result(correction);
         } catch (java.io.IOException malformed) { throw AiErrors.error("tool_result_invalid"); }
     }
@@ -269,7 +277,7 @@ public class AiCalcFieldScene implements AiConversationScene {
     @Override public String visibleToolResult(String name, String result) {
         try {
             var visible = (com.fasterxml.jackson.databind.node.ObjectNode) CalcFieldCanvas.JSON.readTree(result);
-            visible.remove("boundExpression");
+            visible.remove(List.of("boundExpression", "databaseError"));
             return visible.toString();
         } catch (java.io.IOException invalid) { throw AiErrors.error("tool_result_invalid"); }
     }

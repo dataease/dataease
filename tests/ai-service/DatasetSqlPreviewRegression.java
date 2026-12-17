@@ -19,6 +19,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
+import java.sql.SQLSyntaxErrorException;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -40,6 +41,8 @@ final class DatasetSqlPreviewRegression {
     private static final String POSTGRES_DRAFT = "SELECT Typo AS \"ID\" FROM \"AI_PROBE\"";
     private static final String FIXED = "SELECT \"ID\" FROM \"AI_PROBE\"";
     private static final String INVALID_FUNCTION = "SELECT UNKNOWN_FUNCTION(\"ID\") FROM \"AI_PROBE\"";
+    private static final String FUNCTION_ERROR = "Unknown function [UNKNOWN_FUNCTION]";
+    private static final String COLUMN_ERROR = "column \"typo\" does not exist";
     private static final String REPAIR = "为什么报错，帮我改一下";
     private static final String CHECK = "I will check the SQL from the selected preview.";
     private static final String SECRET = "driver-secret-value";
@@ -51,7 +54,7 @@ final class DatasetSqlPreviewRegression {
             @Override public String previewAssistantSql(PreviewSqlDTO request, long deadline) {
                 String sql = new String(Base64.getDecoder().decode(request.getSql()), StandardCharsets.UTF_8);
                 if (sql.contains("MISSING_COLUMN")) throw queryFailure("42S22", 1054);
-                if (INVALID_FUNCTION.equals(sql)) throw queryFailure("42883", 0);
+                if (INVALID_FUNCTION.equals(sql)) throw queryFailure(new SQLSyntaxErrorException(FUNCTION_ERROR, "42883"));
                 return "PREVIEW_PASS";
             }
         };
@@ -65,7 +68,7 @@ final class DatasetSqlPreviewRegression {
                 return switch (sql) {
                     case ORACLE_DRAFT -> throw queryFailure("42000", 942);
                     case CROSS_DRAFT -> crossRowFailure(this);
-                    case POSTGRES_DRAFT -> throw queryFailure("42703", 0);
+                    case POSTGRES_DRAFT -> throw queryFailure(new SQLException(COLUMN_ERROR, "42703"));
                     case "SELECT broken FROM AI_PROBE" -> throw queryFailure("XX000", 0);
                     case "SELECT invalid_parameters FROM AI_PROBE" ->
                             throw new IllegalArgumentException("unknown column in parameter expansion " + SECRET);
@@ -80,8 +83,12 @@ final class DatasetSqlPreviewRegression {
     }
 
     private static DatasetDataManage.PreviewQueryFailure queryFailure(String state, int code) {
+        return queryFailure(new SQLException(SECRET, state, code));
+    }
+
+    private static DatasetDataManage.PreviewQueryFailure queryFailure(SQLException cause) {
         return new DatasetDataManage.PreviewQueryFailure(new DEException(io.dataease.result.ResultCode.SYSTEM_INNER_ERROR.code(), SECRET)
-                .causedBy(new SQLException(SECRET, state, code)));
+                .causedBy(cause));
     }
 
     private static Map<String, Object> crossRowFailure(DatasetDataManage data) {
@@ -121,7 +128,8 @@ final class DatasetSqlPreviewRegression {
         if ("read".equals(turn) && feedback.path("fields").findValuesAsText("name").contains("ID"))
             return call("trial", "propose_sql", JSON.writeValueAsString(Map.of("sql", INVALID_FUNCTION)));
         if ("trial".equals(turn) && "INVALID".equals(feedback.path("status").asText())
-                && "FUNCTION".equals(feedback.path("reason").asText()))
+                && "FUNCTION".equals(feedback.path("reason").asText())
+                && FUNCTION_ERROR.equals(feedback.path("databaseError").asText()))
             return call("checked", "propose_sql", JSON.writeValueAsString(Map.of("sql", FIXED)));
         return frame(Map.of("content", "The available preview information does not confirm a repair."), "stop");
     }
@@ -178,7 +186,24 @@ final class DatasetSqlPreviewRegression {
 
             calculated.connector = "pg";
             var postgres = run(previews, POSTGRES_DRAFT, 8, false);
-            answer(mvc, postgres, POSTGRES_DRAFT, "UNKNOWN_COLUMN", sent, true);
+            var current = new LinkedHashMap<>(postgres);
+            current.put("currentResourceId", "11");
+            current.put("currentIsCross", false);
+            answer(mvc, current, POSTGRES_DRAFT, "UNKNOWN_COLUMN", sent, true, COLUMN_ERROR);
+            var changed = new LinkedHashMap<>(postgres);
+            changed.put("currentRevision", 9);
+            answer(mvc, changed, POSTGRES_DRAFT, "UNKNOWN_COLUMN", sent, false);
+            current.put("currentResourceId", "12");
+            answer(mvc, current, POSTGRES_DRAFT, "UNKNOWN_COLUMN", sent, false);
+            var claims = keys.verify(postgres.get("evidence").toString(), "dataset-sql-preview");
+            if (!COLUMN_ERROR.equals(claims.get("databaseError")) || claims.toString().contains(SECRET)
+                    || claims.toString().contains(PARAMETERS))
+                throw new AssertionError("Only the checked query diagnostic should be added to the signed preview");
+            var legacy = new LinkedHashMap<>(postgres);
+            var legacyClaims = new LinkedHashMap<>(claims);
+            legacyClaims.remove("databaseError");
+            legacy.put("evidence", keys.sign("dataset-sql-preview", legacyClaims, 60000));
+            answer(mvc, legacy, POSTGRES_DRAFT, "UNKNOWN_COLUMN", sent, false);
             var original = open(mvc, postgres, POSTGRES_DRAFT);
             var interrupted = terminal(mvc, start(mvc, original, "Check this preview"));
             if (!"FAILED".equals(interrupted.path("status").asText())) throw new AssertionError("Expected interruption");
@@ -192,6 +217,7 @@ final class DatasetSqlPreviewRegression {
             var prior = earlierDialogue(messages).get(0);
             if (!POSTGRES_DRAFT.equals(prior.path("sqlBasis").asText()) || !"UNKNOWN_COLUMN".equals(prior.at("/manualPreview/outcome").asText())
                     || prior.at("/manualPreview/revision").asInt() != 8 || messages.get(0).toString().contains("UNKNOWN_COLUMN")
+                    || prior.path("manualPreview").has("databaseError")
                     || List.of(SECRET, ROW, PARAMETERS, postgres.get("evidence").toString()).stream().anyMatch(messages.toString()::contains))
                 throw new AssertionError("The prior failure, SQL and revision belong to the interrupted answer only");
             mvc.perform(delete("/ai/conversations/" + edited.path("sessionId").asText()));
@@ -207,7 +233,6 @@ final class DatasetSqlPreviewRegression {
             altered.put("evidence", postgres.get("evidence") + "tampered");
             answer(mvc, altered, POSTGRES_DRAFT, "UNVERIFIED", sent, false);
             var expired = new LinkedHashMap<>(postgres);
-            var claims = keys.verify(postgres.get("evidence").toString(), "dataset-sql-preview");
             expired.put("evidence", keys.sign("dataset-sql-preview", claims, -1));
             // The expired run proves nothing. The draft and freshly authorized fields can still support a suggestion.
             answer(mvc, expired, POSTGRES_DRAFT, "UNVERIFIED", sent, true);
@@ -244,11 +269,16 @@ final class DatasetSqlPreviewRegression {
             mode.set("general");
             sent.clear();
         }
-        System.out.println("PASS trusted formal preview evidence, Oracle and PostgreSQL classification, revalidation after authorized reads, manual rerun, pasted errors, missing and forged facts, updated source, expired proof and revoked READ");
+        System.out.println("PASS controlled SQL diagnostics, legacy and current preview evidence, Oracle and PostgreSQL classification, revalidation after authorized reads, manual rerun, pasted errors, missing and forged facts, updated source, expired proof and revoked READ");
     }
 
     private static JsonNode answer(MockMvc mvc, Map<String, Object> preview, String sql, String outcome,
                                    List<JsonNode> sent, boolean repaired) throws Exception {
+        return answer(mvc, preview, sql, outcome, sent, repaired, null);
+    }
+
+    private static JsonNode answer(MockMvc mvc, Map<String, Object> preview, String sql, String outcome,
+                                   List<JsonNode> sent, boolean repaired, String databaseError) throws Exception {
         sent.clear();
         var session = open(mvc, preview, sql);
         var id = session.path("sessionId").asText();
@@ -256,9 +286,16 @@ final class DatasetSqlPreviewRegression {
             String question = repaired ? REPAIR : "我看到 unknown column，能确认这次预览的情况吗？";
             var eventPath = start(mvc, session, question, Locale.US);
             var result = terminal(mvc, eventPath);
-            if (!result.path("status").asText().equals("COMPLETED") || sent.isEmpty()
-                    || !sent.getFirst().at("/messages/0/content").asText().contains("\"outcome\":\"" + outcome + "\""))
-                throw new AssertionError("Expected only the server-known preview outcome " + outcome + ": " + result);
+            if (!result.path("status").asText().equals("COMPLETED") || sent.isEmpty())
+                throw new AssertionError("Expected a completed answer for the selected preview: " + result);
+            var facts = sent.getFirst().at("/messages/0/content").asText().lines()
+                    .filter(line -> line.startsWith("{\"manualPreview\":")).findFirst().orElseThrow();
+            var manual = JSON.readTree(facts).path("manualPreview");
+            if (!outcome.equals(manual.path("outcome").asText())
+                    || (databaseError == null ? manual.has("databaseError") : !databaseError.equals(manual.path("databaseError").asText())))
+                throw new AssertionError("Expected the verified manual preview outcome and diagnostic: " + manual);
+            if (result.toString().contains("databaseError") || result.toString().contains(FUNCTION_ERROR))
+                throw new AssertionError("The assistant's tool diagnostic must stay out of the editor steps and suggestion");
             for (String excluded : new String[]{SECRET, ROW, PARAMETERS, (String) preview.get("evidence")}) {
                 if (excluded != null && (sent.toString().contains(excluded) || result.toString().contains(excluded)))
                     throw new AssertionError("Private preview contents reached assistant inputs or outputs");
