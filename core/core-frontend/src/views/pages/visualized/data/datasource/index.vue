@@ -1709,12 +1709,16 @@ const getMenuList = (val: boolean, data?: any) => {
                 width="108"
               >
                 <template #default="scope">
-                  <el-tooltip effect="dark" :content="t('data_set.a_new_dataset')" placement="top">
+                  <el-tooltip
+                    v-if="nodeInfo.weight >= 2"
+                    effect="dark"
+                    :content="t('data_set.a_new_dataset')"
+                    placement="top"
+                  >
                     <el-button
                       @click.stop="createDataset(scope.row.tableName)"
                       text
                       v-permission="['dataset']"
-                      v-if="nodeInfo.weight >= 2"
                     >
                       <template #icon>
                         <Icon name="icon_dataset_outlined"
