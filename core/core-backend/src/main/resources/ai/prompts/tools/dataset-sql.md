@@ -83,12 +83,11 @@
 
 ## sqlserver.ordering
 
-DataEase 将查询作为派生表执行，SQL Server 会拒绝其中单独的 ORDER BY。遇到以下需求，首次调用 propose_sql 前先用 read_dialect_guide 读取对应专题。
+作者要求排序、取前 N 行或分页时，同时交付 SQL 建议和排序范围说明。DataEase 将查询作为派生表执行，SQL Server 会拒绝其中单独的 ORDER BY。
 
-- 按字段升序或降序排列，保留全部匹配行时读 query。
-- 取前 N 行或分页时读 pagination。
-
-收到专题正文后，按当前版本核对写法再提交。解释排序时说明哪一层决定最终展示顺序。
+1. 首次提交前调用 read_dialect_guide。保留全部匹配行并排序时读 query，取前 N 行或分页时读 pagination。
+2. 收到专题正文后，按当前版本核对写法。调用 propose_sql 时设置 followUp=true，以便在建议卡后说明排序范围。
+3. 建议可应用后，先用两句话向作者说明排序范围。第一句说明“建议 SQL 是内层查询，编辑器预览顺序由最外层查询决定，图表展示顺序由图表排序决定”。第二句说明本次查询保留全部匹配行，或按内层排序选取了哪些行。
 
 ## propose_sql.sqlserver_order_by
 
