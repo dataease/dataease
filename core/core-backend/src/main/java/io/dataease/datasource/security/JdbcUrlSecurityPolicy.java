@@ -14,7 +14,7 @@ public final class JdbcUrlSecurityPolicy {
     private static final String DEFAULT_CUSTOM_DRIVER = "default";
 
     private static final Map<String, String> JDBC_PREFIXES = Map.ofEntries(
-            Map.entry("impala", "jdbc:impala"),
+            Map.entry("impala", "jdbc:hive2"),
             Map.entry("sqlserver", "jdbc:sqlserver"),
             Map.entry("oracle", "jdbc:oracle"),
             Map.entry("db2", "jdbc:db2"),
@@ -66,7 +66,7 @@ public final class JdbcUrlSecurityPolicy {
             Map.entry("starrocks", Set.of("maxallowedpacket", "allowurlinlocalinfile", "allowloadlocalinfileinpath", "allowmultiqueries")),
             Map.entry("doris", Set.of("maxallowedpacket", "allowurlinlocalinfile", "allowloadlocalinfileinpath", "allowmultiqueries")),
             Map.entry("tidb", Set.of("maxallowedpacket", "allowurlinlocalinfile", "allowloadlocalinfileinpath", "allowmultiqueries")),
-            Map.entry("impala", Set.of("krbjaasfile", "krb5.conf", "socketfactory", "dnsresolver")),
+            Map.entry("impala", Set.of("krbjaasfile", "krb5.conf", "socketfactory", "socketfactoryarg", "dnsresolver", "sslfactory", "sslhostnameverifier", "sslpasswordcallback")),
             Map.entry("sqlserver", Set.of("socketfactoryclass", "socketfactoryconstructorarg", "accesstokencallbackclass")),
             Map.entry("oracle", Set.of()),
             Map.entry("db2", Set.of("tracefile", "tracedirectory", "tracelevel", "tracefileappend")),
@@ -119,7 +119,12 @@ public final class JdbcUrlSecurityPolicy {
         String normalizedExtraParams = canonicalize(extraParams);
         String expectedPrefix = JDBC_PREFIXES.get(normalizedType);
         if (!mysqlType.contains(normalizedType) && (StringUtils.isBlank(expectedPrefix) || !startsWithIgnoreCase(normalizedUrl, expectedPrefix))) {
-            DEException.throwException("Illegal jdbcUrl: " + jdbcUrl);
+            // 存量 Impala 自定义驱动仍使用 jdbc:impala URL。
+            boolean legacyImpalaUrl = StringUtils.equals(normalizedType, "impala")
+                    && startsWithIgnoreCase(normalizedUrl, "jdbc:impala");
+            if (!legacyImpalaUrl) {
+                DEException.throwException("Illegal jdbcUrl: " + jdbcUrl);
+            }
         }
         if (mysqlType.contains(normalizedType)) {
             if (!startsWithIgnoreCase(normalizedUrl, "jdbc:mysql") && !startsWithIgnoreCase(normalizedUrl, "jdbc:mariadb")) {

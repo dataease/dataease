@@ -998,13 +998,23 @@ public class CalciteProvider extends Provider {
         }
         startSshSession(configuration, connectionObj, null);
         Properties props = new Properties();
+        String driverClassName = StringUtils.equalsIgnoreCase(coreDatasource.getType(), "impala")
+                ? ((Impala) configuration).resolveDriver()
+                : JdbcUrlSecurityPolicy.trustedDriverClass(coreDatasource.getType());
         if (StringUtils.isNotBlank(configuration.getUsername())) {
-            props.setProperty("user", configuration.getUsername());
+            if (StringUtils.equalsIgnoreCase(driverClassName, "com.cloudera.impala.jdbc.Driver")) {
+                props.setProperty("UID", configuration.getUsername());
+            } else {
+                props.setProperty("user", configuration.getUsername());
+            }
         }
         if (StringUtils.isNotBlank(configuration.getPassword())) {
-            props.setProperty("password", configuration.getPassword());
+            if (StringUtils.equalsIgnoreCase(driverClassName, "com.cloudera.impala.jdbc.Driver")) {
+                props.setProperty("PWD", configuration.getPassword());
+            } else {
+                props.setProperty("password", configuration.getPassword());
+            }
         }
-        String driverClassName = JdbcUrlSecurityPolicy.trustedDriverClass(coreDatasource.getType());
         ExtendedJdbcClassLoader jdbcClassLoader = extendedJdbcClassLoader;
         Connection conn = null;
         try {
@@ -1765,6 +1775,7 @@ public class CalciteProvider extends Provider {
                 dataSource.setDefaultQueryTimeout(Integer.valueOf(configuration.getQueryTimeout()));
                 startSshSession(configuration, null, ds.getId());
                 dataSource.setUrl(configuration.getJdbc());
+                setDataSourceDriver(dataSource, ((Impala) configuration).resolveDriver());
                 databaseSchema = configuration.getDataBase();
                 break;
             case sqlServer:
