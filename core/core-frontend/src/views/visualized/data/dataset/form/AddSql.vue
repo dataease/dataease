@@ -867,6 +867,7 @@ const mousedownDrag = () => {
       <DatasetEditorAssistant
         v-if="assistantHost && codeCom"
         :host="assistantHost"
+        :editor-host="codeCom.dom.parentElement"
         :editor-reserve="220 + (showLeft ? LeftWidth : 0)"
         @resize="assistantWidth = $event"
         :is-cross="isCross"

@@ -12,7 +12,7 @@ test("Escape collapses the formula preview and returns control to the drawer", a
   await serveAnswers(page, []);
   const panel = await openAssistant(page, "计算字段助手");
   const reference = panel.locator("footer.composer .assistant-reference");
-  const cite = button(panel, "引用编辑器公式");
+  const cite = button(page, "引用到助手");
   await expect(cite).toHaveCount(0);
   const expression = Array(24).fill("[orders_id] - [items_id]").join(" +\n  ");
   await page.locator(".calc-field-drawer .cm-content").fill(expression);
@@ -147,7 +147,7 @@ test("locate the original formula question from its retry suggestion while keepi
   expect(await page.evaluate(() => window.scrollY)).toBe(outsideTop);
   await expect(question).toHaveCSS("outline-style", "none");
   await editor.fill("[items_id] * 2");
-  await button(panel, "引用编辑器公式").click();
+  await button(page, "引用到助手").click();
   await expect(input).toBeFocused();
   await expect(input).toHaveValue("保留我的半条追问");
   await inspect.click();

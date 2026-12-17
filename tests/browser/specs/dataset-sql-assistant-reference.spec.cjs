@@ -23,13 +23,16 @@ test("switch from a suggestion to the edited SQL and keep that exact basis on th
   await followUp.click();
   await expect(input).toBeFocused();
   await expect(reference).toContainText("建议 #1 · 生成月度汇总");
-  const editor = page.locator(".sql-drawer-fullscreen:visible .cm-content");
+  const editor = page.locator(
+    ".sql-drawer-fullscreen:visible .editor-placeholder"
+  );
+  const draft = editor.locator(".cm-content");
   const sql =
     "SELECT\n" +
     Array.from({ length: 24 }, (_, i) => "  order_id AS col_" + i).join(",\n") +
     "\nFROM orders";
-  await editor.fill(sql);
-  await button(panel, "引用编辑器 SQL").click();
+  await draft.fill(sql);
+  await button(editor, "引用到助手").click();
   await expect(input).toBeFocused();
   await expect(button(reference, "查看 SQL")).toHaveText("编辑器当前 SQL");
   await expect(reference).not.toContainText("SELECT");
@@ -50,7 +53,7 @@ test("switch from a suggestion to the edited SQL and keep that exact basis on th
   await expect(snapshot).toBeFocused();
   await snapshot.press("End");
   await expect.poll(() => snapshot.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-  await editor.fill("SELECT 42");
+  await draft.fill("SELECT 42");
   expect(await snapshot.textContent()).toBe(sql);
   expect(openings[1].sql).toBe(sql);
   await input.fill("参考上一版的思路解释表结构");
@@ -109,9 +112,48 @@ test("a long SQL question identifies the same suggestion on its card and in the 
 });
 
 for (const [assistant, content, editorSelector] of [
-  ["SQL 助手", " SQL", ".sql-drawer-fullscreen:visible .cm-content"],
-  ["计算字段助手", "公式", ".calc-field-drawer .cm-content"],
+  ["SQL 助手", " SQL", ".sql-drawer-fullscreen:visible .editor-placeholder"],
+  ["计算字段助手", "公式", ".calc-field-drawer .editor-placeholder"],
 ]) {
+  test(
+    assistant + " keeps the draft button below code while open and enabled",
+    async ({ page }) => {
+      await serveAnswers(page, []);
+      const panel = await openAssistant(page, assistant);
+      const editor = page.locator(editorSelector);
+      const cite = button(editor, "引用到助手");
+      await editor.locator(".cm-content").fill("1 +\n".repeat(60) + "0");
+      await expect(cite).toBeInViewport({ ratio: 1 });
+      const [area, scroller, action] = await Promise.all(
+        [editor, editor.locator(".cm-scroller"), cite].map((el) =>
+          el.boundingBox()
+        )
+      );
+      const codeBottom = scroller.y + scroller.height;
+      const editorBottom = area.y + area.height;
+      expect(Math.abs(editorBottom - codeBottom - 36)).toBeLessThanOrEqual(1);
+      expect(action.y).toBeGreaterThanOrEqual(codeBottom);
+      expect(action.y + action.height).toBeLessThanOrEqual(editorBottom);
+      expect(action.x).toBeGreaterThan(area.x + area.width / 2);
+      expect(action.x + action.width).toBeLessThanOrEqual(area.x + area.width);
+
+      const toggle = button(page, assistant);
+      await toggle.click();
+      await expect(panel).toBeHidden();
+      await expect(cite).toHaveCount(0);
+      await toggle.click();
+      await expect(cite).toBeVisible();
+      await panel.getByRole("textbox").fill("解释当前内容");
+      await page.route("**/fixture-api/ai/availability", (route) =>
+        route.fulfill({ json: { available: false, reason: "disabled" } })
+      );
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect(panel.getByRole("status")).toContainText("AI 服务已关闭");
+      await expect(button(panel, "发送")).toBeDisabled();
+      await expect(cite).toHaveCount(0);
+    }
+  );
+
   test(
     assistant +
       " keeps the reference controls on one line and long code readable in both palettes",
@@ -125,9 +167,10 @@ for (const [assistant, content, editorSelector] of [
           (_, i) => "coalesce(field_" + i + ", 0) +"
         ).join("\n") +
         "\n  0";
-      await page.locator(editorSelector).fill(code);
+      const editor = page.locator(editorSelector);
+      await editor.locator(".cm-content").fill(code);
       const reference = panel.locator("footer.composer .assistant-reference");
-      const cite = button(panel, "引用编辑器" + content);
+      const cite = button(editor, "引用到助手");
       await expect(panel.getByRole("combobox")).toHaveCount(0);
       await expect(reference).toHaveCount(0);
       await cite.click();

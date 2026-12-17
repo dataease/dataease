@@ -6,6 +6,10 @@ const initial = "select 1";
 const control = (page, part) =>
   page.getByTestId("dataset-sql-assistant-" + part);
 const editor = (page) => page.locator(".sql-drawer-fullscreen:visible");
+const citeDraft = (page) =>
+  editor(page)
+    .locator(".editor-placeholder")
+    .getByRole("button", { name: "引用到助手", exact: true });
 const composer = (page) =>
   control(page, "input")
     .locator("textarea")
@@ -471,9 +475,7 @@ test("only a suggestion applies to a blank draft", async ({ page }) => {
   } });
   await enter(page, "&assistantBlank=1");
   await expand(page);
-  await expect(
-    control(page, "panel").getByRole("button", { name: "引用编辑器 SQL" })
-  ).toHaveCount(0);
+  await expect(citeDraft(page)).toHaveCount(0);
   await ask(page);
   await expect(control(page, "panel")).toContainText("已核对两笔已支付订单。");
   await expect(control(page, "panel").locator(".assistant-process")).toHaveCount(0);
@@ -2007,7 +2009,7 @@ test("a new custom SQL node can apply its first suggestion before preview or sav
   const panel = control(page, "panel");
   await startNewConversation(page);
   await expect(panel.locator(".assistant-reference")).toHaveCount(0);
-  await expect(panel.getByRole("button", { name: "引用编辑器 SQL" })).toBeVisible();
+  await expect(citeDraft(page)).toBeVisible();
   await ask(page, "解释当前 SQL");
   await expect(control(page, "apply")).toHaveCount(1);
   expect(state.opens[1]).toMatchObject({ sql: proposal, resourceId: "source" });
@@ -2029,9 +2031,8 @@ test("inspect the selected SQL before sending and keep its exact snapshot on the
   await expand(page);
   const panel = control(page, "panel");
   const footer = panel.locator("footer.composer");
-  const cite = panel.getByRole("button", { name: "引用编辑器 SQL" });
   await expect(footer).not.toContainText("SELECT actual_amt");
-  await cite.click();
+  await citeDraft(page).click();
   await expect(composer(page)).toBeFocused();
   const reference = footer.getByRole("button", {
     name: "查看 SQL",
@@ -2073,7 +2074,7 @@ test.describe("touch reference inspection", () => {
     await editor(page).locator(".cm-content").fill(sql);
     await expand(page);
     const panel = control(page, "panel");
-    await panel.getByRole("button", { name: "引用编辑器 SQL" }).tap();
+    await citeDraft(page).tap();
     const reference = panel.getByRole("button", {
       name: "查看 SQL",
       exact: true,

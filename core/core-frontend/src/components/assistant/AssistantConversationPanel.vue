@@ -295,7 +295,6 @@ const resizeKey = (event: KeyboardEvent) => {
         @keydown="keydown"
       />
       <div class="composer-actions">
-        <slot name="draft-action" />
         <small v-if="sendStatus" class="send-hint">
           <el-tooltip :content="sendStatus.detail" :trigger="['hover', 'focus']" placement="top">
             <span class="send-status" role="status" tabindex="0" :aria-label="sendStatus.detail">

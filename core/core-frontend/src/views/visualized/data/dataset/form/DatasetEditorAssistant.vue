@@ -64,6 +64,7 @@ import {
 
 const props = defineProps<{
   host: HTMLElement
+  editorHost: HTMLElement
   editorReserve?: number
   isCross: boolean
   sqlVariableDetails?: string
@@ -1626,6 +1627,19 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
       </el-icon>
     </el-button>
   </el-tooltip>
+  <Teleport
+    v-if="expanded && canReference && selectedBasis !== 'draft' && hasDraft"
+    :to="editorHost"
+  >
+    <div class="editor-actions">
+      <button type="button" class="reference-draft" @click="selectReference('draft')">
+        <el-icon>
+          <Icon name="icon_reference_outlined"><iconReferenceOutlined class="svg-icon" /></Icon>
+        </el-icon>
+        <span>{{ tr('reference_to_assistant') }}</span>
+      </button>
+    </div>
+  </Teleport>
   <Teleport :to="host">
     <AssistantConversationPanel
       v-if="assistantVisible && expanded"
@@ -1910,21 +1924,6 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           :hide-label="tr(calcFieldDraft ? 'hide_formula' : 'hide_sql')"
         />
       </template>
-      <template #draft-action>
-        <button
-          v-if="canReference && selectedBasis !== 'draft' && hasDraft"
-          type="button"
-          class="reference-draft"
-          @click="selectReference('draft')"
-        >
-          <el-icon>
-            <Icon name="icon_reference_outlined"><iconReferenceOutlined class="svg-icon" /></Icon>
-          </el-icon>
-          <span>{{
-            tr(calcFieldDraft ? 'reference_editor_formula' : 'reference_editor_sql')
-          }}</span>
-        </button>
-      </template>
       <template
         v-if="!openingInterrupted && !busy && turns.at(-1)?.status === 'UNREACHABLE'"
         #actions
@@ -1938,16 +1937,23 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
 </template>
 
 <style scoped lang="less">
+.editor-actions {
+  display: flex;
+  flex: 0 0 36px;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: 0 8px;
+}
 .reference-draft {
   display: flex;
   align-items: center;
   gap: 6px;
-  max-width: calc(100% - 38px);
-  margin-right: auto;
-  padding: 3px 10px;
+  max-width: 100%;
+  padding: 2px 10px;
   border: 1px solid var(--ed-border-color);
   border-radius: 6px;
   background: var(--ed-bg-color);
+  box-shadow: 0 2px 4px rgb(31 35 41 / 8%);
   color: var(--ed-text-color-regular);
   font-size: 14px;
   line-height: 22px;
