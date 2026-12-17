@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.ai.engine.conversation.AiConversationScene.Context;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.ai.support.AiPreviewFailure;
+import io.dataease.ai.support.AiPromptResources;
 import io.dataease.api.dataset.dto.PreviewSqlDTO;
 import io.dataease.commons.utils.DeSqlparserUtils;
 import io.dataease.commons.utils.SqlparserUtils;
@@ -12,7 +13,9 @@ import io.dataease.dataset.manage.DatasetDataManage;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -65,6 +68,9 @@ final class DatasetSqlValidation {
             return DatasetSqlProposal.rejected("read_query");
         } catch (Exception failure) {
             var reason = AiPreviewFailure.classify(failure, engine);
+            boolean invalidOrder = reason == AiPreviewFailure.FAILED && !context.isCross()
+                    && "sqlserver".equalsIgnoreCase(engine) && sqlServerOrderError(failure, new HashSet<>());
+            if (invalidOrder) reason = AiPreviewFailure.SYNTAX;
             String code = switch (reason) {
                 case ACCESS_DENIED, AUTHENTICATION, PERMISSION -> throw AiErrors.error("forbidden");
                 case SCOPE_CHANGED -> throw AiErrors.error("scope_changed");
@@ -75,6 +81,7 @@ final class DatasetSqlValidation {
                 default -> null;
             };
             if (code != null) result = new LinkedHashMap<>(DatasetSqlProposal.rejected(code));
+            if (invalidOrder) result.put("message", AiPromptResources.section("tools/dataset-sql.md", "propose_sql.sqlserver_order_by"));
             if (reason != AiPreviewFailure.READ_ONLY_SETUP) result.put("reason", reason.name());
         }
         if (scoped != null && scoped.unconfirmedTable() != null) {
@@ -85,6 +92,15 @@ final class DatasetSqlValidation {
         }
         if (OUTCOMES.contains(result.get("status"))) result.put("referencesVerified", true);
         return result;
+    }
+
+    // Only inspect unclassified proposal errors after the shared classifier has bounded the exception chain.
+    private static boolean sqlServerOrderError(Throwable failure, Set<Throwable> seen) {
+        if (failure == null || !seen.add(failure)) return false;
+        if (failure instanceof DatasetDataManage.PreviewQueryFailure preview && preview.templateFailure()) return false;
+        if (failure instanceof SQLException jdbc
+                && (jdbc.getErrorCode() == 1033 || sqlServerOrderError(jdbc.getNextException(), seen))) return true;
+        return sqlServerOrderError(failure.getCause(), seen);
     }
 
     // The editor can omit an optional predicate with no default. That would not validate the proposed expression.
