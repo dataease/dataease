@@ -127,7 +127,7 @@
           />
         </template>
         <template v-else-if="optType === 'details' && sourceViewType.includes('chart-mix')">
-          <el-tabs class="tab-header" v-model="activeName" @tab-change="handleClick">
+          <el-tabs class="tab-header" v-model="activeName" @tab-change="dataDetailsOpt">
             <el-tab-pane :label="t('chart.drag_block_value_axis_left')" name="left"></el-tab-pane>
             <el-tab-pane :label="t('chart.drag_block_value_axis_right')" name="right"></el-tab-pane>
           </el-tabs>
@@ -152,6 +152,7 @@
 </template>
 
 <script setup lang="ts">
+import type { DetailSortState } from '@/views/chart/components/js/panel/common/detailSort'
 import type { ChartRuntimeCache, ChartRuntimeSnapshot } from '@/hooks/web/useChartRuntimeCache'
 let sourceRuntime: ChartRuntimeSnapshot | undefined
 let stopWaitingForData: (() => void) | undefined
@@ -193,7 +194,8 @@ const chartComponentDetails2 = ref(null)
 const { dvInfo, editMode, isIframe, canvasStyleData, publicLinkStatus } = storeToRefs(dvMainStore)
 const exportLoading = ref(false)
 const sourceViewType = ref()
-const activeName = ref('left')
+const activeName = ref<'left' | 'right'>('left')
+let detailSorts: Record<'left' | 'right', DetailSortState> | undefined
 const detailsError = ref(false)
 const DETAIL_CHART_ATTR: DeepPartial<ChartObj> = {
   render: 'antv',
@@ -204,6 +206,7 @@ const DETAIL_CHART_ATTR: DeepPartial<ChartObj> = {
       tablePageMode: 'pull'
     },
     tableHeader: {
+      tableHeaderSort: true,
       tableHeaderBgColor: 'rgba(255,255,255,0.3)',
       tableHeaderFontColor: '#7C7E81'
     },
@@ -318,6 +321,7 @@ const dialogInit = (
   state.scale = params.scale
   sourceViewType.value = view.type
   detailsError.value = false
+  detailSorts = undefined
   optType.value = opt
   dialogShow.value = true
   state.componentSourceType = view.type
@@ -328,6 +332,7 @@ const dialogInit = (
   config.value = deepCopy(item)
   if (opt === 'details') {
     if (!viewInfo.value.type?.includes('table')) {
+      detailSorts = { left: {}, right: {} }
       assign(viewInfo.value, DETAIL_CHART_ATTR)
       viewInfo.value.xAxis.forEach(i => (i.hide = false))
       viewInfo.value.yAxis.forEach(i => (i.hide = false))
@@ -370,30 +375,18 @@ const dataDetailsOpt = () => {
     const viewDataInfo = sourceRuntime
       ? sourceRuntime.data
       : dvMainStore.getViewDataDetails(viewInfo.value.id)
-    if (viewDataInfo) {
-      if (sourceViewType.value.includes('chart-mix')) {
-        chartComponentDetails.value?.renderChartFromDialog(viewInfo.value, viewDataInfo.left)
-        chartComponentDetails2.value?.renderChartFromDialog(viewInfo.value, viewDataInfo.right)
-      } else {
-        chartComponentDetails.value?.renderChartFromDialog(viewInfo.value, viewDataInfo)
-      }
-    } else {
+    if (!viewDataInfo) {
       detailsError.value = true
+      return
     }
-  })
-}
-
-const handleClick = tab => {
-  nextTick(() => {
-    const viewDataInfo = sourceRuntime
-      ? sourceRuntime.data
-      : dvMainStore.getViewDataDetails(viewInfo.value.id)
-    if (!viewDataInfo) return
-    if (tab === 'left') {
-      chartComponentDetails.value?.renderChartFromDialog(viewInfo.value, viewDataInfo.left)
-    } else if (tab === 'right') {
-      chartComponentDetails2.value?.renderChartFromDialog(viewInfo.value, viewDataInfo.right)
-    }
+    const mix = sourceViewType.value.includes('chart-mix')
+    const side = mix ? activeName.value : 'left'
+    const component = side === 'left' ? chartComponentDetails : chartComponentDetails2
+    component.value?.renderChartFromDialog(
+      viewInfo.value,
+      mix ? viewDataInfo[side] : viewDataInfo,
+      detailSorts?.[side]
+    )
   })
 }
 
@@ -509,6 +502,7 @@ const initWatermark = () => {
   activeWatermarkCheckUser('enlarge-inner-content', 'canvas-main', state.scale)
 }
 const handleClose = () => {
+  detailSorts = undefined
   stopWaitingForData?.()
   G2TooltipCarousel.closeEnlargeDialogDestroy(viewInfo.value.id)
 }
