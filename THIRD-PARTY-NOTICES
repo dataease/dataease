@@ -146,8 +146,7 @@ Their individual notices are included in the respective JARs under `META-INF`.
   Copyright (c) Microsoft Corporation. MIT License.
 - ClickHouse JDBC (`com.clickhouse:clickhouse-jdbc` 0.4.6): Apache-2.0.
 - Apache Hive JDBC (`org.apache.hive:hive-jdbc` 4.2.1): Apache-2.0.
-  Used for Apache Impala connections. Cloudera Impala JDBC is not distributed by default;
-  users may supply their own licensed Cloudera Impala JDBC driver.
+  Used for Apache Impala connections.
 - KingbaseES JDBC (`cn.com.kingbase:kingbase8` 9.0.1):
   [Apache-2.0](https://repo.maven.apache.org/maven2/cn/com/kingbase/kingbase8/9.0.1/kingbase8-9.0.1.pom).
 - Oracle JDBC (`ojdbc10` 19.19.0.0): see the Oracle terms and conditions
