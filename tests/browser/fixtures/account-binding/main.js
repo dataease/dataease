@@ -64,7 +64,7 @@ if (bindingCallbackState() || loginEntry) {
   }
 }
 
-if (location.hash.startsWith("#/user-center/")) {
+if (loginPage || location.hash.startsWith("#/user-center/")) {
   await router.replace(location.hash.slice(1));
 }
 const app = createApp({

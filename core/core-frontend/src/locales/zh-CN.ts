@@ -1905,6 +1905,7 @@ export default {
     reset_success: '重置成功',
     modify_cur_pwd: '修改当前用户密码后需要重新登录',
     password_changed_relogin: '密码变更，请重新登录',
+    sso_disabled_relogin: '{0} 认证已停用，请使用其他登录方式重新登录。',
     login_invalid_relogin: '登录信息已失效，请重新登录',
     unlock_user: '解锁',
     confirm_unlock: '确定解锁该用户吗？',
