@@ -6885,7 +6885,8 @@ export default {
       showHidden: '显示隐藏工作表',
       hidden: '隐藏',
       preview: '数据预览',
-      previewHint: '预览前 {rows} 行、{columns} 列 · 公式显示 Excel 保存的缓存结果',
+      previewHint:
+        '仅预览前 {rows} 行、{columns} 列的数据，不展示完整的格式和样式 · 公式显示 Excel 保存的缓存结果',
       emptyPreview: '暂无可预览的数据',
       importContent: '导入内容',
       keepFormat: '数据和基础格式',
