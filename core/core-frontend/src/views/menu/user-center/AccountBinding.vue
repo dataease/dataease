@@ -402,7 +402,7 @@ onMounted(async () => {
     <el-dialog
       v-model="visible"
       :title="t('commons.bind') + ' ' + selected.name"
-      width="500px"
+      width="560px"
       align-center
       append-to-body
       modal-class="account-binding-overlay"
@@ -773,7 +773,7 @@ onMounted(async () => {
   padding: 0;
   max-width: calc(100vw - 32px);
   border-radius: 10px;
-  max-height: min(680px, calc(100dvh - 38px));
+  max-height: min(720px, calc(100dvh - 38px));
   display: flex;
   flex-direction: column;
   .ed-button {
