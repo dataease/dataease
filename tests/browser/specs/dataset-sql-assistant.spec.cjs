@@ -51,7 +51,7 @@ async function expectPaused(page) {
 }
 async function startNewConversation(page) {
   const panel = control(page, "panel");
-  await panel.getByRole("button", { name: "新对话", exact: true }).click();
+  await panel.getByRole("button", { name: "新建对话", exact: true }).click();
   await expect(panel.getByRole("article")).toHaveCount(0);
   await expect(panel.getByText(pauseWarning, { exact: true })).toHaveCount(0);
   await expect(composer(page)).toHaveValue("");
@@ -471,6 +471,9 @@ test("only a suggestion applies to a blank draft", async ({ page }) => {
   } });
   await enter(page, "&assistantBlank=1");
   await expand(page);
+  await expect(
+    control(page, "panel").getByRole("button", { name: "引用编辑器 SQL" })
+  ).toHaveCount(0);
   await ask(page);
   await expect(control(page, "panel")).toContainText("已核对两笔已支付订单。");
   await expect(control(page, "panel").locator(".assistant-process")).toHaveCount(0);
@@ -491,7 +494,7 @@ test("only a suggestion applies to a blank draft", async ({ page }) => {
 test("organization shutdown keeps SQL history live, but an application denial pauses it", async ({
   page,
 }) => {
-  const state = await backend(page, { available: false, checkDenied: true });
+  const state = await backend(page, { available: false });
   await enter(page, "&assistantBlank=1");
   await expect(control(page, "toggle")).toHaveCount(0);
   state.available = true;
@@ -523,16 +526,17 @@ test("organization shutdown keeps SQL history live, but an application denial pa
   await expect(control(page, "send")).toBeEnabled();
   expect(state.starts).toBe(1);
   expect(state.closes).toBe(0);
-  await panel.getByRole("combobox", { name: "本轮引用来源" }).selectOption("none");
   await control(page, "send").click();
   await expect(control(page, "apply")).toHaveCount(2);
   expect(state.opens[1].previousSessionId).toBe("session-1");
+  expect(state.checks).toBe(1);
+  state.checkDenied = true;
   await control(page, "apply").last().click();
   await expect(panel.getByRole("alert")).toBeVisible();
   await expectPaused(page);
   await expect(old).toContainText("历史对话 · 仅供查看");
   await expect(editor(page).locator(".cm-content")).toHaveText("");
-  expect(state.checks).toBe(1);
+  expect(state.checks).toBe(2);
   await assertUnrun(page, state);
 });
 for (const followUp of [false, true]) {
@@ -563,10 +567,11 @@ for (const followUp of [false, true]) {
     expect(state.opens).toHaveLength(deniedSession);
     expect(state.closes).toBe(0);
     if (followUp) {
-      await expect(panel.getByRole("combobox", { name: "本轮引用来源" })).toHaveValue("1");
+      await expect(panel.locator("footer.composer .assistant-reference")).toContainText("建议 #1");
     }
     await control(page, "send").click();
     await expect(control(page, "apply")).toHaveCount(deniedSession);
+    await expect(panel.locator(".assistant-reference")).toHaveCount(0);
     expect(state.opens[deniedSession].previousSessionId).toBe("session-" + deniedSession);
     expect(state.starts).toBe(deniedSession);
   });
@@ -1153,7 +1158,7 @@ for (const scope of ["user", "workspace", "proxy"]) {
   });
 }
 
-test("the author can choose an older basis or start another query with the same composer", async ({
+test("an explicit suggestion applies only once before automatic selection resumes", async ({
   page,
 }) => {
   const state = await backend(page);
@@ -1163,16 +1168,17 @@ test("the author can choose an older basis or start another query with the same 
   await expect(control(page, "apply")).toBeVisible();
   await editor(page).locator(".cm-content").fill("SELECT 77");
   await control(page, "reference").first().click();
+  await expect(composer(page)).toBeFocused();
+  state.query = "SELECT 88";
   await ask(page);
   await expect(control(page, "apply")).toHaveCount(2);
   expect(state.opens[1].sql).toBe(proposal);
-  await control(page, "panel")
-    .getByRole("combobox", { name: "本轮引用来源" })
-    .selectOption({ label: "不引用 SQL" });
+  await expect(control(page, "panel").locator(".assistant-reference")).toHaveCount(0);
   await ask(page);
   await expect(control(page, "apply")).toHaveCount(3);
   expect(state.opens[2]).toMatchObject({
-    sql: "",
+    sql: "SELECT 88",
+    suggestionReference: { sessionId: "session-2", executionId: "run-session-2" },
     previousSessionId: "session-2",
   });
   await expect(
@@ -1180,7 +1186,7 @@ test("the author can choose an older basis or start another query with the same 
       .locator("article")
       .last()
       .getByText(/生成依据/)
-  ).toHaveCount(0);
+  ).toContainText("建议 #2");
 });
 
 test("a source continuation denied by permissions pauses SQL history until a manual new conversation", async ({
@@ -1508,10 +1514,10 @@ test("system variable catalog follows workspace changes in an open editor", asyn
   expect(state.opens[1].systemVariableNames).not.toContain("旧空间变量");
 });
 
-test("a manual preview failure can be repaired after editing and manually rerun", async ({
+test("a current failed preview is used automatically for repair and a successful rerun stays private", async ({
   page,
 }) => {
-  const state = await backend(page);
+  const state = await backend(page, { previewTotals: ["row-secret"] });
   const failedSql = "SELECT misspelled_amt FROM orders";
   await page.route("**/fixture-api/dataset/previewSql", async (route) => {
     const request = route.request().postDataJSON();
@@ -1532,18 +1538,10 @@ test("a manual preview failure can be repaired after editing and manually rerun"
   const run = editor(page).getByRole("button", { name: "运行", exact: true });
   await expand(page);
   const panel = control(page, "panel");
-  const selected = panel.getByRole("combobox", { name: "本轮引用来源" });
   await run.click();
-  await expect(selected.getByRole("option", { name: /预览.*失败/ })).toBeAttached();
-  await expect(selected.locator("option:checked")).toContainText("失败");
-  await draft.fill("SELECT 99");
-  await selected.selectOption("preview");
-  await panel.getByRole("textbox").fill("刚才为什么报错");
-  await expect(selected.locator("option:checked")).toContainText("失败");
-  await expect(panel.locator("footer code.reference-line")).toContainText(
-    failedSql
-  );
-  await control(page, "send").click();
+  await expect(page.getByText(/Unknown column 'misspelled_amt'/)).toBeVisible();
+  await expect(panel.locator(".assistant-reference")).toHaveCount(0);
+  await ask(page, "刚才为什么报错");
   await expect(control(page, "apply")).toHaveCount(1);
   expect(state.opens[0]).toMatchObject({
     sql: failedSql,
@@ -1555,16 +1553,11 @@ test("a manual preview failure can be repaired after editing and manually rerun"
       isCross: false,
     },
   });
-  expect(state.opens[0].preview.revision).toBeLessThan(
+  expect(state.opens[0].preview.revision).toBe(
     state.opens[0].preview.currentRevision
   );
   expect(JSON.stringify(state.opens)).not.toContain("error-private");
-  await expect(control(page, "panel").locator("article").first()).toContainText(
-    /失败/
-  );
-  await expect(control(page, "panel").locator("article").first()).toContainText(
-    "草稿已修改"
-  );
+  await expect(panel.locator("article .generation-basis")).toContainText(/预览.*失败/);
   await control(page, "apply").click();
   await page
     .locator(".ed-message-box:visible")
@@ -1573,17 +1566,14 @@ test("a manual preview failure can be repaired after editing and manually rerun"
   await expect(draft).toHaveText(proposal);
   expect(state.previews).toHaveLength(1);
   await run.click();
-  await expect(editor(page).locator(".table-scroll")).toContainText("200");
+  await expect(editor(page).locator(".table-scroll")).toContainText("row-secret");
   state.explain = true;
-  await control(page, "panel").getByRole("combobox", { name: "本轮引用来源" }).selectOption("preview");
   await ask(page, "为什么订单重复");
   await expect(control(page, "panel").locator("article")).toHaveCount(2);
   await expect.poll(() => state.opens.length).toBe(2);
-  expect(state.opens[1]).toMatchObject({
-    sql: proposal,
-    preview: { outcome: "SUCCESS", evidence: "fixture-success-" + state.previews[1].previewRunId },
-  });
-  expect(JSON.stringify(state.opens[1])).not.toContain("200");
+  expect(state.opens[1].sql).toBe(proposal);
+  expect(state.opens[1].preview).toBeUndefined();
+  expect(JSON.stringify(state.opens[1])).not.toContain("row-secret");
   expect(state.previews).toHaveLength(2);
   expect(await page.evaluate(() => window.saved)).toBeUndefined();
 });
@@ -1665,13 +1655,11 @@ test("a late older preview cannot replace the newer result or cross datasource b
   }
   await lateResponse;
   await expand(page);
-  await control(page, "panel").getByRole("combobox", { name: "本轮引用来源" }).selectOption("preview");
   await ask(page, "为什么订单重复");
   await expect(control(page, "apply")).toBeVisible();
-  expect(state.opens[0]).toMatchObject({
-    sql: proposal,
-    preview: { outcome: "SUCCESS" },
-  });
+  expect(state.opens[0].sql).toBe(proposal);
+  expect(state.opens[0].preview).toBeUndefined();
+  await expect(editor(page).locator(".table-scroll")).toContainText("200");
   await expect(draft).toHaveText(proposal);
   await editor(page).locator(".ds-list").click();
   await page.getByRole("treeitem", { name: "Warehouse B" }).click();
@@ -1692,7 +1680,7 @@ test("a late older preview cannot replace the newer result or cross datasource b
   expect(state.opens[2].previousSessionId).toBeUndefined();
 });
 
-test("old failed preview is repaired on its own source after switching the editor", async ({
+test("a repair for a failed preview stays bound to its own source after switching the editor", async ({
   page,
 }) => {
   const state = await backend(page);
@@ -1707,18 +1695,16 @@ test("old failed preview is repaired on its own source after switching the edito
   await draft.fill("SELECT missing_col FROM orders");
   await expand(page);
   await editor(page).getByRole("button", { name: "运行", exact: true }).click();
-  await expect(control(page, "panel").getByRole("option", { name: /预览.*失败/ })).toBeAttached();
-  await editor(page).locator(".ds-list").click();
-  await page.getByRole("treeitem", { name: "Warehouse B" }).click();
-  await draft.fill("SELECT 2");
-  await control(page, "panel").getByRole("combobox", { name: "本轮引用来源" }).selectOption("preview");
+  await expect(page.getByText(/Unknown column 'missing_col'/)).toBeVisible();
   await ask(page, "刚才为什么报错");
   await expect(control(page, "apply")).toBeVisible();
   expect(state.opens[0]).toMatchObject({
     sql: "SELECT missing_col FROM orders",
-    preview: { outcome: "FAILED", evidence: "fixture-old-evidence", currentResourceId: "second" },
+    preview: { outcome: "FAILED", evidence: "fixture-old-evidence", currentResourceId: "source" },
   });
   expect(state.opens[0].resourceId).toBe(state.opens[0].preview.resourceId);
+  await selectSource(page, "Warehouse B");
+  await draft.fill("SELECT 2");
   await control(page, "apply").click();
   await expect(page.locator(".ed-message-box:visible")).toContainText(
     "Warehouse B"
@@ -1734,6 +1720,7 @@ test("old failed preview is repaired on its own source after switching the edito
     resourceId: "second",
     sql: "SELECT 2",
   });
+  expect(state.opens[1].preview).toBeUndefined();
 });
 
 test("stop during continuation keeps the new idle context for the following question", async ({
@@ -2018,14 +2005,9 @@ test("a new custom SQL node can apply its first suggestion before preview or sav
   await expect(editor(page).locator(".cm-content")).toHaveText(proposal);
   expect(state.opens[0].sql).toBe("");
   const panel = control(page, "panel");
-  await panel.getByRole("button", { name: "新对话" }).click();
-  await expect(panel.getByRole("article")).toHaveCount(0);
-  await expect(
-    panel.getByRole("combobox", { name: "本轮引用来源" }).locator("option:checked")
-  ).toContainText("编辑器当前 SQL");
-  await expect(panel.locator("footer code.reference-line")).toContainText(
-    proposal
-  );
+  await startNewConversation(page);
+  await expect(panel.locator(".assistant-reference")).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "引用编辑器 SQL" })).toBeVisible();
   await ask(page, "解释当前 SQL");
   await expect(control(page, "apply")).toHaveCount(1);
   expect(state.opens[1]).toMatchObject({ sql: proposal, resourceId: "source" });
@@ -2046,16 +2028,18 @@ test("inspect the selected SQL before sending and keep its exact snapshot on the
   await draft.press("Enter");
   await expand(page);
   const panel = control(page, "panel");
-  const source = panel.getByRole("combobox", { name: "本轮引用来源" });
-  const reference = panel.getByRole("button", {
+  const footer = panel.locator("footer.composer");
+  const cite = panel.getByRole("button", { name: "引用编辑器 SQL" });
+  await expect(footer).not.toContainText("SELECT actual_amt");
+  await cite.click();
+  await expect(composer(page)).toBeFocused();
+  const reference = footer.getByRole("button", {
     name: "查看 SQL",
     exact: true,
   });
-  const full = panel.locator("footer pre");
-  await expect(source.locator("option:checked")).toContainText("编辑器当前 SQL");
-  await expect(panel.locator("footer code.reference-line")).toContainText(
-    "SELECT actual_amt"
-  );
+  const full = footer.locator(".reference-detail pre");
+  await expect(reference).toContainText("编辑器当前 SQL");
+  await expect(footer).not.toContainText("SELECT actual_amt");
   await reference.hover();
   await expect(full).toBeHidden();
   await reference.focus();
@@ -2069,7 +2053,7 @@ test("inspect the selected SQL before sending and keep its exact snapshot on the
   await expect(full).toBeHidden();
   await reference.click();
   await expect(full).toBeVisible();
-  await expect(source.locator("option:checked")).toContainText("编辑器当前 SQL");
+  await expect(footer).toContainText("编辑器当前 SQL");
   await ask(page);
   const turn = panel.getByRole("article");
   const snapshot = turn.locator("details").filter({ hasText: "生成依据" });
@@ -2080,7 +2064,7 @@ test("inspect the selected SQL before sending and keep its exact snapshot on the
 
 test.describe("touch reference inspection", () => {
   test.use({ hasTouch: true, viewport: { width: 960, height: 720 } });
-  test("a long single-line SQL preview stays within the sidebar and opens in full on tap", async ({
+  test("a long single-line SQL reference stays within the sidebar and scrolls in full on tap", async ({
     page,
   }) => {
     await backend(page);
@@ -2089,25 +2073,25 @@ test.describe("touch reference inspection", () => {
     await editor(page).locator(".cm-content").fill(sql);
     await expand(page);
     const panel = control(page, "panel");
+    await panel.getByRole("button", { name: "引用编辑器 SQL" }).tap();
     const reference = panel.getByRole("button", {
       name: "查看 SQL",
       exact: true,
     });
-    const line = panel.locator("footer code.reference-line");
-    expect(
-      await line.evaluate(
-        (el) =>
-          el.scrollWidth > el.clientWidth &&
-          getComputedStyle(el).textOverflow === "ellipsis"
-      )
-    ).toBe(true);
+    await expect(reference).toBeInViewport({ ratio: 1 });
+    await expect(panel.locator("footer.composer")).not.toContainText("actual_amt");
     await reference.tap();
-    const full = panel.locator("footer pre");
-    await expect(full).toBeVisible();
+    const full = panel.locator("footer.composer .reference-detail pre");
+    await expect(full).toBeInViewport({ ratio: 1 });
     expect(await full.textContent()).toBe(sql);
-    await expect(
-      panel.getByRole("combobox", { name: "本轮引用来源" }).locator("option:checked")
-    ).toContainText("编辑器当前 SQL");
+    expect(
+      await full.evaluate((el) => {
+        el.scrollLeft = 75;
+        return el.scrollLeft;
+      })
+    ).toBe(75);
+    await panel.getByRole("button", { name: "取消引用" }).tap();
+    await expect(panel.locator(".assistant-reference")).toHaveCount(0);
   });
 });
 

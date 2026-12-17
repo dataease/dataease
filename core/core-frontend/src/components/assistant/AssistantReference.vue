@@ -1,22 +1,23 @@
-<script setup lang="ts" generic="T extends string | number">
-import { computed, ref, useId, watch } from 'vue'
+<script setup lang="ts">
+import { ref, useId } from 'vue'
+import iconCloseOutlined from '@/assets/svg/icon_close_outlined.svg'
+import iconRightOutlined12 from '@/assets/svg/icon_right_outlined_12.svg'
+import { Icon } from '@/components/icon-custom'
 import { useI18n } from '@/hooks/web/useI18n'
 
 const props = defineProps<{
-  options: { value: T; label: string }[]
   text?: string
   caption: string
   showLabel: string
   hideLabel: string
   origin?: { numberLabel: string; questionId: string }
-  hint?: string
 }>()
-const source = defineModel<T>({ required: true })
-const emit = defineEmits<{ (event: 'locate', questionId: string): void }>()
+const emit = defineEmits<{
+  (event: 'locate', questionId: string): void
+  (event: 'cancel'): void
+}>()
 const { t } = useI18n()
-const sourceId = useId()
 const detailId = useId()
-const hintId = useId()
 const open = ref(false)
 const toggle = ref<HTMLButtonElement>()
 const closeOnEscape = (event: KeyboardEvent) => {
@@ -25,118 +26,115 @@ const closeOnEscape = (event: KeyboardEvent) => {
   open.value = false
   toggle.value?.focus()
 }
-watch(source, () => {
-  open.value = false
-})
-const summary = computed(() => {
-  const lines = (props.text ?? '').split(/\r\n|\r|\n/)
-  const index = lines.findIndex(line => line.trim())
-  return index < 0 ? '' : lines[index].trim() + (index < lines.length - 1 ? '…' : '')
-})
 </script>
 
 <template>
   <div class="assistant-reference" @keydown.esc="closeOnEscape">
     <div class="reference-bar">
-      <label :for="sourceId">{{ t('ai_conversation.include_basis') }}</label>
-      <select
-        :id="sourceId"
-        v-model="source"
-        :aria-label="t('ai_conversation.basis_source')"
-        :aria-describedby="props.hint ? hintId : undefined"
-        :title="props.hint"
-      >
-        <option v-for="option in props.options" :key="option.value" :value="option.value">
-          {{ option.label }}
-        </option>
-      </select>
       <button
-        v-if="summary"
         ref="toggle"
         type="button"
+        class="reference-toggle"
         :aria-expanded="open"
         :aria-controls="detailId"
+        :aria-label="open ? props.hideLabel : props.showLabel"
+        :aria-describedby="detailId + '-caption'"
+        :title="props.caption"
+        :disabled="!props.text"
         @click="open = !open"
       >
-        {{ open ? props.hideLabel : props.showLabel }}
+        <span :id="detailId + '-caption'">{{ props.caption }}</span>
+        <el-icon v-if="props.text" :class="{ expanded: open }">
+          <Icon name="icon_right_outlined_12"><iconRightOutlined12 class="svg-icon" /></Icon>
+        </el-icon>
+      </button>
+      <button
+        type="button"
+        class="reference-cancel"
+        :aria-label="t('ai_conversation.cancel_reference')"
+        :title="t('ai_conversation.cancel_reference')"
+        @click="emit('cancel')"
+      >
+        <el-icon>
+          <Icon name="icon_close_outlined"><iconCloseOutlined class="svg-icon" /></Icon>
+        </el-icon>
       </button>
     </div>
-    <code v-if="summary && !open" class="reference-line">{{ summary }}</code>
-    <div v-if="open && summary" :id="detailId" class="reference-detail">
-      <strong v-if="props.origin"
-        ><button
-          type="button"
-          :aria-label="
-            t('ai_conversation.locate_question', { suggestion: props.origin.numberLabel })
-          "
-          @click="emit('locate', props.origin.questionId)"
-        >
-          {{ props.origin.numberLabel }}</button
-        >{{ props.caption.slice(props.origin.numberLabel.length) }}</strong
+    <div v-if="open && props.text" :id="detailId" class="reference-detail">
+      <button
+        v-if="props.origin"
+        type="button"
+        class="reference-origin"
+        @click="emit('locate', props.origin.questionId)"
       >
-      <strong v-else>{{ props.caption }}</strong>
+        {{ t('ai_conversation.locate_question', { suggestion: props.origin.numberLabel }) }}
+      </button>
       <pre tabindex="0">{{ props.text }}</pre>
     </div>
-    <small v-if="props.hint" :id="hintId">{{ props.hint }}</small>
   </div>
 </template>
 
 <style scoped lang="less">
 .assistant-reference {
   min-width: 0;
+  margin: 10px 12px 0;
+  padding: 2px 4px 2px 8px;
+  border-left: 3px solid var(--ed-color-primary);
+  border-radius: 4px;
   color: var(--ed-text-color-primary);
+  background: color-mix(in srgb, var(--ed-text-color-primary) 5%, var(--ed-bg-color));
+}
+button {
+  display: flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  &:hover,
+  &:focus-visible {
+    color: var(--ed-color-primary);
+  }
 }
 .reference-bar {
   display: flex;
   align-items: center;
   gap: 6px;
-  white-space: nowrap;
-  label,
-  button {
-    flex: none;
-    font-size: 13px;
-  }
-  select {
-    flex: 1;
-    min-width: 0;
-    width: 0;
-    height: 28px;
-    padding: 0 4px;
-    border: 1px solid var(--ed-border-color);
-    border-radius: 4px;
-    color: inherit;
-    background: var(--ed-bg-color);
+}
+.reference-toggle {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  gap: 6px;
+  span {
+    white-space: nowrap;
+    overflow: hidden;
     text-overflow: ellipsis;
-    cursor: pointer;
+  }
+  &:disabled {
+    color: inherit;
+    cursor: default;
+  }
+  .expanded {
+    transform: rotate(90deg);
   }
 }
-button {
-  border: 0;
-  padding: 0;
-  color: var(--ed-color-primary);
-  background: transparent;
-  cursor: pointer;
-}
-.reference-line {
-  display: block;
-  overflow: hidden;
-  color: var(--ed-text-color-secondary);
-  white-space: nowrap;
-  text-overflow: ellipsis;
+.reference-cancel {
+  flex: none;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  color: var(--ed-text-color-regular);
 }
 .reference-detail {
-  margin-top: 4px;
-  padding: 6px 8px;
-  border: 1px solid var(--ed-border-color);
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--ed-text-color-primary) 5%, var(--ed-bg-color));
-  overflow-wrap: anywhere;
-  strong {
-    font-size: 13px;
-  }
-  strong button {
-    font: inherit;
+  padding: 4px 4px 6px 0;
+  .reference-origin {
+    color: var(--ed-color-primary);
     text-decoration: underline;
+    margin-bottom: 4px;
   }
   pre {
     overflow: auto;
