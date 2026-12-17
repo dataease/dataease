@@ -7323,7 +7323,8 @@ export default {
       showHidden: 'Show hidden sheets',
       hidden: 'Hidden',
       preview: 'Data preview',
-      previewHint: 'First {rows} rows and {columns} columns · Formulas show values cached by Excel',
+      previewHint:
+        'The preview shows the first {rows} rows and {columns} columns without full formatting and styles · Formulas show values cached by Excel',
       emptyPreview: 'No data to preview',
       importContent: 'Import content',
       keepFormat: 'Data and basic formatting',

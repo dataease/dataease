@@ -6869,7 +6869,8 @@ export default {
       showHidden: '顯示隱藏工作表',
       hidden: '隱藏',
       preview: '資料預覽',
-      previewHint: '預覽前 {rows} 列、{columns} 欄 · 公式顯示 Excel 儲存的快取結果',
+      previewHint:
+        '僅預覽前 {rows} 列、{columns} 欄的資料，不顯示完整的格式和樣式 · 公式顯示 Excel 儲存的快取結果',
       emptyPreview: '暫無可預覽的資料',
       importContent: '匯入內容',
       keepFormat: '資料和基本格式',
