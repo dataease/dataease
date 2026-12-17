@@ -144,6 +144,12 @@ Their individual notices are included in the respective JARs under `META-INF`.
 
 - Microsoft JDBC Driver for SQL Server (`mssql-jdbc` 13.4.0.jre11):
   Copyright (c) Microsoft Corporation. MIT License.
+- IBM Data Server Driver for JDBC and SQLJ 12.1.5 (`db2jcc4.jar` 4.38.7):
+  Licensed under IBM IPLA, License Information
+  [L-HJHH-A2W6TH](https://www.ibm.com/support/customer/csol/terms/?id=L-HJHH-A2W6TH).
+  Redistributable only in object-code form as part of DataEase and solely to
+  support its use; the driver JAR must not be distributed separately. The IBM
+  License Information is retained alongside the driver.
 - ClickHouse JDBC (`com.clickhouse:clickhouse-jdbc` 0.4.6): Apache-2.0.
 - Apache Hive JDBC (`org.apache.hive:hive-jdbc` 4.2.1): Apache-2.0.
   Used for Apache Impala connections.
