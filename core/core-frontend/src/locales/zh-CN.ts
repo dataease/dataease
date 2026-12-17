@@ -6903,7 +6903,7 @@ export default {
       targetSheet: '导入后的工作表名称',
       size: '数据范围',
       formulaSummary: '保留公式 {kept} 个，转为缓存结果 {cached} 个，无法导入 {blocked} 个。',
-      details: '查看公式明细',
+      details: '单元格计算公式处理',
       noCache: '缺少缓存结果',
       useCache: '使用缓存结果',
       keptForEditing: '保留为可编辑公式',

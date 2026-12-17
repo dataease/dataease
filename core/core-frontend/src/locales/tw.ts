@@ -6887,7 +6887,7 @@ export default {
       targetSheet: '匯入後的工作表名稱',
       size: '資料範圍',
       formulaSummary: '保留公式 {kept} 個，轉為快取結果 {cached} 個，無法匯入 {blocked} 個。',
-      details: '檢視公式明細',
+      details: '儲存格計算公式處理',
       noCache: '缺少快取結果',
       useCache: '使用快取結果',
       keptForEditing: '保留為可編輯的公式',

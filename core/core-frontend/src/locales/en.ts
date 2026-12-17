@@ -7341,7 +7341,7 @@ export default {
       size: 'Dimensions',
       formulaSummary:
         'Formulas kept: {kept}. Imported as cached values: {cached}. Cannot import: {blocked}.',
-      details: 'View formula details',
+      details: 'Cell formula handling',
       noCache: 'No cached value',
       useCache: 'Use cached value',
       keptForEditing: 'Keep as an editable formula',
