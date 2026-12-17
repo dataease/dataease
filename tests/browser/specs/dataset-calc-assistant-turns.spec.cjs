@@ -586,7 +586,7 @@ test("the current formula or any selected turn is frozen as the basis of each qu
     previousSessionId: "s3",
     sql: suggestedFormula,
   });
-  await button(drawer, "引用编辑器公式").click();
+  await button(drawer, "引用到助手").click();
   await ask(drawer, "每条记录计为一");
   await completed(drawer, 5);
   expect(state.opens[4].sql).toBe(manual);
@@ -645,7 +645,7 @@ test("the selected draft stays visible when asking to revalidate with a pending 
   await drawer.locator(".cm-content").fill(manual);
   await ask(drawer, "给这个公式提一个建议");
   await completed(drawer, 1);
-  await button(drawer, "引用编辑器公式").click();
+  await button(drawer, "引用到助手").click();
   await expect(button(drawer, "查看公式")).toContainText("编辑器当前公式");
   await ask(drawer, "重新校验当前公式");
   await completed(drawer, 2);
@@ -837,6 +837,7 @@ for (const scope of ["user", "workspace", "proxy"]) {
       await expect(old).toContainText("历史对话 · 仅供查看");
       await expect(button(old, "应用到当前草稿")).toHaveCount(0);
       await expect(button(old, "基于此建议追问")).toHaveCount(0);
+      await expect(button(drawer, "引用到助手")).toHaveCount(0);
       await expect(drawer.locator("textarea")).toHaveValue("锁定前的问题");
       await expect(drawer.locator("textarea")).not.toBeEditable();
       await expect(button(drawer, "发送")).toBeDisabled();
@@ -925,10 +926,13 @@ test("global shutdown lets an accepted formula finish and allows manual follow-u
   await expect(drawer.locator(".cm-content")).toHaveText("");
   await button(old, "应用到当前草稿").click();
   await expect(drawer.locator(".cm-content")).toHaveText(first);
+  const cite = button(drawer, "引用到助手");
+  await expect(cite).toHaveCount(0);
   expect(state.checks).toEqual(["s1"]);
   state.availability = { available: true, revision: "2:1" };
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(button(drawer, "发送")).toBeEnabled();
+  await expect(cite).toBeVisible();
   await expect(drawer.locator("textarea")).toHaveValue("服务恢复后继续");
   expect(state.opens).toHaveLength(1);
   expect(state.closed).toEqual([]);
@@ -1113,7 +1117,7 @@ test("clearing the formula and cancelling a reference both recompute the automat
   expect(state.opens[0].sql).toBe(manual);
   await expect(reference).toHaveCount(0);
   await editor.fill("");
-  await expect(button(drawer, "引用编辑器公式")).toHaveCount(0);
+  await expect(button(drawer, "引用到助手")).toHaveCount(0);
   await ask(drawer, "参考上一版的业务口径");
   const without = await completed(drawer, 2);
   expect(state.opens[1]).toMatchObject({ previousSessionId: "s1", sql: "" });
@@ -1151,13 +1155,15 @@ test("new conversation closes a running formula reply and starts from the curren
   await ask(drawer, "旧对话的问题");
   await expect.poll(() => oldReply).toBe(true);
   await drawer.locator(".cm-content").fill(manual);
+  const cite = button(drawer, "引用到助手");
   try {
+    await expect(cite).toHaveCount(0);
     await button(drawer, "新建对话").click({ timeout: 3000 });
     await expect(drawer.getByRole("article")).toHaveCount(0);
     await expect.poll(() => state.closed).toEqual(["s1"]);
     await expect(drawer.locator(".cm-content")).toHaveText(manual);
     await expect(drawer.locator(".assistant-reference")).toHaveCount(0);
-    await expect(button(drawer, "引用编辑器公式")).toBeVisible();
+    await expect(cite).toBeVisible();
     await ask(drawer, "新的问题");
     await completed(drawer, 1);
     expect(state.opens[1]).toMatchObject({

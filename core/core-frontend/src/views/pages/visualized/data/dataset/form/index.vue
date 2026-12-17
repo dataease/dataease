@@ -3175,6 +3175,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
       <DatasetEditorAssistant
         v-if="editCalcField && calcAssistantHost && calcEdit"
         :host="calcAssistantHost"
+        :editor-host="calcEdit.editorHost"
         :editor-reserve="calcEditorMinimum + 12"
         :is-cross="isCross"
         :system-variable-names="[]"

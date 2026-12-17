@@ -167,6 +167,16 @@ defineExpose({
 <style lang="less" scoped>
 .editor-placeholder {
   width: 100%;
+  &:has(> .editor-actions) {
+    display: flex;
+    flex-direction: column;
+    background: #eff0f1;
+
+    :deep(.cm-editor) {
+      flex: 1;
+      min-height: 0;
+    }
+  }
 }
 </style>
 <style lang="less">
