@@ -551,10 +551,14 @@ public final class AssistantSqlQueryRegression {
             String compiler = "SQL ERROR: Error while compiling statement: FAILED: SemanticException [Error 10011]: ";
             plugin.failure = new DEException(40001, compiler + "Invalid function vendorDate");
             require(propose(turn, args.get("sql")).contains("Invalid function vendorDate"), "missing plugin compiler error");
-            plugin.failure = new DEException(40001, compiler + "Permission denied");
-            require(propose(turn, args.get("sql")).contains(MANUAL), "plugin permission failure must not trigger correction");
+            for (var other : List.of("", "Permission denied", "User lacks privileges on table ORDERS", "Invalid function internal_name")) {
+                plugin.failure = new DEException(40001, compiler + other);
+                String fallback = propose(turn, args.get("sql"));
+                require(fallback.contains(MANUAL) && !fallback.contains("databaseError"), "unexpected plugin correction: " + fallback);
+            }
             for (var unsafe : List.of("invalid input 'private_data'", "invalid argument [unbound_value]",
-                    "Unknown column private_column", "unknown function [vendor]",
+                    "Unknown column private_column", "Unknown column privateColumn", "unknown function [vendor]",
+                    "invalid input Acme42", "Invalid argument 48261 for function vendorDate",
                     "failed at SELECT ID FROM ORDERS", "password: private", "jdbc:postgresql://internal",
                     "syntax error " + "x".repeat(400))) {
                 var failure = new SQLSyntaxErrorException(unsafe, "42601");
@@ -581,16 +585,18 @@ public final class AssistantSqlQueryRegression {
 
     private static void checkEs(DatasetDataManage data, CoreDatasource source) throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        record Reply(int status, String json) {}
+        record Reply(int status, String json, boolean manual) {
+            Reply(int status, String json) { this(status, json, false); }
+        }
         var reply = new AtomicReference<Reply>();
         var requests = new AtomicInteger();
         server.createContext("/_sql", exchange -> {
             try (exchange) {
                 var body = JsonParser.parseString(new String(exchange.getRequestBody().readAllBytes(), UTF_8)).getAsJsonObject();
-                int limit = body.get("fetch_size").getAsInt() == 1 ? 1 : 100;
-                require(hasLimit(body.get("query").getAsString(), limit), "ES limit");
-                requests.incrementAndGet();
                 var current = reply.getAndSet(null);
+                if (!current.manual()) require(body.get("fetch_size").getAsInt() == 1, "assistant ES fetch size");
+                require(hasLimit(body.get("query").getAsString(), current.manual() ? 100 : 1), "ES limit");
+                requests.incrementAndGet();
                 var response = current.json().getBytes(UTF_8);
                 // A truncated error body must not mask the authorization or timeout status.
                 exchange.sendResponseHeaders(current.status(), current.json().isEmpty() ? 1 : response.length);
@@ -615,14 +621,14 @@ public final class AssistantSqlQueryRegression {
             reply.set(invalid);
             var error = failure(data, concat, Long.MAX_VALUE, SQLSyntaxErrorException.class);
             require(detail.equals(AiPreviewFailure.diagnose(error, "es", concat).databaseError()), "ES CONCAT diagnostic");
-            reply.set(new Reply(400, "{\"error\":{\"type\":\"verification_exception\",\"reason\":\"Found 1 problem\\nline 1:8: Unknown function [BAD]\"}}"));
-            String bad = "SELECT BAD(ID) FROM ORDERS";
+            reply.set(new Reply(400, "{\"error\":{\"type\":\"verification_exception\",\"reason\":\"Found 1 problem\\nline 1:8: Unknown function [UPPER], did you mean [USER]?\"}}"));
+            String bad = "SELECT UPPER(ID) FROM ORDERS";
             var unknown = failure(data, bad, Long.MAX_VALUE, SQLSyntaxErrorException.class);
-            require("line 1:8: Unknown function [BAD]".equals(AiPreviewFailure.diagnose(unknown, "es", bad).databaseError()),
-                    "ES verification must include the diagnostic rather than the problem count");
+            require("line 1:8: Unknown function [UPPER]".equals(AiPreviewFailure.diagnose(unknown, "es", bad).databaseError()),
+                    "keep the ES diagnostic without the unverified suggestion");
             var manual = request(concat, false);
             manual.setDraftRevision(1);
-            reply.set(invalid);
+            reply.set(new Reply(invalid.status(), invalid.json(), true));
             try {
                 data.previewSql(manual);
                 throw new AssertionError("invalid manual ES query passed");
