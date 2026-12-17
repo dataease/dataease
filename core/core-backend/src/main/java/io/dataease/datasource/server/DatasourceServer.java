@@ -1088,6 +1088,7 @@ public class DatasourceServer implements DatasourceApi {
     private static final Integer replace = 0;
     private static final Integer append = 1;
     private static final List<String> EXCEL_UPLOAD_SUFFIXES = List.of("xlsx", "xls", "csv");
+    private static final int APPEND_VALIDATE_MAX_ERRORS_PER_SHEET = 10;
 
     public ExcelFileData uploadFile(@RequestParam("file") MultipartFile file, @RequestParam("id") long datasourceId, @RequestParam("editType") Integer editType) throws DEException {
         String fileName = file == null ? null : file.getOriginalFilename();
@@ -1443,7 +1444,18 @@ public class DatasourceServer implements DatasourceApi {
         String fileName = StringUtils.substringAfterLast(fileKey.replace('\\', '/'), '/');
         ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName);
         try {
-            return datasourceSyncManage.appendUploadedExcel(ds, fileData, request, MANUAL.toString(), true);
+            ExcelAppendBatchResult batch = datasourceSyncManage.appendUploadedExcel(
+                ds, fileData, request, MANUAL.toString(), true);
+            if (batch != null && batch.getSheets() != null) {
+                for (ExcelSheetAppendResult sheet : batch.getSheets()) {
+                    if (sheet.getErrors() != null
+                        && sheet.getErrors().size() > APPEND_VALIDATE_MAX_ERRORS_PER_SHEET) {
+                        sheet.setErrors(new ArrayList<>(
+                            sheet.getErrors().subList(0, APPEND_VALIDATE_MAX_ERRORS_PER_SHEET)));
+                    }
+                }
+            }
+            return batch;
         } catch (IllegalStateException e) {
             throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT, e.getMessage());
         } catch (Exception e) {
