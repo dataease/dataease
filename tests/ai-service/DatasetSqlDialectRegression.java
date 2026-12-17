@@ -10,6 +10,7 @@ import io.dataease.ai.engine.conversation.AiConversationScene.ToolExecution;
 import io.dataease.ai.scene.sql.AiDatasetSqlScene;
 import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.support.AiErrors;
+import io.dataease.ai.support.AiPromptResources;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.api.ai.conversation.AiConversationDtos;
 import io.dataease.api.permissions.user.vo.UserFormVO;
@@ -255,11 +256,52 @@ public final class DatasetSqlDialectRegression {
             if ("pg".equals(entry.getKey()))
                 checkOutcome(turn, "SELECT DISTINCT ON (created_at) created_at FROM orders ORDER BY created_at", "PREVIEW_PASS");
         }
+        connector.set("sqlServer");
+        preview.outcome = "PREVIEW_PASS";
+        var server = scene.resolve(new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null, false,
+                List.of(), null, null, null, null, null, variables));
+        var crossServer = scene.resolve(new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null, true));
+        String ordering = AiPromptResources.section("tools/dataset-sql.md", "sqlserver.ordering");
+        if (!server.instruction().contains(ordering) || crossServer.instruction().contains(ordering)
+                || !ordering.contains("read_dialect_guide") || !ordering.contains("query") || !ordering.contains("pagination")
+                || !ordering.contains("propose_sql") || ordering.contains("OFFSET 0 ROWS"))
+            throw new AssertionError("SQL Server ordering guidance must follow the execution dialect");
+        var ordered = scene.beginTurn(server, "Show orders by oid");
+        ordered.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
+        var bare = Map.of("sql", "SELECT [oid] FROM [orders] ORDER BY [oid] ASC");
+        var orderFailure = new DatasetDataManage.PreviewQueryFailure(
+                new IllegalStateException(new java.sql.SQLException("private-value", "S0001", 1033)));
+        preview.failure = orderFailure;
+        String invalid = ordered.execute("propose_sql", bare, () -> {}, Long.MAX_VALUE);
+        var rejectedStep = new AiConversationDtos.Tool("p", "propose_sql", "SUCCEEDED", bare, invalid);
+        var verdict = JSON.readTree(invalid);
+        if (!"INVALID".equals(verdict.path("status").asText()) || !"native_syntax".equals(verdict.path("code").asText())
+                || !"SYNTAX".equals(verdict.path("reason").asText()) || invalid.contains("private-value")
+                || !verdict.path("message").asText().contains("ORDER BY")
+                || !verdict.path("message").asText().contains("query") || !verdict.path("message").asText().contains("propose_sql")
+                || scene.result(server, "", List.of(rejectedStep), "node", "draft").sql() != null)
+            throw new AssertionError("SQL Server 1033 must not produce an applicable draft: " + invalid);
+        var batch = new java.sql.SQLException("private-value");
+        batch.setNextException(new java.sql.SQLException(new java.sql.SQLException("private-value", "42000", 1033)));
+        preview.failure = batch;
+        checkOutcome(ordered, bare.get("sql"), "native_syntax");
+        preview.failure = new java.sql.SQLException("private-value", "S0001", 9999);
+        checkOutcome(ordered, bare.get("sql"), "MANUAL_VALIDATION_REQUIRED");
+        preview.failure = null;
+        var fixed = Map.of("sql", bare.get("sql") + " OFFSET 0 ROWS");
+        String valid = ordered.execute("propose_sql", fixed, () -> {}, Long.MAX_VALUE);
+        var corrected = new AiConversationDtos.Tool("p2", "propose_sql", "SUCCEEDED", fixed, valid);
+        var correctedCard = scene.result(server, "", List.of(rejectedStep, corrected), "node", "draft");
+        if (!fixed.get("sql").equals(correctedCard.sql()) || !"PREVIEW_PASS".equals(correctedCard.sqlValidation()))
+            throw new AssertionError("Only the corrected SQL Server proposal can be applied");
         connector.set("mysql");
         var context = scene.resolve(new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null, false,
                 List.of(), null, null, null, null, null, variables));
         var turn = scene.beginTurn(context, "Show orders");
         turn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
+        preview.failure = orderFailure;
+        checkOutcome(turn, "SELECT oid FROM orders ORDER BY oid", "MANUAL_VALIDATION_REQUIRED");
+        preview.failure = null;
         preview.outcome = "PREVIEW_PASS";
         for (String expression : List.of("JSON_EXTRACT(oid, '$[0]')", "TIMESTAMPDIFF(DAY, created_at, NOW())",
                 "GROUP_CONCAT(oid ORDER BY created_at SEPARATOR ',')")) {

@@ -267,6 +267,8 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             if (names.requiresQuoting()) context.put("physicalIdentifiersRequireQuoting", true);
         }
         String guidance = AiDatasourceTools.addEditorDatabaseVersion(context, execution.type(), version);
+        if ("sqlServer".equals(execution.type()))
+            guidance += "\n" + AiPromptResources.section("tools/dataset-sql.md", "sqlserver.ordering");
         String instruction = INSTRUCTION + guidance + "\n" + JsonUtil.toJSONString(context);
         String revision = variableDialect(source.type(), isCross) ? source.revision() + ":" + execution.fingerprint(dialect) : source.revision();
         return new Context(source.id(), source.name(), revision, instruction, null, isCross, null, null, version, sql);

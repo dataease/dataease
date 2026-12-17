@@ -81,6 +81,19 @@
 
 预览失败。按 reason 核对语法（SYNTAX）、函数和参数（FUNCTION）、类型（TYPE）、分组聚合（GROUPING）或数据转换及取值范围（DATA）。VALIDATION 表示执行引擎拒绝了查询，具体原因未确定。请结合当前方言与已核对的字段纠正。
 
+## sqlserver.ordering
+
+DataEase 将查询作为派生表执行，SQL Server 会拒绝其中单独的 ORDER BY。遇到以下需求，首次调用 propose_sql 前先用 read_dialect_guide 读取对应专题。
+
+- 按字段升序或降序排列，保留全部匹配行时读 query。
+- 取前 N 行或分页时读 pagination。
+
+收到专题正文后，按当前版本核对写法再提交。解释排序时说明哪一层决定最终展示顺序。
+
+## propose_sql.sqlserver_order_by
+
+SQL Server 拒绝了派生表中的 ORDER BY。用 read_dialect_guide 读取 query 专题，按当前版本修正排序，保留作者要求的结果范围，再用 propose_sql 提交。
+
 ## propose_sql.unsupported_shape
 
 当前执行模式无法确认这种结构的只读性或物理表范围。可以说明受限部分，或改用能核对的写法。
