@@ -33,6 +33,7 @@ public enum AiPreviewFailure {
         pending.add(failure);
         var query = FAILED;
         String message = null;
+        String compilerMessage = null;
         var transport = FAILED;
         boolean setup = false;
         while (!pending.isEmpty()) {
@@ -51,10 +52,7 @@ public enum AiPreviewFailure {
                 // Some plugins retain only the compiler text, without a JDBC cause or SQLState.
                 if (query == FAILED && failure instanceof PreviewQueryFailure && de.getCause() == null) {
                     var compiler = COMPILER_ERROR.matcher(Objects.toString(de.getMessage(), ""));
-                    if (compiler.lookingAt() && !UNSAFE.matcher(de.getMessage()).find()) {
-                        query = VALIDATION;
-                        message = de.getMessage().substring(compiler.end());
-                    }
+                    if (compiler.matches()) compilerMessage = compiler.group(1);
                 }
             }
             if (cause instanceof ReadOnlySetupFailure source) {
@@ -88,29 +86,42 @@ public enum AiPreviewFailure {
         if (transport != FAILED) return new Diagnosis(transport);
         if (failure instanceof PreviewQueryFailure wrapped && wrapped.templateFailure()) return new Diagnosis(FAILED);
         if (setup) return new Diagnosis(READ_ONLY_SETUP);
+        if (query == FAILED && compilerMessage != null) {
+            String detail = description(compilerMessage, candidate);
+            return detail == null ? new Diagnosis(FAILED) : new Diagnosis(VALIDATION, detail);
+        }
         return new Diagnosis(query, query == DATA ? null : description(message, candidate));
     }
 
     private static final Pattern COMPILER_ERROR = Pattern.compile(
-            "SQL ERROR: .*?\\b(?:Semantic|Parse|Validation)Exception(?: \\[Error \\d+])?:\\s*");
+            "SQL ERROR: .*?\\b(?:Semantic|Parse|Validation)Exception(?: \\[Error \\d+])?:\\s*"
+                    + "((?i:invalid|unknown|ambiguous|unresolved) (?:function|column|field|identifier) [\\p{L}_][\\p{L}\\d_]*)");
     private static final Pattern UNSAFE = Pattern.compile(
-            "(?i)\\b(select|where|jdbc|password|passwd|token|secret|auth\\w*|bearer|credentials?|values?|permission|denied|connection|timeout)\\b|[=/@;{}\\\\]|\\d{7,}");
-    private static final Pattern REFERENCE = Pattern.compile("['`\"\\[]([^'`\"\\]]*)['`\"\\]]|\\b\\w*[_.]\\w+\\b");
+            "(?i)\\b(select|where|jdbc|password|passwd|token|secret|authorization|bearer|credentials?|values?|input)\\b|[=/@;{}\\\\]");
+    private static final Pattern REFERENCE = Pattern.compile(
+            "['`\"\\[]([^'`\"\\]]*)['`\"\\]]"
+                    + "|(?i:\\b(?:function(?: signature)?|column|field|table|relation|identifier)\\s+)([\\p{L}_][\\p{L}\\d_.]*)");
 
-    // Only the principal line. Driver details often append the executed SQL, parameters or a stack trace.
     private static String description(String message, String candidate) {
         if (message == null || candidate == null || candidate.isBlank()) return null;
+        // Driver hints can suggest names outside the draft. Keep only the principal diagnostic.
         String line = message.lines().filter(s -> !s.isBlank() && !s.matches("Found \\d+ problems?")).findFirst().orElse("").strip();
-        if (line.isBlank() || line.length() > 384 || line.matches("[\\w.-]+") || UNSAFE.matcher(line).find()) return null;
-        // Check quoted names and qualified/internal identifiers against the draft, before parameter expansion.
-        var references = REFERENCE.matcher(line);
+        if (line.length() > 384) return null;
+        line = line.split("(?i), did you mean ", 2)[0];
+        if (UNSAFE.matcher(line).find()) return null;
+        // Only keep numbers in locations, argument counts or identifiers verified against the original draft.
+        String text = line.replaceFirst("(?i)^line \\d+:\\d+:?\\s*", "")
+                .replaceAll("(?i)\\b\\d{1,2}(?= (?:arguments?|parameters?)\\b)", "");
+        var references = REFERENCE.matcher(text);
         String draft = candidate.replaceAll("'[^']*'", " ");
+        boolean matched = false;
         while (references.find()) {
-            String name = references.group(1) == null ? references.group() : references.group(1);
+            String name = references.group(1) != null ? references.group(1) : references.group(2);
             if (!name.matches("[\\p{L}_][\\p{L}\\d_.]*")
-                    || !Pattern.compile("(?iuU)\\b" + Pattern.quote(name) + "\\b").matcher(draft).find()) return null;
+                    || !Pattern.compile("(?iU)\\b" + Pattern.quote(name) + "\\b").matcher(draft).find()) return null;
+            matched = true;
         }
-        return line;
+        return matched && references.replaceAll("").matches("[\\p{L} .,:()<>]*") ? line : null;
     }
 
     private static AiPreviewFailure queryError(SQLException jdbc, String state, String dialect, boolean mysql) {
