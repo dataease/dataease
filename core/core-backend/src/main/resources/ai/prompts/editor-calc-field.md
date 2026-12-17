@@ -16,7 +16,7 @@
 `CLARIFY_FIELD` 表示引用不唯一。能根据上下文确定时用 `choices` 中的准确引用修正，仍有歧义时再问作者。
 
 校验失败时按证据解释、追问或修正后重新提交。
-`invalid_formula` 时检查引用、语法和建议属性。`formula_execution_failed` 表示候选执行失败，同一画布换用常量后成功，可核对函数、类型和运算。
+`invalid_formula` 时检查引用、语法和建议属性。`formula_execution_failed` 表示候选执行失败，同一画布换用常量后成功。可结合 databaseError 中的查询报错核对函数、类型和运算。
 `PREVIEW_FAILED` 时按原因区分认证、读取权限、连接、超时和画布预览问题。`preview_timeout` 表示预览超时，不能据此认定公式有误。`dataset_preview_failed` 时可检查草稿中的其他字段和关联。原因未明时保留不确定性。
 
 ## 构造公式

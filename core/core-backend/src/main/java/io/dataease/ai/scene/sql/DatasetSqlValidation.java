@@ -23,7 +23,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 
-/** Only the verdict leaves the preview boundary. Never pass rows, parameter values or driver messages to the model. */
+/** Only the verdict and a checked query diagnostic may leave the preview boundary. */
 final class DatasetSqlValidation {
     static final Set<String> OUTCOMES = Set.of("PREVIEW_PASS", "NO_PREVIEW_ROWS", "MANUAL_VALIDATION_REQUIRED");
     static final Set<String> NAMESPACE_FAILURES = Set.of("CONNECTION", "TIMEOUT");
@@ -67,7 +67,8 @@ final class DatasetSqlValidation {
         } catch (DatasetDataManage.UnsafePreviewQuery unsafe) {
             return DatasetSqlProposal.rejected("read_query");
         } catch (Exception failure) {
-            var reason = AiPreviewFailure.classify(failure, engine);
+            var diagnosis = AiPreviewFailure.diagnose(failure, engine, sql);
+            var reason = diagnosis.reason();
             // A plugin can reuse SQL Server syntax without sharing its driver's error codes.
             String executionType = failure instanceof DatasetDataManage.PreviewQueryFailure preview && preview.executionType() != null
                     ? preview.executionType() : sourceType;
@@ -83,7 +84,10 @@ final class DatasetSqlValidation {
                 case SYNTAX, FUNCTION, TYPE, DATA, GROUPING, VALIDATION -> "native_syntax";
                 default -> null;
             };
-            if (code != null) result = new LinkedHashMap<>(DatasetSqlProposal.rejected(code));
+            if (code != null) {
+                result = new LinkedHashMap<>(DatasetSqlProposal.rejected(code));
+                if (diagnosis.databaseError() != null) result.put("databaseError", diagnosis.databaseError());
+            }
             if (invalidOrder) result.put("message", AiPromptResources.section("tools/dataset-sql.md", "propose_sql.sqlserver_order_by"));
             if (reason != AiPreviewFailure.READ_ONLY_SETUP) result.put("reason", reason.name());
         }

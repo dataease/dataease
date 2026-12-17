@@ -60,6 +60,8 @@ final class CalcFieldRegression {
             "calc-format-to-char", "TO_CHAR([created_at], 'YYYY-MM-DD HH24:MI:SS')",
             "calc-format-cast", "CONCAT(CAST([created_at] AS DATE), ' ', CAST([created_at] AS TIME))");
     private static final String SCALAR_FORMULA = "DATE_FORMAT([Price], '%Y')";
+    private static final String CONCAT_FORMULA = "CONCAT([Price], ' ', 'USD')";
+    private static final String CORRECTED_CONCAT = "CONCAT([Price], ' USD')";
     private static final String LIKE_FORMULA = "case  when CAST([Amount #302] AS CHAR) LIKE '1%' then [Amount #302]*[Rate] else 0 end";
     private static final String BOUND_LIKE_FORMULA = "case  when CAST([302] AS CHAR) LIKE '1%' then [302]*[params_9210000000000000003] else 0 end";
 
@@ -322,6 +324,16 @@ final class CalcFieldRegression {
                         && draft.getAllFields().stream().anyMatch(f -> Objects.equals(f.getId(), 302L)))
                     throw new java.sql.SQLException("private-driver-value", "22012");
                 if ("calc-outage".equals(previewMode)) throw new java.sql.SQLException("private-driver-value", "08006");
+                if (previewMode.startsWith("calc-concat-")) {
+                    if ("1".equals(value)) {
+                        if ("calc-concat-control".equals(previewMode)) throw new java.sql.SQLException("private-driver-value", "22012");
+                        return "DETAIL_PASS";
+                    }
+                    if (CONCAT_FORMULA.replace("[Price]", "[102]").equals(value))
+                        throw new java.sql.SQLSyntaxErrorException("line 1:5: error building [CONCAT]: expects exactly two arguments", "42601");
+                    if (CORRECTED_CONCAT.replace("[Price]", "[102]").equals(value)) return "DETAIL_PASS";
+                    throw new AssertionError("Unexpected price label preview: " + value);
+                }
                 if ("calc-db-repair".equals(previewMode)) {
                     if (value.equals("ABS([102], 2)")) throw new java.sql.SQLException("private-driver-value", "42000", 1582);
                     if (value.equals("1")) return "DETAIL_PASS";
@@ -374,6 +386,11 @@ final class CalcFieldRegression {
         }
         if ("calc-refresh-current".equals(mode))
             return step == 1 ? call("recheck", "revalidate_current_formula", "{}") : frame(Map.of("content", "已重新校验"), "stop");
+        if (mode.startsWith("calc-concat-")) {
+            if (step > 1 && "calc-concat-control".equals(mode)) return frame(Map.of("content", "Check the dataset."), "stop");
+            return call("label-" + step, "propose_calc_field", JSON.writeValueAsString(Map.of(
+                    "expression", step == 1 ? CONCAT_FORMULA : CORRECTED_CONCAT, "name", "Price label", "groupType", "d", "deType", "0")));
+        }
         if (Set.of("calc-mysql", "calc-calcite", "calc-pg", "calc-plugin").contains(mode)) {
             if (step == 1) return call("dates", "read_dialect_guide", "{\"topic\":\"date\"}");
             step--;
@@ -876,6 +893,7 @@ final class CalcFieldRegression {
         // verifyDialects covers direct, plugin and cross-source routing.
         connector = "mysql";
         verifyScalarFunction(mvc, mode, requests, opening);
+        verifyDatabaseFeedback(mvc, mode, requests, opening);
         mode.set("calc-escaped-key");
         var credentialSession = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                 .content(opening)).andReturn().getResponse().getContentAsString());
@@ -1001,7 +1019,7 @@ final class CalcFieldRegression {
                     throw new AssertionError("Expected the first formula validation before correction");
                 var feedback = JSON.readTree(reply.path("content").asText());
                 if (!"INVALID".equals(feedback.path("status").asText())
-                        || !"formula_execution_failed".equals(feedback.path("code").asText()))
+                        || !"formula_execution_failed".equals(feedback.path("code").asText()) || feedback.has("databaseError"))
                     throw new AssertionError("The Provider must diagnose the incorrect argument count: " + feedback);
             }
             if (!"DETAIL_PASS".equals(expected)) {
@@ -1734,6 +1752,64 @@ final class CalcFieldRegression {
                     }
                 }
             } finally { savedDataset = null; previewMode = ""; }
+        }
+    }
+
+    private void verifyDatabaseFeedback(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, String opening) throws Exception {
+        for (String scenario : List.of("calc-concat-new", "calc-concat-edit", "calc-refresh-current", "calc-concat-control")) {
+            boolean recheck = "calc-refresh-current".equals(scenario);
+            boolean controlFailed = "calc-concat-control".equals(scenario);
+            mode.set(scenario);
+            previewMode = recheck ? "calc-concat-new" : scenario;
+            requests.clear();
+            var draft = (ObjectNode) JSON.readTree(opening);
+            draft.withObject("/calcField/dataset/allFields/1").put("deType", 0);
+            if ("calc-concat-edit".equals(scenario)) draft.put("sql", "CONCAT([Price], ' EUR')");
+            if (recheck) draft.withObject("/calcField").put("currentExpression", CONCAT_FORMULA);
+            var session = openCanvas(mvc, draft);
+            try {
+                var report = terminal(mvc, start(mvc, session, recheck ? "Check the current formula" : "Label the price in USD"));
+                if (requests.size() != 2 || !"COMPLETED".equals(report.path("status").asText())
+                        || report.toString().contains("databaseError") || report.toString().contains("expects exactly two arguments")
+                        || report.toString().contains("private-driver-value") || requests.toString().contains("private-driver-value"))
+                    throw new AssertionError("Expected two model requests and only public validation details for " + scenario);
+                assertPrivateBindingAbsent(requests);
+                var messages = requests.getLast().path("messages");
+                var reply = messages.get(messages.size() - 1);
+                String callId = recheck ? "recheck" : "label-1";
+                if (!"tool".equals(reply.path("role").asText()) || !callId.equals(reply.path("tool_call_id").asText()))
+                    throw new AssertionError("Missing formula validation result for " + scenario);
+                var feedback = JSON.readTree(reply.path("content").asText());
+                if (controlFailed) {
+                    if (!"PREVIEW_FAILED".equals(feedback.path("status").asText()) || feedback.has("databaseError")
+                            || !"dataset_preview_failed".equals(feedback.path("code").asText()) || !report.path("suggestions").isEmpty())
+                        throw new AssertionError("A failed control cannot implicate the formula: " + feedback);
+                    continue;
+                }
+                String detail = feedback.path("databaseError").asText();
+                if (!"INVALID".equals(feedback.path("status").asText()) || !"formula_execution_failed".equals(feedback.path("code").asText())
+                        || !detail.contains("CONCAT") || !detail.contains("expects exactly two arguments"))
+                    throw new AssertionError("Incorrect database feedback for " + scenario + ": " + feedback);
+                if (recheck) {
+                    if (!report.path("suggestions").isEmpty()) throw new AssertionError("Unexpected applicable suggestion for " + scenario);
+                } else if (!"DETAIL_PASS".equals(report.at("/result/calcField/validation").asText())
+                        || !CORRECTED_CONCAT.equals(report.at("/result/calcField/expression").asText()))
+                    throw new AssertionError("Expected the corrected formula for " + scenario);
+
+                if ("calc-concat-new".equals(scenario)) {
+                    requests.clear();
+                    mode.set("calc-history-first");
+                    terminal(mvc, start(mvc, session, "What happened in the first validation?"));
+                    var evidence = historicalResult(requests).path("evidence");
+                    if (!"formula_execution_failed".equals(evidence.path("code").asText()) || evidence.has("databaseError")
+                            || requests.toString().contains("expects exactly two arguments"))
+                        throw new AssertionError("The database explanation must stay in the correction turn");
+                }
+            } finally {
+                mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+                previewMode = "";
+                requests.clear();
+            }
         }
     }
 

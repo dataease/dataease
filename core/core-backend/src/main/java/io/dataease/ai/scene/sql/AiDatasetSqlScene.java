@@ -21,6 +21,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.Arrays;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -186,7 +187,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         }
         PreviewTurn run = null;
         if (preview != null) {
-            var diagnosis = previews == null ? new DatasetSqlPreviewEvidence.Diagnosis(null, 0) : previews.verify(preview, sql, scope(context));
+            var diagnosis = previews == null ? DatasetSqlPreviewEvidence.Diagnosis.UNVERIFIED : previews.verify(preview, sql, scope(context));
             run = new PreviewTurn(diagnosis, preview.revision(), preview.currentRevision());
         }
         return new Context(context.resourceId(), context.resourceName(), context.revision(),
@@ -198,8 +199,9 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     @Override public TurnFacts turnFacts(Context context) {
         var preview = preview(context);
         if (preview == null) return TurnFacts.EMPTY;
-        var summary = new java.util.LinkedHashMap<String, Object>();
-        summary.put("outcome", Objects.toString(preview.outcome(), "UNVERIFIED"));
+        var outcome = preview.outcome();
+        var summary = new LinkedHashMap<String, Object>();
+        summary.put("outcome", Objects.toString(outcome, "UNVERIFIED"));
         summary.put("resourceId", context.resourceId());
         summary.put("isCross", context.isCross());
         summary.put("revision", preview.revision());
@@ -208,8 +210,11 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             summary.put("currentResourceId", context.editorResource().id());
             summary.put("currentIsCross", context.editorResource().isCross());
         }
-        // The current instruction already includes the full SQL. Keep its source with the historical preview.
-        return new TurnFacts(Map.of("manualPreview", summary),
+        // The query diagnostic belongs only to the current request. History keeps the outcome and SQL basis.
+        var current = new LinkedHashMap<>(summary);
+        if (outcome != null && preview.diagnosis().databaseError() != null)
+            current.put("databaseError", preview.diagnosis().databaseError());
+        return new TurnFacts(Map.of("manualPreview", current),
                 Map.of("manualPreview", summary, "sqlBasis", EditorDialogue.excerpt(context.sqlBasis())));
     }
 

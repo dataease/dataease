@@ -525,9 +525,9 @@ public final class AssistantSqlQueryRegression {
             var turn = scene.beginTurn(editor, "Show ID in ORDERS");
             turn.execute("get_table_fields", Map.of("table", "ORDERS"), () -> {}, Long.MAX_VALUE);
             var args = Map.of("sql", "SELECT vendorDate(`ID`) FROM `ORDERS`");
-            plugin.templateFailure = new SQLSyntaxErrorException("private-template", "42601");
+            plugin.templateFailure = new SQLSyntaxErrorException("Unknown function [vendorDate]", "42601");
             String template = propose(turn, args.get("sql"));
-            require(template.contains(MANUAL) && !template.contains("private-template"), "blamed candidate for host SQL: " + template);
+            require(template.contains(MANUAL) && !template.contains("databaseError"), "blamed candidate for host SQL: " + template);
             plugin.templateFailure = new SQLException("private-access", "42501");
             requireDenied(turn, args.get("sql"));
             plugin.templateFailure = null;
@@ -543,6 +543,30 @@ public final class AssistantSqlQueryRegression {
             String rejected = turn.execute("propose_sql", args, () -> {}, Long.MAX_VALUE);
             require(rejected.contains("INVALID") && rejected.contains("SYNTAX") && !rejected.contains("private-driver-message"),
                     "plugin SQL error classification: " + rejected);
+            error.setNextException(new SQLSyntaxErrorException("Unknown function [vendorDate]\nprivate-driver-message", "42601"));
+            String diagnosis = propose(turn, args.get("sql"));
+            require(diagnosis.contains("Unknown function [vendorDate]") && !diagnosis.contains("private-driver-message"),
+                    "plugin next exception lost the query error: " + diagnosis);
+            // A plugin may preserve only the exception text returned by its SQL compiler.
+            String compiler = "SQL ERROR: Error while compiling statement: FAILED: SemanticException [Error 10011]: ";
+            plugin.failure = new DEException(40001, compiler + "Invalid function vendorDate");
+            require(propose(turn, args.get("sql")).contains("Invalid function vendorDate"), "missing plugin compiler error");
+            plugin.failure = new DEException(40001, compiler + "Permission denied");
+            require(propose(turn, args.get("sql")).contains(MANUAL), "plugin permission failure must not trigger correction");
+            for (var unsafe : List.of("invalid input 'private_data'", "invalid argument [unbound_value]",
+                    "Unknown column private_column", "unknown function [vendor]",
+                    "failed at SELECT ID FROM ORDERS", "password: private", "jdbc:postgresql://internal",
+                    "syntax error " + "x".repeat(400))) {
+                var failure = new SQLSyntaxErrorException(unsafe, "42601");
+                require(AiPreviewFailure.diagnose(failure, "plugin", args.get("sql")).databaseError() == null,
+                        "unexpected driver detail");
+            }
+            for (String state : List.of("42501", "28000", "08001", "HYT00")) {
+                var failure = new SQLSyntaxErrorException("Unknown function [vendorDate]", "42601");
+                failure.setNextException(new SQLException("private-driver-message", state));
+                require(AiPreviewFailure.diagnose(failure, "plugin", args.get("sql")).databaseError() == null,
+                        "access and transport errors must take precedence");
+            }
             plugin.failure = null;
             plugin.result = row;
             String result = turn.execute("propose_sql", args, () -> {}, Long.MAX_VALUE);
@@ -563,7 +587,8 @@ public final class AssistantSqlQueryRegression {
         server.createContext("/_sql", exchange -> {
             try (exchange) {
                 var body = JsonParser.parseString(new String(exchange.getRequestBody().readAllBytes(), UTF_8)).getAsJsonObject();
-                require(body.get("fetch_size").getAsInt() == 1 && hasLimit(body.get("query").getAsString(), 1), "ES limit");
+                int limit = body.get("fetch_size").getAsInt() == 1 ? 1 : 100;
+                require(hasLimit(body.get("query").getAsString(), limit), "ES limit");
                 requests.incrementAndGet();
                 var current = reply.getAndSet(null);
                 var response = current.json().getBytes(UTF_8);
@@ -584,6 +609,28 @@ public final class AssistantSqlQueryRegression {
             require("42601".equals(failure(data, SQL, Long.MAX_VALUE, SQLSyntaxErrorException.class).getSQLState()), "ES syntax error");
             reply.set(new Reply(400, "{\"error\":{\"type\":\"verification_exception\",\"reason\":\"MISSING\"}}"));
             require("42000".equals(failure(data, SQL, Long.MAX_VALUE, SQLSyntaxErrorException.class).getSQLState()), "ES validation error");
+            String concat = "SELECT CONCAT('2026', '-', '12') FROM ORDERS";
+            String detail = "line 1:8: error building [CONCAT]: expects exactly two arguments";
+            var invalid = new Reply(400, "{\"status\":400,\"error\":{\"type\":\"parsing_exception\",\"reason\":\"" + detail + "\"}}");
+            reply.set(invalid);
+            var error = failure(data, concat, Long.MAX_VALUE, SQLSyntaxErrorException.class);
+            require(detail.equals(AiPreviewFailure.diagnose(error, "es", concat).databaseError()), "ES CONCAT diagnostic");
+            reply.set(new Reply(400, "{\"error\":{\"type\":\"verification_exception\",\"reason\":\"Found 1 problem\\nline 1:8: Unknown function [BAD]\"}}"));
+            String bad = "SELECT BAD(ID) FROM ORDERS";
+            var unknown = failure(data, bad, Long.MAX_VALUE, SQLSyntaxErrorException.class);
+            require("line 1:8: Unknown function [BAD]".equals(AiPreviewFailure.diagnose(unknown, "es", bad).databaseError()),
+                    "ES verification must include the diagnostic rather than the problem count");
+            var manual = request(concat, false);
+            manual.setDraftRevision(1);
+            reply.set(invalid);
+            try {
+                data.previewSql(manual);
+                throw new AssertionError("invalid manual ES query passed");
+            } catch (DatasetDataManage.PreviewQueryFailure rejected) {
+                require(rejected.getMessage().contains(detail)
+                        && detail.equals(AiPreviewFailure.diagnose(rejected, "es", concat).databaseError()),
+                        "manual ES error must retain its public message and query cause");
+            }
             for (int status : List.of(401, 403)) {
                 reply.set(new Reply(status, ""));
                 var reason = AiPreviewFailure.classify(failure(data, SQL, Long.MAX_VALUE, SQLException.class), "es");
