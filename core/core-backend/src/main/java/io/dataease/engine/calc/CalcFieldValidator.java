@@ -1,64 +1,121 @@
 package io.dataease.engine.calc;
 
-import io.dataease.ai.scene.calc.CalcFieldExpression;
+import io.dataease.engine.utils.SqlExpressionGuard;
 import io.dataease.exception.DEException;
 import io.dataease.i18n.Translator;
-import org.apache.commons.lang3.StringUtils;
+import net.sf.jsqlparser.expression.Parenthesis;
+import net.sf.jsqlparser.expression.TimeKeyExpression;
+import net.sf.jsqlparser.expression.operators.conditional.AndExpression;
+import net.sf.jsqlparser.expression.operators.conditional.OrExpression;
+import net.sf.jsqlparser.expression.operators.relational.ComparisonOperator;
+import net.sf.jsqlparser.parser.CCJSqlParserConstants;
+import net.sf.jsqlparser.parser.CCJSqlParserUtil;
+import net.sf.jsqlparser.parser.ParseException;
+import net.sf.jsqlparser.parser.SimpleNode;
+import net.sf.jsqlparser.parser.TokenMgrException;
+import net.sf.jsqlparser.schema.Column;
+import net.sf.jsqlparser.schema.Table;
+import net.sf.jsqlparser.statement.select.Select;
 
+import java.util.Locale;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.regex.Pattern;
 
-/**
- * 计算字段公式校验器（所有入口共用）。
- * <p>
- * 结构层始终封禁：子查询、SQL 关键字、注释、分号、比较运算和布尔拼接等 SQL 结构。
- * 函数层采用黑名单模式：除 {@link #DANGEROUS_FUNCTIONS} 之外允许任意函数名，
- * 以兼容各数据源差异；同时只允许引用实际存在的字段/参数 id。
- */
+/** Bind DE references before embedding one expression. The query engine resolves functions and types. */
 public final class CalcFieldValidator {
+    // WITH also occurs in type names. Nested queries are rejected by the expression tree check.
+    private static final Set<String> QUERY_KEYWORDS = Set.of("SELECT", "VALUES", "TABLE");
+    private static final Pattern REFERENCE_ID = Pattern.compile("(?:params_)?-?[0-9]{1,20}");
+    // Quoted text must remain opaque to the later DE field and placeholder expansion.
+    private static final Pattern TOKEN = Pattern.compile(
+            "\\[([^\\[\\]]+)]|'(?:''|[^'\\[\\]()$\\\\\\p{Cc}])*+'|[A-Za-z_][A-Za-z_0-9]*"
+            + "|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?"
+            + "|\\s+|::|[(),+*/%<>=!|&^~-]");
+    private static final Pattern TRAILING_COMMA = Pattern.compile(",\\s*\\)");
 
-    /**
-     * 已知危险/敏感函数黑名单。解析器只允许无 schema 限定的单标识符函数名，
-     * 因此这里覆盖常见关系型数据库可通过单标识符触发的读文件、延时、锁等待、
-     * 命令执行与诊断写入类函数。新增数据源时需评估补充。
-     */
-    private static final Set<String> DANGEROUS_FUNCTIONS = Set.of(
-            // MySQL / MariaDB
-            "SLEEP", "BENCHMARK", "LOAD_FILE", "EXTRACTVALUE", "UPDATEXML",
-            "GET_LOCK", "RELEASE_LOCK", "IS_FREE_LOCK", "IS_USED_LOCK", "MASTER_POS_WAIT",
-            "WAIT_FOR_EXECUTED_GTID_SET", "WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS",
-            // PostgreSQL
-            "PG_SLEEP", "PG_READ_FILE", "PG_READ_BINARY_FILE", "PG_LS_DIR",
-            "PG_TERMINATE_BACKEND", "PG_CANCEL_BACKEND", "LO_IMPORT", "LO_EXPORT",
-            // SQL Server
-            "OPENROWSET", "OPENDATASOURCE", "OPENQUERY", "XP_CMDSHELL", "XP_REGREAD",
-            "XP_REGENUMVALUES", "XP_FILEEXIST", "XP_GETFILEDETAILS",
-            // H2 / 其他
-            "FILE_READ", "FILE_WRITE", "CSVREAD", "CSVWRITE", "SYSTEM"
-    );
+    private CalcFieldValidator() {}
 
-    private CalcFieldValidator() {
+    public static void validate(String expression, String adapter, Set<String> fieldIds, Set<String> paramIds) {
+        validate(expression, fieldIds, paramIds);
     }
 
     public static void validate(String expression, Set<String> fieldIds, Set<String> paramIds) {
-        validate(expression, null, fieldIds, paramIds);
-    }
-
-    public static void validate(String expression, String adapter, Set<String> fieldIds, Set<String> paramIds) {
-        if (StringUtils.isBlank(expression)) {
-            DEException.throwException(Translator.get("i18n_sql_invalid"));
-        }
         try {
-            CalcFieldExpression.bindLenient(expression, adapter, ref -> {
-                if (fieldIds != null && fieldIds.contains(ref)) {
-                    return ref;
-                }
-                if (paramIds != null && paramIds.contains(ref)) {
-                    return ref;
-                }
-                return null;
-            }, DANGEROUS_FUNCTIONS);
+            bind(expression, ref -> (fieldIds != null && fieldIds.contains(ref))
+                    || (paramIds != null && paramIds.contains(ref)) ? ref : null);
         } catch (IllegalArgumentException e) {
             DEException.throwException(Translator.get("i18n_sql_invalid"));
         }
+    }
+
+    public static String bind(String source, Function<String, String> references) {
+        if (source == null || source.isBlank() || source.length() > 2048) throw invalid();
+        var bound = new StringBuilder(source.length());
+        var shape = new StringBuilder(source.length());
+        var matcher = TOKEN.matcher(source);
+        int depth = 0;
+        int tokens = 0;
+        for (int offset = 0; offset < source.length(); offset = matcher.end()) {
+            if (!matcher.region(offset, source.length()).lookingAt()) throw invalid();
+            String token = matcher.group();
+            if (matcher.group(1) != null) {
+                // A numbered JDBC placeholder would merge a reference with a following number.
+                if (matcher.end() < source.length() && Character.isDigit(source.charAt(matcher.end()))) throw invalid();
+                String id = references.apply(matcher.group(1));
+                if (id == null || !REFERENCE_ID.matcher(id).matches()) throw invalid();
+                bound.append('[').append(id).append(']');
+                shape.append('?');
+            } else {
+                if (source.startsWith("--", offset) || source.startsWith("/*", offset)
+                        || source.startsWith("//", offset) || source.startsWith("*/", offset)) throw invalid();
+                if ("(".equals(token) || "CASE".equalsIgnoreCase(token)) depth++;
+                if (")".equals(token) || "END".equalsIgnoreCase(token)) depth--;
+                if (depth < 0 || depth > 16) throw invalid();
+                if (token.contains("DE_CALC_FIELD_PLACEHOLDER_") || token.contains("-DENS-")) throw invalid();
+                if (QUERY_KEYWORDS.contains(token.toUpperCase(Locale.ROOT))) throw invalid();
+                bound.append(token);
+                shape.append(token);
+            }
+            if (!token.isBlank() && ++tokens > 512) throw invalid();
+        }
+        if (depth != 0 || bound.length() > 2048) throw invalid();
+        checkStructure(shape.toString(), bound.indexOf("[") >= 0);
+        return bound.toString();
+    }
+
+    // Parse a copy only. Re-serializing the AST can change vendor spelling, literal text and casts.
+    private static void checkStructure(String shape, boolean hasReference) {
+        if (TRAILING_COMMA.matcher(shape).find()) throw invalid();
+        try {
+            if (SqlExpressionGuard.hasDangerousCall(shape)) throw invalid();
+            var parser = CCJSqlParserUtil.newParser(SqlExpressionGuard.forScopeParser(shape)).withAllowComplexParsing(true);
+            var expression = parser.Expression();
+            if (parser.getNextToken().kind != CCJSqlParserConstants.EOF) throw invalid();
+            boolean hasCall = checkNode((SimpleNode) parser.getASTRoot());
+            while (expression instanceof Parenthesis group) expression = group.getExpression();
+            // A runtime call such as RAND() can supply a value without a DE field reference.
+            if (!hasReference && !hasCall && (expression instanceof AndExpression || expression instanceof OrExpression
+                    || expression instanceof ComparisonOperator)) throw invalid();
+        } catch (ParseException | TokenMgrException | NumberFormatException e) {
+            throw invalid();
+        }
+    }
+
+    private static boolean checkNode(SimpleNode node) {
+        // Only bound references may read values. No raw column, nested query or other data source.
+        Object value = node.jjtGetValue();
+        if (value instanceof Column || value instanceof Table || value instanceof Select
+                || SqlExpressionGuard.unsafeNode(node)) throw invalid();
+        boolean hasCall = value instanceof net.sf.jsqlparser.expression.Function || value instanceof TimeKeyExpression;
+        for (int i = 0; i < node.jjtGetNumChildren(); i++) {
+            // Visit every sibling even after finding a call.
+            hasCall |= checkNode((SimpleNode) node.jjtGetChild(i));
+        }
+        return hasCall;
+    }
+
+    private static IllegalArgumentException invalid() {
+        return new IllegalArgumentException("invalid_formula");
     }
 }

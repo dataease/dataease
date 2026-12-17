@@ -41,7 +41,8 @@ export class SpreadsheetOuterParamsService extends Disposable {
       this.params = resolveSpreadsheetOuterParams(
         input.config,
         input.attachParams,
-        input.jumpParams
+        input.jumpParams,
+        input.useDefaults
       )
     })
     // 无查询资源或数据区域时仍须提示失败，不替换 ready，避免错误被当作无参数放行。

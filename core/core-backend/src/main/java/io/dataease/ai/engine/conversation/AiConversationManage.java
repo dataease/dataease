@@ -351,6 +351,14 @@ public class AiConversationManage implements AiToolConversationFeature {
             opening = fingerprint("variables", opening, io.dataease.utils.JsonUtil.toJSONString(request.systemVariableNames()));
         boolean oversizedDraft = false;
         String draftVersion = AiPromptFingerprint.of(new Prompt(Objects.toString(request.sql(), "")));
+        if (request.sqlVariableDetails() != null) {
+            if (!"dataset-sql".equals(request.scene())) throw AiErrors.error("invalid");
+            // An editor with no variables sends []. Keep the SQL-only draft used by task origins.
+            if (!request.sqlVariableDetails().matches("\\s*\\[\\s*]\\s*")) {
+                draftVersion = fingerprint(draftVersion, request.sqlVariableDetails());
+                opening = fingerprint(opening, draftVersion);
+            }
+        }
         if (request.calcField() != null) {
             if (!"dataset-calc-field".equals(request.scene())) throw AiErrors.error("invalid");
             String draft = (String) io.dataease.utils.JsonUtil.toJSONString(request.calcField());
@@ -373,7 +381,9 @@ public class AiConversationManage implements AiToolConversationFeature {
         if (Boolean.TRUE.equals(request.lookupOnly())) throw AiErrors.error("editor_disconnected");
         var scene = scene(request.scene());
         try {
-            if (request.sql() != null && request.sql().length() > 30000) throw AiErrors.error("request_input_limit");
+            if (request.sql() != null && request.sql().length() > 30000
+                    || request.sqlVariableDetails() != null && request.sqlVariableDetails().length() > 131072)
+                throw AiErrors.error("request_input_limit");
             if (oversizedDraft) throw AiErrors.error("input_limit");
             return createSession(request, single, owner, opening, draftVersion, scene);
         } catch (AiErrors.Failure failure) {
@@ -1558,7 +1568,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         var suggestions = new ArrayList<Map<String, Object>>();
         for (var card : cards) {
             String id = card.equals(primary) ? "#" + number : "#" + number + "." + (suggestions.size() + 1);
-            suggestions.add(Map.of("number", id, "validation", card.sql() != null ? "NOT_RUN" : card.calcField().validation(),
+            suggestions.add(Map.of("number", id, "validation", card.sql() != null ? Objects.toString(card.sqlValidation(), "NOT_RUN") : card.calcField().validation(),
                     "text", EditorDialogue.excerpt(card.sql() != null ? card.sql() : card.calcField().expression())));
         }
         if (!suggestions.isEmpty()) facts.put("suggestions", suggestions);

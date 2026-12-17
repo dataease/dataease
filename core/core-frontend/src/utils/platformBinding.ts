@@ -75,7 +75,7 @@ export const pendingBinding = (state: string | null): PendingBinding | null => {
     ) as PendingBinding | null
     if (
       value?.state === state &&
-      [1, 2, 3, 4, 5, 6, 7, 9].includes(value.origin) &&
+      [1, 2, 3, 4, 5, 6, 7, 9, 10].includes(value.origin) &&
       RETURN_PATHS.includes(value.returnPath) &&
       /^[A-Za-z0-9_-]{43}$/.test(value.nonce) &&
       value.expiresAt > Date.now()

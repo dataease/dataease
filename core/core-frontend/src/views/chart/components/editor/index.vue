@@ -3726,12 +3726,12 @@ const chartStyleScroll = (val: any) => {
                   @on-dataset-weight-change="onDatasetWeightChange"
                 />
                 <el-tooltip
+                  v-if="curDatasetWeight >= 7 && !isDataEaseBi"
                   :effect="toolTip"
                   :content="$t('deDataset.edit_dataset')"
                   placement="top"
                 >
                   <el-icon
-                    v-if="curDatasetWeight >= 7 && !isDataEaseBi"
                     class="field-search-icon-btn"
                     :class="{ dark: themes === 'dark' }"
                     style="margin-left: 8px"

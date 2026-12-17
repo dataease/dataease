@@ -76,38 +76,29 @@ public class AiDatasourceTools {
             turnCatalog.repeatedSearches.put(search, new RepeatedSearch(repeatedResult, more, turnCatalog.candidates.size()));
         }
 
-        /** A physical object only enters proposal scope after an authorized, current-turn field read. */
+        // Field reads supply suggestion evidence. Only table scope controls admission to a preview.
         public void recordChecked(TableFields physical, boolean full, List<String> requested) {
-            var previous = turnCatalog.checked.get(physical.table());
-            var known = new LinkedHashMap<String, Field>();
-            if (!full && previous != null) previous.fields().forEach(field -> known.put(field.name(), field));
-            var observed = physical.fields().stream().map(Field::name).collect(java.util.stream.Collectors.toSet());
-            requested.stream().filter(name -> !observed.contains(name)).forEach(known::remove);
-            boolean unique = physical.fields().stream().map(Field::name).distinct().count() == physical.fields().size();
-            physical.fields().forEach(field -> known.put(field.name(), field));
-            boolean complete = full || previous != null && previous.complete()
-                    && previous.fields().stream().map(Field::name).toList().equals(List.copyOf(known.keySet()));
-            var directory = turnCatalog.directory;
-            boolean ambiguous = !unique || !full && previous != null && previous.ambiguous()
-                    || directory != null && directory.ambiguous(physical.table(), false);
-            boolean foldedAmbiguous = ambiguous || directory != null && directory.ambiguous(physical.table(), true);
-            turnCatalog.checked.put(physical.table(), new CheckedTable(directory == null ? null : directory.namespace(),
-                    complete, ambiguous, foldedAmbiguous, turnCatalog.ambiguousFields.getOrDefault(physical.table(), Set.of()),
-                    List.copyOf(known.values())));
+            var fields = turnCatalog.checked.computeIfAbsent(physical.table(), ignored -> new LinkedHashSet<>());
+            if (full) fields.clear();
+            else fields.removeAll(requested);
+            physical.fields().forEach(field -> fields.add(field.name()));
         }
 
-        public CheckedTable checkedTable(String name) {
+        public Set<String> observedFields(String name) {
             return turnCatalog.checked.get(name);
         }
 
-        public List<String> executionNamespace(String table) {
-            var checked = checkedTable(table);
-            return isCross || checked == null || checked.namespace() == null || checked.namespace().isBlank()
-                    ? List.of() : List.of(checked.namespace());
+        public boolean systemNamespace() {
+            return turnCatalog.directory != null && turnCatalog.directory.systemNamespace();
         }
 
-        public String knownTable(String reference) {
-            return turnCatalog.directory == null ? null : turnCatalog.directory.resolveTable(reference);
+        public boolean ambiguousTable(String name, boolean ignoreCase) {
+            return turnCatalog.directory != null && turnCatalog.directory.ambiguous(name, ignoreCase);
+        }
+
+        public List<String> executionNamespace() {
+            var namespace = turnCatalog.directory == null ? null : turnCatalog.directory.namespace();
+            return isCross || namespace == null || namespace.isBlank() ? List.of() : List.of(namespace);
         }
     }
 
@@ -126,11 +117,8 @@ public class AiDatasourceTools {
         private final Set<String> candidates = new HashSet<>();
         private final Map<TableSearch, RepeatedSearch> repeatedSearches = new HashMap<>();
         private final Map<String, TableFields> fields = new HashMap<>();
-        private final Map<String, CheckedTable> checked = new HashMap<>();
-        private final Map<String, Set<String>> ambiguousFields = new HashMap<>();
+        private final Map<String, Set<String>> checked = new HashMap<>();
     }
-    public record CheckedTable(String namespace, boolean complete, boolean ambiguous, boolean foldedAmbiguous,
-                               Set<String> ambiguousFields, List<Field> fields) {}
     public record Datasource(String id, String name, String revision, String type) { }
     public record Table(String name, String comment) { }
     public record Field(String name, String type, String comment) { }
@@ -351,7 +339,7 @@ public class AiDatasourceTools {
             var fields = catalog.fields(table);
             current = projectPhysicalFields(table, fields);
             authorize(scope);
-            scope.turnCatalog.ambiguousFields.put(table, foldedColumnCollisions(fields));
+
             scope.turnCatalog.fields.put(table, current);
         }
         return current;
@@ -382,20 +370,11 @@ public class AiDatasourceTools {
         var fields = catalog.fields(table);
         authorize(scope);
         requirePhysicalNames(fields);
-        scope.turnCatalog.ambiguousFields.put(table, foldedColumnCollisions(fields));
+
         var selected = fields.stream().filter(field -> names.contains(field.getOriginName())).toList();
         return projectFields(table, selected, true);
     }
 
-    private Set<String> foldedColumnCollisions(List<TableField> fields) {
-        var names = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
-        var duplicates = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
-        for (var field : fields) {
-            String name = field.getOriginName();
-            if (name != null && !names.add(name)) duplicates.add(name);
-        }
-        return Collections.unmodifiableSet(duplicates);
-    }
 
     private static void requirePhysicalNames(List<TableField> fields) {
         if (fields == null || fields.stream().anyMatch(field -> field == null

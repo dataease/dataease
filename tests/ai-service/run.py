@@ -149,11 +149,17 @@ def main():
             'sdk/api/api-base/src/main/java/io/dataease/api/dataset/union/UnionDTO.java',
             'core/core-backend/src/main/java/io/dataease/dataset/server/DatasetDataServer.java',
             'core/core-backend/src/main/java/io/dataease/dataset/manage/DatasetDataManage.java',
+            'core/core-backend/src/main/java/io/dataease/commons/utils/SqlparserUtils.java',
+            'core/core-backend/src/main/java/io/dataease/commons/utils/DeSqlparserUtils.java',
+            'core/core-backend/src/main/java/io/dataease/dataset/utils/SqlUtils.java',
             'core/core-backend/src/main/java/io/dataease/engine/calc/CalcFieldValidator.java',
+            'core/core-backend/src/main/java/io/dataease/engine/utils/SqlExpressionGuard.java',
             'core/core-backend/src/main/java/io/dataease/engine/trans/EsNumericField.java',
             'core/core-backend/src/main/java/io/dataease/engine/trans/Field2SQLObj.java',
             'core/core-backend/src/main/java/io/dataease/engine/trans/Order2SQLObj.java',
             'core/core-backend/src/main/java/io/dataease/engine/trans/WhereTree2Str.java',
+            'core/core-backend/src/main/java/io/dataease/engine/trans/CustomWhere2Str.java',
+            'core/core-backend/src/main/java/io/dataease/engine/trans/ExtWhere2Str.java',
             'core/core-backend/src/main/java/io/dataease/engine/utils/Utils.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/vo/DatasourceConfiguration.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/vo/XpackPluginsDatasourceVO.java',
@@ -162,6 +168,8 @@ def main():
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/vo/DatasourceAiTopicCatalog.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/api/PluginManageApi.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/factory/ProviderFactory.java',
+            'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/provider/Provider.java',
+            'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/dto/DatasourceSchemaDTO.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/plugin/DataEaseDatasourcePlugin.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/plugin/DatasourcePluginInfoLoader.java',
             'sdk/common/src/main/java/io/dataease/result/ResultCode.java',
@@ -197,6 +205,7 @@ def main():
             'core/core-backend/src/main/java/io/dataease/datasource/server/DatasourceServer.java',
             'core/core-backend/src/main/java/io/dataease/datasource/security/JdbcUrlSecurityPolicy.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/PhysicalTableCatalog.java',
+            'core/core-backend/src/main/java/io/dataease/datasource/provider/SqlPreviewRequest.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/EngineProvider.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/DatasourceExecutionVersion.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/EsProvider.java',
@@ -330,6 +339,7 @@ def main():
         if args.recovery_tools:
             fixtures = work / 'dialect-fixtures'
             fixtures.mkdir()
+            commands.append([*java, '-cp', classpath, 'io.dataease.ai.AssistantSqlQueryRegression'])
             commands.append([*java, '-cp', classpath, 'io.dataease.datasource.manage.SemanticRefreshRegression'])
             commands.append([*java, '-cp', str(fixtures) + os.pathsep + classpath,
                              'io.dataease.ai.dialect.DialectReferenceRegression', str(fixtures)])

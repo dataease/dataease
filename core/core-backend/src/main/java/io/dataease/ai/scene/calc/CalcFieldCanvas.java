@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.ai.tool.sql.AiSqlStaticValidator;
 import io.dataease.datasource.provider.EngineProvider;
+import io.dataease.engine.utils.SqlExpressionGuard;
 import io.dataease.extensions.datasource.utils.SqlUtil;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import java.nio.charset.StandardCharsets;
@@ -14,6 +15,7 @@ import io.dataease.api.dataset.union.*;
 import io.dataease.extensions.datasource.dto.*;
 import java.util.*;
 import java.util.function.Predicate;
+import net.sf.jsqlparser.parser.TokenMgrException;
 import org.springframework.util.function.SingletonSupplier;
 
 /** Rebuild executable table/column/join nodes from authorized physical metadata. */
@@ -102,6 +104,7 @@ final class CalcFieldCanvas {
                 if (original != null && !Objects.equals(original.getDatasourceId(), table.getDatasourceId())) throw AiErrors.error("scope_changed");
                 if (original != null && info.equals(JSON.readTree(original.getInfo()))
                         && Objects.equals(table.getSqlVariableDetails(), original.getSqlVariableDetails())) {
+                    checkSavedCalls(query);
                     name = original.getTableName();
                     table.setTableName(name);
                     unchangedSql = stored;
@@ -186,6 +189,15 @@ final class CalcFieldCanvas {
         for (var child : node.getChildrenDs()) node(child, current, depth + 1, sqlOutputEvidence);
         // Proofs bind the editor's exact info string. Restore the saved representation after checking both sides.
         if (unchangedSql != null) table.setInfo(unchangedSql.getCurrentDs().getInfo());
+    }
+
+    // Unchanged saved SQL runs verbatim. Inspect call names without restricting it to the projection parser's dialects.
+    private void checkSavedCalls(String query) {
+        try {
+            if (SqlExpressionGuard.hasDangerousCall(query)) throw AiErrors.error("calc_sql_manual");
+        } catch (TokenMgrException unsupported) {
+            requiresManualValidation = true;
+        }
     }
 
     private AiSqlStaticValidator.ColumnProjection projection(String query, DatasetTableDTO table, AiDatasourceTools.Scope source) {

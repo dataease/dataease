@@ -1088,6 +1088,7 @@ public class DatasourceServer implements DatasourceApi {
     private static final Integer replace = 0;
     private static final Integer append = 1;
     private static final List<String> EXCEL_UPLOAD_SUFFIXES = List.of("xlsx", "xls", "csv");
+    private static final int APPEND_VALIDATE_MAX_ERRORS_PER_SHEET = 10;
 
     public ExcelFileData uploadFile(@RequestParam("file") MultipartFile file, @RequestParam("id") long datasourceId, @RequestParam("editType") Integer editType) throws DEException {
         String fileName = file == null ? null : file.getOriginalFilename();
@@ -1198,21 +1199,13 @@ public class DatasourceServer implements DatasourceApi {
         targetRequest.setDatasource(transDTO(ds));
         List<DatasetTableDTO> targetTables = ExcelUtils.getTables(targetRequest);
         List<ExcelSheetData> sourceSheets = fileData.getSheets();
-        boolean localExcel = DatasourceConfiguration.DatasourceType.Excel.name().equals(ds.getType());
         List<ExcelSheetAppendPreview> sheets = new ArrayList<>();
-        if (localExcel) {
-            // 本地 Excel 追加按目标表组织预览：顶层 tab 是已有数据表，
-            // 每个目标表默认按名称匹配来源 Sheet，名称不一致时按文件内顺序回退；
-            // 追加文件里的其余 Sheet 作为前端“来源 Sheet”下拉的可选项。
-            for (int i = 0; i < targetTables.size(); i++) {
-                DatasetTableDTO target = targetTables.get(i);
-                ExcelSheetData sourceSheet = findDefaultSourceSheet(sourceSheets, target, i);
-                sheets.add(buildTargetSheetAppendPreview(target, sourceSheet, targetRequest, request.getConfirmedMappings()));
-            }
-        } else {
-            for (ExcelSheetData sourceSheet : sourceSheets) {
-                sheets.add(buildSheetAppendPreview(sourceSheet, targetTables, targetRequest, fileData, request.getConfirmedMappings()));
-            }
+        // 本地与远程 Excel 追加统一按目标表组织预览：顶层 tab 是已有数据表，
+        // 每个目标表默认按名称匹配来源 Sheet，未匹配时来源留空并标记异常。
+        for (int i = 0; i < targetTables.size(); i++) {
+            DatasetTableDTO target = targetTables.get(i);
+            ExcelSheetData sourceSheet = findDefaultSourceSheet(sourceSheets, target, i);
+            sheets.add(buildTargetSheetAppendPreview(target, sourceSheet, targetRequest, request.getConfirmedMappings()));
         }
         ExcelAppendPreviewVO preview = new ExcelAppendPreviewVO();
         preview.setSheets(sheets);
@@ -1451,7 +1444,18 @@ public class DatasourceServer implements DatasourceApi {
         String fileName = StringUtils.substringAfterLast(fileKey.replace('\\', '/'), '/');
         ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName);
         try {
-            return datasourceSyncManage.appendUploadedExcel(ds, fileData, request, MANUAL.toString(), true);
+            ExcelAppendBatchResult batch = datasourceSyncManage.appendUploadedExcel(
+                ds, fileData, request, MANUAL.toString(), true);
+            if (batch != null && batch.getSheets() != null) {
+                for (ExcelSheetAppendResult sheet : batch.getSheets()) {
+                    if (sheet.getErrors() != null
+                        && sheet.getErrors().size() > APPEND_VALIDATE_MAX_ERRORS_PER_SHEET) {
+                        sheet.setErrors(new ArrayList<>(
+                            sheet.getErrors().subList(0, APPEND_VALIDATE_MAX_ERRORS_PER_SHEET)));
+                    }
+                }
+            }
+            return batch;
         } catch (IllegalStateException e) {
             throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT, e.getMessage());
         } catch (Exception e) {

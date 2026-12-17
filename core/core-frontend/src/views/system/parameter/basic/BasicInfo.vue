@@ -76,6 +76,10 @@ const embeddedExportModeOptions = [
 ]
 const tooltips = [
   {
+    key: 'setting_basic.allowSelfModifyPwd',
+    val: t('setting_basic.allowSelfModifyPwdTips')
+  },
+  {
     key: 'setting_basic.defaultOpen',
     val: t('setting_basic.default_open_tips')
   },

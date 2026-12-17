@@ -2,6 +2,13 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Lexer } from 'marked'
 import { uuid } from 'vue-uuid'
+import iconAiFilled from '@/assets/svg/icon_ai_filled.svg'
+import iconNewChatOutlined from '@/assets/svg/icon_new-chat_outlined.svg'
+import iconRightOutlined12 from '@/assets/svg/icon_right_outlined_12.svg'
+import iconDoneOutlinedSuggestion from '@/assets/svg/icon_done_outlined_suggestion.svg'
+import iconReferenceOutlined from '@/assets/svg/icon_reference_outlined.svg'
+import iconCopyOutlined from '@/assets/svg/icon_copy_outlined.svg'
+import { Icon } from '@/components/icon-custom'
 import AssistantConversationPanel from '@/components/assistant/AssistantConversationPanel.vue'
 import AssistantReference from '@/components/assistant/AssistantReference.vue'
 import AssistantProcess from './AssistantProcess.vue'
@@ -9,7 +16,12 @@ import AssistantSqlEvidence from './AssistantSqlEvidence.vue'
 import AssistantAnswer from '@/components/assistant/AssistantAnswer.vue'
 import AssistantFailure from './AssistantFailure.vue'
 import { conversationFailureReason, terminalFailure, type AnswerFailure } from './assistantFailure'
-import { applyProcessEvent, hasFormulaProposal, type AnswerProcess } from './assistantProcess'
+import {
+  applyProcessEvent,
+  hasFormulaProposal,
+  sqlValidationKey,
+  type AnswerProcess
+} from './assistantProcess'
 import useClipboard from 'vue-clipboard3'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { isRequestError } from '@/config/axios/error'
@@ -52,8 +64,10 @@ import {
 
 const props = defineProps<{
   host: HTMLElement
+  editorHost: HTMLElement
   editorReserve?: number
   isCross: boolean
+  sqlVariableDetails?: string
   systemVariableNames: string[]
   resourceId: string
   resourceLabel: string
@@ -76,7 +90,9 @@ const canApplyCalcField = (validation: AiCalcFieldSuggestion['validation']) =>
   validation === 'DETAIL_PASS' ||
   validation === 'NO_PREVIEW_ROWS' ||
   validation === 'AGGREGATE_PLACEHOLDER'
-const validationLabel = (validation: AiCalcFieldSuggestion['validation']) => {
+const validationLabel = ({ calcField, sqlValidation, sqlValidationReason }: AiAssistanceResult) => {
+  if (!calcField) return tr(sqlValidationKey(sqlValidation, sqlValidationReason) ?? 'suggested_sql')
+  const { validation } = calcField
   if (validation === 'MANUAL_VALIDATION_REQUIRED') return tr('calc_manual_validation_required')
   if (validation === 'NO_PREVIEW_ROWS') return tr('empty_preview')
   if (validation === 'AGGREGATE_PLACEHOLDER') return tr('aggregate_placeholder')
@@ -177,6 +193,11 @@ const capacityReached = ref(false)
 type SuggestionSource = number | `${number}.${number}`
 type BasisSource = SuggestionSource | 'draft' | 'preview' | 'none'
 const selectedBasis = ref<BasisSource | 'auto'>('auto')
+const panel = ref<{ focusInput: () => void }>()
+const selectReference = (source: SuggestionSource | 'draft' | 'auto') => {
+  selectedBasis.value = source
+  panel.value?.focusInput()
+}
 const copiedSuggestion = ref<{ reference: AiSuggestionReference; afterTurn: number }>()
 const busy = ref(false)
 const connecting = ref(false)
@@ -709,32 +730,8 @@ const referenceOrigin = computed(() => {
     questionId: prior.turn.questionId
   }
 })
-const suggestionOptions = computed(() =>
-  turns.value.flatMap(turn =>
-    turnSuggestions(turn).map(result => ({
-      value: suggestionSource(turn, result),
-      label: suggestionLabel(turn, result)
-    }))
-  )
-)
-const referenceOptions = computed(() => [
-  {
-    value: 'auto' as const,
-    label:
-      tr('automatic_basis') + ' · ' + (automaticBasis.value?.label ?? tr('unavailable_reference'))
-  },
-  { value: 'draft' as const, label: draftLabel() },
-  ...(props.preview && props.resourceId
-    ? [
-        {
-          value: 'preview' as const,
-          label: tr(props.preview.outcome === 'SUCCESS' ? 'successful_preview' : 'failed_preview')
-        }
-      ]
-    : []),
-  ...suggestionOptions.value,
-  { value: 'none' as const, label: noneLabel() }
-])
+const canReference = computed(() => available.value && !busy.value && !conversationPaused.value)
+const hasDraft = computed(() => !!chooseBasis('draft')?.sql.trim())
 watch(
   () => props.preview,
   () => {
@@ -1037,11 +1034,13 @@ const send = async (choice?: number) => {
   const draft = props.readDraft()
   const source = props.resourceId
   const isCross = props.isCross
+  const sqlVariableDetails = props.sqlVariableDetails
   const targetRevision = props.targetRevision
   const draftRevision = props.draftRevision
   const unchanged = () =>
     source === props.resourceId &&
     isCross === props.isCross &&
+    sqlVariableDetails === props.sqlVariableDetails &&
     targetRevision === props.targetRevision &&
     draftRevision === props.draftRevision &&
     draft === props.readDraft()
@@ -1142,6 +1141,15 @@ const send = async (choice?: number) => {
       failure.value = tr('stale_draft')
       return unsent()
     }
+    // Older previews can refer to a different target or parameter snapshot.
+    const useDraftParameters =
+      !calcField &&
+      source &&
+      (!basis.prior || onCurrentTarget(basis.prior.turn)) &&
+      (!basis.preview ||
+        (basis.preview.resourceId === source &&
+          basis.preview.isCross === isCross &&
+          basis.preview.revision === draftRevision))
     const opening = {
       scene: calcField ? ('dataset-calc-field' as const) : ('dataset-sql' as const),
       calcField:
@@ -1149,6 +1157,7 @@ const send = async (choice?: number) => {
       resourceId: basis.preview?.resourceId ?? source,
       isCross: basis.preview?.isCross ?? isCross,
       preview: basis.preview,
+      sqlVariableDetails: useDraftParameters ? sqlVariableDetails : undefined,
       systemVariableNames: calcField
         ? undefined
         : [...new Set(props.systemVariableNames)]
@@ -1604,22 +1613,43 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
 </script>
 
 <template>
-  <el-button
-    v-if="assistantVisible"
-    text
-    data-testid="dataset-sql-assistant-toggle"
-    :aria-expanded="expanded"
-    @click="expanded = !expanded"
+  <el-tooltip v-if="assistantVisible" :content="title()" placement="bottom" effect="dark">
+    <el-button
+      text
+      class="assistant-toggle"
+      data-testid="dataset-sql-assistant-toggle"
+      :aria-label="title()"
+      :aria-expanded="expanded"
+      @click="expanded = !expanded"
+    >
+      <el-icon>
+        <Icon name="icon_ai_filled"><iconAiFilled class="svg-icon" /></Icon>
+      </el-icon>
+    </el-button>
+  </el-tooltip>
+  <Teleport
+    v-if="expanded && canReference && selectedBasis !== 'draft' && hasDraft"
+    :to="editorHost"
   >
-    {{ title() }}
-  </el-button>
+    <div class="editor-actions">
+      <button type="button" class="reference-draft" @click="selectReference('draft')">
+        <el-icon>
+          <Icon name="icon_reference_outlined"><iconReferenceOutlined class="svg-icon" /></Icon>
+        </el-icon>
+        <span>{{ tr('reference_to_assistant') }}</span>
+      </button>
+    </div>
+  </Teleport>
   <Teleport :to="host">
     <AssistantConversationPanel
       v-if="assistantVisible && expanded"
+      ref="panel"
       class="dataset-sql-assistant"
       data-testid="dataset-sql-assistant-panel"
       input-test-id="dataset-sql-assistant-input"
       send-test-id="dataset-sql-assistant-send"
+      stop-test-id="dataset-sql-assistant-stop"
+      :stoppable="!openingInterrupted && (busy || turns.at(-1)?.status === 'UNREACHABLE')"
       v-model="input"
       :readonly="conversationPaused"
       :title="title()"
@@ -1640,9 +1670,21 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
       @resize="emit('resize', $event)"
       @send="send()"
       @send-blocked="showReconnect = reconnecting"
+      @stop="stop"
     >
       <template #header-actions>
-        <el-button text @click="newConversation">{{ tr('new_conversation') }}</el-button>
+        <el-tooltip :content="tr('new_conversation')" placement="top" effect="dark">
+          <el-button
+            text
+            class="new-chat-toggle"
+            :aria-label="tr('new_conversation')"
+            @click="newConversation"
+          >
+            <el-icon>
+              <Icon name="icon_new-chat_outlined"><iconNewChatOutlined class="svg-icon" /></Icon>
+            </el-icon>
+          </el-button>
+        </el-tooltip>
       </template>
       <template #previous="{ turn }">
         · {{ turn.issue ? tr(turn.issue.step) : tr('incomplete') }}</template
@@ -1687,7 +1729,12 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           class="answer-details"
         >
           <details v-if="turn.baseSql.trim()" class="generation-basis">
-            <summary :title="turn.basis">{{ tr('generated_from') }} · {{ turn.basis }}</summary>
+            <summary :title="turn.basis">
+              <span>{{ tr('generated_from') }} · {{ turn.basis }}</span>
+              <el-icon class="expand-icon">
+                <Icon name="icon_right_outlined_12"><iconRightOutlined12 class="svg-icon" /></Icon>
+              </el-icon>
+            </summary>
             <div class="basis-snapshot">
               <div class="basis-heading">
                 <strong>{{ tr(calcFieldDraft ? 'referenced_formula' : 'referenced_sql') }}</strong>
@@ -1747,28 +1794,36 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           />
           <div class="suggestion-code">
             <div class="suggestion-heading">
-              <strong class="suggestion-title">{{ suggestionLabel(turn, result) }}</strong>
-              <small>{{
-                result.calcField
-                  ? validationLabel(result.calcField.validation)
-                  : tr('suggested_sql')
-              }}</small>
-              <el-button
+              <strong class="suggestion-title" :title="suggestionLabel(turn, result)">{{
+                suggestionLabel(turn, result)
+              }}</strong>
+              <el-tooltip
                 v-if="!turn.archived"
-                text
-                :disabled="busy || applying"
-                @click="copySuggestion(turn, result)"
+                :content="tr(result.calcField ? 'copy_formula' : 'copy_sql')"
+                placement="top"
+                effect="dark"
               >
-                {{ tr(result.calcField ? 'copy_formula' : 'copy_sql') }}
-              </el-button>
+                <el-button
+                  text
+                  class="suggestion-copy"
+                  :aria-label="tr(result.calcField ? 'copy_formula' : 'copy_sql')"
+                  :disabled="busy || applying"
+                  @click="copySuggestion(turn, result)"
+                >
+                  <el-icon>
+                    <Icon name="icon_copy_outlined"><iconCopyOutlined class="svg-icon" /></Icon>
+                  </el-icon>
+                </el-button>
+              </el-tooltip>
             </div>
+            <small class="suggestion-meta">{{ validationLabel(result) }}</small>
             <pre
               :class="{ 'formula-preview': result.calcField }"
             ><code>{{ suggestionText(result) }}</code></pre>
           </div>
           <div v-if="!turn.archived" class="suggestion-actions">
             <el-button
-              type="primary"
+              secondary
               :data-testid="result.sql ? 'dataset-sql-assistant-apply' : undefined"
               :disabled="
                 busy ||
@@ -1777,15 +1832,31 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
                 (!!result.calcField && !canApplyCalcField(result.calcField.validation))
               "
               @click="apply(turn, result)"
-              >{{ tr(result.sql && !onCurrentTarget(turn) ? 'copy_to_draft' : 'apply') }}</el-button
             >
+              <template #icon>
+                <el-icon>
+                  <Icon name="icon_done_outlined_suggestion"
+                    ><iconDoneOutlinedSuggestion class="svg-icon"
+                  /></Icon>
+                </el-icon>
+              </template>
+              {{ tr(result.sql && !onCurrentTarget(turn) ? 'copy_to_draft' : 'apply') }}
+            </el-button>
             <el-button
-              text
+              secondary
               :disabled="!available || busy || applying"
               data-testid="dataset-sql-assistant-reference"
-              @click="!turn.archived && (selectedBasis = suggestionSource(turn, result))"
-              >{{ tr('refer_to_suggestion') }}</el-button
+              @click="!turn.archived && selectReference(suggestionSource(turn, result))"
             >
+              <template #icon>
+                <el-icon>
+                  <Icon name="icon_reference_outlined"
+                    ><iconReferenceOutlined class="svg-icon"
+                  /></Icon>
+                </el-icon>
+              </template>
+              {{ tr('refer_to_suggestion') }}
+            </el-button>
           </div>
         </div>
         <AssistantFailure
@@ -1829,7 +1900,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
         />
         <p v-if="failure" role="alert">{{ failure }}</p>
       </template>
-      <template #reference="{ locateQuestion }">
+      <template #status>
         <p v-if="!available && !boundaryIssue" role="status">{{ unavailableNotice }}</p>
         <p v-if="submissionUnknown" role="status">{{ tr('submission_unknown') }}</p>
         <p v-else-if="openingInterrupted || (disconnected && !turns.length)" role="alert">
@@ -1839,29 +1910,26 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
         </p>
         <p v-else-if="capacityReached" role="alert">{{ tr('session_capacity') }}</p>
         <p v-else-if="ended && (available || !conversationPaused)" role="status">{{ tr(ended) }}</p>
+      </template>
+      <template #reference="{ locateQuestion }">
         <AssistantReference
-          v-if="available && !busy && !conversationPaused"
-          :model-value="selectedBasis"
-          @update:model-value="selectedBasis = $event"
-          :options="referenceOptions"
+          v-if="canReference && selectedBasis !== 'auto'"
+          :key="selectedBasis"
           :text="currentBasis?.sql"
           :origin="referenceOrigin"
           @locate="locateQuestion"
-          :caption="currentBasis?.label ?? ''"
+          @cancel="selectReference('auto')"
+          :caption="currentBasis?.label ?? tr('unavailable_reference')"
           :show-label="tr(calcFieldDraft ? 'view_formula' : 'view_sql')"
           :hide-label="tr(calcFieldDraft ? 'hide_formula' : 'hide_sql')"
-          :hint="currentBasis?.preview ? tr('preview_reference_hint') : undefined"
         />
       </template>
       <template
-        v-if="!openingInterrupted && (busy || turns.at(-1)?.status === 'UNREACHABLE')"
+        v-if="!openingInterrupted && !busy && turns.at(-1)?.status === 'UNREACHABLE'"
         #actions
       >
-        <el-button v-if="!busy" data-testid="dataset-sql-assistant-resume" @click="resumeLast">{{
+        <el-button data-testid="dataset-sql-assistant-resume" @click="resumeLast">{{
           tr('resume_progress')
-        }}</el-button>
-        <el-button data-testid="dataset-sql-assistant-stop" @click="stop">{{
-          tr('stop')
         }}</el-button>
       </template>
     </AssistantConversationPanel>
@@ -1869,6 +1937,79 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
 </template>
 
 <style scoped lang="less">
+.editor-actions {
+  display: flex;
+  flex: 0 0 36px;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: 0 8px;
+}
+.reference-draft {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px 10px;
+  border: 1px solid var(--ed-border-color);
+  border-radius: 6px;
+  background: var(--ed-bg-color);
+  box-shadow: 0 2px 4px rgb(31 35 41 / 8%);
+  color: var(--ed-text-color-regular);
+  font-size: 14px;
+  line-height: 22px;
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    border-color: var(--ed-color-primary);
+    color: var(--ed-color-primary);
+  }
+  span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+.assistant-toggle {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  margin-right: 16px;
+  border-radius: 6px;
+  color: #1f2329;
+
+  .ed-icon {
+    font-size: 20px;
+  }
+
+  &:hover,
+  &[aria-expanded='true'] {
+    background: rgba(31, 35, 41, 0.1);
+  }
+
+  &:active {
+    background: rgba(31, 35, 41, 0.2);
+  }
+}
+.new-chat-toggle {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  color: #1f2329;
+
+  .ed-icon {
+    font-size: 18px;
+  }
+
+  &.is-text:not(.is-disabled):hover {
+    background: #1f23291a;
+  }
+
+  &.is-text:not(.is-disabled):active {
+    background: #1f232933;
+  }
+}
 .clarification-choices {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1907,37 +2048,70 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
 .answer-details {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
+  gap: 12px;
+  color: #8f959e;
+  font-weight: 400;
+  font-size: 14px;
+  line-height: 22px;
 
-  :deep(> details > summary) {
-    color: var(--ed-text-color-regular);
-    font-size: 13px;
+  :deep(> details > summary),
+  :deep(> .assistant-process > button) {
+    color: #8f959e;
+    font-weight: 400;
+    font-size: 14px;
     line-height: 22px;
   }
 }
 .generation-basis {
   min-width: 0;
   summary {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    list-style: none;
+    span {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    &::-webkit-details-marker {
+      display: none;
+    }
+  }
+  .expand-icon {
+    flex: none;
+    margin-left: 8px;
+    font-size: 12px;
+    transition: transform 0.2s;
+  }
+  &[open] > summary .expand-icon {
+    transform: rotate(90deg);
   }
 }
 .basis-snapshot {
+  padding: 12px 16px;
   margin: 4px 0;
-  border: 1px solid var(--ed-border-color);
-  border-radius: 6px;
-  overflow: hidden;
+  border-radius: 12px;
+  background: #f5f6f7;
+  color: #1f2329;
   pre {
-    max-height: min(160px, 24vh);
+    width: 100%;
+    max-height: 400px;
     box-sizing: border-box;
-    padding: 8px 10px;
-    overflow: auto;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    overflow-y: auto;
     white-space: pre;
     &:focus-visible {
       outline: 2px solid var(--ed-color-primary);
       outline-offset: -2px;
     }
+  }
+  code {
+    font-weight: 400;
+    font-size: 14px;
+    line-height: 22px;
   }
 }
 .basis-heading {
@@ -1946,13 +2120,12 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
   align-items: baseline;
   justify-content: space-between;
   gap: 2px 8px;
-  padding: 4px 10px;
-  background: var(--ed-fill-color-light);
-  border-bottom: 1px solid var(--ed-border-color);
-  font-size: 12px;
-  line-height: 18px;
+  margin-bottom: 8px;
+  font-weight: 500;
+  font-size: 14px;
+  line-height: 22px;
   strong {
-    font-weight: 600;
+    font-weight: 500;
   }
 }
 .suggestion,
@@ -1960,17 +2133,37 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
   min-width: 0;
 }
 .answer-target {
-  margin: 4px 0 0;
-  font-size: 12px;
+  margin: 0;
+  color: #646a73;
+  font-weight: 400;
+  font-size: 14px;
+  line-height: 22px;
 }
 .suggestion-code {
-  border: 1px solid var(--ed-border-color);
-  border-radius: 6px;
-  background: var(--ed-fill-color-light);
+  width: 100%;
+  height: 188px;
+  box-sizing: border-box;
+  padding: 16px;
+  border: 1px solid #dee0e3;
+  border-radius: 12px;
+  background: var(--ed-bg-color);
   overflow: hidden;
   pre {
-    padding: 10px 12px;
+    width: 100%;
+    height: 90px;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 12px 16px;
+    border-radius: 12px;
+    background: #f5f6f7;
+    overflow-y: auto;
     white-space: pre;
+  }
+  code {
+    color: #1f2329;
+    font-weight: 400;
+    font-size: 14px;
+    line-height: 22px;
   }
   .formula-preview {
     white-space: pre-wrap;
@@ -1978,26 +2171,50 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
   }
 }
 .suggestion-heading {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 2px 8px;
+  display: flex;
   align-items: center;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--ed-border-color);
-  background: var(--ed-bg-color);
+  justify-content: space-between;
+  gap: 8px;
   .suggestion-title {
-    grid-column: 1 / -1;
-    font-size: 13px;
-    line-height: 20px;
+    max-width: 80%;
+    overflow: hidden;
     color: var(--ed-text-color-primary);
+    font-weight: 500;
+    font-size: 16px;
+    line-height: 24px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
+}
+.suggestion-copy.is-text {
+  flex: none;
+  width: 21.33px;
+  height: 21.33px;
+  padding: 0;
+  border-radius: 6px;
+
+  .ed-icon {
+    font-size: 16px;
+  }
+
+  &:not(.is-disabled):hover {
+    background: rgba(31, 35, 41, 0.1);
+  }
+}
+.suggestion-meta {
+  display: block;
+  margin: 4px 0 16px;
+  font-weight: 400;
+  font-size: 14px;
+  line-height: 22px;
 }
 .suggestion-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
-  margin-top: 8px;
+  margin-top: 12px;
+
   .ed-button + .ed-button {
     margin-left: 0;
   }
@@ -2009,7 +2226,14 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
 .answer-metering {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  height: 22px;
   gap: 4px 12px;
-  font-size: 12px;
+  color: #646a73;
+  font-weight: 400;
+  font-style: normal;
+  font-size: 14px;
+  line-height: 22px;
+  letter-spacing: 0;
 }
 </style>

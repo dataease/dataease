@@ -419,6 +419,8 @@ function prepare_de_run_base() {
    mkdir -p ${DE_RUN_BASE}
    log_content "复制安装文件到运行目录"
    cp -r ./dataease/* ${DE_RUN_BASE}/
+   mkdir -p "$DE_RUN_BASE/licenses" || return 1
+   install -m 0644 "$CURRENT_DIR"/{LICENSE,COPYING,THIRD-PARTY-NOTICES} "$DE_RUN_BASE/licenses/" || return 1
 
    cd $DE_RUN_BASE
    write_private_config "$DE_RUN_BASE/.env" write_de_environment || return 1
@@ -701,6 +703,13 @@ function start_de_service() {
 }
 
 function main() {
+   local notice
+   for notice in LICENSE COPYING THIRD-PARTY-NOTICES; do
+      if [[ ! -s "$CURRENT_DIR/$notice" ]]; then
+         echo "安装包缺少 $notice，请使用完整安装包" >&2
+         exit 1
+      fi
+   done
    source "$CURRENT_DIR/dataease/bin/sync-auth.sh" || {
       echo "同步鉴权准备组件缺失，请使用完整安装包，安装或升级已停止" >&2
       exit 1

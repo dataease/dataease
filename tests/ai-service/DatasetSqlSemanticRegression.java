@@ -53,7 +53,7 @@ public final class DatasetSqlSemanticRegression {
         var unavailable = json.readTree(source.getTableFields().execute(scope, Map.of("table", "old_orders"), () -> {}, Long.MAX_VALUE));
         if (!unavailable.has("fields") || unavailable.has("fieldSemantics"))
             throw new AssertionError("Unavailable registrations must return physical structure only: " + unavailable);
-        var scene = new AiDatasetSqlScene(source, new AiQueryDialect(new io.dataease.datasource.manage.EngineManage(), null), new DatasetSqlSemanticTools(source, registry), DatasetSqlRelationRegression.registry(List.of()));
+        var scene = new AiDatasetSqlScene(source, new AiQueryDialect(new io.dataease.datasource.manage.EngineManage(), null), new DatasetSqlSemanticTools(source, registry), DatasetSqlRelationRegression.registry(List.of()), DatasetSqlPreviewRegression.assistantPreview());
         var context = scene.resolve("11", "");
         RegisteredTableHistoryRegression.verify(scene, context);
         if (scene.tools(context).stream().anyMatch(tool -> tool.name().equals("search_semantics")))

@@ -1709,12 +1709,16 @@ const getMenuList = (val: boolean, data?: any) => {
                 width="108"
               >
                 <template #default="scope">
-                  <el-tooltip effect="dark" :content="t('data_set.a_new_dataset')" placement="top">
+                  <el-tooltip
+                    v-if="nodeInfo.weight >= 2"
+                    effect="dark"
+                    :content="t('data_set.a_new_dataset')"
+                    placement="top"
+                  >
                     <el-button
                       @click.stop="createDataset(scope.row.tableName)"
                       text
                       v-permission="['dataset']"
-                      v-if="nodeInfo.weight >= 2"
                     >
                       <template #icon>
                         <Icon name="icon_dataset_outlined"
@@ -2092,15 +2096,6 @@ const getMenuList = (val: boolean, data?: any) => {
                   </BaseInfoItem>
                 </el-col>
               </el-row>
-              <div v-if="nodeInfo.type === 'ExcelRemote'" class="update-policy">
-                <span>{{ t('data_source.append_policy_text') }}</span>
-                <el-button link class="view-mapping" @click="editDatasource()">
-                  {{ t('data_source.view_field_mapping') }}
-                </el-button>
-                <span class="muted">{{
-                  t('data_source.rule_version', { version: remoteAppendRuleVersion })
-                }}</span>
-              </div>
             </template>
             <div class="update-actions">
               <el-button

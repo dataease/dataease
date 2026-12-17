@@ -88,12 +88,19 @@ public interface SyncDatasourceApi {
     @ConfigurationSecurity(encryptedRequest = true)
     Map<String, Object> getFields(@RequestBody DatasourceRequest getDsRequest) throws DEException;
 
+    /**
+     * 按类型和角色查询同步任务可用的数据源
+     *
+     * <p>网关鉴权子请求可能不携带原始查询参数，因此绑定时允许角色为空，避免在菜单鉴权前报错
+     *
+     * @param datasourceRole 业务请求必填，业务层校验源端或目标端角色，避免同类型数据源混用
+     */
     @GetMapping("/list/{type}")
     @DePermit(value = "m:read", busiFlag = "TASK")
     @ConfigurationSecurity(maskedResponse = {"configuration"})
     List<DatasourceDTO> listByType(
             @PathVariable("type") String type,
-            @RequestParam("datasourceRole") Integer datasourceRole) throws DEException;
+            @RequestParam(value = "datasourceRole", required = false) Integer datasourceRole) throws DEException;
 
     @GetMapping("/table/list/{dsId}")
     @DePermit(value = "m:read", busiFlag = "TASK")

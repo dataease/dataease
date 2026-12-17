@@ -2,8 +2,11 @@ package io.dataease.ai;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import io.dataease.ai.engine.conversation.AiConversationManage;
+import io.dataease.ai.engine.conversation.AiConversationScene;
 import io.dataease.ai.engine.runtime.AiAdmission;
 import io.dataease.ai.support.AiErrors;
+import io.dataease.api.ai.conversation.AiConversationDtos;
+import io.dataease.api.ai.task.AiTaskDtos;
 import io.dataease.exception.DEException;
 import io.dataease.exception.ErrorCategory;
 import io.dataease.exception.ErrorResponses;
@@ -384,12 +387,14 @@ final class DatasetSqlDeliveryRegression {
         try {
             String executions = path + "/executions";
             String oversized = "问".repeat(30001);
-            var draft = post("/ai/conversations").header(ErrorResponses.CONTRACT, "2").contentType(MediaType.APPLICATION_JSON)
-                    .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "editorId", "oversize", "resourceId", "11",
-                            "openKey", "oversize-draft", "sql", oversized)));
-            var draftError = mvc.perform(draft).andReturn().getResponse();
-            assertOversized(draftError);
-            assertRefused(mvc, draftError, "request_input_limit", "OPEN");
+            for (var input : Map.of("sql", oversized, "sqlVariableDetails", "x".repeat(131073)).entrySet()) {
+                var draft = post("/ai/conversations").header(ErrorResponses.CONTRACT, "2").contentType(MediaType.APPLICATION_JSON)
+                        .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "editorId", "oversize", "resourceId", "11",
+                                "openKey", "oversize-" + input.getKey(), input.getKey(), input.getValue())));
+                var draftError = mvc.perform(draft).andReturn().getResponse();
+                assertOversized(draftError);
+                assertRefused(mvc, draftError, "request_input_limit", "OPEN");
+            }
             var legacyTurn = post(path + "/turns").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(), "text", oversized)));
             assertOversized(mvc.perform(legacyTurn).andReturn().getResponse());
@@ -630,8 +635,34 @@ final class DatasetSqlDeliveryRegression {
         } finally { RequestContextHolder.setRequestAttributes(previousRequest); }
     }
 
+    private static void verifyTaskOrigin(AiConversationManage conversations) {
+        var previousRequest = RequestContextHolder.getRequestAttributes();
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest()));
+        try {
+            String parameters = """
+                    [{"variableName":"id","defaultValue":"42"}]
+                    """;
+            for (String variables : List.of("[]", "[ ]", parameters)) {
+                var session = conversations.open(new AiConversationDtos.Open("dataset-sql", "11", "origin", PROPOSED_SQL,
+                        null, null, false, List.of(), null, null, null, null, null, variables));
+                var origin = new AiTaskDtos.Origin(session.sessionId(), session.contextVersion());
+                var input = new AiTaskDtos.Submit("key", "dataset-sql.assist", "dataset-sql", "11", "origin", PROPOSED_SQL, "query", origin);
+                var context = new AiConversationScene.Context("11", session.resourceName(), session.resourceVersion(), "");
+                try {
+                    conversations.validateTaskOrigin(origin, input, context);
+                    if (variables.equals(parameters)) throw new AssertionError("A SQL-only task cannot bind a parameter snapshot");
+                } catch (AiErrors.Failure denied) {
+                    if (!variables.equals(parameters) || !"scope_changed".equals(denied.safeCode())) throw denied;
+                } finally {
+                    conversations.close(session.sessionId());
+                }
+            }
+        } finally { RequestContextHolder.setRequestAttributes(previousRequest); }
+    }
+
     static void verify(MockMvc mvc, AiConversationManage conversations, AtomicReference<String> mode,
                        List<JsonNode> requests) throws Exception {
+        verifyTaskOrigin(conversations);
         verifyArgumentValues(mvc, mode, requests);
         verifyValidationFailures(mvc, mode, requests);
         var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
@@ -890,7 +921,7 @@ final class DatasetSqlDeliveryRegression {
                     || !EXPANDED_SQL.equals(answer.at("/result/sql").asText())
                     || !EXPANDED_SQL.equals(answer.at("/suggestions/0/sql").asText())
                     || !answer.at("/result/text").asText().isEmpty() || !streamedText(answer).isEmpty())
-                throw new AssertionError("Reject unchecked columns and deliver only the corrected projection, without closing prose: " + answer);
+                throw new AssertionError("Reject columns refused by the engine and deliver only the corrected projection, without closing prose: " + answer);
         } finally {
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
             mode.set("general");

@@ -10,7 +10,7 @@ const permissionStore = usePermissionStoreWithOut()
 const userStore = useUserStoreWithOut()
 const interactiveStore = interactiveStoreWithOut()
 
-export const logoutHandler = (justClean?: boolean, save_platform_status = false) => {
+export const clearLoginSession = () => {
   // 清除 Vue Router 中动态添加的路由
   permissionStore.getAddRouters.forEach(route => {
     route.name && router.removeRoute(route.name)
@@ -22,6 +22,10 @@ export const logoutHandler = (justClean?: boolean, save_platform_status = false)
   interactiveStore.clear()
   interactiveStore.$reset()
   removeCache()
+}
+
+export const logoutHandler = (justClean?: boolean, save_platform_status = false) => {
+  clearLoginSession()
   let queryRedirectPath = '/workbranch/index'
   // 如果redirect参数中有值
   if (router.currentRoute.value.fullPath) {

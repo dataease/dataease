@@ -2,13 +2,12 @@
 import { ref, reactive, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
-import { previewAppend, validateAppend, confirmAppend, exportAppendErrors } from '@/api/datasource'
+import { previewAppend, validateAppend, confirmAppend } from '@/api/datasource'
 import { Icon } from '@/components/icon-custom'
 import icon_excel from '@/assets/svg/icon_excel.svg'
 import icon_delete_trash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
 import icon_warning_colorful_red from '@/assets/svg/icon_warning_colorful_red.svg'
 import icon_info_outlined from '@/assets/svg/icon_info_outlined.svg'
-import icon_download_outlined from '@/assets/svg/icon_download_outlined.svg'
 import field_text from '@/assets/svg/field_text.svg'
 import FieldMappingTable from './FieldMappingTable.vue'
 
@@ -27,7 +26,7 @@ const fileFingerprint = ref('')
 
 const sheets = ref<any[]>([])
 const currentSheet = ref('')
-const activeTab = ref<'preview' | 'mapping' | 'validation'>('preview')
+const activeTab = ref<'preview' | 'mapping'>('preview')
 
 // 每个目标表：targetField -> sourceColumn
 const mappingState = reactive<Record<string, Record<string, string>>>({})
@@ -122,6 +121,19 @@ const confirmValidating = ref(false)
 const forceAppend = ref(false)
 const selectedSheets = ref<string[]>([])
 const uploadedFileData = ref<any>(null)
+let validationRequestId = 0
+
+const invalidateValidationState = () => {
+  validationRequestId++
+  validateResult.value = null
+  initialValidateResult.value = null
+  validationFailed.value = false
+  confirmVisible.value = false
+  confirmSubmitting.value = false
+  confirmValidating.value = false
+  forceAppend.value = false
+  selectedSheets.value = []
+}
 
 const currentSheetData = computed(() => activeSourceSheet.value)
 
@@ -133,6 +145,7 @@ const currentMapping = computed(() => {
 const setSource = (name: string, val: string) => {
   const target = activeTargetPreview.value
   if (target) {
+    invalidateValidationState()
     mappingState[targetName(target)][name] = val || ''
   }
 }
@@ -152,6 +165,7 @@ const applyDefaultMappings = (target: any, sourceColumns: string[]) => {
 const onSourceSheetChange = (sheetName: string) => {
   const target = activeTargetPreview.value
   if (target) {
+    invalidateValidationState()
     sourceSheetByTarget[targetName(target)] = sheetName
     if (sheetName === SKIP_SHEET_VALUE) return
     if (target.status === 'MISSING_SHEET') target.status = 'MATCHED'
@@ -199,24 +213,18 @@ const previewTableStyle = computed(() => {
   return { width: `${width}px`, minWidth: `${width}px` }
 })
 
-const errorRows = computed(() => {
+const sheetErrorMessages = (sheet: any) => {
   const result = validateResult.value
   if (!result) return []
-  return (result.sheets || []).flatMap((s: any) =>
-    (s.errors || []).map((e: any) => ({
-      sheet: e.sheet || s.sheetName,
-      rowNumber: e.rowNumber,
-      field: e.field,
-      message: e.message
-    }))
+  const sourceName = sourceSheetNameOf(sheet)
+  const sheetResult = (result.sheets || []).find(
+    (s: any) => s.sheetName === sourceName || s.sheetName === targetName(sheet)
   )
-})
-
-const validationDetail = computed(() => {
-  const first = errorRows.value[0]
-  if (first?.message) return first.message
-  return t('data_source.append_validation_failed')
-})
+  if (!sheetResult) return []
+  if (sheetResult.status !== 'FAILED' && !(sheetResult.errorRows > 0)) return []
+  const messages = (sheetResult.errors || []).map((e: any) => e.message).filter(Boolean)
+  return messages.length ? messages : [t('data_source.append_validation_failed')]
+}
 
 const hasUnmatched = computed(() => {
   for (const sheet of sheets.value) {
@@ -445,9 +453,11 @@ const onSave = async () => {
     return
   }
   if (!checkMapping()) return
+  const requestId = ++validationRequestId
   saving.value = true
   try {
     const res: any = await validateAppend(buildPayload(false))
+    if (requestId !== validationRequestId) return
     if (res?.code !== 0) return
     validateResult.value = res.data
     initialValidateResult.value = res.data
@@ -457,7 +467,7 @@ const onSave = async () => {
     if (failed) {
       validationFailed.value = true
       confirmVisible.value = false
-      activeTab.value = 'validation'
+      ElMessage.error(t('data_source.append_validation_failed'))
     } else {
       validationFailed.value = false
       forceAppend.value = false
@@ -473,13 +483,17 @@ const onSave = async () => {
 
 const refreshValidation = async (force: boolean) => {
   if (!confirmVisible.value) return
+  const requestId = ++validationRequestId
   confirmValidating.value = true
   try {
     const res: any = await validateAppend(buildPayload(force))
+    if (requestId !== validationRequestId) return
     if (res?.code !== 0) return
     validateResult.value = res.data
   } finally {
-    confirmValidating.value = false
+    if (requestId === validationRequestId) {
+      confirmValidating.value = false
+    }
   }
 }
 
@@ -500,26 +514,6 @@ const sheetStatusText = (sheet: any) => {
     return sheet.errors?.[0]?.message || t('data_source.append_validation_failed')
   }
   return t('data_source.append_check_pass')
-}
-
-const downloadValidationErrors = async () => {
-  const batchId = validateResult.value?.batchId
-  if (!batchId) return
-  try {
-    const res: any = await exportAppendErrors(batchId)
-    const blob = res?.data instanceof Blob ? res.data : res
-    if (!blob) return
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `excel_append_errors_${batchId}.csv`
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    URL.revokeObjectURL(url)
-  } catch (e) {
-    // 下载失败时请求层已提示，这里不再重复处理
-  }
 }
 
 const onConfirm = async () => {
@@ -592,7 +586,27 @@ defineExpose({ open })
             :class="currentSheet === targetName(sheet) ? 'active' : ''"
             @click="currentSheet = targetName(sheet)"
           >
-            {{ targetName(sheet) }}
+            <span class="sheet-tab-content">
+              <span class="sheet-tab-name">{{ targetName(sheet) }}</span>
+              <el-tooltip
+                v-if="sheetErrorMessages(sheet).length"
+                placement="top"
+                popper-class="sheet-error-tooltip"
+              >
+                <template #content>
+                  <div class="sheet-error-tips">
+                    <div
+                      v-for="(message, index) in sheetErrorMessages(sheet)"
+                      :key="index"
+                      class="sheet-error-tip-item"
+                    >
+                      {{ message }}
+                    </div>
+                  </div>
+                </template>
+                <component :is="icon_warning_colorful_red" class="sheet-error-icon" />
+              </el-tooltip>
+            </span>
           </button>
           <span class="spacer" />
         </div>
@@ -604,15 +618,8 @@ defineExpose({ open })
             <button :class="activeTab === 'mapping' ? 'active' : ''" @click="activeTab = 'mapping'">
               {{ t('data_source.append_field_mapping') }}
               <span v-if="activeSheetMissingCount > 0" class="small-error">{{
-                t('data_source.append_unmatched_count', { count: activeSheetMissingCount })
+                activeSheetMissingCount
               }}</span>
-            </button>
-            <button
-              v-if="validationFailed"
-              :class="activeTab === 'validation' ? 'active' : ''"
-              @click="activeTab = 'validation'"
-            >
-              {{ t('data_source.append_validation_result') }}
             </button>
           </div>
           <span class="spacer" />
@@ -634,7 +641,11 @@ defineExpose({ open })
         <div v-else-if="isCurrentSheetMissing" class="append-notice error">
           <component :is="icon_warning_colorful_red" class="notice-icon" />
           <span>{{ t('data_source.append_source_sheet_missing') }}</span>
-          <el-button link class="handle-diff" @click="activeTab = 'mapping'">
+          <el-button
+            link
+            :class="['handle-diff', { 'is-invisible': activeTab !== 'preview' }]"
+            @click="activeTab = 'mapping'"
+          >
             {{ t('data_source.append_handle_diff') }}
           </el-button>
         </div>
@@ -646,7 +657,11 @@ defineExpose({ open })
           <span>{{
             activeSheetMissingCount > 0 ? diffNotice : t('data_source.append_duplicate_source')
           }}</span>
-          <el-button link class="handle-diff" @click="activeTab = 'mapping'">
+          <el-button
+            link
+            :class="['handle-diff', { 'is-invisible': activeTab !== 'preview' }]"
+            @click="activeTab = 'mapping'"
+          >
             {{ t('data_source.append_handle_diff') }}
           </el-button>
         </div>
@@ -659,9 +674,6 @@ defineExpose({ open })
               })
             }}
           </span>
-        </div>
-        <div v-else-if="activeTab === 'mapping'" class="append-hint muted">
-          {{ t('data_source.append_mapping_only') }}
         </div>
 
         <div v-if="activeTab === 'preview'" class="editor-preview">
@@ -689,15 +701,28 @@ defineExpose({ open })
           </div>
         </div>
         <div v-else-if="activeTab === 'mapping'" class="mapping-area">
+          <div
+            v-if="
+              !isCurrentSheetSkipped &&
+              !isCurrentSheetMissing &&
+              activeSheetMissingCount === 0 &&
+              !activeSheetHasDuplicateSource &&
+              currentSheetNewColumns.length === 0
+            "
+            class="append-hint muted"
+          >
+            {{ t('data_source.append_mapping_only') }}
+          </div>
           <div class="sheet-map">
             <span>{{
               t('data_source.append_target_table') + targetName(activeTargetPreview)
             }}</span>
-            <span class="muted">{{ t('data_source.append_source_sheet') }}</span>
+            <span>{{ t('data_source.append_source_sheet') }}</span>
             <el-select
               :model-value="currentSourceSheetName"
               size="small"
               :class="['sheet-select', { 'is-error': isCurrentSheetMissing }]"
+              :placeholder="t('data_source.append_select_sheet')"
               @change="onSourceSheetChange"
             >
               <el-option
@@ -716,38 +741,6 @@ defineExpose({ open })
             :field-types="activeTargetPreview?.targetFieldTypes || {}"
             @change="setSource"
           />
-        </div>
-        <div v-else class="data-errors">
-          <div class="append-notice error">
-            <component :is="icon_warning_colorful_red" class="notice-icon" />
-            <span>{{
-              t('data_source.append_validation_failed_detail', { detail: validationDetail })
-            }}</span>
-          </div>
-          <table class="data-table error-table">
-            <thead>
-              <tr>
-                <th>Sheet</th>
-                <th>行号</th>
-                <th>字段</th>
-                <th>失败原因</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(error, index) in errorRows" :key="index">
-                <td>{{ error.sheet }}</td>
-                <td>{{ error.rowNumber }}</td>
-                <td>{{ error.field }}</td>
-                <td>{{ error.message }}</td>
-              </tr>
-            </tbody>
-          </table>
-          <el-button link class="download-errors" @click="downloadValidationErrors">
-            <Icon name="icon_download_outlined" class="download-icon"
-              ><icon_download_outlined class="svg-icon"
-            /></Icon>
-            {{ t('data_source.append_download_errors') }}
-          </el-button>
         </div>
       </template>
       <el-empty v-else-if="!loading" :description="t('data_source.append_nothing')" />
@@ -865,6 +858,7 @@ defineExpose({ open })
   :deep(.ed-drawer__body) {
     padding: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
   }
   :deep(.ed-drawer__footer) {
     height: 64px;
@@ -975,6 +969,10 @@ defineExpose({ open })
 }
 
 .sheet-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   height: 36px;
   padding: 0 20px;
   border: 1px solid transparent;
@@ -984,6 +982,46 @@ defineExpose({ open })
   max-width: 200px;
   cursor: pointer;
   color: #646a73;
+}
+
+.sheet-tab-content {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.sheet-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sheet-error-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+:global(.sheet-error-tooltip) {
+  max-width: 480px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  line-height: 20px;
+}
+
+:global(.sheet-error-tooltip .sheet-error-tips) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+:global(.sheet-error-tooltip .sheet-error-tip-item) {
+  white-space: normal;
+  word-break: break-all;
 }
 
 .sheet-tabs button.active {
@@ -999,6 +1037,7 @@ defineExpose({ open })
 .preview-actions {
   display: flex;
   align-items: center;
+  height: 48px;
   min-height: 48px;
   gap: 16px;
   flex-shrink: 0;
@@ -1056,6 +1095,8 @@ defineExpose({ open })
 .field-count {
   font-size: 12px;
   color: #8f959e;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .append-notice {
@@ -1100,6 +1141,11 @@ defineExpose({ open })
   color: #3370ff;
 }
 
+.handle-diff.is-invisible {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .append-hint {
   font-size: 12px;
   line-height: 20px;
@@ -1109,12 +1155,13 @@ defineExpose({ open })
 
 .mapping-area {
   margin-top: 4px;
+  height: 360px;
+  overflow: auto;
 }
 
 .editor-preview {
   display: flex;
-  flex: 1;
-  min-height: 160px;
+  height: 360px;
   border: 1px solid #dee0e3;
   border-radius: 4px;
   overflow: hidden;
@@ -1209,49 +1256,6 @@ defineExpose({ open })
 .sheet-select.is-error :deep(.ed-select__wrapper),
 .sheet-select.is-error :deep(.ed-input__wrapper) {
   box-shadow: 0 0 0 1px #f54a45 inset;
-}
-
-.data-errors {
-  margin-top: 4px;
-}
-
-.data-errors .append-notice {
-  margin-bottom: 16px;
-}
-
-.error-table {
-  border-collapse: separate;
-  border-spacing: 0;
-  width: 100%;
-  font-size: 13px;
-  text-align: left;
-  white-space: nowrap;
-}
-
-.error-table th {
-  background: #f5f6f7;
-  color: #646a73;
-  font-weight: 400;
-  padding: 10px 12px;
-  border-bottom: 1px solid #dee0e3;
-}
-
-.error-table td {
-  padding: 9px 12px;
-  height: 40px;
-  border-bottom: 1px solid #dee0e3;
-}
-
-.download-errors {
-  margin-top: 16px;
-  padding: 0;
-  color: #3370ff;
-}
-
-.download-icon {
-  width: 16px;
-  height: 16px;
-  margin-right: 4px;
 }
 
 .append-drawer-footer {

@@ -712,6 +712,7 @@ const unlockHandler = row => {
                   placement="right"
                   :width="300"
                   :virtual-ref="scope.row.buttonRef"
+                  virtual-triggering
                   trigger="click"
                   :ref="
                     el => {

@@ -14,6 +14,7 @@ import dvDashboardSpine from "@/assets/svg/dv-dashboard-spine.svg";
 import dvFolder from "@/assets/svg/dv-folder.svg";
 import dvScreenSpine from "@/assets/svg/dv-screen-spine.svg";
 import icon_dataset from "@/assets/svg/icon_dataset.svg";
+import icon_spreadsheet from '@/assets/svg/icon_spreadsheet.svg'
 import icon_searchOutline_outlined from "@/assets/svg/icon_search-outline_outlined.svg";
 import impalaDs from "@/assets/svg/impala-ds.svg";
 import mariadbDs from "@/assets/svg/mariadb-ds.svg";
@@ -1314,6 +1315,11 @@ defineExpose({
                     <Icon name="icon_dataset"
                       ><icon_dataset class="svg-icon"
                     /></Icon>
+                  </el-icon>
+                  <el-icon
+                    v-else-if="activeAuth === 'resource' && selectedResourceType === 'spreadsheet'"
+                  >
+                    <Icon name="icon_spreadsheet"><icon_spreadsheet class="svg-icon" /></Icon>
                   </el-icon>
                   <el-icon
                     v-else-if="

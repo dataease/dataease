@@ -239,7 +239,7 @@ public class DeSqlparserUtils {
                     }
                 }
 
-                sql = replaceQuotedIdentifiers(sql, prefix, suffix);
+                sql = SqlparserUtils.replaceQuotedIdentifiers(sql, prefix, suffix);
             }
         } catch (Exception e) {
             LogUtil.error(e);
@@ -678,18 +678,6 @@ public class DeSqlparserUtils {
     }
 
     private record LiteralSegment(boolean variable, String content) {
-    }
-
-    private String replaceQuotedIdentifiers(String sql, String prefix, String suffix) {
-        Matcher matcher = Pattern.compile("(`.*?`)").matcher(sql);
-        StringBuilder builder = new StringBuilder();
-        while (matcher.find()) {
-            String group = matcher.group();
-            String info = group.substring(1, group.length() - 1);
-            matcher.appendReplacement(builder, Matcher.quoteReplacement(prefix + info + suffix));
-        }
-        matcher.appendTail(builder);
-        return builder.toString();
     }
 
     private PreparedSqlFragment buildPreparedSysSqlFragment(String sysVariableId, boolean inOperator) {

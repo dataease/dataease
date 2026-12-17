@@ -1,6 +1,10 @@
 package io.dataease.engine.calc;
 
+import io.dataease.engine.utils.Utils;
 import io.dataease.exception.DEException;
+import io.dataease.extensions.datasource.dto.CalParam;
+import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
+import io.dataease.extensions.datasource.model.SQLObj;
 import io.dataease.i18n.Translator;
 import org.junit.Before;
 import org.junit.Test;
@@ -8,15 +12,15 @@ import org.springframework.context.support.StaticMessageSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 
-/**
- * CVE/CWE-89 回归：计算字段公式只允许字段/参数引用、字面量、算术运算和函数白名单，
- * 任何子查询、SQL 关键字、注释、分号或未授权函数都不得进入 SQL。
- */
+/** 手写和助手公式都必须在展开前确认表达式边界、引用范围和危险调用。 */
 public class CalcFieldValidatorTest {
 
     private static final Set<String> FIELD_IDS = Set.of("1", "2");
@@ -46,7 +50,7 @@ public class CalcFieldValidatorTest {
     }
 
     @Test
-    public void allowsWhitelistedFunctionsAndLiterals() {
+    public void allowsFunctionsAndLiterals() {
         assertValid("SUM([1])");
         assertValid("ROUND([1], 2)");
         assertValid("ABS(-1)");
@@ -99,11 +103,63 @@ public class CalcFieldValidatorTest {
     }
 
     @Test
-    public void allowsNonWhitelistedSafeFunctions() {
-        // 黑名单模式：白名单之外的安全函数应放行，仅拦截危险函数。
-        assertValid("IFNULL([1], 0)");
-        assertValid("DATE_FORMAT('2024-01-01', '%Y-%m-%d')");
-        assertValid("NULLIF([1], 0)");
+    public void defersFunctionCompatibilityToTheEngine() {
+        assertValid("RAND() > 0.5");
+        assertValid("CAST([1] AS TIMESTAMP WITH TIME ZONE)");
+        assertValid("[1]::numeric(18, 4)");
+    }
+
+    @Test
+    public void preservesTheFormulaWhenBindingVisibleFieldsAndParameters() {
+        var ids = Map.of("支付状态", "1", "单价（文本，元）", "2", "折扣", "params_1");
+        String source = "IF([支付状态] LIKE '%取消%', 0,\n  round(CAST([单价（文本，元）] AS DECIMAL(18,4)) * [折扣],2))";
+        String bound = CalcFieldValidator.bind(source, ids::get);
+        assertEquals("IF([1] LIKE '%取消%', 0,\n  round(CAST([2] AS DECIMAL(18,4)) * [params_1],2))", bound);
+        assertValid(bound);
+        assertValid("CASE WHEN [1] IS NULL OR [1] IN ('A', 'B') THEN 0 WHEN [2] BETWEEN 1 AND 5 THEN [2] END");
+        assertValid("CASE WHEN [1] NOT LIKE 'A%' AND [2] IS NOT NULL THEN [2] ELSE 0 END");
+        String amount = "IF([支付状态] LIKE '%取消%', 0, GREATEST(0, ROUND(CAST([单价（文本，元）] AS DECIMAL(18,2)) * [折扣], 2)))";
+        assertValid(CalcFieldValidator.bind(amount, ids::get));
+    }
+
+    @Test
+    public void rejectsUnboundColumnsAndExtraQueryStructure() {
+        for (String formula : List.of("raw_column + [1]", "[1] + raw_column", "[1], [2]", "[1] AS renamed",
+                "[1] FROM orders", "CASE WHEN [1] IN (SELECT 1) THEN 1 END", "IF([1] LIKE 'A%', [999], 0)",
+                "COALESCE([1], nextval('seq'))", "CAST([1] AS SlEeP(1))", "[1] /* comment */", "[1]-- 2",
+                "-NEXT VALUE FOR test_sequence", "[1]2", "CASE WHEN [1] > 0 THEN ".repeat(17) + "0" + " END".repeat(17),
+                "schema.custom([1])", "quoted([1], \"hidden\")", "[1] + ?", "1; SELECT 1")) {
+            assertThrows(formula, IllegalArgumentException.class,
+                    () -> CalcFieldValidator.bind(formula, id -> FIELD_IDS.contains(id) ? id : null));
+        }
+    }
+
+    @Test
+    public void scopesParametersToEachStoredFormulaAndPreservesChartOverrides() {
+        var field = new DatasetTableFieldDTO();
+        field.setId(1L);
+        field.setExtField(2);
+        field.setOriginName("100-[params_1]");
+        var param = new CalParam();
+        param.setId("params_1");
+        param.setValue("1");
+        field.setParams(List.of(param));
+        var other = new DatasetTableFieldDTO();
+        other.setId(2L);
+        other.setExtField(2);
+        var fields = List.of(field, other);
+        var params = Map.of("params_1", "-2");
+        // A chart may override a declared value, but a sibling cannot use the parameter directly.
+        other.setOriginName("[1] * 2");
+        assertEquals("(100-(-2)) * 2", Utils.calcFieldRegex(other, new SQLObj(), fields, true, null, params, null));
+        other.setOriginName("[params_1] * 2");
+        assertThrows(DEException.class, () -> Utils.calcFieldRegex(other, new SQLObj(), fields, true, null, params, null));
+
+        var stored = new DatasetTableFieldDTO();
+        stored.setId(1L);
+        stored.setOriginName("raw_column");
+        assertThrows(DEException.class, () ->
+                Utils.calcFieldRegex(field, new SQLObj(), List.of(stored), true, null, params, null));
     }
 
     @Test

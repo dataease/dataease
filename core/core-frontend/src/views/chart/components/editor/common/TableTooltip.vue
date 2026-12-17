@@ -45,7 +45,12 @@ const sortFunc = (sortParams: SortFuncParam) => {
     return aValue > bValue ? -1 : 1
   })
 }
-const sort = (type?) => {
+const sort = (type?: 'asc' | 'desc') => {
+  const sortDetails = props.table.store.get('sortDetails')
+  if (typeof sortDetails === 'function') {
+    sortDetails(props.meta.field, type)
+    return
+  }
   props.table.updateSortMethodMap(props.meta.field, type, true)
   props.table.emit(S2Event.RANGE_SORT, [
     {

@@ -1,7 +1,7 @@
 <script lang="tsx" setup>
-import referencePlay from '@/assets/svg/reference-play.svg'
-import referenceSetting1 from '@/assets/svg/reference-setting.svg'
-import icon_preferences_outlined from '@/assets/svg/icon_preferences_outlined.svg'
+import icon_sql_preferences_outlined from '@/assets/svg/icon_sql_preferences_outlined.svg'
+import icon_sql_admin_outlined from '@/assets/svg/icon_sql_admin_outlined.svg'
+import icon_play_outlined from '@/assets/svg/icon_play_outlined.svg'
 import icon_close_outlined from '@/assets/svg/icon_close_outlined.svg'
 import icon_right_outlined from '@/assets/svg/icon_right_outlined.svg'
 import icon_left_outlined from '@/assets/svg/icon_left_outlined.svg'
@@ -80,7 +80,7 @@ const { t } = useI18n()
 const activeName = ref('')
 const myCm = ref()
 const codeCom = ref()
-const assistantWidth = ref(360)
+const assistantWidth = ref(420)
 const assistantHost = ref<HTMLDivElement>()
 const draftRevision = ref(0)
 const targetRevision = ref(0)
@@ -632,11 +632,15 @@ watch(
 onBeforeUnmount(invalidatePreview)
 
 const getSQLPreview = async () => {
+  const sql = readDraft()
+  if (!sql.trim()) {
+    ElMessage.error(t('data_set.cannot_be_empty_de'))
+    return
+  }
   if (!validateVariableNames()) return
   parseVariable()
   const generation = feedbackGeneration
   const sequence = ++previewSequence
-  const sql = readDraft()
   const snapshot = {
     sql,
     executedSql: setNameIdTrans('name', 'id', sql),
@@ -863,9 +867,11 @@ const mousedownDrag = () => {
       <DatasetEditorAssistant
         v-if="assistantHost && codeCom"
         :host="assistantHost"
+        :editor-host="codeCom.dom.parentElement"
         :editor-reserve="220 + (showLeft ? LeftWidth : 0)"
         @resize="assistantWidth = $event"
         :is-cross="isCross"
+        :sql-variable-details="JSON.stringify(state.variables)"
         :system-variable-names="systemVariableNames"
         :resource-id="String(sqlNode.datasourceId ?? '')"
         :read-draft="readDraft"
@@ -876,29 +882,31 @@ const mousedownDrag = () => {
         :resource-label="resourceLabel"
         @apply="replaceDraft"
       />
-      <el-button @click="getSQLPreview" text style="color: #1f2329">
+      <el-button @click="referenceSetting()" secondary>
         <template #icon>
           <el-icon>
-            <Icon name="reference-play"><referencePlay class="svg-icon" /></Icon>
-          </el-icon>
-        </template>
-        {{ t('data_set.run') }}
-      </el-button>
-      <el-button @click="referenceSetting()" style="color: #1f2329" text>
-        <template #icon>
-          <el-icon>
-            <Icon name="reference-setting"><referenceSetting1 class="svg-icon" /></Icon>
+            <Icon name="icon_sql_preferences_outlined"
+              ><icon_sql_preferences_outlined class="svg-icon"
+            /></Icon>
           </el-icon>
         </template>
         {{ t('data_set.parameter_settings') }}
       </el-button>
-      <el-button v-if="!desktop && showSystemParams" @click="sysParams" class="system-text_bg" text>
+      <el-button v-if="!desktop && showSystemParams" @click="sysParams" secondary>
         <template #icon>
           <el-icon>
-            <Icon><icon_preferences_outlined class="svg-icon" /></Icon>
+            <Icon name="icon_sql_admin_outlined"><icon_sql_admin_outlined class="svg-icon" /></Icon>
           </el-icon>
         </template>
         {{ t('auth.sysParams') }}
+      </el-button>
+      <el-button @click="getSQLPreview" secondary>
+        <template #icon>
+          <el-icon>
+            <Icon name="icon_play_outlined"><icon_play_outlined class="svg-icon" /></Icon>
+          </el-icon>
+        </template>
+        {{ t('data_set.run') }}
       </el-button>
       <el-button
         :disabled="!changeFlagCode || saving"
@@ -1857,29 +1865,12 @@ const mousedownDrag = () => {
       margin: 0 10px 0 16px;
     }
 
-    .is-text:not(.system-text_bg):hover {
-      background: rgba(31, 35, 41, 0.1);
+    .assistant-toggle + .ed-button {
+      margin-left: 0;
     }
 
-    .system-text_bg {
-      color: #1f2329;
-      &:hover {
-        background: #1f23291a;
-      }
-
-      &:active {
-        background: #1f232933;
-      }
-
-      &:focus {
-        background: var(--ed-color-primary-1a, #3370ff1a);
-        color: var(--ed-color-primary, #3370ff);
-      }
-
-      &:focus:hover {
-        color: var(--ed-color-primary, #3370ff);
-        background: var(--ed-color-primary-33, #3370ff33);
-      }
+    .is-text:not(.system-text_bg):hover {
+      background: rgba(31, 35, 41, 0.1);
     }
   }
 }

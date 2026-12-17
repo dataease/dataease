@@ -6,8 +6,12 @@ import io.dataease.ai.security.credential.AiSecrets;
 import io.dataease.api.dataset.dto.PreviewSqlDTO;
 import io.dataease.dataset.manage.DatasetDataManage;
 import io.dataease.dataset.server.DatasetDataServer;
+import io.dataease.datasource.provider.CalciteProvider;
 import io.dataease.exception.DEException;
 import io.dataease.exception.GlobalExceptionHandler;
+import io.dataease.extensions.datasource.dto.DatasourceRequest;
+import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
+import org.h2.tools.SimpleResultSet;
 import org.springframework.http.MediaType;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
@@ -24,6 +28,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 import static io.dataease.ai.ToolConversationRegression.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -31,13 +36,26 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 /** Formal preview and assistant MVC contracts with controlled JDBC outcomes and model replies. */
 final class DatasetSqlPreviewRegression {
     private static final String ORACLE_DRAFT = "SELECT ID FROM AI_PROBE";
+    private static final String CROSS_DRAFT = "SELECT OLD_ID FROM AI_PROBE";
     private static final String POSTGRES_DRAFT = "SELECT Typo AS \"ID\" FROM \"AI_PROBE\"";
     private static final String FIXED = "SELECT \"ID\" FROM \"AI_PROBE\"";
+    private static final String INVALID_FUNCTION = "SELECT UNKNOWN_FUNCTION(\"ID\") FROM \"AI_PROBE\"";
     private static final String REPAIR = "为什么报错，帮我改一下";
     private static final String CHECK = "I will check the SQL from the selected preview.";
     private static final String SECRET = "driver-secret-value";
     private static final String ROW = "preview-secret-row";
     private static final String PARAMETERS = "parameter-secret-value";
+
+    static DatasetDataManage assistantPreview() {
+        return new DatasetDataManage() {
+            @Override public String previewAssistantSql(PreviewSqlDTO request, long deadline) {
+                String sql = new String(Base64.getDecoder().decode(request.getSql()), StandardCharsets.UTF_8);
+                if (sql.contains("MISSING_COLUMN")) throw queryFailure("42S22", 1054);
+                if (INVALID_FUNCTION.equals(sql)) throw queryFailure("42883", 0);
+                return "PREVIEW_PASS";
+            }
+        };
+    }
 
     static MockMvc previewMvc(DatasetSqlPreviewEvidence evidence) {
         var controller = new DatasetDataServer();
@@ -46,6 +64,7 @@ final class DatasetSqlPreviewRegression {
                 String sql = new String(Base64.getDecoder().decode(request.getSql()), StandardCharsets.UTF_8);
                 return switch (sql) {
                     case ORACLE_DRAFT -> throw queryFailure("42000", 942);
+                    case CROSS_DRAFT -> crossRowFailure(this);
                     case POSTGRES_DRAFT -> throw queryFailure("42703", 0);
                     case "SELECT broken FROM AI_PROBE" -> throw queryFailure("XX000", 0);
                     case "SELECT invalid_parameters FROM AI_PROBE" ->
@@ -65,6 +84,27 @@ final class DatasetSqlPreviewRegression {
                 .causedBy(new SQLException(SECRET, state, code)));
     }
 
+    private static Map<String, Object> crossRowFailure(DatasetDataManage data) {
+        var source = new DatasourceSchemaDTO();
+        source.setType("oracle");
+        var request = new DatasourceRequest();
+        request.setDsList(Map.of(11L, source));
+        request.setIsCross(true);
+        request.setRetainSqlFailureCause(true);
+        try (var rows = new SimpleResultSet() {
+            @Override public boolean next() throws SQLException {
+                var failure = new SQLException(SECRET);
+                failure.setNextException(new SQLException("private-column", "42000", 904));
+                throw failure;
+            }
+        }) {
+            rows.addColumn("ID", java.sql.Types.INTEGER, 10, 0);
+            Function<DatasourceRequest, Object> read = query ->
+                    ReflectionTestUtils.invokeMethod(new CalciteProvider(), "getDataResult", rows, query);
+            return ReflectionTestUtils.invokeMethod(data, "previewQuery", request, read);
+        }
+    }
+
     static String respond(JsonNode request) throws Exception {
         var messages = request.path("messages");
         var last = messages.get(messages.size() - 1);
@@ -75,19 +115,21 @@ final class DatasetSqlPreviewRegression {
         if ("user".equals(role) && !last.path("content").asText().contains(REPAIR))
             return frame(Map.of("content", "The preview alone does not establish the cause."), "stop");
         if ("user".equals(role)) return frame(Map.of("content", CHECK, "tool_calls", List.of(
-                Map.of("id", "early", "type", "function", "index", 0,
-                        "function", Map.of("name", "propose_sql", "arguments", JSON.writeValueAsString(Map.of("sql", FIXED)))))), "tool_calls");
+                Map.of("id", "read", "type", "function", "index", 0,
+                        "function", Map.of("name", "get_table_fields", "arguments", "{\"table\":\"AI_PROBE\"}")))), "tool_calls");
         var feedback = JSON.readTree(last.path("content").asText());
-        if ("early".equals(turn) && "table_unchecked".equals(feedback.path("code").asText()))
-            return call("read", "get_table_fields", "{\"table\":\"AI_PROBE\"}");
         if ("read".equals(turn) && feedback.path("fields").findValuesAsText("name").contains("ID"))
+            return call("trial", "propose_sql", JSON.writeValueAsString(Map.of("sql", INVALID_FUNCTION)));
+        if ("trial".equals(turn) && "INVALID".equals(feedback.path("status").asText())
+                && "FUNCTION".equals(feedback.path("reason").asText()))
             return call("checked", "propose_sql", JSON.writeValueAsString(Map.of("sql", FIXED)));
         return frame(Map.of("content", "The available preview information does not confirm a repair."), "stop");
     }
 
     static Map<String, Object> run(MockMvc previewMvc, String sql, int revision, boolean success) throws Exception {
         String runId = UUID.randomUUID().toString();
-        var request = Map.of("datasourceId", "11", "isCross", false, "draftRevision", revision, "previewRunId", runId,
+        boolean cross = CROSS_DRAFT.equals(sql);
+        var request = Map.of("datasourceId", "11", "isCross", cross, "draftRevision", revision, "previewRunId", runId,
                 "sql", Base64.getEncoder().encodeToString(sql.getBytes(StandardCharsets.UTF_8)), "sqlVariableDetails", PARAMETERS);
         var response = previewMvc.perform(post("/datasetData/previewSql").contentType(MediaType.APPLICATION_JSON)
                         .header("X-DE-Error-Contract", "2").content(JSON.writeValueAsBytes(request)))
@@ -97,7 +139,7 @@ final class DatasetSqlPreviewRegression {
         if (proof.isBlank() || success && (response.getStatus() != 200 || !body.at("/data/data/0").asText().equals(ROW))
                 || !success && (response.getStatus() == 200 || !body.path("msg").asText().contains(SECRET)))
             throw new AssertionError("The formal preview must return its usual payload plus scoped evidence, HTTP=" + response.getStatus() + " hasProof=" + !proof.isBlank());
-        return new LinkedHashMap<>(Map.of("resourceId", "11", "isCross", false, "revision", revision, "currentRevision", revision,
+        return new LinkedHashMap<>(Map.of("resourceId", "11", "isCross", cross, "revision", revision, "currentRevision", revision,
                 "runId", runId, "evidence", proof));
     }
 
@@ -129,6 +171,10 @@ final class DatasetSqlPreviewRegression {
             if (!accepted.path("events").findValuesAsText("text").contains(CHECK))
                 throw new AssertionError("The explanation before the preview check should remain visible");
             run(previews, FIXED, 5, true);
+            var cross = run(previews, CROSS_DRAFT, 6, false);
+            var diagnostic = keys.verify(cross.get("evidence").toString(), "dataset-sql-preview");
+            if (!"UNKNOWN_COLUMN".equals(diagnostic.get("outcome")) || diagnostic.toString().contains("private-column"))
+                throw new AssertionError("The cross-source read must retain the physical driver's error category only");
 
             calculated.connector = "pg";
             var postgres = run(previews, POSTGRES_DRAFT, 8, false);
@@ -222,7 +268,8 @@ final class DatasetSqlPreviewRegression {
             if (!"user".equals(user.path("role").asText()) || !user.path("content").asText().contains(question))
                 throw new AssertionError("Keep the author's own report in the question");
             if (repaired) {
-                if (!result.path("events").findValuesAsText("outcome").containsAll(List.of("INVALID", "NOT_RUN"))
+                if (!result.path("events").findValuesAsText("outcome").containsAll(List.of("INVALID", "PREVIEW_PASS"))
+                        || !"PREVIEW_PASS".equals(result.at("/suggestions/0/sqlValidation").asText())
                         || !"ID".equals(result.at("/suggestions/0/evidence/0/fields/0/name").asText())
                         || !FIXED.equals(result.at("/suggestions/0/sql").asText()) || result.path("suggestions").size() != 1)
                     throw new AssertionError("Only the repair checked after the metadata read should be visible: " + result);
@@ -235,7 +282,7 @@ final class DatasetSqlPreviewRegression {
                 var audit = JSON.readTree(mvc.perform(get("/ai/audit/" + result.path("executionId").asText()))
                         .andReturn().getResponse().getContentAsByteArray());
                 var kinds = audit.path("entries").findValuesAsText("kind");
-                if (!kinds.containsAll(List.of("MODEL", "TOOL")))
+                if (audit.toString().contains(SECRET) || audit.toString().contains(PARAMETERS) || !kinds.containsAll(List.of("MODEL", "TOOL")))
                     throw new AssertionError("The repair's model calls and validation must be visible to an authorized audit reader");
             } else if (result.at("/result/text").asText().isBlank() || !result.path("suggestions").isEmpty()) {
                 throw new AssertionError("The pasted error belongs to the question and can be explained without a suggestion");
@@ -253,7 +300,8 @@ final class DatasetSqlPreviewRegression {
         try {
             var response = mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", preview.get("resourceId"),
-                            "isCross", preview.get("isCross"), "editorId", "preview-diagnostics", "sql", sql, "preview", preview))))
+                            "isCross", preview.get("isCross"), "editorId", "preview-diagnostics", "sql", sql, "preview", preview,
+                            "sqlVariableDetails", JSON.writeValueAsString(List.of(Map.of("variableName", "year", "defaultValue", PARAMETERS)))))))
                     .andReturn().getResponse();
             return JSON.readTree(response.getContentAsByteArray());
         } catch (jakarta.servlet.ServletException rejected) {

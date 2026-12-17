@@ -44,7 +44,14 @@ public final class AiConversationDtos {
                        @Size(max = 100) String previousSessionId, Boolean isCross,
                        @Size(max = 64) java.util.List<@NotBlank @Size(max = 256) String> systemVariableNames, @Valid SqlPreview preview, CalcFieldDraft calcField,
                        @Size(max = 100) String previousExecutionId, @Valid SuggestionReference suggestionReference,
-                       @JsonInclude(JsonInclude.Include.NON_NULL) Boolean lookupOnly) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) Boolean lookupOnly,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) String sqlVariableDetails) {
+        public Open(String scene, String resourceId, String editorId, String sql, String openKey, String previousSessionId, Boolean isCross,
+                    java.util.List<String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField, String previousExecutionId,
+                    SuggestionReference suggestionReference, Boolean lookupOnly) {
+            this(scene, resourceId, editorId, sql, openKey, previousSessionId, isCross, systemVariableNames, preview, calcField,
+                    previousExecutionId, suggestionReference, lookupOnly, null);
+        }
         public Open(String scene, String resourceId, String editorId, String sql, String openKey, String previousSessionId, Boolean isCross,
                     java.util.List<String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField, String previousExecutionId,
                     SuggestionReference suggestionReference) {
@@ -181,13 +188,20 @@ public final class AiConversationDtos {
     }
     public record Result(String type, String text, String sql, String resourceId, String resourceName,
                          String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence, CalcFieldSuggestion calcField,
-                         @JsonInclude(JsonInclude.Include.NON_NULL) String candidateId) {
+                         @JsonInclude(JsonInclude.Include.NON_NULL) String candidateId,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) String sqlValidation,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) String sqlValidationReason) {
+        public Result(String type, String text, String sql, String resourceId, String resourceName,
+                      String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence,
+                      CalcFieldSuggestion calcField, String candidateId) {
+            this(type, text, sql, resourceId, resourceName, resourceVersion, editorId, draftVersion, evidence, calcField, candidateId, null, null);
+        }
         public Result(String type, String text, String sql, String resourceId, String resourceName,
                       String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence, CalcFieldSuggestion calcField) {
             this(type, text, sql, resourceId, resourceName, resourceVersion, editorId, draftVersion, evidence, calcField, null);
         }
         public Result asCandidate(String id, String answer) {
-            return new Result(type, answer, sql, resourceId, resourceName, resourceVersion, editorId, draftVersion, evidence, calcField, id);
+            return new Result(type, answer, sql, resourceId, resourceName, resourceVersion, editorId, draftVersion, evidence, calcField, id, sqlValidation, sqlValidationReason);
         }
         public Result(String type, String text, String sql, String resourceId, String resourceName,
                       String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence) {

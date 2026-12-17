@@ -82,10 +82,9 @@ export default {
     previous_answer: 'Previous answer',
     send_shortcut: 'Enter to send, Shift+Enter for a new line',
     new_conversation: 'New conversation',
-    include_basis: 'Use this reference',
+    reference_to_assistant: 'Quote in assistant',
+    cancel_reference: 'Remove reference',
     locate_question: 'Go to the original question for {suggestion}',
-    automatic_basis: 'Automatic',
-    basis_source: 'Reference source for this message',
     current_sql: 'Current editor SQL',
     current_formula: 'Current editor formula',
     no_sql_reference: 'No SQL reference',
@@ -95,8 +94,6 @@ export default {
     hide_sql: 'Hide SQL',
     view_formula: 'View formula',
     hide_formula: 'Hide formula',
-    preview_reference_hint:
-      'Includes the SQL and execution status from the last manual preview. Result rows are excluded.',
     calc_title: 'Calculated field assistant',
     calc_no_creation_folder:
       'You cannot create a dataset in any folder. Ask an administrator for Manage permission on a dataset folder.',
@@ -127,6 +124,7 @@ export default {
       'The database denied the preview. Check the data source account’s read permissions.',
     preview_connection_failed:
       'The data source connection failed. Restore the connection and validate again.',
+    preview_timeout: 'The dataset preview timed out. Narrow the query and try again.',
     preview_unavailable: 'Dataset preview failed. The cause is unknown.',
     failed_preview: 'Last preview SQL · Failed',
     successful_preview: 'Last preview SQL · Succeeded',
@@ -171,6 +169,8 @@ export default {
     overwrite_edits: 'This will overwrite edits made after this suggestion was requested.',
     unavailable_reference: 'The referenced suggestion is unavailable.',
     editor_title: 'SQL assistant',
+    assistant_title: 'AI assistant',
+    empty_guide: 'Hi! AI assistant is here to help',
     replace_draft: 'Replace the entire SQL draft with this suggestion?',
     sql_evidence: 'Tables and fields used',
     sql_reference: 'Referenced in SQL',
@@ -179,6 +179,18 @@ export default {
     verified_structure: 'Checked against current structure',
     no_sql_evidence: 'No attributable table metadata for this query.',
     suggested_sql: 'Suggested SQL',
+    sql_preview_pass: 'Suggested SQL (one-row preview passed)',
+    sql_preview_empty: 'Suggested SQL (preview succeeded, no rows returned)',
+    sql_preview_parameters_required:
+      'The suggested SQL needs parameter values. Apply it to the draft, check parameters and system variables, then click Run.',
+    sql_preview_timeout:
+      'The SQL preview timed out. Apply the suggestion to the draft, narrow the query, then click Run.',
+    sql_preview_connection_failed:
+      'The preview could not connect to the data source. Once the connection is restored, apply the suggested SQL to the draft and click Run.',
+    sql_preview_failed:
+      'SQL preview failed. Apply the suggestion to the draft, check the SQL, then click Run.',
+    sql_manual_validation_required:
+      'To verify the suggested SQL, apply it to the draft and click Run.',
     unrun_sql: 'Suggested SQL (not run)',
     mutex_accepted:
       'Controlled background task {id} accepted. See background tasks for the result.',
@@ -324,6 +336,7 @@ export default {
     tool_result: 'Result',
 
     stop: 'Stop generating',
+    send_prompt: 'Please enter your question',
     hide: 'Hide assistant',
     expand: 'Expand assistant',
     title: 'AI conversation demo (development acceptance)',
@@ -1363,7 +1376,7 @@ export default {
     parameter_name: 'Parameter name',
     parameter_default_value_de: 'Parameter default value',
     confirm_the_deletion:
-      'Not checked, the associated calculated fields will be deleted, confirm the deletion? ',
+      'has been unchecked. Its associated calculated fields will be deleted. Confirm deletion?',
     confirm_to_delete: 'Are you sure you want to delete {a}?',
     delete_node_join_tip:
       'This node’s joins will be removed. Any downstream nodes will also be deleted.',
@@ -1487,12 +1500,12 @@ export default {
     append_data: 'Append data',
     append_add_skip: 'Added / Updated',
     append_field_mapping: 'Field mapping',
-    append_unmatched_count: '{count} unmatched field(s)',
     append_data_preview: 'Data preview',
     append_same_match: 'Same-name match',
     append_confirmed_mapping: 'Confirmed mapping',
     append_unmatched: 'Unmatched',
     append_select_source: 'Select a source column',
+    append_select_sheet: 'Select a sheet',
     append_target_field: 'Existing field',
     append_field_type: 'Field type',
     append_source_column: 'Source column',
@@ -1501,15 +1514,11 @@ export default {
     append_skip_by_key_name: 'Skip existing records by business unique key {key}',
     append_business_key: 'Business unique key',
     local_upload: 'Local upload',
-    append_missing_hint: 'Missing {missing} selected field(s), found {news} new column(s).',
+    append_missing_hint: '{missing} unmatched field(s)',
     append_handle_diff: 'Resolve differences',
     append_file_label: 'File',
     append_mapping_only:
       'Mapping applies to this append only; existing field names remain unchanged.',
-    append_mapping_saved_hint: 'Saved mappings are used for later manual and scheduled runs',
-    append_validated_hint: 'Validation passed. Saved rules are used for manual and scheduled runs',
-    append_validate_before_save_hint:
-      'Current rule v{version}. Validate the latest file before saving',
     append_no_change_tip: 'Append does not change existing fields or history',
     append_total_rows: 'Parsed rows',
     append_blank_rows: 'Blank rows',
@@ -1537,25 +1546,12 @@ export default {
     append_missing_target_sheet:
       '{sheet} does not match any target table. Confirm the source sheet.',
     append_nothing: 'Nothing to append',
-    append_rule_text:
-      'Align by name or saved mapping; new columns are ignored; missing selected fields fail this table for this run.',
-    append_process_title: 'Append processing',
-    append_policy_text:
-      'Append processing: new columns are ignored; missing selected fields fail this table.',
-    view_field_mapping: 'View field mapping',
     rule_version: 'Rule v{version}',
-    append_notify_title: 'Exception notification',
-    append_shared_rule_note:
-      'Manual and scheduled runs share the saved rules; structure changes will not rebuild tables or modify historical data.',
-    append_notify_text:
-      'Notify the data source owner; merge continuous failures; notify once after recovery',
-    append_target_table: 'Target table: ',
-    append_source_sheet: 'Source sheet',
+    append_target_table: 'Append to: ',
+    append_source_sheet: 'Uploaded Excel file',
     append_source_sheet_none: 'None',
-    append_source_sheet_missing: 'Missing source sheet',
+    append_source_sheet_missing: 'No matching sheet page found in the Excel file',
     append_sheet_skipped_hint: 'No data will be appended for this sheet.',
-    append_incremental_confirm:
-      'I confirm the file is an incremental batch and understand the risk of full-file append duplication',
     append_field_count: '{count} existing fields',
     append_row_count: '{rows} rows this time',
     append_remove_file: 'Remove file',
@@ -1563,8 +1559,6 @@ export default {
     append_validation_failed: 'Full file validation failed. No data has been written.',
     append_validation_failed_detail:
       'Full file validation failed: {detail}. No data has been written.',
-    append_validate_full_success: 'Latest file structure and full data validation passed',
-    append_rule_saved: 'Rule v{version} generated after saving',
     append_download_errors: 'Download error details',
     append_no_data: 'No data to append',
     append_sheet_missing:
@@ -2108,6 +2102,8 @@ export default {
     reset_success: 'Reset successful',
     modify_cur_pwd: 'You need to log in again after modifying the current user password',
     password_changed_relogin: 'Password changed, please login again',
+    sso_disabled_relogin:
+      '{0} authentication has been disabled. Please sign in using another method.',
     login_invalid_relogin: 'Your session is no longer valid. Please log in again',
     unlock_user: 'Unlock',
     confirm_unlock: 'Are you sure to unlock this user?',
@@ -5905,6 +5901,8 @@ export default {
     dip: 'Disable initial password',
     pvp: 'Password validity period',
     allowSelfModifyPwd: 'Allow users to change expired passwords',
+    allowSelfModifyPwdTips:
+      'When enabled, only accounts with MFA already configured can change their expired passwords.',
     defaultLogin: 'Default login method',
     shareDisable: 'Disable sharing',
     ignoreSslVerify: 'Ignore HTTPS SSL certificate verification',
@@ -7491,13 +7489,14 @@ export default {
       'Each target and binding mode can only be bound to one external parameter',
     outer_params_ambiguous_targets:
       'The workbook contains duplicate query condition or data region IDs. External parameters cannot be configured.',
-    outer_params_invalid_name: 'Parameter names must be nonempty and unique',
+    outer_params_empty_name: 'Parameter name cannot be empty',
+    outer_params_duplicate_name: 'This parameter name is already in use. Choose another name.',
+    outer_params_name_too_long: 'Parameter names cannot exceed 255 characters',
     outer_params_invalid_default: 'The default value must be a JSON array',
     outer_params_default_tips:
       'Use a JSON array, for example ["name1"] for one value or ["name1","name2"] for multiple values',
     outer_params_load_error: 'Failed to load external parameter settings',
     outer_params_save_error: 'Failed to save external parameters',
-    outer_params_fix_errors: 'Correct the parameter settings before saving',
     new_folder: 'New Folder',
     root_folder: 'Root folder',
     new_sheet: 'New Spreadsheet',
@@ -7546,7 +7545,8 @@ export default {
       showHidden: 'Show hidden sheets',
       hidden: 'Hidden',
       preview: 'Data preview',
-      previewHint: 'First {rows} rows and {columns} columns · Formulas show values cached by Excel',
+      previewHint:
+        'The preview shows the first {rows} rows and {columns} columns without full formatting and styles · Formulas show values cached by Excel',
       emptyPreview: 'No data to preview',
       importContent: 'Import content',
       keepFormat: 'Data and basic formatting',
@@ -7565,7 +7565,7 @@ export default {
       size: 'Dimensions',
       formulaSummary:
         'Formulas kept: {kept}. Imported as cached values: {cached}. Cannot import: {blocked}.',
-      details: 'View formula details',
+      details: 'Cell formula handling',
       noCache: 'No cached value',
       useCache: 'Use cached value',
       keptForEditing: 'Keep as an editable formula',

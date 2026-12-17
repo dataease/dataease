@@ -63,7 +63,7 @@
 
 ## propose_sql
 
-作者要求查询业务记录、生成或改写 SQL 时，用此工具提交完整的只读查询。引用物理表时先核对所用表和字段。无表查询可直接提交。作者可在编辑器里应用、运行或保存建议。
+作者要求查询业务记录、生成或改写 SQL 时，用此工具提交完整的只读查询。使用当前任务允许的物理表，按需读取字段说明，已知列名无需预读。无表查询可直接提交。服务端尽可能按编辑器运行逻辑只读预览一行，反馈校验状态和必要的纠正提示，不返回数据行。作者可在编辑器里应用、运行或保存建议。
 
 ## propose_sql.sql
 
@@ -75,15 +75,27 @@
 
 ## propose_sql.parse
 
-当前执行模式无法完整解析这条查询。请简化写法并重新核对引用。
+服务端无法从查询中确认只读性或物理表范围。请简化写法并重新核对引用。
 
 ## propose_sql.native_syntax
 
-建议使用了与当前执行方言不兼容的函数或语法。请查阅当前方言的对应写法。
+预览失败。按 reason 核对语法（SYNTAX）、函数和参数（FUNCTION）、类型（TYPE）、分组聚合（GROUPING）或数据转换及取值范围（DATA）。VALIDATION 表示执行引擎拒绝了查询，具体原因未确定。请结合当前方言与已核对的字段纠正。
+
+## sqlserver.ordering
+
+作者要求排序、取前 N 行或分页时，同时交付 SQL 建议和排序范围说明。DataEase 将查询作为派生表执行，SQL Server 会拒绝其中单独的 ORDER BY。
+
+1. 首次提交前调用 read_dialect_guide。保留全部匹配行并排序时读 query，取前 N 行或分页时读 pagination。
+2. 收到专题正文后，按当前版本核对写法。调用 propose_sql 时设置 followUp=true，以便在建议卡后说明排序范围。
+3. 建议可应用后，先用两句话向作者说明排序范围。第一句说明“建议 SQL 是内层查询，编辑器预览顺序由最外层查询决定，图表展示顺序由图表排序决定”。第二句说明本次查询保留全部匹配行，或按内层排序选取了哪些行。
+
+## propose_sql.sqlserver_order_by
+
+SQL Server 拒绝了派生表中的 ORDER BY。用 read_dialect_guide 读取 query 专题，按当前版本修正排序，保留作者要求的结果范围，再用 propose_sql 提交。
 
 ## propose_sql.unsupported_shape
 
-当前执行模式无法静态核对这种查询结构、函数或语法。可以说明受限部分，或改用能核对的写法。
+当前执行模式无法确认这种结构的只读性或物理表范围。可以说明受限部分，或改用能核对的写法。
 
 ## propose_sql.identifier
 
@@ -91,23 +103,20 @@
 
 ## propose_sql.namespace
 
-表的限定名与当前节点不符。请在 FROM 或 JOIN 中使用 expectedTableReference 给出的完整表引用，保留其中的定界符。
+表的限定名与当前节点不符，或省略后无法确认目标库或 schema。若 reason 为 CONNECTION（数据源连接失败）或 TIMEOUT（核对超时），请说明核对未完成，不要推断表名有误或越权。重新提交时，在 FROM 或 JOIN 中使用 expectedTableReference 给出的完整表引用，保留其中的定界符。
 
 ## propose_sql.table_unchecked
 
-建议引用了本轮尚未核对的物理表。请在当前节点的数据源内按需核对相关表。
+请在当前数据源内确认目标表及其权限，必要时搜索候选表或刷新元数据。
 
 ## propose_sql.column_unchecked
 
-建议中有列无法映射到本轮核对的物理字段或已定义的查询别名。请核对原名、大小写和作用域。
+查询引擎未找到引用的列。请按需读取字段，检查原名、大小写、别名和作用域。
 
 ## propose_sql.ambiguous
 
 当前元数据或查询作用域无法唯一识别引用。请确认对象或明确引用限定。
 
-## propose_sql.wildcard_scope
-
-通配符的完整字段范围尚未核对。请核对完整表结构或改为显式投影。
 
 ## propose_sql.table_outside_task
 

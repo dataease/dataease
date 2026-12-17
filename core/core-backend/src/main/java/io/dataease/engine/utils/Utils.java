@@ -65,7 +65,6 @@ public class Utils {
                 Map.Entry<Long, DatasourceSchemaDTO> next = dsMap.entrySet().iterator().next();
                 datasourceType = getDs(pluginManage, next.getValue().getType());
             }
-            validateCalcFieldExpression(chartField.getOriginName(), originFields, paramMap);
             return buildCalcField(chartField, tableObj, originFields, i, isCross, datasourceType, paramMap, true, chartField.getOriginName());
         } catch (DEException e) {
             throw e;
@@ -83,7 +82,6 @@ public class Utils {
                 Map.Entry<Long, String> next = dsTypeMap.entrySet().iterator().next();
                 datasourceType = getDs(pluginManage, next.getValue());
             }
-            validateCalcFieldExpression(chartField.getOriginName(), originFields, null);
             return buildCalcField(chartField, tableObj, originFields, i, isCross, datasourceType, null, true, chartField.getOriginName());
         } catch (DEException e) {
             throw e;
@@ -100,7 +98,8 @@ public class Utils {
                 DEException.throwException(Translator.get("i18n_field_circular_error"));
             }
             String originField = getCalcField(chartField, originFields, isFirst, fieldExpression);
-            originField = originField.replaceAll("[\\t\\n\\r]]", "");
+            // Validate the actual stored formula, before substituting any SQL identifiers.
+            if (isFirst) validateCalcFieldExpression(chartField.getId(), originField, originFields, paramMap);
             // 正则提取[xxx]
             String regex = "\\[(.*?)]";
             Pattern pattern = Pattern.compile(regex);
@@ -117,27 +116,28 @@ public class Utils {
             if (ObjectUtils.isNotEmpty(paramMap)) {
                 for (Map.Entry<String, String> ele : paramMap.entrySet()) {
                     validateCalcParamValue(ele.getValue());
-                    originField = originField.replaceAll(Pattern.quote("[" + ele.getKey() + "]"),
-                            Matcher.quoteReplacement(StringUtils.defaultString(ele.getValue())));
+                    String value = ele.getValue();
+                    // A negative value adjacent to subtraction must not form a SQL comment.
+                    originField = originField.replace("[" + ele.getKey() + "]", value.startsWith("-") ? "(" + value + ")" : value);
                 }
             }
             // 替换字段引用
             for (DatasetTableFieldDTO ele : originFields) {
-                if (StringUtils.containsIgnoreCase(originField, ele.getId() + "")) {
+                if (originField.contains("[" + ele.getId() + "]")) {
                     // 计算字段允许二次引用，这里递归查询完整引用链
                     if (Objects.equals(ele.getExtField(), ExtFieldConstant.EXT_NORMAL)) {
                         if (isCross) {
-                            originField = originField.replaceAll("\\[" + ele.getId() + "]", String.format(SQLConstants.FIELD_NAME, tableObj.getTableAlias(), ele.getDataeaseName()));
+                            originField = originField.replace("[" + ele.getId() + "]", String.format(SQLConstants.FIELD_NAME, tableObj.getTableAlias(), ele.getDataeaseName()));
                         } else if ("es".equalsIgnoreCase(datasourceType.getType())) {
                             // The ES inner projection exports the index column name without a DataEase alias.
                             String column = ele.getOriginName().replace("\"", "\"\"");
                             originField = originField.replace("[" + ele.getId() + "]", "\"" + tableObj.getTableAlias() + "\".\"" + column + "\"");
                         } else {
-                            originField = originField.replaceAll("\\[" + ele.getId() + "]", datasourceType.getPrefix() + tableObj.getTableAlias() + datasourceType.getSuffix() + "." + datasourceType.getPrefix() + ele.getDataeaseName() + datasourceType.getSuffix());
+                            originField = originField.replace("[" + ele.getId() + "]", datasourceType.getPrefix() + tableObj.getTableAlias() + datasourceType.getSuffix() + "." + datasourceType.getPrefix() + ele.getDataeaseName() + datasourceType.getSuffix());
                         }
                     } else {
-                        validateCalcFieldExpression(ele.getOriginName(), originFields, paramMap);
-                        originField = originField.replaceAll("\\[" + ele.getId() + "]", "(" + ele.getOriginName() + ")");
+                        validateCalcFieldExpression(ele.getId(), ele.getOriginName(), originFields, paramMap);
+                        originField = originField.replace("[" + ele.getId() + "]", "(" + ele.getOriginName() + ")");
                         originField = buildCalcField(chartField, tableObj, originFields, i, isCross, datasourceType, paramMap, false, originField);
                     }
                 }
@@ -565,16 +565,25 @@ public class Utils {
     }
 
     /**
-     * 构建期兜底校验：任何计算字段公式在展开进 SQL 前都必须通过严格白名单校验，
+     * 构建期兜底校验：在公式展开进 SQL 前核对表达式边界、危险调用和引用范围，
      * 防止修复前已持久化的恶意 originName 继续被执行。
      */
-    private static void validateCalcFieldExpression(String expression, List<DatasetTableFieldDTO> originFields, Map<String, String> paramMap) {
-        if (StringUtils.isBlank(expression)) {
-            return;
+    private static void validateCalcFieldExpression(Long ownerId, String expression, List<DatasetTableFieldDTO> originFields, Map<String, String> paramMap) {
+        if (StringUtils.isBlank(expression)) return;
+        Set<String> fieldIds = new HashSet<>();
+        Set<String> paramIds = new HashSet<>();
+        // 参数值可由图表覆盖，但每层公式只能引用自己声明的参数。
+        for (DatasetTableFieldDTO field : originFields) {
+            fieldIds.add(String.valueOf(field.getId()));
+            if (Objects.equals(ownerId, field.getId()) && paramMap != null && field.getParams() != null) {
+                for (CalParam param : field.getParams()) {
+                    if (param != null && param.getId() != null && paramMap.containsKey(param.getId())) paramIds.add(param.getId());
+                }
+            }
         }
-        Set<String> fieldIds = CollectionUtils.isEmpty(originFields) ? Collections.emptySet()
-                : originFields.stream().map(f -> String.valueOf(f.getId())).collect(Collectors.toSet());
-        Set<String> paramIds = (paramMap == null || paramMap.isEmpty()) ? Collections.emptySet() : new HashSet<>(paramMap.keySet());
+        // 参数先于字段替换，碰到同名 ID 时不能把它当成可用的字段或参数。
+        paramIds.removeAll(fieldIds);
+        if (paramMap != null) fieldIds.removeAll(paramMap.keySet());
         CalcFieldValidator.validate(expression, fieldIds, paramIds);
     }
 

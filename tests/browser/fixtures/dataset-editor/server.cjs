@@ -30,6 +30,7 @@ export const useI18n=(prefix='')=>({t:(key,args={})=>((prefix?prefix+'.'+key:key
 export const useAppStoreWithOut=()=>({});export const useEmbedded=()=>({});export const useAppearanceStoreWithOut=()=>({});
 export const useCache=()=>({wsCache:{get(key){return ${transportBackend ? "({'user.uid':'1','user.token':'writer'})[key]" : "undefined"}},set(){}}});
 ${transportBackend ? `export {useEmitt} from '${frontend}/src/hooks/web/useEmitt';` : "export const useEmitt=()=>({emitter:{emit(){}}});"}
+export const onBeforeRouteLeave=()=>{};
 export const useRoute=()=>({query:location.search.includes('create')?{datasourceId:'source',pid:new URLSearchParams(location.search).get('pid')}:{id:'dataset'},params:{}});export const useRouter=()=>({push(value){window.navigations??=[];window.navigations.push(value)}});export const cancelMap={};
 const databaseIds = {dataset:'11',folder:'20',source:'11',second:'12',orders:'30',items:'31',orders1:'40',orders2:'41',items1:'42',items2:'43',calc:'44'};
 const editorData = value => ${transportBackend ? "JSON.parse(JSON.stringify(value,(key,v)=>['id','pid','datasourceId','datasetTableId'].includes(key) && databaseIds[v] || v))" : "value"};

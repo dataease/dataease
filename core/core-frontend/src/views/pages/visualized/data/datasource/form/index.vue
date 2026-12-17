@@ -93,6 +93,15 @@ const detail = ref()
 const xpack = ref()
 const excel = ref()
 const excelRemote = ref()
+
+watch(
+  () => excelRemote.value?.appendValidateSuccess,
+  (val, oldVal) => {
+    if (oldVal && !val) {
+      remoteValidated.value = false
+    }
+  }
+)
 const latestUseTypes = ref([])
 const currentType = ref<DsType>('OLTP')
 const filterText = ref('')
@@ -1006,13 +1015,6 @@ defineExpose({
         </div>
       </div>
       <div class="editor-footer">
-        <span v-if="currentDsType === 'ExcelRemote'" class="footer-note">
-          {{
-            remoteValidated
-              ? t('data_source.append_validated_hint')
-              : t('data_source.append_validate_before_save_hint', { version: remoteRuleVersion })
-          }}
-        </span>
         <span class="spacer" />
         <el-button secondary @click="beforeClose"> {{ t('common.cancel') }}</el-button>
         <el-button

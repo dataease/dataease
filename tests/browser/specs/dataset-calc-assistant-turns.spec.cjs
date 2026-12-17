@@ -586,13 +586,11 @@ test("the current formula or any selected turn is frozen as the basis of each qu
     previousSessionId: "s3",
     sql: suggestedFormula,
   });
-  await drawer
-    .getByRole("combobox", { name: "本轮引用来源" })
-    .selectOption({ label: "不引用公式" });
+  await button(drawer, "引用到助手").click();
   await ask(drawer, "每条记录计为一");
   await completed(drawer, 5);
-  expect(state.opens[4].sql).toBe("");
-  await drawer.getByRole("combobox", { name: "本轮引用来源" }).selectOption("2");
+  expect(state.opens[4].sql).toBe(manual);
+  await button(followUp, "基于此建议追问").click();
   await ask(drawer, "保留三位小数");
   await completed(drawer, 6);
   expect(state.opens[5].sql).toBe(second);
@@ -647,9 +645,11 @@ test("the selected draft stays visible when asking to revalidate with a pending 
   await drawer.locator(".cm-content").fill(manual);
   await ask(drawer, "给这个公式提一个建议");
   await completed(drawer, 1);
-  await drawer.getByRole("combobox", { name: "本轮引用来源" }).selectOption({ label: "编辑器当前公式" });
+  await button(drawer, "引用到助手").click();
+  await expect(button(drawer, "查看公式")).toContainText("编辑器当前公式");
   await ask(drawer, "重新校验当前公式");
   await completed(drawer, 2);
+  await expect(drawer.locator(".assistant-reference")).toHaveCount(0);
   expect(state.opens[1].sql).toBe(manual);
   expect(state.checks).toEqual([]);
 });
@@ -837,6 +837,7 @@ for (const scope of ["user", "workspace", "proxy"]) {
       await expect(old).toContainText("历史对话 · 仅供查看");
       await expect(button(old, "应用到当前草稿")).toHaveCount(0);
       await expect(button(old, "基于此建议追问")).toHaveCount(0);
+      await expect(button(drawer, "引用到助手")).toHaveCount(0);
       await expect(drawer.locator("textarea")).toHaveValue("锁定前的问题");
       await expect(drawer.locator("textarea")).not.toBeEditable();
       await expect(button(drawer, "发送")).toBeDisabled();
@@ -925,10 +926,13 @@ test("global shutdown lets an accepted formula finish and allows manual follow-u
   await expect(drawer.locator(".cm-content")).toHaveText("");
   await button(old, "应用到当前草稿").click();
   await expect(drawer.locator(".cm-content")).toHaveText(first);
+  const cite = button(drawer, "引用到助手");
+  await expect(cite).toHaveCount(0);
   expect(state.checks).toEqual(["s1"]);
   state.availability = { available: true, revision: "2:1" };
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(button(drawer, "发送")).toBeEnabled();
+  await expect(cite).toBeVisible();
   await expect(drawer.locator("textarea")).toHaveValue("服务恢复后继续");
   expect(state.opens).toHaveLength(1);
   expect(state.closed).toEqual([]);
@@ -1099,28 +1103,36 @@ test("a changed calculation parameter blocks applying and explains an archived r
   expect(state.opens[1].previousSessionId).toBeUndefined();
 });
 
-test("a single blank basis keeps the discussion and recomputes the next formula reference", async ({
+test("clearing the formula and cancelling a reference both recompute the automatic basis", async ({
   page,
 }) => {
   const state = await serveTurns(page);
   await page.goto("/");
   const drawer = await openDrawer(page);
-  await drawer.locator(".cm-content").fill(manual);
-  const source = drawer.getByRole("combobox", { name: "本轮引用来源" });
-  const firstLine = drawer.locator("footer code.reference-line");
-  await expect(source.locator("option:checked")).toContainText("编辑器当前公式");
-  await expect(firstLine).toContainText(manual);
+  const editor = drawer.locator(".cm-content");
+  const reference = drawer.locator("footer.composer .assistant-reference");
+  await editor.fill(manual);
   await ask(drawer, "按订单统计");
-  await completed(drawer, 1);
-  await expect(source.locator("option:checked")).toContainText("建议 #1");
-  await expect(firstLine).toContainText(first);
-  await source.selectOption({ label: "不引用公式" });
+  const initial = await completed(drawer, 1);
+  expect(state.opens[0].sql).toBe(manual);
+  await expect(reference).toHaveCount(0);
+  await editor.fill("");
+  await expect(button(drawer, "引用到助手")).toHaveCount(0);
   await ask(drawer, "参考上一版的业务口径");
   const without = await completed(drawer, 2);
   expect(state.opens[1]).toMatchObject({ previousSessionId: "s1", sql: "" });
   await expect(without.getByText(/生成依据/)).toHaveCount(0);
-  await expect(source.locator("option:checked")).toContainText("建议 #2");
-  await expect(firstLine).toContainText(second);
+  await expect(reference).toHaveCount(0);
+  await drawer.locator("textarea").fill("结果保留两位小数");
+  await button(initial, "基于此建议追问").click();
+  await expect(reference).toContainText("建议 #1");
+  await button(reference, "取消引用").click();
+  await expect(reference).toHaveCount(0);
+  await expect(drawer.locator("textarea")).toHaveValue("结果保留两位小数");
+  await button(drawer, "发送").click();
+  await completed(drawer, 3);
+  expect(state.opens[2]).toMatchObject({ previousSessionId: "s2", sql: second });
+  expect(state.checks).toEqual(["s2"]);
 });
 
 test("new conversation closes a running formula reply and starts from the current field", async ({
@@ -1143,14 +1155,15 @@ test("new conversation closes a running formula reply and starts from the curren
   await ask(drawer, "旧对话的问题");
   await expect.poll(() => oldReply).toBe(true);
   await drawer.locator(".cm-content").fill(manual);
+  const cite = button(drawer, "引用到助手");
   try {
-    await button(drawer, "新对话").click({ timeout: 3000 });
+    await expect(cite).toHaveCount(0);
+    await button(drawer, "新建对话").click({ timeout: 3000 });
     await expect(drawer.getByRole("article")).toHaveCount(0);
     await expect.poll(() => state.closed).toEqual(["s1"]);
     await expect(drawer.locator(".cm-content")).toHaveText(manual);
-    await expect(
-      drawer.getByRole("combobox", { name: "本轮引用来源" }).locator("option:checked")
-    ).toContainText("编辑器当前公式");
+    await expect(drawer.locator(".assistant-reference")).toHaveCount(0);
+    await expect(cite).toBeVisible();
     await ask(drawer, "新的问题");
     await completed(drawer, 1);
     expect(state.opens[1]).toMatchObject({
@@ -1835,12 +1848,15 @@ test("a clarification after retry keeps the selected alternate suggestion as its
   await button(initial, "基于此建议追问").click();
   await ask(drawer, "计算增长率");
   await button(drawer.getByRole("article").last(), "重试").click();
-  await button(drawer.locator(".assistant-reference"), "查看公式").click();
-  await expect(button(drawer, "定位到建议 #1.1的原提问")).toBeVisible();
+  const choice = button(drawer, /^1[、.)]\s*上月$/);
+  await expect(choice).toBeEnabled();
+  await expect(drawer.locator(".assistant-reference")).toHaveCount(0);
+  const retry = drawer.getByRole("article").last().locator(".attempt").last();
+  await expect(retry.locator(".generation-basis summary")).toContainText("建议 #1.1");
   const submission = page.waitForRequest((request) =>
     new URL(request.url()).pathname.endsWith("/s3/executions")
   );
-  await button(drawer, /^1[、.)]\s*上月$/).click();
+  await choice.click();
   expect((await submission).postDataJSON().generationBasis).toEqual({
     kind: "SUGGESTION",
     number: 1,

@@ -34,9 +34,11 @@ export function isTableOutsideTask(result: unknown): boolean {
   )
 }
 
-export function toolOutcome(tool: AiConversationTool): string | undefined {
+export function toolOutcome(
+  tool: AiConversationTool,
+  result = parseToolResult(tool.result)
+): string | undefined {
   if (tool.outcome != null) return tool.outcome
-  const result = parseToolResult(tool.result)
   if (
     result &&
     typeof result === 'object' &&
@@ -44,6 +46,21 @@ export function toolOutcome(tool: AiConversationTool): string | undefined {
     typeof result.status === 'string'
   )
     return result.status
+}
+
+export function sqlValidationKey(validation?: string | null, reason?: unknown) {
+  switch (validation) {
+    case 'PREVIEW_PASS':
+      return 'sql_preview_pass'
+    case 'NO_PREVIEW_ROWS':
+      return 'sql_preview_empty'
+    case 'MANUAL_VALIDATION_REQUIRED':
+      if (reason === 'parameters_required') return 'sql_preview_parameters_required'
+      if (reason === 'TIMEOUT') return 'sql_preview_timeout'
+      if (reason === 'CONNECTION') return 'sql_preview_connection_failed'
+      if (reason === 'FAILED') return 'sql_preview_failed'
+      return 'sql_manual_validation_required'
+  }
 }
 
 export function hasFormulaProposal(process: AnswerProcess): boolean {

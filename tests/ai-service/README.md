@@ -1,6 +1,6 @@
 # AI 服务配置与原生 Spring AI 接入
 
-本文维护模型管理、使用设置、调用记录、同步 SDK 和对话助手的验证入口。基础配置与同步 SDK 的原始交付不包含工具执行和流式调用；后续对话能力见 [对话助手回归](#对话助手回归)，其契约与生命周期见 [开发说明](../../docs/ai/conversation.md)。社区版可以使用 AI 助手。
+本文提供模型管理、使用设置、调用记录、同步 SDK 和对话助手的验证入口。接入同步模型调用时先读[基础 AI SDK](../../docs/ai/sdk-handoff.md)。验证两个编辑器的引用、追问或增量输出时，按[对话助手回归](#对话助手回归)选择用例。
 
 需求：[AI 服务配置与统一调用基础](https://www.tapd.cn/tapd_fe/40899682/story/detail/1140899682001022747)。原型：[模型管理](https://dataease-ai-studio-20261010.reaperww.chatgpt.site/ai-service/?tab=models)、[使用设置](https://dataease-ai-studio-20261010.reaperww.chatgpt.site/ai-service/?tab=usage)。实施范围采用本轮确认的设计收敛结果，覆盖需求中的配置部分。
 
@@ -10,11 +10,9 @@
 | ------------------------------------------------------------- | ------------------------------------------------------------- |
 | `sdk/api/api-base/.../api/ai/config`                          | 管理 HTTP 契约、安全 DTO                                      |
 | `sdk/api/api-base/.../api/ai/runtime`                         | 原生 Spring AI 模型提供器、可信上下文、业务数据范围与授权 SPI |
-| `core/core-backend/.../ai/dao`                                | 三张配置表及 JPA Repository                                   |
-| `core/core-backend/.../ai/manage`                             | 配置协调、发现/测试、身份及运行策略解析                       |
-| `core/core-backend/.../ai/support`                            | 密钥、出站边界、参数白名单、HTTP 执行与 JVM/Redis 准入        |
-| `core/core-backend/.../ai/server`                             | 管理 API 实现                                                 |
-| `core/core-backend/.../listener/sql/AiConfigurationInit.java` | `2.45` 建表及 `2.46` 菜单兼容迁移                             |
+| [AI 后端目录与扩展位置](../../docs/ai/conversation.md#目录与扩展位置) | 按职责定位配置、安全、运行时、HTTP 入口与持久化实现 |
+| [AiConfigurationInit.java](../../core/core-backend/src/main/java/io/dataease/listener/sql/AiConfigurationInit.java) | `2.45` 创建配置表 |
+| [AiConfigurationMenuInit.java](../../core/core-backend/src/main/java/io/dataease/listener/sql/AiConfigurationMenuInit.java) | `2.46` 注册菜单并处理兼容迁移 |
 | `core/core-frontend/src/views/system/ai-service`              | 实际配置页面、模型抽屉、组织及限制抽屉                        |
 | `tests/browser/fixtures/ai-service`                           | 加载上述真实组件的隔离浏览器夹具                              |
 
@@ -22,7 +20,7 @@ Spring AI 锁定 `1.1.8`，沿 Java 21 / Spring Boot 3.5.15，不升级 Boot。�
 
 既有 `AiBaseService` 属于旧集成，保持其契约，未自动迁移或删除它的业务调用方。
 
-原 `dev-v3` 的 `2.44` 用于存储加密迁移。旧 AI 分支曾使用 `2.44`–`2.60`；整合后的 AI 和语义迁移从 `2.45` 到 `2.61` 依序执行。启动器通过重叠版本的脚本名区分新旧记录。读到旧编号时从新版 `2.45` 补齐；新版中途失败时从失败处重试，保留既有记录。菜单迁移 `2.46` 接受已有的 AI 配置或模型管理菜单；若 ID 140 属于其他功能，会保留该菜单并报告冲突。
+原 `dev-v3` 的 `2.44` 用于存储加密迁移，旧 AI 分支也使用过 `2.44`–`2.60`。启动器通过脚本名区分重叠的版本号。读到旧编号时从新版 `2.45` 补齐，中途失败时从失败处重试，保留既有记录。菜单迁移 `2.46` 接受已有的 AI 配置或模型管理菜单。若 ID 140 属于其他功能，会保留该菜单并报告冲突。验证升级顺序和重试时，见[任务迁移升级回归](#任务迁移升级回归)。
 
 ## 部署参数
 
@@ -107,24 +105,25 @@ Redis 主从异步复制发生故障切换时，不能承诺任何故障下的�
 - `checkSampleConfirmation(context)`：含样本时验证当次确认、身份、资源/权限版本、输入摘要与期限。
 - 后台功能实现 `taskIdentity(taskId)`，恢复可信执行人、有效组织、代理组织及身份版本；不接受前端后台标记。
 
-非样本调用示意：
+使用 `ChatClient` 验证无样本调用时，把调用和结果校验放在同一[执行上下文](../../docs/ai/sdk-handoff.md#22-aiexecutioncontext)内。
 
 ```java
 AiDataScope scope = new AiDataScope(
     "dataset:123@resource-v5", "permissions-v8", null, false, null
 );
-AiExecutionContext context = contextFactory.current("registered-sql-feature", scope);
-ChatModel model = modelProvider.current(context);
-ChatResponse response = ChatClient.builder(model).build()
-    .prompt(new Prompt("由业务准备并授权的必要上下文"))
-    .call()
-    .chatResponse();
-// 业务自行转换和校验 SQL/图表等结果，再沿原确认、应用和保存流程处理。
+try (AiExecutionContext context = contextFactory.current("registered-sql-feature", scope)) {
+    ChatModel model = modelProvider.current(context);
+    ChatResponse response = ChatClient.builder(model).build()
+        .prompt(new Prompt("由业务准备并授权的必要上下文"))
+        .call()
+        .chatResponse();
+    // 在此转换并校验业务结果。用户确认、应用和保存走原有流程。
+}
 ```
 
 无样本可选绑定 `AiPromptFingerprint.of(finalPrompt)`；样本必须先完成业务确认并绑定该摘要和资源/权限依据。不能把前端传入的“已授权”或“含样本=false”直接当作证据。SDK 不声称可从任意文本自动识别其业务权限；授权 SPI 必须由可信后端功能实现。
 
-上下文绑定当前请求或受控任务，含可信 executionId 与不可续期的共同截止时间；同一操作重试复用上下文，新用户操作创建新上下文。不要把模型代理或绑定它的 ChatClient 放入单例跨请求复用。发送与交付时复核身份、实际资源权限及适用的撤销条件。模型、凭据和参数在本次执行内固定。后台不发送样本。
+检查同一操作内的请求是否复用上下文，用户重新发起操作时是否创建新的上下文和模型。排队和运行分别计时。运行期间复用名额和执行期限，发送与交付时复核身份及资源权限。配置变更按[受理前后的规则](../../docs/ai/sdk-handoff.md#动态关闭的上下文边界)验证。后台调用拒绝样本。
 
 只支持同步 `ChatModel.call`；`stream` 明确返回不支持。参数从白名单重新构造，固定已解析模型、n=1 及文本输出；拒绝媒体、工具、认证头、extraBody 和未知扩展。maxTokens / maxCompletionTokens 统一受输出上限约束，不同时发送两者；业务可请求更小值。模型内 `output_token_parameter` 由成功测试和已签名证明确定，运行时把通用预算映射到该字段；显式提供商参数须与能力一致。旧记录迁移默认 MAX_TOKENS，能力变化增加连接版本；业务调用使用已确认的参数，技术重试按执行策略和重放安全条件判断。最终消息、结构化 schema 和 stop 文本按 Unicode code point 计数，另有序列化/响应字节上限。上游未遵守输出参数时不能保证其物理生成量；空、截断或非法响应不作为完整结果返回。
 
@@ -138,18 +137,18 @@ Spring AI 1.1.8 的 OpenAiChatModel 特定空响应分支会 WARN 完整 Prompt�
 
 ## 原型复刻与范围差异
 
-前端逐项核对模型列表、新增/编辑、发现与手动标识、测试反馈、默认切换/清空、停用/删除确认、组织选择及批量、数据范围和五项限制抽屉。600px 抽屉、底栏位置、表格主次文字、主题变量及本期文案沿原型和现有 Element Plus Secondary 组件实现。
+前端逐项核对模型列表、新增/编辑、发现与手动标识、测试反馈、默认切换/清空、停用/删除确认、组织选择及批量、数据范围和「调用限制」抽屉。600px 抽屉、底栏位置、表格主次文字、主题变量及本期文案沿原型和现有 Element Plus Secondary 组件实现。
 
 AI 服务导航分组包含模型管理及调用记录两个独立菜单。调用记录支持筛选、按排查编号回查以及查看执行摘要和步骤证据。产品不保留原型专用的“请勿填写真实密钥”演示提示；处理位置提示说明连接声明用途。保存结果未知、真实安全失败原因及运行策略未生效有相应状态反馈。
 
 ## 验证
 
-先解析新依赖，不执行产品 Maven 生命周期：
+从仓库根目录运行。Java 回归需要已有的 `core/core-backend/target/CoreApplication.jar`。确认本地 Maven 仓库已安装与根 `pom.xml` 中 `dataease.version` 匹配的 `dataease-license-sdk`。脚本默认从同级目录 `../dataease-license-sdk` 编译身份策略。源码在其他位置时，给 `run.py` 传 `--license-source <源码根目录>`。以下命令只解析测试依赖并运行隔离验证。
 
 ```sh
 mvn -f tests/ai-service/dependencies.xml dependency:build-classpath \
   -Dmdep.outputFile=/absolute/path/ai-dependencies.txt
-python3 tests/ai-service/run.py --xpack \
+uv run python tests/ai-service/run.py --xpack \
   --ai-classpath /absolute/path/ai-dependencies.txt \
   --redis-server /absolute/path/to/existing/redis-server
 npm --prefix tests/browser test -- --config=playwright.ai-service.config.mjs
@@ -157,13 +156,15 @@ npm --prefix tests/browser test -- --config=playwright.ai-service.config.mjs
 
 Java 夹具使用现有 CoreApplication.jar 读取基线依赖，重新编译本次源码，使用内存 H2 及仅绑定本机的合成模型 HTTP；可选 Redis 参数启动本次任务独占实例并在结束后关闭。没有该参数时不宣称 Redis 动态回归通过。`--xpack` 仅定向编译修改的私有扩展源码，不启动应用或连接产品数据库。跨仓库 AI 授权夹具位于私有仓库的 `tests/ai-service/`，由本入口显式编译当前核心及私有源码；不放入权限模块默认的 `src/test/java`，避免模块测试编译依赖核心实现。入口也兼容旧版私有仓库的夹具路径。所有模型、密钥和业务数据均为合成数据。
 
-免测试保存的定向回归使用 `python3 tests/ai-service/run.py --model-save`（复用已安装依赖）。使用内存 H2 检查未测试保存、编辑失效、列表重测恢复、密钥保留与替换、草稿和测试证明的期限/身份/配置绑定，以及无权限和版本冲突拒绝；不向模型发请求。浏览器回归包含未测试及测试失败后保存、必填格式、测试证明到期后保存、未验证模型编辑和连接变更提示。
+免测试保存的定向回归使用 `uv run python tests/ai-service/run.py --model-save`（复用已安装依赖）。使用内存 H2 检查未测试保存、编辑失效、列表重测恢复、密钥保留与替换、草稿和测试证明的期限/身份/配置绑定，以及无权限和版本冲突拒绝；不向模型发请求。浏览器回归包含未测试及测试失败后保存、必填格式、测试证明到期后保存、未验证模型编辑和连接变更提示。
+
+运行页面用例前，按[浏览器回归的安装与自检说明](../browser/README.md#安装与自检)核对 Node.js 和测试依赖。
 
 浏览器夹具加载真实 Vue 页面、API 封装和 Element Plus Secondary，仅替换 axios、身份 Store 和国际化边界。覆盖新增/编辑、旧响应、失败反馈、未知保存核对、组织隐藏选择及批量、两种尺寸和主题，以及社区组织卡片隐藏、历史引用删除保护和未知能力拒绝。调用记录用例覆盖旧入口按菜单权限跳转、筛选、编号回查和按需加载步骤证据，并校验仅有调用记录菜单时只请求审计 API。它不替代完整产品登录、真实权限矩阵或网关加解密联调。
 
-全量 `npm run ts:check` 当前被仓库已有 `.vue.js` 入口错误阻断；本次页面另通过相同隔离边界的定向 vue-tsc。Java 回归不依赖项目 Surefire，不能把 Maven 默认跳过测试称为测试通过。
+Java 回归独立于项目 Surefire。核对 `run.py` 的实际执行结果，Maven 跳过测试不能作为回归通过的依据。
 
-仍需在部署验收环境覆盖实际元数据库矩阵、完整权限矩阵/代理、网关与加密通道的完整成功和拒绝矩阵、集群进程崩溃及 Redis 故障切换、供应商参数兼容性。本地隔离验证不替代这些环境证据。上述隔离回归不启动完整产品；下述真实页面回归访问由 VS Code 启动的现有服务。未访问真实付费模型、未提交或推送代码。
+上述隔离回归不启动完整产品。下述真实页面回归需要可用的开发环境。实际元数据库、权限与代理、网关加密通道、集群进程崩溃、Redis 故障切换及供应商参数兼容性需在相应环境单独验收。
 
 ### 真实开发环境页面回归
 
@@ -175,9 +176,9 @@ PLAYWRIGHT_STORAGE_STATE=/absolute/private/path/review-auth.json \
 npm --prefix tests/browser test -- --config=playwright.ai-service-live.config.mjs
 ```
 
-该配置不启动产品、不替换网关或后端响应，检查真实菜单和路由、新增签名草稿、手动标识、密钥显隐、放弃修改、组织及批量配置，以及数据范围和五项限制抽屉。取消操作检查没有提交配置；历史回归曾用合成凭据配合被禁止的回环地址验证真实加密通道和失败提示；当前地址策略已允许回环地址，该用例需更新后再用于当前版本验收，不访问真实供应商。不保存模型或全局策略，不能替代新增/编辑成功保存及真实供应商验收。临时认证文件完成后删除。
+该配置不启动产品、不替换网关或后端响应，检查真实菜单和路由、新增签名草稿、手动标识、密钥显隐、放弃修改、组织及批量配置，以及数据范围和「调用限制」抽屉。取消操作检查没有提交配置；历史回归曾用合成凭据配合被禁止的回环地址验证真实加密通道和失败提示；当前地址策略已允许回环地址，该用例需更新后再用于当前版本验收，不访问真实供应商。不保存模型或全局策略，不能替代新增/编辑成功保存及真实供应商验收。临时认证文件完成后删除。
 
-测试账号可能配置了很短的登录时长；运行前检查认证快照尚未过期，过期时明确拒绝启动，避免把登录跳转误判为页面回归。当前开发账号 Token 有效期约一分钟，应在登录后立即保存状态并运行。社区模式优化前的前后端重启后，六项真实环境用例整批通过，耗时 18.3 秒。本轮新增模式校验使用合成许可管理源、认证 SPI 和隔离组件验证；没有更改实际许可或执行混淆产物专项验收。
+测试账号的登录有效期可能很短。登录后及时保存状态并运行用例。认证快照过期时，重新登录后再测，避免把登录跳转误判为页面回归。
 
 实际联调发现早期菜单 ID130 与既有菜单冲突，导致插件加载路径错误。AI 菜单采用独立 ID140；由 2.46 兼容迁移处理，仅移除旧 AI 菜单，不转移属于其他菜单的 130 授权。AI 中文 properties 使用 Unicode 转义，兼容既有消息加载器的默认编码。
 
@@ -193,15 +194,19 @@ H2 证明事务和跨 JVM 回归，不代表 MySQL/GreatSQL、PostgreSQL、SQL S
 
 修改开发验收入口、会话生命周期、工具、协议或资源预算前，读取 [对话助手开发说明](../../docs/ai/conversation.md)。本文保留回归命令、覆盖范围和环境限制。
 
-运行 `uv run python tests/ai-service/run.py --conversation-socket --ai-classpath <依赖类路径文件>`，在本机临时 Tomcat 和 H2 上核对 HTTP 受理、STOMP 增量、工具状态、标签页隔离、不同用户及资源撤权。设置 `AI_SOCKET_BROWSER=1` 时，回归在同一服务运行两个真实编辑器的 Playwright 用例，核对约十秒的受控模型调用、正常进度 GET 数、游标补读、首次握手失败、受理回执丢失，以及收起、停止、新对话和关闭编辑器后的连接归属与迟到消息。会话回收边界使用可控时钟，另在编辑器夹具检查回收后的只读历史和未发输入。另覆盖助手传输故障期间的导出、报表通知与普通连接重连。回归使用独立 JVM 启动第二个 HTTP/STOMP 节点，覆盖跨节点误路由及原节点补偿。受控社区与多空间身份分别核对用户、空间和代理拒绝。18 秒、31 秒实际断线和 5 秒调用期限使用真实时钟，并按受理和显式重答核对模型请求数。浏览器夹具使用已安装的前端依赖和 Chrome，可用 `DATASET_CALC_ASSISTANT_PORT` 选择空闲端口。
+运行 `uv run python tests/ai-service/run.py --conversation-socket --ai-classpath <依赖类路径文件>`，在本机临时 Tomcat 和 H2 上核对 HTTP 受理、STOMP 增量、工具状态、标签页隔离、不同用户及资源撤权。设置 `AI_SOCKET_BROWSER=1` 时，回归在同一服务运行两个真实编辑器的 Playwright 用例，核对约十秒的受控模型调用、正常进度 GET 数、游标补读、首次握手失败、受理回执丢失，以及收起、停止、新对话和关闭编辑器后的连接归属与迟到消息。会话回收边界使用可控时钟，另在编辑器夹具检查回收后的只读历史和未发输入。另覆盖助手传输故障期间的导出、报表通知与普通连接重连。回归使用独立 JVM 启动第二个 HTTP/STOMP 节点，覆盖跨节点误路由及原节点补偿。受控社区与多组织身份分别核对用户、组织和代理拒绝。18 秒、31 秒实际断线和 5 秒调用期限使用真实时钟，并按受理和显式重答核对模型请求数。浏览器夹具使用已安装的前端依赖和 Chrome，可用 `DATASET_CALC_ASSISTANT_PORT` 选择空闲端口。
 
 默认的 `--recovery-tools` 通过计算字段会话提交超过历史预算的长文本，核对较早内容中段被省略、首尾保留，近期澄清、选项与数字回复仍可对应。
 
-多轮引用回归使用 `AI_EDITOR_COMPRESSION_BROWSER=1 uv run python tests/ai-service/run.py --recovery-tools --ai-classpath <依赖类路径文件>`。Chrome 从两个正式编辑器提交问题到本机 Tomcat，实际 SQL 和计算字段场景使用合成元数据、权限及预览适配器与受控 HTTP 模型。用例检查多轮追问中的原步骤、选定建议、手工草稿、语言要求原文、空引用、工作空间切换和新会话。受控模型可核对请求中是否保留双方原文和来源。自然追问与语言偏好的实际理解需另用真实模型验证。`AI_EDITOR_COMPRESSION_EVIDENCE` 可指定写入合成上游摘录的本地 JSON 文件。
+多轮引用回归使用 `AI_EDITOR_COMPRESSION_BROWSER=1 uv run python tests/ai-service/run.py --recovery-tools --ai-classpath <依赖类路径文件>`。Chrome 从两个正式编辑器提交问题到本机 Tomcat，实际 SQL 和计算字段场景使用合成元数据、权限及预览适配器与受控 HTTP 模型。用例检查多轮追问中的原步骤、选定建议、手工草稿、语言要求原文、清空草稿后的自动判断、跨组织续问被拒和新建对话后的历史隔离。受控模型可核对请求中是否保留双方原文和来源。自然追问与语言偏好的实际理解需另用真实模型验证。`AI_EDITOR_COMPRESSION_EVIDENCE` 可指定写入合成上游摘录的本地 JSON 文件。
 
 编辑器回答语言回归使用 `AI_EDITOR_LANGUAGE_BROWSER=1 uv run python tests/ai-service/run.py --conversation-socket --ai-classpath <依赖类路径文件>`。独立 Chrome 在真实 SQL 编辑器和计算字段抽屉分别使用简体中文、繁体中文、英文界面，经本机 Tomcat 和受控上游核对提问当轮的界面语言、明确要求和连续对话原文。受控上游按固定对话返回可区分的三语回复。实际场景的提示词、工具校验和续调通过 `--recovery-tools` 验证。
 
 `--recovery-tools` 同时检查表与字段说明的读取和写入规则。SQL 用例验证 AI 生成的说明可检索、可按整表或字段名读取，建议只引用实际用到的依据，并排除失效字段和撤权后的读取。关联用例验证 AI 生成的有效路径、角色歧义和旧状态的历史回读。计算字段用例分别保留或清空草稿中的表说明和字段说明，核对四种组合发给受控模型的实际内容，以及隐藏字段、脱敏字段和同名 SQL 节点的隔离。[说明刷新回归](../datasource-semantic-refresh/SemanticRefreshRegression.java) 检查 AI 可以更新生成内容，并保护人工保存的内容，包括用户主动清空的说明。
+
+`--recovery-tools` 包含[单行预览回归](AssistantSqlQueryRegression.java)和[方言与助手场景回归](DatasetSqlDialectRegression.java)。用例遍历可查询的内置数据源，检查单源和跨源模式、导入源的数据引擎选择、外层限行及排序取列。H2 实际执行日期差、类型转换、数组、可选筛选和 Calcite 下推，贯通建议提交、单行预览和建议卡。手动与助手均覆盖含 `SYMMETRIC` 的表名和常量、`WITH` 重排时仅连续空格不同的两张表、两种参数语法中的反引号常量和无 `FROM` 的跨源查询。SQL Server 分页用 H2 兼容模式验证。回归同时检查助手保留连接异常、手动运行沿用原错误及 100 行上限。多源用两条连接模拟只读事务，检查成功和第二个源拒绝时的异常分类、回滚及归还。其余方言使用受控结果或模拟事务指令。ES 使用本机回环 HTTP 服务区分认证和权限拒绝，插件通过注册的测试 Provider 验证分页模板和候选查询的错误归因、参数绑定、单行结果、空结果、异常投影、旧权限码、次级 JDBC 异常和超时。上述验证覆盖调用路径，厂商数据库的语法和驱动行为仍以对应实库结果为准。
+
+[会话预览回归](DatasetSqlPreviewRegression.java)检查受控模型在收到查询错误类别后能重新提交 SQL。该用例只交付纠正后通过预览的候选，另核对手动跨源读行失败时凭据保留的错误类别。测试同时核对建议卡、回读、执行审计及参数与预览行的隔离。物理表范围与字段依据分开验证，未预读的列由执行引擎判断。[计算字段预览回归](CalcFieldPreviewRegression.java) 在 H2 和 Calcite 上核对手写与助手预览的条件表达式、金额换算、空值处理和舍入。行权限、自定义筛选和外部筛选分别执行方言转换后的查询，核对布尔公式的分组与实际返回行。H2 另测 `bitCount` 实际执行和 `COUNT` 聚合占位。普通零参、错参及未知函数交给查询引擎处理。危险管理调用只验证执行前拒绝，覆盖 SQL 建议、候选公式、同画布公式和已保存的 SQL 节点。
 
 正式编辑器的单轮交付回归使用 `--recovery-tools`。受控模型从正式会话入口返回解释、完整代码示例、仅卡片或随卡说明，检查工具拒绝后正文无法授予应用资格、模型密钥跨帧回显与推理字段隔离、就绪卡片在停止前可见、中断和游标补读后的候选身份、撤权及重答。该夹具验证交付契约。模型能否按自然提问自主解释、选表和提交建议，需要单独通过真实模型核对。
 
@@ -215,11 +220,11 @@ H2 证明事务和跨 JVM 回归，不代表 MySQL/GreatSQL、PostgreSQL、SQL S
 
 `--conversation` 同时保留未执行会话、多轮完成及退役上下文、已完成的一次性结果，观察真实会话定时器跨越两次扫描的 2.2 秒空闲窗口，断言隔离 Hibernate SQL 和身份校验次数均为零；用户停用后仍能读取已受理结果，但新提问拒绝；资源撤权后读取仍被拒绝，已检测资源撤权的会话不能在恢复权限后复活。
 
-活动读取回归使用真实 `AiAccess` 和受控授权 SPI：合成模型保持连接未结束时，连续三次增量读取的用户使用资格查询均为 0，2.2 秒活动巡检窗口也为 0。读取中途停用账号，本轮继续完成；下一次提问及手动重试拒绝，恢复启用后的新提问仅检查一次，同次受理/重试的幂等重发不重复查。自动重试跨停用继续执行。`--identity-scope`（也包含于 `--task-contracts`）覆盖服务端准入凭据、精确身份/空间/代理匹配、配置权限不复用、新准入不继承旧资格、嵌套及异常清理、显式线程传递和部署版本变化。查询计数是隔离夹具的授权 SPI 调用数，不代表完整产品所有 SQL；普通接口认证、资源权限、页面可用性和后台任务仍可能查库。
+活动读取回归使用真实 `AiAccess` 和受控授权 SPI：合成模型保持连接未结束时，连续三次增量读取的用户使用资格查询均为 0，2.2 秒活动巡检窗口也为 0。读取中途停用账号，本轮继续完成；下一次提问及手动重试拒绝，恢复启用后的新提问仅检查一次，同次受理/重试的幂等重发不重复查。自动重试跨停用继续执行。`--identity-scope`（也包含于 `--task-contracts`）覆盖服务端准入凭据、精确身份/组织/代理匹配、配置权限不复用、新准入不继承旧资格、嵌套及异常清理、显式线程传递和部署版本变化。查询计数是隔离夹具的授权 SPI 调用数，不代表完整产品所有 SQL；普通接口认证、资源权限、页面可用性和后台任务仍可能查库。
 
 `uv run python tests/ai-service/run.py --metadata-tasks --ai-classpath <已有依赖类路径文件>` 使用本机 Chrome、已有的前端与 Playwright 依赖和隔离 H2。从英文 SQL 助手面板发出对话级语言要求，保持该对话打开，再从真实数据源「表与字段说明」和「表关联」组件提交后台任务。上游 HTTP 逐条核对系统指令和物理元数据，业务接口回读表、字段、关联的生成来源、人工保存保护和写回统计。身份、物理目录与模型答复受控，此项不评估真实供应商模型质量。可用 `AI_BROWSER_TEST_PORT` 选择 Vite 端口，默认 15494。
 
-配置读取通过 Hibernate StatementInspector 按线程统计实际 SQL：`--conversation` 断言每次增量读取和活动巡检均为 0 次全局配置查询，空闲仍为零；在资源鉴权过程中关闭 AI 或完成关闭/重开，已受理回答继续完成，新提问在关闭期间拒绝，重新开启后保留聊天历史。自动重试同样跨越关闭继续使用原请求；`--recovery-tools` 在真实工具调用间修改模型、凭据、预算和超时并关闭 AI，验证本轮保持原快照、下轮使用新值；该工具夹具使用真实 AiAccess，断言中途用户停用不增加使用资格查询，恢复后的完整新工具问题只检查一次。`--runtime` 验证每次使用策略版本校验只查询一次全局配置和一次空间策略，下一次校验立即观察空间禁用/新版本、缺失策略继承全局，以及社区身份不查询空间策略。使用隔离 H2，不代表生产查询计划或多用户负载结果。
+配置读取通过 Hibernate StatementInspector 按线程统计实际 SQL：`--conversation` 断言每次增量读取和活动巡检均为 0 次全局配置查询，空闲仍为零；在资源鉴权过程中关闭 AI 或完成关闭/重开，已受理回答继续完成，新提问在关闭期间拒绝，重新开启后保留聊天历史。自动重试同样跨越关闭继续使用原请求；`--recovery-tools` 在真实工具调用间修改模型、凭据、预算和超时并关闭 AI，验证本轮保持原快照、下轮使用新值；该工具夹具使用真实 AiAccess，断言中途用户停用不增加使用资格查询，恢复后的完整新工具问题只检查一次。`--runtime` 验证每次使用策略版本校验只查询一次全局配置和一次组织策略，下一次校验立即观察组织禁用/新版本、缺失策略继承全局，以及社区身份不查询组织策略。使用隔离 H2，不代表生产查询计划或多用户负载结果。
 
 `ConversationRegression.java` runs actual dialogue MVC routes and real controlled loopback model HTTP, replacing only approved scene/identity/model boundaries. It covers multiround isolation and aggregate budgets, a first SSE increment while upstream is still blocked, fast private/token bursts under a five-second deadline with a deliberately slow scene READ boundary, cursor/terminal behavior, same-session and interactive admission, stop before/after the first delta, healthy parallel-stream isolation, cancellation history exclusion, protocol/output/UTF-8 failures, finite timeout, buffered-delivery permission revocation/configuration snapshots, active close/shutdown, and capacity recovery after an abandoned client. The same runner verifies one-shot capability submission without chat history, refusal of one-shot continuation, repeated-button capacity release, typed suggestions and fresh application authorization. It includes ToolConversationRegression through the actual SQL scene and the approved external DatasourceApi seam: actual table/field tool roundtrips, invalid candidate → model correction → PASS revalidation, split arguments, correlation/follow-up transcript, safe projection, invalid/out-of-scope calls, whole-round token reservations, definitions/results input budgets, repeat bounds, stop/late results and mid-tool READ revocation. `SqlStaticValidationRegression` independently covers the public pure validation boundary with the declared syntax/reference/security corpus and cancellation/deadline refusal. It also keeps the native synchronous SDK, original controlled transport/pool, community permission parity and keyring regressions. It starts neither DataEase nor a business database and calls no real model.
 
@@ -230,6 +235,11 @@ npm --prefix tests/browser test -- --config=playwright.dataset-calc-assistant.co
 ```
 
 两组浏览器回归加载实际数据集 SQL 编辑器和计算字段抽屉，验证追问、工具明细、建议应用、停止、重答与重连。SQL 配置中的编辑器用例核对 `table_outside_task` 的步骤说明、旧结果兼容和整轮失败提示。共享面板用例覆盖增量回答跟随、上翻暂停、回到底部恢复和展开详情时的阅读位置。独立后台任务的幂等提交、撤销、结果读取、通知确认和原会话导入由下文的任务接口回归覆盖。
+
+按[助手回归范围](../../docs/development/validation.md#助手回归范围)选择用例，核对[编辑器引用与生成依据](../../docs/ai/conversation.md#编辑器引用与生成依据)。
+
+- [SQL 引用用例](../browser/specs/dataset-sql-assistant-reference.spec.cjs)同时检查两个编辑器。核对「引用到助手」位于代码区下方，收起助手或确认 AI 停用后按钮消失，多行原文可展开。SQL 用例还核对发送时固定的版本，以及修改草稿后排除旧预览。
+- [计算字段引用用例](../browser/specs/dataset-calc-assistant-reference.spec.cjs)检查切换引用、定位原提问和保留待发追问。[计算字段多轮对话用例](../browser/specs/dataset-calc-assistant-turns.spec.cjs)检查取消指定后能否自动沿用仍适用的建议。
 
 计算字段的定向后端入口为 `uv run python tests/ai-service/run.py --recovery-tools --ai-classpath /path/to/current-runtime-classpath.txt`。受控模型覆盖正文示例与建议卡、同名字段澄清和本轮纠正、参数归属、候选顺序校验、失败反馈、建议应用、方言及画布限制。实际模型能否按自然提问选择解释、生成或修正，需要在编辑器中另行核对。脚本随后运行 `CalcFieldPreviewRegression`，用合成数据在 H2 的 MySQL 兼容模式和 Calcite 上区分一行 SQL `NULL`、一行空文本、零行和执行错误，并核对文本公式的实际预览值。上面的 `playwright.dataset-calc-assistant.config.cjs` 覆盖入口可见性、手动校验、零行建议的应用以及三种界面语言的无样本提示。
 
@@ -245,7 +255,7 @@ uv run python tests/ai-service/run.py --task-idle
 
 沿同一 runner 的既有依赖前提，`--task-contracts` 是公开 MVC/JSON 的快速红绿入口：幂等受理、改输入拒绝、重试键绑定原尝试、字符串 ID、有界准入、后台整次任务名额及工具、撤权读取与安全取消、连续终态提交失败恢复。测试身份和业务场景受控，传输调用真实本机合成模型 HTTP，元数据库为隔离 H2。离线 Hibernate 检查 PostgreSQL/MySQL/H2 的字符字段 DDL/JDBC 映射，不等于这些数据库全部实测。
 
-`--only-tasks` 还运行 TaskClusterRegression：拥有随机 loopback 端口的 H2 TCP 与独立 JVM 后端节点，通过真实 HTTP 访问实际 MVC/API/runtime/JPA。覆盖同时受理/只领取一次、跨节点取消、超过前台租期无轮询完成、QUEUED 跨进程恢复、进程 STOP/CONT 与过期归属 fencing、禁止自动续跑、全部节点重启后的持久结果，以及本人/撤权拒绝与仅进行中列表。进程、数据库和临时目录均由夹具创建并清理，不启动完整 DataEase，不使用产品登录凭据或业务数据库；不冒称 XPack 多空间权限、真实模型或 Redis 交互全局限额验收。完整默认回归包含本组测试并保留原前台/SDK 回归。
+`--only-tasks` 还运行 TaskClusterRegression：拥有随机 loopback 端口的 H2 TCP 与独立 JVM 后端节点，通过真实 HTTP 访问实际 MVC/API/runtime/JPA。覆盖同时受理/只领取一次、跨节点取消、超过前台租期无轮询完成、QUEUED 跨进程恢复、进程 STOP/CONT 与过期归属 fencing、禁止自动续跑、全部节点重启后的持久结果，以及本人/撤权拒绝与仅进行中列表。进程、数据库和临时目录均由夹具创建并清理，不启动完整 DataEase，不使用产品登录凭据或业务数据库；不冒称 XPack 多组织权限、真实模型或 Redis 交互全局限额验收。完整默认回归包含本组测试并保留原前台/SDK 回归。
 
 `--task-idle` 是空闲调度的独立红绿入口：通过隔离 H2 的实际执行统计，观察全空、仅历史终态、AI 关闭三种状态各 4 秒的任务 SQL、调度行锁及正文查询；心跳单独计数并断言为零。断言每窗口任务 SQL 不超过 8 次且仍存在兜底探测、无调度锁或正文读取。实际 HTTP 提交分别覆盖本机唤醒、无调度器的另一 JVM 受理后被工作节点发现、重新启用后继续处理新任务；记录受理到领取耗时，正常隔离环境上限为 2 秒加 500ms 测试调度容差。该容差不扩大产品承诺。`--task-contracts` 同时覆盖受理提交失败回滚后，超过兜底间隔仍没有任务或模型请求。性能统计只代表此隔离库与实际运行版本，不代表所有生产数据库的查询计划或容量。
 
@@ -267,7 +277,7 @@ uv run python tests/ai-service/run.py --task-progress --progress-case text-burst
 
 ## 任务迁移升级回归
 
-`uv run python tests/ai-service/run.py --task-upgrade --ai-classpath <已有依赖 classpath 文件>` 使用真实启动监听器与隔离 H2（关闭 ddl-auto），覆盖原 dev-v3 已完成 2.44、旧 2.45 失败重试和已有 AI 配置、任务及菜单的升级。另覆盖已完成旧 2.60 的库。新版本从 2.45 连续执行到 2.62，保留原版本记录、配置和已有任务；再次启动跳过已完成迁移。
+`uv run python tests/ai-service/run.py --task-upgrade --ai-classpath <已有依赖 classpath 文件>` 使用真实启动监听器与隔离 H2（关闭 ddl-auto），覆盖原 dev-v3 已完成 2.44、旧 2.45 失败重试和已有 AI 配置、任务及菜单的升级。另覆盖已完成旧 2.60 的库。检查升级后版本记录、配置和已有任务是否保留，再次启动是否跳过已完成迁移。预期版本序列见[迁移用例](TaskMigrationRegression.java)。
 
 ## Declared resource mutex regressions
 
@@ -290,7 +300,7 @@ These fixtures use synthetic identities and models, owned H2 and loopback ports.
 
 `uv run python tests/ai-service/run.py --retention --ai-classpath <既有依赖classpath文件>` 在独立 H2 样本上，通过公开设置/任务/审计 HTTP 与正式 `AiRetentionCleanup.clean()` 验证：默认值与管理员配置、旧请求兼容及 CAS、结果到期前后读取、通知确认、过期旧提交/重试/会话投递拒绝、混合尝试及运行/排队资源保护、交付分项提交失败、审计条目与父记录原子清理失败重跑、并发清理、晚到审计写入及定时缺口修复防复活。审计及清理结果只在隔离库读取观察。
 
-同一入口执行 2.56/2.58 的 MySQL/PostgreSQL/H2 方言注册表迁移及部分迁移重试，并验证审计期限补记、运行中任务保护、已完成条目保留和迟到写入隔离；承载数据库均为隔离 H2，不代表真实 MySQL/PostgreSQL 迁移。`--task-upgrade` 另通过实际启动迁移监听器验证从旧 AI 版本升级到 2.62，保留已有期限、配置和任务事实。已安装的真实 Vue/Playwright 配置回归中含独立留存字段及保存校验；这些隔离入口均不代替真实登录、配置模型或许可环境验收。
+同一入口执行 2.56/2.58 的 MySQL/PostgreSQL/H2 方言注册表迁移及部分迁移重试，并验证审计期限补记、运行中任务保护、已完成条目保留和迟到写入隔离；承载数据库均为隔离 H2，不代表真实 MySQL/PostgreSQL 迁移。验证旧版本升级后是否保留已有期限、配置和任务记录，见[任务迁移升级回归](#任务迁移升级回归)。已安装的真实 Vue/Playwright 配置回归中含独立留存字段及保存校验；这些隔离入口均不代替真实登录、配置模型或许可环境验收。
 
 `uv run python tests/ai-service/run.py --audit-recovery --ai-classpath <既有依赖classpath文件>` 通过独立 JVM、共享隔离 H2 和本机合成模型验证实际工作进程被强制结束后，其他节点补记中断审计。覆盖执行开始后修改留存配置仍采用原快照、保留已采集请求、缺失结果不伪造、不重发模型，以及到期清理重复执行。运行期不连接产品数据库或已配置模型。
 
@@ -319,16 +329,16 @@ The licensed AI authorization SPI requires explicit `Boolean.TRUE` (`checkAiAllo
 
 `uv run python tests/ai-service/run.py --model-limits --ai-classpath <已解析的依赖类路径文件>` 验证默认跟随模型、0/64K/1M 设置、真实本机模型 HTTP 参数省略、普通/工具增量响应，以及与模型发送相关的配置权限、非法输入、版本冲突和旧客户端省略字段。2.62 为每次提问的模型请求上限补入默认值 12。回归也覆盖 2.59 修复 Hibernate 隐式 0 值后的配置保存前提。2.59 修复任务容量、重试等待和留存天数的不合法值；保留合法的 0 次重试、已有自定义长度及历史执行快照。`--conversation` 验证完整对话协议（含同步/增量截断专用错误），`--recovery-tools` 验证工具协议、实际模型请求次数、每次请求的输出上限，以及两个编辑器失败事件与授权审计的对应关系。设置 `AI_EDITOR_BUDGET_BROWSER=1` 后，该回归还会通过浏览器连接同一个隔离服务，检查请求次数耗尽和模型认证失败的页面提示。
 
-页面定向回归使用 `npm --prefix tests/browser test -- --config=playwright.ai-service.config.mjs --grep 'model length limits'`。正式 SQL 编辑器的截断提示由 `playwright.dataset-sql-assistant.config.cjs --grep 'truncated response'` 覆盖。
+页面定向回归使用 `npm --prefix tests/browser test -- --config=playwright.ai-service.config.mjs --grep '长度保留编辑文本和单位'`。正式 SQL 编辑器的截断提示由 `playwright.dataset-sql-assistant.config.cjs --grep 'truncated response'` 覆盖。
 
 ## 社区 AI 身份分流回归（2026-12-02）
 
 社区 AI 使用与配置在核心复用已认证 admin，不调用 XPack 专属社区检查。以下定向入口均重新编译当前源码，使用合成许可证和身份、隔离 H2，不改变产品许可证或业务数据：
 
 ```sh
-python3 tests/ai-service/run.py --identity-scope --xpack --ai-classpath /tmp/ai-dependencies
-python3 tests/ai-service/run.py --community --ai-classpath /tmp/ai-dependencies
-python3 tests/ai-service/run.py --task-contracts --xpack --ai-classpath /tmp/ai-dependencies
+uv run python tests/ai-service/run.py --identity-scope --xpack --ai-classpath /tmp/ai-dependencies
+uv run python tests/ai-service/run.py --community --ai-classpath /tmp/ai-dependencies
+uv run python tests/ai-service/run.py --task-contracts --xpack --ai-classpath /tmp/ai-dependencies
 ```
 
 `--community` 验证 admin 使用系统默认模型、历史企业组织策略冻结、组织写入拒绝，以及普通账号、匿名、分享身份、代理不能复用 admin 模型。`--identity-scope` 验证真实替补部署、加载 XPack 但无有效许可证、未建立身份的线程拒绝、受信后台作用域与已受理问题跨线程、许可证源故障和身份清理。合成 XPack 社区检查一旦被调用立即抛出断言；企业授权仍要求显式允许。旧 SDK 社区方法保留兼容，但不再处于 XPack 许可证排除列表。

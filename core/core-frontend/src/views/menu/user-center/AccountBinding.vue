@@ -27,6 +27,7 @@ import LarkQr from '@/views/component/login/LarkQr.vue'
 import LarksuiteQr from '@/views/component/login/LarksuiteQr.vue'
 import casIcon from '@/assets/svg/logo_cas.svg'
 import oidcIcon from '@/assets/svg/btn_oidc.svg'
+import samlIcon from '@/assets/svg/logo_saml.svg'
 import ldapIcon from '@/assets/svg/logo_ldap.svg'
 import oauthIcon from '@/assets/svg/logo_oauth.svg'
 import wecomIcon from '@/assets/svg/logo_wechat-work.svg'
@@ -73,6 +74,15 @@ const providers = ref([
     key: 'ldap',
     name: 'LDAP',
     icon: ldapIcon,
+    enterprise: true,
+    enable: false,
+    account: ''
+  },
+  {
+    origin: 10,
+    key: 'saml2',
+    name: 'SAML2',
+    icon: samlIcon,
     enterprise: true,
     enable: false,
     account: ''
@@ -189,6 +199,10 @@ const redirect = () => {
   if (origin === 9) {
     if (!oauth2) throw new Error('Missing OAuth2 authorization')
     window.location.assign(oauth2AuthorizationUrl({ ...oauth2, state, redirectUri }))
+  } else if (origin === 10) {
+    const url = new URL(redirectUri)
+    if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Invalid SAML2 URL')
+    window.location.assign(url.href)
   } else if (path) {
     window.location.assign(
       `${path}?state=${encodeURIComponent(state)}#/user-center/index?bindState=${state}`
@@ -388,7 +402,7 @@ onMounted(async () => {
     <el-dialog
       v-model="visible"
       :title="t('commons.bind') + ' ' + selected.name"
-      width="500px"
+      width="560px"
       align-center
       append-to-body
       modal-class="account-binding-overlay"
@@ -759,7 +773,7 @@ onMounted(async () => {
   padding: 0;
   max-width: calc(100vw - 32px);
   border-radius: 10px;
-  max-height: min(680px, calc(100dvh - 38px));
+  max-height: min(720px, calc(100dvh - 38px));
   display: flex;
   flex-direction: column;
   .ed-button {

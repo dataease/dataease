@@ -1,5 +1,10 @@
 export const DataEaseToolbarUIZhTW = {
   'dataease-spreadsheet': {
+    replaceBlocked: {
+      detail: '{0}。相符項目包含明細表中的唯讀儲存格。',
+      pivot: '{0}。相符項目包含樞紐分析表中的唯讀儲存格。',
+      both: '{0}。相符項目包含明細表和樞紐分析表中的唯讀儲存格。'
+    },
     menu: {
       add: '新增',
       insert: '插入',

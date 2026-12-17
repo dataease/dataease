@@ -68,7 +68,6 @@ const server = await createServer({
       },
       { find: "@/api/login", replacement: path.join(root, "login-api.js") },
       { find: "@/router", replacement: path.join(root, "router.js") },
-      { find: "@/utils/logout", replacement: path.join(root, "login-api.js") },
       {
         find: "./PlatformClient",
         replacement: path.join(root, "login-api.js"),
