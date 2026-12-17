@@ -8,7 +8,7 @@ import { useI18n } from '@/hooks/web/useI18n'
 import iconAiFilled from '@/assets/svg/icon_ai_filled.svg'
 import iconArrowUpOutlined from '@/assets/svg/icon_arrow-up_outlined.svg'
 import iconSquareFilled from '@/assets/svg/icon_square_filled.svg'
-import { ElScrollbar } from 'element-plus-secondary'
+import { ElInput, ElScrollbar } from 'element-plus-secondary'
 import { Icon } from '@/components/icon-custom'
 import AssistantAnswer from './AssistantAnswer.vue'
 
@@ -26,6 +26,8 @@ const props = defineProps<{
   sendStatus?: { text: string; detail: string }
 }>()
 const input = defineModel<string>({ default: '' })
+const inputField = ref<InstanceType<typeof ElInput>>()
+defineExpose({ focusInput: () => inputField.value?.focus() })
 const emit = defineEmits<{
   (event: 'send'): void
   (event: 'send-blocked'): void
@@ -231,12 +233,6 @@ const resizeKey = (event: KeyboardEvent) => {
       </div>
       <slot name="header-actions" />
     </header>
-    <div v-if="!turns.length" class="assistant-empty">
-      <el-icon class="assistant-empty-icon">
-        <Icon name="icon_ai_filled"><iconAiFilled class="svg-icon" /></Icon>
-      </el-icon>
-      <span class="assistant-empty-text">{{ t('ai_conversation.empty_guide') }}</span>
-    </div>
     <el-scrollbar
       :id="logId"
       ref="conversation"
@@ -245,6 +241,12 @@ const resizeKey = (event: KeyboardEvent) => {
       @scroll="onConversationScroll"
       @click.capture="onDisclosureClick"
     >
+      <div v-if="!turns.length" class="assistant-empty">
+        <el-icon class="assistant-empty-icon">
+          <Icon name="icon_ai_filled"><iconAiFilled class="svg-icon" /></Icon>
+        </el-icon>
+        <span class="assistant-empty-text">{{ t('ai_conversation.empty_guide') }}</span>
+      </div>
       <div ref="conversationContent">
         <article
           v-for="group in groups"
@@ -273,11 +275,13 @@ const resizeKey = (event: KeyboardEvent) => {
         <slot name="notice" />
       </div>
     </el-scrollbar>
-    <div v-if="$slots.reference" class="composer-reference">
-      <slot name="reference" :locate-question="locateQuestion" />
+    <div v-if="$slots.status" class="composer-status">
+      <slot name="status" />
     </div>
     <footer class="composer">
+      <slot name="reference" :locate-question="locateQuestion" />
       <el-input
+        ref="inputField"
         class="composer-input"
         type="textarea"
         :autosize="inputAutosize"
@@ -290,7 +294,8 @@ const resizeKey = (event: KeyboardEvent) => {
         @compositionend="composing = false"
         @keydown="keydown"
       />
-      <div v-if="$slots.actions || sendStatus" class="composer-actions">
+      <div class="composer-actions">
+        <slot name="draft-action" />
         <small v-if="sendStatus" class="send-hint">
           <el-tooltip :content="sendStatus.detail" :trigger="['hover', 'focus']" placement="top">
             <span class="send-status" role="status" tabindex="0" :aria-label="sendStatus.detail">
@@ -299,29 +304,29 @@ const resizeKey = (event: KeyboardEvent) => {
           </el-tooltip>
         </small>
         <slot name="actions" />
+        <el-tooltip :content="submitTooltip" placement="top" effect="dark">
+          <span class="composer-submit-wrap">
+            <button
+              type="button"
+              class="composer-submit"
+              :class="{ active: stoppable || canSend }"
+              :disabled="!stoppable && !canSend"
+              :data-testid="stoppable ? stopTestId : sendTestId"
+              :aria-label="stoppable ? t('ai_conversation.stop') : t('ai_conversation.send')"
+              @click="stoppable ? emit('stop') : send()"
+            >
+              <el-icon>
+                <Icon :name="stoppable ? 'icon_square_filled' : 'icon_arrow-up_outlined'">
+                  <component
+                    :is="stoppable ? iconSquareFilled : iconArrowUpOutlined"
+                    class="svg-icon"
+                  />
+                </Icon>
+              </el-icon>
+            </button>
+          </span>
+        </el-tooltip>
       </div>
-      <el-tooltip :content="submitTooltip" placement="top" effect="dark">
-        <span class="composer-submit-wrap">
-          <button
-            type="button"
-            class="composer-submit"
-            :class="{ active: stoppable || canSend }"
-            :disabled="!stoppable && !canSend"
-            :data-testid="stoppable ? stopTestId : sendTestId"
-            :aria-label="stoppable ? t('ai_conversation.stop') : t('ai_conversation.send')"
-            @click="stoppable ? emit('stop') : send()"
-          >
-            <el-icon>
-              <Icon :name="stoppable ? 'icon_square_filled' : 'icon_arrow-up_outlined'">
-                <component
-                  :is="stoppable ? iconSquareFilled : iconArrowUpOutlined"
-                  class="svg-icon"
-                />
-              </Icon>
-            </el-icon>
-          </button>
-        </span>
-      </el-tooltip>
     </footer>
   </aside>
 </template>
@@ -392,7 +397,8 @@ const resizeKey = (event: KeyboardEvent) => {
 }
 .assistant-empty {
   position: absolute;
-  top: 296px;
+  top: min(270px, 50%);
+  transform: translateY(-50%);
   left: 0;
   right: 0;
   height: 60px;
@@ -414,6 +420,7 @@ const resizeKey = (event: KeyboardEvent) => {
   text-align: center;
 }
 .conversation {
+  container-type: size;
   min-height: 0;
   min-width: 0;
   flex: 1;
@@ -424,6 +431,11 @@ const resizeKey = (event: KeyboardEvent) => {
   :deep(.ed-scrollbar__view) {
     padding: 16px;
     box-sizing: border-box;
+  }
+}
+@container (max-height: 84px) {
+  .assistant-empty {
+    display: none;
   }
 }
 article,
@@ -467,10 +479,13 @@ article + article {
 .attempt[open] > summary {
   margin-bottom: 10px;
 }
-.composer-reference {
+.composer-status {
   flex: none;
   min-width: 0;
   margin: 0 16px 8px;
+  &:empty {
+    display: none;
+  }
   :deep(p) {
     margin: 0;
   }
@@ -480,7 +495,6 @@ article + article {
   flex: none;
   min-width: 0;
   min-height: 92px;
-  max-height: 200px;
   box-sizing: border-box;
   margin: 0 16px 16px;
   padding: 0;
@@ -501,7 +515,7 @@ article + article {
 
   :deep(.ed-textarea__inner) {
     box-sizing: border-box;
-    padding: 12px 12px 56px 12px;
+    padding: 11px 12px 8px;
     border: none;
     border-radius: 0;
     background: transparent;
@@ -527,12 +541,10 @@ article + article {
 }
 .composer-actions {
   justify-content: flex-end;
-  padding: 0 56px 12px 12px;
+  padding: 0 12px 11px;
 }
 .composer-submit-wrap {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
+  flex: none;
   width: 32px;
   height: 32px;
 }

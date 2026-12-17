@@ -82,10 +82,10 @@ export default {
     previous_answer: 'Previous answer',
     send_shortcut: 'Enter to send, Shift+Enter for a new line',
     new_conversation: 'New conversation',
-    include_basis: 'Use this reference',
+    reference_editor_sql: 'Quote editor SQL',
+    reference_editor_formula: 'Quote editor formula',
+    cancel_reference: 'Remove reference',
     locate_question: 'Go to the original question for {suggestion}',
-    automatic_basis: 'Automatic',
-    basis_source: 'Reference source for this message',
     current_sql: 'Current editor SQL',
     current_formula: 'Current editor formula',
     no_sql_reference: 'No SQL reference',
@@ -95,8 +95,6 @@ export default {
     hide_sql: 'Hide SQL',
     view_formula: 'View formula',
     hide_formula: 'Hide formula',
-    preview_reference_hint:
-      'Includes the SQL and execution status from the last manual preview. Result rows are excluded.',
     calc_title: 'Calculated field assistant',
     calc_no_creation_folder:
       'You cannot create a dataset in any folder. Ask an administrator for Manage permission on a dataset folder.',

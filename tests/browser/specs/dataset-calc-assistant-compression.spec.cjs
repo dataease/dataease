@@ -95,11 +95,8 @@ for (const editor of ["SQL", "计算字段"]) {
         await first.getByRole("button", { name: "基于此建议追问" }).click();
         await ask("重新校验当前公式", "当前草稿预览无数据");
       }
-      await panel
-        .getByRole("combobox", { name: "本轮引用来源" })
-        .selectOption({
-          label: editor === "SQL" ? "不引用 SQL" : "不引用公式",
-        });
+      await code.fill("");
+      await expect(panel.locator(".assistant-reference")).toHaveCount(0);
       await ask("仅沿用已确认口径", "只沿用已確認口徑");
       await ask("换个话题，解释采购", "Purchase definition");
       const denied = await page.request.post(latest.url(), {
@@ -112,7 +109,7 @@ for (const editor of ["SQL", "计算字段"]) {
       });
       expect(denied.status()).toBe(403);
       expect(await denied.text()).not.toContain("排除拒付");
-      await panel.getByRole("button", { name: "新对话", exact: true }).click();
+      await panel.getByRole("button", { name: "新建对话", exact: true }).click();
       await ask("新会话的步骤 1？", "新对话无此步骤");
       const sessionUrl = new URL(latest.url());
       sessionUrl.pathname = sessionUrl.pathname.replace(/\/executions$/, "");
@@ -121,7 +118,7 @@ for (const editor of ["SQL", "计算字段"]) {
           response.request().method() === "DELETE" &&
           response.url() === sessionUrl.href
       );
-      await panel.getByRole("button", { name: "新对话", exact: true }).click();
+      await panel.getByRole("button", { name: "新建对话", exact: true }).click();
       expect((await close).ok()).toBe(true);
     }
   );
@@ -138,19 +135,25 @@ test("手动重答后的澄清沿用原失败预览，即使同一草稿已另�
     route.fulfill({ json: { available: true } })
   );
   const failedSql = "SELECT unknown_amount FROM AI_PROBE";
+  let failedOnce = false;
   await page.route("**/fixture-api/dataset/previewSql", (route) => {
     const sql = Buffer.from(
       route.request().postDataJSON().sql,
       "base64"
     ).toString();
-    if (sql === failedSql)
+    if (sql === failedSql && !failedOnce) {
+      failedOnce = true;
       return route.fulfill({
         status: 400,
         json: { msg: "Unknown column 'unknown_amount'" },
       });
+    }
     return route.fulfill({
       json: {
-        data: { data: [{ n: 77 }], fields: [{ originName: "n", deType: 2 }] },
+        data: {
+          data: [{ unknown_amount: 77 }],
+          fields: [{ originName: "unknown_amount", deType: 2 }],
+        },
       },
     });
   });
@@ -166,7 +169,6 @@ test("手动重答后的澄清沿用原失败预览，即使同一草稿已另�
   );
   await run.click();
   await failure;
-  await draft.fill("SELECT 77 AS n");
   await page.getByTestId("dataset-sql-assistant-toggle").click();
   const panel = page.getByTestId("dataset-sql-assistant-panel");
   const openings = [];
@@ -174,7 +176,7 @@ test("手动重答后的澄清沿用原失败预览，即使同一草稿已另�
     if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/conversations"))
       openings.push(request.postDataJSON());
   });
-  await panel.getByRole("combobox", { name: "本轮引用来源" }).selectOption("preview");
+  await expect(panel.locator(".assistant-reference")).toHaveCount(0);
   await panel.getByRole("textbox").fill("解释刚才手动预览的问题");
   await page.getByTestId("dataset-sql-assistant-send").click();
   await panel.getByRole("button", { name: "重试" }).click();
@@ -194,7 +196,7 @@ test("手动重答后的澄清沿用原失败预览，即使同一草稿已另�
     isCross: true,
     currentIsCross: true,
   });
-  expect(openings[0].preview.revision).toBeLessThan(
+  expect(openings[0].preview.revision).toBe(
     openings[0].preview.currentRevision
   );
   expect(openings[1]).toMatchObject({
@@ -203,7 +205,8 @@ test("手动重答后的澄清沿用原失败预览，即使同一草稿已另�
     sql: failedSql,
     preview: openings[0].preview,
   });
-  await expect(draft).toHaveText("SELECT 77 AS n");
+  await expect(draft).toHaveText(failedSql);
+  await draft.fill("SELECT 77 AS n");
   await panel.getByRole("textbox").fill("解释当前 SQL 草稿");
   await page.getByTestId("dataset-sql-assistant-send").click();
   await expect(panel.getByRole("article").last()).toContainText(

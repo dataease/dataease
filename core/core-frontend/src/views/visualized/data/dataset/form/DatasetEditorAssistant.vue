@@ -192,6 +192,11 @@ const capacityReached = ref(false)
 type SuggestionSource = number | `${number}.${number}`
 type BasisSource = SuggestionSource | 'draft' | 'preview' | 'none'
 const selectedBasis = ref<BasisSource | 'auto'>('auto')
+const panel = ref<{ focusInput: () => void }>()
+const selectReference = (source: SuggestionSource | 'draft' | 'auto') => {
+  selectedBasis.value = source
+  panel.value?.focusInput()
+}
 const copiedSuggestion = ref<{ reference: AiSuggestionReference; afterTurn: number }>()
 const busy = ref(false)
 const connecting = ref(false)
@@ -724,32 +729,8 @@ const referenceOrigin = computed(() => {
     questionId: prior.turn.questionId
   }
 })
-const suggestionOptions = computed(() =>
-  turns.value.flatMap(turn =>
-    turnSuggestions(turn).map(result => ({
-      value: suggestionSource(turn, result),
-      label: suggestionLabel(turn, result)
-    }))
-  )
-)
-const referenceOptions = computed(() => [
-  {
-    value: 'auto' as const,
-    label:
-      tr('automatic_basis') + ' · ' + (automaticBasis.value?.label ?? tr('unavailable_reference'))
-  },
-  { value: 'draft' as const, label: draftLabel() },
-  ...(props.preview && props.resourceId
-    ? [
-        {
-          value: 'preview' as const,
-          label: tr(props.preview.outcome === 'SUCCESS' ? 'successful_preview' : 'failed_preview')
-        }
-      ]
-    : []),
-  ...suggestionOptions.value,
-  { value: 'none' as const, label: noneLabel() }
-])
+const canReference = computed(() => available.value && !busy.value && !conversationPaused.value)
+const hasDraft = computed(() => !!chooseBasis('draft')?.sql.trim())
 watch(
   () => props.preview,
   () => {
@@ -1648,6 +1629,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
   <Teleport :to="host">
     <AssistantConversationPanel
       v-if="assistantVisible && expanded"
+      ref="panel"
       class="dataset-sql-assistant"
       data-testid="dataset-sql-assistant-panel"
       input-test-id="dataset-sql-assistant-input"
@@ -1850,7 +1832,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
               secondary
               :disabled="!available || busy || applying"
               data-testid="dataset-sql-assistant-reference"
-              @click="!turn.archived && (selectedBasis = suggestionSource(turn, result))"
+              @click="!turn.archived && selectReference(suggestionSource(turn, result))"
             >
               <template #icon>
                 <el-icon>
@@ -1904,7 +1886,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
         />
         <p v-if="failure" role="alert">{{ failure }}</p>
       </template>
-      <template #reference="{ locateQuestion }">
+      <template #status>
         <p v-if="!available && !boundaryIssue" role="status">{{ unavailableNotice }}</p>
         <p v-if="submissionUnknown" role="status">{{ tr('submission_unknown') }}</p>
         <p v-else-if="openingInterrupted || (disconnected && !turns.length)" role="alert">
@@ -1914,19 +1896,34 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
         </p>
         <p v-else-if="capacityReached" role="alert">{{ tr('session_capacity') }}</p>
         <p v-else-if="ended && (available || !conversationPaused)" role="status">{{ tr(ended) }}</p>
+      </template>
+      <template #reference="{ locateQuestion }">
         <AssistantReference
-          v-if="available && !busy && !conversationPaused"
-          :model-value="selectedBasis"
-          @update:model-value="selectedBasis = $event"
-          :options="referenceOptions"
+          v-if="canReference && selectedBasis !== 'auto'"
+          :key="selectedBasis"
           :text="currentBasis?.sql"
           :origin="referenceOrigin"
           @locate="locateQuestion"
-          :caption="currentBasis?.label ?? ''"
+          @cancel="selectReference('auto')"
+          :caption="currentBasis?.label ?? tr('unavailable_reference')"
           :show-label="tr(calcFieldDraft ? 'view_formula' : 'view_sql')"
           :hide-label="tr(calcFieldDraft ? 'hide_formula' : 'hide_sql')"
-          :hint="currentBasis?.preview ? tr('preview_reference_hint') : undefined"
         />
+      </template>
+      <template #draft-action>
+        <button
+          v-if="canReference && selectedBasis !== 'draft' && hasDraft"
+          type="button"
+          class="reference-draft"
+          @click="selectReference('draft')"
+        >
+          <el-icon>
+            <Icon name="icon_reference_outlined"><iconReferenceOutlined class="svg-icon" /></Icon>
+          </el-icon>
+          <span>{{
+            tr(calcFieldDraft ? 'reference_editor_formula' : 'reference_editor_sql')
+          }}</span>
+        </button>
       </template>
       <template
         v-if="!openingInterrupted && !busy && turns.at(-1)?.status === 'UNREACHABLE'"
@@ -1941,6 +1938,32 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
 </template>
 
 <style scoped lang="less">
+.reference-draft {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 38px);
+  margin-right: auto;
+  padding: 3px 10px;
+  border: 1px solid var(--ed-border-color);
+  border-radius: 6px;
+  background: var(--ed-bg-color);
+  color: var(--ed-text-color-regular);
+  font-size: 14px;
+  line-height: 22px;
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    border-color: var(--ed-color-primary);
+    color: var(--ed-color-primary);
+  }
+  span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
 .assistant-toggle {
   width: 28px;
   height: 28px;
