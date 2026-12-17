@@ -140,6 +140,7 @@
                   :width="280"
                   popper-class="reset-secret-popover"
                   :virtual-ref="scope.row.buttonRef"
+                  virtual-triggering
                   trigger="click"
                   :ref="
                     el => {

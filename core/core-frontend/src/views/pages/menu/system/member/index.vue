@@ -381,6 +381,7 @@ const cancelRole = (row: any) => {
                 placement="right"
                 :width="300"
                 :virtual-ref="row.buttonRef"
+                virtual-triggering
                 trigger="click"
                 :ref="
                   el => {

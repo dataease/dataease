@@ -2744,16 +2744,13 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
                     <el-table-column fixed="right" :label="t('chart.dimension')">
                       <template #default="scope">
                         <el-tooltip
+                          v-if="![3].includes(scope.row.extField)"
                           effect="dark"
                           :content="t('data_set.convert_to_indicator')"
                           placement="top"
                         >
                           <template #default>
-                            <el-button
-                              v-if="![3].includes(scope.row.extField)"
-                              text
-                              @click="handleFieldMore(scope.row, 'translate')"
-                            >
+                            <el-button text @click="handleFieldMore(scope.row, 'translate')">
                               <template #icon>
                                 <Icon name="icon_switch_outlined"
                                   ><icon_switch_outlined class="svg-icon"
@@ -2808,13 +2805,14 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
                           </template>
                         </el-tooltip>
 
-                        <el-tooltip effect="dark" :content="t('dataset.edit')" placement="top">
+                        <el-tooltip
+                          v-if="[2, 3].includes(scope.row.extField)"
+                          effect="dark"
+                          :content="t('dataset.edit')"
+                          placement="top"
+                        >
                           <template #default>
-                            <el-button
-                              v-if="[2, 3].includes(scope.row.extField)"
-                              text
-                              @click="handleFieldMore(scope.row, 'editor')"
-                            >
+                            <el-button text @click="handleFieldMore(scope.row, 'editor')">
                               <template #icon>
                                 <Icon name="icon_edit_outlined"
                                   ><icon_edit_outlined class="svg-icon"
@@ -3049,13 +3047,14 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
                           </template>
                         </el-tooltip>
 
-                        <el-tooltip effect="dark" :content="t('dataset.edit')" placement="top">
+                        <el-tooltip
+                          v-if="scope.row.extField === 2"
+                          effect="dark"
+                          :content="t('dataset.edit')"
+                          placement="top"
+                        >
                           <template #default>
-                            <el-button
-                              v-if="scope.row.extField === 2"
-                              text
-                              @click="handleFieldMore(scope.row, 'editor')"
-                            >
+                            <el-button text @click="handleFieldMore(scope.row, 'editor')">
                               <template #icon>
                                 <Icon name="icon_edit_outlined"
                                   ><icon_edit_outlined class="svg-icon"
