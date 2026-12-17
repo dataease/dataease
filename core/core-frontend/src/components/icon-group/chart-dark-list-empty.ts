@@ -23,6 +23,7 @@ const iconChartMapEmpty = {
   'icon_group-bar_light': 'bar-group-dark',
   'icon_group-combination_light': 'chart-mix-group-dark',
   icon_heatmap_light: 't-heatmap-dark',
+  icon_metric_board: 'metric-board-dark',
   icon_indicator_light: 'indicator-dark',
   'icon_interval-bar_light': 'bar-range-dark',
   'icon_k-line_light': 'stock-line-dark',

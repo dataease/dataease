@@ -17,6 +17,7 @@ export enum ChartLibraryType {
   S2 = 's2',
   RICH_TEXT = 'rich-text',
   PICTURE_GROUP = 'picture-group',
+  METRIC_BOARD = 'metric-board',
   INDICATOR = 'indicator'
 }
 export abstract class ChartWrapper<O> {

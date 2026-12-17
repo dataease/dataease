@@ -11,6 +11,7 @@ import icon_drilling_outlined from '@/assets/svg/icon_drilling_outlined.svg'
 import { useI18n } from '@/hooks/web/useI18n'
 import { isChartRefreshPreview, useChartRefreshTimer } from '@/hooks/web/useChartRefreshTimer'
 import ChartComponentG2Plot from './components/ChartComponentG2Plot.vue'
+import DeMetricBoard from '@/custom-component/metric-board/DeMetricBoard.vue'
 import DeIndicator from '@/custom-component/indicator/DeIndicator.vue'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
 import { useAppStoreWithOut } from '@/store/modules/app'
@@ -1549,6 +1550,22 @@ const clearG2Tooltip = () => {
         :show-position="showPosition"
         :edit-mode="editMode"
         :suffixId="suffixId"
+      />
+      <de-metric-board
+        v-else-if="showChartView(ChartLibraryType.METRIC_BOARD)"
+        ref="chartComponent"
+        :view="view"
+        :element="element"
+        :editing="titleEditable"
+        :show-position="showPosition"
+        :font-family="fontFamily"
+        :common-params="commonParams"
+        :themes="canvasStyleData.dashboard.themeColor"
+        :scale="scale"
+        @onPointClick="onPointClick"
+        @onDrillFilters="onDrillFilters"
+        @onJumpClick="jumpClick"
+        @onComponentEvent="() => emit('onComponentEvent')"
       />
       <de-indicator
         :scale="scale"

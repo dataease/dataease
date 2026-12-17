@@ -335,7 +335,16 @@ public class ExcelExportContentService {
                                     Integer excelType = getExcelType(j, excelTypes, exportFields, viewInfo);
                                     if ((Objects.equals(excelType, DeTypeConstants.DE_INT) || Objects.equals(excelType, DeTypeConstants.DE_FLOAT)) && StringUtils.isNotEmpty(cellValObj.toString())) {
                                         BigDecimal numericValue = new BigDecimal(cellValObj.toString());
-                                        cell.setCellStyle(getNumericCellStyle(styleWorkbook, numericValue, numericStyles));
+                                        if ("metric-board".equals(viewInfo.getType()) && j < exportFields.size()
+                                                && exportFields.get(j).getFormatterCfg() != null
+                                                && "percent".equals(exportFields.get(j).getFormatterCfg().getType())) {
+                                            // Excel 以原始比率存储百分比，由单元格格式负责显示
+                                            var formatter = exportFields.get(j).getFormatterCfg();
+                                            cell.setCellStyle(autoFormatterStyles.computeIfAbsent("percent-" + j,
+                                                    key -> createCellStyle(styleWorkbook, formatter, null)));
+                                        } else {
+                                            cell.setCellStyle(getNumericCellStyle(styleWorkbook, numericValue, numericStyles));
+                                        }
                                         setNumericCellValue(cell, numericValue);
                                     } else if (cellValObj != null) {
                                         cell.setCellValue(cellValObj.toString());

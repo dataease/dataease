@@ -2,7 +2,7 @@
 import { iconChartMap } from '@/components/icon-group/chart-list'
 import { computed, reactive, ref, toRefs, defineAsyncComponent } from 'vue'
 import eventBus from '@/utils/eventBus'
-import { CHART_TYPE_CONFIGS } from '@/views/chart/components/editor/util/chart'
+import { CHART_TYPE_CONFIGS, selectableCharts } from '@/views/chart/components/editor/util/chart'
 import Icon from '@/components/icon-custom/src/Icon.vue'
 import { commonHandleDragEnd, commonHandleDragStart } from '@/utils/canvasUtils'
 import { ElScrollbar } from 'element-plus-secondary'
@@ -70,7 +70,7 @@ const chartGroupListScroll = computed(() => {
   return state.chartGroupList.reduce(
     (pre, next) => {
       if (next.display !== 'hidden') {
-        const height = (Math.floor((next.details.length - 1) / 3) + 1) * 88 + 20
+        const height = (Math.floor((selectableCharts(next.details).length - 1) / 3) + 1) * 88 + 20
         if (pre.top === 0) {
           pre.top += height
           pre[0] = next.category
@@ -164,7 +164,7 @@ const loadPluginCategory = data => {
           <el-col
             class="item"
             :span="8"
-            v-for="chartInfo in chartGroupInfo.details"
+            v-for="chartInfo in selectableCharts(chartGroupInfo.details)"
             :key="chartInfo.title"
           >
             <div

@@ -1,0 +1,469 @@
+package io.dataease.chart.charts.impl.numeric;
+
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
+import io.dataease.chart.charts.impl.DefaultChartHandler;
+import io.dataease.chart.constant.ChartConstants;
+import io.dataease.chart.utils.ChartDataBuild;
+import io.dataease.engine.sql.SQLProvider;
+import io.dataease.engine.trans.Dimension2SQLObj;
+import io.dataease.engine.trans.ExtWhere2Str;
+import io.dataease.engine.utils.Utils;
+import io.dataease.extensions.datasource.dto.DatasourceRequest;
+import io.dataease.extensions.view.util.FieldUtil;
+import io.dataease.exception.DEException;
+import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
+import io.dataease.extensions.datasource.model.SQLMeta;
+import io.dataease.extensions.datasource.provider.Provider;
+import io.dataease.extensions.view.dto.*;
+import io.dataease.extensions.view.filter.FilterTreeObj;
+import io.dataease.i18n.Translator;
+import io.dataease.result.ResultCode;
+import io.dataease.utils.BeanUtils;
+import org.springframework.stereotype.Component;
+
+import java.math.BigDecimal;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+import java.util.function.BiFunction;
+import java.util.stream.IntStream;
+
+/**
+ * 本期、对比期和趋势分别聚合，避免从日汇总反推去重数和比率
+ */
+@Component
+public class MetricBoardHandler extends DefaultChartHandler {
+    private static final ObjectMapper MAPPER = new ObjectMapper()
+            .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+    private static final Map<String, Set<String>> PERIODS = Map.of(
+            "y", Set.of("year_mom"),
+            "y_M", Set.of("month_mom", "year_yoy"),
+            "y_M_d", Set.of("day_mom", "month_yoy", "year_yoy"));
+    private static final int MAX_CELLS = 200_000;
+
+    private record Item(String type, String resultData) {}
+    private record Comparison(Long timeFieldId, String grain, List<Item> items) {}
+    private record Metric(String uid, String parentUid, Comparison comparison) {}
+    private record Trend(boolean enabled, Long timeFieldId, String scope, Set<String> uids, String grain) {}
+    private record Options(String mode, Trend trend) {}
+    private record Period(Long fieldId, ChronoUnit unit) {}
+    private record Column(int metric, Item item, int output) {}
+    private record Detail(Map<String, Object> range, String[][] values, String[] priorMembers) {}
+    private record Batch(MetricWindow window, List<ChartExtFilterDTO> filters, FilterTreeObj tree, List<Column> columns) {}
+
+    @Override
+    public String getRender() {
+        return "custom";
+    }
+
+    @Override
+    public String getType() {
+        return "metric-board";
+    }
+
+    @Override
+    public Map<String, Object> buildResult(ChartViewDTO view, AxisFormatResult axes, CustomFilterResult filters, List<String[]> rows) {
+        // 合并完所有窗口后只构造一次明细
+        return Map.of();
+    }
+
+    static DEException error(String key, Object... args) {
+        return new DEException(ResultCode.DATA_IS_WRONG.code(), Translator.get(key, args)).setMessageKey(key).setArgs(args);
+    }
+
+    private record Aggregate(List<String[]> rows, int width) {
+        boolean exceeded() {
+            return rows.size() > MAX_CELLS / width;
+        }
+
+        long cellCount() {
+            return (long) rows.size() * width;
+        }
+
+        Object[] counts() {
+            // 超限只多读一行，能确定的是总量下界
+            return new Object[]{rows.size(), width, cellCount(), MAX_CELLS};
+        }
+
+        List<String[]> checkedRows(String key) {
+            if (exceeded()) {
+                throw error(key, counts());
+            }
+            return rows;
+        }
+    }
+
+    private static void require(boolean ok) {
+        if (!ok) {
+            throw error("metric_board.invalid");
+        }
+    }
+
+    private static ChartViewFieldDTO resolve(Map<Long, ChartViewFieldDTO> fields, Long id, boolean date) {
+        var field = fields.get(id);
+        if (field == null || date && !Objects.equals(field.getDeType(), 1)) {
+            throw error("metric_board.field");
+        }
+        return BeanUtils.copyBean(new ChartViewFieldDTO(), field);
+    }
+
+    private static ChartViewFieldDTO bind(Map<Long, ChartViewFieldDTO> fields, ChartViewFieldDTO axis, boolean quota) {
+        var copy = BeanUtils.copyBean(new ChartViewFieldDTO(), axis);
+        copy.setCompareCalc(null);
+        if (quota && "*".equals(axis.getDataeaseName())) {
+            require(Objects.equals(axis.getId(), -1L) && "count".equalsIgnoreCase(axis.getSummary()));
+            copy.setOriginName("*");
+            copy.setExtField(0);
+        } else {
+            var trusted = resolve(fields, axis.getId(), false);
+            require(Objects.equals(axis.getDataeaseName(), trusted.getDataeaseName()));
+            copy.setOriginName(trusted.getOriginName());
+            copy.setExtField(trusted.getExtField());
+            copy.setDeType(trusted.getDeType());
+        }
+        return copy;
+    }
+
+    private static ChartViewFieldDTO column(ChartViewFieldDTO field, Metric metric, Item item) {
+        var out = BeanUtils.copyBean(new ChartViewFieldDTO(), field);
+        out.setGroupType("q");
+        out.setDeType(3);
+        String name = field.getChartShowName();
+        if (name == null || name.isBlank()) {
+            name = field.getName();
+        }
+        String key = "mb_" + metric.uid();
+        if (item != null) {
+            key += "_" + item.type();
+            name += " · " + Translator.get("metric_board." + item.type());
+            if ("percent".equals(item.resultData())) {
+                out.setFormatterCfg(new FormatterCfgDTO().setType("percent").setDecimalCount(2));
+            }
+        }
+        out.setDataeaseName(key);
+        out.setName(name);
+        out.setChartShowName(name);
+        return out;
+    }
+
+    public ChartViewDTO query(ChartViewDTO view, AxisFormatResult axes, List<ChartExtFilterDTO> filters,
+                              FilterTreeObj tree, Set<Long> permitted, Map<String, Object> sqlMap, Provider provider,
+                              BiFunction<List<ChartExtFilterDTO>, FilterTreeObj, SQLMeta> meta) {
+        var allowed = new HashMap<Long, ChartViewFieldDTO>();
+        var masked = (Map<?, ?>) axes.getContext().get("desensitizationList");
+        for (var field : (List<ChartViewFieldDTO>) axes.getContext().get("allFields")) {
+            if (permitted.contains(field.getId()) && !masked.containsKey(field.getDataeaseName())) {
+                allowed.put(field.getId(), field);
+            }
+        }
+        var x = axes.getAxisMap().get(ChartAxis.xAxis);
+        var y = axes.getAxisMap().get(ChartAxis.yAxis);
+        require(x.size() <= 1 && !y.isEmpty() && x.size() == view.getXAxis().size() && y.size() == view.getYAxis().size());
+        var dimensions = x.stream().map(f -> bind(allowed, f, false)).toList();
+        var metrics = y.stream().map(f -> bind(allowed, f, true)).toList();
+        require(view.getSenior() != null);
+        var options = MAPPER.convertValue(view.getSenior().get("metricBoard"), Options.class);
+        require(options != null && Set.of("grouped", "independent").contains(options.mode()));
+        var trend = options.trend();
+        var selected = new LinkedHashMap<String, ChartViewFieldDTO>();
+        var columns = new ArrayList<>(dimensions);
+        // 缺值原因独立于明细与导出列，按本期行号记录例外情况
+        var reasons = new HashMap<String, Map<String, String>>();
+        var batches = new LinkedHashMap<Period, Batch>();
+        var ids = new HashSet<String>();
+        var current = new int[y.size()];
+        var fieldIds = new HashSet<Long>();
+        var mainIds = new HashSet<String>();
+        var parents = new HashSet<String>();
+        for (int i = 0; i < y.size(); i++) {
+            require(fieldIds.add(y.get(i).getId()));
+            var metric = MAPPER.convertValue(y.get(i).configurationExtensions().get("metricBoard"), Metric.class);
+            require(metric != null && metric.uid() != null && metric.uid().matches("[a-zA-Z0-9-]{1,64}") && ids.add(metric.uid()));
+            if (metric.parentUid() == null) {
+                mainIds.add(metric.uid());
+            } else {
+                parents.add(metric.parentUid());
+            }
+            current[i] = columns.size();
+            columns.add(column(metrics.get(i), metric, null));
+            if (trend != null && trend.enabled() && !view.getIsExcelExport() && includes(trend, metric, options.mode())) {
+                selected.put(metric.uid(), metrics.get(i));
+            }
+            var comparison = metric.comparison();
+            if (comparison == null) {
+                continue;
+            }
+            // 更换数据集后未找到唯一日期字段时，保留对比配置，等待编辑者重选
+            if (comparison.timeFieldId() != null) {
+                resolve(allowed, comparison.timeFieldId(), true);
+            }
+            var types = new HashSet<String>();
+            require(comparison.grain() != null && comparison.items() != null && !comparison.items().isEmpty() && comparison.items().size() <= 2);
+            for (var item : comparison.items()) {
+                require(item != null && item.type() != null && item.resultData() != null && PERIODS.getOrDefault(comparison.grain(), Set.of()).contains(item.type()) && types.add(item.type())
+                        && Set.of("percent", "sub", "pre").contains(item.resultData()));
+                var unit = item.type().startsWith("year") ? ChronoUnit.YEARS
+                        : item.type().startsWith("month") ? ChronoUnit.MONTHS : ChronoUnit.DAYS;
+                var output = column(metrics.get(i), metric, item);
+                if (comparison.timeFieldId() == null) {
+                    reasons.computeIfAbsent("all", k -> new HashMap<>()).put(output.getDataeaseName(), "reselectDate");
+                    continue;
+                }
+                var period = new Period(comparison.timeFieldId(), unit);
+                var batch = batches.computeIfAbsent(period, key -> {
+                    var shift = new MetricWindow(key.fieldId(), key.unit());
+                    return new Batch(shift, shift.copyFilters(filters), shift.copyTree(tree), new ArrayList<>());
+                });
+                // 日期并集不能整体平移，仅跳过该字段的对比，本期仍使用完整的原始过滤树
+                if (batch.window().ambiguous() || !batch.window().matched()) {
+                    reasons.computeIfAbsent("all", k -> new HashMap<>()).put(output.getDataeaseName(),
+                            batch.window().ambiguous() ? "ambiguousDate" : "noDate");
+                    continue;
+                }
+                batch.columns().add(new Column(i, item, columns.size()));
+                columns.add(output);
+            }
+        }
+        require(mainIds.containsAll(parents));
+        var time = selected.isEmpty() || trend.timeFieldId() == null ? null : resolve(allowed, trend.timeFieldId(), true);
+        var baseMeta = meta.apply(filters, tree);
+        var base = aggregate(view, axes, dimensions, metrics, filters, baseMeta, sqlMap, provider, columns.size(), true)
+                .checkedRows("metric_board.limit.current");
+        var rows = new ArrayList<String[]>();
+        var byKey = new HashMap<String, Integer>();
+        int offset = x.size();
+        for (var raw : base) {
+            var row = Arrays.copyOf(raw, columns.size());
+            Arrays.fill(row, offset, row.length, null);
+            for (int i = 0; i < metrics.size(); i++) {
+                row[current[i]] = raw[offset + i];
+            }
+            byKey.put(offset == 0 ? null : raw[0], rows.size());
+            rows.add(row);
+        }
+        // 趋势与本期筛选一致，未截取结果且没有聚合过滤时无需再枚举全部成员
+        boolean limitTrend = time != null && (!baseMeta.getYWheres().isEmpty()
+                || ChartConstants.VIEW_RESULT_MODE.CUSTOM.equals(view.getResultMode()) && Objects.equals(view.getResultCount(), rows.size()));
+        var dimension = offset == 0 ? null : dimensions.getFirst();
+        var expression = dimension == null ? null : baseMeta.getXFields().getFirst().getFieldName();
+        String members = null;
+        if (dimension != null && !rows.isEmpty() && (limitTrend || batches.values().stream()
+                .anyMatch(b -> !b.columns().isEmpty() && !b.window().groupsByDate(dimension.getId())))) {
+            members = memberFilter(axes, sqlMap, expression, dimension, byKey.keySet());
+        }
+        var boundaries = new HashMap<Long, Optional<String>>();
+        var details = new HashMap<String, Detail>();
+        for (var entryBatch : batches.entrySet()) {
+            var batch = entryBatch.getValue();
+            if (rows.isEmpty() || batch.columns().isEmpty()) {
+                continue;
+            }
+            // 同一字段、同一筛选范围只查询一次边界，所有维度成员和对比类型共用
+            Long fieldId = entryBatch.getKey().fieldId();
+            var range = batch.window().prepare(minimum -> boundaries.computeIfAbsent(fieldId, id ->
+                    Optional.ofNullable(boundary(view, axes, resolve(allowed, id, true), minimum,
+                            meta.apply(filters, tree), sqlMap, provider))).orElse(null));
+            boolean dateGroup = dimension != null && batch.window().groupsByDate(dimension.getId());
+            var matchedMembers = dateGroup && !view.getIsExcelExport() ? new String[rows.size()] : null;
+            if (!view.getIsExcelExport()) {
+                for (var col : batch.columns()) {
+                    details.put(columns.get(col.output()).getDataeaseName(), new Detail(range, new String[rows.size()][], matchedMembers));
+                }
+            }
+            if (batch.window().missing()) {
+                continue;
+            }
+            var matches = byKey;
+            String priorMembers = members;
+            if (dateGroup) {
+                if (!batch.window().supportsGrouping(dimension.getDateStyle())) {
+                    var common = reasons.computeIfAbsent("all", k -> new HashMap<>());
+                    for (var col : batch.columns()) {
+                        common.put(columns.get(col.output()).getDataeaseName(), "dateGrain");
+                    }
+                    continue;
+                }
+                // 日期分组的成员过滤和结果关联必须同时平移，趋势仍按本期取数
+                matches = new HashMap<>();
+                for (var entry : byKey.entrySet()) {
+                    var priorKey = batch.window().previousMember(entry.getKey(), dimension.getDateStyle());
+                    if (priorKey != null) {
+                        matches.put(priorKey, entry.getValue());
+                    }
+                }
+                if (matches.isEmpty()) {
+                    continue;
+                }
+                priorMembers = memberFilter(axes, sqlMap, expression, dimension, matches.keySet());
+            }
+            var fields = batch.columns().stream().map(c -> metrics.get(c.metric())).toList();
+            var priorMeta = withMembers(meta.apply(batch.filters(), batch.tree()), priorMembers);
+            var prior = aggregate(view, axes, dimensions, fields, batch.filters(), priorMeta, sqlMap, provider, fields.size(), false)
+                    .checkedRows("metric_board.limit.comparison");
+            for (var raw : prior) {
+                var rowIndex = matches.get(offset == 0 ? null : raw[0]);
+                if (rowIndex == null) {
+                    continue;
+                }
+                if (matchedMembers != null) {
+                    matchedMembers[rowIndex] = raw[0];
+                }
+                var row = rows.get(rowIndex);
+                int index = offset;
+                for (var col : batch.columns()) {
+                    String value = row[current[col.metric()]];
+                    String baseline = raw[index++];
+                    var values = comparisonValues(value, baseline);
+                    row[col.output()] = result(values, col.item().resultData());
+                    if (!view.getIsExcelExport()) {
+                        details.get(columns.get(col.output()).getDataeaseName()).values()[rowIndex] = values;
+                    }
+                    if (!view.getIsExcelExport() && row[col.output()] == null && baseline != null && !baseline.isBlank()) {
+                        reasons.computeIfAbsent(rowIndex.toString(), k -> new HashMap<>())
+                                .put(columns.get(col.output()).getDataeaseName(), value == null || value.isBlank() ? "noCurrent" : "zeroBase");
+                    }
+                }
+            }
+        }
+        var data = ChartDataBuild.transTableNormal(columns, view, rows, Map.of());
+        data.put("sourceFields", List.of());
+        if (!details.isEmpty()) {
+            data.put("metricBoardComparisonDetails", details);
+        }
+        if (!view.getIsExcelExport() && !reasons.isEmpty()) {
+            data.put("metricBoardComparisonReasons", reasons);
+        }
+        if (view.getIsExcelExport()) {
+            // 缺基期和零分母不能被 Excel 的空值补零策略改为零增长
+            for (var row : rows) {
+                for (int i = offset; i < columns.size(); i++) {
+                    if (row[i] == null && Arrays.binarySearch(current, i) < 0) {
+                        row[i] = "";
+                    }
+                }
+            }
+            data.put("sourceData", rows);
+        } else if (time != null && !rows.isEmpty()) {
+            // 直接按目标粒度聚合，避免对日去重数、平均值再次汇总
+            String grain = trend.grain() == null ? "y_M_d" : trend.grain();
+            require(PERIODS.containsKey(grain));
+            time.setDateStyle(grain);
+            time.setDatePattern("date_split");
+            time.setSort("asc");
+            var trendAxes = new ArrayList<>(dimensions);
+            trendAxes.add(time);
+            var series = aggregate(view, axes, trendAxes, new ArrayList<>(selected.values()), filters,
+                    withMembers(meta.apply(filters, tree), limitTrend ? members : null), sqlMap, provider, selected.size(), false);
+            if (series.exceeded()) {
+                data.put("metricBoardWarning", Translator.get("metric_board.limit.trend", series.counts()));
+                data.put("metricBoardTrendLimit", Map.of(
+                        "grain", grain, "groupCount", series.rows().size(), "metricCount", series.width(),
+                        "cellCount", series.cellCount(), "limit", MAX_CELLS));
+            } else {
+                var points = new HashMap<Integer, List<String[]>>();
+                for (var raw : series.rows()) {
+                    var row = byKey.get(offset == 0 ? null : raw[0]);
+                    if (row != null && raw[offset] != null) {
+                        points.computeIfAbsent(row, k -> new ArrayList<>()).add(Arrays.copyOfRange(raw, offset, raw.length));
+                    }
+                }
+                points.values().forEach(list -> list.sort(Comparator.comparing(a -> a[0])));
+                data.put("metricBoard", Map.of("uids", selected.keySet(), "series",
+                        IntStream.range(0, rows.size()).mapToObj(i -> points.getOrDefault(i, List.of())).toList()));
+            }
+        }
+        view.setData(data);
+        view.setDrillFilters(List.of());
+        return view;
+    }
+
+    private static boolean includes(Trend trend, Metric metric, String mode) {
+        require(trend.scope() != null);
+        boolean main = "independent".equals(mode) || metric.parentUid() == null;
+        return switch (trend.scope()) {
+            case "all" -> true;
+            case "main" -> main;
+            case "sub" -> !main;
+            case "chosen" -> trend.uids() != null && trend.uids().contains(metric.uid());
+            default -> throw error("metric_board.invalid");
+        };
+    }
+
+    private static String memberFilter(AxisFormatResult axes, Map<String, Object> sqlMap, String expression,
+                                       ChartViewFieldDTO dimension, Set<String> keys) {
+        var dataset = (DatasetGroupInfoDTO) axes.getContext().get("dataset");
+        var sources = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
+        return ExtWhere2Str.dimensionMembers(expression, dimension, keys, dataset.getIsCross(), sources);
+    }
+
+    private static SQLMeta withMembers(SQLMeta meta, String members) {
+        if (members != null) {
+            var filters = meta.getExtWheres();
+            meta.setExtWheres(filters == null ? members : "(" + filters + ") AND " + members);
+        }
+        return meta;
+    }
+
+    private Aggregate aggregate(ChartViewDTO view, AxisFormatResult axes, List<ChartViewFieldDTO> dimensions,
+                                List<ChartViewFieldDTO> metrics, List<ChartExtFilterDTO> filters, SQLMeta meta,
+                                Map<String, Object> sqlMap, Provider provider, int width, boolean primary) {
+        var work = BeanUtils.copyBean(new ChartViewDTO(), view);
+        work.setXAxis(dimensions.stream().map(f -> BeanUtils.copyBean(new ChartViewFieldDTO(), f)).toList());
+        work.setYAxis(metrics.stream().map(f -> BeanUtils.copyBean(new ChartViewFieldDTO(), f)).toList());
+        int limit = MAX_CELLS / width;
+        if (!primary) {
+            work.setSortPriority(List.of());
+        }
+        if (!primary || !ChartConstants.VIEW_RESULT_MODE.CUSTOM.equals(work.getResultMode())
+                || work.getResultCount() == null || work.getResultCount() > limit) {
+            work.setResultMode(ChartConstants.VIEW_RESULT_MODE.CUSTOM);
+            work.setResultCount(limit + 1);
+        }
+        var batch = new AxisFormatResult(Map.of(ChartAxis.xAxis, work.getXAxis(), ChartAxis.yAxis, work.getYAxis()), axes.getContext());
+        var result = super.calcChartResult(work, batch, new CustomFilterResult(filters, axes.getContext()), sqlMap, meta, provider);
+        return new Aggregate(result.getOriginData(), width);
+    }
+
+    /**
+     * 复用维度的时间格式和方言转换，先归一化日期再取最值，不受展示条数、排序和维度分组影响
+     */
+    private String boundary(ChartViewDTO view, AxisFormatResult axes, ChartViewFieldDTO date, boolean minimum,
+                            SQLMeta meta, Map<String, Object> sqlMap, Provider provider) {
+        var dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
+        boolean cross = ((DatasetGroupInfoDTO) axes.getContext().get("dataset")).getIsCross();
+        var fields = FieldUtil.transFields((List<ChartViewFieldDTO>) axes.getContext().get("allFields"));
+        date.setDateStyle("y_M_d_H_m_s");
+        date.setDatePattern("date_sub");
+        date.setSort("none");
+        Dimension2SQLObj.dimension2sqlObj(meta, List.of(date), fields, cross, dsMap, Utils.getParams(fields),
+                view.getCalParams(), pluginManage);
+        var expression = meta.getXFields().getFirst();
+        expression.setFieldName((minimum ? "MIN(" : "MAX(") + expression.getFieldName() + ")");
+        var request = new DatasourceRequest();
+        fillDatasourceRequest(request, cross, dsMap, sqlMap);
+        request.setQuery(provider.rebuildSQL(SQLProvider.createQuerySQL(meta, false, false, false), meta, cross, dsMap));
+        var rows = (List<String[]>) provider.fetchResultField(request).get("data");
+        return rows.isEmpty() ? null : rows.getFirst()[0];
+    }
+
+    /**
+     * 展示值与悬浮明细共享同一次十进制计算，依次返回基期值、差值、差值比例
+     */
+    static String[] comparisonValues(String current, String prior) {
+        if (prior == null || prior.isBlank()) {
+            return null;
+        }
+        if (current == null || current.isBlank()) {
+            return new String[]{prior, null, null};
+        }
+        var base = new BigDecimal(prior);
+        var delta = new BigDecimal(current).subtract(base);
+        var rate = comparisonRate(delta, base);
+        return new String[]{prior, delta.toPlainString(), rate == null ? null : rate.toPlainString()};
+    }
+
+    private static String result(String[] values, String type) {
+        return values == null ? null : values["pre".equals(type) ? 0 : "sub".equals(type) ? 1 : 2];
+    }
+}

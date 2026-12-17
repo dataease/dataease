@@ -12,6 +12,7 @@ import icon_invisible_outlined from '@/assets/svg/icon_invisible_outlined.svg'
 import icon_security from '@/assets/svg/icon_security.svg'
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import iconFilter from '@/assets/svg/icon-filter.svg'
+import { orderedComparisons } from '@/custom-component/metric-board/model'
 import { useI18n } from '@/hooks/web/useI18n'
 import { computed, onMounted, reactive, ref, toRefs, watch } from 'vue'
 import { formatterItem } from '@/views/chart/components/js/formatter'
@@ -83,6 +84,17 @@ const emit = defineEmits([
 ])
 
 const { item, chart } = toRefs(props)
+const isBoard = computed(() => chart.value.type === 'metric-board' && props.type === 'quota')
+const comparisons = computed(() =>
+  isBoard.value ? orderedComparisons(item.value.metricBoard?.comparison?.items) : undefined
+)
+const calcType = computed(() =>
+  isBoard.value ? comparisons.value?.[0]?.type || 'none' : item.value.compareCalc?.type ?? 'none'
+)
+const disablePercent = computed(() => isBoard.value || state.quotaViews.includes(chart.value.type))
+const disableAccumulate = computed(
+  () => isBoard.value || state.notSupportAccumulateViews.includes(chart.value.type)
+)
 // 读取原注册图表的能力，切换类型后汇总菜单随同一份声明重新计算
 const definition = computed(() =>
   chartViewManager.getChartView(chart.value.render, chart.value.type)
@@ -128,6 +140,8 @@ watch(
 )
 const AXIS_FORMAT_VIEW = ['table-normal', 'table-info', 'table-pivot', 'indicator', 'rich-text']
 const showValueFormatter = computed<boolean>(() => {
+  // 看板的计数和去重计数结果也需要通过字段菜单设置数值格式
+  if (isBoard.value) return true
   return (
     AXIS_FORMAT_VIEW.includes(props.chart.type) &&
     (props.item.deType === 2 || props.item.deType === 3)
@@ -135,8 +149,8 @@ const showValueFormatter = computed<boolean>(() => {
 })
 
 const isEnableCompare = () => {
-  // 指标卡开放同环比配置
-  if (chart.value.type === 'indicator') {
+  // 指标卡和指标看板可从数据集选择对比日期
+  if (chart.value.type === 'indicator' || isBoard.value) {
     state.disableEditCompare = false
     return
   }
@@ -278,6 +292,12 @@ const editFilter = () => {
 }
 
 const quickCalc = param => {
+  if (isBoard.value) {
+    if (param.type === 'setting' || param.type === 'none') {
+      emit('editItemCompare', item.value, param.type)
+    }
+    return
+  }
   switch (param.type) {
     case 'none':
       // 选择占比外，设置自动
@@ -374,7 +394,7 @@ onMounted(() => {
     <el-dropdown :effect="themes" trigger="click" @command="clickItem">
       <el-tag
         class="item-axis father"
-        :class="['editor-' + props.themes, `${themes}_icon-right`]"
+        :class="[{ 'board-metric': isBoard }, 'editor-' + props.themes, `${themes}_icon-right`]"
         :style="{ backgroundColor: tagType + '0a', border: '1px solid ' + tagType }"
       >
         <span style="display: flex; color: #646a73">
@@ -401,7 +421,11 @@ onMounted(() => {
             ></Icon>
           </el-icon>
         </span>
-        <el-tooltip :effect="toolTip" placement="top">
+        <el-tooltip
+          :effect="toolTip"
+          placement="top"
+          :popper-style="chart.type === 'metric-board' ? { pointerEvents: 'none' } : undefined"
+        >
           <template #content>
             <table>
               <tbody>
@@ -452,6 +476,16 @@ onMounted(() => {
             -{{ t('chart.' + item.compareCalc.type) }}
           </span>
         </span>
+        <button
+          v-if="comparisons?.length"
+          type="button"
+          class="comparison-mark"
+          :title="comparisons.map(c => t('chart.' + c.type)).join('、')"
+          :aria-label="(item.chartShowName || item.name) + t('chart.yoy_setting')"
+          @click.stop="emit('editItemCompare', item, 'setting')"
+        >
+          {{ comparisons.length > 1 ? t('chart.yoy_label') : t('chart.' + calcType) }}
+        </button>
         <el-icon v-if="showHideIcon" style="margin-left: 4px">
           <Icon>
             <icon_invisible_outlined
@@ -678,11 +712,7 @@ onMounted(() => {
                     <!--                    <Icon name="icon_describe_outlined" ><icon_describe_outlined class="svg-icon" /></Icon>-->
                   </el-icon>
                   <span>{{ t('chart.quick_calc') }}</span>
-                  <span class="summary-span-item">
-                    ({{
-                      !item.compareCalc ? t('chart.none') : t('chart.' + item.compareCalc.type)
-                    }})
-                  </span>
+                  <span class="summary-span-item"> ({{ t('chart.' + calcType) }}) </span>
                 </span>
                 <el-icon>
                   <Icon name="icon_right_outlined"><icon_right_outlined class="svg-icon" /></Icon>
@@ -697,11 +727,11 @@ onMounted(() => {
                   <el-dropdown-item class="menu-item-padding" :command="beforeQuickCalc('none')">
                     <span
                       class="sub-menu-content"
-                      :class="'none' === item.compareCalc.type ? 'content-active' : ''"
+                      :class="'none' === calcType ? 'content-active' : ''"
                     >
                       {{ t('chart.none') }}
                       <el-icon class="sub-menu-content--icon">
-                        <Icon name="icon_done_outlined" v-if="'none' === item.compareCalc.type"
+                        <Icon name="icon_done_outlined" v-if="'none' === calcType"
                           ><icon_done_outlined class="svg-icon"
                         /></Icon>
                       </el-icon>
@@ -714,14 +744,12 @@ onMounted(() => {
                   >
                     <div
                       class="sub-menu-content"
-                      :class="yoyLabel.includes(item.compareCalc.type) ? 'content-active' : ''"
+                      :class="yoyLabel.includes(calcType) ? 'content-active' : ''"
                       :disabled="state.disableEditCompare"
                     >
                       {{ t('chart.yoy_label') }}
                       <el-icon class="sub-menu-content--icon">
-                        <Icon
-                          name="icon_done_outlined"
-                          v-if="yoyLabel.includes(item.compareCalc.type)"
+                        <Icon name="icon_done_outlined" v-if="yoyLabel.includes(calcType)"
                           ><icon_done_outlined class="svg-icon"
                         /></Icon>
                       </el-icon>
@@ -729,17 +757,17 @@ onMounted(() => {
                   </el-dropdown-item>
                   <el-dropdown-item
                     class="menu-item-padding"
-                    :disabled="state.quotaViews.indexOf(chart.type) > -1"
+                    :disabled="disablePercent"
                     :command="beforeQuickCalc('percent')"
                   >
                     <div
                       class="sub-menu-content"
-                      :class="'percent' === item.compareCalc.type ? 'content-active' : ''"
-                      :disabled="state.quotaViews.indexOf(chart.type) > -1"
+                      :class="'percent' === calcType ? 'content-active' : ''"
+                      :disabled="disablePercent"
                     >
                       {{ t('chart.percent') }}
                       <el-icon class="sub-menu-content--icon">
-                        <Icon name="icon_done_outlined" v-if="'percent' === item.compareCalc.type"
+                        <Icon name="icon_done_outlined" v-if="'percent' === calcType"
                           ><icon_done_outlined class="svg-icon"
                         /></Icon>
                       </el-icon>
@@ -747,19 +775,17 @@ onMounted(() => {
                   </el-dropdown-item>
                   <el-dropdown-item
                     class="menu-item-padding"
-                    :disabled="state.notSupportAccumulateViews.indexOf(chart.type) > -1"
+                    :disabled="disableAccumulate"
                     :command="beforeQuickCalc('accumulate')"
                   >
                     <div
                       class="sub-menu-content"
-                      :class="'accumulate' === item.compareCalc.type ? 'content-active' : ''"
-                      :disabled="state.notSupportAccumulateViews.indexOf(chart.type) > -1"
+                      :class="'accumulate' === calcType ? 'content-active' : ''"
+                      :disabled="disableAccumulate"
                     >
                       {{ t('chart.accumulate') }}
                       <el-icon class="sub-menu-content--icon">
-                        <Icon
-                          name="icon_done_outlined"
-                          v-if="'accumulate' === item.compareCalc.type"
+                        <Icon name="icon_done_outlined" v-if="'accumulate' === calcType"
                           ><icon_done_outlined class="svg-icon"
                         /></Icon>
                       </el-icon>
@@ -950,6 +976,51 @@ onMounted(() => {
   align-items: center;
   background-color: #04b49c0a;
   border: 1px solid #04b49c;
+}
+
+.item-axis.board-metric {
+  padding-right: 26px;
+  &:hover {
+    padding-right: 42px;
+  }
+  &.editor-dark .comparison-mark:not(:hover) {
+    color: #a6a6a6;
+  }
+  .child:not(.remove-icon) {
+    visibility: visible;
+  }
+  .item-name {
+    flex: 0 1 auto;
+  }
+  .item-right-summary {
+    margin-left: 2px;
+  }
+  :deep(.ed-tag__content) {
+    width: 100%;
+    min-width: 0;
+  }
+  .item-span-style {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .comparison-mark {
+    flex: none;
+    max-width: 42%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 0;
+    margin-left: 4px;
+    color: var(--ed-text-color-regular);
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-size: 11px;
+    &:hover {
+      color: var(--ed-color-primary);
+      text-decoration: underline;
+    }
+  }
 }
 
 .item-axis:hover {

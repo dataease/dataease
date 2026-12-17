@@ -4,7 +4,9 @@ import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.*;
 import java.util.*;
 
-/** Traverses only existing image, background and manual picture-group slots. */
+/**
+ * 仅收集组件中明确声明的图片位置
+ */
 public final class MaterialDocuments {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private MaterialDocuments() { }
@@ -32,6 +34,9 @@ public final class MaterialDocuments {
             if ("Picture".equals(component.path("component").asText())) image(component.path("propValue").path("url"), result);
             if ("UserView".equals(component.path("component").asText()) && "picture-group".equals(component.path("innerType").asText())) {
                 for (JsonNode item : component.path("propValue").path("urlList")) image(item.path("url"), result);
+            }
+            if ("UserView".equals(component.path("component").asText()) && "metric-board".equals(component.path("innerType").asText())) {
+                for (JsonNode item : component.path("metricBoardImages")) image(item, result);
             }
             if ("Group".equals(component.path("component").asText())) components(component.path("propValue"), result, depth + 1);
             if ("DeTabs".equals(component.path("component").asText())) {

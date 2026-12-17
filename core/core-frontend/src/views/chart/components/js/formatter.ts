@@ -148,31 +148,34 @@ function transSeparatorAndSuffix(value, formatter) {
     numArr[0] = numArr[0].replace(thousandsReg, '$1,')
     str = numArr.join('.')
   }
-  if (formatter.type === 'percent') {
-    str += '%'
-    //百分比没有后缀，直接返回
-    return str
-  } else {
-    const unit = formatter.unit
+  return str + formattedUnit(formatter)
+}
 
-    if (formatter.unitLanguage === 'ch') {
-      if (unit === 1000) {
-        str += t('chart.unit_thousand')
-      } else if (unit === 10000) {
-        str += t('chart.unit_ten_thousand')
-      } else if (unit === 1000000) {
-        str += t('chart.unit_million')
-      } else if (unit === 100000000) {
-        str += t('chart.unit_hundred_million')
-      }
-    } else {
-      if (unit === 1000) {
-        str += 'K'
-      } else if (unit === 1000000) {
-        str += 'M'
-      } else if (unit === 1000000000) {
-        str += 'B'
-      }
+/**
+ * 使用换算后的配置生成单位，供分段设置数值样式时复用
+ */
+export function formattedUnit(formatter) {
+  if (formatter.type === 'percent') return '%'
+  let str = ''
+  const unit = formatter.unit
+
+  if (formatter.unitLanguage === 'ch') {
+    if (unit === 1000) {
+      str += t('chart.unit_thousand')
+    } else if (unit === 10000) {
+      str += t('chart.unit_ten_thousand')
+    } else if (unit === 1000000) {
+      str += t('chart.unit_million')
+    } else if (unit === 100000000) {
+      str += t('chart.unit_hundred_million')
+    }
+  } else {
+    if (unit === 1000) {
+      str += 'K'
+    } else if (unit === 1000000) {
+      str += 'M'
+    } else if (unit === 1000000000) {
+      str += 'B'
     }
   }
   return str + formatter.suffix.replace(/(^\s*)|(\s*$)/g, '')

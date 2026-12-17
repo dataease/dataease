@@ -375,7 +375,12 @@ const dataDetailsOpt = () => {
         chartComponentDetails.value?.renderChartFromDialog(viewInfo.value, viewDataInfo.left)
         chartComponentDetails2.value?.renderChartFromDialog(viewInfo.value, viewDataInfo.right)
       } else {
-        chartComponentDetails.value?.renderChartFromDialog(viewInfo.value, viewDataInfo)
+        // 看板明细含独立的对比列，表格按返回列的键匹配格式，不改原图的查询轴
+        const detailView =
+          sourceViewType.value === 'metric-board'
+            ? { ...viewInfo.value, yAxis: viewDataInfo.fields.filter(f => f.groupType === 'q') }
+            : viewInfo.value
+        chartComponentDetails.value?.renderChartFromDialog(detailView, viewDataInfo)
       }
     } else {
       detailsError.value = true

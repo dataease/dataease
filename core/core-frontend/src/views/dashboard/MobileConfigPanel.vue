@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { mobileAttr, saveMobileAttr } from '@/custom-component/metric-board/model'
 import icon_left_outlined from '@/assets/svg/icon_left_outlined.svg'
 import icon_pc_outlined from '@/assets/svg/icon_pc_outlined.svg'
 import { ref, onMounted, unref, onBeforeUnmount, computed } from 'vue'
@@ -63,7 +64,10 @@ const handleLoad = () => {
   if (!!mobileViewInfo) {
     Object.keys(mobileViewInfo).forEach(key => {
       const { customAttrMobile, customStyleMobile, customAttr, customStyle } = mobileViewInfo[key]
-      mobileViewInfo[key]['customAttr'] = customAttrMobile || customAttr
+      mobileViewInfo[key]['customAttr'] =
+        mobileViewInfo[key].type === 'metric-board'
+          ? mobileAttr(customAttr, customAttrMobile)
+          : customAttrMobile || customAttr
       mobileViewInfo[key]['customStyle'] = customStyleMobile || customStyle
     })
   }
@@ -109,6 +113,9 @@ const syncPcViewInfoToMobile = targetComponent => {
       // 沿用“同步 PC 设计”的语义，完整保留 PC 配置，只清除移动样式覆盖
       targetViewInfo.customStyleMobile = null
       targetViewInfo.customAttrMobile = null
+      if (targetViewInfo.type === 'metric-board') {
+        targetViewInfo.customAttr = mobileAttr(targetViewInfo.customAttr)
+      }
       canvasViewInfoMobile.value[component.id] = targetViewInfo
       result.push(targetViewInfo)
     }
@@ -231,7 +238,10 @@ const hanedleMessage = (event: MessageEvent) => {
     if (!!canvasViewInfoMobile.value) {
       Object.keys(canvasViewInfoMobile.value).forEach(key => {
         const { customAttr, customStyle } = canvasViewInfoMobile.value[key]
-        canvasViewInfo.value[key]['customAttrMobile'] = customAttr
+        canvasViewInfo.value[key]['customAttrMobile'] =
+          canvasViewInfoMobile.value[key].type === 'metric-board'
+            ? saveMobileAttr(customAttr)
+            : customAttr
         canvasViewInfo.value[key]['customStyleMobile'] = customStyle
       })
     }
