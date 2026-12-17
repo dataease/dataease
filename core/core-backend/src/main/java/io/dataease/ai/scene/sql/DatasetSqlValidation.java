@@ -42,7 +42,7 @@ final class DatasetSqlValidation {
     }
 
     static Map<String, Object> preview(DatasetDataManage datasets, Context context, String sql, String variables,
-                                       String engine, DatasetSqlProposal candidate, long deadline) {
+                                       String engine, String sourceType, DatasetSqlProposal candidate, long deadline) {
         var result = new LinkedHashMap<>(candidate.evidence());
         result.put("status", "MANUAL_VALIDATION_REQUIRED");
         boolean missing = !hasBindings(sql, variables);
@@ -68,8 +68,11 @@ final class DatasetSqlValidation {
             return DatasetSqlProposal.rejected("read_query");
         } catch (Exception failure) {
             var reason = AiPreviewFailure.classify(failure, engine);
+            // A plugin can reuse SQL Server syntax without sharing its driver's error codes.
+            String executionType = failure instanceof DatasetDataManage.PreviewQueryFailure preview && preview.executionType() != null
+                    ? preview.executionType() : sourceType;
             boolean invalidOrder = reason == AiPreviewFailure.FAILED && !context.isCross()
-                    && "sqlserver".equalsIgnoreCase(engine) && sqlServerOrderError(failure, new HashSet<>());
+                    && "sqlServer".equals(executionType) && sqlServerOrderError(failure, new HashSet<>());
             if (invalidOrder) reason = AiPreviewFailure.SYNTAX;
             String code = switch (reason) {
                 case ACCESS_DENIED, AUTHENTICATION, PERMISSION -> throw AiErrors.error("forbidden");

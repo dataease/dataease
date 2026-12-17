@@ -141,7 +141,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             active.run();
             String variables = context.sceneState() instanceof SqlState state ? state.variables() : null;
             String engine = context.isCross() ? source.type() : identifiers.engine();
-            var verdict = DatasetSqlValidation.preview(datasets, context, sql, variables, engine, candidate, deadline);
+            var verdict = DatasetSqlValidation.preview(datasets, context, sql, variables, engine, source.type(), candidate, deadline);
             active.run();
             authorize(context);
             return AiToolProtocol.result(verdict);

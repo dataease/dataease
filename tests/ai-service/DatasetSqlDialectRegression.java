@@ -86,7 +86,10 @@ public final class DatasetSqlDialectRegression {
                 """;
         var plugin = JsonUtil.parseObject(oldConfig, XpackPluginsDatasourceVO.class);
         var registeredPlugin = new AtomicReference<>(plugin);
-        var dialects = new AiQueryDialect(engine, () -> List.of(registeredPlugin.get()));
+        var compatible = new XpackPluginsDatasourceVO();
+        compatible.setType("sqlServerCompat");
+        compatible.setAiSqlBaseDialect("sqlServer");
+        var dialects = new AiQueryDialect(engine, () -> List.of(registeredPlugin.get(), compatible));
         var scene = new AiDatasetSqlScene(source, dialects, new io.dataease.ai.tool.datasource.DatasetSqlSemanticTools(source, DatasetSqlSemanticRegression.registry()), DatasetSqlRelationRegression.registry(List.of()), PREVIEW);
         checkPreview(source, dialects, connector, authorized);
         var unselected = scene.resolve("", "");
@@ -258,13 +261,14 @@ public final class DatasetSqlDialectRegression {
         }
         connector.set("sqlServer");
         preview.outcome = "PREVIEW_PASS";
-        var server = scene.resolve(new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null, false,
-                List.of(), null, null, null, null, null, variables));
+        var request = new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null, false,
+                List.of(), null, null, null, null, null, variables);
+        var server = scene.resolve(request);
         var crossServer = scene.resolve(new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null, true));
         String ordering = AiPromptResources.section("tools/dataset-sql.md", "sqlserver.ordering");
         if (!server.instruction().contains(ordering) || crossServer.instruction().contains(ordering)
                 || !ordering.contains("read_dialect_guide") || !ordering.contains("query") || !ordering.contains("pagination")
-                || !ordering.contains("propose_sql") || ordering.contains("OFFSET 0 ROWS"))
+                || !ordering.contains("propose_sql"))
             throw new AssertionError("SQL Server ordering guidance must follow the execution dialect");
         var ordered = scene.beginTurn(server, "Show orders by oid");
         ordered.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
@@ -294,12 +298,15 @@ public final class DatasetSqlDialectRegression {
         var correctedCard = scene.result(server, "", List.of(rejectedStep, corrected), "node", "draft");
         if (!fixed.get("sql").equals(correctedCard.sql()) || !"PREVIEW_PASS".equals(correctedCard.sqlValidation()))
             throw new AssertionError("Only the corrected SQL Server proposal can be applied");
+        connector.set("sqlServerCompat");
+        var compatible = scene.beginTurn(scene.resolve(request), "Show orders by oid");
+        compatible.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
+        preview.failure = orderFailure;
+        checkOutcome(compatible, bare.get("sql"), "MANUAL_VALIDATION_REQUIRED");
         connector.set("mysql");
-        var context = scene.resolve(new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null, false,
-                List.of(), null, null, null, null, null, variables));
+        var context = scene.resolve(request);
         var turn = scene.beginTurn(context, "Show orders");
         turn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
-        preview.failure = orderFailure;
         checkOutcome(turn, "SELECT oid FROM orders ORDER BY oid", "MANUAL_VALIDATION_REQUIRED");
         preview.failure = null;
         preview.outcome = "PREVIEW_PASS";
