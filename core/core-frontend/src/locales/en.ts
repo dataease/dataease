@@ -7266,13 +7266,14 @@ export default {
       'Each target and binding mode can only be bound to one external parameter',
     outer_params_ambiguous_targets:
       'The workbook contains duplicate query condition or data region IDs. External parameters cannot be configured.',
-    outer_params_invalid_name: 'Parameter names must be nonempty and unique',
+    outer_params_empty_name: 'Parameter name cannot be empty',
+    outer_params_duplicate_name: 'This parameter name is already in use. Choose another name.',
+    outer_params_name_too_long: 'Parameter names cannot exceed 255 characters',
     outer_params_invalid_default: 'The default value must be a JSON array',
     outer_params_default_tips:
       'Use a JSON array, for example ["name1"] for one value or ["name1","name2"] for multiple values',
     outer_params_load_error: 'Failed to load external parameter settings',
     outer_params_save_error: 'Failed to save external parameters',
-    outer_params_fix_errors: 'Correct the parameter settings before saving',
     new_folder: 'New Folder',
     root_folder: 'Root folder',
     new_sheet: 'New Spreadsheet',
