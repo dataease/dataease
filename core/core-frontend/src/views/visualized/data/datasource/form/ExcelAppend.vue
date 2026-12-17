@@ -655,7 +655,12 @@ defineExpose({ open })
         <div v-else-if="isCurrentSheetMissing" class="append-notice error">
           <component :is="icon_warning_colorful_red" class="notice-icon" />
           <span>{{ t('data_source.append_source_sheet_missing') }}</span>
-          <el-button link class="handle-diff" @click="activeTab = 'mapping'">
+          <el-button
+            v-if="activeTab === 'preview'"
+            link
+            class="handle-diff"
+            @click="activeTab = 'mapping'"
+          >
             {{ t('data_source.append_handle_diff') }}
           </el-button>
         </div>
@@ -667,7 +672,12 @@ defineExpose({ open })
           <span>{{
             activeSheetMissingCount > 0 ? diffNotice : t('data_source.append_duplicate_source')
           }}</span>
-          <el-button link class="handle-diff" @click="activeTab = 'mapping'">
+          <el-button
+            v-if="activeTab === 'preview'"
+            link
+            class="handle-diff"
+            @click="activeTab = 'mapping'"
+          >
             {{ t('data_source.append_handle_diff') }}
           </el-button>
         </div>
