@@ -1212,7 +1212,7 @@ export default {
     enter_a_number: '請輸入一個數字',
     parameter_name: '參數名稱',
     parameter_default_value_de: '參數預設值',
-    confirm_the_deletion: '未被勾選, 與其相關的計算欄位將被刪除，確認刪除？ ',
+    confirm_the_deletion: '已被取消勾選，與其相關的計算欄位將被刪除，確認刪除？',
     confirm_to_delete: '確定要刪除{a}嗎',
     delete_node_join_tip: '該節點的關聯將被移除。若有下游節點，也會一併刪除。',
     also_be_deleted: '依賴被刪除節點的計算欄位也將被刪除。',
