@@ -1376,7 +1376,7 @@ export default {
     parameter_name: 'Parameter name',
     parameter_default_value_de: 'Parameter default value',
     confirm_the_deletion:
-      'Not checked, the associated calculated fields will be deleted, confirm the deletion? ',
+      'has been unchecked. Its associated calculated fields will be deleted. Confirm deletion?',
     confirm_to_delete: 'Are you sure you want to delete {a}?',
     delete_node_join_tip:
       'This node’s joins will be removed. Any downstream nodes will also be deleted.',

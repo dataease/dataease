@@ -1209,7 +1209,7 @@ export default {
     enter_a_number: '请输入一个数字',
     parameter_name: '参数名称',
     parameter_default_value_de: '参数默认值',
-    confirm_the_deletion: '未被勾选, 与其相关的计算字段将被删除，确认删除？',
+    confirm_the_deletion: '已被取消勾选，与其相关的计算字段将被删除，确认删除？',
     confirm_to_delete: '确定要删除{a}吗',
     delete_node_join_tip: '该节点的连表关系将被移除。若有下游节点，也会一并删除。',
     also_be_deleted: '依赖被删除节点的计算字段也将被删除。',

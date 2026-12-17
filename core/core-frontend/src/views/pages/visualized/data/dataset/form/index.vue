@@ -1261,10 +1261,10 @@ const confirmEditUnion = () => {
       confirmButtonText: t('dataset.confirm'),
       cancelButtonText: t('common.cancel'),
       showCancelButton: true,
-      tip: `${t('data_set.field')}: ${allfields.value
+      tip: `${t('data_set.field')} ${allfields.value
         .filter(ele => [...new Set(idArr)].includes(ele.id) && ![2, 3].includes(ele.extField))
         .map(ele => ele.name)
-        .join(',')}, ${t('data_set.confirm_the_deletion')}`,
+        .join('、')} ${t('data_set.confirm_the_deletion')}`,
       confirmButtonType: 'danger',
       type: 'warning',
       autofocus: false,
