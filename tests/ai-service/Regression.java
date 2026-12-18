@@ -245,6 +245,7 @@ public class Regression {
                 .addAnnotatedClass(CoreAiOrgPolicy.class).addAnnotatedClass(CoreMenu.class)
                 .addAnnotatedClass(io.dataease.dao.auto.entity.CoreDatasource.class)
                 .addAnnotatedClass(io.dataease.dao.auto.entity.CoreDatasetGroup.class)
+                .addAnnotatedClass(io.dataease.dao.auto.entity.PerBusiResource.class)
                 .addAnnotatedClass(CoreAiAuditRequest.class).addAnnotatedClass(CoreAiAuditRetired.class).addAnnotatedClass(CoreAiAuditDraft.class).addAnnotatedClass(CoreAiAuditExecution.class).addAnnotatedClass(CoreAiAuditEntry.class)
                 .addAnnotatedClass(CoreAiTask.class).addAnnotatedClass(CoreAiTaskAttempt.class).addAnnotatedClass(CoreAiTaskNode.class).addAnnotatedClass(CoreAiTaskSchedule.class).addAnnotatedClass(CoreAiTaskResource.class)
                 .setProperty("hibernate.connection.url",url).setProperty("hibernate.connection.driver_class","org.h2.Driver")

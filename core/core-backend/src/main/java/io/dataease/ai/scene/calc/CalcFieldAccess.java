@@ -61,12 +61,10 @@ public class CalcFieldAccess {
         public Grant { hidden = Set.copyOf(hidden); aliases = Map.copyOf(aliases); }
     }
 
-    public void requireSavedDataset(Long id) {
-        requireDatasetAccess(id, true);
-    }
-
-    private AiAccess.Identity requireDatasetAccess(Long id, boolean saved) {
+    DatasetGroupInfoDTO authorizedDataset(DatasetGroupInfoDTO draft) {
         try {
+            boolean saved = draft.getId() != null;
+            Long id = saved ? draft.getId() : draft.getPid();
             if (id == null || id < 0 || saved && id == 0) throw AiErrors.error("forbidden");
             var actor = identity.capture();
             identity.verify(actor, false);
@@ -80,22 +78,12 @@ public class CalcFieldAccess {
             if (saved) {
                 var permission = new BusiPerCheckDTO(id, BusiResourceEnum.DATASET, AuthEnum.MANAGE);
                 if (actor.deployment().organizations()) {
-                    if (auth.getIfAvailable() == null) throw AiErrors.error("permission_unconfirmed");
+                    if (auth.getIfAvailable() == null || columns.getIfAvailable() == null || rows.getIfAvailable() == null)
+                        throw AiErrors.error("permission_unconfirmed");
                     auth.getObject().checkAuth(permission);
                 } else if (!permissions.checkAuth(permission)) throw AiErrors.error("forbidden");
             }
-            return actor;
-        } catch (Exception failure) { throw AiErrors.editorPermissionFailure(failure); }
-    }
-
-    DatasetGroupInfoDTO authorizedDataset(DatasetGroupInfoDTO draft) {
-        boolean saved = draft.getId() != null;
-        Long id = saved ? draft.getId() : draft.getPid();
-        var actor = requireDatasetAccess(id, saved);
-        try {
             if (!saved) return null;
-            if (actor.deployment().organizations() && (columns.getIfAvailable() == null || rows.getIfAvailable() == null))
-                throw AiErrors.error("permission_unconfirmed");
             var original = groups.getForCount(id);
             if (original == null || !"dataset".equals(original.getNodeType())) throw AiErrors.error("forbidden");
             return original;

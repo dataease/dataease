@@ -166,8 +166,8 @@ public final class AuditRegression {
                 }
             };
             var beans = new StaticListableBeanFactory(); beans.addBean("scene", scene);
-            beans.addBean("editor", new AiConversationScene() {
-                public String code() { return "dataset-sql"; }
+            for (String editor : List.of("dataset-sql", "dataset-calc-field")) beans.addBean(editor, new AiConversationScene() {
+                public String code() { return editor; }
                 public boolean editorConversation() { return true; }
                 public List<Resource> resources() { return scene.resources(); }
                 public Context resolve(String id, String sql) { return scene.resolve(id, sql); }
@@ -264,9 +264,15 @@ public final class AuditRegression {
                 }
             };
             jdbc.execute("create table core_datasource(id bigint primary key)");
-            jdbc.execute("create table core_dataset_group(id bigint primary key)");
+            jdbc.execute("create table core_dataset_group(id bigint primary key, node_type varchar(50))");
+            jdbc.execute("create table per_busi_resource(id bigint primary key, rt_id int, leaf boolean, org_root boolean)");
             jdbc.update("insert into core_datasource values (11)");
-            var audit = new AiAuditManage(em, auditManager, auditAccess, auditJson, auditNames(em, auditAccess, authorization));
+            var folder = datasource(85L, "Sales");
+            folder.setLeaf(false);
+            folder.setChildren(List.of(datasource(9007199254740993L, "Orders")));
+            var names = auditNames(em, auditAccess, authorization, folder);
+            org.springframework.test.util.ReflectionTestUtils.setField(conversations, "auditResources", authorization.getBean(AiAuditResources.class));
+            var audit = new AiAuditManage(em, auditManager, auditAccess, auditJson, names);
             var migration = new io.dataease.listener.sql.AiAuditInit(jdbc, factory, em, manager); migration.execute(); migration.execute();
             var tasks = new io.dataease.ai.engine.task.AiTaskManage(em, manager,
                     beans.getBeanProvider(AiConversationScene.class), beans.getBeanProvider(AiRuntimeManage.class), access, json);
@@ -678,7 +684,9 @@ public final class AuditRegression {
             verifyExpiryDuringRead(mvc, json, jdbc, checkedScopes, afterScope);
             verifyEvidencePages(mvc, json, jdbc, restriction);
             mode.set("dataset-editor");
-            verifyDatasetResources(mvc, json, jdbc, em, manager, conversations, auditAccess);
+            var editors = MockMvcBuilders.standaloneSetup(new ToolConversationRegression.ConnectedEditor(conversations),
+                    new io.dataease.ai.server.AiAuditServer(audit)).build();
+            verifyDatasetResources(editors, json, jdbc, em, manager, folder, auditAccess, replies);
             try {
                 mode.set("text-only");
                 replies.add(new Reply("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":false}}]}\n\n"));
@@ -1175,29 +1183,26 @@ public final class AuditRegression {
         restriction.set(null);
         System.out.println("PASS audit list keeps exact total and later pages with more than 2100 authorized actor-name matches");
     }
-    private static void verifyDatasetResources(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
-            JdbcTemplate jdbc, EntityManager em, PlatformTransactionManager manager, AiConversationManage conversations,
-            AiAccess access) throws Exception {
-        var draft = UUID.randomUUID();
+    private static String datasetCall(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json, String scene,
+            Map<String, ?> dataset, boolean sync) throws Exception {
+        var request = new HashMap<String, Object>(dataset);
+        request.putAll(Map.of("scene", scene, "resourceId", "11", "editorId", "audit-dataset", "sql", "select 1"));
         var opened = json.readTree(mvc.perform(post("/ai/conversations").contentType("application/json")
-                .content(json.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11", "datasetDraftId", draft,
-                        "sql", "select 1", "editorId", "audit-dataset")))).andReturn().getResponse().getContentAsString());
-        String session = opened.path("sessionId").asText();
-        var binding = new AiConversationManage.EditorBinding("dataset-sub", () -> true);
-        var attrs = new org.springframework.web.context.request.ServletRequestAttributes(
-                new org.springframework.mock.web.MockHttpServletRequest());
-        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(attrs);
-        try {
-            conversations.bindEditor(session, "audit-dataset", access.capture().actor(), binding);
-        } finally {
-            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
-        }
-        var execution = json.readTree(mvc.perform(post("/ai/conversations/" + session + "/executions").contentType("application/json")
+                .content(json.writeValueAsBytes(request))).andReturn().getResponse().getContentAsString());
+        String session = "/ai/conversations/" + opened.path("sessionId").asText();
+        var execution = json.readTree(mvc.perform(post(session + (sync ? "/turns" : "/executions")).contentType("application/json")
                 .content(json.writeValueAsBytes(Map.of("contextVersion", opened.path("contextVersion").asText(),
-                        "subscription", "dataset-sub", "text", "audit-question")))).andReturn().getResponse().getContentAsString());
-        await(mvc, json, execution, "COMPLETED");
-        String id = execution.path("executionId").asText();
-        String path = "/ai/audit/" + id + "/summary";
+                        "subscription", "mock-mvc-editor", "text", "audit-question")))).andReturn().getResponse().getContentAsString());
+        if (sync) mvc.perform(delete(session));
+        else await(mvc, json, execution, "COMPLETED");
+        return "/ai/audit/" + execution.get("executionId").asText() + "/summary";
+    }
+
+    private static void verifyDatasetResources(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
+            JdbcTemplate jdbc, EntityManager em, PlatformTransactionManager manager, BusiNodeVO folder,
+            AiAccess access, Queue<Reply> replies) throws Exception {
+        var draft = UUID.randomUUID();
+        String path = datasetCall(mvc, json, "dataset-sql", Map.of("datasetDraftId", draft), false);
         var original = json.readTree(mvc.perform(get(path)).andReturn().getResponse().getContentAsString());
         if (!"UNSAVED".equals(original.at("/dataset/status").asText())
                 || !"Order _ ledger".equals(original.at("/datasource/path").asText()) || original.toString().contains(draft.toString()))
@@ -1221,27 +1226,37 @@ public final class AuditRegression {
         new io.dataease.ai.retention.AiRetentionCleanup(em, manager).clean();
         if (!jdbc.queryForList("select dataset_id from core_ai_audit_draft", Long.class).equals(List.of(savedId)))
             throw new AssertionError("Only the draft with a retained execution should remain linked");
-        insertExecution(jdbc, "dataset-calc-audit", null, original.path("startedAt").asLong() - 1, now + 60000);
-        jdbc.update("update core_ai_audit_execution set dataset_ref=?,feature='development-assistant',resource_reference='dataset-calc-field:11@v1' where id='dataset-calc-audit'", String.valueOf(savedId));
-        for (var param : Map.of("resourceId", String.valueOf(savedId), "resourceName", "Orders").entrySet()) {
-            var page = json.readTree(mvc.perform(get("/ai/audit").param(param.getKey(), param.getValue()))
-                    .andReturn().getResponse().getContentAsString());
-            if (page.path("total").asInt() != 2 || !id.equals(page.at("/items/0/executionId").asText())
-                    || !"Sales / Orders".equals(page.at("/items/0/dataset/path").asText())
-                    || !String.valueOf(savedId).equals(page.at("/items/1/dataset/id").asText()))
-                throw new AssertionError("Both editors must match the saved resource in the audit list: " + page);
-        }
         var saved = json.readTree(mvc.perform(get(path)).andReturn().getResponse().getContentAsString());
         if (!"Sales / Orders".equals(saved.at("/dataset/path").asText())
                 || !saved.path("datasource").equals(original.path("datasource"))) throw new AssertionError("Saved dataset context missing");
-        jdbc.update("insert into core_dataset_group values (17)");
-        jdbc.update("update core_ai_audit_execution set dataset_ref='17', resource_reference='dataset-sql:19@v1' where id=?", id);
-        var unavailable = json.readTree(mvc.perform(get(path)).andReturn().getResponse().getContentAsString());
+
+        jdbc.update("insert into core_dataset_group values (?, 'dataset')", savedId);
+        jdbc.update("insert into per_busi_resource values (?, 3, true, false)", savedId);
+        String sql = datasetCall(mvc, json, "dataset-sql", Map.of("datasetId", savedId), false);
+        replies.add(new Reply(200, "application/json", """
+                {"id":"audit","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}
+                """));
+        String calc = datasetCall(mvc, json, "dataset-calc-field",
+                Map.of("calcField", Map.of("fieldId", 42, "dataset", Map.of("id", savedId))), true);
+        folder.setName("Retail");
+        for (String summary : List.of(path, sql, calc)) {
+            var current = json.readTree(mvc.perform(get(summary)).andReturn().getResponse().getContentAsString());
+            if (!"Retail / Orders".equals(current.at("/dataset/path").asText())
+                    || !String.valueOf(savedId).equals(current.at("/dataset/id").asText()))
+                throw new AssertionError("Both editors must show the current resource path: " + current);
+        }
+        jdbc.update("delete from per_busi_resource where id=?", savedId);
+        String denied = datasetCall(mvc, json, "dataset-sql", Map.of("datasetId", savedId), false);
+        if (json.readTree(mvc.perform(get(denied)).andReturn().getResponse().getContentAsString()).hasNonNull("dataset"))
+            throw new AssertionError("An unverified dataset must not block SQL or be attributed to its audit");
+        folder.setChildren(List.of());
+        jdbc.update("update core_ai_audit_execution set resource_reference='dataset-sql:19@v1' where dataset_ref=?", String.valueOf(savedId));
+        var unavailable = json.readTree(mvc.perform(get(sql)).andReturn().getResponse().getContentAsString());
         if (!"FORBIDDEN".equals(unavailable.at("/dataset/status").asText())
                 || !"DELETED".equals(unavailable.at("/datasource/status").asText())
                 || unavailable.at("/dataset/path").isTextual() || unavailable.at("/datasource/path").isTextual())
             throw new AssertionError("Do not conflate missing resources with denied resources: " + unavailable);
-        System.out.println("PASS dataset editor audit, rollback and isolated first save, resource filters, paths, deletion and denied access");
+        System.out.println("PASS SQL and formula editor audit, rollback and isolated first save, current paths, deletion and denied access");
     }
 
     private static void verifySynchronousDiagnostic(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json) throws Exception {
@@ -1421,7 +1436,7 @@ public final class AuditRegression {
         return result.path(0);
     }
 
-    private static AiAuditNames auditNames(EntityManager em, AiAccess auditAccess, StaticListableBeanFactory beans) {
+    private static AiAuditNames auditNames(EntityManager em, AiAccess auditAccess, StaticListableBeanFactory beans, BusiNodeVO folder) {
         var users = (UserApi) java.lang.reflect.Proxy.newProxyInstance(AuditRegression.class.getClassLoader(),
                 new Class<?>[]{UserApi.class}, (proxy, method, args) -> {
                     if (!method.getName().equals("listUserInfosByIds")) return null;
@@ -1466,9 +1481,6 @@ public final class AuditRegression {
         beans.addBean("auditDatasources", datasources);
         beans.addBean("auditDatasets", new DatasetGroupManage(null) {
             @Override public List<BusiNodeVO> tree(io.dataease.model.BusiNodeRequest request) {
-                var folder = datasource(85L, "Sales");
-                folder.setLeaf(false);
-                folder.setChildren(List.of(datasource(9007199254740993L, "Orders")));
                 return List.of(folder);
             }
         });
@@ -1476,6 +1488,7 @@ public final class AuditRegression {
                 beans.getBeanProvider(io.dataease.api.permissions.auth.api.InteractiveAuthApi.class),
                 new io.dataease.system.manage.CorePermissionManage(), beans.getBeanProvider(DatasourceApi.class),
                 beans.getBeanProvider(DatasetGroupManage.class));
+        beans.addBean("auditResources", resources);
         return new AiAuditNames(beans.getBeanProvider(UserApi.class), beans.getBeanProvider(OrgApi.class), resources);
     }
 

@@ -56,6 +56,25 @@ public class AiAuditResources {
         return resolve(ids, BusiResourceEnum.DATASET);
     }
 
+    /** Verify the optional SQL editor attribution without changing admission to the assistant. */
+    public String sqlDataset(AiAccess.Identity owner, Long id) {
+        try {
+            boolean licensed = owner.deployment().organizations();
+            String registration = licensed
+                    ? "exists (select r.id from PerBusiResource r where r.id=d.id and r.rtId=:type and r.leaf=true and r.orgRoot=false)"
+                    : "not exists (select r.id from PerBusiResource r where r.id=d.id)";
+            var query = em.createQuery("select d.id from CoreDatasetGroup d where d.id=:id and d.nodeType='dataset' and "
+                    + registration, Long.class).setParameter("id", id);
+            if (licensed) query.setParameter("type", BusiResourceEnum.DATASET.getFlag());
+            if (query.getResultList().isEmpty() || !permitted(owner, BusiResourceEnum.DATASET, id, AuthEnum.MANAGE))
+                return null;
+            return id.toString();
+        } catch (RuntimeException unavailable) {
+            // Never record an unverified ID. The authorized datasource remains available in the audit.
+            return null;
+        }
+    }
+
     private Map<String, Resource> resolve(Set<String> ids, BusiResourceEnum type) {
         if (ids.isEmpty()) return Map.of();
         var viewer = access.capture();
@@ -102,14 +121,14 @@ public class AiAuditResources {
                     && (node.getWeight() == null || node.getWeight() >= AuthEnum.READ.getWeight());
             if (!Boolean.TRUE.equals(node.getLeaf())) {
                 collect(node.getChildren(), visible ? prefix + name + " / " : prefix, ids, type, viewer, result);
-            } else if (visible && ids.contains(id.toString()) && readable(viewer, type, id)) {
+            } else if (visible && ids.contains(id.toString()) && permitted(viewer, type, id, AuthEnum.READ)) {
                 result.put(id.toString(), new Resource(id.toString(), prefix + name, "AVAILABLE", name));
             }
         }
     }
 
-    private boolean readable(AiAccess.Identity viewer, BusiResourceEnum type, Long id) {
-        var request = new BusiPerCheckDTO(id, type, AuthEnum.READ);
+    private boolean permitted(AiAccess.Identity viewer, BusiResourceEnum type, Long id, AuthEnum permission) {
+        var request = new BusiPerCheckDTO(id, type, permission);
         try {
             if (!viewer.deployment().organizations()) return permissions.checkAuth(request);
             var auth = authorization.getIfAvailable();

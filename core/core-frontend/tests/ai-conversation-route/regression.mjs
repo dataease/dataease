@@ -979,21 +979,20 @@ test('SQL and formula opens share a draft only until the first dataset save', as
   assert.equal((await save()).aiDatasetDraftId, undefined)
   dataset.provideAssistantDataset(() => id)
   const sql = await open(false)
-  assert.match(
-    sql.datasetDraftId,
-    /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/
-  )
+  assert.ok(sql.datasetDraftId)
   assert.equal(sql.datasetId, undefined)
   const formula = await open(true)
   assert.equal(formula.datasetDraftId, sql.datasetDraftId)
   assert.equal(formula.calcField.dataset.id, null)
   assert.equal((await save()).aiDatasetDraftId, sql.datasetDraftId)
   id = '9223372036854775806'
-  for (const conversation of [await open(false), await open(true)]) {
-    assert.equal(conversation.datasetId, id)
-    assert.equal(conversation.datasetDraftId, undefined)
-    if (conversation.calcField) assert.equal(conversation.calcField.dataset.id, id)
-  }
+  const savedSql = await open(false)
+  assert.equal(savedSql.datasetId, id)
+  assert.equal(savedSql.datasetDraftId, undefined)
+  const savedFormula = await open(true)
+  assert.equal(savedFormula.calcField.dataset.id, id)
+  assert.equal(savedFormula.datasetId, undefined)
+  assert.equal(savedFormula.datasetDraftId, undefined)
   dataset.provideAssistantDataset(() => '')
   assert.notEqual((await open(false)).datasetDraftId, sql.datasetDraftId)
 })

@@ -80,8 +80,6 @@ public class AiCalcFieldScene implements AiConversationScene {
         var input = editor.calcField();
         if (input == null || input.dataset() == null || input.fieldId() == null || editor.preview() != null
                 || editor.systemVariableNames() != null) throw AiErrors.error("invalid");
-        if ((editor.datasetId() != null || editor.datasetDraftId() != null)
-                && !Objects.equals(editor.datasetId(), input.dataset().getId())) throw AiErrors.error("invalid");
         if (editor.resourceId() == null || editor.resourceId().isBlank()) throw AiErrors.error("calc_canvas_manual");
         if (editor.isCross() == null || !Objects.equals(editor.isCross(), input.dataset().getIsCross()))
             throw AiErrors.unsupported("scope_mismatch");

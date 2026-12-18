@@ -45,6 +45,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         volatile AiAdmission.Ticket ticket;
         volatile io.dataease.ai.engine.task.AiTaskManage.SdkSlot backgroundSlot;
         boolean externalTask;
+        String datasetRef;
         AiAuditManage.Session capture;
         boolean closed;
         synchronized void fail(RuntimeException failure) {
@@ -100,8 +101,10 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         return foreground(feature, scope, false);
     }
     /** Delivery and history validation are part of the same audited synchronous turn. */
-    public <T> T conversation(String feature, AiDataScope scope, java.util.function.Function<AiExecutionContext, T> turn) {
+    public <T> T conversation(String feature, AiDataScope scope, String datasetRef,
+                              java.util.function.Function<AiExecutionContext, T> turn) {
         var context = foreground(feature, scope, true);
+        context.snapshot().lifecycle.datasetRef = datasetRef;
         try {
             return turn.apply(context);
         } catch (RuntimeException failure) {
@@ -201,6 +204,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                         life.backgroundSlot = configuration.admitSdk(context);
                     if (audit != null && attempt == null && life.capture == null) {
                         life.capture = auditSession(context, snapshot, s.getRevision(), recovery, s.getAuditRetentionDays());
+                        if (life.datasetRef != null) life.capture.bindConversation(context.scope().reference(), life.datasetRef);
                         if (ticket != null) life.capture.acceptForeground(ticket);
                     }
                     capture = life.capture;
