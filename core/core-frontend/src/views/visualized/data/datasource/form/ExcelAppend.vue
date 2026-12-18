@@ -989,7 +989,6 @@ defineExpose({ open })
     </div>
     <template #footer>
       <el-button @click="confirmVisible = false">取消</el-button>
-      <span class="spacer" />
       <el-button
         type="primary"
         :loading="confirmSubmitting"
@@ -1507,25 +1506,28 @@ defineExpose({ open })
   font-size: 12px;
 }
 
-.append-confirm-dialog {
-  :deep(.ed-dialog__header) {
-    padding: 18px 24px;
-    border-bottom: 1px solid #dee0e3;
-  }
-  :deep(.ed-dialog__body) {
-    padding: 24px;
-  }
-  :deep(.ed-dialog__footer) {
-    padding: 14px 24px;
-    border-top: 1px solid #dee0e3;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-  :deep(.ed-dialog__footer .ed-button) {
-    min-width: 80px;
-    border-radius: 6px;
-  }
+// 弹窗挂载到 body，不继承当前组件的 scoped 属性，通过唯一类名限定全局样式
+:global(.append-confirm-dialog .ed-dialog__header) {
+  padding: 18px 24px;
+  border-bottom: 1px solid #dee0e3;
+}
+:global(.append-confirm-dialog .ed-dialog__body) {
+  padding: 24px;
+}
+:global(.append-confirm-dialog .ed-dialog__footer) {
+  padding: 14px 24px;
+  border-top: 1px solid #dee0e3;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+:global(.append-confirm-dialog .ed-dialog__footer .ed-button) {
+  min-width: 80px;
+  border-radius: 6px;
+}
+:global(.append-confirm-dialog .ed-dialog__footer .ed-button + .ed-button) {
+  margin-left: 0;
 }
 
 .confirm-body {

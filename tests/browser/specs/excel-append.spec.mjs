@@ -231,6 +231,19 @@ test("append drawer reserves only the footer padding and keeps the confirmation 
     await save.click();
     const dialog = page.locator(".append-confirm-dialog");
     await expect(dialog).toBeVisible();
+    const confirmFooter = dialog.locator(".ed-dialog__footer");
+    const confirmCancel = confirmFooter.getByRole("button", { name: "取消", exact: true });
+    const confirmAdd = confirmFooter.getByRole("button", { name: "确认追加", exact: true });
+    await expect(confirmFooter).toHaveCSS("display", "flex");
+    await expect(confirmFooter).toHaveCSS("gap", "10px");
+    const [footerBox, cancelBox, addBox] = await Promise.all([
+      confirmFooter.boundingBox(),
+      confirmCancel.boundingBox(),
+      confirmAdd.boundingBox(),
+    ]);
+    expect(addBox.x - (cancelBox.x + cancelBox.width)).toBeCloseTo(10, 2);
+    expect(addBox.y).toBeCloseTo(cancelBox.y, 2);
+    expect(footerBox.x + footerBox.width - (addBox.x + addBox.width)).toBeCloseTo(24, 2);
     const validationRow = dialog.locator(".confirm-table tbody tr");
     await expect(validationRow).toHaveCount(1);
     await expect(validationRow.getByRole("checkbox")).toBeChecked();
