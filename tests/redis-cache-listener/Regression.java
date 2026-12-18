@@ -142,6 +142,25 @@ public class Regression {
         check(strings.stored.size() == 1, "string serializer key remains");
         strings.verifyClosed(true);
 
+        Fixture protectedOnly = new Fixture();
+        for (String name : List.of("de_v3_user_token_cache", "de_v3_embedded_token_cache", "de_v3_mfa_bind_key")) {
+            protectedOnly.add(jdk.serialize(name + "::123"));
+            protectedOnly.add(StringRedisSerializer.UTF_8.serialize(name + "::123"));
+        }
+        protectedOnly.add(jdk.serialize("de_v3_embedded_token_cache::" + "x".repeat(65536)));
+        protectedOnly.run();
+        check(protectedOnly.batches.isEmpty(), "session, revocation or MFA binding deleted");
+        protectedOnly.verifyClosed(true);
+
+        Fixture boundaries = new Fixture();
+        boundaries.add(StringRedisSerializer.UTF_8.serialize("de_v3_user_token_cache_old::123"));
+        boundaries.add(jdk.serialize("de_v3_other::de_v3_embedded_token_cache::123"));
+        boundaries.add(jdk.serialize("de_v3_mfa_bind_key:123"));
+        boundaries.add(jdk.serialize("de_v3_user_community_language::de"));
+        boundaries.run();
+        check(boundaries.stored.size() == 1, "unprotected keys retained");
+        boundaries.verifyClosed(true);
+
         Fixture empty = new Fixture();
         empty.run();
         check(empty.batches.isEmpty(), "empty scan must not DEL");
@@ -151,11 +170,14 @@ public class Regression {
             Fixture many = new Fixture();
             many.cursorClosesConnection = true; // Lettuce cursor close also closes its connection.
             for (int i = 0; i < size; i++) many.add(jdk.serialize("de_v3_test::" + i));
+            byte[] session = jdk.serialize("de_v3_user_token_cache::keep");
+            many.scanned.add(999, session);
+            many.add(session);
             if (size == 2501) many.add(many.scanned.get(0)); // SCAN can return duplicates.
             many.run();
             check(many.batches.equals(size == 1000 ? List.of(1000) : List.of(1000, 1000, 502)),
                     "batch or tail missing");
-            check(many.stored.size() == 1, "keys remain after batches");
+            check(many.stored.equals(Set.of(binaryKey(session), binaryKey(many.unrelated))), "keys remain after batches");
             many.verifyClosed(true);
         }
 
@@ -171,6 +193,6 @@ public class Regression {
             }
             broken.verifyClosed(!stage.equals("scan"));
         }
-        System.out.println("PASS: " + assertions + " assertions (9 scenarios), no Redis connection");
+        System.out.println("PASS: " + assertions + " assertions (11 scenarios), no Redis connection");
     }
 }
