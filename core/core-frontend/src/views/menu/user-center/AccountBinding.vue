@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus-secondary'
 import { Icon } from '@/components/icon-custom'
+import { bindingProviderName, consumeBindingFailure } from '@/utils/bindingFailure'
 import { useI18n } from '@/hooks/web/useI18n'
 import request from '@/config/axios'
 import router from '@/router'
@@ -45,7 +46,7 @@ const providers = ref([
   {
     origin: 3,
     key: 'cas',
-    name: 'CAS',
+    name: bindingProviderName(3),
     icon: casIcon,
     enterprise: true,
     enable: false,
@@ -54,7 +55,7 @@ const providers = ref([
   {
     origin: 9,
     key: 'oauth2',
-    name: 'OAuth2',
+    name: bindingProviderName(9),
     icon: oauthIcon,
     enterprise: true,
     enable: false,
@@ -63,7 +64,7 @@ const providers = ref([
   {
     origin: 2,
     key: 'oidc',
-    name: 'OIDC',
+    name: bindingProviderName(2),
     icon: oidcIcon,
     enterprise: true,
     enable: false,
@@ -72,7 +73,7 @@ const providers = ref([
   {
     origin: 1,
     key: 'ldap',
-    name: 'LDAP',
+    name: bindingProviderName(1),
     icon: ldapIcon,
     enterprise: true,
     enable: false,
@@ -81,7 +82,7 @@ const providers = ref([
   {
     origin: 10,
     key: 'saml2',
-    name: 'SAML2',
+    name: bindingProviderName(10),
     icon: samlIcon,
     enterprise: true,
     enable: false,
@@ -90,7 +91,7 @@ const providers = ref([
   {
     origin: 6,
     key: 'wecom',
-    name: t('userCenter.wechat'),
+    name: bindingProviderName(6),
     icon: wecomIcon,
     enterprise: false,
     enable: false,
@@ -99,7 +100,7 @@ const providers = ref([
   {
     origin: 5,
     key: 'dingtalk',
-    name: t('userCenter.dingtalk'),
+    name: bindingProviderName(5),
     icon: dingIcon,
     enterprise: false,
     enable: false,
@@ -108,7 +109,7 @@ const providers = ref([
   {
     origin: 4,
     key: 'lark',
-    name: t('userCenter.lark'),
+    name: bindingProviderName(4),
     icon: larkIcon,
     enterprise: false,
     enable: false,
@@ -117,7 +118,7 @@ const providers = ref([
   {
     origin: 7,
     key: 'larksuite',
-    name: t('userCenter.international_lark'),
+    name: bindingProviderName(7),
     icon: larkIcon,
     enterprise: false,
     enable: false,
@@ -241,6 +242,7 @@ const advance = async () => {
           name: directoryAccount.value,
           pwd: rsaEncryp(directoryPassword.value)
         },
+        handleErrorLocally: (error: { code?: number }) => error.code === 20002,
         headers: { [BIND_NONCE_HEADER]: pending.value.nonce }
       })
       directoryPassword.value = ''
@@ -255,8 +257,9 @@ const advance = async () => {
       await reload()
     }
   } catch (failure) {
-    // The request layer shows the LDAP credential error. The original DE proof is still valid.
+    // The original DE proof is still valid after an LDAP credential error.
     if (step.value === 1 && selected.value.origin === 1 && failure?.code === 20002) {
+      ElMessage.error(t('userCenter.binding_ldap_credentials'))
       directoryPassword.value = ''
       return
     }
@@ -328,6 +331,7 @@ const confirmUnbind = async () => {
   await reload()
 }
 onMounted(async () => {
+  if (consumeBindingFailure()?.office) group.value = 'office'
   await reload()
   if (!isLocalUser.value) return
   const { path, query, hash } = router.currentRoute.value
