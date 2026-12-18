@@ -23,6 +23,7 @@ public record AiAuditDatasetInit(JdbcTemplate jdbc, EntityManagerFactory factory
     @Override public void execute() {
         var schema = new AiConfigurationInit(jdbc, factory, em, manager);
         schema.create(CoreAiAuditDraft.class);
+        schema.index("core_ai_audit_draft", "idx_ai_draft_dataset", "dataset_id", false);
         boolean present = Boolean.TRUE.equals(jdbc.execute((ConnectionCallback<Boolean>) connection -> {
             for (String table : List.of("core_ai_audit_execution", "CORE_AI_AUDIT_EXECUTION")) {
                 try (var columns = connection.getMetaData().getColumns(connection.getCatalog(), connection.getSchema(), table, null)) {

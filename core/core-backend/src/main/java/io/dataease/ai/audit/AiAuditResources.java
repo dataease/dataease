@@ -16,6 +16,7 @@ import io.dataease.model.BusiNodeVO;
 import io.dataease.result.ResultCode;
 import io.dataease.system.manage.CorePermissionManage;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.Tuple;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
@@ -23,6 +24,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -48,13 +50,9 @@ public class AiAuditResources {
         this.datasets = datasets;
     }
 
-    public Map<String, Resource> datasources(Set<String> ids) {
-        return resolve(ids, BusiResourceEnum.DATASOURCE);
-    }
+    Lookup datasources() { return new Lookup(BusiResourceEnum.DATASOURCE); }
 
-    public Map<String, Resource> datasets(Set<String> ids) {
-        return resolve(ids, BusiResourceEnum.DATASET);
-    }
+    Lookup datasets() { return new Lookup(BusiResourceEnum.DATASET); }
 
     /** Verify the optional SQL editor attribution without changing admission to the assistant. */
     public String sqlDataset(AiAccess.Identity owner, Long id) {
@@ -75,17 +73,102 @@ public class AiAuditResources {
         }
     }
 
-    private Map<String, Resource> resolve(Set<String> ids, BusiResourceEnum type) {
-        if (ids.isEmpty()) return Map.of();
-        var viewer = access.capture();
-        access.verify(viewer, false);
-        var request = new BusiNodeRequest();
-        boolean source = type == BusiResourceEnum.DATASOURCE;
-        request.setBusiFlag(source ? "datasource" : "dataset");
-        request.setWeight(AuthEnum.READ.getWeight());
-        var tree = source ? datasources.getObject().tree(request) : datasets.getObject().tree(request);
-        var result = new HashMap<String, Resource>();
-        collect(tree, "", ids, type, viewer, result);
+    /** One resource type within one audit request. The filter and page share the same READ tree. */
+    final class Lookup {
+        private final BusiResourceEnum type;
+        private final Map<String, Resource> verified = new HashMap<>();
+        private final Set<String> checked = new HashSet<>();
+        private List<BusiNodeVO> tree;
+
+        // A null value means that the draft has not been saved.
+        private final Map<String, String> drafts = new HashMap<>();
+
+        private Lookup(BusiResourceEnum type) { this.type = type; }
+
+        Set<String> matching(Set<String> refs, String term, String exactId) {
+            var ids = resourceIds(refs);
+            // Apply both fields to one resource, including the formal ID of a saved draft.
+            if (exactId != null) ids.retainAll(Set.of(exactId));
+            load(ids, term.toLowerCase(Locale.ROOT));
+            var matches = new HashSet<String>();
+            for (String ref : refs) {
+                if (verified.containsKey(drafts.getOrDefault(ref, ref))) matches.add(ref);
+            }
+            return matches;
+        }
+
+        Map<String, Resource> resolve(Set<String> refs) {
+            if (refs.isEmpty()) return Map.of();
+            load(resourceIds(refs), null);
+            var page = new HashMap<String, Resource>();
+            for (String ref : refs) {
+                var id = drafts.getOrDefault(ref, ref);
+                page.put(ref, id == null ? new Resource(null, null, "UNSAVED", null) : verified.get(id));
+            }
+            return page;
+        }
+
+        private Set<String> resourceIds(Set<String> refs) {
+            if (type == BusiResourceEnum.DATASOURCE) return new HashSet<>(refs);
+            var pending = new ArrayList<String>();
+            for (String ref : refs) {
+                if (AiAuditDrafts.isDraft(ref) && !drafts.containsKey(ref)) {
+                    pending.add(ref);
+                    drafts.put(ref, null);
+                }
+            }
+            for (int start = 0; start < pending.size(); start += IN_BATCH) {
+                var batch = pending.subList(start, Math.min(start + IN_BATCH, pending.size()));
+                for (var link : em.createQuery("select d.draftKey, d.datasetId from CoreAiAuditDraft d where d.draftKey in :keys", Tuple.class)
+                        .setParameter("keys", batch).getResultList()) {
+                    drafts.put(link.get(0, String.class), link.get(1, Long.class).toString());
+                }
+            }
+            var ids = new HashSet<String>();
+            for (String ref : refs) {
+                var id = drafts.getOrDefault(ref, ref);
+                if (id != null) ids.add(id);
+            }
+            return ids;
+        }
+
+        private void load(Set<String> ids, String term) {
+            if (ids.isEmpty()) return;
+            var viewer = access.capture();
+            access.verify(viewer, false);
+            if (tree == null) {
+                var request = new BusiNodeRequest();
+                request.setBusiFlag(type == BusiResourceEnum.DATASOURCE ? "datasource" : "dataset");
+                request.setWeight(AuthEnum.READ.getWeight());
+                tree = type == BusiResourceEnum.DATASOURCE ? datasources.getObject().tree(request) : datasets.getObject().tree(request);
+                if (tree == null) tree = List.of();
+            }
+            if (!checked.containsAll(ids))
+                collect(tree, "", ids, term, viewer);
+            // Only a displayed page needs to distinguish deleted resources from unreadable ones.
+            if (term == null) unavailable(ids, type, verified);
+            access.verify(viewer, false);
+        }
+
+        private void collect(List<BusiNodeVO> nodes, String prefix, Set<String> ids, String term, AiAccess.Identity viewer) {
+            if (nodes == null) return;
+            for (var node : nodes) {
+                var id = node.getId();
+                String name = node.getName();
+                boolean visible = !node.isOrgRoot() && id != null && id > 0 && name != null && !name.isBlank()
+                        && (node.getWeight() == null || node.getWeight() >= AuthEnum.READ.getWeight());
+                if (!Boolean.TRUE.equals(node.getLeaf())) {
+                    collect(node.getChildren(), visible ? prefix + name + " / " : prefix, ids, term, viewer);
+                } else if (visible && ids.contains(id.toString())
+                        && (term == null || name.toLowerCase(Locale.ROOT).contains(term))
+                        && checked.add(id.toString()) && permitted(viewer, type, id, AuthEnum.READ)) {
+                    verified.put(id.toString(), new Resource(id.toString(), prefix + name, "AVAILABLE", name));
+                }
+            }
+        }
+    }
+
+    private void unavailable(Set<String> ids, BusiResourceEnum type, Map<String, Resource> result) {
         // A missing label can mean deletion, a different organization or revoked READ.
         // The existence query must never recover a name or ancestor outside the visible tree.
         var unresolved = new ArrayList<Long>();
@@ -97,7 +180,7 @@ public class AiAuditResources {
                 result.put(id, new Resource(id, null, "FORBIDDEN", null));
             }
         }
-        String query = source ? "select d.id from CoreDatasource d where d.id in :ids"
+        String query = type == BusiResourceEnum.DATASOURCE ? "select d.id from CoreDatasource d where d.id in :ids"
                 : "select d.id from CoreDatasetGroup d where d.id in :ids";
         for (int start = 0; start < unresolved.size(); start += IN_BATCH) {
             var batch = unresolved.subList(start, Math.min(start + IN_BATCH, unresolved.size()));
@@ -105,24 +188,6 @@ public class AiAuditResources {
             for (Long id : batch) {
                 String status = existing.contains(id) ? "FORBIDDEN" : "DELETED";
                 result.put(id.toString(), new Resource(id.toString(), null, status, null));
-            }
-        }
-        access.verify(viewer, false);
-        return result;
-    }
-
-    private void collect(List<BusiNodeVO> nodes, String prefix, Set<String> ids, BusiResourceEnum type,
-                         AiAccess.Identity viewer, Map<String, Resource> result) {
-        if (nodes == null) return;
-        for (var node : nodes) {
-            var id = node.getId();
-            String name = node.getName();
-            boolean visible = !node.isOrgRoot() && id != null && id > 0 && name != null && !name.isBlank()
-                    && (node.getWeight() == null || node.getWeight() >= AuthEnum.READ.getWeight());
-            if (!Boolean.TRUE.equals(node.getLeaf())) {
-                collect(node.getChildren(), visible ? prefix + name + " / " : prefix, ids, type, viewer, result);
-            } else if (visible && ids.contains(id.toString()) && permitted(viewer, type, id, AuthEnum.READ)) {
-                result.put(id.toString(), new Resource(id.toString(), prefix + name, "AVAILABLE", name));
             }
         }
     }

@@ -184,6 +184,7 @@ public final class AuditRegression {
             beans.addBean("conversation", conversations);
             var decision = new java.util.concurrent.atomic.AtomicReference<Boolean>(true);
             var readRevoked = new java.util.concurrent.atomic.AtomicBoolean();
+            var resourceChecks = new java.util.concurrent.atomic.AtomicInteger();
             var checkedTarget = new java.util.concurrent.atomic.AtomicReference<Long>();
             var restriction = new java.util.concurrent.atomic.AtomicReference<Set<Long>>();
             var checkedScopes = new ArrayList<AuditScopeCheck>();
@@ -213,6 +214,7 @@ public final class AuditRegression {
                         }
                         if (method.getName().equals("checkAuth")) {
                             var request = (BusiPerCheckDTO) args[0];
+                            resourceChecks.incrementAndGet();
                             if (readRevoked.get() && request.getId().equals(11L)) {
                                 throw new DEException(50001, "Legacy resource authorization error").causedBy(
                                         DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden"));
@@ -679,7 +681,7 @@ public final class AuditRegression {
 
             verifySynchronousDiagnostic(mvc, json);
             verifyAuditPage(mvc, json, jdbc, mode, decision, restriction, readRevoked, model.id(), currentModels);
-            verifyLargeNameFilters(mvc, json, jdbc, restriction);
+            verifyLargeNameFilters(mvc, json, jdbc, restriction, resourceChecks);
             verifyBulkAuditScope(mvc, json, jdbc, restriction, checkedScopes, afterScope);
             verifyExpiryDuringRead(mvc, json, jdbc, checkedScopes, afterScope);
             verifyEvidencePages(mvc, json, jdbc, restriction);
@@ -1157,7 +1159,8 @@ public final class AuditRegression {
     }
 
     private static void verifyLargeNameFilters(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
-            JdbcTemplate jdbc, java.util.concurrent.atomic.AtomicReference<Set<Long>> restriction) throws Exception {
+            JdbcTemplate jdbc, java.util.concurrent.atomic.AtomicReference<Set<Long>> restriction,
+            java.util.concurrent.atomic.AtomicInteger resourceChecks) throws Exception {
         long now = System.currentTimeMillis();
         long start = now - java.time.Duration.ofDays(12).toMillis();
         var rows = new ArrayList<Object[]>();
@@ -1180,8 +1183,17 @@ public final class AuditRegression {
             if (result.path("total").asLong(-1) != 1100 || !expectedIds.equals(result.path("items").findValuesAsText("executionId")))
                 throw new AssertionError("large name filters must preserve exact intersection, stable page order and authorized total: " + result);
         }
+        jdbc.update("update core_ai_audit_execution set dataset_ref='9007199254740993' where id in ('audit-names-12193','audit-names-12194')");
+        resourceChecks.set(0);
+        var byDataset = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(start))
+                .param("startedBefore", String.valueOf(start + 1)).param("actorName", "large roster")
+                .param("resourceName", "ordERS").param("pageSize", "1").param("page", "2"))
+                .andReturn().getResponse().getContentAsString());
+        if (byDataset.path("total").asInt() != 2 || !"audit-names-12193".equals(byDataset.at("/items/0/executionId").asText())
+                || !"Other source 12193".equals(byDataset.at("/items/0/datasource/name").asText()) || resourceChecks.get() > 2)
+            throw new AssertionError("Check only the matching dataset and the displayed source: " + resourceChecks + " checks, " + byDataset);
         restriction.set(null);
-        System.out.println("PASS audit list keeps exact total and later pages with more than 2100 authorized actor-name matches");
+        System.out.println("PASS resource search over " + BATCH_NAME_ROWS + " calls, stable second page, " + resourceChecks + " resource checks for selective name");
     }
     private static String datasetCall(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json, String scene,
             Map<String, ?> dataset, boolean sync) throws Exception {
@@ -1196,6 +1208,16 @@ public final class AuditRegression {
         if (sync) mvc.perform(delete(session));
         else await(mvc, json, execution, "COMPLETED");
         return "/ai/audit/" + execution.get("executionId").asText() + "/summary";
+    }
+
+    private static void assertResourceCount(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
+            String name, String id, int expected) throws Exception {
+        var query = get("/ai/audit");
+        if (name != null) query.param("resourceName", name);
+        if (id != null) query.param("resourceId", id);
+        var page = json.readTree(mvc.perform(query).andReturn().getResponse().getContentAsString());
+        if (page.path("total").asInt(-1) != expected)
+            throw new AssertionError("Unexpected resource matches for " + name + " / " + id + ": " + page.path("total"));
     }
 
     private static void verifyDatasetResources(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
@@ -1239,6 +1261,12 @@ public final class AuditRegression {
         String calc = datasetCall(mvc, json, "dataset-calc-field",
                 Map.of("calcField", Map.of("fieldId", 42, "dataset", Map.of("id", savedId))), true);
         folder.setName("Retail");
+        String datasetId = String.valueOf(savedId);
+        assertResourceCount(mvc, json, "rDeRs", null, 3);
+        assertResourceCount(mvc, json, "Retail", null, 0);
+        assertResourceCount(mvc, json, "Orders", datasetId, 3);
+        assertResourceCount(mvc, json, "Orders", "11", 0);
+        assertResourceCount(mvc, json, "ledger", datasetId, 0);
         for (String summary : List.of(path, sql, calc)) {
             var current = json.readTree(mvc.perform(get(summary)).andReturn().getResponse().getContentAsString());
             if (!"Retail / Orders".equals(current.at("/dataset/path").asText())
@@ -1250,13 +1278,17 @@ public final class AuditRegression {
         if (json.readTree(mvc.perform(get(denied)).andReturn().getResponse().getContentAsString()).hasNonNull("dataset"))
             throw new AssertionError("An unverified dataset must not block SQL or be attributed to its audit");
         folder.setChildren(List.of());
+        assertResourceCount(mvc, json, "Orders", null, 0);
+        assertResourceCount(mvc, json, null, datasetId, 3);
         jdbc.update("update core_ai_audit_execution set resource_reference='dataset-sql:19@v1' where dataset_ref=?", String.valueOf(savedId));
         var unavailable = json.readTree(mvc.perform(get(sql)).andReturn().getResponse().getContentAsString());
         if (!"FORBIDDEN".equals(unavailable.at("/dataset/status").asText())
                 || !"DELETED".equals(unavailable.at("/datasource/status").asText())
                 || unavailable.at("/dataset/path").isTextual() || unavailable.at("/datasource/path").isTextual())
             throw new AssertionError("Do not conflate missing resources with denied resources: " + unavailable);
-        System.out.println("PASS SQL and formula editor audit, rollback and isolated first save, current paths, deletion and denied access");
+        jdbc.update("delete from core_dataset_group where id=?", savedId);
+        assertResourceCount(mvc, json, null, datasetId, 3);
+        System.out.println("PASS editor audit, rollback and isolated first save, current paths, same-resource filters, deletion and denied access");
     }
 
     private static void verifySynchronousDiagnostic(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json) throws Exception {
