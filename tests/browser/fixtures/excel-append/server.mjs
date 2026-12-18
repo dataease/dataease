@@ -9,6 +9,7 @@ const { createServer } = await import(require.resolve("vite"));
 const { default: vue } = await import(require.resolve("@vitejs/plugin-vue"));
 const { default: svgLoader } = await import(require.resolve("vite-svg-loader"));
 const bridge = path.join(root, "bridge.js");
+const icon = path.join(root, "icon.js");
 
 const server = await createServer({
   configFile: false,
@@ -36,8 +37,9 @@ const server = await createServer({
       { find: "@/hooks/web/useI18n", replacement: bridge },
       {
         find: "@/components/icon-custom",
-        replacement: path.join(root, "icon.js"),
+        replacement: icon,
       },
+      { find: "@/components/icon-custom/src/Icon.vue", replacement: icon },
       {
         find: "excel-append",
         replacement: path.join(

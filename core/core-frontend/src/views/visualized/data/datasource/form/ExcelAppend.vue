@@ -1307,6 +1307,7 @@ defineExpose({ open })
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  line-height: 1;
   width: 24px;
   height: 24px;
   padding: 0;
@@ -1330,8 +1331,11 @@ defineExpose({ open })
   cursor: not-allowed;
 }
 
-.sheet-tab-nav .ed-icon {
-  font-size: 12px;
+.sheet-tab-nav button .svg-icon {
+  width: 12px;
+  height: 12px;
+  display: block;
+  flex-shrink: 0;
 }
 
 .preview-actions {
