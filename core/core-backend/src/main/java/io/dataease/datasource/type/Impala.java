@@ -16,7 +16,8 @@ import java.util.regex.Pattern;
 @Component("impala")
 public class Impala extends DatasourceConfiguration {
     private static final Pattern LEGACY_IMPALA_PARAM = Pattern.compile(
-            "(^|[;&])(AuthMech|UID|PWD)=", Pattern.CASE_INSENSITIVE);
+            "(^|[;&])(AuthMech|UID|PWD|TransportMode|HTTPPath)=", Pattern.CASE_INSENSITIVE);
+    private static final Pattern HIVE_SOCKET_TIMEOUT_PARAM = Pattern.compile("(^|[;&])socketTimeout=");
 
     private String driver = "org.apache.hive.jdbc.HiveDriver";
     private String extraParams = "";
@@ -51,17 +52,34 @@ public class Impala extends DatasourceConfiguration {
             params = value.substring(paramStart + 1);
         }
 
+        List<String> tokens = new ArrayList<>();
+        for (String raw : params.split("[;&]")) {
+            String token = raw.trim();
+            if (StringUtils.isNotBlank(token)) {
+                tokens.add(token);
+            }
+        }
+
+        boolean hasHiveTransportMode = false;
+        boolean hasHiveHttpPath = false;
+        for (String token : tokens) {
+            String key = paramKey(token);
+            if (StringUtils.equals(key, "transportMode")) {
+                hasHiveTransportMode = true;
+            } else if (StringUtils.equals(key, "httpPath")) {
+                hasHiveHttpPath = true;
+            }
+        }
+
         String authMech = null;
         boolean authConfigured = false;
         boolean sslConfigured = false;
+        boolean legacyTransportAdded = false;
+        boolean legacyHttpPathAdded = false;
         List<String> normalized = new ArrayList<>();
-        for (String raw : params.split("[;&]")) {
-            String token = raw.trim();
-            if (StringUtils.isBlank(token)) {
-                continue;
-            }
+        for (String token : tokens) {
             int eq = token.indexOf('=');
-            String key = (eq >= 0 ? token.substring(0, eq) : token).trim();
+            String key = paramKey(token);
             if (StringUtils.equalsIgnoreCase(key, "AuthMech")) {
                 if (authMech == null && eq >= 0) {
                     authMech = token.substring(eq + 1).trim();
@@ -69,6 +87,24 @@ public class Impala extends DatasourceConfiguration {
                 continue;
             }
             if (StringUtils.equalsIgnoreCase(key, "UID") || StringUtils.equalsIgnoreCase(key, "PWD")) {
+                continue;
+            }
+            if (StringUtils.equalsIgnoreCase(key, "TransportMode")) {
+                if (StringUtils.equals(key, "transportMode")) {
+                    normalized.add(token);
+                } else if (!hasHiveTransportMode && !legacyTransportAdded) {
+                    normalized.add(canonicalParam("transportMode", token, eq));
+                    legacyTransportAdded = true;
+                }
+                continue;
+            }
+            if (StringUtils.equalsIgnoreCase(key, "HTTPPath")) {
+                if (StringUtils.equals(key, "httpPath")) {
+                    normalized.add(token);
+                } else if (!hasHiveHttpPath && !legacyHttpPathAdded) {
+                    normalized.add(canonicalParam("httpPath", token, eq));
+                    legacyHttpPathAdded = true;
+                }
                 continue;
             }
             // Hive JDBC 的 URL 参数名区分大小写，只有小写 auth/ssl 才是已生效参数。
@@ -103,6 +139,15 @@ public class Impala extends DatasourceConfiguration {
             return normalizedParams.isEmpty() ? base : base + ";" + normalizedParams;
         }
         return normalizedParams;
+    }
+
+    private String paramKey(String token) {
+        int eq = token.indexOf('=');
+        return (eq >= 0 ? token.substring(0, eq) : token).trim();
+    }
+
+    private String canonicalParam(String key, String token, int eq) {
+        return eq >= 0 ? key + token.substring(eq) : key;
     }
 
     private Integer parseAuthMech(String value) {
@@ -178,11 +223,18 @@ public class Impala extends DatasourceConfiguration {
 
     public String getJdbc() {
         String driverClass = resolveDriver();
+        String jdbcUrl;
         if (StringUtils.isNoneEmpty(getUrlType()) && !getUrlType().equalsIgnoreCase("hostName")) {
-            String jdbcUrl = migrateLegacyUrl(getJdbcUrl());
-            return JdbcUrlSecurityPolicy.validate("impala", driverClass, jdbcUrl, getExtraParams());
+            jdbcUrl = JdbcUrlSecurityPolicy.validate("impala", driverClass, migrateLegacyUrl(getJdbcUrl()), getExtraParams());
+        } else {
+            jdbcUrl = JdbcUrlSecurityPolicy.validate("impala", driverClass, buildJdbcUrl(), getExtraParams());
         }
-        String jdbcUrl = buildJdbcUrl();
-        return JdbcUrlSecurityPolicy.validate("impala", driverClass, jdbcUrl, getExtraParams());
+        if (!useClouderaDriver() && getQueryTimeout() > 0
+                && !HIVE_SOCKET_TIMEOUT_PARAM.matcher(jdbcUrl).find()) {
+            String separator = jdbcUrl.endsWith(";") || jdbcUrl.endsWith("&") ? "" : ";";
+            // Hive JDBC 的 socketTimeout 单位为毫秒，数据源查询超时的单位为秒。
+            jdbcUrl = jdbcUrl + separator + "socketTimeout=" + (getQueryTimeout() * 1000L);
+        }
+        return jdbcUrl;
     }
 }

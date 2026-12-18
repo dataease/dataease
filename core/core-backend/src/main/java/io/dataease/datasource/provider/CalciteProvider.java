@@ -23,6 +23,7 @@ import io.dataease.i18n.Translator;
 import io.dataease.utils.*;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
+import org.apache.calcite.adapter.jdbc.JdbcConvention;
 import org.apache.calcite.adapter.jdbc.JdbcSchema;
 import org.apache.calcite.config.CalciteConnectionProperty;
 import org.apache.calcite.config.Lex;
@@ -30,6 +31,7 @@ import org.apache.calcite.config.NullCollation;
 import org.apache.calcite.jdbc.CalciteConnection;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.schema.SchemaPlus;
+import org.apache.calcite.schema.Schemas;
 import org.apache.calcite.schema.impl.LongSchemaVersion;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.parser.SqlParser;
@@ -37,7 +39,6 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.dbcp2.BasicDataSource;
 import org.apache.commons.dbcp2.DelegatingConnection;
-import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -1019,7 +1020,8 @@ public class CalciteProvider extends Provider {
         Connection conn = null;
         try {
             Driver driverClass = (Driver) jdbcClassLoader.loadClass(driverClassName).newInstance();
-            conn = driverClass.connect(configuration.getJdbc(), props);
+            String jdbcUrl = configuration.getJdbc();
+            conn = driverClass.connect(jdbcUrl, props);
 
         } catch (Exception e) {
             LogUtil.error(e);
@@ -1947,7 +1949,17 @@ public class CalciteProvider extends Provider {
                 dataSource.setUrl(configuration.getJdbc());
                 databaseSchema = configuration.getDataBase();
         }
+        if (datasourceType == DatasourceConfiguration.DatasourceType.impala) {
+            return createKnownDialectSchema(rootSchema, ds, dataSource, databaseSchema);
+        }
         return JdbcSchema.create(rootSchema, ds.getSchemaAlias(), dataSource, null, databaseSchema);
+    }
+
+    private JdbcSchema createKnownDialectSchema(SchemaPlus rootSchema, DatasourceSchemaDTO ds, BasicDataSource dataSource, String databaseSchema) {
+        var dialect = getDialect(ds);
+        var expression = Schemas.subSchemaExpression(rootSchema, ds.getSchemaAlias(), JdbcSchema.class);
+        var convention = JdbcConvention.of(dialect, expression, ds.getSchemaAlias());
+        return new JdbcSchema(dataSource, dialect, convention, null, databaseSchema);
     }
 
     private static final class ManualRowFailure extends RuntimeException {
@@ -2034,12 +2046,12 @@ public class CalciteProvider extends Provider {
         String table = datasourceRequest.getTable();
         if (StringUtils.isNotBlank(table)) {
             List<String> realTables = getTables(datasourceRequest).stream()
-                    .map(DatasetTableDTO::getTableName)
-                    .toList();
+                .map(DatasetTableDTO::getTableName)
+                .toList();
             boolean caseInsensitive = isCaseInsensitiveTableType(datasourceRequest.getDatasource().getType());
             boolean tableExists = realTables.stream().anyMatch(t -> caseInsensitive
-                    ? StringUtils.equalsIgnoreCase(t, table)
-                    : StringUtils.equals(t, table));
+                ? StringUtils.equalsIgnoreCase(t, table)
+                : StringUtils.equals(t, table));
             if (!tableExists) {
                 DEException.throwException(Translator.get("i18n_invalid_table_name"));
             }
