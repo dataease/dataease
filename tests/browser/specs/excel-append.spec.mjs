@@ -616,6 +616,55 @@ test("100 sheet tabs scroll inside the tab strip and every sheet stays reachable
   expect(errors).toEqual([]);
 });
 
+test("sheet tab arrows render equal-sized SVG icons inside matching buttons", async ({
+  page,
+}) => {
+  await useSheets(page, makeSheets(100));
+  const nav = page.locator(".sheet-tab-nav");
+
+  for (const viewport of [
+    { width: 1905, height: 975 },
+    { width: 720, height: 900 },
+    { width: 1905, height: 975 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await expect(nav).toBeVisible();
+    // 夹具保留实际 svgLoader 渲染的 SVG，核对图形和按钮的最终几何尺寸。
+    const icons = await nav
+      .locator("button svg")
+      .evaluateAll((svgs) => svgs.map((svg) => svg.outerHTML));
+    expect(icons).toHaveLength(2);
+    expect(icons[0]).not.toBe(icons[1]);
+
+    const bounds = await nav.locator("button").evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const box = button.getBoundingClientRect();
+        const svg = button.querySelector("svg");
+        const graphic = svg.getBoundingClientRect();
+        const style = getComputedStyle(svg);
+        return {
+          button: [box.width, box.height],
+          icon: [graphic.width, graphic.height],
+          centerOffset: [
+            graphic.x + graphic.width / 2 - (box.x + box.width / 2),
+            graphic.y + graphic.height / 2 - (box.y + box.height / 2),
+          ],
+          scaled: style.transform !== "none" || style.zoom !== "1",
+          hasPath: Boolean(svg.querySelector("path")),
+        };
+      })
+    );
+    expect(bounds[0]).toMatchObject({
+      button: [24, 24],
+      icon: [12, 12],
+      centerOffset: [expect.closeTo(0, 1), expect.closeTo(0, 1)],
+      scaled: false,
+      hasPath: true,
+    });
+    expect(bounds[1]).toEqual(bounds[0]);
+  }
+});
+
 test("sheet tab navigation appears only when the responsive strip overflows", async ({
   page,
 }) => {
