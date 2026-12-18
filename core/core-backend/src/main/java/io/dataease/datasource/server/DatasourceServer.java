@@ -1320,7 +1320,9 @@ public class DatasourceServer implements DatasourceApi {
                                                        List<ExcelFieldMapping> confirmedMappings) {
         preview.setTargetSheetName(excelDataTableName(matched.getTableName()));
         targetRequest.setTable(matched.getTableName());
-        List<TableField> targetTableFields = ExcelUtils.getTableFields(targetRequest);
+        List<TableField> targetTableFields = ExcelUtils.getTableFields(targetRequest).stream()
+                .filter(TableField::isChecked)
+                .toList();
         List<String> targetFields = targetTableFields.stream()
                 .map(TableField::getName).collect(Collectors.toList());
         preview.setTargetFields(targetFields);

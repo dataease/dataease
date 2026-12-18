@@ -229,7 +229,9 @@ public class DatasourceSyncManage {
                         continue;
                     }
                     targetRequest.setTable(target.getTableName());
-                    List<TableField> targetFields = ExcelUtils.getTableFields(targetRequest);
+                    List<TableField> targetFields = ExcelUtils.getTableFields(targetRequest).stream()
+                            .filter(TableField::isChecked)
+                            .toList();
                     Map<String, Integer> sourceIndex = new HashMap<>();
                     for (int i = 0; i < sourceSheet.getFields().size(); i++) {
                         sourceIndex.put(sourceSheet.getFields().get(i).getName(), i);
