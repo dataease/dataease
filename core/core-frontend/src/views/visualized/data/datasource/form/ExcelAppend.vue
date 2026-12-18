@@ -19,6 +19,8 @@ const { t } = useI18n()
 const visible = ref(false)
 const loading = ref(false)
 const saving = ref(false)
+const validating = ref(false)
+const validationPassed = ref(false)
 
 const datasourceId = ref<string | number>('')
 const fileName = ref('')
@@ -136,6 +138,7 @@ const invalidateValidationState = () => {
   validateResult.value = null
   initialValidateResult.value = null
   validationFailed.value = false
+  validationPassed.value = false
   confirmVisible.value = false
   confirmSubmitting.value = false
   confirmValidating.value = false
@@ -482,6 +485,7 @@ const open = async (node: any, fileData: any) => {
   validateResult.value = null
   initialValidateResult.value = null
   validationFailed.value = false
+  validationPassed.value = false
   confirmVisible.value = false
   confirmValidating.value = false
   await loadPreview()
@@ -534,8 +538,46 @@ const buildSheets = () => {
     })
 }
 
+const blockingIssue = () => {
+  for (const sheet of sheets.value) {
+    const target = targetName(sheet)
+    if (isSkippedTarget(target)) continue
+    const displayName = target || sheet.sheetName || ''
+    const sourceName = sourceSheetNameOf(sheet)
+    if (!sourceName) {
+      return {
+        name: displayName,
+        message: t('data_source.append_missing_target_sheet', { sheet: displayName })
+      }
+    }
+    const source =
+      sheets.value.find(x => x.sheetName === sourceName) || sourceSheetFromUpload(sourceName)
+    if (!source) {
+      return {
+        name: displayName,
+        message: t('data_source.append_missing_target_sheet', { sheet: displayName })
+      }
+    }
+    const columns = source.sourceColumns || []
+    const seen = new Set<string>()
+    for (const col of columns) {
+      const key = normalizeField(col)
+      if (seen.has(key)) {
+        return { name: displayName, message: t('data_source.append_duplicate_source') }
+      }
+      seen.add(key)
+    }
+  }
+  return { name: '', message: t('data_source.append_handle_diff') }
+}
+
 const checkMapping = (): boolean => {
   if (hasBlockingSheetIssue.value) {
+    const issue = blockingIssue()
+    ElMessage.warning(issue.message)
+    if (issue.name) {
+      selectSheet(issue.name)
+    }
     return false
   }
   for (const sheet of sheets.value) {
@@ -566,35 +608,63 @@ const buildPayload = (force: boolean, sheetNames?: string[]) => ({
   )
 })
 
-const onSave = async () => {
+const runValidation = async () => {
   if (!hasAppendableSheets.value) {
     ElMessage.warning(t('data_source.append_nothing'))
-    return
+    validationPassed.value = false
+    return false
   }
-  if (!checkMapping()) return
+  if (!checkMapping()) {
+    validationPassed.value = false
+    return false
+  }
   const requestId = ++validationRequestId
+  const res: any = await validateAppend(buildPayload(false))
+  if (requestId !== validationRequestId) return false
+  if (res?.code !== 0) {
+    validationPassed.value = false
+    ElMessage.error(res?.msg || t('data_source.append_validation_failed'))
+    return false
+  }
+  validateResult.value = res.data
+  initialValidateResult.value = res.data
+  const failed = (res.data?.sheets || []).some(
+    (s: any) => s.status === 'FAILED' || (s.errorRows || 0) > 0
+  )
+  if (failed) {
+    validationPassed.value = false
+    validationFailed.value = true
+    confirmVisible.value = false
+    ElMessage.error(t('data_source.append_validation_failed'))
+    return false
+  }
+  validationPassed.value = true
+  validationFailed.value = false
+  forceAppend.value = false
+  selectedSheets.value = (res.data?.sheets || [])
+    .filter((s: any) => s.status !== 'FAILED')
+    .map((s: any) => resultTargetName(s))
+  return true
+}
+
+const onValidate = async () => {
+  validating.value = true
+  try {
+    const ok = await runValidation()
+    if (ok) {
+      ElMessage.success(t('data_source.verification_successful'))
+    }
+  } finally {
+    validating.value = false
+  }
+}
+
+const onSave = async () => {
   saving.value = true
   try {
-    const res: any = await validateAppend(buildPayload(false))
-    if (requestId !== validationRequestId) return
-    if (res?.code !== 0) return
-    validateResult.value = res.data
-    initialValidateResult.value = res.data
-    const failed = (res.data?.sheets || []).some(
-      (s: any) => s.status === 'FAILED' || (s.errorRows || 0) > 0
-    )
-    if (failed) {
-      validationFailed.value = true
-      confirmVisible.value = false
-      ElMessage.error(t('data_source.append_validation_failed'))
-    } else {
-      validationFailed.value = false
-      forceAppend.value = false
-      selectedSheets.value = (res.data?.sheets || [])
-        .filter((s: any) => s.status !== 'FAILED')
-        .map((s: any) => resultTargetName(s))
-      confirmVisible.value = true
-    }
+    const ok = await runValidation()
+    if (!ok) return
+    confirmVisible.value = true
   } finally {
     saving.value = false
   }
@@ -912,6 +982,9 @@ defineExpose({ open })
         <span class="footer-note">{{ footerNote }}</span>
         <span class="flex" />
         <el-button @click="close">取消</el-button>
+        <el-button :loading="validating" @click="onValidate">
+          {{ t('datasource.validate') }}
+        </el-button>
         <el-button
           type="primary"
           :loading="saving"
@@ -920,7 +993,8 @@ defineExpose({ open })
             hasUnmatched ||
             hasDuplicateSource ||
             hasBlockingSheetIssue ||
-            validationFailed
+            validationFailed ||
+            !validationPassed
           "
           @click="onSave"
         >
