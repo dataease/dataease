@@ -44,6 +44,12 @@ export interface AiAuditFailureDetails {
   reason?: string | null
 }
 
+export interface AiAuditResource {
+  id: string | null
+  path: string | null
+  status: 'AVAILABLE' | 'UNSAVED' | 'DELETED' | 'FORBIDDEN'
+}
+
 export interface AiAuditSummary {
   executionId: string
   taskId: string | null
@@ -84,6 +90,8 @@ export interface AiAuditSummary {
   organizationName: string | null
   resourceId: string | null
   resourceName: string | null
+  dataset?: AiAuditResource | null
+  datasource?: AiAuditResource | null
   durationMillis: number | null
   tokenUsage: AiAuditTokenUsage
 }

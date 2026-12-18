@@ -778,6 +778,7 @@ function page(
     followAnswer: delivery.followConversationSocket,
     recoverAnswer: delivery.followConversation,
     api,
+    request,
     requests,
     bodies,
     sockets,
@@ -789,7 +790,7 @@ function page(
   }
 }
 
-function assistantSetup(context, name, api = {}) {
+function assistantSetup(context, name, api = {}, dependencies = {}) {
   const folder = 'views/visualized/data/dataset/form/'
   const file = new URL('../../src/' + folder + name + '.vue', import.meta.url)
   const { content, imports } = compileScript(parse(readFileSync(file, 'utf8')).descriptor, {
@@ -797,7 +798,7 @@ function assistantSetup(context, name, api = {}) {
   })
   const views = {}
   for (const { source } of Object.values(imports)) {
-    if (/\.(svg|vue)$/.test(source)) views[source] = {}
+    if (/\.(svg|vue|png)$/.test(source)) views[source] = {}
   }
   const component = evaluate(
     content,
@@ -819,7 +820,9 @@ function assistantSetup(context, name, api = {}) {
         createEditorConnection: () => ({ connect: () => true, bind: () => false })
       },
       './assistantFailure': {},
-      './assistantProcess': load(folder + 'assistantProcess')
+      './assistantProcess': load(folder + 'assistantProcess'),
+      './assistantDataset': { useAssistantDataset: noop },
+      ...dependencies
     },
     { AbortController }
   )
@@ -915,6 +918,84 @@ test('the editor sends SQL parameters only for the current draft or a matching p
   const formula = await open({ calcFieldDraft: () => ({ dataset: { id: '3', allFields: [] } }) })
   assert.equal(formula.scene, 'dataset-calc-field')
   assert.equal(formula.sqlVariableDetails, undefined)
+})
+
+test('SQL and formula opens share a draft only until the first dataset save', async context => {
+  const { api, bodies, request, requests } = page('https://example.invalid/')
+  const provided = new Map()
+  const dataset = load('views/visualized/data/dataset/form/assistantDataset', {
+    vue: { provide: (key, value) => provided.set(key, value), inject: key => provided.get(key) }
+  })
+  const setup = assistantSetup(context, 'DatasetEditorAssistant', api, {
+    './assistantDataset': dataset
+  })
+  const saveDialog = assistantSetup(
+    context,
+    'CreatDsGroup',
+    {},
+    {
+      './assistantDataset': dataset,
+      '@/api/dataset': load('api/dataset', {
+        '@/config/axios': request,
+        '@/utils/utils': { nameTrim: noop },
+        '@/utils/CalculateFields': { originNameHandle: noop },
+        'lodash-es': { cloneDeep: structuredClone }
+      }),
+      '@/utils/treeSortUtils': {},
+      '@/utils/utils': {},
+      'lodash-es': {},
+      'element-plus-secondary': { ElMessage: { success: noop } }
+    }
+  )
+  let id = ''
+  const save = async () => {
+    const dialog = saveDialog({})
+    dialog.nodeType = 'dataset'
+    dialog.dataset = { validate: done => done(true), resetFields: noop }
+    dialog.saveDataset()
+    await settle()
+    assert.equal(requests.at(-1).pathname, '/de2api/datasetTree/create')
+    return bodies.pop()
+  }
+  const open = async formula => {
+    const editor = setup({
+      resourceId: '11',
+      isCross: false,
+      draftRevision: 1,
+      systemVariableNames: [],
+      readDraft: () => '',
+      calcFieldDraft: formula
+        ? () => ({ dataset: { id: id || null, pid: '2', allFields: [] } })
+        : undefined
+    })
+    editor.available = true
+    editor.input = 'check'
+    await editor.send()
+    assert.equal(requests.at(-1).pathname, '/de2api/ai/conversations')
+    return bodies.pop()
+  }
+
+  dataset.provideAssistantDataset(() => id)
+  assert.equal((await save()).aiDatasetDraftId, undefined)
+  dataset.provideAssistantDataset(() => id)
+  const sql = await open(false)
+  assert.match(
+    sql.datasetDraftId,
+    /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/
+  )
+  assert.equal(sql.datasetId, undefined)
+  const formula = await open(true)
+  assert.equal(formula.datasetDraftId, sql.datasetDraftId)
+  assert.equal(formula.calcField.dataset.id, null)
+  assert.equal((await save()).aiDatasetDraftId, sql.datasetDraftId)
+  id = '9223372036854775806'
+  for (const conversation of [await open(false), await open(true)]) {
+    assert.equal(conversation.datasetId, id)
+    assert.equal(conversation.datasetDraftId, undefined)
+    if (conversation.calcField) assert.equal(conversation.calcField.dataset.id, id)
+  }
+  dataset.provideAssistantDataset(() => '')
+  assert.notEqual((await open(false)).datasetDraftId, sql.datasetDraftId)
 })
 
 test('both editors keep their socket route across opens, requests, catch-up and reconnection', async () => {

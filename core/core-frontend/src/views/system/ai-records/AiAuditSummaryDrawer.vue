@@ -11,6 +11,7 @@ import {
 import { useI18n } from '@/hooks/web/useI18n'
 import { useAuditLabels } from './auditLabels'
 import { useMetadataAiResult } from '@/views/visualized/data/datasource/metadataAiResult'
+import AiAuditResource from './AiAuditResource.vue'
 import AiAuditStepEvidence from './AiAuditStepEvidence.vue'
 
 const props = defineProps<{ executionId: string }>()
@@ -88,7 +89,13 @@ const overviewContext = computed(() => {
         .join(' · ')
     },
     { key: 'called_at', value: row.startedAt != null ? formatTime(row.startedAt) : null },
-    { key: 'resource', value: row.resourceName ?? row.resourceId ?? row.resourceReference }
+    {
+      key: 'resource',
+      value:
+        row.dataset || row.datasource
+          ? null
+          : row.resourceName ?? row.resourceId ?? row.resourceReference
+    }
   ].filter(field => field.value)
 })
 const executionDetails = computed(() => {
@@ -244,12 +251,18 @@ onBeforeUnmount(() => {
             }}</span>
           </div>
           <div
-            v-if="overviewContext.length"
+            v-if="overviewContext.length || summary.dataset || summary.datasource"
             class="ai-audit-overview-row ai-audit-overview-context"
           >
             <span v-for="field in overviewContext" :key="field.key" :title="tr(field.key)">{{
               field.value
             }}</span>
+            <AiAuditResource v-if="summary.dataset" type="dataset" :resource="summary.dataset" />
+            <AiAuditResource
+              v-if="summary.datasource"
+              type="datasource"
+              :resource="summary.datasource"
+            />
           </div>
           <div v-if="summary.status === 'CANCELLED'" class="ai-audit-overview-row">
             <span class="ai-audit-overview-context">{{ tr('cancellation_reason') }}</span>

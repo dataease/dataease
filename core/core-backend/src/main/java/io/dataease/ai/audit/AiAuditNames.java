@@ -1,7 +1,7 @@
 package io.dataease.ai.audit;
 
 import io.dataease.ai.security.identity.AiAccess;
-import io.dataease.ai.tool.datasource.AiDatasourceTools;
+import io.dataease.api.ai.audit.AiAuditApi.Resource;
 import io.dataease.api.permissions.org.api.OrgApi;
 import io.dataease.api.permissions.org.vo.OrgPageVO;
 import io.dataease.api.permissions.user.api.UserApi;
@@ -21,13 +21,13 @@ public class AiAuditNames {
     record Actor(String name, String account) { }
     private final ObjectProvider<UserApi> users;
     private final ObjectProvider<OrgApi> organizations;
-    private final ObjectProvider<AiDatasourceTools> datasourceTools;
+    private final AiAuditResources resources;
 
     public AiAuditNames(ObjectProvider<UserApi> users, ObjectProvider<OrgApi> organizations,
-            ObjectProvider<AiDatasourceTools> datasourceTools) {
+            AiAuditResources resources) {
         this.users = users;
         this.organizations = organizations;
-        this.datasourceTools = datasourceTools;
+        this.resources = resources;
     }
 
     Map<Long, Actor> actors(AiAccess.Identity identity, Set<Long> ids) {
@@ -72,9 +72,12 @@ public class AiAuditNames {
         }
     }
 
-    Map<String, String> resources(Set<String> ids) {
-        var tools = ids.isEmpty() ? null : datasourceTools.getIfAvailable();
-        return tools == null ? Map.of() : tools.readableNames(ids);
+    Map<String, Resource> datasources(Set<String> ids) {
+        return resources.datasources(ids);
+    }
+
+    Map<String, Resource> datasets(Set<String> ids) {
+        return resources.datasets(ids);
     }
 
     private static String name(Object value) {

@@ -160,10 +160,16 @@ public class AiAuditManage {
             this.row = row; this.recovery = recovery;
         }
         public void bindConversation(String conversationId) {
+            bindConversation(conversationId, null);
+        }
+        public void bindConversation(String conversationId, String datasetRef) {
             if (conversationId == null || conversationId.isBlank() || conversationId.length() > 100) return;
             lock.lock();
             try {
-                if (row.getConversationId() == null && row.getFinishedAt() == null) row.setConversationId(conversationId);
+                if (row.getConversationId() == null && row.getFinishedAt() == null) {
+                    row.setConversationId(conversationId);
+                    row.setDatasetRef(datasetRef);
+                }
             } finally { lock.unlock(); }
         }
         /** Bind the durable attempt clocks before the first exchange. No evidence is created here. */

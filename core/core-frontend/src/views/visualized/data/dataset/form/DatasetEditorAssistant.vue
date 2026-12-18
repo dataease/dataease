@@ -15,6 +15,7 @@ import AssistantProcess from './AssistantProcess.vue'
 import AssistantSqlEvidence from './AssistantSqlEvidence.vue'
 import AssistantAnswer from '@/components/assistant/AssistantAnswer.vue'
 import AssistantFailure from './AssistantFailure.vue'
+import { useAssistantDataset } from './assistantDataset'
 import { conversationFailureReason, terminalFailure, type AnswerFailure } from './assistantFailure'
 import {
   applyProcessEvent,
@@ -86,6 +87,7 @@ const emit = defineEmits<{
   (event: 'resize', width: number): void
 }>()
 const { t } = useI18n()
+const assistantDataset = useAssistantDataset()
 const tr = (key: string) => t(`ai_conversation.${key}`)
 const canApplyCalcField = (validation: AiCalcFieldSuggestion['validation']) =>
   validation === 'MANUAL_VALIDATION_REQUIRED' ||
@@ -1156,6 +1158,7 @@ const send = async (choice?: number) => {
           basis.preview.revision === draftRevision))
     const opening = {
       scene: calcField ? ('dataset-calc-field' as const) : ('dataset-sql' as const),
+      ...assistantDataset?.forConversation(),
       calcField:
         calcField && draft !== sql ? { ...calcField, currentExpression: draft } : calcField,
       resourceId: basis.preview?.resourceId ?? source,

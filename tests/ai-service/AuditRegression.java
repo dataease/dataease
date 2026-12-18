@@ -16,7 +16,8 @@ import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.security.identity.AiDeploymentMode;
 import io.dataease.ai.server.AiConversationServer;
 import io.dataease.ai.support.AiErrors;
-import io.dataease.ai.tool.datasource.AiDatasourceTools;
+import io.dataease.ai.audit.AiAuditResources;
+import io.dataease.dataset.manage.DatasetGroupManage;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -170,7 +171,9 @@ public final class AuditRegression {
                 public boolean editorConversation() { return true; }
                 public List<Resource> resources() { return scene.resources(); }
                 public Context resolve(String id, String sql) { return scene.resolve(id, sql); }
-                public void authorize(Context context) { throw AiErrors.modelConflict("model_disabled"); }
+                public void authorize(Context context) {
+                    if (!"dataset-editor".equals(mode.get())) throw AiErrors.modelConflict("model_disabled");
+                }
             });
             beans.addBean("nativeAudit", new AiFeature() {
                 public String code() { return "native-audit"; }
@@ -260,7 +263,10 @@ public final class AuditRegression {
                     return super.readTree(payload);
                 }
             };
-            var audit = new AiAuditManage(em, auditManager, auditAccess, auditJson, auditNames(auditAccess, authorization));
+            jdbc.execute("create table core_datasource(id bigint primary key)");
+            jdbc.execute("create table core_dataset_group(id bigint primary key)");
+            jdbc.update("insert into core_datasource values (11)");
+            var audit = new AiAuditManage(em, auditManager, auditAccess, auditJson, auditNames(em, auditAccess, authorization));
             var migration = new io.dataease.listener.sql.AiAuditInit(jdbc, factory, em, manager); migration.execute(); migration.execute();
             var tasks = new io.dataease.ai.engine.task.AiTaskManage(em, manager,
                     beans.getBeanProvider(AiConversationScene.class), beans.getBeanProvider(AiRuntimeManage.class), access, json);
@@ -671,6 +677,8 @@ public final class AuditRegression {
             verifyBulkAuditScope(mvc, json, jdbc, restriction, checkedScopes, afterScope);
             verifyExpiryDuringRead(mvc, json, jdbc, checkedScopes, afterScope);
             verifyEvidencePages(mvc, json, jdbc, restriction);
+            mode.set("dataset-editor");
+            verifyDatasetResources(mvc, json, jdbc, em, manager, conversations, auditAccess);
             try {
                 mode.set("text-only");
                 replies.add(new Reply("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":false}}]}\n\n"));
@@ -1167,6 +1175,75 @@ public final class AuditRegression {
         restriction.set(null);
         System.out.println("PASS audit list keeps exact total and later pages with more than 2100 authorized actor-name matches");
     }
+    private static void verifyDatasetResources(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
+            JdbcTemplate jdbc, EntityManager em, PlatformTransactionManager manager, AiConversationManage conversations,
+            AiAccess access) throws Exception {
+        var draft = UUID.randomUUID();
+        var opened = json.readTree(mvc.perform(post("/ai/conversations").contentType("application/json")
+                .content(json.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11", "datasetDraftId", draft,
+                        "sql", "select 1", "editorId", "audit-dataset")))).andReturn().getResponse().getContentAsString());
+        String session = opened.path("sessionId").asText();
+        var binding = new AiConversationManage.EditorBinding("dataset-sub", () -> true);
+        var attrs = new org.springframework.web.context.request.ServletRequestAttributes(
+                new org.springframework.mock.web.MockHttpServletRequest());
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(attrs);
+        try {
+            conversations.bindEditor(session, "audit-dataset", access.capture().actor(), binding);
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
+        var execution = json.readTree(mvc.perform(post("/ai/conversations/" + session + "/executions").contentType("application/json")
+                .content(json.writeValueAsBytes(Map.of("contextVersion", opened.path("contextVersion").asText(),
+                        "subscription", "dataset-sub", "text", "audit-question")))).andReturn().getResponse().getContentAsString());
+        await(mvc, json, execution, "COMPLETED");
+        String id = execution.path("executionId").asText();
+        String path = "/ai/audit/" + id + "/summary";
+        var original = json.readTree(mvc.perform(get(path)).andReturn().getResponse().getContentAsString());
+        if (!"UNSAVED".equals(original.at("/dataset/status").asText())
+                || !"Order _ ledger".equals(original.at("/datasource/path").asText()) || original.toString().contains(draft.toString()))
+            throw new AssertionError("A new dataset must keep its source without exposing its draft key: " + original);
+
+        var links = new io.dataease.ai.audit.AiAuditDrafts(em, access);
+        var tx = new org.springframework.transaction.support.TransactionTemplate(manager);
+        tx.executeWithoutResult(status -> {
+            links.bind(draft, 12L);
+            status.setRollbackOnly();
+        });
+        tx.executeWithoutResult(status -> links.bind(UUID.randomUUID(), 13L));
+        if (!original.equals(json.readTree(mvc.perform(get(path)).andReturn().getResponse().getContentAsString())))
+            throw new AssertionError("A failed save or another draft must not change this dataset");
+
+        long savedId = 9007199254740993L;
+        tx.executeWithoutResult(status -> links.bind(draft, savedId));
+        tx.executeWithoutResult(status -> links.bind(draft, 14L));
+        long now = System.currentTimeMillis();
+        jdbc.update("update core_ai_audit_draft set created_at=?", now - java.util.concurrent.TimeUnit.DAYS.toMillis(2));
+        new io.dataease.ai.retention.AiRetentionCleanup(em, manager).clean();
+        if (!jdbc.queryForList("select dataset_id from core_ai_audit_draft", Long.class).equals(List.of(savedId)))
+            throw new AssertionError("Only the draft with a retained execution should remain linked");
+        insertExecution(jdbc, "dataset-calc-audit", null, original.path("startedAt").asLong() - 1, now + 60000);
+        jdbc.update("update core_ai_audit_execution set dataset_ref=?,feature='development-assistant',resource_reference='dataset-calc-field:11@v1' where id='dataset-calc-audit'", String.valueOf(savedId));
+        for (var param : Map.of("resourceId", String.valueOf(savedId), "resourceName", "Orders").entrySet()) {
+            var page = json.readTree(mvc.perform(get("/ai/audit").param(param.getKey(), param.getValue()))
+                    .andReturn().getResponse().getContentAsString());
+            if (page.path("total").asInt() != 2 || !id.equals(page.at("/items/0/executionId").asText())
+                    || !"Sales / Orders".equals(page.at("/items/0/dataset/path").asText())
+                    || !String.valueOf(savedId).equals(page.at("/items/1/dataset/id").asText()))
+                throw new AssertionError("Both editors must match the saved resource in the audit list: " + page);
+        }
+        var saved = json.readTree(mvc.perform(get(path)).andReturn().getResponse().getContentAsString());
+        if (!"Sales / Orders".equals(saved.at("/dataset/path").asText())
+                || !saved.path("datasource").equals(original.path("datasource"))) throw new AssertionError("Saved dataset context missing");
+        jdbc.update("insert into core_dataset_group values (17)");
+        jdbc.update("update core_ai_audit_execution set dataset_ref='17', resource_reference='dataset-sql:19@v1' where id=?", id);
+        var unavailable = json.readTree(mvc.perform(get(path)).andReturn().getResponse().getContentAsString());
+        if (!"FORBIDDEN".equals(unavailable.at("/dataset/status").asText())
+                || !"DELETED".equals(unavailable.at("/datasource/status").asText())
+                || unavailable.at("/dataset/path").isTextual() || unavailable.at("/datasource/path").isTextual())
+            throw new AssertionError("Do not conflate missing resources with denied resources: " + unavailable);
+        System.out.println("PASS dataset editor audit, rollback and isolated first save, resource filters, paths, deletion and denied access");
+    }
+
     private static void verifySynchronousDiagnostic(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json) throws Exception {
         var opened = mvc.perform(post("/ai/conversations").contentType("application/json")
                 .content(json.writeValueAsBytes(Map.of("scene", "sql", "resourceId", "11", "editorId", "diag-sync", "sql", "select 1"))))
@@ -1344,7 +1421,7 @@ public final class AuditRegression {
         return result.path(0);
     }
 
-    private static AiAuditNames auditNames(AiAccess auditAccess, StaticListableBeanFactory beans) {
+    private static AiAuditNames auditNames(EntityManager em, AiAccess auditAccess, StaticListableBeanFactory beans) {
         var users = (UserApi) java.lang.reflect.Proxy.newProxyInstance(AuditRegression.class.getClassLoader(),
                 new Class<?>[]{UserApi.class}, (proxy, method, args) -> {
                     if (!method.getName().equals("listUserInfosByIds")) return null;
@@ -1386,10 +1463,20 @@ public final class AuditRegression {
                 });
         beans.addBean("auditUsers", users);
         beans.addBean("auditOrganizations", organizations);
-        beans.addBean("auditDatasources", new AiDatasourceTools(datasources,
-                beans.getBeanProvider(io.dataease.api.permissions.auth.api.InteractiveAuthApi.class), auditAccess, null));
-        return new AiAuditNames(beans.getBeanProvider(UserApi.class), beans.getBeanProvider(OrgApi.class),
-                beans.getBeanProvider(AiDatasourceTools.class));
+        beans.addBean("auditDatasources", datasources);
+        beans.addBean("auditDatasets", new DatasetGroupManage(null) {
+            @Override public List<BusiNodeVO> tree(io.dataease.model.BusiNodeRequest request) {
+                var folder = datasource(85L, "Sales");
+                folder.setLeaf(false);
+                folder.setChildren(List.of(datasource(9007199254740993L, "Orders")));
+                return List.of(folder);
+            }
+        });
+        var resources = new AiAuditResources(em, auditAccess,
+                beans.getBeanProvider(io.dataease.api.permissions.auth.api.InteractiveAuthApi.class),
+                new io.dataease.system.manage.CorePermissionManage(), beans.getBeanProvider(DatasourceApi.class),
+                beans.getBeanProvider(DatasetGroupManage.class));
+        return new AiAuditNames(beans.getBeanProvider(UserApi.class), beans.getBeanProvider(OrgApi.class), resources);
     }
 
     private static BusiNodeVO datasource(long id, String name) {
