@@ -682,9 +682,17 @@ defineExpose({ open })
           </span>
         </div>
 
-        <div v-if="activeTab === 'preview'" class="editor-preview">
+        <div
+          v-if="activeTab === 'preview'"
+          class="editor-preview"
+          :class="{ 'is-empty': !previewRows.length }"
+        >
           <div class="table-scroll preview-scroll">
-            <table class="data-table preview-table" :style="previewTableStyle">
+            <table
+              v-if="previewRows.length"
+              class="data-table preview-table"
+              :style="previewTableStyle"
+            >
               <thead>
                 <tr>
                   <th v-for="col in currentSheetData.sourceColumns" :key="col" :title="col">
@@ -701,7 +709,7 @@ defineExpose({ open })
                 </tr>
               </tbody>
             </table>
-            <div v-if="!previewRows.length" class="empty-state">
+            <div v-else class="empty-state">
               {{ t('data_source.append_no_data') }}
             </div>
           </div>
@@ -1164,8 +1172,6 @@ defineExpose({ open })
 
 .mapping-area {
   margin-top: 4px;
-  height: 360px;
-  overflow: auto;
 }
 
 .editor-preview {
@@ -1181,6 +1187,10 @@ defineExpose({ open })
   overflow: auto;
   min-height: 0;
   flex: 1;
+}
+
+.editor-preview.is-empty .preview-scroll {
+  overflow: hidden;
 }
 
 .preview-table {
