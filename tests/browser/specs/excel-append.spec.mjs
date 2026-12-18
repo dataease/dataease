@@ -9,7 +9,8 @@ async function usePreview(
   sheetRows,
   columns,
   targetFieldTypes = {},
-  targetFields
+  targetFields,
+  mappings = []
 ) {
   await page.route("**/fixture-preview", (route) =>
     route.fulfill({
@@ -29,7 +30,7 @@ async function usePreview(
               data: sheetRows,
               estimatedRows: sheetRows.length,
               status: "MATCHED",
-              mappings: [],
+              mappings,
             },
           ],
         },
@@ -146,6 +147,112 @@ test("empty and populated preview only scroll inside the table when needed", asy
   await expect(header).toHaveCSS("position", "sticky");
   await page.setViewportSize({ width: 720, height: 900 });
   await expect(scroller.locator("tbody td").last()).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("append drawer reserves only the footer padding and keeps the confirmation step reachable", async ({
+  page,
+}) => {
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const columns = ["订单编号", "结算金额"];
+  const mappings = columns.map((name) => ({
+    sourceColumn: name,
+    targetField: name,
+  }));
+  let submitted = null;
+  await page.route("**/fixture-append?action=validate", (route) => {
+    const payload = route.request().postDataJSON();
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          status: "PASS",
+          sheets: payload.sheets.map((sheet) => ({ ...sheet, status: "PASS" })),
+        },
+      },
+    });
+  });
+  await page.route("**/fixture-append?action=confirm", (route) => {
+    submitted = route.request().postDataJSON();
+    return route.fulfill({ json: { code: 0, data: {} } });
+  });
+  await usePreview(
+    page,
+    [["ORD-001", "999"], ["ORD-002", "150"]],
+    columns,
+    {},
+    columns,
+    mappings
+  );
+  for (const { width, height } of [
+    { width: 1920, height: 972 },
+    { width: 1440, height: 900 },
+    { width: 1280, height: 720 },
+  ]) {
+    await page.setViewportSize({ width, height });
+    const body = page.locator(".append-data-drawer .ed-drawer__body");
+    const footer = page.locator(".append-data-drawer .ed-drawer__footer");
+    const form = page.locator(".append-data-drawer .excel-append");
+    await expect(body).toHaveClass(/append-drawer-body/);
+    await expect(body).toHaveCSS("padding", "0px");
+    await expect(body).toHaveCSS("overflow-y", "auto");
+    await expect(form).toHaveCSS("padding", "25px 0px 88px");
+    await expect(footer).toHaveCSS("position", "absolute");
+    await expect(footer).toHaveCSS("height", "64px");
+    const layout = await page.evaluate(() => {
+      const drawer = document.querySelector(".append-data-drawer .ed-drawer__body");
+      const content = document.querySelector(".append-data-drawer .excel-append");
+      return {
+        overflow: drawer.scrollHeight - drawer.clientHeight,
+        padding: parseFloat(getComputedStyle(content).paddingBottom),
+      };
+    });
+    // 保留真实底部留白；只在这个高度要求没有正文滚动，不假定每个视口都零滚动。
+    expect(layout.padding).toBe(88);
+    if (height === 972) expect(layout.overflow).toBe(0);
+    expect(layout.overflow).toBeGreaterThanOrEqual(0);
+    await body.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+    if (layout.overflow > 0) {
+      expect(await body.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    }
+    const clearance = await page.evaluate(() => {
+      const footer = document.querySelector(".append-data-drawer .ed-drawer__footer");
+      const preview = document.querySelector(".append-data-drawer .editor-preview");
+      return footer.getBoundingClientRect().top - preview.getBoundingClientRect().bottom;
+    });
+    expect(clearance).toBeGreaterThanOrEqual(16);
+    await expect(page.locator(".append-data-drawer .preview-scroll")).toHaveCSS("overflow-x", "auto");
+
+    const save = footer.getByRole("button", { name: "保存", exact: true });
+    const cancel = footer.getByRole("button", { name: "取消", exact: true });
+    await expect(save).toBeInViewport();
+    await expect(cancel).toBeInViewport();
+    await save.click();
+    const dialog = page.locator(".append-confirm-dialog");
+    await expect(dialog).toBeVisible();
+    const validationRow = dialog.locator(".confirm-table tbody tr");
+    await expect(validationRow).toHaveCount(1);
+    await expect(validationRow.getByRole("checkbox")).toBeChecked();
+    await expect(validationRow).toContainText("通过");
+    await dialog.getByRole("button", { name: "确认追加", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.locator(".append-data-drawer")).toBeHidden();
+    expect(submitted).not.toBeNull();
+    expect(submitted.sheets).toHaveLength(1);
+    expect(submitted.sheets[0]).toMatchObject({
+      sheetName: "Orders",
+      targetSheetName: "Orders",
+      mappings: [
+        { sourceColumn: "订单编号", targetField: "订单编号" },
+        { sourceColumn: "结算金额", targetField: "结算金额" },
+      ],
+    });
+    expect(submitted.force).toBe(false);
+
+    await page.reload();
+    await expect(page.locator(".append-data-drawer .excel-append")).toBeVisible();
+  }
   expect(errors).toEqual([]);
 });
 

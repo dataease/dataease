@@ -30,8 +30,28 @@ const messages = {
   "data_source.append_confirmed_mapping": "已确认",
   "data_source.append_scroll_sheet_tabs_left": "向左滚动 Sheet 页签",
   "data_source.append_scroll_sheet_tabs_right": "向右滚动 Sheet 页签",
+  "data_source.append_validate_pass": "完整文件校验通过，确认后追加到已有数据表。",
+  "data_source.append_no_change_tip": "追加不改变原有字段和历史数据",
+  "data_source.append_select": "选择",
+  "data_source.append_table": "数据表",
+  "data_source.append_check_result": "校验结果",
+  "data_source.append_check_pass": "通过",
+  "data_source.append_confirm_add": "确认追加",
 };
 
 export const useI18n = () => ({ t: (key) => messages[key] || key });
-export const validateAppend = async () => ({ code: 500 });
-export const confirmAppend = async () => ({ code: 500 });
+
+const onSubmit = async (endpoint, payload) => {
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return res.ok ? res.json() : { code: 500 };
+};
+
+// 仅模拟校验与提交的接口边界，不写产品数据。
+export const validateAppend = (payload) =>
+  onSubmit("/fixture-append?action=validate", payload);
+export const confirmAppend = (payload) =>
+  onSubmit("/fixture-append?action=confirm", payload);
