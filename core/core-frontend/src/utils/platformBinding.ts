@@ -99,13 +99,24 @@ export const bindingCallbackPath = (pending: PendingBinding) =>
   window.location.origin + pending.returnPath
 
 // Read the initiating page's session without copying it into the SSO path's login cache.
-export const bindingSessionHeaders = (pending: PendingBinding): Record<string, string> => {
-  const { wsCache } = useCache()
+const bindingTokenKey = (pending: PendingBinding) => {
   // useCache prefixes user.* with the current path. Only gateway callbacks
   // need an explicit key for the validated initiating path.
   const path = pending.returnPath
   const prefix = path === '/' ? 'de_v3_' : path.slice(1, -1) + '_'
-  const token = wsCache.get(path === bindingReturnPath() ? 'user.token' : prefix + 'user.token')
+  return path === bindingReturnPath() ? 'user.token' : prefix + 'user.token'
+}
+
+// A different tab may already have refreshed the initiating session.
+export const discardRejectedBindingToken = (pending: PendingBinding, rejected: unknown) => {
+  const { wsCache } = useCache()
+  const key = bindingTokenKey(pending)
+  if (typeof rejected === 'string' && rejected && wsCache.get(key) === rejected) wsCache.delete(key)
+}
+
+export const bindingSessionHeaders = (pending: PendingBinding): Record<string, string> => {
+  const { wsCache } = useCache()
+  const token = wsCache.get(bindingTokenKey(pending))
   return {
     [BIND_NONCE_HEADER]: pending.nonce,
     ...(typeof token === 'string' && token ? { 'X-DE-TOKEN': token } : {})

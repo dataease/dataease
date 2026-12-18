@@ -30,9 +30,16 @@ const call = async (method, options) => {
   });
   const data = await response.json();
   if (!response.ok || data.code) {
-    if (!options.handleErrorLocally)
+    const local = options.handleErrorLocally;
+    if (!(typeof local === "function" ? local(data) : local))
       ElMessage.error(data.msg || "模拟验证失败");
-    throw Object.assign(new Error(data.msg), { code: data.code });
+    throw Object.assign(new Error(data.msg), {
+      code: data.code,
+      messageKey: data.messageKey,
+      category: data.category,
+      config: configured,
+      response: { data },
+    });
   }
   return data;
 };

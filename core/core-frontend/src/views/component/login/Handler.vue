@@ -54,6 +54,7 @@ import { getQueryString, isLarkPlatform, isPlatformClient, checkPlatform } from 
 import { loadClient, LoginCategory } from './PlatformClient'
 import MfaStep from './MfaStep.vue'
 import { logoutHandler } from '@/utils/logout'
+import { consumeBindingFailure } from '@/utils/bindingFailure'
 import { useI18n } from '@/hooks/web/useI18n'
 import PlatformError from './PlatformError.vue'
 
@@ -331,8 +332,10 @@ const bindingCallback = bindingCallbackState()
 const bindingFailed = () => emits('autoCallback', { preheat: false, activeName: 'simple' })
 onMounted(() => {
   if (bindingCallback) return
+  const failedBinding = consumeBindingFailure()
   wsCache.delete('de-platform-client')
   init(async () => {
+    if (failedBinding) return bindingFailed()
     const state = callBackType()
     if (window.location.pathname.includes('/casbi/')) {
       platformLogin(3)

@@ -7074,7 +7074,18 @@ export default {
     binding_user: 'DE user',
     binding_session_missing:
       'The original DE session is unavailable. Sign in again and restart binding.',
-    binding_back: 'Back to personal information',
+    wecom_bind_ip:
+      'WeCom binding failed. Ask your administrator to check the trusted IP settings for the WeCom app. (Error code: 60020)',
+    wecom_bind_member: 'Only members of this organization can bind a WeCom account.',
+    binding_provider_failed:
+      'Could not bind your {0} account. Try again later or contact your administrator.',
+    binding_provider_failed_code:
+      'Could not bind your {0} account. Try again later or contact your administrator. (Error code: {1})',
+    binding_provider_identity_missing:
+      'Could not retrieve your {0} user ID. Ask your administrator to check app permissions.',
+    binding_ldap_credentials:
+      'LDAP verification failed. Check your directory username and password.',
+    binding_failed: 'Account binding failed. Try again later or contact your administrator.',
     binding_enterprise: 'Enterprise authentication',
     binding_office: 'Office platforms',
     binding_disabled: 'Disabled',
