@@ -1187,6 +1187,10 @@ export default {
     client: '客戶端'
   },
   data_set: {
+    code_original: '原文',
+    code_formatted: '排版',
+    code_readonly: '唯讀',
+    code_unavailable: '目前內容暫不支援排版，已保留原文',
     validation_succeeded: '欄位表達式校驗成功',
     to_nth_digits: '保留第M至N位元',
     the_column_permissions: '確定刪除列權限嗎?',

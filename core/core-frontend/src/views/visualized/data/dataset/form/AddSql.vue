@@ -383,15 +383,17 @@ const hideCopyTooltip = (key: string) => {
   copyTooltipRefs.get(key)?.hide()
 }
 
-const resourceLabel = computed(() => {
+const selectedDatasource = computed(() => {
   const pending: DataSource[] = [...state.dataSourceList]
   while (pending.length) {
     const item = pending.pop()!
-    if (String(item.id) === String(sqlNode.value.datasourceId)) return item.name
+    if (String(item.id) === String(sqlNode.value.datasourceId)) return item
     if (item.children) pending.push(...item.children)
   }
-  return ''
+  return undefined
 })
+const resourceLabel = computed(() => selectedDatasource.value?.name ?? '')
+const dialect = computed(() => (isCross.value ? 'calcite' : selectedDatasource.value?.type))
 const getDatasource = () => {
   getDatasourceList().then(res => {
     const _list = (res as unknown as DataSource[]) || []
@@ -880,6 +882,7 @@ const mousedownDrag = () => {
         :draft-revision="draftRevision"
         :target-revision="targetRevision"
         :resource-label="resourceLabel"
+        :dialect="dialect"
         @apply="replaceDraft"
       />
       <el-button @click="referenceSetting()" secondary>
@@ -1079,6 +1082,8 @@ const mousedownDrag = () => {
     >
       <code-mirror
         @change="onDraftChange"
+        preview-kind="sql"
+        :dialect="dialect"
         :height="`${dragHeight}px`"
         dom-id="sql-editor"
         :regexp="/\$f2cde\[(.*?)\]/g"

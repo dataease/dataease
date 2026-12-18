@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 import { sql } from '@codemirror/lang-sql'
 import { basicSetup } from 'codemirror'
+import { EditorState, type Text } from '@codemirror/state'
 import { indentWithTab } from '@codemirror/commands'
 import {
   Decoration,
@@ -11,11 +12,14 @@ import {
   keymap
 } from '@codemirror/view'
 import { propTypes } from '@/utils/propTypes'
-import { watch } from 'vue'
+import { onBeforeUnmount, shallowRef, watch, type PropType } from 'vue'
+import CodeLayout from './CodeLayout.vue'
 
 const props = defineProps({
   domId: propTypes.string.def('editor'),
   height: propTypes.string.def('250px'),
+  previewKind: String as PropType<'sql' | 'formula'>,
+  dialect: String,
   quotaMap: propTypes.arrayOf(String).def(() => []),
   dimensionMap: propTypes.arrayOf(String).def(() => []),
   regexp: {
@@ -28,6 +32,36 @@ const emits = defineEmits(['change'])
 let editorView = null
 let matcher = null
 let pluginSpec = null
+const source = shallowRef<Text>()
+let previewView: EditorView | undefined
+
+// Keep the original EditorView (including history and selection) as the only draft.
+const showPreview = (text?: string) => {
+  if (!previewView && text === undefined) return
+  previewView?.destroy()
+  previewView = undefined
+  if (!editorView) return
+  if (text === undefined) {
+    editorView.dom.hidden = false
+    editorView.requestMeasure()
+    return
+  }
+  previewView = new EditorView({
+    parent: editorView.dom.parentElement,
+    doc: text,
+    extensions: [
+      basicSetup,
+      EditorState.readOnly.of(true),
+      EditorView.editable.of(false),
+      EditorView.contentAttributes.of({ tabindex: '0', 'aria-readonly': 'true' }),
+      ...(props.previewKind === 'sql' ? [sql()] : []),
+      pluginSpec
+    ]
+  })
+  editorView.dom.hidden = true
+}
+
+onBeforeUnmount(() => previewView?.destroy())
 
 const codeComInit = (doc: string, sqlMode?: boolean) => {
   function _optionalChain(ops) {
@@ -129,7 +163,9 @@ const codeComInit = (doc: string, sqlMode?: boolean) => {
     }
   }
   const changed = EditorView.updateListener.of(update => {
-    if (update.docChanged) emits('change')
+    if (!update.docChanged) return
+    if (props.previewKind) source.value = update.state.doc
+    emits('change')
   })
   const extensionsAttach = sqlMode
     ? [basicSetup, sql(), placeholders, keymap.of([indentWithTab]), changed]
@@ -141,6 +177,7 @@ const codeComInit = (doc: string, sqlMode?: boolean) => {
     extensions: extensionsAttach,
     parent: document.querySelector(`#${props.domId}`)
   })
+  if (props.previewKind) source.value = editorView.state.doc
   return editorView
 }
 
@@ -148,10 +185,12 @@ watch(
   () => [...props.dimensionMap, '\u0000', ...props.quotaMap].join('\u0001'),
   () => {
     if (!editorView || !matcher || !pluginSpec) return
-    const plugin = editorView.plugin(pluginSpec)
-    if (!plugin) return
-    plugin.placeholders = matcher.createDeco(editorView)
-    editorView.dispatch({})
+    for (const view of [editorView, previewView]) {
+      const plugin = view?.plugin(pluginSpec)
+      if (!plugin) continue
+      plugin.placeholders = matcher.createDeco(view)
+      view.dispatch({})
+    }
   }
 )
 
@@ -161,20 +200,46 @@ defineExpose({
 </script>
 
 <template>
-  <div :style="{ height: height }" class="editor-placeholder" :id="domId"></div>
+  <div
+    :style="{ height: height }"
+    class="editor-placeholder"
+    :class="{ 'has-layout': previewKind }"
+    :id="domId"
+  >
+    <CodeLayout
+      v-if="previewKind && source"
+      :kind="previewKind"
+      :source="source"
+      :dialect="dialect"
+      @preview="showPreview"
+    />
+  </div>
 </template>
 
 <style lang="less" scoped>
 .editor-placeholder {
   width: 100%;
-  &:has(> .editor-actions) {
-    display: flex;
-    flex-direction: column;
+  &.has-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr) auto;
     background: #eff0f1;
-
     :deep(.cm-editor) {
-      flex: 1;
+      grid-area: 1 / 1 / 2 / -1;
       min-height: 0;
+      min-width: 0;
+    }
+    // CodeMirror sets display: flex !important, which overrides the browser's hidden style.
+    :deep(.cm-editor[hidden]) {
+      display: none !important;
+    }
+    :deep(.code-layout) {
+      grid-area: 2 / 1;
+      padding: 4px 8px;
+    }
+    :deep(.editor-actions) {
+      grid-area: 2 / 2;
+      align-self: center;
     }
   }
 }

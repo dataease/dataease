@@ -401,7 +401,7 @@ test("numbered clarification choices fit the narrow panel and accept a typed num
   await expect(choices.nth(0)).toHaveAttribute("aria-pressed", "false");
 });
 
-test("renders structured answers and wraps the exact formula in its suggestion card", async ({
+test("formats only the formula preview and keeps the original for copy and apply", async ({
   page,
   context,
 }) => {
@@ -446,6 +446,8 @@ test("renders structured answers and wraps the exact formula in its suggestion c
   expect((await examples.last().textContent()).trim()).toBe(example);
 
   const card = turn.locator(".suggestion-code");
+  const formatted = button(card, "排版");
+  await expect(formatted).toHaveAttribute("aria-pressed", "true");
   const title = await card
     .getByText("建议 #1 · 建议名1", { exact: true })
     .boundingBox();
@@ -454,31 +456,23 @@ test("renders structured answers and wraps the exact formula in its suggestion c
     .boundingBox();
   const copy = button(card, "复制公式");
   const copyBox = await copy.boundingBox();
-  expect(title.y + title.height).toBeLessThanOrEqual(
-    Math.min(status.y, copyBox.y) + 1
-  );
-  expect(status.x + status.width).toBeLessThanOrEqual(copyBox.x);
-  expect(status.y + status.height / 2).toBeGreaterThanOrEqual(copyBox.y);
-  expect(status.y + status.height / 2).toBeLessThanOrEqual(
-    copyBox.y + copyBox.height
+  expect(title.x + title.width).toBeLessThanOrEqual(copyBox.x);
+  expect(Math.max(title.y + title.height, copyBox.y + copyBox.height))
+    .toBeLessThanOrEqual(status.y + 1);
+  expect(status.y + status.height).toBeLessThanOrEqual(
+    (await formatted.boundingBox()).y
   );
   const code = card.locator("pre code");
+  const preview = await code.textContent();
+  expect(preview).toContain("\n");
+  expect(preview).toContain(field);
+  expect(preview).toContain("'  '");
+  await button(card, "原文").click();
   expect(await code.textContent()).toBe(formula);
-  const lines = await code.evaluate((element) => {
-    const range = document.createRange();
-    range.selectNodeContents(element);
-    return Array.from(range.getClientRects(), ({ top, left, right }) => ({
-      top,
-      left,
-      right,
-    }));
-  });
-  expect(new Set(lines.map((line) => line.top)).size).toBeGreaterThan(1);
-  const cardBox = await card.boundingBox();
-  for (const line of lines) {
-    expect(line.left).toBeGreaterThanOrEqual(cardBox.x - 1);
-    expect(line.right).toBeLessThanOrEqual(cardBox.x + cardBox.width + 1);
-  }
+  await formatted.click();
+  await expect.poll(() => code.textContent()).toBe(preview);
+  expect(await card.evaluate((el) => el.scrollWidth - el.clientWidth))
+    .toBeLessThanOrEqual(1);
   await turn.screenshot({
     path: test.info().outputPath("structured-formula.png"),
   });
@@ -490,6 +484,13 @@ test("renders structured answers and wraps the exact formula in its suggestion c
   await expect
     .poll(() => drawer.locator(".cm-content").textContent())
     .toBe(formula);
+  const input = drawer.locator(".editor-placeholder");
+  await button(input, "排版").click();
+  const readonly = input.locator('.cm-content[aria-readonly="true"]');
+  await expect(readonly).toBeVisible();
+  await expect(readonly).toHaveAttribute("contenteditable", "false");
+  await button(input, "原文").click();
+  await expect.poll(() => input.locator(".cm-content").textContent()).toBe(formula);
 });
 
 test("long conversations scroll inside the calculated field drawer", async ({

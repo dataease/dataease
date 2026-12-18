@@ -61,6 +61,7 @@ import {
   type AiGenerationBasis,
   type AiSuggestionReference
 } from '@/api/aiConversation'
+import CodeLayout from './CodeLayout.vue'
 
 const props = defineProps<{
   host: HTMLElement
@@ -71,6 +72,7 @@ const props = defineProps<{
   systemVariableNames: string[]
   resourceId: string
   resourceLabel: string
+  dialect?: string
   draftRevision: number
   targetRevision?: number
   preview?: AiSqlPreview & { sql: string; executedSql: string; sourceLabel: string }
@@ -121,6 +123,7 @@ interface Turn {
   draftRevision: number
   targetRevision?: number
   isCross: boolean
+  dialect?: string
   question: string
   answer: string
   choices?: string[]
@@ -1098,6 +1101,7 @@ const send = async (choice?: number) => {
       draftRevision,
       targetRevision,
       isCross: basis.preview?.isCross ?? isCross,
+      dialect: props.dialect,
       process: { entries: [] },
       answer: '',
       status: 'SUBMITTING'
@@ -1384,6 +1388,7 @@ const retryAnswer = async (source: Turn) => {
         draftRevision: source.draftRevision,
         targetRevision: source.targetRevision,
         isCross: source.isCross,
+        dialect: source.dialect,
         calcScope: source.calcScope,
         session,
         executionId: run.executionId,
@@ -1817,9 +1822,12 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
               </el-tooltip>
             </div>
             <small class="suggestion-meta">{{ validationLabel(result) }}</small>
-            <pre
-              :class="{ 'formula-preview': result.calcField }"
-            ><code>{{ suggestionText(result) }}</code></pre>
+            <CodeLayout
+              suggestion
+              :source="suggestionText(result)"
+              :kind="result.calcField ? 'formula' : 'sql'"
+              :dialect="turn.dialect"
+            />
           </div>
           <div v-if="!turn.archived" class="suggestion-actions">
             <el-button
@@ -2141,34 +2149,12 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
 }
 .suggestion-code {
   width: 100%;
-  height: 188px;
   box-sizing: border-box;
   padding: 16px;
   border: 1px solid #dee0e3;
   border-radius: 12px;
   background: var(--ed-bg-color);
   overflow: hidden;
-  pre {
-    width: 100%;
-    height: 90px;
-    box-sizing: border-box;
-    margin: 0;
-    padding: 12px 16px;
-    border-radius: 12px;
-    background: #f5f6f7;
-    overflow-y: auto;
-    white-space: pre;
-  }
-  code {
-    color: #1f2329;
-    font-weight: 400;
-    font-size: 14px;
-    line-height: 22px;
-  }
-  .formula-preview {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
 }
 .suggestion-heading {
   display: flex;
@@ -2203,7 +2189,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
 }
 .suggestion-meta {
   display: block;
-  margin: 4px 0 16px;
+  margin: 4px 0 8px;
   font-weight: 400;
   font-size: 14px;
   line-height: 22px;

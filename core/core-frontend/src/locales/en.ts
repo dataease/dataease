@@ -1349,6 +1349,10 @@ export default {
     client: 'Client'
   },
   data_set: {
+    code_original: 'Original',
+    code_formatted: 'Formatted',
+    code_readonly: 'Read-only',
+    code_unavailable: 'Formatting unavailable. Showing the original text.',
     validation_succeeded: 'Field expression validation succeeded',
     to_nth_digits: 'Retain the Mth to Nth digits',
     the_column_permissions: 'Are you sure you want to delete column permissions?',
