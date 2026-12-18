@@ -1372,6 +1372,34 @@ test("multiple SQL candidates in one answer keep evidence next to their own SQL"
   await assertUnrun(page, state);
 });
 
+test("the layout switch never dirties the SQL draft and falls back to editable source", async ({
+  page,
+}) => {
+  const state = await backend(page);
+  await enter(page);
+  const drawer = editor(page);
+  const draft = drawer.locator('.cm-content[contenteditable="true"]');
+  const save = drawer.getByRole("button", { name: "保存", exact: true });
+  const layout = drawer.getByRole("button", { name: "排版", exact: true });
+  const original = drawer.getByRole("button", { name: "原文", exact: true });
+  await expect(save).toBeDisabled();
+  await layout.click();
+  await expect(draft).toBeHidden();
+  await expect(drawer.locator('.cm-content[aria-readonly="true"]')).toBeVisible();
+  await expect(save).toBeDisabled();
+  await original.click();
+  await expect(draft).toHaveText(initial);
+  await expect(save).toBeDisabled();
+  await draft.fill("SELECT * FROM t WHERE $DE_PARAM{id = $[]}");
+  await layout.click();
+  await expect(drawer.getByRole("status")).toContainText("已保留原文");
+  await expect(draft).toBeEditable();
+  await expect(original).toHaveAttribute("aria-pressed", "true");
+  await draft.fill("");
+  await expect(layout).toBeDisabled();
+  await assertUnrun(page, state);
+});
+
 test("system variable suggestions send only editor names and run with mapped identifiers", async ({
   page,
 }) => {
@@ -1394,8 +1422,18 @@ test("system variable suggestions send only editor names and run with mapped ide
   await enter(page, "&assistantBlank=1");
   await expand(page);
   await ask(page, "按订单月份和当前账号筛选");
+  const card = editor(page).locator(".suggestion-code");
+  await expect(card.getByRole("button", { name: "排版" })).toHaveAttribute(
+    "aria-pressed", "true"
+  );
+  expect(await card.locator("code").textContent()).toContain(
+    "$DE_PARAM{order_month = $f2cde[订单月份]}"
+  );
   await control(page, "apply").click();
   await expect(editor(page).locator(".cm-content")).toContainText("订单月份");
+  const input = editor(page).locator(".editor-placeholder");
+  await input.getByRole("button", { name: "排版" }).click();
+  await expect(input.locator('.cm-content[aria-readonly="true"]')).toContainText("订单月份");
   const opening = state.opens[0];
   expect(opening.systemVariableNames).toEqual(
     expect.arrayContaining(["账号", "订单月份"])

@@ -391,6 +391,7 @@ getFunction().then(res => {
             </el-tooltip>
           </div>
           <code-mirror
+            :preview-kind="datasetReferences ? 'formula' : undefined"
             :quotaMap="quotaDataList.map(ele => ele.name)"
             :dimensionMap="dimensionDataList.map(ele => ele.name)"
             @change="formulaRevision++"
@@ -907,7 +908,7 @@ getFunction().then(res => {
 
 <style lang="less">
 .calcu-field {
-  .editor-placeholder:has(> .editor-actions) {
+  .editor-placeholder.has-layout {
     box-sizing: border-box;
     border: 1px solid #d9dcdf;
     border-radius: 6px;

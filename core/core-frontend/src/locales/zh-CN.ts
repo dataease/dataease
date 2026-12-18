@@ -1184,6 +1184,10 @@ export default {
     client: '客户端'
   },
   data_set: {
+    code_original: '原文',
+    code_formatted: '排版',
+    code_readonly: '只读',
+    code_unavailable: '当前内容暂不支持排版，已保留原文',
     validation_succeeded: '字段表达式校验成功',
     to_nth_digits: '保留第M至N位',
     the_column_permissions: '确定删除列权限吗?',
