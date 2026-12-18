@@ -79,7 +79,7 @@
 
 ## propose_sql.native_syntax
 
-预览失败。按 reason 核对语法（SYNTAX）、函数和参数（FUNCTION）、类型（TYPE）、分组聚合（GROUPING）或数据转换及取值范围（DATA）。VALIDATION 表示执行引擎拒绝了查询，具体原因未确定。请结合当前方言与已核对的字段纠正。
+预览失败。按 reason 核对语法（SYNTAX）、函数和参数（FUNCTION）、类型（TYPE）、分组聚合（GROUPING）或数据转换及取值范围（DATA）。VALIDATION 表示执行引擎拒绝了查询。有 databaseError 时结合具体报错、当前方言与已核对的字段纠正。
 
 ## sqlserver.ordering
 

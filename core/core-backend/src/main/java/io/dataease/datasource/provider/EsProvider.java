@@ -2,6 +2,7 @@ package io.dataease.datasource.provider;
 import io.dataease.utils.LogUtil;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.dataease.dataset.utils.FieldUtils;
 import io.dataease.datasource.dto.es.EsResponse;
@@ -114,10 +115,36 @@ public class EsProvider extends Provider {
             result.put("data", fetchResultData(response));
             result.put("fields", fetchResultField4Sql(response));
         } catch (Exception e) {
+            if (datasourceRequest.isRetainSqlFailureCause() && e instanceof DEException failure && failure.getCause() == null)
+                retainQueryError(failure);
             LogUtil.error(e);
             DEException.throwException(e);
         }
         return result;
+    }
+
+    // HttpClientUtil embeds the response body in the existing manual preview error.
+    private static void retainQueryError(DEException failure) {
+        String message = failure.getMessage();
+        int json = StringUtils.indexOf(message, '{');
+        if (json < 0) return;
+        try {
+            var response = JsonParser.parseString(message.substring(json)).getAsJsonObject();
+            if (response.get("status").getAsInt() != 400) return;
+            var cause = queryError(response.getAsJsonObject("error"));
+            if (cause != null) failure.causedBy(cause);
+        } catch (RuntimeException ignored) {
+            // Leave non-query responses unchanged.
+        }
+    }
+
+    private static SQLSyntaxErrorException queryError(JsonObject error) {
+        String reason = error.has("reason") && error.get("reason").isJsonPrimitive() ? error.get("reason").getAsString() : null;
+        return switch (error.get("type").getAsString()) {
+            case "parsing_exception" -> new SQLSyntaxErrorException(reason, "42601");
+            case "verification_exception" -> new SQLSyntaxErrorException(reason, "42000");
+            default -> null;
+        };
     }
 
     /** ES SQL accepts read queries only. The editor's HTTP request has no JDBC parameter bindings. */
@@ -160,10 +187,10 @@ public class EsProvider extends Provider {
                 String json = response.getEntity() == null ? "" : EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8);
                 var result = JsonParser.parseString(json).getAsJsonObject();
                 if (result.has("error")) {
-                    String type = result.getAsJsonObject("error").get("type").getAsString();
-                    if (status == 400 && "parsing_exception".equals(type)) throw new SQLSyntaxErrorException(null, "42601");
-                    if (status == 400 && "verification_exception".equals(type)) throw new SQLSyntaxErrorException(null, "42000");
-                    if ("timeout_exception".equals(type)) throw new SQLTimeoutException();
+                    var error = result.getAsJsonObject("error");
+                    var cause = status == 400 ? queryError(error) : null;
+                    if (cause != null) throw cause;
+                    if ("timeout_exception".equals(error.get("type").getAsString())) throw new SQLTimeoutException();
                     throw new IllegalStateException();
                 }
                 var rows = result.getAsJsonArray("rows");

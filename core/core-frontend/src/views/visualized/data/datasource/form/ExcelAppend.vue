@@ -34,6 +34,7 @@ const mappingState = reactive<Record<string, Record<string, string>>>({})
 const sourceSheetByTarget = reactive<Record<string, string>>({})
 
 const targetName = (sheet: any) => sheet?.targetSheetName || sheet?.sheetName || ''
+const resultTargetName = (sheet: any) => sheet?.targetSheetName || sheet?.sheetName || ''
 
 // “无”选项：代表当前目标表放弃追加
 const SKIP_SHEET_VALUE = '__DE_APPEND_SKIP__'
@@ -217,9 +218,12 @@ const sheetErrorMessages = (sheet: any) => {
   const result = validateResult.value
   if (!result) return []
   const sourceName = sourceSheetNameOf(sheet)
-  const sheetResult = (result.sheets || []).find(
-    (s: any) => s.sheetName === sourceName || s.sheetName === targetName(sheet)
-  )
+  const target = targetName(sheet)
+  const sheetResult =
+    (result.sheets || []).find((s: any) => s.targetSheetName === target) ||
+    (result.sheets || []).find(
+      (s: any) => !s.targetSheetName && (s.sheetName === target || s.sheetName === sourceName)
+    )
   if (!sheetResult) return []
   if (sheetResult.status !== 'FAILED' && !(sheetResult.errorRows > 0)) return []
   const messages = (sheetResult.errors || []).map((e: any) => e.message).filter(Boolean)
@@ -444,7 +448,9 @@ const buildPayload = (force: boolean, sheetNames?: string[]) => ({
   fileKey: fileKey.value,
   fileFingerprint: fileFingerprint.value,
   force,
-  sheets: buildSheets().filter(s => !sheetNames || sheetNames.includes(s.sheetName))
+  sheets: buildSheets().filter(
+    s => !sheetNames || sheetNames.includes(s.targetSheetName || s.sheetName)
+  )
 })
 
 const onSave = async () => {
@@ -473,7 +479,7 @@ const onSave = async () => {
       forceAppend.value = false
       selectedSheets.value = (res.data?.sheets || [])
         .filter((s: any) => s.status !== 'FAILED')
-        .map((s: any) => s.sheetName)
+        .map((s: any) => resultTargetName(s))
       confirmVisible.value = true
     }
   } finally {
@@ -676,9 +682,17 @@ defineExpose({ open })
           </span>
         </div>
 
-        <div v-if="activeTab === 'preview'" class="editor-preview">
+        <div
+          v-if="activeTab === 'preview'"
+          class="editor-preview"
+          :class="{ 'is-empty': !previewRows.length }"
+        >
           <div class="table-scroll preview-scroll">
-            <table class="data-table preview-table" :style="previewTableStyle">
+            <table
+              v-if="previewRows.length"
+              class="data-table preview-table"
+              :style="previewTableStyle"
+            >
               <thead>
                 <tr>
                   <th v-for="col in currentSheetData.sourceColumns" :key="col" :title="col">
@@ -695,7 +709,7 @@ defineExpose({ open })
                 </tr>
               </tbody>
             </table>
-            <div v-if="!previewRows.length" class="empty-state">
+            <div v-else class="empty-state">
               {{ t('data_source.append_no_data') }}
             </div>
           </div>
@@ -799,15 +813,18 @@ defineExpose({ open })
           </tr>
         </thead>
         <tbody>
-          <tr v-for="sheet in validateResult.sheets" :key="sheet.sheetName">
+          <tr
+            v-for="sheet in validateResult.sheets"
+            :key="resultTargetName(sheet) + '::' + sheet.sheetName"
+          >
             <td>
               <el-checkbox
-                :model-value="selectedSheets.includes(sheet.sheetName)"
+                :model-value="selectedSheets.includes(resultTargetName(sheet))"
                 :disabled="sheet.status === 'FAILED'"
-                @change="val => toggleSheet(sheet.sheetName, val)"
+                @change="val => toggleSheet(resultTargetName(sheet), val)"
               />
             </td>
-            <td>{{ sheet.sheetName }}</td>
+            <td>{{ resultTargetName(sheet) }}</td>
             <td :class="{ 'error-text': sheet.status === 'FAILED' }">
               {{ sheetStatusText(sheet) }}
             </td>
@@ -1155,8 +1172,6 @@ defineExpose({ open })
 
 .mapping-area {
   margin-top: 4px;
-  height: 360px;
-  overflow: auto;
 }
 
 .editor-preview {
@@ -1172,6 +1187,10 @@ defineExpose({ open })
   overflow: auto;
   min-height: 0;
   flex: 1;
+}
+
+.editor-preview.is-empty .preview-scroll {
+  overflow: hidden;
 }
 
 .preview-table {
