@@ -28,6 +28,8 @@ const messages = {
   "data_source.append_select_source": "选择来源字段",
   "data_source.append_same_match": "匹配一致",
   "data_source.append_confirmed_mapping": "已确认",
+  "data_source.append_scroll_sheet_tabs_left": "向左滚动 Sheet 页签",
+  "data_source.append_scroll_sheet_tabs_right": "向右滚动 Sheet 页签",
 };
 
 export const useI18n = () => ({ t: (key) => messages[key] || key });

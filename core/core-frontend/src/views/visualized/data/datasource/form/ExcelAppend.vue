@@ -1,11 +1,13 @@
 <script lang="tsx" setup>
-import { ref, reactive, computed, watch } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { ElMessage } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
 import { previewAppend, validateAppend, confirmAppend } from '@/api/datasource'
 import { Icon } from '@/components/icon-custom'
 import icon_excel from '@/assets/svg/icon_excel.svg'
 import icon_delete_trash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
+import icon_expandLeft_filled from '@/assets/svg/icon_expand-left_filled.svg'
+import icon_expandRight_filled from '@/assets/svg/icon_expand-right_filled.svg'
 import icon_warning_colorful_red from '@/assets/svg/icon_warning_colorful_red.svg'
 import icon_info_outlined from '@/assets/svg/icon_info_outlined.svg'
 import field_text from '@/assets/svg/field_text.svg'
@@ -27,6 +29,11 @@ const fileFingerprint = ref('')
 const sheets = ref<any[]>([])
 const currentSheet = ref('')
 const activeTab = ref<'preview' | 'mapping'>('preview')
+const sheetTabsScroller = ref<HTMLElement | null>(null)
+const sheetTabsCanScrollLeft = ref(false)
+const sheetTabsCanScrollRight = ref(false)
+const sheetTabRefs = new Map<string, HTMLElement>()
+let sheetTabsResizeObserver: ResizeObserver | undefined
 
 // 每个目标表：targetField -> sourceColumn
 const mappingState = reactive<Record<string, Record<string, string>>>({})
@@ -353,6 +360,112 @@ const targetSheets = computed(() => {
   })
 })
 
+const hasOverflowingSheetTabs = computed(
+  () => sheetTabsCanScrollLeft.value || sheetTabsCanScrollRight.value
+)
+
+const setSheetTabRef = (name: string, el: unknown) => {
+  if (el instanceof HTMLElement) {
+    sheetTabRefs.set(name, el)
+  } else {
+    sheetTabRefs.delete(name)
+  }
+}
+
+const updateSheetTabsState = () => {
+  const scroller = sheetTabsScroller.value
+  if (!scroller) {
+    sheetTabsCanScrollLeft.value = false
+    sheetTabsCanScrollRight.value = false
+    return
+  }
+  const maxScrollLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth)
+  sheetTabsCanScrollLeft.value = scroller.scrollLeft > 1
+  sheetTabsCanScrollRight.value = scroller.scrollLeft < maxScrollLeft - 1
+}
+
+const scrollActiveSheetTabIntoView = (behavior: ScrollBehavior = 'smooth') => {
+  const scroller = sheetTabsScroller.value
+  const tab = sheetTabRefs.get(currentSheet.value)
+  if (!scroller || !tab) return
+  const scrollerRect = scroller.getBoundingClientRect()
+  const tabRect = tab.getBoundingClientRect()
+  if (tabRect.left < scrollerRect.left - 1) {
+    scroller.scrollBy({ left: tabRect.left - scrollerRect.left, behavior })
+  } else if (tabRect.right > scrollerRect.right + 1) {
+    scroller.scrollBy({ left: tabRect.right - scrollerRect.right, behavior })
+  }
+}
+
+const scrollSheetTabs = (direction: -1 | 1) => {
+  const scroller = sheetTabsScroller.value
+  if (!scroller) return
+  const distance = Math.max(scroller.clientWidth * 0.8, 120)
+  scroller.scrollBy({ left: distance * direction, behavior: 'smooth' })
+}
+
+const selectSheet = (name: string) => {
+  if (currentSheet.value === name) {
+    nextTick(() => {
+      scrollActiveSheetTabIntoView()
+      updateSheetTabsState()
+    })
+    return
+  }
+  currentSheet.value = name
+}
+
+const observeSheetTabsScroller = () => {
+  if (!sheetTabsResizeObserver) return
+  sheetTabsResizeObserver.disconnect()
+  if (sheetTabsScroller.value) sheetTabsResizeObserver.observe(sheetTabsScroller.value)
+}
+
+onMounted(() => {
+  sheetTabsResizeObserver = new ResizeObserver(() => {
+    updateSheetTabsState()
+    scrollActiveSheetTabIntoView('auto')
+  })
+  observeSheetTabsScroller()
+  updateSheetTabsState()
+})
+
+onBeforeUnmount(() => {
+  sheetTabsResizeObserver?.disconnect()
+  sheetTabsResizeObserver = undefined
+  sheetTabRefs.clear()
+})
+
+watch(
+  sheetTabsScroller,
+  () => {
+    observeSheetTabsScroller()
+    nextTick(updateSheetTabsState)
+  },
+  { flush: 'post' }
+)
+
+watch(
+  targetSheets,
+  async () => {
+    await nextTick()
+    if (sheetTabsScroller.value) sheetTabsScroller.value.scrollLeft = 0
+    updateSheetTabsState()
+    scrollActiveSheetTabIntoView('auto')
+  },
+  { flush: 'post' }
+)
+
+watch(
+  currentSheet,
+  async () => {
+    await nextTick()
+    scrollActiveSheetTabIntoView()
+    updateSheetTabsState()
+  },
+  { flush: 'post' }
+)
+
 const reupload = () => {
   emit('reupload')
 }
@@ -586,35 +699,68 @@ defineExpose({ open })
       <template v-if="currentSheetData">
         <h3 class="section-title">{{ t('data_source.append_data_preview') }}</h3>
         <div class="sheet-tabs">
-          <button
-            v-for="sheet in targetSheets"
-            :key="targetName(sheet)"
-            :class="currentSheet === targetName(sheet) ? 'active' : ''"
-            @click="currentSheet = targetName(sheet)"
+          <div
+            ref="sheetTabsScroller"
+            class="sheet-tabs-scroller"
+            @scroll.passive="updateSheetTabsState"
           >
-            <span class="sheet-tab-content">
-              <span class="sheet-tab-name">{{ targetName(sheet) }}</span>
-              <el-tooltip
-                v-if="sheetErrorMessages(sheet).length"
-                placement="top"
-                popper-class="sheet-error-tooltip"
-              >
-                <template #content>
-                  <div class="sheet-error-tips">
-                    <div
-                      v-for="(message, index) in sheetErrorMessages(sheet)"
-                      :key="index"
-                      class="sheet-error-tip-item"
-                    >
-                      {{ message }}
+            <button
+              v-for="sheet in targetSheets"
+              :key="targetName(sheet)"
+              :ref="el => setSheetTabRef(targetName(sheet), el)"
+              type="button"
+              :class="['sheet-tab', { active: currentSheet === targetName(sheet) }]"
+              :title="targetName(sheet)"
+              :aria-current="currentSheet === targetName(sheet) ? 'true' : undefined"
+              @click="selectSheet(targetName(sheet))"
+            >
+              <span class="sheet-tab-content">
+                <span class="sheet-tab-name">{{ targetName(sheet) }}</span>
+                <el-tooltip
+                  v-if="sheetErrorMessages(sheet).length"
+                  placement="top"
+                  popper-class="sheet-error-tooltip"
+                >
+                  <template #content>
+                    <div class="sheet-error-tips">
+                      <div
+                        v-for="(message, index) in sheetErrorMessages(sheet)"
+                        :key="index"
+                        class="sheet-error-tip-item"
+                      >
+                        {{ message }}
+                      </div>
                     </div>
-                  </div>
-                </template>
-                <component :is="icon_warning_colorful_red" class="sheet-error-icon" />
-              </el-tooltip>
-            </span>
-          </button>
-          <span class="spacer" />
+                  </template>
+                  <component :is="icon_warning_colorful_red" class="sheet-error-icon" />
+                </el-tooltip>
+              </span>
+            </button>
+          </div>
+          <div v-if="hasOverflowingSheetTabs" class="sheet-tab-nav">
+            <button
+              type="button"
+              :disabled="!sheetTabsCanScrollLeft"
+              :aria-label="t('data_source.append_scroll_sheet_tabs_left')"
+              :title="t('data_source.append_scroll_sheet_tabs_left')"
+              @click="scrollSheetTabs(-1)"
+            >
+              <Icon name="icon_expand-left_filled"
+                ><icon_expandLeft_filled class="svg-icon"
+              /></Icon>
+            </button>
+            <button
+              type="button"
+              :disabled="!sheetTabsCanScrollRight"
+              :aria-label="t('data_source.append_scroll_sheet_tabs_right')"
+              :title="t('data_source.append_scroll_sheet_tabs_right')"
+              @click="scrollSheetTabs(1)"
+            >
+              <Icon name="icon_expand-right_filled"
+                ><icon_expandRight_filled class="svg-icon"
+              /></Icon>
+            </button>
+          </div>
         </div>
         <div class="preview-actions">
           <div class="inline-tabs">
@@ -980,15 +1126,32 @@ defineExpose({ open })
 
 .sheet-tabs {
   display: flex;
+  align-items: flex-start;
+  width: 100%;
+  min-width: 0;
   flex-shrink: 0;
   min-height: 36px;
   border-bottom: 1px solid #dee0e3;
 }
 
-.sheet-tabs button {
+.sheet-tabs-scroller {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.sheet-tabs-scroller::-webkit-scrollbar {
+  display: none;
+}
+
+.sheet-tab {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: 0 0 auto;
   gap: 4px;
   height: 36px;
   padding: 0 20px;
@@ -999,6 +1162,10 @@ defineExpose({ open })
   max-width: 200px;
   cursor: pointer;
   color: #646a73;
+}
+
+.sheet-tab:hover {
+  color: #3370ff;
 }
 
 .sheet-tab-content {
@@ -1041,7 +1208,7 @@ defineExpose({ open })
   word-break: break-all;
 }
 
-.sheet-tabs button.active {
+.sheet-tab.active {
   color: #3370ff;
   border-color: #dee0e3;
   border-top: 2px solid #3370ff;
@@ -1049,6 +1216,46 @@ defineExpose({ open })
   border-bottom: 1px solid #fff;
   margin-bottom: -1px;
   border-radius: 3px 3px 0 0;
+}
+
+.sheet-tab-nav {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 4px;
+  height: 36px;
+  padding-left: 8px;
+}
+
+.sheet-tab-nav button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid #dee0e3;
+  border-radius: 4px;
+  background: #fff;
+  color: #646a73;
+  cursor: pointer;
+}
+
+.sheet-tab-nav button:hover:not(:disabled) {
+  border-color: #3370ff;
+  background: #f0f5ff;
+  color: #3370ff;
+}
+
+.sheet-tab-nav button:disabled {
+  border-color: #edeef0;
+  background: #f5f6f7;
+  color: #bbbfc4;
+  cursor: not-allowed;
+}
+
+.sheet-tab-nav .ed-icon {
+  font-size: 12px;
 }
 
 .preview-actions {

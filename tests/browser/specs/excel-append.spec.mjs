@@ -41,6 +41,65 @@ async function usePreview(
   await expect(page.locator(".preview-actions")).toBeVisible();
 }
 
+function makeSheets(count, longNames = false) {
+  return Array.from({ length: count }, (_, index) => {
+    const name = longNames
+      ? `目标数据表_${String(index + 1).padStart(3, "0")}_客户订单明细核对字段名称示例`
+      : `数据表${index + 1}`;
+    return {
+      sheetName: name,
+      targetSheetName: name,
+      sourceColumns: ["sheet_data"],
+      targetFields: ["sheet_data"],
+      targetFieldTypes: {},
+      data: [[`sheet-${index + 1}`]],
+      estimatedRows: 1,
+      status: "MATCHED",
+      mappings: [],
+    };
+  });
+}
+
+async function useSheets(page, sheets) {
+  await page.route("**/fixture-preview", (route) =>
+    route.fulfill({
+      json: { code: 0, data: { fileFingerprint: "fixture", sheets } },
+    })
+  );
+  await page.goto("/");
+  await expect(page.locator(".append-data-drawer")).toBeVisible();
+  await expect(page.locator(".sheet-tabs")).toBeVisible();
+}
+
+async function activeTabIsInsideScroller(page) {
+  return page.evaluate(() => {
+    const scroller = document.querySelector(".sheet-tabs-scroller");
+    const active = scroller?.querySelector(".sheet-tab.active");
+    if (!scroller || !active) return false;
+    const scrollerRect = scroller.getBoundingClientRect();
+    const activeRect = active.getBoundingClientRect();
+    return (
+      activeRect.left >= scrollerRect.left - 1 &&
+      activeRect.right <= scrollerRect.right + 1
+    );
+  });
+}
+
+async function waitForSheetScrollToSettle(page) {
+  let previous = -1;
+  let stableTicks = 0;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const current = await page
+      .locator(".sheet-tabs-scroller")
+      .evaluate((el) => el.scrollLeft);
+    stableTicks = Math.abs(current - previous) < 0.5 ? stableTicks + 1 : 0;
+    if (stableTicks >= 4) return;
+    previous = current;
+    await page.waitForTimeout(50);
+  }
+  throw new Error("Sheet tab scroll did not settle");
+}
+
 test("empty and populated preview only scroll inside the table when needed", async ({
   page,
 }) => {
@@ -279,4 +338,217 @@ test("long field names scroll inside a desktop mapping table without clipping or
       await drawer.evaluate((el) => el.scrollWidth <= el.clientWidth)
     ).toBe(true);
   }
+});
+
+test("100 sheet tabs scroll inside the tab strip and every sheet stays reachable", async ({
+  page,
+}) => {
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await useSheets(page, makeSheets(100));
+
+  const scroller = page.locator(".sheet-tabs-scroller");
+  const tabs = scroller.locator(".sheet-tab");
+  const nav = page.locator(".sheet-tab-nav");
+  const prev = nav.getByRole("button", { name: "向左滚动 Sheet 页签" });
+  const next = nav.getByRole("button", { name: "向右滚动 Sheet 页签" });
+  const body = page.locator(".append-data-drawer .ed-drawer__body");
+
+  await expect(tabs).toHaveCount(100);
+  await expect(nav).toBeVisible();
+  await expect(prev).toBeDisabled();
+  await expect(next).toBeEnabled();
+  await expect(scroller.locator(".sheet-tab.active")).toHaveText("数据表1");
+  await expect(scroller.locator(".sheet-tab.active")).toHaveAttribute(
+    "aria-current",
+    "true"
+  );
+
+  const layout = await page.evaluate(() => {
+    const strip = document.querySelector(".sheet-tabs-scroller");
+    const form = document.querySelector(".excel-append");
+    const drawerBody = document.querySelector(
+      ".append-data-drawer .ed-drawer__body"
+    );
+    const stripRect = strip.getBoundingClientRect();
+    const formRect = form.getBoundingClientRect();
+    return {
+      scrollLeft: strip.scrollLeft,
+      scrollWidth: strip.scrollWidth,
+      clientWidth: strip.clientWidth,
+      overflowX: getComputedStyle(strip).overflowX,
+      left: stripRect.left,
+      right: stripRect.right,
+      formLeft: formRect.left,
+      formRight: formRect.right,
+      bodyScrollWidth: drawerBody.scrollWidth,
+      bodyClientWidth: drawerBody.clientWidth,
+      bodyScrollLeft: drawerBody.scrollLeft,
+    };
+  });
+  expect(layout.scrollLeft).toBe(0);
+  expect(layout.scrollWidth).toBeGreaterThan(layout.clientWidth);
+  expect(layout.overflowX).toBe("auto");
+  expect(layout.left).toBeGreaterThanOrEqual(layout.formLeft - 1);
+  expect(layout.right).toBeLessThanOrEqual(layout.formRight + 1);
+  expect(layout.bodyScrollWidth).toBeLessThanOrEqual(layout.bodyClientWidth);
+  expect(layout.bodyScrollLeft).toBe(0);
+
+  const initiallyVisible = await tabs.evaluateAll(
+    (buttons) =>
+      buttons.filter((button) => {
+        const rect = button.getBoundingClientRect();
+        return rect.left >= 0 && rect.right <= innerWidth;
+      }).length
+  );
+  expect(initiallyVisible).toBeLessThan(100);
+
+  await next.click();
+  await waitForSheetScrollToSettle(page);
+  await expect
+    .poll(() => scroller.evaluate((el) => el.scrollLeft))
+    .toBeGreaterThan(0);
+  await expect(prev).toBeEnabled();
+  expect(await body.evaluate((el) => el.scrollLeft)).toBe(0);
+  expect(
+    await body.evaluate((el) => el.scrollWidth <= el.clientWidth)
+  ).toBe(true);
+
+  for (let step = 0; step < 30; step++) {
+    if (await next.isDisabled()) break;
+    const before = await scroller.evaluate((el) => el.scrollLeft);
+    const maxScrollLeft = await scroller.evaluate(
+      (el) => el.scrollWidth - el.clientWidth
+    );
+    if (before >= maxScrollLeft - 0.5) break;
+    await next.click();
+    await waitForSheetScrollToSettle(page);
+    await expect
+      .poll(() => scroller.evaluate((el) => el.scrollLeft))
+      .toBeGreaterThan(before);
+  }
+  await expect(next).toBeDisabled();
+  await expect(prev).toBeEnabled();
+  const last = tabs.last();
+  await expect(last).toHaveText("数据表100");
+  expect(
+    await scroller.evaluate((el) => {
+      const tab = el.querySelector(".sheet-tab:last-child");
+      const tabRect = tab.getBoundingClientRect();
+      const scrollerRect = el.getBoundingClientRect();
+      return (
+        tabRect.left >= scrollerRect.left - 1 &&
+        tabRect.right <= scrollerRect.right + 1
+      );
+    })
+  ).toBe(true);
+  await expect(scroller.locator(".sheet-tab.active")).toHaveText("数据表1");
+
+  await last.click();
+  await expect(last).toHaveClass(/active/);
+  await expect(scroller.locator(".sheet-tab.active")).toHaveText("数据表100");
+  await expect(last).toHaveAttribute("aria-current", "true");
+  await expect(page.locator(".preview-table tbody td").first()).toHaveText(
+    "sheet-100"
+  );
+  expect(await activeTabIsInsideScroller(page)).toBe(true);
+
+  const desktopStripWidth = await scroller.evaluate((el) => el.clientWidth);
+  await page.setViewportSize({ width: 720, height: 900 });
+  await expect
+    .poll(() => scroller.evaluate((el) => el.clientWidth))
+    .toBeLessThan(desktopStripWidth);
+  await expect.poll(() => activeTabIsInsideScroller(page)).toBe(true);
+  expect(await scroller.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(
+    true
+  );
+  expect(
+    await body.evaluate((el) => el.scrollWidth <= el.clientWidth)
+  ).toBe(true);
+  await expect(nav).toBeVisible();
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect
+    .poll(() => scroller.evaluate((el) => el.clientWidth))
+    .toBeGreaterThanOrEqual(desktopStripWidth);
+  expect(await activeTabIsInsideScroller(page)).toBe(true);
+  expect(
+    await body.evaluate((el) => el.scrollWidth <= el.clientWidth)
+  ).toBe(true);
+
+  const beforePrev = await scroller.evaluate((el) => el.scrollLeft);
+  await prev.click();
+  await expect
+    .poll(() => scroller.evaluate((el) => el.scrollLeft))
+    .toBeLessThan(beforePrev);
+  expect(
+    await body.evaluate((el) => el.scrollWidth <= el.clientWidth)
+  ).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("sheet tab navigation appears only when the responsive strip overflows", async ({
+  page,
+}) => {
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await useSheets(page, makeSheets(8));
+
+  const scroller = page.locator(".sheet-tabs-scroller");
+  const tabs = scroller.locator(".sheet-tab");
+  const nav = page.locator(".sheet-tab-nav");
+  const body = page.locator(".append-data-drawer .ed-drawer__body");
+  const next = nav.getByRole("button", { name: "向右滚动 Sheet 页签" });
+  const prev = nav.getByRole("button", { name: "向左滚动 Sheet 页签" });
+
+  await expect(tabs).toHaveCount(8);
+  await expect(nav).toHaveCount(0);
+  expect(await scroller.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true
+  );
+  expect(
+    await body.evaluate((el) => el.scrollWidth <= el.clientWidth)
+  ).toBe(true);
+  await tabs.last().click();
+  await expect(tabs.last()).toHaveClass(/active/);
+  await expect(page.locator(".preview-table tbody td").first()).toHaveText(
+    "sheet-8"
+  );
+  expect(await activeTabIsInsideScroller(page)).toBe(true);
+
+  await page.setViewportSize({ width: 720, height: 900 });
+  await expect(nav).toBeVisible();
+  await expect(prev).toBeEnabled();
+  await expect(next).toBeDisabled();
+  await expect
+    .poll(() => scroller.evaluate((el) => el.scrollWidth > el.clientWidth))
+    .toBe(true);
+  await expect.poll(() => activeTabIsInsideScroller(page)).toBe(true);
+  expect(
+    await body.evaluate((el) => el.scrollWidth <= el.clientWidth)
+  ).toBe(true);
+
+  const beforePrev = await scroller.evaluate((el) => el.scrollLeft);
+  await prev.click();
+  await expect
+    .poll(() => scroller.evaluate((el) => el.scrollLeft))
+    .toBeLessThan(beforePrev);
+  await expect(prev).toBeDisabled();
+  await tabs.first().click();
+  await expect(tabs.first()).toHaveClass(/active/);
+  await expect.poll(() => activeTabIsInsideScroller(page)).toBe(true);
+  await expect(page.locator(".preview-table tbody td").first()).toHaveText(
+    "sheet-1"
+  );
+
+  await page.setViewportSize({ width: 1905, height: 975 });
+  await expect(nav).toHaveCount(0);
+  await expect
+    .poll(() => scroller.evaluate((el) => el.scrollWidth <= el.clientWidth))
+    .toBe(true);
+  await expect.poll(() => activeTabIsInsideScroller(page)).toBe(true);
+  expect(
+    await body.evaluate((el) => el.scrollWidth <= el.clientWidth)
+  ).toBe(true);
+  expect(errors).toEqual([]);
 });

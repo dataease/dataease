@@ -1555,6 +1555,8 @@ export default {
     append_field_count: '{count} existing fields',
     append_row_count: '{rows} rows this time',
     append_remove_file: 'Remove file',
+    append_scroll_sheet_tabs_left: 'Scroll sheet tabs left',
+    append_scroll_sheet_tabs_right: 'Scroll sheet tabs right',
     append_validation_result: 'Validation result',
     append_validation_failed: 'Full file validation failed. No data has been written.',
     append_validation_failed_detail:

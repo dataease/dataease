@@ -1382,6 +1382,8 @@ export default {
     append_field_count: '已有 {count} 個欄位',
     append_row_count: '本次 {rows} 列',
     append_remove_file: '移除檔案',
+    append_scroll_sheet_tabs_left: '向左捲動 Sheet 頁籤',
+    append_scroll_sheet_tabs_right: '向右捲動 Sheet 頁籤',
     append_validation_result: '校驗結果',
     append_validation_failed: '完整檔案校驗失敗，尚未寫入資料。',
     append_validation_failed_detail: '完整檔案校驗失敗：{detail}，尚未寫入資料。',
