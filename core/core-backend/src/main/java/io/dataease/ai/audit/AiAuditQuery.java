@@ -93,21 +93,24 @@ final class AiAuditQuery {
         }
 
         var matchedActors = actorMatches;
-        Set<String> resourceMatches = null;
-        Map<String, Resource> resources = Map.of();
+        var sources = names == null ? null : names.datasources();
+        var datasets = names == null ? null : names.datasets();
+        Set<String> sourceMatches = null;
+        Set<String> datasetMatches = null;
         if (filters.resourceName() != null) {
             var resourceScope = selected;
             if (matchedActors != null && size(matchedActors) + size(organizations) <= SQL_ID_BUDGET) {
                 resourceScope = (query, row) -> cb.and(selected.apply(query, row), in(cb, row.get("actorId"), matchedActors));
             }
-            resources = datasources(distinct(String.class, row -> resourceId(cb, row), partitions, resourceScope));
-            resourceMatches = resources.entrySet().stream().filter(e -> matches(e.getValue().name(), filters.resourceName()))
-                    .map(Map.Entry::getKey).collect(Collectors.toSet());
+            var sourceIds = distinct(String.class, row -> resourceId(cb, row), partitions, resourceScope);
+            var refs = distinct(String.class, row -> row.get("datasetRef"), partitions, resourceScope);
+            sourceMatches = sources == null ? Set.of() : sources.matching(sourceIds, filters.resourceName(), filters.resourceId());
+            datasetMatches = datasets == null ? Set.of() : datasets.matching(refs, filters.resourceName(), filters.resourceId());
         }
 
-        var matches = new NameMatches(actorMatches, resourceMatches);
+        var matches = new NameMatches(actorMatches, sourceMatches, datasetMatches);
         var page = matches.empty() || organizations.isEmpty() ? new Results(List.of(), 0)
-                : size(organizations) + size(actorMatches) + size(resourceMatches) <= SQL_ID_BUDGET
+                : size(organizations) + size(actorMatches) + size(sourceMatches) + size(datasetMatches) <= SQL_ID_BUDGET
                     ? pageInDatabase(cb, window, filters, selected, organizations, matches)
                     : scanPage(cb, window, filters, selected, organizations, matches);
         var rows = page.rows();
@@ -117,8 +120,8 @@ final class AiAuditQuery {
         var options = options(cb, window, partitions, organizationNames, identity.deployment().organizations(),
                 modelOptions(cb, window, partitions, models));
         var actorNames = actorMatches == null ? actors(identity, ids(rows, CoreAiAuditExecution::getActorId)) : actors;
-        var resourceNames = resourceMatches == null ? datasources(ids(rows, AiAuditQuery::resourceId)) : resources;
-        var datasetNames = datasets(ids(rows, CoreAiAuditExecution::getDatasetRef));
+        Map<String, Resource> resourceNames = sources == null ? Map.of() : sources.resolve(ids(rows, AiAuditQuery::resourceId));
+        Map<String, Resource> datasetNames = datasets == null ? Map.of() : datasets.resolve(ids(rows, CoreAiAuditExecution::getDatasetRef));
         var stats = evidence.statistics(rows);
         var items = rows.stream().map(row -> {
             var model = lookup(models, row.getModelId());
@@ -129,9 +132,14 @@ final class AiAuditQuery {
         return new ScopedPage(new Page(items, page.total(), window.page(), window.pageSize(), options), organizations, nextExpiry);
     }
 
-    private record NameMatches(Set<Long> actors, Set<String> resources) {
+    private record NameMatches(Set<Long> actors, Set<String> sources, Set<String> datasets) {
         boolean empty() {
-            return actors != null && actors.isEmpty() || resources != null && resources.isEmpty();
+            return actors != null && actors.isEmpty() || sources != null && sources.isEmpty() && datasets.isEmpty();
+        }
+
+        boolean includesResource(String sourceId, String datasetRef) {
+            return sources == null || sourceId != null && sources.contains(sourceId)
+                    || datasetRef != null && datasets.contains(datasetRef);
         }
     }
 
@@ -143,7 +151,8 @@ final class AiAuditQuery {
         BiFunction<CriteriaQuery<?>, Root<CoreAiAuditExecution>, Predicate> matched = (query, row) -> {
             var predicate = cb.and(selected.apply(query, row), scope(cb, row, organizations));
             if (names.actors() != null) predicate = cb.and(predicate, in(cb, row.get("actorId"), names.actors()));
-            if (names.resources() != null) predicate = cb.and(predicate, in(cb, resourceId(cb, row), names.resources()));
+            if (names.sources() != null) predicate = cb.and(predicate, cb.or(
+                    in(cb, resourceId(cb, row), names.sources()), in(cb, row.get("datasetRef"), names.datasets())));
             return predicate;
         };
         var count = cb.createQuery(Long.class);
@@ -166,7 +175,8 @@ final class AiAuditQuery {
         var predicate = selected.apply(scan, candidate);
         if (organizations.size() <= SQL_ID_BUDGET) predicate = cb.and(predicate, scope(cb, candidate, organizations));
         scan.multiselect(candidate.get("id"), candidate.get("organizationId"), candidate.get("actorId"),
-                        names.resources() == null ? cb.nullLiteral(String.class) : resourceId(cb, candidate))
+                        names.sources() == null ? cb.nullLiteral(String.class) : resourceId(cb, candidate),
+                        names.datasets() == null ? cb.nullLiteral(String.class) : candidate.get("datasetRef"))
                 .where(predicate).orderBy(order(cb, candidate, filters));
 
         var pageIds = new ArrayList<String>();
@@ -178,7 +188,7 @@ final class AiAuditQuery {
                 var row = rows.next();
                 if (!organizations.contains(row.get(1, Long.class))
                         || names.actors() != null && !names.actors().contains(row.get(2, Long.class))
-                        || names.resources() != null && !names.resources().contains(row.get(3, String.class))) continue;
+                        || !names.includesResource(row.get(3, String.class), row.get(4, String.class))) continue;
                 if (total >= window.offset() && pageIds.size() < window.pageSize()) pageIds.add(row.get(0, String.class));
                 total++;
             }
@@ -377,7 +387,13 @@ final class AiAuditQuery {
             clauses.add(cb.or(cb.equal(row.get("modelId"), f.modelId()), cb.exists(models)));
         }
         if (f.status() != null) clauses.add(cb.equal(row.get("status"), f.status()));
-        if (f.resourceId() != null) clauses.add(cb.equal(resourceId(cb, row), f.resourceId()));
+        if (f.resourceId() != null) {
+            var drafts = query.subquery(String.class);
+            var link = drafts.from(CoreAiAuditDraft.class);
+            drafts.select(link.get("draftKey")).where(cb.equal(link.get("datasetId"), Long.valueOf(f.resourceId())));
+            clauses.add(cb.or(cb.equal(resourceId(cb, row), f.resourceId()), cb.equal(row.get("datasetRef"), f.resourceId()),
+                    row.get("datasetRef").in(drafts)));
+        }
         return cb.and(clauses.toArray(Predicate[]::new));
     }
 
@@ -440,36 +456,6 @@ final class AiAuditQuery {
                 ids.stream().filter(Objects::nonNull).collect(Collectors.toSet()));
     }
 
-    private Map<String, Resource> datasources(Set<String> ids) {
-        return names == null ? Map.of() : names.datasources(ids);
-    }
-
-    private Map<String, Resource> datasets(Set<String> refs) {
-        if (names == null || refs.isEmpty()) return Map.of();
-        var drafts = new ArrayList<String>();
-        var ids = new HashSet<String>();
-        for (String ref : refs) {
-            if (AiAuditDrafts.isDraft(ref)) drafts.add(ref);
-            else ids.add(ref);
-        }
-        var saved = new HashMap<String, String>();
-        for (int start = 0; start < drafts.size(); start += IN_BATCH) {
-            var batch = drafts.subList(start, Math.min(start + IN_BATCH, drafts.size()));
-            for (var link : em.createQuery("select d from CoreAiAuditDraft d where d.draftKey in :keys", CoreAiAuditDraft.class)
-                    .setParameter("keys", batch).getResultList()) {
-                saved.put(link.getDraftKey(), link.getDatasetId().toString());
-            }
-        }
-        ids.addAll(saved.values());
-        var byId = names.datasets(ids);
-        var result = new HashMap<>(byId);
-        for (String key : drafts) {
-            var id = saved.get(key);
-            result.put(key, id == null ? new Resource(null, null, "UNSAVED", null) : byId.get(id));
-        }
-        return result;
-    }
-
     Summary namedSummary(AiAccess.Identity identity, CoreAiAuditExecution row,
                          Map<String, Resource> sources, Map<String, Resource> datasets) {
         var rows = List.of(row);
@@ -479,8 +465,10 @@ final class AiAuditQuery {
                 .setParameter("id", row.getModelId()).getResultList().stream().findFirst().orElse(null);
         var source = resourceId(row);
         var dataset = row.getDatasetRef();
-        if (source != null && !sources.containsKey(source)) sources.putAll(datasources(Set.of(source)));
-        if (dataset != null && !datasets.containsKey(dataset)) datasets.putAll(datasets(Set.of(dataset)));
+        if (names != null && source != null && !sources.containsKey(source))
+            sources.putAll(names.datasources().resolve(Set.of(source)));
+        if (names != null && dataset != null && !datasets.containsKey(dataset))
+            datasets.putAll(names.datasets().resolve(Set.of(dataset)));
         return summary(row, actors(identity, ids(rows, CoreAiAuditExecution::getActorId)),
                 organizationNames(identity, organizations), sources, datasets, name, evidence.statistics(rows).get(row.getId()));
     }

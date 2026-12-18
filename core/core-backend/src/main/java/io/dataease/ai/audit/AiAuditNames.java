@@ -1,7 +1,6 @@
 package io.dataease.ai.audit;
 
 import io.dataease.ai.security.identity.AiAccess;
-import io.dataease.api.ai.audit.AiAuditApi.Resource;
 import io.dataease.api.permissions.org.api.OrgApi;
 import io.dataease.api.permissions.org.vo.OrgPageVO;
 import io.dataease.api.permissions.user.api.UserApi;
@@ -72,13 +71,9 @@ public class AiAuditNames {
         }
     }
 
-    Map<String, Resource> datasources(Set<String> ids) {
-        return resources.datasources(ids);
-    }
+    AiAuditResources.Lookup datasources() { return resources.datasources(); }
 
-    Map<String, Resource> datasets(Set<String> ids) {
-        return resources.datasets(ids);
-    }
+    AiAuditResources.Lookup datasets() { return resources.datasets(); }
 
     private static String name(Object value) {
         return value instanceof String name && !name.isBlank() ? name : null;
