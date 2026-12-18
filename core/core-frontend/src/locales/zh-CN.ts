@@ -1379,6 +1379,8 @@ export default {
     append_field_count: '已有 {count} 个字段',
     append_row_count: '本次 {rows} 行',
     append_remove_file: '移除文件',
+    append_scroll_sheet_tabs_left: '向左滚动 Sheet 页签',
+    append_scroll_sheet_tabs_right: '向右滚动 Sheet 页签',
     append_validation_result: '校验结果',
     append_validation_failed: '完整文件校验失败，尚未写入数据。',
     append_validation_failed_detail: '完整文件校验失败：{detail}，尚未写入数据。',
