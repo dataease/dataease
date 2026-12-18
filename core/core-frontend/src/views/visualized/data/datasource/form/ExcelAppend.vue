@@ -669,6 +669,7 @@ defineExpose({ open })
     :close-on-click-modal="false"
     append-to-body
     class="append-data-drawer"
+    body-class="append-drawer-body"
     @closed="emit('refresh')"
   >
     <div v-loading="loading" class="excel-append">
@@ -1018,11 +1019,6 @@ defineExpose({ open })
     font-size: 16px;
     font-weight: 500;
   }
-  :deep(.ed-drawer__body) {
-    padding: 0;
-    overflow: auto;
-    scrollbar-gutter: stable;
-  }
   :deep(.ed-drawer__footer) {
     height: 64px;
     padding: 0 24px;
@@ -1036,6 +1032,10 @@ defineExpose({ open })
     min-width: 80px;
     border-radius: 6px;
   }
+}
+
+:global(.append-drawer-body) {
+  padding: 0;
 }
 
 .excel-append {
