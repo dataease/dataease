@@ -432,6 +432,21 @@ const recordResultText = row => {
   return row?.taskStatus || '-'
 }
 
+const recordFailureText = computed(() => {
+  const info = recordDetail.value?.info
+  if (!info) return t('data_source.append_failed')
+  const details = String(info)
+    .split(/\r?\n|\/n/)
+    .map(line => line.trim())
+    .filter(Boolean)
+    .map(line => {
+      const match = line.match(/^failed to sync datatable:\s*[^,]*,\s*([\s\S]*)$/i)
+      return match ? match[1].trim() : ''
+    })
+    .filter(Boolean)
+  return details.length ? details.join('\n') : t('data_source.append_failed')
+})
+
 const pluginDs = ref([])
 const loadDsPlugin = data => {
   pluginDs.value = data
@@ -2332,7 +2347,7 @@ const getMenuList = (val: boolean, data?: any) => {
           <span>
             {{
               recordDetail?.taskStatus === 'Error' || recordDetail?.taskStatus === 'Warning'
-                ? recordDetail?.info || t('data_source.append_failed')
+                ? recordFailureText
                 : t('data_source.append_detail_success')
             }}
           </span>
