@@ -4,6 +4,7 @@ import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.dialect.DialectGuideTools;
 import io.dataease.ai.engine.conversation.EditorDialogue;
 import io.dataease.ai.engine.runtime.AiToolProtocol;
+import io.dataease.ai.scene.calc.CalcFieldAccess;
 import io.dataease.ai.tool.AiTool;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.ai.support.AiPromptResources;
@@ -37,6 +38,8 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     private final DatasetDataManage datasets;
     @Autowired
     private DatasetSqlPreviewEvidence previews;
+    @Autowired
+    private CalcFieldAccess datasetAccess;
 
     private record SqlState(PreviewTurn preview, String variables) implements SceneState {}
 
@@ -173,6 +176,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     }
 
     @Override public Context resolve(AiConversationDtos.Open editor) {
+        if (editor.datasetId() != null) datasetAccess.requireSavedDataset(editor.datasetId());
         var sql = Objects.toString(editor.sql(), "");
         var context = resolve(Objects.toString(editor.resourceId(), ""), sql, Boolean.TRUE.equals(editor.isCross()));
         var names = editor.systemVariableNames() == null ? List.of() : editor.systemVariableNames();

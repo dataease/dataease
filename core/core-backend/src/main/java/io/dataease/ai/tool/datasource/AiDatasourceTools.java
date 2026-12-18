@@ -17,15 +17,12 @@ import io.dataease.api.permissions.auth.api.InteractiveAuthApi;
 import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
 import io.dataease.constant.AuthEnum;
 import io.dataease.constant.BusiResourceEnum;
-import io.dataease.exception.DEException;
-import io.dataease.exception.ErrorCategory;
 import io.dataease.extensions.datasource.dto.DatasourceDTO;
 import io.dataease.extensions.datasource.dto.DatasetTableDTO;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldRequest;
 import io.dataease.api.ai.runtime.AiPromptFingerprint;
 import io.dataease.model.BusiNodeRequest;
 import io.dataease.model.BusiNodeVO;
-import io.dataease.result.ResultCode;
 import io.dataease.system.manage.CorePermissionManage;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.beans.factory.ObjectProvider;
@@ -248,34 +245,6 @@ public class AiDatasourceTools {
             collect(node.getChildren(), result);
         }
     }
-    /** Current tree labels for selected resources that still grant READ. */
-    public Map<String, String> readableNames(Set<String> resourceIds) {
-        var identity = access.capture();
-        access.verify(identity, false);
-        var names = new HashMap<String, String>();
-        for (var resource : resources()) {
-            if (!resourceIds.contains(resource.id()) || resource.name() == null || resource.name().isBlank()) continue;
-            try {
-                requireRead(identity, Long.parseLong(resource.id()));
-                names.put(resource.id(), resource.name());
-            } catch (DEException denied) {
-                if (!unavailableName(denied)) throw denied;
-            }
-        }
-        access.verify(identity, false);
-        return names;
-    }
-
-    private boolean unavailableName(DEException denied) {
-        if (denied.getCode() == ResultCode.RESOURCE_NOT_EXIST.code()) return true;
-        for (Throwable cause = denied; cause != null; cause = cause.getCause()) {
-            if (cause instanceof DEException error
-                    && (error.getCategory() == ErrorCategory.FORBIDDEN || error.getCategory() == ErrorCategory.NOT_FOUND))
-                return true;
-        }
-        return false;
-    }
-
     public Datasource resolve(String resourceId) {
         var source = load(resourceId);
         return new Datasource(resourceId, source.getName(), revision(source), source.getType());

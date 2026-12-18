@@ -55,6 +55,8 @@ public interface AiAuditApi {
             this(stage, httpStatus, providerCode, failedItems, partialResult, null, null, null, null, null);
         }
     }
+    /** Visible current path, or only an identifier and status if the resource is unavailable. */
+    record Resource(String id, String path, String status, String name) { }
     /** modelName is the current display name, modelIdentifier is the value recorded at execution. */
     record Summary(String executionId, String taskId, String attemptId, String sourceAttemptId, Integer attemptNumber,
             @JsonSerialize(using = ToStringSerializer.class) Long actorId,
@@ -67,7 +69,21 @@ public interface AiAuditApi {
             Boolean incomplete, Long gapCount, Integer lastSequence,
             String actorName, String actorAccount, String organizationName, String resourceId, String resourceName,
             Long durationMillis, TokenUsage tokenUsage, int modelCount, String cancellationReason, String failureCode, Long runStartedAt,
-            TaskDiagnostics taskDiagnostics, String modelName) {
+            TaskDiagnostics taskDiagnostics, String modelName, Resource dataset, Resource datasource) {
+        public Summary(String executionId, String taskId, String attemptId, String sourceAttemptId, Integer attemptNumber,
+                Long actorId, Long organizationId, Long proxyOrganizationId, String feature, String resourceReference,
+                String deploymentMode, Long modelId, Long modelRevision, Long credentialRevision, Long settingRevision,
+                String modelIdentifier, Long startedAt, Long finishedAt, Long retentionExpiresAt, String status,
+                Boolean incomplete, Long gapCount, Integer lastSequence,
+                String actorName, String actorAccount, String organizationName, String resourceId, String resourceName,
+                Long durationMillis, TokenUsage tokenUsage, int modelCount, String cancellationReason, String failureCode,
+                Long runStartedAt, TaskDiagnostics taskDiagnostics, String modelName) {
+            this(executionId, taskId, attemptId, sourceAttemptId, attemptNumber, actorId, organizationId, proxyOrganizationId,
+                    feature, resourceReference, deploymentMode, modelId, modelRevision, credentialRevision, settingRevision,
+                    modelIdentifier, startedAt, finishedAt, retentionExpiresAt, status, incomplete, gapCount, lastSequence,
+                    actorName, actorAccount, organizationName, resourceId, resourceName, durationMillis, tokenUsage, modelCount,
+                    cancellationReason, failureCode, runStartedAt, taskDiagnostics, modelName, null, null);
+        }
         public Summary(String executionId, String taskId, String attemptId, String sourceAttemptId, Integer attemptNumber,
                 Long actorId, Long organizationId, Long proxyOrganizationId, String feature, String resourceReference,
                 String deploymentMode, Long modelId, Long modelRevision, Long credentialRevision, Long settingRevision,

@@ -1,6 +1,7 @@
 package io.dataease.ai.engine.conversation;
 
 import io.dataease.ai.audit.AiDiagnosticRequest;
+import io.dataease.ai.audit.AiAuditDrafts;
 import io.dataease.ai.engine.runtime.AiAdmission;
 import io.dataease.ai.engine.runtime.AiRuntimeManage;
 import io.dataease.ai.engine.runtime.AiToolConversationFeature;
@@ -346,6 +347,12 @@ public class AiConversationManage implements AiToolConversationFeature {
                 || request.resourceId() != null && !request.resourceId().matches("[0-9]{1,20}|")) throw AiErrors.error("invalid");
         key(request.openKey());
         String opening = fingerprint("open", single, request.scene(), request.resourceId(), request.editorId(), request.sql());
+        if (request.datasetId() != null || request.datasetDraftId() != null) {
+            if (!"dataset-sql".equals(request.scene()) && !"dataset-calc-field".equals(request.scene())
+                    || request.datasetId() != null && (request.datasetId() <= 0 || request.datasetDraftId() != null))
+                throw AiErrors.error("invalid");
+            opening = fingerprint("dataset", opening, request.datasetId(), request.datasetDraftId());
+        }
         if (Boolean.TRUE.equals(request.isCross())) opening = fingerprint("cross", opening);
         if (request.systemVariableNames() != null)
             opening = fingerprint("variables", opening, io.dataease.utils.JsonUtil.toJSONString(request.systemVariableNames()));
@@ -841,7 +848,12 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (retryKey != null) task.retries.put(retryKey, run);
             var capture = stream.recovery().audit();
             if (capture != null) {
-                if (state.editor != null) capture.bindConversation(state.view.sessionId());
+                if (state.editor != null) {
+                    var request = state.opening;
+                    String datasetRef = request.datasetDraftId() == null ? Objects.toString(request.datasetId(), null)
+                            : AiAuditDrafts.key(state.owner, request.datasetDraftId());
+                    capture.bindConversation(state.view.sessionId(), datasetRef);
+                }
                 capture.acceptForeground(run.ticket);
             }
             var acceptedInput = input;

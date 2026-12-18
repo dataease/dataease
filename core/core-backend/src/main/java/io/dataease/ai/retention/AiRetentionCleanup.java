@@ -81,6 +81,17 @@ public class AiRetentionCleanup {
         });
         purgeTaskDiagnostics(now);
         removeUnlinkedRequests(now);
+        removeUnlinkedDrafts(now);
+    }
+    private void removeUnlinkedDrafts(long now) {
+        // The first save can race a pending audit write. Give it the same grace as request links.
+        String orphan = "d.createdAt<=:before and not exists (select e.id from CoreAiAuditExecution e where e.datasetRef=d.draftKey)";
+        long before = now - java.util.concurrent.TimeUnit.DAYS.toMillis(1);
+        var keys = em.createQuery("select d.draftKey from CoreAiAuditDraft d where " + orphan + " order by d.createdAt, d.draftKey", String.class)
+                .setParameter("before", before).setMaxResults(100).getResultList();
+        if (!keys.isEmpty()) tx.executeWithoutResult(status ->
+                em.createQuery("delete from CoreAiAuditDraft d where d.draftKey in :keys and " + orphan)
+                        .setParameter("keys", keys).setParameter("before", before).executeUpdate());
     }
     private void purgeTaskDiagnostics(long now) {
         // Terminal facts survive delivery cleanup. The repair payload is bounded by audit retention.
