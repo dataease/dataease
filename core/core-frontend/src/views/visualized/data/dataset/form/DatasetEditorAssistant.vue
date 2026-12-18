@@ -1158,7 +1158,7 @@ const send = async (choice?: number) => {
           basis.preview.revision === draftRevision))
     const opening = {
       scene: calcField ? ('dataset-calc-field' as const) : ('dataset-sql' as const),
-      ...assistantDataset?.forConversation(),
+      ...(calcField?.dataset.id ? undefined : assistantDataset?.forConversation()),
       calcField:
         calcField && draft !== sql ? { ...calcField, currentExpression: draft } : calcField,
       resourceId: basis.preview?.resourceId ?? source,

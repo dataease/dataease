@@ -23,6 +23,11 @@ public class AiAuditDrafts {
                 + ":" + owner.proxy() + ":" + draftId);
     }
 
+    static boolean isDraft(String ref) {
+        // The only other representation is a decimal dataset ID.
+        return ref.length() == 64;
+    }
+
     /** Called under the dataset creation lock, in the same transaction as the first save. */
     public void bind(UUID draftId, Long datasetId) {
         var key = key(access.capture(), draftId);

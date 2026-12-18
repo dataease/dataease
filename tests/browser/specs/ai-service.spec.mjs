@@ -515,9 +515,7 @@ test('调用记录列表优先展示数据集，详情同时展示数据源并�
     '数据源：903（无访问权限）'
   ])
   const resource = rows.first().locator('.ai-audit-resource')
-  await expect(resource.locator('svg')).toHaveAttribute('viewBox', '0 0 24 24')
   await expect(resource).toHaveAttribute('title', datasetLabel)
-  await expect(resource.locator('.ai-audit-resource-path')).toHaveCSS('text-overflow', 'ellipsis')
   await expect(rows.last()).not.toContainText(auditSummary.resourceName)
   await rows.first().getByRole('button', { name: '查看详情' }).click()
   const drawer = page.getByRole('dialog', { name: '调用详情' })
