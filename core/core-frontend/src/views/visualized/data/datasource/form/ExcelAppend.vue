@@ -220,8 +220,7 @@ const previewRows = computed(() => {
 
 const previewTableStyle = computed(() => {
   const count = currentSheetData.value?.sourceColumns?.length || 1
-  const width = Math.max(count * 150, 800)
-  return { width: `${width}px`, minWidth: `${width}px` }
+  return { minWidth: `${count * 150}px` }
 })
 
 const sheetErrorMessages = (sheet: any) => {
@@ -1092,19 +1091,23 @@ defineExpose({ open })
     font-size: 16px;
     font-weight: 500;
   }
-  :deep(.ed-drawer__footer) {
-    height: 64px;
-    padding: 0 24px;
-    border-top: 1px solid #dee0e3;
-    display: flex;
-    align-items: center;
-    justify-content: flex-start;
-    gap: 12px;
-  }
-  :deep(.ed-drawer__footer .ed-button) {
-    min-width: 80px;
-    border-radius: 6px;
-  }
+}
+
+:global(.append-data-drawer .ed-drawer__footer) {
+  position: static;
+  flex: 0 0 auto;
+  height: 64px;
+  padding: 0 24px;
+  border-top: 1px solid #dee0e3;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+}
+
+:global(.append-data-drawer .ed-drawer__footer .ed-button) {
+  min-width: 80px;
+  border-radius: 6px;
 }
 
 :global(.append-drawer-body) {
@@ -1115,7 +1118,7 @@ defineExpose({ open })
   width: 800px;
   max-width: calc(100% - 48px);
   margin: 0 auto;
-  padding: 25px 0 88px;
+  padding: 25px 0 0;
   min-height: 100%;
 }
 
