@@ -205,11 +205,15 @@ public class DatasourceSyncManage {
             for (ExcelSheetAppendConfirm confirm : request.getSheets()) {
                 ExcelSheetAppendResult result = new ExcelSheetAppendResult();
                 result.setSheetName(confirm.getSheetName());
+                result.setTargetSheetName(confirm.getTargetSheetName());
                 try {
                     ExcelSheetData sourceSheet = fileData.getSheets().stream()
                         .filter(s -> confirm.getSheetName().equals(s.getExcelLabel()))
                         .findFirst().orElse(null);
                     DatasetTableDTO target = resolveTargetTable(confirm, sourceSheet, targetTables, fileData.getSheets().size());
+                    if (target != null) {
+                        result.setTargetSheetName(excelDataTableName(target.getTableName()));
+                    }
                     if (sourceSheet == null || target == null) {
                         result.setStatus("FAILED");
                         result.setErrors(List.of());

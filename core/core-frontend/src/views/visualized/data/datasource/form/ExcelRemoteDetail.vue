@@ -188,11 +188,25 @@ const appendRule = reactive({
 const advancedVisible = ref(false)
 const remoteMappingTab = ref<'preview' | 'mapping'>('preview')
 const appendValidateSuccess = ref(false)
+const appendValidateResult = ref<any>(null)
 let validationRequestId = 0
+
+const appendSheetErrors = computed<Record<string, string[]>>(() => {
+  const errors: Record<string, string[]> = {}
+  for (const sheet of appendValidateResult.value?.sheets || []) {
+    if (sheet.status !== 'FAILED' && !(sheet.errorRows > 0)) continue
+    const key = sheet.targetSheetName
+    if (!key) continue
+    const messages = (sheet.errors || []).map((error: any) => error.message).filter(Boolean)
+    errors[key] = messages.length ? messages : [t('data_source.append_validation_failed')]
+  }
+  return errors
+})
 
 const invalidateValidationState = () => {
   validationRequestId++
   appendValidateSuccess.value = false
+  appendValidateResult.value = null
 }
 const currentAppendRuleVersion = computed(() => {
   try {
@@ -213,7 +227,7 @@ const nextAppendRuleVersion = computed(() => {
 watch(
   () => form.value.configuration?.url,
   () => {
-    appendValidateSuccess.value = false
+    invalidateValidationState()
   }
 )
 watch(
@@ -382,6 +396,7 @@ const remotePreviewData = computed(() => {
 let time
 const initForm = type => {
   appendValidateSuccess.value = false
+  appendValidateResult.value = null
   remoteMappingTab.value = 'preview'
   Object.assign(appendRule, {
     fileKey: '',
@@ -795,6 +810,7 @@ const uploadSuccess = response => {
 
 const loadAppendPreview = async response => {
   if (!response?.data?.path) return
+  invalidateValidationState()
   appendRule.fileKey = response.data.path
   let confirmedMappings = []
   if (isEdit.value && form.value.id) {
@@ -1187,6 +1203,9 @@ const readAppendRuleVersion = (savedDs: any) => {
 }
 
 const validateAppendRuleData = () => {
+  const requestId = ++validationRequestId
+  appendValidateResult.value = null
+  appendValidateSuccess.value = false
   if (!appendRule.loaded || !appendRule.fileKey) {
     ElMessage.warning(t('datasource.load_data'))
     return Promise.resolve(false)
@@ -1256,7 +1275,6 @@ const validateAppendRuleData = () => {
     }
     return Promise.resolve(false)
   }
-  const requestId = ++validationRequestId
   return validateAppend({
     datasourceId: form.value.id || 0,
     fileKey: appendRule.fileKey,
@@ -1266,6 +1284,7 @@ const validateAppendRuleData = () => {
   }).then(res => {
     if (requestId !== validationRequestId) return false
     if (res?.code !== 0) return false
+    appendValidateResult.value = res.data
     const failed = (res.data?.sheets || []).some(
       sheet => sheet.status === 'FAILED' || (sheet.errorRows || 0) > 0
     )
@@ -1324,6 +1343,7 @@ const saveExcelData = (sheetFileMd5, table, params, successCb, finallyCb) => {
 
 const resetAppendValidate = () => {
   appendValidateSuccess.value = false
+  appendValidateResult.value = null
   remoteMappingTab.value = 'preview'
 }
 
@@ -1443,6 +1463,7 @@ defineExpose({
         <SheetTabs
           v-show="activeStep !== 2"
           :activeTab="activeTab"
+          :error-map="appendSheetErrors"
           @tab-click="handleTabClick"
           :tab-list="tabList"
         ></SheetTabs>
