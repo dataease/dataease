@@ -8,6 +8,8 @@ import io.dataease.api.ai.config.AiConfigurationApi;
 import io.dataease.auth.ConfigurationSecurity;
 import io.dataease.constant.LogOT;
 import io.dataease.constant.LogST;
+import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
 import io.dataease.log.DeLog;
 import io.dataease.api.ai.config.AiConfigDtos.*;
 import org.springframework.web.bind.annotation.*;
@@ -22,7 +24,10 @@ public class AiConfigurationServer implements AiConfigurationApi {
     public Settings settings() { return manage.querySettings(); }
     @DeLog(ot = LogOT.MODIFY, st = LogST.AI_SETTINGS)
     public Settings saveSettings(SettingsChange change) { return manage.saveSettings(change); }
-    public Impact settingsImpact(Long defaultModelId, boolean enabled) { return manage.impact("SETTINGS", "" + defaultModelId + ":" + enabled); }
+    public Impact settingsImpact(Long defaultModelId, Boolean enabled) {
+        if (enabled == null) throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        return manage.impact("SETTINGS", "" + defaultModelId + ":" + enabled);
+    }
     public Page<Model> models(String search, int page, int size) { return manage.list(search, page, size); }
     public Model model(Long id) { return manage.detail(id); }
     public Draft draft() { return manage.draft(); }
@@ -43,6 +48,7 @@ public class AiConfigurationServer implements AiConfigurationApi {
     @DeLog(id = "#p0", ot = LogOT.MODIFY, st = LogST.AI_MODEL)
     public Model edit(Long id, Candidate c) { if (!Objects.equals(id, c.getId())) throw AiErrors.error("invalid"); return manage.save(c, false); }
     public Impact impact(Long id, String action) {
+        if (action == null) throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         if (!Set.of("DELETE", "DISABLE").contains(action)) throw AiErrors.error("invalid");
         return manage.impact(action, "" + id);
     }
