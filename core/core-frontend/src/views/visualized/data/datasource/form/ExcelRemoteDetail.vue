@@ -572,9 +572,25 @@ const validateRemoteExcel = () => {
 
 const clearForm = () => {
   state.excelData = []
+  remoteSourceSheets.value = []
   activeTab.value = ''
   tabList.value = []
   Object.assign(sheetObj, cloneDeep(defaultSheetObj))
+  invalidateValidationState()
+  remoteMappingTab.value = 'preview'
+  currentMode.value = 'preview'
+  Object.assign(appendRule, {
+    fileKey: '',
+    fileFingerprint: '',
+    sheets: [],
+    mappings: {},
+    dedupChecked: false,
+    dedupKeys: [],
+    incrementalConfirmed: true,
+    notify: true,
+    missingFields: 0,
+    loaded: false
+  })
   return remoteExcelForm.value.clearValidate()
 }
 
