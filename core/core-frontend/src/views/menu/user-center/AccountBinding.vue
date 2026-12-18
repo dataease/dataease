@@ -296,10 +296,6 @@ const cancel = async () => {
     busy.value = false
   }
 }
-const refreshQr = async () => {
-  const origin = selected.value.origin
-  if (await cancel()) await start(origin)
-}
 const unbind = (origin: number) => {
   if (busy.value || props.origin === origin) return
   const item = providers.value.find(value => value.origin === origin)
@@ -525,9 +521,6 @@ onMounted(async () => {
       </div>
       <template #footer>
         <el-button :disabled="busy" @click="cancel">{{ t('dataset.cancel') }}</el-button>
-        <el-button v-if="step === 1 && !selected.enterprise" :disabled="busy" @click="refreshQr">{{
-          t('commons.refresh')
-        }}</el-button>
         <el-button
           v-if="step !== 1 || selected.origin === 1"
           type="primary"

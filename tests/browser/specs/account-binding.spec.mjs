@@ -1414,9 +1414,9 @@ for (const name of ["CAS", "LDAP", "飞书"]) {
   );
 }
 
-for (const action of ["取消", "刷新"]) {
+for (const name of ["企业微信", "飞书"]) {
   test(
-    action + " sends a single cancellation while the QR request is pending",
+    name + " QR dialog supports cancellation without a refresh button",
     async ({ page }) => {
       const calls = await fixture(page);
       let release;
@@ -1429,41 +1429,34 @@ for (const action of ["取消", "刷新"]) {
       });
       await page.goto("/");
       await page.getByRole("tab", { name: "办公平台", exact: true }).click();
-      await begin(page, "飞书");
+      await begin(page, name);
       await expect(
         page.getByRole("img", { name: "模拟平台二维码" })
       ).toBeVisible();
       const dialog = page.getByRole("dialog");
       const button = (name) =>
         dialog.getByRole("button", { name, exact: true });
+      await expect(button("刷新")).toHaveCount(0);
       const pending = page.waitForRequest("**/platform/bind/cancel");
       try {
-        await button(action).evaluate((el) => {
+        await button("取消").evaluate((el) => {
           el.click();
           el.click();
         });
         await pending;
         await expect(button("取消")).toBeDisabled();
-        await expect(button("刷新")).toBeDisabled();
         await page.keyboard.press("Escape");
         await expect(dialog).toBeVisible();
       } finally {
         release();
       }
-      if (action === "刷新") {
-        await expect(
-          page.getByLabel("当前 DE 登录密码", { exact: true })
-        ).toBeVisible();
-        await expect(button("下一步")).toBeEnabled();
-      } else {
-        await expect(dialog).not.toBeVisible();
-      }
+      await expect(dialog).not.toBeVisible();
       expect(
         calls.filter((c) => c.path === "/platform/bind/cancel")
       ).toHaveLength(1);
       expect(
         calls.filter((c) => c.path === "/platform/bind/verificationMethod")
-      ).toHaveLength(action === "刷新" ? 2 : 1);
+      ).toHaveLength(1);
     }
   );
 }
