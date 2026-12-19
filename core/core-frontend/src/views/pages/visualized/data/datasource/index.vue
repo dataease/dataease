@@ -440,8 +440,11 @@ const recordFailureText = computed(() => {
     .map(line => line.trim())
     .filter(Boolean)
     .map(line => {
-      const match = line.match(/^failed to sync datatable:\s*[^,]*,\s*([\s\S]*)$/i)
-      return match ? match[1].trim() : ''
+      const syncFailed = line.match(/^failed to sync datatable:\s*[^,]*,\s*([\s\S]*)$/i)
+      if (syncFailed) return syncFailed[1].trim()
+      const appendFailed = line.match(/^append uploaded excel failed:\s*([\s\S]*)$/i)
+      if (appendFailed) return appendFailed[1].trim()
+      return ''
     })
     .filter(Boolean)
   return details.length ? details.join('\n') : t('data_source.append_failed')

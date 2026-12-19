@@ -373,16 +373,18 @@ public class DatasourceSyncManage {
                         result.setErrors(errors);
                         sheetResults.add(result);
                         mergeAppendFailure(coreDatasource.getId(), result.getSheetName(), result);
-                        CoreDatasourceTaskLog log = datasourceTaskServer.initTaskLog(coreDatasource.getId(), null,
-                            result.getSheetName(), triggerType);
-                        log.setTaskStatus(TaskStatus.Error.toString());
-                        log.setInfo("append uploaded excel failed: " + errors.size() + " rows invalid");
-                        log.setFileFingerprint(fileFingerprint);
-                        log.setInsertedRows(0);
-                        log.setUpdatedRows(0);
-                        log.setSkippedRows(skipped);
-                        log.setEndTime(System.currentTimeMillis());
-                        datasourceTaskServer.saveLog(log);
+                        if (!dryRun) {
+                            CoreDatasourceTaskLog log = datasourceTaskServer.initTaskLog(coreDatasource.getId(), null,
+                                result.getSheetName(), triggerType);
+                            log.setTaskStatus(TaskStatus.Error.toString());
+                            log.setInfo("append uploaded excel failed: " + errors.size() + " rows invalid");
+                            log.setFileFingerprint(fileFingerprint);
+                            log.setInsertedRows(0);
+                            log.setUpdatedRows(0);
+                            log.setSkippedRows(skipped);
+                            log.setEndTime(System.currentTimeMillis());
+                            datasourceTaskServer.saveLog(log);
+                        }
                         continue;
                     }
                     if (!dryRun) {
@@ -423,16 +425,18 @@ public class DatasourceSyncManage {
                     error.setMessage(e.getMessage());
                     result.setErrors(List.of(error));
                     mergeAppendFailure(coreDatasource.getId(), result.getSheetName(), result);
-                    CoreDatasourceTaskLog log = datasourceTaskServer.initTaskLog(coreDatasource.getId(), null,
-                        result.getSheetName(), triggerType);
-                    log.setTaskStatus(TaskStatus.Error.toString());
-                    log.setInfo("append uploaded excel failed: " + e.getMessage());
-                    log.setFileFingerprint(fileFingerprint);
-                    log.setInsertedRows(0);
-                    log.setUpdatedRows(0);
-                    log.setSkippedRows(0);
-                    log.setEndTime(System.currentTimeMillis());
-                    datasourceTaskServer.saveLog(log);
+                    if (!dryRun) {
+                        CoreDatasourceTaskLog log = datasourceTaskServer.initTaskLog(coreDatasource.getId(), null,
+                            result.getSheetName(), triggerType);
+                        log.setTaskStatus(TaskStatus.Error.toString());
+                        log.setInfo("append uploaded excel failed: " + e.getMessage());
+                        log.setFileFingerprint(fileFingerprint);
+                        log.setInsertedRows(0);
+                        log.setUpdatedRows(0);
+                        log.setSkippedRows(0);
+                        log.setEndTime(System.currentTimeMillis());
+                        datasourceTaskServer.saveLog(log);
+                    }
                 }
                 sheetResults.add(result);
             }
@@ -828,7 +832,7 @@ public class DatasourceSyncManage {
         remoteExcelRequest.setPasswd(config.getPasswd());
         remoteExcelRequest.setMaxFileSizeMb(config.getMaxFileSizeMb());
         remoteExcelRequest.setTransferTimeoutSeconds(config.getTransferTimeoutSeconds());
-        ExcelFileData fileData = new ExcelUtils().parseRemoteExcel(remoteExcelRequest);
+        ExcelFileData fileData = new ExcelUtils().parseRemoteExcel(remoteExcelRequest, false);
         ExcelAppendRuleSaveRequest rule = JsonUtil.parseObject(config.getExcelAppendRule(), ExcelAppendRuleSaveRequest.class);
         if (rule == null) {
             throw new IllegalStateException("append rule is empty");

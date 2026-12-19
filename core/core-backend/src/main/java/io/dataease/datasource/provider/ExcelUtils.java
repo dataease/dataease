@@ -641,6 +641,15 @@ public class ExcelUtils {
     }
 
     public ExcelFileData parseRemoteExcel(RemoteExcelRequest remoteExcelRequest) throws DEException, FileNotFoundException {
+        return parseRemoteExcel(remoteExcelRequest, true);
+    }
+
+    /**
+     * 解析远程 Excel/CSV。
+     *
+     * @param isPreview true 时仅读取前 100 行用于界面预览；正式追加/导入等写入场景必须传 false 读取全量数据。
+     */
+    public ExcelFileData parseRemoteExcel(RemoteExcelRequest remoteExcelRequest, boolean isPreview) throws DEException, FileNotFoundException {
         Map<String, String> fileNames;
         try {
             fileNames = downLoadRemoteExcel(remoteExcelRequest);
@@ -657,7 +666,7 @@ public class ExcelUtils {
             }
             List<ExcelSheetData> returnSheetDataList = new ArrayList<>();
             try {
-                returnSheetDataList = parseExcel(fileNames.get("tranName"), fileInputStream, true, fileNames.get("fileName")).stream().filter(excelSheetData -> !CollectionUtils.isEmpty(excelSheetData.getFields())).collect(Collectors.toList());
+                returnSheetDataList = parseExcel(fileNames.get("tranName"), fileInputStream, isPreview, fileNames.get("fileName")).stream().filter(excelSheetData -> !CollectionUtils.isEmpty(excelSheetData.getFields())).collect(Collectors.toList());
             } catch (Exception e) {
                 throw io.dataease.exception.RemoteFileErrors.parse(e);
             }
