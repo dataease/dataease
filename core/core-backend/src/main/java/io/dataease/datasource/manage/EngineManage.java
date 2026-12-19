@@ -5,6 +5,7 @@ import io.dataease.datasource.dao.auto.entity.CoreDeEngine;
 import io.dataease.datasource.dao.auto.repository.CoreDatasourceRepository;
 import io.dataease.datasource.dao.auto.repository.CoreDeEngineRepository;
 import io.dataease.datasource.provider.CalciteProvider;
+import io.dataease.datasource.security.JdbcConfigurationSupport;
 import io.dataease.datasource.security.JdbcUrlSecurityPolicy;
 import io.dataease.datasource.type.H2;
 import io.dataease.datasource.type.StarRocks;
@@ -84,6 +85,7 @@ public class EngineManage {
         validateH2JdbcConfig(engine);
         String status = "";
         try {
+            JdbcConfigurationSupport.validateJdbcConfiguration(engine.getType(), engine.getConfiguration());
             if (StringUtils.equalsIgnoreCase(engine.getType(), "StarRocks")) {
                 StarRocks starRocks = JsonUtil.parseObject(engine.getConfiguration(), StarRocks.class);
                 if (starRocks != null) {
@@ -153,13 +155,16 @@ public class EngineManage {
         if (h2 == null) {
             DEException.throwException("H2 engine does not support custom jdbcUrl");
         }
-        String jdbc = StringUtils.trimToNull(h2.getJdbc());
+        String jdbc = StringUtils.trimToNull(h2.rawJdbc());
         String jdbcUrl = StringUtils.trimToNull(h2.getJdbcUrl());
         if (StringUtils.isNotBlank(jdbc) && StringUtils.isNotBlank(jdbcUrl) && !StringUtils.equals(jdbc, jdbcUrl)) {
             DEException.throwException("H2 engine does not support custom jdbcUrl");
         }
         String effectiveJdbc = StringUtils.defaultIfBlank(jdbc, jdbcUrl);
         if (StringUtils.isBlank(effectiveJdbc)) {
+            if (StringUtils.isNotBlank(h2.getExtraParams())) {
+                JdbcUrlSecurityPolicy.validate("h2", h2.getDriver(), "jdbc:h2:mem:validation", h2.getExtraParams());
+            }
             return;
         }
         // 保留既有危险连接参数校验，不绕过 JdbcUrlSecurityPolicy
@@ -172,7 +177,7 @@ public class EngineManage {
             CoreDeEngine stored = coreDeEngineRepository.findById(engine.getId()).orElse(null);
             if (stored != null && StringUtils.isNotBlank(stored.getConfiguration())) {
                 H2 storedH2 = JsonUtil.parseObject(stored.getConfiguration(), H2.class);
-                String storedEffective = storedH2 == null ? null : StringUtils.defaultIfBlank(storedH2.getJdbc(), storedH2.getJdbcUrl());
+                String storedEffective = storedH2 == null ? null : StringUtils.defaultIfBlank(storedH2.rawJdbc(), storedH2.getJdbcUrl());
                 if (StringUtils.equals(effectiveJdbc, storedEffective)) {
                     return;
                 }

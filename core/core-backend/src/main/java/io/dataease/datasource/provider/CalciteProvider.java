@@ -8,6 +8,7 @@ import io.dataease.dao.auto.entity.CoreDatasource;
 import io.dataease.dataset.utils.FieldUtils;
 import io.dataease.datasource.dao.auto.repository.CoreDatasourceRepository;
 import io.dataease.datasource.manage.EngineConfigManage;
+import io.dataease.datasource.security.JdbcConfigurationSupport;
 import io.dataease.datasource.security.JdbcUrlSecurityPolicy;
 import io.dataease.datasource.utils.JdbcParameterUtils;
 import io.dataease.datasource.type.*;
@@ -997,6 +998,7 @@ public class CalciteProvider extends Provider {
             default:
                 configuration = JsonUtil.parseObject(coreDatasource.getConfiguration(), Mysql.class);
         }
+        JdbcConfigurationSupport.validateBeanJdbc(coreDatasource.getType(), configuration);
         startSshSession(configuration, connectionObj, null);
         Properties props = new Properties();
         String driverClassName = StringUtils.equalsIgnoreCase(coreDatasource.getType(), "impala")
@@ -1429,161 +1431,57 @@ public class CalciteProvider extends Provider {
 
     @Override
     public void hidePW(DatasourceDTO datasourceDTO) {
-        DatasourceConfiguration configuration = null;
-        DatasourceConfiguration.DatasourceType datasourceType = DatasourceConfiguration.DatasourceType.valueOf(datasourceDTO.getType());
-        switch (datasourceType) {
-            case mysql:
-            case mongo:
-            case mariadb:
-            case TiDB:
-            case StarRocks:
-            case doris:
-                configuration = JsonUtil.parseObject(datasourceDTO.getConfiguration(), Mysql.class);
-                if (StringUtils.isNotEmpty(configuration.getUrlType()) && configuration.getUrlType().equalsIgnoreCase("jdbcUrl")) {
-                    if (configuration.getJdbcUrl().contains("password=")) {
-                        String[] params = configuration.getJdbcUrl().split("\\?")[1].split("&");
-                        String pd = "";
-                        for (int i = 0; i < params.length; i++) {
-                            if (params[i].contains("password=")) {
-                                pd = params[i];
-                            }
-                        }
-                        configuration.setJdbcUrl(configuration.getJdbcUrl().replace(pd, "password=******"));
-                        datasourceDTO.setConfiguration(JsonUtil.toJSONString(configuration).toString());
-                    }
-                }
-                break;
-            case gaussdb:
-                configuration = JsonUtil.parseObject(datasourceDTO.getConfiguration(), GaussDB.class);
-                if (StringUtils.isNotEmpty(configuration.getUrlType()) && configuration.getUrlType().equalsIgnoreCase("jdbcUrl")) {
-                    if (configuration.getJdbcUrl().contains("password=")) {
-                        String[] params = configuration.getJdbcUrl().split("\\?")[1].split("&");
-                        String pd = "";
-                        for (int i = 0; i < params.length; i++) {
-                            if (params[i].contains("password=")) {
-                                pd = params[i];
-                            }
-                        }
-                        configuration.setJdbcUrl(configuration.getJdbcUrl().replace(pd, "password=******"));
-                        datasourceDTO.setConfiguration(JsonUtil.toJSONString(configuration).toString());
-                    }
-                }
-                break;
-            case pg:
-                configuration = JsonUtil.parseObject(datasourceDTO.getConfiguration(), Pg.class);
-                if (StringUtils.isNotEmpty(configuration.getUrlType()) && configuration.getUrlType().equalsIgnoreCase("jdbcUrl")) {
-                    if (configuration.getJdbcUrl().contains("password=")) {
-                        String[] params = configuration.getJdbcUrl().split("\\?")[1].split("&");
-                        String pd = "";
-                        for (int i = 0; i < params.length; i++) {
-                            if (params[i].contains("password=")) {
-                                pd = params[i];
-                            }
-                        }
-                        configuration.setJdbcUrl(configuration.getJdbcUrl().replace(pd, "password=******"));
-                        datasourceDTO.setConfiguration(JsonUtil.toJSONString(configuration).toString());
-                    }
-                }
-                break;
-            case kingbase:
-                configuration = JsonUtil.parseObject(datasourceDTO.getConfiguration(), Kingbase.class);
-                if (StringUtils.isNotEmpty(configuration.getUrlType()) && configuration.getUrlType().equalsIgnoreCase("jdbcUrl")) {
-                    if (configuration.getJdbcUrl().contains("password=")) {
-                        String[] params = configuration.getJdbcUrl().split("\\?")[1].split("&");
-                        String pd = "";
-                        for (int i = 0; i < params.length; i++) {
-                            if (params[i].contains("password=")) {
-                                pd = params[i];
-                            }
-                        }
-                        configuration.setJdbcUrl(configuration.getJdbcUrl().replace(pd, "password=******"));
-                        datasourceDTO.setConfiguration(JsonUtil.toJSONString(configuration).toString());
-                    }
-                }
-                break;
-            case redshift:
-                configuration = JsonUtil.parseObject(datasourceDTO.getConfiguration(), Redshift.class);
-                if (StringUtils.isNotEmpty(configuration.getUrlType()) && configuration.getUrlType().equalsIgnoreCase("jdbcUrl")) {
-                    if (configuration.getJdbcUrl().contains("password=")) {
-                        String[] params = configuration.getJdbcUrl().split("\\?")[1].split("&");
-                        String pd = "";
-                        for (int i = 0; i < params.length; i++) {
-                            if (params[i].contains("password=")) {
-                                pd = params[i];
-                            }
-                        }
-                        configuration.setJdbcUrl(configuration.getJdbcUrl().replace(pd, "password=******"));
-                        datasourceDTO.setConfiguration(JsonUtil.toJSONString(configuration).toString());
-                    }
-                }
-                break;
-            case ck:
-                configuration = JsonUtil.parseObject(datasourceDTO.getConfiguration(), CK.class);
-                if (StringUtils.isNotEmpty(configuration.getUrlType()) && configuration.getUrlType().equalsIgnoreCase("jdbcUrl")) {
-                    if (configuration.getJdbcUrl().contains("password=")) {
-                        String[] params = configuration.getJdbcUrl().split("\\?")[1].split("&");
-                        String pd = "";
-                        for (int i = 0; i < params.length; i++) {
-                            if (params[i].contains("password=")) {
-                                pd = params[i];
-                            }
-                        }
-                        configuration.setJdbcUrl(configuration.getJdbcUrl().replace(pd, "password=******"));
-                        datasourceDTO.setConfiguration(JsonUtil.toJSONString(configuration).toString());
-                    }
-                }
-                break;
-            case impala:
-                configuration = JsonUtil.parseObject(datasourceDTO.getConfiguration(), Impala.class);
-                if (StringUtils.isNotEmpty(configuration.getUrlType()) && configuration.getUrlType().equalsIgnoreCase("jdbcUrl")) {
-                    if (configuration.getJdbcUrl().contains("password=")) {
-                        String[] params = configuration.getJdbcUrl().split(";");
-                        String pd = "";
-                        for (int i = 0; i < params.length; i++) {
-                            if (params[i].contains("password=")) {
-                                pd = params[i];
-                            }
-                        }
-                        configuration.setJdbcUrl(configuration.getJdbcUrl().replace(pd, "password=******"));
-                        datasourceDTO.setConfiguration(JsonUtil.toJSONString(configuration).toString());
-                    }
-                }
-                break;
-            case oracle:
-                configuration = JsonUtil.parseObject(datasourceDTO.getConfiguration(), Oracle.class);
-                if (StringUtils.isNotEmpty(configuration.getUrlType()) && configuration.getUrlType().equalsIgnoreCase("jdbcUrl")) {
-                    if (configuration.getJdbcUrl().contains("password=")) {
-                        String[] params = configuration.getJdbcUrl().split("&");
-                        String pd = "";
-                        for (int i = 0; i < params.length; i++) {
-                            if (params[i].contains("password=")) {
-                                pd = params[i];
-                            }
-                        }
-                        configuration.setJdbcUrl(configuration.getJdbcUrl().replace(pd, "password=******"));
-                        datasourceDTO.setConfiguration(JsonUtil.toJSONString(configuration).toString());
-                    }
-                }
-                break;
-            case db2:
-                configuration = JsonUtil.parseObject(datasourceDTO.getConfiguration(), Db2.class);
-                if (StringUtils.isNotEmpty(configuration.getUrlType()) && configuration.getUrlType().equalsIgnoreCase("jdbcUrl")) {
-                    if (configuration.getJdbcUrl().contains("password=")) {
-                        String[] params = configuration.getJdbcUrl().split(";");
-                        String pd = "";
-                        for (int i = 0; i < params.length; i++) {
-                            if (params[i].contains("password=")) {
-                                pd = params[i];
-                            }
-                        }
-                        configuration.setJdbcUrl(configuration.getJdbcUrl().replace(pd, "password=******"));
-                        datasourceDTO.setConfiguration(JsonUtil.toJSONString(configuration).toString());
-                    }
-                }
-                break;
-            default:
-                break;
+        if (datasourceDTO == null || StringUtils.isBlank(datasourceDTO.getConfiguration())) {
+            return;
         }
+        String type = datasourceDTO.getType();
+        if (JdbcConfigurationSupport.beanClass(type) == null) {
+            if ("folder".equalsIgnoreCase(type) || "Excel".equalsIgnoreCase(type)) {
+                return;
+            }
+            com.fasterxml.jackson.databind.JsonNode node = JsonUtil.parseObject(
+                    datasourceDTO.getConfiguration(), com.fasterxml.jackson.databind.JsonNode.class);
+            if (node == null) {
+                DEException.throwException("Failed to parse datasource configuration");
+            }
+            datasourceDTO.setConfiguration(ConfigurationCredentials.mask(node).toString());
+            return;
+        }
+        DatasourceConfiguration configuration = JdbcConfigurationSupport.parseTypedConfiguration(type, datasourceDTO.getConfiguration());
+        if (configuration == null) {
+            DEException.throwException("Failed to parse datasource configuration");
+        }
+        if (StringUtils.isBlank(configuration.getUrlType())) {
+            configuration.setUrlType("h2".equalsIgnoreCase(type) ? "jdbcUrl" : "hostName");
+        }
+        if (StringUtils.isBlank(configuration.getSshType())) {
+            configuration.setSshType("password");
+        }
+        if (StringUtils.isNotEmpty(configuration.getPassword())) {
+            configuration.setPassword(ConfigurationCredentials.MASK);
+        }
+        if (StringUtils.isNotEmpty(configuration.getSshPassword())) {
+            configuration.setSshPassword(ConfigurationCredentials.MASK);
+        }
+        if (StringUtils.isNotEmpty(configuration.getSshKey())) {
+            configuration.setSshKey(ConfigurationCredentials.MASK);
+        }
+        if (StringUtils.isNotEmpty(configuration.getSshKeyPassword())) {
+            configuration.setSshKeyPassword(ConfigurationCredentials.MASK);
+        }
+        if (configuration instanceof CK ck && StringUtils.isNotEmpty(ck.getSslKey())) {
+            ck.setSslKey(ConfigurationCredentials.MASK);
+        }
+        if (StringUtils.isNotEmpty(configuration.getJdbcUrl())) {
+            configuration.setJdbcUrl(JdbcConfigurationSupport.maskJdbcCredentials(configuration.getJdbcUrl()));
+        }
+        if (StringUtils.isNotEmpty(configuration.rawJdbc())) {
+            configuration.setJdbc(JdbcConfigurationSupport.maskJdbcCredentials(configuration.rawJdbc()));
+        }
+        if (StringUtils.isNotEmpty(configuration.getExtraParams())) {
+            configuration.setExtraParams(JdbcConfigurationSupport.maskJdbcCredentials(configuration.getExtraParams()));
+        }
+        datasourceDTO.setConfiguration(JdbcConfigurationSupport.serializeOrThrow(configuration));
     }
 
     private TableField getTableFieldDesc(DatasourceRequest datasourceRequest, ResultSet resultSet, int commentIndex) throws SQLException {
@@ -1731,6 +1629,7 @@ public class CalciteProvider extends Provider {
     }
 
     private JdbcSchema createSchema(DatasourceSchemaDTO ds, SchemaPlus rootSchema, BasicDataSource dataSource) throws Exception {
+        JdbcConfigurationSupport.validateJdbcConfiguration(ds.getType(), ds.getConfiguration());
         dataSource.setMaxWaitMillis(5 * 1000);
         dataSource.setTestWhileIdle(true);
         dataSource.setTestOnBorrow(true);

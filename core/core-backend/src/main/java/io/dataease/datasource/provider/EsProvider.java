@@ -7,11 +7,13 @@ import com.google.gson.JsonParser;
 import io.dataease.dataset.utils.FieldUtils;
 import io.dataease.datasource.dto.es.EsResponse;
 import io.dataease.datasource.dto.es.Request;
+import io.dataease.datasource.security.JdbcConfigurationSupport;
 import io.dataease.datasource.type.Es;
 import io.dataease.exception.DEException;
 import io.dataease.extensions.datasource.dto.*;
 import io.dataease.extensions.datasource.provider.Provider;
 import io.dataease.i18n.Translator;
+import io.dataease.utils.ConfigurationCredentials;
 import io.dataease.utils.HttpClientConfig;
 import io.dataease.utils.HttpClientUtil;
 import io.dataease.utils.JsonUtil;
@@ -230,6 +232,20 @@ public class EsProvider extends Provider {
 
     @Override
     public void hidePW(DatasourceDTO datasourceDTO) {
+        if (datasourceDTO == null || StringUtils.isBlank(datasourceDTO.getConfiguration())) {
+            return;
+        }
+        Es es = JsonUtil.parseObject(datasourceDTO.getConfiguration(), Es.class);
+        if (es == null) {
+            DEException.throwException("Failed to parse datasource configuration");
+        }
+        if (StringUtils.isNotEmpty(es.getPassword())) {
+            es.setPassword(ConfigurationCredentials.MASK);
+        }
+        if (StringUtils.isNotEmpty(es.getUrl())) {
+            es.setUrl(JdbcConfigurationSupport.maskJdbcCredentials(es.getUrl()));
+        }
+        datasourceDTO.setConfiguration(JdbcConfigurationSupport.serializeOrThrow(es));
     }
 
 

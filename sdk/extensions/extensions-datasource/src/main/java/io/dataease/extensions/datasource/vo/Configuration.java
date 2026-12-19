@@ -1,6 +1,10 @@
 package io.dataease.extensions.datasource.vo;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.ToString;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 
@@ -10,6 +14,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @Data
+@ToString(doNotUseGetters = true)
+@EqualsAndHashCode(doNotUseGetters = true)
 public class Configuration {
     private String type;
     private String name;
@@ -20,6 +26,7 @@ public class Configuration {
     private String keywordSuffix = "";
     private String aliasPrefix = "";
     private String aliasSuffix = "";
+    @JsonProperty("jdbc")
     protected String jdbc;
     private String host;
     private String jdbcUrl;
@@ -50,6 +57,20 @@ public class Configuration {
     private String sshKeyPassword;
     private String version;
     private String url;
+
+    /**
+     * Connection-time JDBC URL builder/validator; excluded from JSON serialization so reading
+     * historical configurations cannot trigger JDBC policy checks or side effects.
+     */
+    @JsonIgnore
+    public String getJdbc() {
+        return jdbc;
+    }
+
+    /** Return the raw stored jdbc field without building or validating a connection URL. */
+    public String rawJdbc() {
+        return jdbc;
+    }
 
 
     public String getLHost(){

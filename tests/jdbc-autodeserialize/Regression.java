@@ -58,9 +58,10 @@ public class Regression {
                 "a non-boolean value is rejected");
     }
 
-    /** The edit endpoints build their form output by serialising this bean. */
+    /** Decoupled serialization reads historical configurations cleanly while getJdbc() still fails closed. */
     private static void serialization() {
-        Object safe = JsonUtil.toJSONString(parse(SAFE_URL));
+        Mysql safeBean = parse(SAFE_URL);
+        Object safe = JsonUtil.toJSONString(safeBean);
         check(safe != null, "serialising a configuration that disables autoDeserialize succeeds");
         check(safe != null && safe.toString().contains("\"jdbc\""),
                 "the serialised form keeps the jdbc property so credential checks stay stable");
@@ -68,8 +69,21 @@ public class Regression {
                 "the serialised form preserves the submitted parameter");
         check(safe != null && safe.toString().contains("\"urlType\":\"jdbcUrl\""),
                 "the serialised form keeps urlType");
-        check(JsonUtil.toJSONString(parse(DANGEROUS_URL)) == null,
-                "serialising a configuration that enables autoDeserialize still fails closed");
+        equal(SAFE_URL + "&permitMysqlScheme=true", safeBean.getJdbc(),
+                "building jdbc url accepts explicitly disabled autoDeserialize");
+
+        Mysql dangerousBean = parse(DANGEROUS_URL);
+        Object dangerousSerialized = JsonUtil.toJSONString(dangerousBean);
+        check(dangerousSerialized != null,
+                "serialising a stored configuration with autoDeserialize=true succeeds without invoking getJdbc()");
+        check(dangerousSerialized != null && dangerousSerialized.toString().contains("autoDeserialize=true"),
+                "serialising keeps the stored jdbcUrl for edit remediation");
+        try {
+            dangerousBean.getJdbc();
+            throw new AssertionError("expected a rejection: getJdbc() with autoDeserialize=true must still fail closed");
+        } catch (DEException expected) {
+            checks++;
+        }
     }
 
     private static Mysql parse(String jdbcUrl) {

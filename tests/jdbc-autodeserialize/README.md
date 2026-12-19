@@ -18,11 +18,9 @@ python3 tests/jdbc-autodeserialize/run.py --classpath-file /private/tmp/jdbc-aut
 不改写 `target`。
 
 覆盖策略只放行显式关闭的 `autoDeserialize`（含参数名大小写、`extraParams` 写法与空串），
-拒绝开启、无值、非布尔值、重复键后置为真、编码后重复键；并验证带 `autoDeserialize=false` 的配置
-可以被序列化成编辑表示（保留 `jdbc`、`urlType` 属性），而开启该参数的配置仍序列化失败。
-
-序列化失败的那条断言会在标准输出打印 `JsonUtil` 记录的异常栈，这是被测行为本身，不影响
-末尾的 `PASS:` 汇总。
+拒绝开启、无值、非布尔值、重复键后置为真、编码后重复键；并验证配置序列化与 `getJdbc()` 解耦后，
+`autoDeserialize=false` 与历史遗留的 `autoDeserialize=true` 配置都可序列化用于读取展示，
+而 `Mysql#getJdbc()` 对开启该参数的配置依然严格拒绝（fail closed）。
 
 ## 边界
 

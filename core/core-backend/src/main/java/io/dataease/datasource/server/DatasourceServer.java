@@ -43,6 +43,7 @@ import io.dataease.datasource.manage.DatasourceMetadataAccess;
 import io.dataease.datasource.manage.DatasourceSyncManage;
 import io.dataease.datasource.manage.EngineConfigManage;
 import io.dataease.datasource.manage.EngineManage;
+import io.dataease.datasource.security.JdbcConfigurationSupport;
 import io.dataease.datasource.security.JdbcUrlSecurityPolicy;
 import io.dataease.datasource.manage.DatasourceScheduleManage;
 import io.dataease.datasource.manage.DatasourceInvokeManage;
@@ -57,6 +58,7 @@ import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
 import io.dataease.constant.AuthEnum;
 import io.dataease.constant.BusiResourceEnum;
 import io.dataease.system.manage.CorePermissionManage;
+import io.dataease.datasource.type.Es;
 import io.dataease.datasource.type.H2;
 import io.dataease.datasource.type.Mysql;
 import io.dataease.datasource.type.Oracle;
@@ -1710,21 +1712,36 @@ public class DatasourceServer implements DatasourceApi {
     @Resource
     private CorePermissionManage corePermissionManage;
 
-    /** Use the same representation for form output and credential-preservation checks. */
+    /** Strict form serialization shared across display and credential restoration; matches hidePW normalization. */
     private String configurationForEdit(String type, String configuration) {
-        Configuration editable = switch (type) {
-            case "mysql" -> JsonUtil.parseObject(configuration, Mysql.class);
-            case "h2" -> JsonUtil.parseObject(configuration, H2.class);
-            case "oracle" -> JsonUtil.parseObject(configuration, Oracle.class);
-            case "sqlServer" -> JsonUtil.parseObject(configuration, Sqlserver.class);
-            default -> null;
-        };
-        if (editable == null) return configuration;
-        if (StringUtils.isBlank(editable.getUrlType())) {
-            editable.setUrlType("h2".equals(type) ? "jdbcUrl" : "hostName");
+        if (JdbcConfigurationSupport.beanClass(type) != null) {
+            DatasourceConfiguration editable = JdbcConfigurationSupport.parseTypedConfiguration(type, configuration);
+            if (editable == null) {
+                throw DEException.getException("Failed to parse datasource configuration");
+            }
+            if (StringUtils.isBlank(editable.getUrlType())) {
+                editable.setUrlType("h2".equalsIgnoreCase(type) ? "jdbcUrl" : "hostName");
+            }
+            if (StringUtils.isBlank(editable.getSshType())) {
+                editable.setSshType("password");
+            }
+            return JdbcConfigurationSupport.serializeOrThrow(editable);
         }
-        if (StringUtils.isBlank(editable.getSshType())) editable.setSshType("password");
-        return JsonUtil.toJSONString(editable).toString();
+        if ("es".equalsIgnoreCase(type)) {
+            if (StringUtils.isBlank(configuration)) {
+                return configuration;
+            }
+            Es es = JsonUtil.parseObject(configuration, Es.class);
+            if (es == null) {
+                throw DEException.getException("Failed to parse datasource configuration");
+            }
+            return JdbcConfigurationSupport.serializeOrThrow(es);
+        }
+        return configuration;
+    }
+
+    private String configurationForDisplay(String type, String configuration) {
+        return configurationForEdit(type, configuration);
     }
 
     private Long credentialSourceId(BusiDsRequest request) {
@@ -1833,6 +1850,9 @@ public class DatasourceServer implements DatasourceApi {
             DEException.throwException("Datasource type not supported.");
         }
         validateConfigurationIdentifiers(datasource);
+        if (!isNonJdbcDatasource(datasource.getType())) {
+            JdbcConfigurationSupport.validateJdbcConfiguration(datasource.getType(), datasource.getConfiguration());
+        }
     }
 
     private void validateConfigurationIdentifiers(DatasourceDTO datasource) {
@@ -2263,7 +2283,7 @@ public class DatasourceServer implements DatasourceApi {
                 Provider provider = ProviderFactory.getProvider(datasourceDTO.getType());
                 provider.hidePW(datasourceDTO);
             } else {
-                datasourceDTO.setConfiguration(configurationForEdit(datasourceDTO.getType(), datasourceDTO.getConfiguration()));
+                datasourceDTO.setConfiguration(configurationForDisplay(datasourceDTO.getType(), datasourceDTO.getConfiguration()));
             }
         }
         if (datasourceDTO.getType().contains(DatasourceConfiguration.DatasourceType.Excel.toString())) {
@@ -2293,6 +2313,10 @@ public class DatasourceServer implements DatasourceApi {
         DatasourceDTO datasourceDTO = new DatasourceDTO();
         BeanUtils.copyBean(datasourceDTO, coreDatasource);
         try {
+            validateConfigurationIdentifiers(datasourceDTO);
+            if (!isNonJdbcDatasource(datasourceDTO.getType())) {
+                JdbcConfigurationSupport.validateJdbcConfiguration(datasourceDTO.getType(), datasourceDTO.getConfiguration());
+            }
             checkDatasourceStatus(datasourceDTO);
             if (!Arrays.asList("API", "Excel", "folder").contains(coreDatasource.getType()) && !coreDatasource.getType().contains(DatasourceConfiguration.DatasourceType.API.name()) && !coreDatasource.getType().contains(DatasourceConfiguration.DatasourceType.ExcelRemote.name())) {
                 if (ProviderFactory.getProvider(coreDatasource.getType()) instanceof CalciteProvider) {
