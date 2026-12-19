@@ -31,6 +31,7 @@ import {
   update,
   previewAppend,
   validateAppend,
+  validateSourceFile,
   getAppendRule
 } from '@/api/datasource'
 import FieldMappingTable from './FieldMappingTable.vue'
@@ -549,6 +550,64 @@ const validateExcel = () => {
   return true
 }
 
+const buildSourceValidatePayload = () => {
+  const fileData = state.excelData?.[0]
+  const sheets = (fileData?.sheets || [])
+    .filter(sheet => sheet.sheet)
+    .map(sheet => ({
+      sheetName: sheet.excelLabel,
+      fields: (sheet.fields || [])
+        .filter(field => field.checked)
+        .map(field => ({
+          name: field.name || field.originName,
+          fieldType: field.fieldType,
+          length: field.length
+        }))
+    }))
+  return { fileKey: fileData?.path, sheets }
+}
+
+const showSourceValidateErrors = data => {
+  const messages = (data?.sheets || []).flatMap(sheet =>
+    (sheet.errors || []).map(error => error.message).filter(Boolean)
+  )
+  ElMessage({
+    message: messages[0] || t('data_source.append_validation_failed'),
+    type: 'error'
+  })
+}
+
+const runSourceValidate = () => {
+  const ok = validateExcel()
+  if (!ok) {
+    appendValidateSuccess.value = false
+    return Promise.resolve(false)
+  }
+  return validateSourceFile(buildSourceValidatePayload())
+    .then(res => {
+      if (res?.code !== 0) {
+        appendValidateSuccess.value = false
+        return false
+      }
+      const data = res.data
+      const failed = (data?.sheets || []).some(
+        sheet => sheet.status === 'FAILED' || (sheet.errorRows || 0) > 0
+      )
+      if (failed) {
+        appendValidateSuccess.value = false
+        showSourceValidateErrors(data)
+        return false
+      }
+      appendValidateSuccess.value = true
+      ElMessage.success(t('data_source.verification_successful'))
+      return true
+    })
+    .catch(() => {
+      appendValidateSuccess.value = false
+      return false
+    })
+}
+
 const validateRemoteExcel = () => {
   if (isReplaceMode.value) {
     const runReplaceValidate = () => {
@@ -566,17 +625,15 @@ const validateRemoteExcel = () => {
   if (!isEdit.value) {
     const hasData = state.excelData?.[0]?.sheets?.length
     if (!hasData) {
-      return loadData().then(() => {
-        const ok = validateExcel()
-        appendValidateSuccess.value = ok
-        if (ok) ElMessage.success(t('data_source.verification_successful'))
-        return ok
+      return loadData().then(loaded => {
+        if (!loaded) {
+          appendValidateSuccess.value = false
+          return false
+        }
+        return runSourceValidate()
       })
     }
-    const ok = validateExcel()
-    appendValidateSuccess.value = ok
-    if (ok) ElMessage.success(t('data_source.verification_successful'))
-    return Promise.resolve(ok)
+    return runSourceValidate()
   }
   if (!appendRule.loaded || !appendRule.fileKey) {
     return loadData().then(loaded => {

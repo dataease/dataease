@@ -203,6 +203,10 @@ export const validateAppend = async (data = {}) => {
   return request.post({ url: '/datasource/append/validate', data })
 }
 
+export const validateSourceFile = async (data = {}) => {
+  return request.post({ url: '/datasource/append/validate/source', data })
+}
+
 export const saveAppendRule = async (data = {}) => {
   return request.post({ url: '/datasource/append/rule/save', data })
 }

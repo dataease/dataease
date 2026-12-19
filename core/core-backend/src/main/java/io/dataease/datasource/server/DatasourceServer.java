@@ -1465,6 +1465,25 @@ public class DatasourceServer implements DatasourceApi {
         }
     }
 
+    public ExcelAppendBatchResult validateSourceFile(ExcelSourceValidateRequest request) throws DEException {
+        if (request == null || StringUtils.isBlank(request.getFileKey())) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
+        String fileKey = request.getFileKey();
+        String fileName = StringUtils.substringAfterLast(fileKey.replace('\\', '/'), '/');
+        ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName);
+        ExcelAppendBatchResult batch = datasourceSyncManage.validateSourceFile(fileData, request.getSheets());
+        if (batch != null && batch.getSheets() != null) {
+            for (ExcelSheetAppendResult sheet : batch.getSheets()) {
+                if (sheet.getErrors() != null && sheet.getErrors().size() > APPEND_VALIDATE_MAX_ERRORS_PER_SHEET) {
+                    sheet.setErrors(new ArrayList<>(
+                            sheet.getErrors().subList(0, APPEND_VALIDATE_MAX_ERRORS_PER_SHEET)));
+                }
+            }
+        }
+        return batch;
+    }
+
     public void exportAppendErrors(Long batchId, HttpServletResponse response) throws Exception {
         ExcelAppendBatchResult batch = datasourceSyncManage.getAppendBatch(batchId);
         if (batch == null) {
