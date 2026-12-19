@@ -228,6 +228,23 @@ watch(
   () => form.value.configuration?.url,
   () => {
     invalidateValidationState()
+    // URL 变化后作废已加载的远程文件与追加预览，强制下次校验重新拉取，避免沿用旧 fileKey 校验
+    appendRule.loaded = false
+    appendRule.fileKey = ''
+    appendRule.fileFingerprint = ''
+    appendRule.sheets = []
+    appendRule.mappings = {}
+    appendRule.dedupChecked = false
+    appendRule.dedupKeys = []
+    appendRule.incrementalConfirmed = true
+    appendRule.notify = true
+    appendRule.missingFields = 0
+    state.excelData = []
+    remoteSourceSheets.value = []
+    tabList.value = []
+    activeTab.value = ''
+    remoteMappingTab.value = 'preview'
+    currentMode.value = 'preview'
   }
 )
 watch(
