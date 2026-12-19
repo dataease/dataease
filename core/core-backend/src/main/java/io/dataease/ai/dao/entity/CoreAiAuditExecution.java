@@ -47,6 +47,9 @@ public class CoreAiAuditExecution {
     @Column(name = "resource_reference", length = 1000)
     @Comment("Server-authorized resource reference and version")
     private String resourceReference;
+    @Column(name = "dataset_ref", length = 64)
+    @Comment("Dataset editor ID or identity-scoped draft reference, independent of the datasource")
+    private String datasetRef;
     @Column(name = "deployment_mode", length = 32)
     @Comment("Execution deployment mode")
     private String deploymentMode;

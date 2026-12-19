@@ -1,6 +1,8 @@
 package io.dataease.ai.engine.conversation;
 
 import io.dataease.ai.audit.AiDiagnosticRequest;
+import io.dataease.ai.audit.AiAuditDrafts;
+import io.dataease.ai.audit.AiAuditResources;
 import io.dataease.ai.engine.runtime.AiAdmission;
 import io.dataease.ai.engine.runtime.AiRuntimeManage;
 import io.dataease.ai.engine.runtime.AiToolConversationFeature;
@@ -137,6 +139,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         final Map<String, Task> tasks = new LinkedHashMap<>();
         final Set<OperationKey> operations = new HashSet<>();
         Open opening;
+        String datasetRef;
         final boolean single;
         final AiAccess.AcceptedUsage usage;
         volatile boolean singleFinished;
@@ -310,6 +313,8 @@ public class AiConversationManage implements AiToolConversationFeature {
     private final Map<String, AiConversationScene> scenes;
     private final ObjectProvider<AiRuntimeManage> runtime;
     private final AiAccess access;
+    @Autowired
+    private AiAuditResources auditResources;
     private final ScheduledExecutorService expiry = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread thread = new Thread(r, "de-ai-sessions"); thread.setDaemon(true); return thread;
     });
@@ -346,6 +351,13 @@ public class AiConversationManage implements AiToolConversationFeature {
                 || request.resourceId() != null && !request.resourceId().matches("[0-9]{1,20}|")) throw AiErrors.error("invalid");
         key(request.openKey());
         String opening = fingerprint("open", single, request.scene(), request.resourceId(), request.editorId(), request.sql());
+        if (request.datasetId() != null || request.datasetDraftId() != null) {
+            boolean sql = "dataset-sql".equals(request.scene());
+            if (request.datasetId() != null && (!sql || request.datasetId() <= 0 || request.datasetDraftId() != null)
+                    || !sql && !"dataset-calc-field".equals(request.scene()))
+                throw AiErrors.error("invalid");
+            opening = fingerprint("dataset", opening, request.datasetId(), request.datasetDraftId());
+        }
         if (Boolean.TRUE.equals(request.isCross())) opening = fingerprint("cross", opening);
         if (request.systemVariableNames() != null)
             opening = fingerprint("variables", opening, io.dataease.utils.JsonUtil.toJSONString(request.systemVariableNames()));
@@ -417,7 +429,16 @@ public class AiConversationManage implements AiToolConversationFeature {
                 scene.editorConversation() && !single ? 0 : source == null ? System.currentTimeMillis() + SESSION_MILLIS : source.view.expiresAt(),
                 context.revision(), draftVersion, "dataset-sql".equals(scene.code()) ? context.isCross() : null);
         State created = new State(view, owner, context, suggestionOrigin, single, usage);
-        if (scene.editorConversation() && !single) created.editor = source == null ? new EditorActivity() : source.editor;
+        if (scene.editorConversation() && !single) {
+            created.editor = source == null ? new EditorActivity() : source.editor;
+            // The formula scene has already authorized its canvas, including for older clients.
+            if (request.calcField() != null && request.calcField().dataset().getId() != null)
+                created.datasetRef = request.calcField().dataset().getId().toString();
+            else if (request.datasetDraftId() != null)
+                created.datasetRef = AiAuditDrafts.key(owner, request.datasetDraftId());
+            else if (request.datasetId() != null)
+                created.datasetRef = auditResources.sqlDataset(owner, request.datasetId());
+        }
         // Resolution reads physical metadata. Only the final idempotency, history and capacity checks share the registry lock.
         OperationBinding duplicate;
         synchronized (sessions) {
@@ -647,7 +668,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             var scope = new AiDataScope(id, state.view.contextVersion(), AiPromptFingerprint.of(prompt), false, null);
             var engine = runtime.getObject();
             state.keepUntil = Long.MAX_VALUE;
-            return engine.conversation(code(), scope, execution -> {
+            return engine.conversation(code(), scope, state.datasetRef, execution -> {
                 var response = engine.current(execution).call(prompt);
                 // 身份和资源权限可能在模型执行时变化；交付和写入历史前再次复核。
                 authorized(state, () -> { check(state); return null; });
@@ -841,7 +862,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (retryKey != null) task.retries.put(retryKey, run);
             var capture = stream.recovery().audit();
             if (capture != null) {
-                if (state.editor != null) capture.bindConversation(state.view.sessionId());
+                if (state.editor != null) capture.bindConversation(state.view.sessionId(), state.datasetRef);
                 capture.acceptForeground(run.ticket);
             }
             var acceptedInput = input;

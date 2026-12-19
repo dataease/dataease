@@ -16,6 +16,7 @@ import {
 import type { DatasetOrFolder } from '@/api/dataset'
 import nothingTree from '@/assets/img/nothing-tree.png'
 import { getHighlightSegments } from '@/utils/utils'
+import { useAssistantDataset } from './assistantDataset'
 export interface Tree {
   isCross: boolean
   name: string
@@ -32,6 +33,7 @@ export interface Tree {
   children?: Tree[]
 }
 const { t } = useI18n()
+const assistantDataset = useAssistantDataset()
 const { wsCache } = useCache()
 const state = reactive({
   tData: [],
@@ -280,6 +282,8 @@ const saveDataset = () => {
           break
       }
       if (nodeType.value === 'dataset') {
+        if (!cmd.value && assistantDataset?.draftId)
+          params.aiDatasetDraftId = assistantDataset.draftId
         params.union = union
         params.allFields = allfields
         params.isCross = isCross

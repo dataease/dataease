@@ -475,6 +475,55 @@ test('AI 目录兼容旧入口并支持调用记录筛选', async ({ page }) => 
   expect(errors).toEqual([])
 })
 
+test('调用记录列表优先展示数据集，详情同时展示数据源并区分资源状态', async ({ page }) => {
+  const dataset = {
+    id: auditSummary.resourceId,
+    status: 'AVAILABLE',
+    path: '销售部 / ' + '多级目录 / '.repeat(20) + auditSummary.resourceName
+  }
+  const datasource = { id: '902', status: 'AVAILABLE', path: '生产 / 订单库' }
+  state.auditSummary = { ...auditSummary, dataset, datasource }
+  state.auditRows = [
+    state.auditSummary,
+    { ...auditSummary, executionId: 'source', datasource },
+    {
+      ...auditSummary,
+      executionId: 'new',
+      dataset: { id: null, path: null, status: 'UNSAVED' },
+      datasource
+    },
+    {
+      ...auditSummary,
+      executionId: 'deleted',
+      dataset: { id: '9007199254740993', path: null, status: 'DELETED' }
+    },
+    {
+      ...auditSummary,
+      executionId: 'forbidden',
+      datasource: { id: '903', path: null, status: 'FORBIDDEN' }
+    }
+  ]
+  await page.goto('/?view=ai-menu&access=records')
+  const rows = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+  const datasetLabel = '数据集：' + dataset.path
+  const datasourceLabel = '数据源：' + datasource.path
+  await expect(rows.locator('.ai-audit-resource')).toHaveText([
+    datasetLabel,
+    datasourceLabel,
+    '新建数据集（未保存）',
+    '数据集：9007199254740993（已删除）',
+    '数据源：903（无访问权限）'
+  ])
+  const resource = rows.first().locator('.ai-audit-resource')
+  await expect(resource).toHaveAttribute('title', datasetLabel)
+  await expect(rows.last()).not.toContainText(auditSummary.resourceName)
+  await rows.first().getByRole('button', { name: '查看详情' }).click()
+  const drawer = page.getByRole('dialog', { name: '调用详情' })
+  const resources = drawer.locator('.ai-audit-resource')
+  await expect(resources).toHaveText([datasetLabel, datasourceLabel])
+  await expect(resources.first()).toHaveAttribute('title', datasetLabel)
+})
+
 test('调用记录按模型名称和标识搜索，按模型 ID 筛选并展示每步模型', async ({ page }) => {
   state.auditSummary = { ...auditSummary, modelName: '通用模型' }
   state.auditEntries = [{ ...auditEntry, modelName: '通用模型' }]

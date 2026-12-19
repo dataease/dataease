@@ -49,6 +49,7 @@ import EmptyBackground from '@/components/empty-background/src/EmptyBackground.v
 import { Icon } from '@/components/icon-custom'
 import { useWindowSize } from '@vueuse/core'
 import DatasetEditorAssistant from '@/views/visualized/data/dataset/form/DatasetEditorAssistant.vue'
+import { provideAssistantDataset } from '@/views/visualized/data/dataset/form/assistantDataset'
 import type { AiCalcFieldDraft } from '@/api/aiConversation'
 import CalcFieldEdit from '@/views/visualized/data/dataset/form/CalcFieldEdit.vue'
 import { useRoute, useRouter } from 'vue-router_2'
@@ -408,6 +409,7 @@ let nodeInfo = {
   pid: '',
   name: ''
 }
+provideAssistantDataset(() => nodeInfo.id)
 
 const defaultProps = {
   children: 'children',

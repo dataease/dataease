@@ -13,6 +13,7 @@ import { filterFreeFolder, nameTrim } from '@/utils/utils'
 export interface DatasetOrFolder {
   name: string
   action?: string
+  aiDatasetDraftId?: string
   isCross?: boolean
   id?: number | string
   pid?: number | string
