@@ -285,8 +285,9 @@ public class ExcelUtils {
                 for (ExcelSheetData sheet : excelConfiguration.getSheets()) {
                     if (sheet.getDeTableName().equalsIgnoreCase(datasourceRequest.getTable())) {
                         String suffix = fileNames.get("fileName").substring(fileNames.get("fileName").lastIndexOf(".") + 1);
+                        List<String> expectedColumns = checkedFieldNames(sheet.getFields());
                         try (InputStream inputStream = new FileInputStream(path + fileNames.get("tranName"))) {
-                            consumeSheetBatches(sheet.getTableName(), suffix, inputStream, columnCount, batchSize, includeColumnIndexes, consumer);
+                            consumeSheetBatches(sheet.getTableName(), suffix, inputStream, columnCount, batchSize, includeColumnIndexes, expectedColumns, consumer);
                         }
                     }
                 }
@@ -300,26 +301,73 @@ public class ExcelUtils {
             for (int i = 0; i < rootNode.size(); i++) {
                 if (rootNode.get(i).get("deTableName").asText().equalsIgnoreCase(datasourceRequest.getTable())) {
                     String suffix = rootNode.get(i).get("path").asText().substring(rootNode.get(i).get("path").asText().lastIndexOf(".") + 1);
+                    List<TableField> tableFields = JsonUtil.parseList(rootNode.get(i).get("fields").toString(), TableFieldListTypeReference);
+                    List<String> expectedColumns = checkedFieldNames(tableFields);
                     try (InputStream inputStream = ExcelFileGuard.open(java.nio.file.Path.of(path), rootNode.get(i).get("path").asText())) {
-                        consumeSheetBatches(rootNode.get(i).get("tableName").asText(), suffix, inputStream, columnCount, batchSize, includeColumnIndexes, consumer);
+                        consumeSheetBatches(rootNode.get(i).get("tableName").asText(), suffix, inputStream, columnCount, batchSize, includeColumnIndexes, expectedColumns, consumer);
                     }
                 }
             }
         }
     }
 
-    private void consumeSheetBatches(String sheetName, String suffix, InputStream inputStream, int columnCount, int batchSize, List<Integer> includeColumnIndexes, ExcelBatchConsumer consumer) throws Exception {
+    private List<String> checkedFieldNames(List<TableField> tableFields) {
+        if (tableFields == null || tableFields.isEmpty()) {
+            return null;
+        }
+        List<String> names = tableFields.stream()
+                .filter(TableField::isChecked)
+                .map(TableField::getName)
+                .collect(Collectors.toList());
+        return names.isEmpty() ? null : names;
+    }
+
+    private static String normalizeHeaderValue(String value) {
+        return StringUtils.defaultString(value).replace(UFEFF, "");
+    }
+
+    private void consumeSheetBatches(String sheetName, String suffix, InputStream inputStream, int columnCount, int batchSize, List<Integer> includeColumnIndexes, List<String> expectedColumns, ExcelBatchConsumer consumer) throws Exception {
         if (StringUtils.equalsIgnoreCase(suffix, "csv")) {
             BufferedReader reader = csvReader(inputStream);
-            readCsvRecord(reader);//去掉表头
+            String headerLine = readCsvRecord(reader);
+            if (expectedColumns != null) {
+                validateCsvHeader(headerLine, expectedColumns);
+            }
             consumeCsvBatches(reader, columnCount, batchSize, consumer);
         } else {
-            consumeExcelBatches(sheetName, inputStream, columnCount, batchSize, includeColumnIndexes, consumer);
+            consumeExcelBatches(sheetName, inputStream, columnCount, batchSize, includeColumnIndexes, expectedColumns, consumer);
         }
     }
 
-    private void consumeExcelBatches(String sheetName, InputStream inputStream, int columnCount, int batchSize, List<Integer> includeColumnIndexes, ExcelBatchConsumer consumer) throws Exception {
-        BatchSheetHandler handler = new BatchSheetHandler(batchSize, columnCount, includeColumnIndexes, consumer);
+    private void validateCsvHeader(String headerLine, List<String> expectedColumns) throws IOException {
+        List<String> sourceColumns = parseCsvRecord(headerLine);
+        if (!sourceColumns.isEmpty() && sourceColumns.get(0).startsWith(UFEFF)) {
+            sourceColumns.set(0, sourceColumns.get(0).replace(UFEFF, ""));
+        }
+        Set<String> seenColumns = new HashSet<>();
+        for (String sourceColumn : sourceColumns) {
+            String normalized = normalizeHeaderValue(sourceColumn);
+            if (StringUtils.isNotBlank(normalized) && !seenColumns.add(normalized)) {
+                throw new IllegalArgumentException(Translator.get("i18n_excel_duplicate_source_column", normalized));
+            }
+        }
+        for (int i = 0; i < expectedColumns.size(); i++) {
+            String expected = normalizeHeaderValue(expectedColumns.get(i));
+            String actual = i < sourceColumns.size() ? normalizeHeaderValue(sourceColumns.get(i)) : "";
+            if (!expected.equals(actual)) {
+                String missing = StringUtils.isNotBlank(expected) ? expected : actual;
+                throw new IllegalArgumentException(Translator.get("i18n_excel_source_column_not_found", missing));
+            }
+        }
+        for (int i = expectedColumns.size(); i < sourceColumns.size(); i++) {
+            if (StringUtils.isNotBlank(sourceColumns.get(i))) {
+                throw new IllegalArgumentException(Translator.get("i18n_excel_source_column_not_found", sourceColumns.get(i)));
+            }
+        }
+    }
+
+    private void consumeExcelBatches(String sheetName, InputStream inputStream, int columnCount, int batchSize, List<Integer> includeColumnIndexes, List<String> expectedColumns, ExcelBatchConsumer consumer) throws Exception {
+        BatchSheetHandler handler = new BatchSheetHandler(batchSize, columnCount, includeColumnIndexes, expectedColumns, consumer);
         ExcelReadOptions readOptions = new ExcelReadOptions();
         if (includeColumnIndexes != null && !includeColumnIndexes.isEmpty()) {
             readOptions.setIncludeColumnIndexes(includeColumnIndexes);
@@ -369,6 +417,7 @@ public class ExcelUtils {
         private final int batchSize;
         private final int columnCount;
         private final List<Integer> includeColumnIndexes;
+        private final List<String> expectedColumns;
         private final ExcelBatchConsumer consumer;
         private final List<String> header = new ArrayList<>();
         private final List<Integer> headerKey = new ArrayList<>();
@@ -376,33 +425,81 @@ public class ExcelUtils {
         private final Set<Integer> emptyHeaderColumnsWithData = new LinkedHashSet<>();
         private final List<String[]> batch = new ArrayList<>();
 
-        BatchSheetHandler(int batchSize, int columnCount, List<Integer> includeColumnIndexes, ExcelBatchConsumer consumer) {
+        BatchSheetHandler(int batchSize, int columnCount, List<Integer> includeColumnIndexes,
+                          List<String> expectedColumns, ExcelBatchConsumer consumer) {
             this.batchSize = batchSize;
             this.columnCount = columnCount;
             this.includeColumnIndexes = includeColumnIndexes == null || includeColumnIndexes.isEmpty() ? null : includeColumnIndexes;
+            this.expectedColumns = expectedColumns == null || expectedColumns.isEmpty() ? null : expectedColumns;
             this.consumer = consumer;
         }
 
         @Override
         public void onHeader(Map<Integer, ExcelCell> headMap) {
+            List<Integer> keys = new ArrayList<>(headMap.keySet());
+            Collections.sort(keys);
+            List<String> sourceHeader = new ArrayList<>();
+            for (Integer key : keys) {
+                ExcelCell cellData = headMap.get(key);
+                String value = cellValue(cellData);
+                if (StringUtils.isEmpty(value)) {
+                    if (includeColumnIndexes == null) {
+                        emptyHeaderKeys.add(key);
+                    }
+                    continue;
+                }
+                sourceHeader.add(value);
+                if (includeColumnIndexes == null) {
+                    headerKey.add(key);
+                    header.add(value);
+                }
+            }
+            validateSourceHeader(sourceHeader);
             if (includeColumnIndexes != null) {
                 return;
             }
-            for (Integer key : headMap.keySet()) {
-                ExcelCell cellData = headMap.get(key);
-                String value = null;
-                if (cellData.getType() == ExcelCellType.STRING) {
-                    value = cellData.getStringValue();
+        }
+
+        private String cellValue(ExcelCell cellData) {
+            if (cellData == null) {
+                return null;
+            }
+            if (cellData.getType() == ExcelCellType.STRING) {
+                return cellData.getStringValue();
+            }
+            if (cellData.getType() == ExcelCellType.NUMBER) {
+                return cellData.getNumberValue() == null ? null : cellData.getNumberValue().toString();
+            }
+            return cellData.getStringValue();
+        }
+
+        private void validateSourceHeader(List<String> sourceHeader) {
+            if (expectedColumns == null) {
+                return;
+            }
+            Set<String> seenColumns = new HashSet<>();
+            for (String sourceColumn : sourceHeader) {
+                String normalized = normalizeHeaderValue(sourceColumn);
+                if (StringUtils.isNotBlank(normalized) && !seenColumns.add(normalized)) {
+                    throw new IllegalArgumentException(Translator.get("i18n_excel_duplicate_source_column", normalized));
                 }
-                if (cellData.getType() == ExcelCellType.NUMBER) {
-                    value = cellData.getNumberValue() == null ? null : cellData.getNumberValue().toString();
+            }
+            if (sourceHeader.size() != expectedColumns.size()) {
+                String missing;
+                if (sourceHeader.size() < expectedColumns.size()) {
+                    missing = expectedColumns.get(sourceHeader.size());
+                } else {
+                    missing = sourceHeader.get(expectedColumns.size());
                 }
-                if (StringUtils.isEmpty(value)) {
-                    emptyHeaderKeys.add(key);
-                    continue;
+                throw new IllegalArgumentException(Translator.get("i18n_excel_source_column_not_found", missing));
+            }
+            for (int i = 0; i < expectedColumns.size(); i++) {
+                String expected = normalizeHeaderValue(expectedColumns.get(i));
+                String actual = normalizeHeaderValue(sourceHeader.get(i));
+                if (!expected.equals(actual)) {
+                    String missing = StringUtils.isNotBlank(expected) ? expected : actual;
+                    throw new IllegalArgumentException(Translator.get("i18n_excel_source_column_not_found", missing));
                 }
-                headerKey.add(key);
-                header.add(value);
             }
         }
 

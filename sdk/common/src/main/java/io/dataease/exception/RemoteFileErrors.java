@@ -34,7 +34,14 @@ public final class RemoteFileErrors {
 
     public static DEException parse(Throwable failure) {
         for (Throwable cause : causes(failure)) {
-            if (cause instanceof DEException de && de.getCategory() != null) return de;
+            if (cause instanceof DEException de) {
+                if (de.getCategory() != null) return de;
+                // parseExcel 使用 DEException.throwException(message) 抛出的业务校验错误
+                // category 为空，但 msg 是可直接展示的解析失败原因，需透传而不是包装成内部错误。
+                DEException exception = new DEException(de.getCode(), de.getMsg());
+                exception.setCategory(ErrorCategory.VALIDATION);
+                return exception.causedBy(failure);
+            }
             // Excel 解析器对无有效工作表的文件抛出 IllegalStateException，归为文件格式错误并保留原始信息。
             if (cause instanceof IllegalStateException && cause.getMessage() != null
                     && cause.getMessage().contains("invalid workbook or no sheet found")) {

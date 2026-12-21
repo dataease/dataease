@@ -250,7 +250,11 @@ public class DatasourceSyncManage {
                             .toList();
                     Map<String, Integer> sourceIndex = new HashMap<>();
                     for (int i = 0; i < sourceSheet.getFields().size(); i++) {
-                        sourceIndex.put(sourceSheet.getFields().get(i).getName(), i);
+                        String sourceColumn = sourceSheet.getFields().get(i).getName();
+                        if (sourceIndex.containsKey(sourceColumn)) {
+                            throw new IllegalArgumentException(Translator.get("i18n_excel_duplicate_source_column", sourceColumn));
+                        }
+                        sourceIndex.put(sourceColumn, i);
                     }
                     Map<String, Integer> targetIndex = new HashMap<>();
                     for (int i = 0; i < targetFields.size(); i++) {
