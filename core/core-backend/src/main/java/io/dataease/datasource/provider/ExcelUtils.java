@@ -26,6 +26,10 @@ import io.dataease.api.ds.vo.ExcelConfiguration;
 import io.dataease.i18n.Translator;
 import io.dataease.utils.*;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.apache.poi.ss.util.CellRangeAddress;
 import org.springframework.util.CollectionUtils;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -274,6 +278,15 @@ public class ExcelUtils {
      * 按批读取目标 Sheet/CSV，不累计完整 Sheet 数据。
      * includeColumnIndexes 为需要读取的原始列索引（0 基，按全量字段顺序）；null/空表示读取全部列。
      */
+    private InputStream prepareExcelStream(InputStream inputStream, String suffix) throws IOException {
+        if (StringUtils.equalsIgnoreCase(suffix, "xlsx") || StringUtils.equalsIgnoreCase(suffix, "xls")) {
+            byte[] content = inputStream.readAllBytes();
+            validateFirstRowMergedCells(content, suffix);
+            return new ByteArrayInputStream(content);
+        }
+        return inputStream;
+    }
+
     public void consumeDataByBatch(DatasourceRequest datasourceRequest, int columnCount, int batchSize, List<Integer> includeColumnIndexes, ExcelBatchConsumer consumer) throws Exception {
         if (batchSize <= 0) {
             throw new IllegalArgumentException("batchSize must be positive");
@@ -286,7 +299,8 @@ public class ExcelUtils {
                     if (sheet.getDeTableName().equalsIgnoreCase(datasourceRequest.getTable())) {
                         String suffix = fileNames.get("fileName").substring(fileNames.get("fileName").lastIndexOf(".") + 1);
                         List<String> expectedColumns = checkedFieldNames(sheet.getFields());
-                        try (InputStream inputStream = new FileInputStream(path + fileNames.get("tranName"))) {
+                        try (InputStream fileIn = new FileInputStream(path + fileNames.get("tranName"));
+                             InputStream inputStream = prepareExcelStream(fileIn, suffix)) {
                             consumeSheetBatches(sheet.getTableName(), suffix, inputStream, columnCount, batchSize, includeColumnIndexes, expectedColumns, consumer);
                         }
                     }
@@ -303,7 +317,8 @@ public class ExcelUtils {
                     String suffix = rootNode.get(i).get("path").asText().substring(rootNode.get(i).get("path").asText().lastIndexOf(".") + 1);
                     List<TableField> tableFields = JsonUtil.parseList(rootNode.get(i).get("fields").toString(), TableFieldListTypeReference);
                     List<String> expectedColumns = checkedFieldNames(tableFields);
-                    try (InputStream inputStream = ExcelFileGuard.open(java.nio.file.Path.of(path), rootNode.get(i).get("path").asText())) {
+                    try (InputStream fileIn = ExcelFileGuard.open(java.nio.file.Path.of(path), rootNode.get(i).get("path").asText());
+                         InputStream inputStream = prepareExcelStream(fileIn, suffix)) {
                         consumeSheetBatches(rootNode.get(i).get("tableName").asText(), suffix, inputStream, columnCount, batchSize, includeColumnIndexes, expectedColumns, consumer);
                     }
                 }
@@ -1267,13 +1282,33 @@ public class ExcelUtils {
     }
 
 
+    private void validateFirstRowMergedCells(byte[] content, String suffix) throws IOException {
+        try (Workbook workbook = WorkbookFactory.create(new ByteArrayInputStream(content))) {
+            for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
+                Sheet sheet = workbook.getSheetAt(i);
+                int mergedRegions = sheet.getNumMergedRegions();
+                for (int j = 0; j < mergedRegions; j++) {
+                    CellRangeAddress range = sheet.getMergedRegion(j);
+                    if (range.getFirstRow() == 0) {
+                        throw DEException.of(ErrorCategory.VALIDATION,
+                                "i18n_excel_first_row_merged", sheet.getSheetName());
+                    }
+                }
+            }
+        }
+    }
+
     private List<ExcelSheetData> parseExcel(String filename, InputStream inputStream, boolean isPreview, String originFilename) throws IOException {
-        try (inputStream) {
+        String suffix = filename.substring(filename.lastIndexOf(".") + 1);
+        byte[] content = inputStream.readAllBytes();
+        if (StringUtils.equalsIgnoreCase(suffix, "xlsx") || StringUtils.equalsIgnoreCase(suffix, "xls")) {
+            validateFirstRowMergedCells(content, suffix);
+        }
+        try (InputStream excelStream = new ByteArrayInputStream(content)) {
             List<ExcelSheetData> excelSheetDataList = new ArrayList<>();
-            String suffix = filename.substring(filename.lastIndexOf(".") + 1);
             if (StringUtils.equalsIgnoreCase(suffix, "xlsx") || StringUtils.equalsIgnoreCase(suffix, "xls")) {
                 SheetDataCollector collector = new SheetDataCollector(isPreview);
-                try (ExcelReadSession session = ExcelIO.openRead(inputStream, new ExcelReadOptions())) {
+                try (ExcelReadSession session = ExcelIO.openRead(excelStream, new ExcelReadOptions())) {
                     List<ExcelSheetInfo> sheets = session.getSheets();
                     if (sheets.size() > 100) throw DEException.of(ErrorCategory.VALIDATION, "i18n_excel_sheet_limit");
                     for (ExcelSheetInfo sheet : sheets) {
@@ -1328,7 +1363,7 @@ public class ExcelUtils {
 
             if (StringUtils.equalsIgnoreCase(suffix, "csv")) {
                 List<TableField> fields = new ArrayList<>();
-                BufferedReader reader = csvReader(inputStream);
+                BufferedReader reader = csvReader(excelStream);
                 String s = readCsvRecord(reader);// first logical record
                 if (StringUtils.isEmpty(s)) {
                     DEException.throwException(Translator.get("i18n_excel_first_row_empty"));
@@ -1377,7 +1412,6 @@ public class ExcelUtils {
                 excelSheetData.setExcelLabel(originFilename.substring(0, originFilename.lastIndexOf('.')));
                 excelSheetDataList.add(excelSheetData);
             }
-            inputStream.close();
 
             for (ExcelSheetData excelSheetData : excelSheetDataList) {
                 List<String[]> data = excelSheetData.getData();
