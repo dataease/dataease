@@ -693,6 +693,26 @@ const defaultForm2 = {
 const origin = reactive<Form>(cloneDeep(defaultForm))
 const form = reactive<Form>(cloneDeep(defaultForm))
 const form2 = reactive<Param>(cloneDeep(defaultForm2))
+// 远程 Excel 编辑页初始化后的合成快照：加载预览会写回服务端返回的派生字段，不应当作用户修改。
+const origin2 = ref<Param | null>(null)
+const comparableForm2 = (value: Param) => {
+  const snapshot = cloneDeep(value)
+  const configuration = snapshot.configuration
+  if (configuration && typeof configuration === 'object') {
+    Reflect.deleteProperty(configuration, 'excelAppendRule')
+  }
+  return snapshot
+}
+const hasUnsavedDataSourceChanges = () => {
+  if (editDs.value && (currentDsType.value === 'Excel' || currentDsType.value === 'ExcelRemote')) {
+    if (!origin2.value) return false
+    return JSON.stringify(comparableForm2(form2)) !== JSON.stringify(comparableForm2(origin2.value))
+  }
+  return (
+    ((!editDs.value && activeStep.value !== 0) || isUpdate) &&
+    !(JSON.stringify(form) === JSON.stringify(origin))
+  )
+}
 
 watch(
   () => form2.configuration?.url,
@@ -771,6 +791,7 @@ const init = (nodeInfo: Form | Param, id?: string, res?: object, supportSetKey: 
   }
   form.pid = pid.value
   form2.pid = pid.value
+  origin2.value = null
   activeStep.value = Number(editDs.value)
   activeApiStep.value = activeStep.value
 
@@ -797,6 +818,12 @@ const init = (nodeInfo: Form | Param, id?: string, res?: object, supportSetKey: 
           args: []
         })
       })
+      if (nodeInfo.type.startsWith('Excel')) {
+        // 等子组件完成首次挂载与默认值补齐后再取基线，避免把内部初始化写入认作修改。
+        nextTick(() => {
+          origin2.value = cloneDeep(form2)
+        })
+      }
     })
   }
 }
@@ -825,11 +852,7 @@ const beforeClose = () => {
     emits('refresh')
     wsCache.set('ds-new-success', false)
   }
-  if (
-    !showFinishPage.value &&
-    ((!editDs.value && activeStep.value !== 0) || isUpdate) &&
-    !(JSON.stringify(form) === JSON.stringify(origin))
-  ) {
+  if (!showFinishPage.value && hasUnsavedDataSourceChanges()) {
     ElMessageBox.confirm(t('data_source.want_to_exit'), {
       confirmButtonText: t('dataset.confirm'),
       cancelButtonText: t('common.cancel'),
