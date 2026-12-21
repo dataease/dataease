@@ -505,6 +505,10 @@ public class ExcelUtils {
     }
 
     public ExcelFileData parseSavedExcel(String filePath, String fileName) throws DEException {
+        return parseSavedExcel(filePath, fileName, fileName);
+    }
+
+    public ExcelFileData parseSavedExcel(String filePath, String fileName, String originalFileName) throws DEException {
         try {
             ExcelFileGuard.resolve(java.nio.file.Path.of(path), filePath);
         } catch (IOException e) {
@@ -514,9 +518,10 @@ public class ExcelUtils {
         if (!file.exists() || !file.isFile()) {
             throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
+        String parseFileName = StringUtils.isNotBlank(originalFileName) ? originalFileName : fileName;
         List<ExcelSheetData> parsed;
         try (InputStream inputStream = new FileInputStream(file)) {
-            parsed = parseExcel(fileName, inputStream, false, fileName);
+            parsed = parseExcel(parseFileName, inputStream, false, parseFileName);
         } catch (DEException e) {
             throw e;
         } catch (Exception e) {
@@ -526,7 +531,7 @@ public class ExcelUtils {
                 .filter(excelSheetData -> !CollectionUtils.isEmpty(excelSheetData.getFields()))
                 .collect(Collectors.toList());
         for (ExcelSheetData sheet : sheets) {
-            sheet.setFileName(fileName);
+            sheet.setFileName(parseFileName);
             sheet.setPath(filePath);
             sheet.setTableName(sheet.getExcelLabel());
             sheet.setDeTableName("excel_" + sheet.getExcelLabel() + "_"

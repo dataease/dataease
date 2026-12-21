@@ -1194,7 +1194,8 @@ public class DatasourceServer implements DatasourceApi {
         }
         String fileKey = request.getFileKey();
         String fileName = StringUtils.substringAfterLast(fileKey.replace('\\', '/'), '/');
-        ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName);
+        ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName,
+                StringUtils.defaultIfBlank(request.getFileName(), fileName));
         DatasourceRequest targetRequest = new DatasourceRequest();
         targetRequest.setDatasource(transDTO(ds));
         List<DatasetTableDTO> targetTables = ExcelUtils.getTables(targetRequest);
@@ -1434,7 +1435,8 @@ public class DatasourceServer implements DatasourceApi {
             try {
                 String fileKey = request.getFileKey();
                 String fileName = StringUtils.substringAfterLast(fileKey.replace('\\', '/'), '/');
-                ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName);
+                ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName,
+                        StringUtils.defaultIfBlank(request.getFileName(), fileName));
                 datasourceSyncManage.appendUploadedExcel(ds, fileData, request, MANUAL.toString(), false);
             } catch (IllegalStateException e) {
                 LogUtil.error("async append failed: " + e.getMessage(), e);
@@ -1461,7 +1463,8 @@ public class DatasourceServer implements DatasourceApi {
         }
         String fileKey = request.getFileKey();
         String fileName = StringUtils.substringAfterLast(fileKey.replace('\\', '/'), '/');
-        ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName);
+        ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName,
+                StringUtils.defaultIfBlank(request.getFileName(), fileName));
         try {
             ExcelAppendBatchResult batch = datasourceSyncManage.appendUploadedExcel(
                 ds, fileData, request, MANUAL.toString(), true);

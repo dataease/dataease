@@ -474,7 +474,7 @@ const reupload = () => {
 
 const open = async (node: any, fileData: any) => {
   datasourceId.value = node?.id || ''
-  fileName.value = fileData?.excelLabel || fileData?.fileName || ''
+  fileName.value = fileData?.fileName || fileData?.excelLabel || ''
   fileSize.value = fileData?.sheets?.[0]?.size || ''
   fileKey.value = fileData?.path || ''
   uploadedFileData.value = fileData
@@ -495,7 +495,8 @@ const loadPreview = async () => {
   try {
     const res: any = await previewAppend({
       datasourceId: datasourceId.value,
-      fileKey: fileKey.value
+      fileKey: fileKey.value,
+      fileName: fileName.value || undefined
     })
     if (res?.code !== 0) return
     sheets.value = res.data?.sheets || []
@@ -600,6 +601,7 @@ const checkMapping = (): boolean => {
 const buildPayload = (force: boolean, sheetNames?: string[]) => ({
   datasourceId: datasourceId.value,
   fileKey: fileKey.value,
+  fileName: fileName.value || undefined,
   fileFingerprint: fileFingerprint.value,
   force,
   sheets: buildSheets().filter(

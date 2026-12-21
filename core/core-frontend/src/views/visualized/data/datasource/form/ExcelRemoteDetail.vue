@@ -176,6 +176,7 @@ const activeTab = ref('')
 // 追加规则（syncSetting.updateType === 'add_scope' 时使用）
 const appendRule = reactive({
   fileKey: '',
+  fileName: '',
   fileFingerprint: '',
   sheets: [] as any[],
   mappings: {} as Record<string, Record<string, string>>,
@@ -232,6 +233,7 @@ watch(
     // URL 变化后作废已加载的远程文件与追加预览，强制下次校验重新拉取，避免沿用旧 fileKey 校验
     appendRule.loaded = false
     appendRule.fileKey = ''
+    appendRule.fileName = ''
     appendRule.fileFingerprint = ''
     appendRule.sheets = []
     appendRule.mappings = {}
@@ -418,6 +420,7 @@ const initForm = type => {
   remoteMappingTab.value = 'preview'
   Object.assign(appendRule, {
     fileKey: '',
+    fileName: '',
     fileFingerprint: '',
     sheets: [],
     mappings: {},
@@ -660,6 +663,7 @@ const clearForm = () => {
   currentMode.value = 'preview'
   Object.assign(appendRule, {
     fileKey: '',
+    fileName: '',
     fileFingerprint: '',
     sheets: [],
     mappings: {},
@@ -911,6 +915,11 @@ const loadAppendPreview = async response => {
   if (!response?.data?.path) return
   invalidateValidationState()
   appendRule.fileKey = response.data.path
+  appendRule.fileName =
+    response.data?.sheets?.[0]?.fileName ||
+    response.data?.fileName ||
+    response.data?.excelLabel ||
+    ''
   let confirmedMappings = []
   let confirmedSheets = []
   if (isEdit.value && form.value.id) {
@@ -933,6 +942,7 @@ const loadAppendPreview = async response => {
   return previewAppend({
     datasourceId: form.value.id || 0,
     fileKey: response.data.path,
+    fileName: appendRule.fileName || undefined,
     confirmedMappings,
     confirmedSheets
   }).then(pr => {
@@ -1380,6 +1390,7 @@ const validateAppendRuleData = () => {
   return validateAppend({
     datasourceId: form.value.id || 0,
     fileKey: appendRule.fileKey,
+    fileName: appendRule.fileName || undefined,
     fileFingerprint: appendRule.fileFingerprint,
     force: false,
     sheets: buildAppendRuleSheets()
