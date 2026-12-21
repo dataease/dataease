@@ -50,11 +50,11 @@
     "@univerjs/ui-adapter-vue3": "1.5.0",
     "@univerjs/watermark": "1.5.0",
     "cron-validate": "^1.4.5",
-    "@antv/g-svg": "^2.1.1",
-    "@antv/g2": "^5.4.8",
+    "@antv/g-svg": "2.1.1",
+    "@antv/g2": "5.4.9",
     "@antv/l7": "2.23.1",
     "@antv/l7plot": "0.5.11",
-    "@antv/s2": "^2.5.0",
+    "@antv/s2": "2.7.2",
     "@babel/runtime": "^7.5.5",
     "@codemirror/lang-sql": "^6.4.0",
     "@codemirror/state": "^6.0.0",
@@ -170,6 +170,17 @@
     "xe-utils": "4.1.5",
     "glob": {
       "inflight": "npm:inflight-lru@^1.0.0"
-    }
+    },
+    "@antv/async-hook": "2.2.9",
+    "@antv/component": "2.1.12",
+    "@antv/dom-util": "2.0.4",
+    "@antv/expr": "1.0.2",
+    "@antv/g": "6.3.3",
+    "@antv/g-canvas": "2.2.3",
+    "@antv/g-device-api": "1.6.13",
+    "@antv/g-plugin-dragndrop": "2.1.4",
+    "@antv/vendor": "1.0.11",
+    "@antv/util@3": "3.3.11",
+    "@antv/g-lite@>=2.8.0 <3": "2.7.0"
   }
 }
