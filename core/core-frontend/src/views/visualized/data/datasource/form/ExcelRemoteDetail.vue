@@ -499,6 +499,11 @@ const submitSyncSettingForm = () => {
 }
 
 const validateExcel = () => {
+  // 编辑态追加使用追加规则（字段匹配）校验，字段选择表不展示，
+  // 不应再按来源 sheet 的 checked 状态拦截“下一步”。
+  if (isEdit.value && !isReplaceMode.value) {
+    return true
+  }
   let selectedSheet = []
   let sheetFileMd5 = []
   let selectNode = state.excelData[0]?.sheets
