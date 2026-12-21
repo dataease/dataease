@@ -106,7 +106,7 @@ git -C de-xpack push origin dev-v3
 
 ### AI 助手开发与交付
 
-- 主仓库与 XPack 的 AI 助手任务均从各自最新的 `origin/dev-v3` 创建任务分支，PR 的 base 均为 `dev-v3`。此约定取代此前 AI 助手长期分支的开发、同步与交付流程。
+- 主仓库与 XPack 的 AI 助手任务均从各自最新的 `origin/dev-v3` 创建任务分支，PR 的 base 均为 `dev-v3`。
 - 每个有改动的仓库分别创建 PR。涉及配套改动时，按下节约定更新子模块指针，并在交付记录中列出两份 PR 及对应版本。
 
 ### 跨仓库交付与检查
