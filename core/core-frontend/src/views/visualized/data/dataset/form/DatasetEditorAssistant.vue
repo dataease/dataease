@@ -558,6 +558,10 @@ const singleSqlSuggestion = (turn: Turn) => {
 }
 const primarySuggestion = (turn?: Turn) =>
   turn && (suggestionText(turn.result) ? turn.result : turn.suggestions?.at(-1))
+const generatingSuggestion = computed(() => {
+  const turn = turns.value.at(-1)
+  return busy.value && turn?.status === 'RUNNING' ? primarySuggestion(turn) : undefined
+})
 const suggestionSource = (turn: Turn, result: AiAssistanceResult): SuggestionSource =>
   result === primarySuggestion(turn) ||
   (!!result.candidateId && result.candidateId === primarySuggestion(turn)?.candidateId)
@@ -583,6 +587,8 @@ const originalMode = (turn: Turn) => targetOf(turn)?.isCross ?? turn.isCross
 const onCurrentTarget = (turn: Turn) =>
   targetOf(turn)?.resourceId === props.resourceId &&
   (!!props.calcFieldDraft || originalMode(turn) === props.isCross)
+const applyLabel = (turn: Turn, result: AiAssistanceResult) =>
+  tr(result.sql && !onCurrentTarget(turn) ? 'copy_to_draft' : 'apply')
 const sameTargetRevision = (turn: Turn) =>
   onCurrentTarget(turn) && turn.targetRevision === props.targetRevision
 const targetLabel = (id: string, name: string, isCross: boolean) =>
@@ -1836,6 +1842,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
             <el-button
               secondary
               :data-testid="result.sql ? 'dataset-sql-assistant-apply' : undefined"
+              :loading="result === generatingSuggestion"
               :disabled="
                 busy ||
                 applying ||
@@ -1851,7 +1858,13 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
                   /></Icon>
                 </el-icon>
               </template>
-              {{ tr(result.sql && !onCurrentTarget(turn) ? 'copy_to_draft' : 'apply') }}
+              <span
+                v-if="result === generatingSuggestion"
+                class="generating-label"
+                :data-action="applyLabel(turn, result)"
+                >{{ tr('generating_answer') }}</span
+              >
+              <template v-else>{{ applyLabel(turn, result) }}</template>
             </el-button>
             <el-button
               secondary
@@ -2206,6 +2219,18 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
 
   .ed-button + .ed-button {
     margin-left: 0;
+  }
+
+  .generating-label {
+    display: inline-grid;
+    color: var(--ed-text-color-primary);
+
+    // Reserve the localized action's width while the answer is streaming.
+    &::before {
+      height: 0;
+      visibility: hidden;
+      content: attr(data-action);
+    }
   }
 }
 .answer-status {
