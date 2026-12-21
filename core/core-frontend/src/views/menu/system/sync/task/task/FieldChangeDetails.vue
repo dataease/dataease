@@ -4,7 +4,7 @@ import type { ITableField } from '@/api/sync/syncTask'
 import { useI18n } from '@/hooks/web/useI18n'
 
 const props = defineProps<{
-  changes: { before?: ITableField; after?: ITableField }[]
+  changes: { before?: ITableField; after?: ITableField; mappingOnly?: boolean }[]
   mappingNotes?: Record<string, string>
   afterLabel?: string
   beforeSourceQuery?: string
@@ -78,6 +78,7 @@ const groups = computed(() =>
       targetName: change.after?.fieldName,
       type: field.fieldType,
       action,
+      mappingOnly: change.mappingOnly,
       rows: rows.filter(row => row.key !== 'remarks'),
       comment: rows.find(row => row.key === 'remarks'),
       definition:
@@ -131,12 +132,18 @@ const changeCount = computed(() =>
             >{{ group.name }} <span class="secondary">{{ group.type }}</span></span
           >
           <span v-if="group.action === 'delete'" class="delete-note">{{
-            t('sync_maintenance.deleted_field_effect')
+            t(
+              group.mappingOnly
+                ? 'sync_maintenance.mapping_only_effect'
+                : 'sync_maintenance.deleted_field_effect'
+            )
           }}</span>
         </span>
         <span class="change-tag" :class="group.action">{{
           group.action === 'update'
             ? t('sync_maintenance.field_change_count', [group.count])
+            : group.mappingOnly
+            ? t('sync_maintenance.remove_mapping')
             : t(`sync_maintenance.action_${group.action}`)
         }}</span>
       </summary>

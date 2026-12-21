@@ -5928,6 +5928,12 @@ export default {
     saved_definition: 'Saved task configuration',
     actual_definition: 'Actual database schema',
     actual_column_missing: 'Column not found',
+    repair_mappings: 'Repair field configuration',
+    remove_mapping: 'Remove mapping',
+    mapping_only_effect:
+      'Only the stale mapping will be removed. The target table will not change.',
+    confirm_mapping_repair: 'I have verified the proposed repairs and actual column capacity',
+    confirm_remove_mapping: 'Remove the listed stale mappings without dropping target columns',
     align_precision: 'Align precision with database',
     precision_alignment_help:
       'Only fill unspecified numeric precision in the task configuration using actual database values. This does not alter the table, increase capacity, or synchronize data. Confirm that the current capacity meets your business needs',

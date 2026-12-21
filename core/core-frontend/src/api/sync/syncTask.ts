@@ -295,7 +295,7 @@ export const getDatasourceTableListApi = (dsId: string) => {
  * 维护只发送最终字段差异，不使用原任务编辑接口的完整配置保存流程
  */
 export interface IFieldAdjustmentChange {
-  action: 'ADD' | 'UPDATE' | 'DELETE'
+  action: 'ADD' | 'UPDATE' | 'DELETE' | 'REMOVE_MAPPING'
   originalTargetName?: string
   after?: ITableField
 }
@@ -397,6 +397,7 @@ export interface ITaskMaintenance {
     | 'TARGET_READ_FAILED'
     | 'SCHEMA_MISMATCH'
     | 'PRECISION_UNSPECIFIED'
+    | 'MAPPING_CLEANUP_REQUIRED'
     | 'SOURCE_READ_FAILED'
     | 'TASK_RUNNING'
   error?: string
